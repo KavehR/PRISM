@@ -1,40 +1,31 @@
 /**
  * @module LassoTool
- * @description Polygon lasso selection tool for volume clipping
+ * @description Unified lasso selection tool with freehand and polygonal modes
  *
- * Provides interactive polygon drawing on 3D volumes with:
- * - Click-to-place vertex mode
- * - Vertex dragging and repositioning
- * - Segment dragging (move two adjacent vertices together)
- * - Visual feedback with CSS2D labels and lines
- * - SDF clipping data generation for shaders
+ * Provides interactive polygon/freehand drawing on 3D volumes with:
+ * - Freehand mode: Draw continuous paths with mouse drag
+ * - Polygonal mode: Click-to-place vertices with dragging support
+ * - SDF-based GPU clipping for high-performance rendering
+ * - Douglas-Peucker simplification for freehand paths
+ * - Visual feedback with canvas overlay and 3D markers
  *
  * @maintainer AI-optimized - Key concepts:
- *   - Vertices: Array of {worldPos, screenPos, lat, lon, depth}
- *   - Plane: All vertices lie on a plane for consistent clipping
- *   - Extrusion: Clipping extends along view direction
- *   - SDF: Signed distance field for GPU clipping
+ *   - Freehand: Screen-space drawing → raycast to 3D → simplify → clip
+ *   - Polygonal: Click vertices → raycast each → connect → clip
+ *   - SDF: Winding number algorithm for point-in-polygon on GPU
  *
  * @example
  * import { LassoTool } from './LassoTool.js';
  *
- * const lasso = new LassoTool(scene, camera, {
- *     maxVertices: 8,
- *     onClippingUpdate: (clipData) => {
- *         volumeRenderer.setSDFClipping(
- *             clipData.vertices,
- *             clipData.planeNormal,
- *             clipData.planePoint,
- *             clipData.depthMax
- *         );
- *     }
+ * const lasso = new LassoTool(scene, camera, canvas, {
+ *     onClippingUpdate: (clipData) => volumeRenderer.applyLassoClipping(clipData)
  * });
  *
- * // Activate drawing mode
- * lasso.startDrawing();
+ * // Switch modes
+ * lasso.setMode('freehand'); // or 'polygonal'
  *
- * // Clear all vertices
- * lasso.clear();
+ * // Start drawing
+ * lasso.startDrawing();
  *
  * @license MIT
  */
@@ -50,6 +41,15 @@ const log = createLogger('LassoTool');
 // ============================================================================
 
 /**
+ * Lasso drawing modes
+ * @enum {string}
+ */
+export const LassoMode = {
+    FREEHAND: 'freehand',
+    POLYGONAL: 'polygonal'
+};
+
+/**
  * Tool states
  * @enum {string}
  */
@@ -62,14 +62,25 @@ export const LassoState = {
 };
 
 /**
+ * Clip modes
+ * @enum {number}
+ */
+export const ClipMode = {
+    SUBTRACT: 0,  // Remove inside polygon
+    ADD: 1        // Keep only inside polygon
+};
+
+/**
  * Lasso tool events
  * @enum {string}
  */
 export const LassoEvents = {
     STATE_CHANGE: 'lasso:stateChange',
+    MODE_CHANGE: 'lasso:modeChange',
     VERTEX_ADDED: 'lasso:vertexAdded',
     VERTEX_MOVED: 'lasso:vertexMoved',
     VERTEX_REMOVED: 'lasso:vertexRemoved',
+    PATH_UPDATED: 'lasso:pathUpdated',
     POLYGON_VALIDATED: 'lasso:polygonValidated',
     CLIPPING_UPDATE: 'lasso:clippingUpdate',
     CLEARED: 'lasso:cleared'
@@ -79,13 +90,32 @@ export const LassoEvents = {
  * Default options
  */
 const DEFAULT_OPTIONS = {
+    // Mode
+    mode: LassoMode.POLYGONAL,
+    clipMode: ClipMode.SUBTRACT,
+
+    // Polygonal mode
     maxVertices: 8,
     vertexRadius: 6,
+    hitThreshold: 15,
+    segmentHitThreshold: 10,
+
+    // Freehand mode
+    pointDensity: 5,        // Min pixels between points
+    maxPoints: 500,         // Max points in path
+    simplifyEpsilon: 2.0,   // Douglas-Peucker epsilon
+    minSimplifiedPoints: 10,
+    maxSimplifiedPoints: 64,
+
+    // Appearance
     lineColor: '#ff4444',
+    lineColorAdd: '#44ff44',
     vertexColor: '#ff0000',
     highlightColor: '#ffff00',
-    hitThreshold: 15,
-    segmentHitThreshold: 10
+
+    // Clipping
+    depthPadding: 0.1,
+    backPlaneMargin: 0.05
 };
 
 // ============================================================================
@@ -93,39 +123,24 @@ const DEFAULT_OPTIONS = {
 // ============================================================================
 
 /**
- * Represents a lasso vertex
+ * Represents a lasso vertex (used in polygonal mode)
  */
 export class LassoVertex {
-    /**
-     * Create a vertex
-     * @param {THREE.Vector3} worldPos - World position
-     * @param {Object} geoCoords - Geographic coordinates {lat, lon, depth}
-     */
     constructor(worldPos, geoCoords = {}) {
         this.worldPos = worldPos.clone();
         this.screenPos = { x: 0, y: 0 };
         this.lat = geoCoords.lat || 0;
         this.lon = geoCoords.lon || 0;
         this.depth = geoCoords.depth || 0;
-        this.isVirtual = false; // True for auto-generated vertices
+        this.isVirtual = false;
     }
 
-    /**
-     * Update screen position from world position
-     * @param {THREE.Camera} camera
-     * @param {number} width - Viewport width
-     * @param {number} height - Viewport height
-     */
     updateScreenPos(camera, width, height) {
         const pos = this.worldPos.clone().project(camera);
         this.screenPos.x = (pos.x + 1) * width / 2;
         this.screenPos.y = (-pos.y + 1) * height / 2;
     }
 
-    /**
-     * Clone this vertex
-     * @returns {LassoVertex}
-     */
     clone() {
         const v = new LassoVertex(this.worldPos, {
             lat: this.lat,
@@ -143,214 +158,221 @@ export class LassoVertex {
 // ============================================================================
 
 /**
- * Interactive polygon lasso selection tool
+ * Unified lasso selection tool
  */
 export class LassoTool {
     /**
      * Create a LassoTool
      * @param {THREE.Scene} scene - Three.js scene
      * @param {THREE.Camera} camera - Three.js camera
-     * @param {Object} [options={}] - Configuration options
+     * @param {HTMLCanvasElement|Object} [renderCanvasOrOptions] - WebGL canvas OR options object
+     * @param {Object} [options={}] - Configuration options (if 3rd param is canvas)
      */
-    constructor(scene, camera, options = {}) {
+    constructor(scene, camera, renderCanvasOrOptions, options = {}) {
         this.scene = scene;
         this.camera = camera;
-        this.options = { ...DEFAULT_OPTIONS, ...options };
 
-        /**
-         * Current tool state
-         * @type {LassoState}
-         */
+        // Handle backward compatibility: can be (scene, camera, options) or (scene, camera, canvas, options)
+        if (renderCanvasOrOptions instanceof HTMLCanvasElement) {
+            this.renderCanvas = renderCanvasOrOptions;
+            this.options = { ...DEFAULT_OPTIONS, ...options };
+        } else {
+            // renderCanvasOrOptions is actually the options object
+            this.renderCanvas = document.querySelector('canvas') || document.body;
+            this.options = { ...DEFAULT_OPTIONS, ...(renderCanvasOrOptions || {}) };
+        }
+
+        // State
+        this.mode = this.options.mode;
         this.state = LassoState.IDLE;
-
-        /**
-         * Vertex array
-         * @type {LassoVertex[]}
-         */
-        this.vertices = [];
-
-        /**
-         * Whether polygon is validated (closed)
-         * @type {boolean}
-         */
+        this.clipMode = this.options.clipMode;
         this.validated = false;
 
-        /**
-         * Plane on which vertices are created
-         * @type {THREE.Plane|null}
-         */
+        // Polygonal mode data
+        this.vertices = [];
         this.creationPlane = null;
-
-        /**
-         * Extrusion/clipping direction
-         * @type {THREE.Vector3|null}
-         */
         this.extrusionAxis = null;
-
-        /**
-         * Currently dragged vertex index
-         * @type {number|null}
-         */
         this.draggingVertexIndex = null;
-
-        /**
-         * Currently hovered vertex index
-         * @type {number|null}
-         */
         this.hoveredVertexIndex = null;
-
-        /**
-         * Currently dragged segment start index
-         * @type {number|null}
-         */
         this.draggingSegmentIndex = null;
-
-        /**
-         * Currently hovered segment start index
-         * @type {number|null}
-         */
         this.hoveredSegmentIndex = null;
-
-        /**
-         * Drag start position
-         * @type {{x: number, y: number}}
-         */
         this.dragStartPos = { x: 0, y: 0 };
 
-        /**
-         * Raycaster for hit testing
-         * @type {THREE.Raycaster}
-         */
-        this.raycaster = new THREE.Raycaster();
+        // Freehand mode data
+        this.freehandPath = [];      // Screen space points {x, y}
+        this.freehand3DPath = [];    // World space THREE.Vector3[]
+        this.isDrawingFreehand = false;
 
-        /**
-         * Target mesh for raycasting
-         * @type {THREE.Mesh|null}
-         */
+        // Raycasting
+        this.raycaster = new THREE.Raycaster();
         this.targetMesh = null;
 
-        /**
-         * Clipping update callback
-         * @type {Function|null}
-         */
+        // Callbacks
         this.onClippingUpdate = options.onClippingUpdate || null;
 
-        /**
-         * Visual elements container
-         * @type {THREE.Group}
-         */
+        // Create overlay canvas for freehand drawing
+        this._createOverlayCanvas();
+
+        // 3D visual elements
         this.visualsGroup = new THREE.Group();
         this.visualsGroup.name = 'lasso-visuals';
         this.scene.add(this.visualsGroup);
-
-        /**
-         * Vertex marker meshes
-         * @type {THREE.Mesh[]}
-         */
         this.vertexMarkers = [];
-
-        /**
-         * Line segments
-         * @type {THREE.Line[]}
-         */
         this.lineSegments = [];
-
-        /**
-         * Highlight mesh for cursor position
-         * @type {THREE.Mesh|null}
-         */
         this.highlightMesh = null;
-
         this._createHighlightMesh();
 
-        log.info('LassoTool initialized');
+        // Bind event handlers
+        this._onMouseDown = this._onMouseDown.bind(this);
+        this._onMouseMove = this._onMouseMove.bind(this);
+        this._onMouseUp = this._onMouseUp.bind(this);
+        this._onKeyDown = this._onKeyDown.bind(this);
+
+        log.info('LassoTool initialized', { mode: this.mode });
     }
 
     // ========================================================================
-    // STATE MANAGEMENT
+    // SETUP
     // ========================================================================
 
-    /**
-     * Set tool state
-     * @param {LassoState} newState
-     * @private
-     */
+    _createOverlayCanvas() {
+        this.overlayCanvas = document.createElement('canvas');
+        this.overlayCanvas.id = 'lasso-overlay-canvas';
+        this.overlayCanvas.style.cssText = `
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            z-index: 100;
+        `;
+        document.body.appendChild(this.overlayCanvas);
+        this.overlayCtx = this.overlayCanvas.getContext('2d');
+        this._resizeOverlay();
+
+        window.addEventListener('resize', () => this._resizeOverlay());
+    }
+
+    _resizeOverlay() {
+        this.overlayCanvas.width = window.innerWidth;
+        this.overlayCanvas.height = window.innerHeight;
+    }
+
+    _createHighlightMesh() {
+        const geometry = new THREE.SphereGeometry(0.02, 16, 16);
+        const material = new THREE.MeshBasicMaterial({
+            color: this.options.highlightColor,
+            transparent: true,
+            opacity: 0.6,
+            depthTest: false
+        });
+        this.highlightMesh = new THREE.Mesh(geometry, material);
+        this.highlightMesh.visible = false;
+        this.highlightMesh.renderOrder = 1000;
+        this.visualsGroup.add(this.highlightMesh);
+    }
+
+    // ========================================================================
+    // MODE & STATE MANAGEMENT
+    // ========================================================================
+
+    setMode(mode) {
+        if (mode !== LassoMode.FREEHAND && mode !== LassoMode.POLYGONAL) {
+            log.warn('Invalid mode:', mode);
+            return;
+        }
+        this.clear();
+        this.mode = mode;
+        eventBus.emit(LassoEvents.MODE_CHANGE, { mode });
+        log.info('Mode changed to', mode);
+    }
+
+    getMode() {
+        return this.mode;
+    }
+
     _setState(newState) {
         const oldState = this.state;
         this.state = newState;
         eventBus.emit(LassoEvents.STATE_CHANGE, { oldState, newState });
     }
 
-    /**
-     * Check if tool is active (drawing or editing)
-     * @returns {boolean}
-     */
     isActive() {
         return this.state !== LassoState.IDLE;
     }
 
-    /**
-     * Start drawing mode
-     */
+    setClipMode(mode) {
+        this.clipMode = mode;
+        this._updateClipping();
+        log.debug('Clip mode set to', mode === ClipMode.SUBTRACT ? 'subtract' : 'add');
+    }
+
+    // ========================================================================
+    // DRAWING CONTROL
+    // ========================================================================
+
     startDrawing() {
-        if (this.vertices.length >= this.options.maxVertices) {
+        if (this.mode === LassoMode.POLYGONAL && this.vertices.length >= this.options.maxVertices) {
             log.warn('Maximum vertices reached');
             return;
         }
         this._setState(LassoState.DRAWING);
-        log.debug('Drawing started');
+        this.overlayCanvas.style.pointerEvents = 'auto';
+        this.overlayCanvas.style.cursor = 'crosshair';
+        this._attachEvents();
+        log.debug('Drawing started', { mode: this.mode });
     }
 
-    /**
-     * Stop drawing mode
-     */
     stopDrawing() {
-        if (this.state === LassoState.DRAWING) {
-            this._setState(this.vertices.length > 0 ? LassoState.EDITING : LassoState.IDLE);
-        }
+        this._setState(this.vertices.length > 0 || this.freehand3DPath.length > 0
+            ? LassoState.EDITING
+            : LassoState.IDLE);
+        this.overlayCanvas.style.pointerEvents = 'none';
+        this.overlayCanvas.style.cursor = '';
+        this.isDrawingFreehand = false;
         this.draggingVertexIndex = null;
         this.draggingSegmentIndex = null;
-        this.hoveredVertexIndex = null;
-        this.hoveredSegmentIndex = null;
-        if (this.highlightMesh) {
-            this.highlightMesh.visible = false;
-        }
+        if (this.highlightMesh) this.highlightMesh.visible = false;
         log.debug('Drawing stopped');
     }
 
-    /**
-     * Validate (close) the polygon
-     */
     validate() {
-        if (this.vertices.length < 2) {
-            log.warn('Need at least 2 vertices to validate');
-            return false;
+        if (this.mode === LassoMode.POLYGONAL) {
+            if (this.vertices.length < 2) {
+                log.warn('Need at least 2 vertices to validate');
+                return false;
+            }
+        } else {
+            if (this.freehand3DPath.length < 3) {
+                log.warn('Need at least 3 points to validate');
+                return false;
+            }
         }
 
         this.validated = true;
-
-        // Store current extrusion axis
         if (!this.extrusionAxis) {
             this.extrusionAxis = this._getExtrusionAxisFromView();
         }
 
         this._setState(LassoState.EDITING);
         this._updateClipping();
+        this.stopDrawing();
 
         eventBus.emit(LassoEvents.POLYGON_VALIDATED, {
-            vertexCount: this.vertices.length
+            mode: this.mode,
+            vertexCount: this.mode === LassoMode.POLYGONAL
+                ? this.vertices.length
+                : this.freehand3DPath.length
         });
 
-        log.info('Polygon validated', { vertices: this.vertices.length });
+        log.info('Polygon validated');
         return true;
     }
 
-    /**
-     * Clear all vertices and reset
-     */
     clear() {
+        // Clear polygonal data
         this.vertices = [];
-        this.validated = false;
         this.creationPlane = null;
         this.extrusionAxis = null;
         this.draggingVertexIndex = null;
@@ -358,8 +380,16 @@ export class LassoTool {
         this.draggingSegmentIndex = null;
         this.hoveredSegmentIndex = null;
 
+        // Clear freehand data
+        this.freehandPath = [];
+        this.freehand3DPath = [];
+        this.isDrawingFreehand = false;
+
+        this.validated = false;
         this._clearVisuals();
+        this._clearOverlay();
         this._setState(LassoState.IDLE);
+        this._detachEvents();
 
         // Notify clipping cleared
         if (this.onClippingUpdate) {
@@ -371,16 +401,332 @@ export class LassoTool {
     }
 
     // ========================================================================
-    // VERTEX MANAGEMENT
+    // EVENT ATTACHMENT
     // ========================================================================
 
-    /**
-     * Add a vertex at world position
-     * @param {THREE.Vector3} worldPos - World position
-     * @param {Object} [geoCoords={}] - Geographic coordinates
-     * @returns {number} Index of added vertex
-     */
-    addVertex(worldPos, geoCoords = {}) {
+    _attachEvents() {
+        this.overlayCanvas.addEventListener('mousedown', this._onMouseDown);
+        this.overlayCanvas.addEventListener('mousemove', this._onMouseMove);
+        this.overlayCanvas.addEventListener('mouseup', this._onMouseUp);
+        document.addEventListener('keydown', this._onKeyDown);
+    }
+
+    _detachEvents() {
+        this.overlayCanvas.removeEventListener('mousedown', this._onMouseDown);
+        this.overlayCanvas.removeEventListener('mousemove', this._onMouseMove);
+        this.overlayCanvas.removeEventListener('mouseup', this._onMouseUp);
+        document.removeEventListener('keydown', this._onKeyDown);
+    }
+
+    // ========================================================================
+    // MOUSE EVENTS
+    // ========================================================================
+
+    _onMouseDown(event) {
+        const mouseX = event.clientX;
+        const mouseY = event.clientY;
+        const normalized = this._getNormalizedCoords(mouseX, mouseY);
+
+        if (this.mode === LassoMode.FREEHAND) {
+            this._startFreehandDrawing(mouseX, mouseY);
+        } else {
+            // Polygonal mode
+            const vertexIndex = this._hitTestVertex(mouseX, mouseY);
+            if (vertexIndex !== null) {
+                this.draggingVertexIndex = vertexIndex;
+                this.dragStartPos = { x: mouseX, y: mouseY };
+                this._setState(LassoState.DRAGGING_VERTEX);
+                return;
+            }
+
+            const segmentIndex = this._hitTestSegment(mouseX, mouseY);
+            if (segmentIndex !== null) {
+                this.draggingSegmentIndex = segmentIndex;
+                this.dragStartPos = { x: mouseX, y: mouseY };
+                this._setState(LassoState.DRAGGING_SEGMENT);
+                return;
+            }
+
+            // Add new vertex
+            if (this.state === LassoState.DRAWING) {
+                const intersection = this._raycast(normalized.x, normalized.y);
+                if (intersection) {
+                    this._addVertex(intersection.point);
+                }
+            }
+        }
+    }
+
+    _onMouseMove(event) {
+        const mouseX = event.clientX;
+        const mouseY = event.clientY;
+        const normalized = this._getNormalizedCoords(mouseX, mouseY);
+
+        if (this.mode === LassoMode.FREEHAND) {
+            if (this.isDrawingFreehand) {
+                this._continueFreehandDrawing(mouseX, mouseY);
+            }
+        } else {
+            // Polygonal mode
+            if (this.state === LassoState.DRAGGING_VERTEX && this.draggingVertexIndex !== null) {
+                const intersection = this._raycast(normalized.x, normalized.y);
+                if (intersection) {
+                    this._moveVertex(this.draggingVertexIndex, intersection.point);
+                }
+                return;
+            }
+
+            if (this.state === LassoState.DRAGGING_SEGMENT && this.draggingSegmentIndex !== null) {
+                // Move segment (both vertices)
+                this._moveSegment(this.draggingSegmentIndex, mouseX, mouseY);
+                return;
+            }
+
+            // Update hover state
+            this.hoveredVertexIndex = this._hitTestVertex(mouseX, mouseY);
+            this.hoveredSegmentIndex = this.hoveredVertexIndex === null
+                ? this._hitTestSegment(mouseX, mouseY)
+                : null;
+
+            // Update cursor
+            if (this.hoveredVertexIndex !== null) {
+                this.overlayCanvas.style.cursor = 'grab';
+            } else if (this.hoveredSegmentIndex !== null) {
+                this.overlayCanvas.style.cursor = 'move';
+            } else {
+                this.overlayCanvas.style.cursor = this.state === LassoState.DRAWING ? 'crosshair' : 'default';
+            }
+
+            // Update highlight for drawing mode
+            if (this.state === LassoState.DRAWING && this.highlightMesh) {
+                const intersection = this._raycast(normalized.x, normalized.y);
+                if (intersection) {
+                    this.highlightMesh.position.copy(intersection.point);
+                    this.highlightMesh.visible = true;
+                } else {
+                    this.highlightMesh.visible = false;
+                }
+            }
+
+            this._updateVisuals();
+        }
+    }
+
+    _onMouseUp(event) {
+        if (this.mode === LassoMode.FREEHAND) {
+            this._endFreehandDrawing();
+        } else {
+            if (this.state === LassoState.DRAGGING_VERTEX) {
+                this.draggingVertexIndex = null;
+                this._setState(LassoState.EDITING);
+            }
+            if (this.state === LassoState.DRAGGING_SEGMENT) {
+                this.draggingSegmentIndex = null;
+                this._setState(LassoState.EDITING);
+            }
+        }
+    }
+
+    _onKeyDown(event) {
+        if (event.key === 'Enter') {
+            this.validate();
+        } else if (event.key === 'Escape') {
+            if (this.state === LassoState.DRAWING) {
+                this.stopDrawing();
+            } else {
+                this.clear();
+            }
+        } else if (event.key === 'Delete' || event.key === 'Backspace') {
+            if (this.mode === LassoMode.POLYGONAL && this.hoveredVertexIndex !== null) {
+                this._removeVertex(this.hoveredVertexIndex);
+            }
+        }
+    }
+
+    // ========================================================================
+    // FREEHAND MODE
+    // ========================================================================
+
+    _startFreehandDrawing(x, y) {
+        this.isDrawingFreehand = true;
+        this.freehandPath = [{ x, y }];
+        this._drawFreehandPath();
+    }
+
+    _continueFreehandDrawing(x, y) {
+        if (!this.isDrawingFreehand) return;
+
+        const lastPoint = this.freehandPath[this.freehandPath.length - 1];
+        const dist = Math.sqrt((x - lastPoint.x) ** 2 + (y - lastPoint.y) ** 2);
+
+        if (dist >= this.options.pointDensity && this.freehandPath.length < this.options.maxPoints) {
+            this.freehandPath.push({ x, y });
+            this._drawFreehandPath();
+        }
+    }
+
+    _endFreehandDrawing() {
+        if (!this.isDrawingFreehand) return;
+        this.isDrawingFreehand = false;
+
+        if (this.freehandPath.length < 3) {
+            log.warn('Not enough points for freehand selection');
+            this.freehandPath = [];
+            this._clearOverlay();
+            return;
+        }
+
+        // Close the path
+        const first = this.freehandPath[0];
+        const last = this.freehandPath[this.freehandPath.length - 1];
+        const closeDist = Math.sqrt((first.x - last.x) ** 2 + (first.y - last.y) ** 2);
+        if (closeDist > 10) {
+            this.freehandPath.push({ ...first });
+        }
+
+        // Simplify path
+        const simplified = this._douglasPeucker(this.freehandPath, this.options.simplifyEpsilon);
+        log.debug(`Simplified from ${this.freehandPath.length} to ${simplified.length} points`);
+
+        // Convert to 3D
+        this._convertFreehandTo3D(simplified);
+
+        // Update clipping
+        this._updateClipping();
+
+        eventBus.emit(LassoEvents.PATH_UPDATED, { pointCount: this.freehand3DPath.length });
+    }
+
+    _convertFreehandTo3D(screenPoints) {
+        this.freehand3DPath = [];
+        let validHits = 0;
+
+        // First pass: raycast all points
+        const rawResults = screenPoints.map(p => {
+            const normalized = this._getNormalizedCoords(p.x, p.y);
+            const intersection = this._raycast(normalized.x, normalized.y);
+            return intersection ? intersection.point.clone() : null;
+        });
+
+        // Count valid hits
+        rawResults.forEach(r => { if (r) validHits++; });
+
+        if (validHits < 3) {
+            log.warn('Not enough 3D intersections for freehand lasso');
+            return;
+        }
+
+        // For missed points, interpolate from neighbors
+        for (let i = 0; i < rawResults.length; i++) {
+            if (rawResults[i]) {
+                this.freehand3DPath.push(rawResults[i]);
+            } else {
+                // Find nearest valid neighbors
+                let prevValid = null, nextValid = null;
+                for (let j = i - 1; j >= 0; j--) {
+                    if (rawResults[j]) { prevValid = rawResults[j]; break; }
+                }
+                for (let j = i + 1; j < rawResults.length; j++) {
+                    if (rawResults[j]) { nextValid = rawResults[j]; break; }
+                }
+
+                if (prevValid && nextValid) {
+                    this.freehand3DPath.push(prevValid.clone().lerp(nextValid, 0.5));
+                } else if (prevValid) {
+                    this.freehand3DPath.push(prevValid.clone());
+                } else if (nextValid) {
+                    this.freehand3DPath.push(nextValid.clone());
+                }
+            }
+        }
+
+        // Store extrusion axis from view
+        this.extrusionAxis = this._getExtrusionAxisFromView();
+
+        log.debug(`Converted to ${this.freehand3DPath.length} 3D points`);
+    }
+
+    _drawFreehandPath() {
+        this._clearOverlay();
+        if (this.freehandPath.length < 2) return;
+
+        const ctx = this.overlayCtx;
+        ctx.beginPath();
+        ctx.strokeStyle = this.clipMode === ClipMode.SUBTRACT
+            ? this.options.lineColor
+            : this.options.lineColorAdd;
+        ctx.lineWidth = 2;
+        ctx.setLineDash([5, 5]);
+
+        ctx.moveTo(this.freehandPath[0].x, this.freehandPath[0].y);
+        for (let i = 1; i < this.freehandPath.length; i++) {
+            ctx.lineTo(this.freehandPath[i].x, this.freehandPath[i].y);
+        }
+        ctx.stroke();
+
+        // Draw start point
+        ctx.fillStyle = '#00ff00';
+        ctx.beginPath();
+        ctx.arc(this.freehandPath[0].x, this.freehandPath[0].y, 5, 0, 2 * Math.PI);
+        ctx.fill();
+    }
+
+    _clearOverlay() {
+        this.overlayCtx.clearRect(0, 0, this.overlayCanvas.width, this.overlayCanvas.height);
+    }
+
+    // ========================================================================
+    // DOUGLAS-PEUCKER SIMPLIFICATION
+    // ========================================================================
+
+    _douglasPeucker(points, epsilon) {
+        if (points.length <= 2) return points;
+
+        // Find point with max distance from line
+        let maxDist = 0;
+        let maxIndex = 0;
+        const first = points[0];
+        const last = points[points.length - 1];
+
+        for (let i = 1; i < points.length - 1; i++) {
+            const dist = this._pointToLineDist(points[i], first, last);
+            if (dist > maxDist) {
+                maxDist = dist;
+                maxIndex = i;
+            }
+        }
+
+        if (maxDist > epsilon) {
+            const left = this._douglasPeucker(points.slice(0, maxIndex + 1), epsilon);
+            const right = this._douglasPeucker(points.slice(maxIndex), epsilon);
+            return left.slice(0, -1).concat(right);
+        } else {
+            return [first, last];
+        }
+    }
+
+    _pointToLineDist(point, lineStart, lineEnd) {
+        const dx = lineEnd.x - lineStart.x;
+        const dy = lineEnd.y - lineStart.y;
+        const lenSq = dx * dx + dy * dy;
+
+        if (lenSq === 0) {
+            return Math.sqrt((point.x - lineStart.x) ** 2 + (point.y - lineStart.y) ** 2);
+        }
+
+        let t = ((point.x - lineStart.x) * dx + (point.y - lineStart.y) * dy) / lenSq;
+        t = Math.max(0, Math.min(1, t));
+
+        const projX = lineStart.x + t * dx;
+        const projY = lineStart.y + t * dy;
+        return Math.sqrt((point.x - projX) ** 2 + (point.y - projY) ** 2);
+    }
+
+    // ========================================================================
+    // POLYGONAL MODE - VERTEX MANAGEMENT
+    // ========================================================================
+
+    _addVertex(worldPos, geoCoords = {}) {
         if (this.vertices.length >= this.options.maxVertices) {
             log.warn('Maximum vertices reached');
             return -1;
@@ -389,7 +735,6 @@ export class LassoTool {
         const vertex = new LassoVertex(worldPos, geoCoords);
         this.vertices.push(vertex);
 
-        // Store creation plane from first vertex
         if (this.vertices.length === 1 && !this.creationPlane) {
             this.creationPlane = this._getPlaneForCurrentView(worldPos);
             this.extrusionAxis = this._getExtrusionAxisFromView();
@@ -407,13 +752,7 @@ export class LassoTool {
         return this.vertices.length - 1;
     }
 
-    /**
-     * Move a vertex to a new position
-     * @param {number} index - Vertex index
-     * @param {THREE.Vector3} worldPos - New world position
-     * @param {Object} [geoCoords] - New geographic coordinates
-     */
-    moveVertex(index, worldPos, geoCoords) {
+    _moveVertex(index, worldPos, geoCoords) {
         if (index < 0 || index >= this.vertices.length) return;
 
         const vertex = this.vertices[index];
@@ -430,15 +769,16 @@ export class LassoTool {
         eventBus.emit(LassoEvents.VERTEX_MOVED, { index, vertex });
     }
 
-    /**
-     * Remove a vertex
-     * @param {number} index - Vertex index
-     */
-    removeVertex(index) {
+    _moveSegment(segmentIndex, mouseX, mouseY) {
+        // TODO: Implement proper segment dragging with world-space offset
+        // For now, just update the visual feedback
+        this.dragStartPos = { x: mouseX, y: mouseY };
+    }
+
+    _removeVertex(index) {
         if (index < 0 || index >= this.vertices.length) return;
 
         this.vertices.splice(index, 1);
-
         if (this.vertices.length < 2) {
             this.validated = false;
         }
@@ -450,49 +790,25 @@ export class LassoTool {
         log.debug('Vertex removed', { index });
     }
 
-    /**
-     * Get vertex count
-     * @returns {number}
-     */
-    getVertexCount() {
-        return this.vertices.length;
-    }
-
     // ========================================================================
     // HIT TESTING
     // ========================================================================
 
-    /**
-     * Check if mouse is over a vertex
-     * @param {number} mouseX - Mouse X in screen coords
-     * @param {number} mouseY - Mouse Y in screen coords
-     * @returns {number|null} Vertex index or null
-     */
-    hitTestVertex(mouseX, mouseY) {
+    _hitTestVertex(mouseX, mouseY) {
         const threshold = this.options.hitThreshold;
-
         for (let i = 0; i < this.vertices.length; i++) {
             const vertex = this.vertices[i];
             const dx = mouseX - vertex.screenPos.x;
             const dy = mouseY - vertex.screenPos.y;
-            const dist = Math.sqrt(dx * dx + dy * dy);
-
-            if (dist < threshold) {
+            if (Math.sqrt(dx * dx + dy * dy) < threshold) {
                 return i;
             }
         }
         return null;
     }
 
-    /**
-     * Check if mouse is over a segment
-     * @param {number} mouseX - Mouse X in screen coords
-     * @param {number} mouseY - Mouse Y in screen coords
-     * @returns {number|null} Segment start index or null
-     */
-    hitTestSegment(mouseX, mouseY) {
+    _hitTestSegment(mouseX, mouseY) {
         const threshold = this.options.segmentHitThreshold;
-
         if (this.vertices.length < 2) return null;
 
         const numSegments = this.validated
@@ -504,218 +820,82 @@ export class LassoTool {
             const v1 = this.vertices[i].screenPos;
             const v2 = this.vertices[nextI].screenPos;
 
-            // Point to line segment distance
-            const dx = v2.x - v1.x;
-            const dy = v2.y - v1.y;
-            const lengthSq = dx * dx + dy * dy;
-
-            if (lengthSq === 0) continue;
-
-            let t = ((mouseX - v1.x) * dx + (mouseY - v1.y) * dy) / lengthSq;
-            t = Math.max(0, Math.min(1, t));
-
-            const closestX = v1.x + t * dx;
-            const closestY = v1.y + t * dy;
-            const distX = mouseX - closestX;
-            const distY = mouseY - closestY;
-            const distance = Math.sqrt(distX * distX + distY * distY);
-
-            if (distance < threshold) {
+            const dist = this._pointToLineDist({ x: mouseX, y: mouseY }, v1, v2);
+            if (dist < threshold) {
                 return i;
             }
         }
         return null;
     }
 
-    /**
-     * Raycast against target mesh
-     * @param {number} mouseX - Normalized mouse X (-1 to 1)
-     * @param {number} mouseY - Normalized mouse Y (-1 to 1)
-     * @returns {THREE.Intersection|null}
-     */
-    raycast(mouseX, mouseY) {
+    // ========================================================================
+    // RAYCASTING
+    // ========================================================================
+
+    _raycast(normalizedX, normalizedY) {
         if (!this.targetMesh) return null;
 
-        this.raycaster.setFromCamera({ x: mouseX, y: mouseY }, this.camera);
+        this.raycaster.setFromCamera({ x: normalizedX, y: normalizedY }, this.camera);
         const intersects = this.raycaster.intersectObject(this.targetMesh, false);
-
         return intersects.length > 0 ? intersects[0] : null;
     }
 
-    /**
-     * Set target mesh for raycasting
-     * @param {THREE.Mesh} mesh
-     */
+    _getNormalizedCoords(screenX, screenY) {
+        const rect = this.renderCanvas.getBoundingClientRect();
+        return {
+            x: ((screenX - rect.left) / rect.width) * 2 - 1,
+            y: -((screenY - rect.top) / rect.height) * 2 + 1
+        };
+    }
+
     setTargetMesh(mesh) {
         this.targetMesh = mesh;
-    }
-
-    // ========================================================================
-    // MOUSE EVENT HANDLERS
-    // ========================================================================
-
-    /**
-     * Handle mouse down
-     * @param {MouseEvent} event
-     * @param {number} normalizedX - Normalized X (-1 to 1)
-     * @param {number} normalizedY - Normalized Y (-1 to 1)
-     */
-    onMouseDown(event, normalizedX, normalizedY) {
-        const mouseX = event.clientX;
-        const mouseY = event.clientY;
-
-        // Check for vertex hit
-        const vertexIndex = this.hitTestVertex(mouseX, mouseY);
-        if (vertexIndex !== null) {
-            this.draggingVertexIndex = vertexIndex;
-            this.dragStartPos = { x: mouseX, y: mouseY };
-            this._setState(LassoState.DRAGGING_VERTEX);
-            return;
-        }
-
-        // Check for segment hit
-        const segmentIndex = this.hitTestSegment(mouseX, mouseY);
-        if (segmentIndex !== null) {
-            this.draggingSegmentIndex = segmentIndex;
-            this.dragStartPos = { x: mouseX, y: mouseY };
-            this._setState(LassoState.DRAGGING_SEGMENT);
-            return;
-        }
-
-        // Add new vertex if in drawing mode
-        if (this.state === LassoState.DRAWING) {
-            const intersection = this.raycast(normalizedX, normalizedY);
-            if (intersection) {
-                this.addVertex(intersection.point);
-            }
-        }
-    }
-
-    /**
-     * Handle mouse move
-     * @param {MouseEvent} event
-     * @param {number} normalizedX - Normalized X (-1 to 1)
-     * @param {number} normalizedY - Normalized Y (-1 to 1)
-     */
-    onMouseMove(event, normalizedX, normalizedY) {
-        const mouseX = event.clientX;
-        const mouseY = event.clientY;
-
-        // Handle vertex dragging
-        if (this.state === LassoState.DRAGGING_VERTEX && this.draggingVertexIndex !== null) {
-            const intersection = this.raycast(normalizedX, normalizedY);
-            if (intersection) {
-                this.moveVertex(this.draggingVertexIndex, intersection.point);
-            }
-            return;
-        }
-
-        // Handle segment dragging
-        if (this.state === LassoState.DRAGGING_SEGMENT && this.draggingSegmentIndex !== null) {
-            // Move both vertices of the segment
-            const dx = mouseX - this.dragStartPos.x;
-            const dy = mouseY - this.dragStartPos.y;
-
-            // TODO: Implement proper segment dragging with world-space offset
-            this.dragStartPos = { x: mouseX, y: mouseY };
-            return;
-        }
-
-        // Update hover state
-        this.hoveredVertexIndex = this.hitTestVertex(mouseX, mouseY);
-        this.hoveredSegmentIndex = this.hoveredVertexIndex === null
-            ? this.hitTestSegment(mouseX, mouseY)
-            : null;
-
-        // Update highlight for drawing mode
-        if (this.state === LassoState.DRAWING && this.highlightMesh) {
-            const intersection = this.raycast(normalizedX, normalizedY);
-            if (intersection) {
-                this.highlightMesh.position.copy(intersection.point);
-                this.highlightMesh.visible = true;
-            } else {
-                this.highlightMesh.visible = false;
-            }
-        }
-
-        this._updateVisuals();
-    }
-
-    /**
-     * Handle mouse up
-     * @param {MouseEvent} event
-     */
-    onMouseUp(event) {
-        if (this.state === LassoState.DRAGGING_VERTEX) {
-            this.draggingVertexIndex = null;
-            this._setState(LassoState.EDITING);
-        }
-
-        if (this.state === LassoState.DRAGGING_SEGMENT) {
-            this.draggingSegmentIndex = null;
-            this._setState(LassoState.EDITING);
-        }
-    }
-
-    /**
-     * Handle key down
-     * @param {KeyboardEvent} event
-     */
-    onKeyDown(event) {
-        if (event.key === 'Enter') {
-            this.validate();
-        } else if (event.key === 'Escape') {
-            if (this.state === LassoState.DRAWING) {
-                this.stopDrawing();
-            } else {
-                this.clear();
-            }
-        } else if (event.key === 'Delete' || event.key === 'Backspace') {
-            if (this.hoveredVertexIndex !== null) {
-                this.removeVertex(this.hoveredVertexIndex);
-            } else if (this.vertices.length > 0) {
-                this.removeVertex(this.vertices.length - 1);
-            }
-        }
     }
 
     // ========================================================================
     // CLIPPING DATA
     // ========================================================================
 
-    /**
-     * Get SDF clipping data for shaders
-     * @returns {Object|null} Clipping data or null
-     */
     getClippingData() {
-        if (this.vertices.length < 2) return null;
+        const worldPositions = this.mode === LassoMode.POLYGONAL
+            ? this.vertices.map(v => v.worldPos.clone())
+            : this.freehand3DPath.map(p => p.clone());
 
-        const worldPositions = this.vertices.map(v => v.worldPos.clone());
+        if (worldPositions.length < 2) return null;
 
         // Calculate average point
         const avgPoint = new THREE.Vector3();
         worldPositions.forEach(p => avgPoint.add(p));
         avgPoint.divideScalar(worldPositions.length);
 
-        // Get plane normal (extrusion axis)
+        // Get plane normal
         const planeNormal = this.extrusionAxis
             ? this.extrusionAxis.clone()
             : this._getExtrusionAxisFromView();
+
+        // Calculate depth range
+        let minDepth = Infinity, maxDepth = -Infinity;
+        worldPositions.forEach(p => {
+            const depth = p.clone().sub(avgPoint).dot(planeNormal);
+            minDepth = Math.min(minDepth, depth);
+            maxDepth = Math.max(maxDepth, depth);
+        });
+
+        const depthRange = maxDepth - minDepth;
+        const depthPadding = depthRange * 0.5 + this.options.backPlaneMargin;
 
         return {
             vertices: worldPositions,
             planeNormal: planeNormal,
             planePoint: avgPoint,
             depthMin: 0.0,
-            depthMax: 1.0,
-            vertexCount: worldPositions.length
+            depthMax: depthPadding,
+            vertexCount: worldPositions.length,
+            clipMode: this.clipMode,
+            mode: this.mode
         };
     }
 
-    /**
-     * Update clipping on renderer
-     * @private
-     */
     _updateClipping() {
         const clipData = this.getClippingData();
 
@@ -730,39 +910,12 @@ export class LassoTool {
     // VISUAL UPDATES
     // ========================================================================
 
-    /**
-     * Update screen positions of all vertices
-     * @param {number} width - Viewport width
-     * @param {number} height - Viewport height
-     */
     updateScreenPositions(width, height) {
         this.vertices.forEach(v => {
             v.updateScreenPos(this.camera, width, height);
         });
     }
 
-    /**
-     * Create highlight mesh
-     * @private
-     */
-    _createHighlightMesh() {
-        const geometry = new THREE.SphereGeometry(0.02, 16, 16);
-        const material = new THREE.MeshBasicMaterial({
-            color: this.options.highlightColor,
-            transparent: true,
-            opacity: 0.6,
-            depthTest: false
-        });
-        this.highlightMesh = new THREE.Mesh(geometry, material);
-        this.highlightMesh.visible = false;
-        this.highlightMesh.renderOrder = 1000;
-        this.visualsGroup.add(this.highlightMesh);
-    }
-
-    /**
-     * Update visual elements
-     * @private
-     */
     _updateVisuals() {
         // Update vertex markers
         while (this.vertexMarkers.length < this.vertices.length) {
@@ -784,12 +937,10 @@ export class LassoTool {
             marker.material.dispose();
         }
 
-        // Update marker positions and colors
         this.vertices.forEach((vertex, i) => {
             const marker = this.vertexMarkers[i];
             marker.position.copy(vertex.worldPos);
 
-            // Highlight hovered vertex
             if (i === this.hoveredVertexIndex || i === this.draggingVertexIndex) {
                 marker.material.color.setHex(0xffff00);
                 marker.scale.setScalar(1.5);
@@ -799,16 +950,10 @@ export class LassoTool {
             }
         });
 
-        // Update line segments
         this._updateLineSegments();
     }
 
-    /**
-     * Update line segments
-     * @private
-     */
     _updateLineSegments() {
-        // Clear existing lines
         this.lineSegments.forEach(line => {
             this.visualsGroup.remove(line);
             line.geometry.dispose();
@@ -831,7 +976,9 @@ export class LassoTool {
 
             const geometry = new THREE.BufferGeometry().setFromPoints(points);
             const material = new THREE.LineBasicMaterial({
-                color: this.options.lineColor,
+                color: this.clipMode === ClipMode.SUBTRACT
+                    ? this.options.lineColor
+                    : this.options.lineColorAdd,
                 linewidth: 2,
                 depthTest: false
             });
@@ -843,10 +990,6 @@ export class LassoTool {
         }
     }
 
-    /**
-     * Clear all visual elements
-     * @private
-     */
     _clearVisuals() {
         this.vertexMarkers.forEach(marker => {
             this.visualsGroup.remove(marker);
@@ -867,23 +1010,12 @@ export class LassoTool {
     // HELPER METHODS
     // ========================================================================
 
-    /**
-     * Get extrusion axis from current camera view
-     * @returns {THREE.Vector3}
-     * @private
-     */
     _getExtrusionAxisFromView() {
         const dir = new THREE.Vector3();
         this.camera.getWorldDirection(dir);
         return dir.normalize();
     }
 
-    /**
-     * Get creation plane for current view
-     * @param {THREE.Vector3} point - Point on plane
-     * @returns {THREE.Plane}
-     * @private
-     */
     _getPlaneForCurrentView(point) {
         const normal = this._getExtrusionAxisFromView();
         const plane = new THREE.Plane();
@@ -892,14 +1024,158 @@ export class LassoTool {
     }
 
     // ========================================================================
-    // DISPOSAL
+    // PUBLIC API
     // ========================================================================
 
     /**
-     * Dispose of tool resources
+     * Get vertex count
      */
+    getVertexCount() {
+        return this.mode === LassoMode.POLYGONAL
+            ? this.vertices.length
+            : this.freehand3DPath.length;
+    }
+
+    /**
+     * Check if validated
+     */
+    isValidated() {
+        return this.validated;
+    }
+
+    // ========================================================================
+    // PUBLIC EVENT HANDLERS (for external integration)
+    // ========================================================================
+
+    /**
+     * Handle mouse down (called from external event listener)
+     * @param {MouseEvent} event - Mouse event
+     * @param {number} normalizedX - Normalized X (-1 to 1)
+     * @param {number} normalizedY - Normalized Y (-1 to 1)
+     */
+    onMouseDown(event, normalizedX, normalizedY) {
+        if (this.state === LassoState.IDLE) return;
+
+        const mouseX = event.clientX;
+        const mouseY = event.clientY;
+
+        if (this.mode === LassoMode.FREEHAND) {
+            this._startFreehandDrawing(mouseX, mouseY);
+        } else {
+            // Polygonal mode - check for vertex/segment hit first
+            const vertexIndex = this._hitTestVertex(mouseX, mouseY);
+            if (vertexIndex !== null) {
+                this.draggingVertexIndex = vertexIndex;
+                this.dragStartPos = { x: mouseX, y: mouseY };
+                this._setState(LassoState.DRAGGING_VERTEX);
+                return;
+            }
+
+            const segmentIndex = this._hitTestSegment(mouseX, mouseY);
+            if (segmentIndex !== null) {
+                this.draggingSegmentIndex = segmentIndex;
+                this.dragStartPos = { x: mouseX, y: mouseY };
+                this._setState(LassoState.DRAGGING_SEGMENT);
+                return;
+            }
+
+            // Add new vertex
+            const intersection = this._raycast(normalizedX, normalizedY);
+            if (intersection) {
+                this._addVertex(intersection.point);
+            }
+        }
+    }
+
+    /**
+     * Handle mouse move (called from external event listener)
+     * @param {MouseEvent} event - Mouse event
+     * @param {number} normalizedX - Normalized X (-1 to 1)
+     * @param {number} normalizedY - Normalized Y (-1 to 1)
+     */
+    onMouseMove(event, normalizedX, normalizedY) {
+        if (this.state === LassoState.IDLE) return;
+
+        const mouseX = event.clientX;
+        const mouseY = event.clientY;
+
+        if (this.mode === LassoMode.FREEHAND) {
+            if (this.isDrawingFreehand) {
+                this._continueFreehandDrawing(mouseX, mouseY);
+            }
+        } else {
+            // Polygonal mode
+            if (this.state === LassoState.DRAGGING_VERTEX && this.draggingVertexIndex !== null) {
+                const intersection = this._raycast(normalizedX, normalizedY);
+                if (intersection) {
+                    this._moveVertex(this.draggingVertexIndex, intersection.point);
+                }
+                return;
+            }
+
+            // Update hover state and highlight
+            this.hoveredVertexIndex = this._hitTestVertex(mouseX, mouseY);
+
+            if (this.state === LassoState.DRAWING && this.highlightMesh) {
+                const intersection = this._raycast(normalizedX, normalizedY);
+                if (intersection) {
+                    this.highlightMesh.position.copy(intersection.point);
+                    this.highlightMesh.visible = true;
+                } else {
+                    this.highlightMesh.visible = false;
+                }
+            }
+
+            this._updateVisuals();
+        }
+    }
+
+    /**
+     * Handle mouse up (called from external event listener)
+     * @param {MouseEvent} event - Mouse event
+     */
+    onMouseUp(event) {
+        if (this.mode === LassoMode.FREEHAND) {
+            this._endFreehandDrawing();
+        } else {
+            if (this.state === LassoState.DRAGGING_VERTEX) {
+                this.draggingVertexIndex = null;
+                this._setState(LassoState.EDITING);
+            }
+            if (this.state === LassoState.DRAGGING_SEGMENT) {
+                this.draggingSegmentIndex = null;
+                this._setState(LassoState.EDITING);
+            }
+        }
+    }
+
+    /**
+     * Handle key down (called from external event listener)
+     * @param {KeyboardEvent} event - Keyboard event
+     */
+    onKeyDown(event) {
+        if (event.key === 'Enter') {
+            this.validate();
+        } else if (event.key === 'Escape') {
+            if (this.state === LassoState.DRAWING) {
+                this.stopDrawing();
+            } else {
+                this.clear();
+            }
+        } else if (event.key === 'Delete' || event.key === 'Backspace') {
+            if (this.mode === LassoMode.POLYGONAL && this.hoveredVertexIndex !== null) {
+                this._removeVertex(this.hoveredVertexIndex);
+            }
+        }
+    }
+
+    // ========================================================================
+    // DISPOSAL
+    // ========================================================================
+
     dispose() {
         this.clear();
+        this._detachEvents();
 
         if (this.highlightMesh) {
             this.visualsGroup.remove(this.highlightMesh);
@@ -909,6 +1185,11 @@ export class LassoTool {
         }
 
         this.scene.remove(this.visualsGroup);
+
+        if (this.overlayCanvas && this.overlayCanvas.parentNode) {
+            this.overlayCanvas.parentNode.removeChild(this.overlayCanvas);
+        }
+
         log.info('LassoTool disposed');
     }
 }
