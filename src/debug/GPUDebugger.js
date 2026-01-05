@@ -143,12 +143,8 @@ class GPUDebugger {
                 summary.drawCalls++;
             }
 
-            // Extract uniform values
-            if (cmd.name === 'uniform1f' || cmd.name === 'uniform2f' ||
-                cmd.name === 'uniform3f' || cmd.name === 'uniform4f' ||
-                cmd.name === 'uniform1fv' || cmd.name === 'uniform2fv' ||
-                cmd.name === 'uniform3fv' || cmd.name === 'uniform4fv' ||
-                cmd.name === 'uniformMatrix4fv') {
+            // Extract uniform values (floats, ints, and matrices)
+            if (cmd.name && cmd.name.startsWith('uniform')) {
                 const uniformInfo = this.extractUniformInfo(cmd);
                 if (uniformInfo) {
                     summary.uniforms[uniformInfo.name] = uniformInfo.value;
@@ -190,24 +186,58 @@ class GPUDebugger {
      * @returns {Object|null} - Uniform name and value
      */
     extractUniformInfo(cmd) {
-        if (!cmd.args || cmd.args.length < 2) return null;
+        // Spector.js uses 'commandArguments', not 'args'
+        const args = cmd.commandArguments;
+        if (!args || args.length < 2) return null;
 
-        const location = cmd.args[0];
+        const location = args[0];
         const name = location?.__SPECTOR_Object_TAG?.displayText ||
                      location?.__SPECTOR_Metadata?.name ||
-                     'unknown';
+                     `uniform_${location?.__SPECTOR_Object_TAG?.id || 'unknown'}`;
 
         // Get value(s)
         let value;
         if (cmd.name.includes('Matrix')) {
-            value = Array.from(cmd.args[2] || []);
+            value = this._extractArrayValue(args[2]);
         } else if (cmd.name.endsWith('v')) {
-            value = Array.from(cmd.args[1] || []);
+            value = this._extractArrayValue(args[1]);
         } else {
-            value = cmd.args.slice(1);
+            value = args.slice(1);
         }
 
         return { name, value };
+    }
+
+    /**
+     * Extract array value, handling Spector.js "Array Length: X" optimization
+     * @param {*} arg - The argument to extract
+     * @returns {Array|string} - Array of values or description string
+     */
+    _extractArrayValue(arg) {
+        if (!arg) return [];
+
+        // If it's a string like "Array Length: 768", return as description
+        if (typeof arg === 'string') {
+            return arg; // Keep as descriptive string
+        }
+
+        // If it's already an array with numeric values, return it
+        if (Array.isArray(arg) && (arg.length === 0 || typeof arg[0] === 'number')) {
+            return arg;
+        }
+
+        // Try Array.from for typed arrays
+        try {
+            const arr = Array.from(arg);
+            // Check if result looks like character array from string conversion
+            if (arr.length > 0 && typeof arr[0] === 'string' && arr[0].length === 1) {
+                // This was a string split into chars, rejoin it
+                return arr.join('');
+            }
+            return arr;
+        } catch (e) {
+            return [arg];
+        }
     }
 
     /**
