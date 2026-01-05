@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Trajectory Debug Test</title>
+</head>
+<body>
+    <h1>Bird Trajectory Debug Test</h1>
+    <div id="results"></div>
+    <iframe id="testFrame" src="http://localhost/prism/yelkouan_tracking.html" width="1200" height="800" style="border: 1px solid black;"></iframe>
+
+    <script>
+        const resultsDiv = document.getElementById('results');
+
+        function log(message) {
+            const p = document.createElement('p');
+            p.textContent = message;
+            resultsDiv.appendChild(p);
+            console.log(message);
+        }
+
+        // Wait for iframe to load
+        window.addEventListener('load', () => {
+            log('Iframe loaded, waiting 10 seconds...');
+
+            setTimeout(() => {
+                try {
+                    const iframe = document.getElementById('testFrame');
+                    const iframeWindow = iframe.contentWindow;
+                    const iframeDoc = iframe.contentDocument || iframe.contentWindow.document;
+
+                    log('=== Starting Diagnostics ===');
+
+                    // Check 1: birdTrackingState exists
+                    if (iframeWindow.birdTrackingState) {
+                        log('✓ birdTrackingState exists');
+
+                        // Check 2: trajectoryLines has entries
+                        const trajectoryKeys = Object.keys(iframeWindow.birdTrackingState.trajectoryLines);
+                        log(`✓ trajectoryLines count: ${trajectoryKeys.length}`);
+
+                        if (trajectoryKeys.length > 0) {
+                            // Check 3: Visibility and type of trajectory lines
+                            const visibilityInfo = Object.entries(iframeWindow.birdTrackingState.trajectoryLines).map(([key, t]) => {
+                                return {
+                                    key: key,
+                                    visible: t.line ? t.line.visible : 'no line object',
+                                    type: t.line ? t.line.type : 'no line object',
+                                    isLine2: t.line ? t.line.isLine2 : false,
+                                    hasGeometry: t.geometry ? true : false,
+                                    hasMaterial: t.material ? true : false
+                                };
+                            });
+
+                            log('=== Trajectory Lines Details ===');
+                            visibilityInfo.forEach(info => {
+                                log(`${info.key}: visible=${info.visible}, type=${info.type}, isLine2=${info.isLine2}, hasGeometry=${info.hasGeometry}, hasMaterial=${info.hasMaterial}`);
+                            });
+
+                            // Check 4: Try to get geometry positions from first trajectory
+                            const firstKey = trajectoryKeys[0];
+                            const firstTraj = iframeWindow.birdTrackingState.trajectoryLines[firstKey];
+                            if (firstTraj && firstTraj.geometry) {
+                                const positions = firstTraj.geometry.attributes.position;
+                                if (positions) {
+                                    log(`✓ First trajectory geometry positions count: ${positions.count}`);
+                                    log(`  First few positions: [${Array.from(positions.array.slice(0, 12)).join(', ')}]`);
+                                } else {
+                                    log('✗ First trajectory has no position attribute');
+                                }
+                            } else {
+                                log('✗ First trajectory has no geometry');
+                            }
+                        }
+
+                        // Check 5: Data loaded status
+                        log(`Data loaded: ${iframeWindow.birdTrackingState.dataLoaded}`);
+                        log(`All data count: ${iframeWindow.birdTrackingState.allData ? iframeWindow.birdTrackingState.allData.length : 0}`);
+                        log(`Individuals count: ${Object.keys(iframeWindow.birdTrackingState.dataByIndividual).length}`);
+                        log(`Current progress: ${iframeWindow.birdTrackingState.currentProgress}`);
+                        log(`Visible points cache: ${JSON.stringify(iframeWindow.birdTrackingState.visiblePointsCache)}`);
+
+                    } else {
+                        log('✗ birdTrackingState does not exist');
+                    }
+
+                    // Check 6: Console errors
+                    log('=== Checking Console (manual inspection required) ===');
+
+                    // Check 7: Visualizer settings
+                    if (iframeWindow.visualizers && iframeWindow.visualizers.length > 0) {
+                        const viz = iframeWindow.visualizers[0];
+                        log('=== Visualizer[0] Settings ===');
+                        log(`useGPU: ${viz.settings.useGPU}`);
+                        log(`opacity: ${viz.settings.opacity}`);
+                        log(`scaleY: ${viz.settings.scaleY}`);
+                        log(`show: ${viz.settings.show}`);
+                    } else {
+                        log('✗ No visualizers found');
+                    }
+
+                    // Check 8: Line2 usage
+                    log('=== Checking Line2 Import ===');
+                    if (iframeWindow.THREE && iframeWindow.THREE.Line2) {
+                        log('✓ Line2 is available in THREE namespace');
+                    } else {
+                        log('✗ Line2 not found in THREE namespace (this is expected - it\'s imported separately)');
+                    }
+
+                } catch (error) {
+                    log(`✗ Error during diagnostics: ${error.message}`);
+                    log(`Error stack: ${error.stack}`);
+                }
+            }, 10000);
+        });
+    </script>
+</body>
+</html>

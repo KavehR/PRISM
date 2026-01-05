@@ -1,0 +1,1618 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <title>PRISM - Scientific Visualization Platform</title>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, user-scalable=no, minimum-scale=1.0, maximum-scale=1.0">
+    <link rel="stylesheet" href="src/ui/styles/main.css">
+    <link rel="stylesheet" href="./libs/grapick-master/dist/grapick.min.css">
+    <style>
+        #canvas-container {
+            position: fixed;
+            top: 28px;
+            left: 0;
+            right: 300px;
+            bottom: 0;
+            overflow: hidden;
+        }
+        #status-bar {
+            position: fixed;
+            bottom: 0;
+            left: 0;
+            right: 0;
+            height: 24px;
+            background: rgba(20, 20, 35, 0.95);
+            border-top: 1px solid #333355;
+            display: flex;
+            align-items: center;
+            padding: 0 15px;
+            font-size: 11px;
+            color: #888;
+            z-index: 1000;
+        }
+        #status-bar .status-item {
+            margin-right: 20px;
+        }
+        #status-bar .status-value {
+            color: #4fc3f7;
+        }
+        .no-data-message {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            text-align: center;
+            color: #666;
+        }
+        .no-data-message h2 {
+            color: #4fc3f7;
+            margin-bottom: 15px;
+            font-weight: normal;
+        }
+        .no-data-message p {
+            margin-bottom: 10px;
+            line-height: 1.6;
+        }
+        .no-data-message code {
+            background: #252540;
+            padding: 2px 6px;
+            border-radius: 3px;
+            color: #81d4fa;
+        }
+
+        /* Gradient Editor Styles */
+        #gradient-editor-container {
+            position: fixed;
+            bottom: 40px;
+            left: 50%;
+            transform: translateX(-50%);
+            width: 45vw;
+            max-width: 800px;
+            min-width: 400px;
+            padding: 15px;
+            padding-bottom: 45px; /* Extra space for temperature labels */
+            background: rgba(20, 20, 35, 0.95);
+            border: 1px solid #333355;
+            border-radius: 5px;
+            z-index: 500;
+        }
+
+        #gradient-editor-title {
+            color: #4fc3f7;
+            margin-bottom: 10px;
+            font-size: 12px;
+            text-align: center;
+        }
+
+        #gradient-editor {
+            width: 100%;
+            height: 30px;
+            position: relative; /* Required for absolute positioning of temp-labels */
+        }
+
+        .grp-handler-close {
+            display: none !important;
+        }
+
+        .grp-handler {
+            width: 14px !important;
+            height: 14px !important;
+            margin-left: -7px !important;
+            margin-top: 8px !important;
+            cursor: grab !important;
+        }
+
+        .grp-handler:active {
+            cursor: grabbing !important;
+        }
+
+        .temp-label {
+            position: absolute;
+            font-size: 10px;
+            color: #aaa;
+            transform: translateX(-50%);
+            pointer-events: none;
+            white-space: nowrap;
+        }
+
+        /* Corner labels for coordinates */
+        .corner-label {
+            color: #fff;
+            font-size: 11px;
+            font-family: monospace;
+            background: rgba(0, 0, 0, 0.7);
+            padding: 3px 6px;
+            border-radius: 3px;
+            white-space: nowrap;
+            pointer-events: none;
+        }
+
+        /* Navigation info overlay */
+        #nav-info {
+            position: fixed;
+            bottom: 30px;
+            left: 10px;
+            color: #666;
+            font-size: 10px;
+            font-family: monospace;
+            z-index: 100;
+        }
+    </style>
+</head>
+<body>
+    <div id="canvas-container">
+        <div class="no-data-message" id="no-data-message">
+            <h2>Loading Data...</h2>
+            <p>Please wait while the volumetric data loads</p>
+        </div>
+    </div>
+
+    <div id="status-bar">
+        <span class="status-item">FPS: <span class="status-value" id="fps-value">--</span></span>
+        <span class="status-item">Mode: <span class="status-value" id="mode-value">Planar</span></span>
+        <span class="status-item">Data: <span class="status-value" id="data-value">Loading...</span></span>
+    </div>
+
+    <div id="gradient-editor-container">
+        <div id="gradient-editor-title">Temperature Anomaly Color Gradient (-400K to +400K)</div>
+        <div id="gradient-editor"></div>
+    </div>
+
+    <div id="nav-info">Arrow keys: navigate | +/-: zoom</div>
+
+    <script src="./libs/grapick-master/dist/grapick.min.js"></script>
+
+    <script type="importmap">
+    {
+        "imports": {
+            "three": "./libs/three.js-master/build/three.module.min.js",
+            "three/addons/": "./libs/three.js-master/examples/jsm/"
+        }
+    }
+    </script>
+
+    <script type="module">
+        // ====================================================================
+        // IMPORTS
+        // ====================================================================
+        import * as THREE from 'three';
+        import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+        import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
+
+        // PRISM Core
+        import { createLogger, setLogLevel, LogLevel } from './src/utils/Logger.js';
+        import { eventBus } from './src/utils/EventBus.js';
+
+        // PRISM UI
+        import { SplashScreen } from './src/ui/components/SplashScreen.js';
+        import { MenuBar } from './src/ui/components/MenuBar.js';
+        import { ControlPanel } from './src/ui/components/ControlPanel.js';
+        import { PerformanceMonitor } from './src/ui/components/PerformanceMonitor.js';
+
+        // PRISM Data
+        import { VolumetricDataLoader, KNOWN_DATASETS } from './src/data/loaders/VolumetricDataLoader.js';
+
+        // PRISM Rendering
+        import { VolumeRenderer } from './src/rendering/renderers/VolumeRenderer.js?v=8';
+        import { CoastlineRenderer } from './src/rendering/renderers/CoastlineRenderer.js';
+        import { LassoTool } from './src/ui/tools/LassoTool.js';
+
+        setLogLevel(LogLevel.DEBUG);
+        const log = createLogger('PRISM-App');
+
+        // ====================================================================
+        // APPLICATION STATE
+        // ====================================================================
+        // Expose APP globally for debugging
+        window.APP = window.APP || {};
+        const APP = window.APP;
+        Object.assign(APP, {
+            renderer: null,
+            scene: null,
+            camera: null,
+            controls: null,
+            volumeRenderer: null,
+            coastlineRenderer: null,
+            lassoTool: null,
+            controlPanel: null,
+            menuBar: null,
+            perfMonitor: null,
+            dataLoader: new VolumetricDataLoader(),
+            volumeData: null,
+            volumeTexture: null,
+            gradientTexture: null,
+            running: false,
+            frameCount: 0,
+            lastFpsUpdate: 0,
+
+            // CSS2D Renderer for labels
+            labelRenderer: null,
+            cornerLabels: [],
+
+            // World data constants
+            WORLD_SIZE: { x: 720, y: 360, z: 29 },
+            DATA_EXTENTS: {
+                lonMin: -179.75,
+                lonMax: 179.75,
+                latMin: -89.75,
+                latMax: 89.75
+            },
+
+            // Volume mesh scale (matches mesh dimensions)
+            VOLUME_SCALE: { x: 1.0, y: 0.5, z: 0.5 },
+
+            // Viewport/navigation state
+            sourceRegion: {
+                offsetX: 0,
+                offsetY: 0,
+                offsetZ: 0,
+                sizeX: 720,
+                sizeY: 360,
+                sizeZ: 29
+            },
+            viewportSize: { x: 720, y: 360, z: 29 },
+            fractionalOffsetX: 0.0,
+            fractionalOffsetY: 0.0,
+
+            // Keyboard state
+            keys: {},
+            moveSpeed: 0.5,
+
+            // Full world data reference
+            worldData: null,
+
+            // Full world texture for spherical mode (720x360x29)
+            sphericalTexture: null,
+
+            // Threshold/gradient state
+            rangeMin: 0.1,
+            rangeMax: 0.9,
+            thresholdToMaterial: false
+        });
+
+        // ====================================================================
+        // SPLASH SCREEN
+        // ====================================================================
+        const splash = new SplashScreen({
+            logoUrl: 'logo/prism_logo_animated.mp4',
+            logoType: 'video',
+            title: 'CIESM PRISM',
+            subtitle: 'Platform for Real-time Interactive Scientific Multi-dimensional visualization'
+        });
+
+        splash.show();
+
+        // ====================================================================
+        // INITIALIZATION
+        // ====================================================================
+        async function initialize() {
+            try {
+                splash.setProgress(10, 'Loading Three.js...');
+                await sleep(200);
+
+                splash.setProgress(20, 'Creating renderer...');
+                initRenderer();
+                await sleep(100);
+
+                splash.setProgress(35, 'Setting up scene...');
+                initScene();
+                await sleep(100);
+
+                splash.setProgress(50, 'Creating gradient textures...');
+                initTextures();
+                await sleep(100);
+
+                splash.setProgress(60, 'Initializing volume renderer...');
+                initVolumeRenderer();
+                await sleep(100);
+
+                splash.setProgress(70, 'Initializing coastline renderer...');
+                await initCoastlineRenderer();
+                await sleep(100);
+
+                splash.setProgress(80, 'Setting up lasso tool...');
+                initLassoTool();
+                await sleep(100);
+
+                splash.setProgress(88, 'Creating control panel...');
+                initControlPanel();
+                await sleep(100);
+
+                splash.setProgress(95, 'Setting up menu bar...');
+                initMenuBar();
+                await sleep(100);
+
+                // Initialize Performance Monitor (hidden by default)
+                initPerformanceMonitor();
+
+                splash.setProgress(100, 'Ready!');
+                await sleep(300);
+
+                await splash.hide();
+                startRenderLoop();
+
+                // Initialize corner labels and keyboard controls
+                createCornerLabels();
+                setupKeyboardControls();
+
+                log.info('PRISM Application initialized');
+
+                // Auto-load test data
+                await autoLoadTestData();
+
+            } catch (error) {
+                log.error('Initialization failed:', error);
+                splash.setStatus(`Error: ${error.message}`);
+            }
+        }
+
+        function sleep(ms) {
+            return new Promise(resolve => setTimeout(resolve, ms));
+        }
+
+        // ====================================================================
+        // AUTO-LOAD TEST DATA
+        // ====================================================================
+        async function autoLoadTestData() {
+            log.info('Auto-loading test data: data/sat_world.bin');
+            document.getElementById('data-value').textContent = 'Loading...';
+
+            try {
+                const response = await fetch('data/sat_world.bin');
+                if (!response.ok) {
+                    throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+                }
+
+                const arrayBuffer = await response.arrayBuffer();
+                log.info('Binary loaded, bytes:', arrayBuffer.byteLength);
+
+                // Parse binary: 4-byte header (uint32 count) + Float32Array data
+                const headerView = new DataView(arrayBuffer);
+                const dataCount = headerView.getUint32(0, true);
+                log.info('Binary header - data count:', dataCount);
+
+                // Create Float32Array view starting after 4-byte header
+                // Data is pre-normalized in the binary file (0-1 range)
+                const data = new Float32Array(arrayBuffer, 4);
+                log.info('Data array created, length:', data.length);
+
+                // Check data statistics
+                let min = Infinity, max = -Infinity, sum = 0;
+                for (let i = 0; i < data.length; i++) {
+                    if (data[i] < min) min = data[i];
+                    if (data[i] > max) max = data[i];
+                    sum += data[i];
+                }
+                log.info('Data stats:', { min, max, mean: sum / data.length });
+
+                // Re-normalize data to full 0-1 range for better visualization
+                const range = max - min;
+                const normalizedData = new Float32Array(data.length);
+                if (range > 0.001) {
+                    for (let i = 0; i < data.length; i++) {
+                        normalizedData[i] = (data[i] - min) / range;
+                    }
+                    log.info('Data re-normalized from', { originalMin: min, originalMax: max }, 'to 0-1 range');
+                } else {
+                    // Data is constant, just use as-is
+                    normalizedData.set(data);
+                    log.warn('Data has near-zero range, using as-is');
+                }
+
+                // Store full world data for navigation
+                APP.worldData = normalizedData;
+                log.info('World data stored for navigation');
+
+                // Set initial viewport to Cyprus area (29°E-37°E, 32°N-37°N)
+                setViewportFromGeo(29, 37, 32, 37);
+
+                // Extract viewport data for initial display
+                const viewportData = extractViewportData();
+                const dims = {
+                    x: APP.viewportSize.x,
+                    y: APP.viewportSize.y,
+                    z: APP.viewportSize.z
+                };
+                log.info('Viewport dimensions:', dims);
+
+                // Create 3D texture with viewport data
+                APP.volumeTexture = new THREE.Data3DTexture(viewportData, dims.x, dims.y, dims.z);
+                APP.volumeTexture.format = THREE.RedFormat;
+                APP.volumeTexture.type = THREE.FloatType;
+                APP.volumeTexture.minFilter = THREE.LinearFilter;
+                APP.volumeTexture.magFilter = THREE.LinearFilter;
+                APP.volumeTexture.unpackAlignment = 1;
+                APP.volumeTexture.needsUpdate = true;
+
+                log.info('3D texture created:', {
+                    format: APP.volumeTexture.format,
+                    type: APP.volumeTexture.type,
+                    width: APP.volumeTexture.image.width,
+                    height: APP.volumeTexture.image.height,
+                    depth: APP.volumeTexture.image.depth
+                });
+
+                // Create full-world spherical texture (720x360x29)
+                // This is used when switching to spherical mode to show the entire globe
+                APP.sphericalTexture = new THREE.Data3DTexture(
+                    APP.worldData,
+                    APP.WORLD_SIZE.x,
+                    APP.WORLD_SIZE.y,
+                    APP.WORLD_SIZE.z
+                );
+                APP.sphericalTexture.format = THREE.RedFormat;
+                APP.sphericalTexture.type = THREE.FloatType;
+                APP.sphericalTexture.minFilter = THREE.LinearFilter;
+                APP.sphericalTexture.magFilter = THREE.LinearFilter;
+                APP.sphericalTexture.unpackAlignment = 1;
+                APP.sphericalTexture.needsUpdate = true;
+                log.info('Spherical texture created (full world):', {
+                    width: APP.WORLD_SIZE.x,
+                    height: APP.WORLD_SIZE.y,
+                    depth: APP.WORLD_SIZE.z
+                });
+
+                // Apply to volume renderer
+                if (APP.volumeRenderer) {
+                    APP.volumeRenderer.setVolumeTexture(APP.volumeTexture);
+
+                    // CRITICAL: Set root group visible first (this was the bug!)
+                    if (APP.volumeRenderer.root) {
+                        APP.volumeRenderer.root.visible = true;
+                    }
+
+                    // Set mesh visibility based on current projection
+                    if (APP.volumeRenderer.meshPlanar) {
+                        APP.volumeRenderer.meshPlanar.visible = APP.volumeRenderer.projection === 'planar';
+                        // Mesh centered at origin (like world_temp_v7.html)
+                        APP.volumeRenderer.meshPlanar.position.set(0, 0, 0);
+                    }
+                    if (APP.volumeRenderer.meshSpherical) {
+                        APP.volumeRenderer.meshSpherical.visible = APP.volumeRenderer.projection === 'spherical';
+                    }
+
+                    // Set initial range to show all data
+                    APP.volumeRenderer.setRangeMin(0.0);
+                    APP.volumeRenderer.setRangeMax(1.0);
+
+                    log.info('Volume texture applied, root and meshes made visible');
+                }
+
+                if (APP.coastlineRenderer) {
+                    APP.coastlineRenderer.visible = true;
+                }
+
+                // Hide "no data" message
+                document.getElementById('no-data-message').style.display = 'none';
+                document.getElementById('data-value').textContent = `sat_world.bin (${dims.x}x${dims.y}x${dims.z})`;
+
+                // Update mesh scale, corner labels, and coastlines with initial viewport
+                updateMeshScale();
+                updateCornerLabels();
+                updateCoastlines();
+
+                log.info('Test data loaded successfully');
+
+            } catch (error) {
+                log.error('Failed to load test data:', error);
+                document.getElementById('data-value').textContent = 'Error: ' + error.message;
+                document.getElementById('no-data-message').innerHTML = `
+                    <h2>Failed to Load Data</h2>
+                    <p>${error.message}</p>
+                `;
+            }
+        }
+
+        // ====================================================================
+        // COORDINATE CONVERSION HELPERS
+        // ====================================================================
+        const lonToX = (lonDeg) => {
+            const lonRange = APP.DATA_EXTENTS.lonMax - APP.DATA_EXTENTS.lonMin;
+            const x = Math.floor(((lonDeg - APP.DATA_EXTENTS.lonMin) / lonRange) * APP.WORLD_SIZE.x);
+            return Math.max(0, Math.min(APP.WORLD_SIZE.x - 1, x));
+        };
+
+        const latToY = (latDeg) => {
+            const latRange = APP.DATA_EXTENTS.latMax - APP.DATA_EXTENTS.latMin;
+            const y = Math.floor(((APP.DATA_EXTENTS.latMax - latDeg) / latRange) * APP.WORLD_SIZE.y);
+            return Math.max(0, Math.min(APP.WORLD_SIZE.y - 1, y));
+        };
+
+        const xToLon = (x) => {
+            const lonRange = APP.DATA_EXTENTS.lonMax - APP.DATA_EXTENTS.lonMin;
+            return APP.DATA_EXTENTS.lonMin + (x + 0.5) * (lonRange / APP.WORLD_SIZE.x);
+        };
+
+        const yToLat = (y) => {
+            const latRange = APP.DATA_EXTENTS.latMax - APP.DATA_EXTENTS.latMin;
+            return APP.DATA_EXTENTS.latMax - (y + 0.5) * (latRange / APP.WORLD_SIZE.y);
+        };
+
+        // ====================================================================
+        // VIEWPORT FUNCTIONS
+        // ====================================================================
+        function setViewportFromGeo(lonMin, lonMax, latMin, latMax) {
+            APP.fractionalOffsetX = 0.0;
+            APP.fractionalOffsetY = 0.0;
+
+            const x0 = lonToX(lonMin);
+            const x1 = lonToX(lonMax);
+            const yTop = latToY(latMax);
+            const yBottom = latToY(latMin);
+            const xMin = Math.min(x0, x1);
+            const xMax = Math.max(x0, x1);
+            const yMin = Math.min(yTop, yBottom);
+            const yMax = Math.max(yTop, yBottom);
+
+            APP.sourceRegion.offsetX = xMin;
+            APP.sourceRegion.offsetY = yMin;
+            APP.sourceRegion.offsetZ = 0;
+            APP.sourceRegion.sizeX = Math.max(1, xMax - xMin);
+            APP.sourceRegion.sizeY = Math.max(1, yMax - yMin);
+            APP.sourceRegion.sizeZ = APP.WORLD_SIZE.z;
+
+            APP.viewportSize.x = APP.sourceRegion.sizeX;
+            APP.viewportSize.y = APP.sourceRegion.sizeY;
+            APP.viewportSize.z = APP.sourceRegion.sizeZ;
+
+            log.info('Viewport set:', {
+                lon: [lonMin, lonMax],
+                lat: [latMin, latMax],
+                offset: [APP.sourceRegion.offsetX, APP.sourceRegion.offsetY],
+                size: [APP.viewportSize.x, APP.viewportSize.y, APP.viewportSize.z]
+            });
+        }
+
+        function extractViewportData() {
+            if (!APP.worldData) return null;
+
+            const { offsetX, offsetY, offsetZ, sizeX, sizeY, sizeZ } = APP.sourceRegion;
+            const data = new Float32Array(sizeX * sizeY * sizeZ);
+
+            for (let z = 0; z < sizeZ; z++) {
+                for (let y = 0; y < sizeY; y++) {
+                    for (let x = 0; x < sizeX; x++) {
+                        const srcX = offsetX + x;
+                        const srcY = offsetY + y;
+                        const srcZ = offsetZ + z;
+                        const srcIdx = srcZ * APP.WORLD_SIZE.x * APP.WORLD_SIZE.y + srcY * APP.WORLD_SIZE.x + srcX;
+                        const dstIdx = z * sizeX * sizeY + y * sizeX + x;
+                        data[dstIdx] = APP.worldData[srcIdx] || 0;
+                    }
+                }
+            }
+
+            return data;
+        }
+
+        function recreateTexture() {
+            if (!APP.worldData || !APP.volumeRenderer) return;
+
+            const viewportData = extractViewportData();
+            if (!viewportData) return;
+
+            // Create new 3D texture with viewport data
+            APP.volumeTexture = new THREE.Data3DTexture(
+                viewportData,
+                APP.viewportSize.x,
+                APP.viewportSize.y,
+                APP.viewportSize.z
+            );
+            APP.volumeTexture.format = THREE.RedFormat;
+            APP.volumeTexture.type = THREE.FloatType;
+            APP.volumeTexture.minFilter = THREE.LinearFilter;
+            APP.volumeTexture.magFilter = THREE.LinearFilter;
+            APP.volumeTexture.unpackAlignment = 1;
+            APP.volumeTexture.needsUpdate = true;
+
+            APP.volumeRenderer.setVolumeTexture(APP.volumeTexture);
+
+            // Update mesh scale, corner labels, and coastlines
+            updateMeshScale();
+            updateCornerLabels();
+            updateCoastlines();
+
+            log.info('Texture recreated:', APP.viewportSize);
+        }
+
+        // ====================================================================
+        // CORNER LABELS
+        // ====================================================================
+        function initLabelRenderer() {
+            const container = document.getElementById('canvas-container');
+            APP.labelRenderer = new CSS2DRenderer();
+            APP.labelRenderer.setSize(container.clientWidth, container.clientHeight);
+            APP.labelRenderer.domElement.style.position = 'absolute';
+            APP.labelRenderer.domElement.style.top = '0';
+            APP.labelRenderer.domElement.style.left = '0';
+            APP.labelRenderer.domElement.style.pointerEvents = 'none';
+            container.appendChild(APP.labelRenderer.domElement);
+        }
+
+        function createCornerLabels() {
+            // Remove existing labels
+            APP.cornerLabels.forEach(label => APP.scene.remove(label));
+            APP.cornerLabels = [];
+
+            // Create 4 corner labels (TL, TR, BL, BR)
+            // Positions will be set in updateCornerLabels based on viewport aspect ratio
+            const corners = ['TL', 'TR', 'BL', 'BR'];
+
+            corners.forEach(name => {
+                const div = document.createElement('div');
+                div.className = 'corner-label';
+                div.textContent = 'Loading...';
+
+                const label = new CSS2DObject(div);
+                label.userData.corner = name;
+                APP.cornerLabels.push(label);
+                APP.scene.add(label);
+            });
+
+            updateCornerLabels();
+        }
+
+        function updateCornerLabels() {
+            if (APP.cornerLabels.length === 0) return;
+
+            // Hide labels in spherical mode
+            if (APP.volumeRenderer && APP.volumeRenderer.projection === 'spherical') {
+                APP.cornerLabels.forEach(label => label.visible = false);
+                return;
+            }
+
+            // Show labels in planar mode
+            APP.cornerLabels.forEach(label => label.visible = true);
+
+            // Get viewport bounds in geographic coordinates
+            const viewportLonMin = xToLon(APP.sourceRegion.offsetX);
+            const viewportLonMax = xToLon(APP.sourceRegion.offsetX + APP.sourceRegion.sizeX - 1);
+            const viewportLatMax = yToLat(APP.sourceRegion.offsetY);
+            const viewportLatMin = yToLat(APP.sourceRegion.offsetY + APP.sourceRegion.sizeY - 1);
+
+            // Calculate displayed bounds with fractional offsets
+            const lonRangeDeg = viewportLonMax - viewportLonMin;
+            const latRangeDeg = viewportLatMax - viewportLatMin;
+            const pixelSizeLon = lonRangeDeg / APP.sourceRegion.sizeX;
+            const pixelSizeLat = latRangeDeg / APP.sourceRegion.sizeY;
+
+            const displayedLonMin = viewportLonMin + APP.fractionalOffsetX * pixelSizeLon;
+            const displayedLonMax = viewportLonMax + APP.fractionalOffsetX * pixelSizeLon;
+            const displayedLatMin = viewportLatMin + APP.fractionalOffsetY * pixelSizeLat;
+            const displayedLatMax = viewportLatMax + APP.fractionalOffsetY * pixelSizeLat;
+
+            // Calculate geographic aspect ratio and mesh scaling
+            const geoAspectRatio = lonRangeDeg / latRangeDeg;
+            const meshAspectRatio = APP.VOLUME_SCALE.x / APP.VOLUME_SCALE.z;
+
+            let scaleX, scaleZ;
+            if (geoAspectRatio > meshAspectRatio) {
+                scaleX = APP.VOLUME_SCALE.x;
+                scaleZ = scaleX / geoAspectRatio;
+            } else {
+                scaleZ = APP.VOLUME_SCALE.z;
+                scaleX = scaleZ * geoAspectRatio;
+            }
+
+            // Position labels at TOP of volume (y = VOLUME_SCALE.y / 2)
+            // The mesh is scaled to (1.0, 0.5, 0.5), so after rotation the top is at Y = 0.25
+            const topY = APP.VOLUME_SCALE.y / 2;
+
+            APP.cornerLabels.forEach(label => {
+                const corner = label.userData.corner;
+                let lon, lat, x, z;
+
+                if (corner === 'TL') {
+                    lon = displayedLonMin;
+                    lat = displayedLatMax;
+                    x = -scaleX / 2;
+                    z = -scaleZ / 2;
+                } else if (corner === 'TR') {
+                    lon = displayedLonMax;
+                    lat = displayedLatMax;
+                    x = scaleX / 2;
+                    z = -scaleZ / 2;
+                } else if (corner === 'BL') {
+                    lon = displayedLonMin;
+                    lat = displayedLatMin;
+                    x = -scaleX / 2;
+                    z = scaleZ / 2;
+                } else if (corner === 'BR') {
+                    lon = displayedLonMax;
+                    lat = displayedLatMin;
+                    x = scaleX / 2;
+                    z = scaleZ / 2;
+                }
+
+                // Set position at corner (on top of volume)
+                label.position.set(x, topY, z);
+
+                // Format coordinates
+                const lonStr = lon >= 0 ? `${lon.toFixed(2)}°E` : `${Math.abs(lon).toFixed(2)}°W`;
+                const latStr = lat >= 0 ? `${lat.toFixed(2)}°N` : `${Math.abs(lat).toFixed(2)}°S`;
+                label.element.textContent = `${latStr}, ${lonStr}`;
+            });
+        }
+
+        // ====================================================================
+        // KEYBOARD NAVIGATION
+        // ====================================================================
+        function setupKeyboardControls() {
+            document.addEventListener('keydown', (e) => {
+                APP.keys[e.key] = true;
+            });
+            document.addEventListener('keyup', (e) => {
+                APP.keys[e.key] = false;
+            });
+        }
+
+        function processKeyboardInput() {
+            let needsUpdate = false;
+
+            // Arrow key navigation
+            if (APP.keys['ArrowRight']) {
+                APP.fractionalOffsetX += APP.moveSpeed;
+                APP.keys['ArrowRight'] = false;
+            }
+            if (APP.keys['ArrowLeft']) {
+                APP.fractionalOffsetX -= APP.moveSpeed;
+                APP.keys['ArrowLeft'] = false;
+            }
+            if (APP.keys['ArrowUp']) {
+                APP.fractionalOffsetY += APP.moveSpeed;
+                APP.keys['ArrowUp'] = false;
+            }
+            if (APP.keys['ArrowDown']) {
+                APP.fractionalOffsetY -= APP.moveSpeed;
+                APP.keys['ArrowDown'] = false;
+            }
+
+            // When fractional offset reaches ±1.0, update sourceRegion
+            if (Math.abs(APP.fractionalOffsetX) >= 1.0) {
+                const integerOffset = Math.floor(Math.abs(APP.fractionalOffsetX)) * Math.sign(APP.fractionalOffsetX);
+                const newOffsetX = APP.sourceRegion.offsetX + integerOffset;
+                APP.sourceRegion.offsetX = Math.max(0, Math.min(APP.WORLD_SIZE.x - APP.sourceRegion.sizeX, newOffsetX));
+                APP.fractionalOffsetX -= integerOffset;
+                needsUpdate = true;
+            }
+
+            if (Math.abs(APP.fractionalOffsetY) >= 1.0) {
+                const integerOffset = Math.floor(Math.abs(APP.fractionalOffsetY)) * Math.sign(APP.fractionalOffsetY);
+                const newOffsetY = APP.sourceRegion.offsetY + integerOffset;
+                APP.sourceRegion.offsetY = Math.max(0, Math.min(APP.WORLD_SIZE.y - APP.sourceRegion.sizeY, newOffsetY));
+                APP.fractionalOffsetY -= integerOffset;
+                needsUpdate = true;
+            }
+
+            // Zoom with + and -
+            if (APP.keys['+'] || APP.keys['='] || APP.keys['NumpadAdd']) {
+                zoomViewport(0.8); // Zoom in (smaller viewport)
+                APP.keys['+'] = APP.keys['='] = APP.keys['NumpadAdd'] = false;
+                needsUpdate = true;
+            }
+            if (APP.keys['-'] || APP.keys['_'] || APP.keys['NumpadSubtract']) {
+                zoomViewport(1.25); // Zoom out (larger viewport)
+                APP.keys['-'] = APP.keys['_'] = APP.keys['NumpadSubtract'] = false;
+                needsUpdate = true;
+            }
+
+            if (needsUpdate) {
+                recreateTexture();
+            }
+
+            // Always update corner labels for smooth navigation display
+            updateCornerLabels();
+        }
+
+        function zoomViewport(factor) {
+            // Calculate center of current viewport
+            const centerX = APP.sourceRegion.offsetX + APP.sourceRegion.sizeX / 2;
+            const centerY = APP.sourceRegion.offsetY + APP.sourceRegion.sizeY / 2;
+
+            // Calculate new size
+            let newSizeX = Math.round(APP.sourceRegion.sizeX * factor);
+            let newSizeY = Math.round(APP.sourceRegion.sizeY * factor);
+
+            // Clamp to valid range (min 8, max WORLD_SIZE)
+            newSizeX = Math.max(8, Math.min(APP.WORLD_SIZE.x, newSizeX));
+            newSizeY = Math.max(8, Math.min(APP.WORLD_SIZE.y, newSizeY));
+
+            // Calculate new offset to keep center
+            let newOffsetX = Math.round(centerX - newSizeX / 2);
+            let newOffsetY = Math.round(centerY - newSizeY / 2);
+
+            // Clamp offsets
+            newOffsetX = Math.max(0, Math.min(APP.WORLD_SIZE.x - newSizeX, newOffsetX));
+            newOffsetY = Math.max(0, Math.min(APP.WORLD_SIZE.y - newSizeY, newOffsetY));
+
+            // Apply changes
+            APP.sourceRegion.offsetX = newOffsetX;
+            APP.sourceRegion.offsetY = newOffsetY;
+            APP.sourceRegion.sizeX = newSizeX;
+            APP.sourceRegion.sizeY = newSizeY;
+            APP.viewportSize.x = newSizeX;
+            APP.viewportSize.y = newSizeY;
+
+            // Reset fractional offsets
+            APP.fractionalOffsetX = 0;
+            APP.fractionalOffsetY = 0;
+
+            log.info('Zoom applied:', { factor, size: [newSizeX, newSizeY] });
+        }
+
+        // ====================================================================
+        // RENDERER & SCENE
+        // ====================================================================
+        function initRenderer() {
+            const container = document.getElementById('canvas-container');
+
+            APP.renderer = new THREE.WebGLRenderer({ antialias: true });
+            APP.renderer.setPixelRatio(window.devicePixelRatio);
+            APP.renderer.setSize(container.clientWidth, container.clientHeight);
+            container.appendChild(APP.renderer.domElement);
+
+            // Initialize CSS2D renderer for labels
+            initLabelRenderer();
+
+            window.addEventListener('resize', onWindowResize);
+        }
+
+        function initScene() {
+            APP.scene = new THREE.Scene();
+            APP.scene.background = new THREE.Color(0x0a0a15);
+
+            APP.camera = new THREE.PerspectiveCamera(
+                60,
+                getContainerAspect(),
+                0.1,
+                100
+            );
+            APP.camera.position.set(2, 1.5, 2);
+
+            APP.controls = new OrbitControls(APP.camera, APP.renderer.domElement);
+            APP.controls.enableDamping = true;
+            APP.controls.dampingFactor = 0.05;
+
+            // Lighting
+            APP.scene.add(new THREE.AmbientLight(0x404040));
+            const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
+            dirLight.position.set(1, 1, 1);
+            APP.scene.add(dirLight);
+
+            // Grid helper
+            const grid = new THREE.GridHelper(2, 10, 0x333355, 0x222244);
+            APP.scene.add(grid);
+        }
+
+        function getContainerAspect() {
+            const container = document.getElementById('canvas-container');
+            return container.clientWidth / container.clientHeight;
+        }
+
+        function onWindowResize() {
+            const container = document.getElementById('canvas-container');
+            APP.camera.aspect = container.clientWidth / container.clientHeight;
+            APP.camera.updateProjectionMatrix();
+            APP.renderer.setSize(container.clientWidth, container.clientHeight);
+            if (APP.labelRenderer) {
+                APP.labelRenderer.setSize(container.clientWidth, container.clientHeight);
+            }
+        }
+
+        // ====================================================================
+        // TEXTURES & GRAPICK GRADIENT EDITOR
+        // ====================================================================
+        let grapickInstance = null;
+
+        function initTextures() {
+            // Initialize Grapick gradient editor
+            initGrapickEditor();
+            log.info('Gradient editor initialized');
+        }
+
+        function initGrapickEditor() {
+            // Create Grapick instance
+            grapickInstance = new Grapick({ el: '#gradient-editor' });
+
+            // Set default gradient stops (temperature color scale: blue -> white -> red)
+            grapickInstance.setValue('linear-gradient(90deg, rgb(0,0,179) 0%, rgb(128,102,255) 14%, rgb(102,204,230) 29%, rgb(179,255,230) 43%, rgb(255,242,153) 57%, rgb(255,153,77) 71%, rgb(255,26,0) 100%)');
+
+            // Create initial gradient texture
+            APP.gradientTexture = createGradientTexture();
+
+            // Update temperature labels
+            updateTemperatureLabels();
+
+            // Bind Grapick events for real-time updates
+            grapickInstance.on('change', updateGradient);
+            grapickInstance.on('handler:add', updateGradient);
+            grapickInstance.on('handler:remove', updateGradient);
+            grapickInstance.on('handler:drag:end', updateGradient);
+        }
+
+        function createGradientTexture() {
+            // Create a 1D gradient texture (256 pixels wide)
+            const width = 256;
+            const data = new Uint8Array(width * 4); // RGBA
+
+            // Get handlers from Grapick
+            const handlers = grapickInstance.getHandlers();
+            if (handlers.length === 0) return APP.gradientTexture;
+
+            // Sort handlers by position
+            const sortedHandlers = handlers.slice().sort((a, b) => a.getPosition() - b.getPosition());
+
+            // Fill the gradient data
+            for (let i = 0; i < width; i++) {
+                const t = i / (width - 1); // 0 to 1
+                const position = t * 100; // 0 to 100 (Grapick uses percentage)
+
+                // Find the two nearest color stops
+                let color;
+                if (position <= sortedHandlers[0].getPosition()) {
+                    color = sortedHandlers[0].getColor();
+                } else if (position >= sortedHandlers[sortedHandlers.length - 1].getPosition()) {
+                    color = sortedHandlers[sortedHandlers.length - 1].getColor();
+                } else {
+                    // Interpolate between two stops
+                    for (let j = 0; j < sortedHandlers.length - 1; j++) {
+                        const h1 = sortedHandlers[j];
+                        const h2 = sortedHandlers[j + 1];
+                        if (position >= h1.getPosition() && position <= h2.getPosition()) {
+                            const t2 = (position - h1.getPosition()) / (h2.getPosition() - h1.getPosition());
+                            const c1 = new THREE.Color(h1.getColor());
+                            const c2 = new THREE.Color(h2.getColor());
+                            color = '#' + new THREE.Color().lerpColors(c1, c2, t2).getHexString();
+                            break;
+                        }
+                    }
+                }
+
+                // Parse the color
+                const threeColor = new THREE.Color(color);
+                const idx = i * 4;
+                data[idx] = Math.floor(threeColor.r * 255);
+                data[idx + 1] = Math.floor(threeColor.g * 255);
+                data[idx + 2] = Math.floor(threeColor.b * 255);
+                data[idx + 3] = 255;
+            }
+
+            // Create or update texture - REUSE existing texture to avoid GPU memory leaks
+            if (!APP.gradientTexture) {
+                // First time: create new texture
+                APP.gradientTexture = new THREE.DataTexture(data, width, 1, THREE.RGBAFormat);
+                APP.gradientTexture.minFilter = THREE.LinearFilter;
+                APP.gradientTexture.magFilter = THREE.LinearFilter;
+                APP.gradientTexture.wrapS = THREE.ClampToEdgeWrapping;
+                APP.gradientTexture.wrapT = THREE.ClampToEdgeWrapping;
+                log.info('Created new gradient texture');
+            } else {
+                // Update existing texture data in place - much more efficient!
+                const existingData = APP.gradientTexture.image.data;
+                for (let i = 0; i < data.length; i++) {
+                    existingData[i] = data[i];
+                }
+            }
+
+            APP.gradientTexture.needsUpdate = true;
+            return APP.gradientTexture;
+        }
+
+        function updateTemperatureLabels() {
+            // Remove existing labels
+            document.querySelectorAll('.temp-label').forEach(el => el.remove());
+
+            // Add labels for each handler
+            const handlers = grapickInstance.getHandlers();
+            const editorEl = document.getElementById('gradient-editor');
+            const titleEl = document.getElementById('gradient-editor-title');
+
+            // Data range in Kelvin (full range is -400K to +400K)
+            const FULL_MIN_K = -400;
+            const FULL_MAX_K = 400;
+            const FULL_RANGE_K = FULL_MAX_K - FULL_MIN_K; // 800K
+
+            // Calculate display range based on threshold to material mode
+            let displayMinK, displayMaxK;
+            if (APP.thresholdToMaterial) {
+                displayMinK = FULL_MIN_K + APP.rangeMin * FULL_RANGE_K;
+                displayMaxK = FULL_MIN_K + APP.rangeMax * FULL_RANGE_K;
+            } else {
+                displayMinK = FULL_MIN_K;
+                displayMaxK = FULL_MAX_K;
+            }
+
+            // Update title to show current range
+            titleEl.textContent = `Temperature Anomaly Color Gradient (${displayMinK.toFixed(0)}K to ${displayMaxK.toFixed(0)}K)`;
+
+            handlers.forEach(handler => {
+                const position = handler.getPosition(); // 0-100%
+                const rangeK = displayMaxK - displayMinK;
+                const tempK = displayMinK + (position / 100) * rangeK;
+
+                const label = document.createElement('div');
+                label.className = 'temp-label';
+                label.textContent = `${tempK.toFixed(0)}K`;
+                label.style.left = `${position}%`;
+                label.style.top = '32px'; // 10px below the handler bottom (handlers end at ~22px)
+
+                editorEl.appendChild(label);
+            });
+        }
+
+        function updateGradient() {
+            updateTemperatureLabels();
+
+            // Update gradient texture
+            const updatedTexture = createGradientTexture();
+
+            // Apply to volume renderer materials
+            if (APP.volumeRenderer) {
+                if (APP.volumeRenderer.materialPlanar) {
+                    APP.volumeRenderer.materialPlanar.uniforms.gradientMap.value = updatedTexture;
+                }
+                if (APP.volumeRenderer.materialSpherical) {
+                    APP.volumeRenderer.materialSpherical.uniforms.gradientMap.value = updatedTexture;
+                }
+            }
+        }
+
+        // ====================================================================
+        // VOLUME RENDERER
+        // ====================================================================
+        function initVolumeRenderer() {
+            APP.volumeRenderer = new VolumeRenderer(APP.scene, {
+                projection: 'planar',
+                steps: 150
+            });
+            APP.volumeRenderer.init(APP.camera);
+            APP.volumeRenderer.setGradientTexture(APP.gradientTexture);
+            APP.volumeRenderer.visible = false;
+            log.info('VolumeRenderer initialized');
+        }
+
+        // ====================================================================
+        // COASTLINE RENDERER
+        // ====================================================================
+        async function initCoastlineRenderer() {
+            APP.coastlineRenderer = new CoastlineRenderer(APP.scene, {
+                color: 0xffffff,
+                opacity: 0.8,
+                projection: 'planar'
+            });
+
+            // Load real coastline data
+            try {
+                const loaded = await APP.coastlineRenderer.loadData('data/coastlines.json');
+                if (loaded) {
+                    log.info('Coastlines loaded successfully');
+                } else {
+                    log.warn('Failed to load coastlines, using empty data');
+                }
+            } catch (error) {
+                log.warn('Could not load coastlines:', error.message);
+            }
+
+            APP.coastlineRenderer.init(APP.camera);
+            APP.coastlineRenderer.setMeshScale(APP.VOLUME_SCALE.x, APP.VOLUME_SCALE.z);
+            APP.coastlineRenderer.setPlanarYOffset(APP.VOLUME_SCALE.y / 2); // On top of volume (Y = 0.25)
+            APP.coastlineRenderer.visible = false;
+        }
+
+        function updateCoastlines() {
+            if (!APP.coastlineRenderer) return;
+
+            // Get current viewport in geographic coordinates
+            const viewportLonMin = xToLon(APP.sourceRegion.offsetX);
+            const viewportLonMax = xToLon(APP.sourceRegion.offsetX + APP.sourceRegion.sizeX - 1);
+            const viewportLatMax = yToLat(APP.sourceRegion.offsetY);
+            const viewportLatMin = yToLat(APP.sourceRegion.offsetY + APP.sourceRegion.sizeY - 1);
+
+            // Update coastline viewport
+            APP.coastlineRenderer.setViewport(viewportLonMin, viewportLonMax, viewportLatMin, viewportLatMax);
+
+            // Get current mesh scale from updateMeshScale calculation
+            const lonRangeDeg = viewportLonMax - viewportLonMin;
+            const latRangeDeg = viewportLatMax - viewportLatMin;
+            const geoAspectRatio = lonRangeDeg / latRangeDeg;
+            const baseAspectRatio = APP.VOLUME_SCALE.x / APP.VOLUME_SCALE.z;
+
+            let scaleX, scaleZ;
+            if (geoAspectRatio > baseAspectRatio) {
+                scaleX = APP.VOLUME_SCALE.x;
+                scaleZ = scaleX / geoAspectRatio;
+            } else {
+                scaleZ = APP.VOLUME_SCALE.z;
+                scaleX = scaleZ * geoAspectRatio;
+            }
+
+            APP.coastlineRenderer.setMeshScale(scaleX, scaleZ);
+        }
+
+        // Update mesh scale dynamically based on viewport aspect ratio (like world_temp_v7.html)
+        function updateMeshScale() {
+            if (!APP.volumeRenderer || !APP.volumeRenderer.meshPlanar) return;
+
+            const currentLonMin = xToLon(APP.sourceRegion.offsetX);
+            const currentLonMax = xToLon(APP.sourceRegion.offsetX + APP.sourceRegion.sizeX - 1);
+            const currentLatMax = yToLat(APP.sourceRegion.offsetY);
+            const currentLatMin = yToLat(APP.sourceRegion.offsetY + APP.sourceRegion.sizeY - 1);
+            const lonRangeDeg = currentLonMax - currentLonMin;
+            const latRangeDeg = currentLatMax - currentLatMin;
+            const geoAspectRatio = lonRangeDeg / latRangeDeg;
+            const baseAspectRatio = APP.VOLUME_SCALE.x / APP.VOLUME_SCALE.z;
+
+            let scaleX, scaleZ;
+            if (geoAspectRatio > baseAspectRatio) {
+                scaleX = APP.VOLUME_SCALE.x;
+                scaleZ = scaleX / geoAspectRatio;
+            } else {
+                scaleZ = APP.VOLUME_SCALE.z;
+                scaleX = scaleZ * geoAspectRatio;
+            }
+
+            // In world_temp_v7.html: meshPlanar.scale.set(scaleX, scaleZ, VOLUME_SCALE.y)
+            // After rotation (X-axis 90°), this maps correctly
+            APP.volumeRenderer.meshPlanar.scale.set(scaleX, scaleZ, APP.VOLUME_SCALE.y);
+        }
+
+        // ====================================================================
+        // LASSO TOOL
+        // ====================================================================
+        function initLassoTool() {
+            APP.lassoTool = new LassoTool(APP.scene, APP.camera, {
+                maxVertices: 8,
+                onClippingUpdate: (clipData) => {
+                    if (clipData && APP.volumeRenderer) {
+                        APP.volumeRenderer.applyLassoClipping(clipData);
+                        log.info('Lasso clipping applied:', clipData.vertexCount, 'vertices');
+                    } else if (APP.volumeRenderer) {
+                        APP.volumeRenderer.clearSDFClipping();
+                        log.info('Lasso clipping cleared');
+                    }
+                }
+            });
+
+            const targetGeometry = new THREE.PlaneGeometry(2, 2);
+            targetGeometry.rotateX(-Math.PI / 2);
+            const targetMesh = new THREE.Mesh(
+                targetGeometry,
+                new THREE.MeshBasicMaterial({ visible: false })
+            );
+            targetMesh.position.y = 0.25;
+            APP.scene.add(targetMesh);
+            APP.lassoTool.setTargetMesh(targetMesh);
+
+            const canvas = APP.renderer.domElement;
+            canvas.addEventListener('mousedown', onMouseDown);
+            canvas.addEventListener('mousemove', onMouseMove);
+            canvas.addEventListener('mouseup', onMouseUp);
+            window.addEventListener('keydown', onKeyDown);
+        }
+
+        function onMouseDown(e) {
+            if (APP.lassoTool && APP.lassoTool.isActive()) {
+                const rect = APP.renderer.domElement.getBoundingClientRect();
+                const nx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+                const ny = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+                APP.lassoTool.onMouseDown(e, nx, ny);
+            }
+        }
+
+        function onMouseMove(e) {
+            if (APP.lassoTool && APP.lassoTool.isActive()) {
+                const rect = APP.renderer.domElement.getBoundingClientRect();
+                const nx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+                const ny = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+                APP.lassoTool.onMouseMove(e, nx, ny);
+            }
+        }
+
+        function onMouseUp(e) {
+            if (APP.lassoTool) {
+                APP.lassoTool.onMouseUp(e);
+            }
+        }
+
+        function onKeyDown(e) {
+            // F4 toggles Performance Monitor
+            if (e.key === 'F4') {
+                e.preventDefault();
+                if (APP.perfMonitor) APP.perfMonitor.toggle();
+                return;
+            }
+
+            if (APP.lassoTool && APP.lassoTool.isActive()) {
+                APP.lassoTool.onKeyDown(e);
+            }
+        }
+
+        // ====================================================================
+        // CONTROL PANEL
+        // ====================================================================
+        function initControlPanel() {
+            APP.controlPanel = new ControlPanel({
+                title: 'Visualization Controls',
+                width: 300,
+                position: 'right'
+            });
+
+            // Projection folder
+            const projFolder = APP.controlPanel.addFolder('Projection', true);
+            projFolder.addDropdown('Mode', ['Planar', 'Spherical'], 'Planar', (value) => {
+                const mode = value.toLowerCase();
+                if (APP.volumeRenderer) {
+                    // Switch texture based on projection mode
+                    // Spherical mode uses full world data (720x360x29)
+                    // Planar mode uses current viewport subset
+                    if (mode === 'spherical' && APP.sphericalTexture) {
+                        APP.volumeRenderer.setVolumeTexture(APP.sphericalTexture);
+                        log.info('Switched to full world texture for spherical mode');
+                    } else if (mode === 'planar' && APP.volumeTexture) {
+                        APP.volumeRenderer.setVolumeTexture(APP.volumeTexture);
+                        log.info('Switched to viewport texture for planar mode');
+                    }
+
+                    APP.volumeRenderer.setProjection(mode);
+                    // Also explicitly set mesh visibility
+                    if (APP.volumeRenderer.meshPlanar) {
+                        APP.volumeRenderer.meshPlanar.visible = mode === 'planar';
+                    }
+                    if (APP.volumeRenderer.meshSpherical) {
+                        APP.volumeRenderer.meshSpherical.visible = mode === 'spherical';
+                    }
+                }
+                if (APP.coastlineRenderer) APP.coastlineRenderer.setProjection(mode);
+                document.getElementById('mode-value').textContent = value;
+                log.info('Projection mode:', mode);
+            });
+
+            // Volume folder
+            const volFolder = APP.controlPanel.addFolder('Volume', true);
+            volFolder.addDropdown('Render Mode', ['ISO Surface', 'MIP'], 'ISO Surface', (value) => {
+                const mode = value === 'ISO Surface' ? 'iso' : 'mip';
+                if (APP.volumeRenderer) APP.volumeRenderer.setRenderMode(mode);
+            });
+            volFolder.addDropdown('Interpolation', ['Nearest', 'Bilinear', 'Trilinear'], 'Bilinear', (value) => {
+                const mode = value.toLowerCase();
+                if (APP.volumeRenderer) {
+                    APP.volumeRenderer.setInterpolation(mode, APP.volumeTexture);
+                }
+                log.info('Interpolation mode:', mode);
+            });
+            // Kelvin formatter for threshold sliders: converts 0-1 to -400K to +400K
+            const kelvinFormatter = (v) => {
+                const kelvin = -400 + (v * 800);
+                return `${kelvin >= 0 ? '+' : ''}${Math.round(kelvin)}K`;
+            };
+            volFolder.addSlider('Threshold Min', 0, 1, 0.01, 0.1, (value) => {
+                APP.rangeMin = value;
+                if (APP.volumeRenderer) APP.volumeRenderer.setRangeMin(value);
+                updateTemperatureLabels();
+            }, kelvinFormatter);
+            volFolder.addSlider('Threshold Max', 0, 1, 0.01, 0.9, (value) => {
+                APP.rangeMax = value;
+                if (APP.volumeRenderer) APP.volumeRenderer.setRangeMax(value);
+                updateTemperatureLabels();
+            }, kelvinFormatter);
+            volFolder.addToggle('Threshold to Material', false, (value) => {
+                APP.thresholdToMaterial = value;
+                if (APP.volumeRenderer) APP.volumeRenderer.setThresholdToMaterial(value);
+                updateTemperatureLabels();
+            });
+            volFolder.addSlider('Opacity', 0, 1, 0.01, 0.8, (value) => {
+                if (APP.volumeRenderer && APP.volumeRenderer.materialPlanar) {
+                    APP.volumeRenderer.materialPlanar.uniforms.opacity.value = value;
+                }
+            });
+            volFolder.addSlider('Lighting', 0, 1, 0.01, 1.0, (value) => {
+                if (APP.volumeRenderer) {
+                    APP.volumeRenderer.setLightingIntensity(value);
+                }
+            });
+            volFolder.addSlider('Ray Steps', 50, 500, 1, 300, (value) => {
+                if (APP.volumeRenderer) {
+                    APP.volumeRenderer.setSteps(value);
+                }
+            });
+
+            // Display folder
+            const dispFolder = APP.controlPanel.addFolder('Display', true);
+            dispFolder.addToggle('Show Volume', true, (value) => {
+                if (APP.volumeRenderer) {
+                    if (APP.volumeRenderer.meshPlanar) {
+                        APP.volumeRenderer.meshPlanar.visible = value && APP.volumeRenderer.projection === 'planar';
+                    }
+                    if (APP.volumeRenderer.meshSpherical) {
+                        APP.volumeRenderer.meshSpherical.visible = value && APP.volumeRenderer.projection === 'spherical';
+                    }
+                }
+            });
+            dispFolder.addToggle('Show Coastlines', true, (value) => {
+                if (APP.coastlineRenderer) APP.coastlineRenderer.visible = value;
+            });
+
+            // Geographic Clipping folder
+            const clipFolder = APP.controlPanel.addFolder('Geographic Clipping', false);
+
+            // Helper function to update clipping uniforms
+            const updateClipping = () => {
+                if (!APP.volumeRenderer) return;
+                const vals = APP.clipping.values;
+                [APP.volumeRenderer.materialPlanar, APP.volumeRenderer.materialSpherical].forEach(mat => {
+                    if (mat && mat.uniforms.clippingValues) {
+                        mat.uniforms.clippingValues.value = vals;
+                    }
+                });
+            };
+
+            // Initialize clipping state
+            APP.clipping = {
+                values: [0.0, 0.0, 0.0, 1.0, 1.0, 1.0] // minX, minY, minZ, maxX, maxY, maxZ
+            };
+
+            // Longitude (X axis): West = min, East = max
+            clipFolder.addSlider('West (°)', -180, 180, 1, -180, (value) => {
+                APP.clipping.values[0] = (value + 180) / 360; // Convert to 0-1
+                updateClipping();
+            }, (v) => v.toFixed(0) + '°');
+
+            clipFolder.addSlider('East (°)', -180, 180, 1, 180, (value) => {
+                APP.clipping.values[3] = (value + 180) / 360; // Convert to 0-1
+                updateClipping();
+            }, (v) => v.toFixed(0) + '°');
+
+            // Latitude (Y axis): South = min, North = max
+            clipFolder.addSlider('South (°)', -90, 90, 1, -90, (value) => {
+                APP.clipping.values[1] = (90 - value) / 180; // Convert to 0-1 (inverted: 90° = 0, -90° = 1)
+                updateClipping();
+            }, (v) => v.toFixed(0) + '°');
+
+            clipFolder.addSlider('North (°)', -90, 90, 1, 90, (value) => {
+                APP.clipping.values[4] = (90 - value) / 180; // Convert to 0-1 (inverted)
+                updateClipping();
+            }, (v) => v.toFixed(0) + '°');
+
+            // Depth (Z axis): Top = min depth, Bottom = max depth
+            clipFolder.addSlider('Top Depth (km)', 0, 2815, 10, 0, (value) => {
+                APP.clipping.values[2] = value / 2815.5; // Convert to 0-1
+                updateClipping();
+            }, (v) => v.toFixed(0) + ' km');
+
+            clipFolder.addSlider('Bottom Depth (km)', 0, 2815, 10, 2815, (value) => {
+                APP.clipping.values[5] = value / 2815.5; // Convert to 0-1
+                updateClipping();
+            }, (v) => v.toFixed(0) + ' km');
+
+            clipFolder.addButton('Reset Clipping', () => {
+                APP.clipping.values = [0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+                updateClipping();
+                // Reset sliders
+                APP.controlPanel.setValue('West (°)', -180);
+                APP.controlPanel.setValue('East (°)', 180);
+                APP.controlPanel.setValue('South (°)', -90);
+                APP.controlPanel.setValue('North (°)', 90);
+                APP.controlPanel.setValue('Top Depth (km)', 0);
+                APP.controlPanel.setValue('Bottom Depth (km)', 2815);
+                log.info('Clipping reset to full volume');
+            });
+
+            // Lasso folder
+            const lassoFolder = APP.controlPanel.addFolder('Lasso Tool', true);
+            lassoFolder.addButton('Start Lasso', () => {
+                if (APP.lassoTool) {
+                    APP.lassoTool.startDrawing();
+                    APP.controls.enabled = false;
+                    log.info('Lasso tool activated');
+                }
+            });
+            lassoFolder.addButton('Clear Lasso', () => {
+                if (APP.lassoTool) {
+                    APP.lassoTool.stopDrawing();
+                    APP.controls.enabled = true;
+                }
+                if (APP.volumeRenderer) {
+                    APP.volumeRenderer.clearSDFClipping();
+                }
+                log.info('Lasso cleared');
+            });
+
+            // Data info folder
+            const dataFolder = APP.controlPanel.addFolder('Data Info', false);
+            dataFolder.addLabel('No data loaded');
+
+            APP.controlPanel.mount(document.body);
+        }
+
+        // ====================================================================
+        // MENU BAR
+        // ====================================================================
+        function initMenuBar() {
+            APP.menuBar = new MenuBar({
+                logoUrl: 'logo/prism_logo_64x64.png'
+            });
+
+            APP.menuBar.mount(document.body);
+
+            APP.menuBar.on('action', ({ action }) => {
+                handleMenuAction(action);
+            });
+        }
+
+        function handleMenuAction(action) {
+            log.debug('Menu action:', action);
+
+            switch (action) {
+                case 'file:import':
+                    openFileImport();
+                    break;
+
+                case 'window:fullscreen':
+                    toggleFullscreen();
+                    break;
+
+                case 'about:prism':
+                case 'about:dialog':
+                    showAboutDialog();
+                    break;
+
+                case 'window:layers':
+                case 'window:properties':
+                    APP.controlPanel.toggle();
+                    break;
+
+                case 'window:performance':
+                    if (APP.perfMonitor) APP.perfMonitor.toggle();
+                    break;
+
+                default:
+                    log.debug('Unhandled action:', action);
+            }
+        }
+
+        // ====================================================================
+        // PERFORMANCE MONITOR
+        // ====================================================================
+        function initPerformanceMonitor() {
+            APP.perfMonitor = new PerformanceMonitor({
+                position: 'top-right',
+                mode: 'all'
+            });
+            APP.perfMonitor.mount(document.body);
+            APP.perfMonitor.hide(); // Hidden by default
+            log.info('PerformanceMonitor initialized (press F4 or Windows > Performance Monitor to show)');
+        }
+
+        // ====================================================================
+        // FILE IMPORT
+        // ====================================================================
+        function openFileImport() {
+            const input = document.createElement('input');
+            input.type = 'file';
+            input.accept = '.bin,.json';
+            input.onchange = async (e) => {
+                const file = e.target.files[0];
+                if (file) {
+                    await loadDataFile(file);
+                }
+            };
+            input.click();
+        }
+
+        async function loadDataFile(file) {
+            log.info('Loading file:', file.name);
+            document.getElementById('data-value').textContent = 'Loading...';
+
+            try {
+                APP.volumeData = await APP.dataLoader.loadFromFile(file);
+
+                const dims = APP.volumeData.dimensions;
+                APP.volumeTexture = new THREE.Data3DTexture(
+                    APP.volumeData.data,
+                    dims.x,
+                    dims.y,
+                    dims.z
+                );
+                APP.volumeTexture.format = THREE.RedFormat;
+                APP.volumeTexture.type = THREE.FloatType;
+                APP.volumeTexture.minFilter = THREE.LinearFilter;
+                APP.volumeTexture.magFilter = THREE.LinearFilter;
+                APP.volumeTexture.needsUpdate = true;
+
+                APP.volumeRenderer.setVolumeTexture(APP.volumeTexture);
+                APP.volumeRenderer.visible = true;
+                APP.coastlineRenderer.visible = true;
+
+                document.getElementById('no-data-message').style.display = 'none';
+                document.getElementById('data-value').textContent =
+                    `${file.name} (${dims.x}x${dims.y}x${dims.z})`;
+
+                log.info('Data loaded successfully');
+
+            } catch (error) {
+                log.error('Failed to load file:', error);
+                document.getElementById('data-value').textContent = 'Error';
+                alert(`Failed to load file: ${error.message}`);
+            }
+        }
+
+        // ====================================================================
+        // UTILITY FUNCTIONS
+        // ====================================================================
+        function toggleFullscreen() {
+            if (document.fullscreenElement) {
+                document.exitFullscreen();
+            } else {
+                document.documentElement.requestFullscreen();
+            }
+        }
+
+        function showAboutDialog() {
+            alert(
+                'PRISM v1.0.0\n\n' +
+                'Platform for Real-time Interactive\n' +
+                'Scientific Multi-dimensional visualization\n\n' +
+                'Developed for CIESM\n' +
+                '2026'
+            );
+        }
+
+        // ====================================================================
+        // RENDER LOOP
+        // ====================================================================
+        function startRenderLoop() {
+            APP.running = true;
+            APP.lastFpsUpdate = performance.now();
+            animate();
+            log.info('Render loop started');
+        }
+
+        function animate() {
+            if (!APP.running) return;
+            requestAnimationFrame(animate);
+
+            // Performance monitor begin
+            if (APP.perfMonitor) APP.perfMonitor.begin();
+
+            const now = performance.now();
+
+            // Process keyboard navigation
+            processKeyboardInput();
+
+            // Update controls
+            APP.controls.update();
+
+            // Update volume renderer camera uniforms (CRITICAL for raymarching)
+            if (APP.volumeRenderer) {
+                APP.volumeRenderer.update(0);
+            }
+
+            // Render main scene
+            APP.renderer.render(APP.scene, APP.camera);
+
+            // Render CSS2D labels
+            if (APP.labelRenderer) {
+                APP.labelRenderer.render(APP.scene, APP.camera);
+            }
+
+            // Status bar FPS
+            APP.frameCount++;
+            if (now - APP.lastFpsUpdate > 1000) {
+                const fps = Math.round(APP.frameCount * 1000 / (now - APP.lastFpsUpdate));
+                document.getElementById('fps-value').textContent = fps;
+                APP.frameCount = 0;
+                APP.lastFpsUpdate = now;
+            }
+
+            // Performance monitor end
+            if (APP.perfMonitor) APP.perfMonitor.end();
+        }
+
+        // ====================================================================
+        // START APPLICATION
+        // ====================================================================
+        initialize();
+
+    </script>
+</body>
+</html>

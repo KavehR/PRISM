@@ -1,0 +1,2013 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <title>Earth Mantle - v5.0 🚀 SDF Clipping Edition</title>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, user-scalable=no, minimum-scale=1.0, maximum-scale=1.0">
+    <link type="text/css" rel="stylesheet" href="./css/main.css">
+    <link type="text/css" rel="stylesheet" href="./libs/grapick-master/dist/grapick.min.css">
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            font-family: monospace;
+            background: #000000;
+            color: #fff;
+        }
+
+        #info {
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            z-index: 100;
+        }
+
+        #gradient-editor-container {
+            position: absolute;
+            bottom: 80px;
+            left: 50%;
+            transform: translateX(-50%);
+            width: 45vw;
+            max-width: 1800px;
+            padding: 15px;
+            background: rgba(0, 0, 0, 0.8);
+            border-radius: 5px;
+            z-index: 100;
+        }
+
+        #gradient-editor-title {
+            color: #fff;
+            margin-bottom: 10px;
+            font-size: 14px;
+            text-align: center;
+        }
+
+        #gradient-editor {
+            width: 100%;
+            height: 30px;
+        }
+
+        .grp-handler-close {
+            display: none !important;
+        }
+
+        /* Enlarge the clickable area of color stop handlers */
+        .grp-handler {
+            padding: 15px 8px !important;
+            /* Increase vertical and horizontal hit area */
+            margin-top: -15px !important;
+            /* Compensate for padding to keep visual position */
+            cursor: grab !important;
+        }
+
+        .grp-handler:active {
+            cursor: grabbing !important;
+        }
+
+        .temp-label {
+            position: absolute;
+            font-size: 10px;
+            color: #aaa;
+            transform: translateX(-50%);
+            margin-top: 40px;
+            pointer-events: none;
+            white-space: nowrap;
+        }
+
+        /* Lasso selection canvas */
+        #lasso-canvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            z-index: 50;
+        }
+
+        #lasso-canvas.active {
+            pointer-events: auto;
+            cursor: crosshair;
+        }
+
+        #cache-indicator {
+            position: absolute;
+            top: 70px;
+            left: 10px;
+            font-size: 11px;
+            padding: 5px 10px;
+            background: rgba(0, 0, 0, 0.7);
+            border-radius: 3px;
+            border-left: 3px solid #fa0;
+            z-index: 100;
+            font-family: monospace;
+            color: #fa0;
+        }
+
+        @keyframes pulse {
+
+            0%,
+            100% {
+                opacity: 1;
+            }
+
+            50% {
+                opacity: 0.5;
+            }
+        }
+    </style>
+</head>
+
+<body>
+    <div id="info">
+        Earth Mantle Visualization - v5.0 🚀 SDF Clipping<br>
+        ✨ Smooth shader-based volume carving | 🎯 Sub-voxel precision<br>
+        <span id="position-info" style="font-size: 12px; color: #ccc;">Position: X=0, Y=0, Z=0</span>
+    </div>
+
+    <canvas id="lasso-canvas"></canvas>
+
+    <div id="cache-indicator">Ready</div>
+
+    <div id="gradient-editor-container">
+        <div id="gradient-editor-title">Temperature Anomaly Color Gradient (-400K to +400K)</div>
+        <div id="gradient-editor"></div>
+    </div>
+
+    <script type="importmap">
+		{
+			"imports": {
+                "three": "./libs/three.js-master/build/three.module.min.js",
+                "three/addons/": "./libs/three.js-master/examples/jsm/"
+			}
+		}
+	</script>
+
+    <script src="./libs/grapick-master/dist/grapick.min.js"></script>
+
+    <script type="module">
+        /*
+         * ============================================================================
+         * VERSION 5.0 - SDF-BASED VOLUME CLIPPING
+         * ============================================================================
+         * 
+         * Major improvements in this version:
+         * - Replaced voxel-based carving with shader SDF clipping
+         * - Removed 500+ lines of redundant code
+         * - Smooth, artifact-free volume cutting
+         * - Real-time performance with GPU acceleration
+         * - Debug visualization for clipping volumes
+         * 
+         * ============================================================================
+         */
+
+        import * as THREE from 'three';
+        import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+        import { GUI } from 'three/addons/libs/lil-gui.module.min.js';
+        import Stats from 'three/addons/libs/stats.module.js';
+        import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
+
+        let gui;
+        let stats;
+        let renderer, labelRenderer;
+        let scene, camera, controls;
+        let boxGeometry, sphereGeometry;
+        let materialPlanar, materialSpherical;
+        let meshPlanar, meshSpherical;
+        let texturePlanar, textureSpherical;
+        let coastlineGroupPlanar, coastlineGroupSpherical;
+        let coastlinesData = null;
+        let cachedPlanarViewport = null;
+        let depthLabelGroup;
+        let cornerLabels = [];
+        let currentProjection = 'planar';
+
+        // DEBUG flag - set to true to enable diagnostic output
+        const DEBUG = false;
+
+        // Initialize Grapick gradient editor
+        const gp = new Grapick({
+            el: '#gradient-editor',
+            colorEl: '<input id="colorpicker"/>',
+            min: 0,
+            max: 100,
+            direction: 'left',
+            height: '30px'
+        });
+
+        // Default gradient from blue to red
+        gp.addHandler(0, '#0000ff');
+        gp.addHandler(25, '#00ffff');
+        gp.addHandler(50, '#ffffff');
+        gp.addHandler(75, '#ffff00');
+        gp.addHandler(100, '#ff0000');
+
+        const MIN_LON_GAP = 0.05;
+        const MIN_LAT_GAP = 0.05;
+        const MIN_DEPTH_GAP = 0.5;
+
+        const parameters = {
+            projection: 'planar',
+            rangeMin: 0.0,
+            rangeMax: 1.0,
+            steps: 100,
+            opacity: 1.0,
+            Trilinear: false,
+            Depth_Map: false,
+            moveSpeed: 1,
+            resolutionX: 16,
+            resolutionY: 10,
+            resolutionZ: 29,
+            orientation: 'X+Y+Z+',
+            clippingLonMin: -180.0,
+            clippingLonMax: 180.0,
+            clippingLatMin: -90.0,
+            clippingLatMax: 90.0,
+            clippingTopDepth: -5.0,
+            clippingBottomDepth: -2815.5,
+            rotateClippingX: 0.0,
+            rotateClippingY: 0.0,
+            rotateClippingZ: 0.0,
+            
+            // Selection tool parameters
+            selectionActive: false,
+            selectionMode: 'subtract',
+            clipSmoothness: 0.02,
+            debugClipping: false,
+            
+            // Spherical-specific
+            spherical: {
+                rangeMin: 0.43,
+                rangeMax: 0.575,
+                steps: 300,
+                raycastMode: 1,
+                lightIntensity: 1.0,
+                clippingLonMin: -180.0,
+                clippingLonMax: 180.0,
+                clippingLatMin: -90.0,
+                clippingLatMax: 90.0,
+                clippingTopDepth: -5.0,
+                clippingBottomDepth: -2815.5,
+                rotateClippingX: 0.0,
+                rotateClippingY: 0.0,
+                rotateClippingZ: 0.0
+            }
+        };
+
+        // Conversion functions between geographic and normalized coordinates
+        function lonToNormalized(lon) {
+            return (lon + 180.0) / 360.0;
+        }
+
+        function normalizedToLon(norm) {
+            return norm * 360.0 - 180.0;
+        }
+
+        function latToNormalized(lat) {
+            return (90.0 - lat) / 180.0;
+        }
+
+        function normalizedToLat(norm) {
+            return 90.0 - norm * 180.0;
+        }
+
+        function depthToNormalized(depthKm) {
+            return (depthKm - (-5.0)) / (-2815.5 - (-5.0));
+        }
+
+        function normalizedToDepth(norm) {
+            return -5.0 + norm * (-2815.5 - (-5.0));
+        }
+
+        function tempAnomalyToNormalized(tempK) {
+            return (tempK + 400.0) / 800.0;
+        }
+
+        function normalizedToTempAnomaly(norm) {
+            return norm * 800.0 - 400.0;
+        }
+
+        const EARTH_RADIUS_KM = 6371.0;
+        const MAX_DEPTH_KM = 2815.5;
+        const INNER_RADIUS = (EARTH_RADIUS_KM - MAX_DEPTH_KM) / EARTH_RADIUS_KM;
+
+        const DEPTH_VALUES_KM = [
+            5.00, 15.00, 27.50, 52.50, 90.00, 135.00, 185.00, 235.00, 285.00, 335.00,
+            385.00, 440.00, 500.00, 562.50, 627.50, 710.00, 810.00, 920.00, 1040.00, 1175.00,
+            1325.00, 1500.00, 1700.00, 1900.00, 2100.00, 2300.00, 2480.00, 2650.00, 2815.50
+        ];
+
+        let xController, yController;
+        const LON_DEG_PER_PIXEL = 360.0 / 720.0;
+        const LAT_DEG_PER_PIXEL = 180.0 / 360.0;
+
+        function updateResolutionLabel(controller, value, degreesPerPixel, axis) {
+            const degrees = (value * degreesPerPixel).toFixed(1);
+            controller.name(`${axis} (${degrees}°)`);
+        }
+
+        const WORLD_SIZE = { x: 720, y: 360, z: 29 };
+        let worldData = null;
+
+        const VOLUME_SCALE = { x: 1.0, y: 0.5, z: 0.5 };
+        const DATA_EXTENTS = {
+            lonMin: -179.75,
+            lonMax: 179.75,
+            latMin: -89.75,
+            latMax: 89.75
+        };
+
+        let sourceRegion = {
+            offsetX: 0,
+            offsetY: 0,
+            offsetZ: 0,
+            sizeX: 16,
+            sizeY: 10,
+            sizeZ: 29
+        };
+
+        let viewportSize = { x: 16, y: 10, z: 29 };
+        let zoomCenter = { x: null, y: null };
+        let ORIENT = { flipX: false, flipY: false, transposeXY: false };
+
+        const lonToX = (lonDeg) => {
+            const lonRange = DATA_EXTENTS.lonMax - DATA_EXTENTS.lonMin;
+            const x = Math.floor(((lonDeg - DATA_EXTENTS.lonMin) / lonRange) * WORLD_SIZE.x);
+            return Math.max(0, Math.min(WORLD_SIZE.x - 1, x));
+        };
+
+        const latToY = (latDeg) => {
+            const latRange = DATA_EXTENTS.latMax - DATA_EXTENTS.latMin;
+            const y = Math.floor(((DATA_EXTENTS.latMax - latDeg) / latRange) * WORLD_SIZE.y);
+            return Math.max(0, Math.min(WORLD_SIZE.y - 1, y));
+        };
+
+        const xToLon = (x) => {
+            const lonRange = DATA_EXTENTS.lonMax - DATA_EXTENTS.lonMin;
+            return DATA_EXTENTS.lonMin + (x + 0.5) * (lonRange / WORLD_SIZE.x);
+        };
+
+        const yToLat = (y) => {
+            const latRange = DATA_EXTENTS.latMax - DATA_EXTENTS.latMin;
+            return DATA_EXTENTS.latMax - (y + 0.5) * (latRange / WORLD_SIZE.y);
+        };
+
+        function geoToNormalized(lon, lat) {
+            const lonRange = DATA_EXTENTS.lonMax - DATA_EXTENTS.lonMin;
+            const latRange = DATA_EXTENTS.latMax - DATA_EXTENTS.latMin;
+            const worldX = ((lon - DATA_EXTENTS.lonMin) / lonRange) * WORLD_SIZE.x;
+            const worldY = ((DATA_EXTENTS.latMax - lat) / latRange) * WORLD_SIZE.y;
+            const normX = (worldX - sourceRegion.offsetX) / sourceRegion.sizeX;
+            const normY = (worldY - sourceRegion.offsetY) / sourceRegion.sizeY;
+            return { x: normX, y: normY };
+        }
+
+        // Load coastlines
+        async function loadCoastlines() {
+            try {
+                const response = await fetch('data/coastlines.json');
+                coastlinesData = await response.json();
+                console.log('Coastlines loaded:', coastlinesData.length, 'features');
+                createCoastlineGeometries();
+            } catch (error) {
+                console.error('Failed to load coastlines:', error);
+            }
+        }
+
+        // Create both planar and spherical coastline geometries
+        function createCoastlineGeometries() {
+            if (!coastlinesData) return;
+            createPlanarCoastlines();
+            createSphericalCoastlines();
+        }
+
+        function createPlanarCoastlines() {
+            const currentViewport = {
+                offsetX: sourceRegion.offsetX,
+                offsetY: sourceRegion.offsetY,
+                sizeX: sourceRegion.sizeX,
+                sizeY: sourceRegion.sizeY
+            };
+
+            if (cachedPlanarViewport &&
+                cachedPlanarViewport.offsetX === currentViewport.offsetX &&
+                cachedPlanarViewport.offsetY === currentViewport.offsetY &&
+                cachedPlanarViewport.sizeX === currentViewport.sizeX &&
+                cachedPlanarViewport.sizeY === currentViewport.sizeY &&
+                coastlineGroupPlanar) {
+                console.log('♻️  Reusing cached planar coastlines');
+                return;
+            }
+
+            if (coastlineGroupPlanar) {
+                scene.remove(coastlineGroupPlanar);
+                coastlineGroupPlanar.traverse((child) => {
+                    if (child.geometry) child.geometry.dispose();
+                    if (child.material) child.material.dispose();
+                });
+            }
+
+            coastlineGroupPlanar = new THREE.Group();
+            const lineMaterial = new THREE.LineBasicMaterial({
+                color: 0xffffff,
+                transparent: true,
+                opacity: 0.8,
+                depthTest: false,
+                depthWrite: false
+            });
+
+            const currentLonMin = xToLon(sourceRegion.offsetX);
+            const currentLonMax = xToLon(sourceRegion.offsetX + sourceRegion.sizeX - 1);
+            const currentLatMax = yToLat(sourceRegion.offsetY);
+            const currentLatMin = yToLat(sourceRegion.offsetY + sourceRegion.sizeY - 1);
+            const lonRangeDeg = currentLonMax - currentLonMin;
+            const latRangeDeg = currentLatMax - currentLatMin;
+            const geoAspectRatio = lonRangeDeg / latRangeDeg;
+            const targetAspectRatio = VOLUME_SCALE.x / VOLUME_SCALE.y;
+            const adjustmentRatio = targetAspectRatio / geoAspectRatio;
+
+            let addedLines = 0;
+            coastlinesData.forEach(feature => {
+                if (feature.geometry.type === 'MultiLineString' ||
+                    feature.geometry.type === 'LineString') {
+                    const coordinates = feature.geometry.type === 'LineString' ?
+                        [feature.geometry.coordinates] :
+                        feature.geometry.coordinates;
+
+                    coordinates.forEach(lineCoords => {
+                        const inViewportCoords = [];
+
+                        for (let i = 0; i < lineCoords.length - 1; i++) {
+                            const [lon1, lat1] = lineCoords[i];
+                            const [lon2, lat2] = lineCoords[i + 1];
+
+                            const lon1InView = lon1 >= currentLonMin && lon1 <= currentLonMax;
+                            const lat1InView = lat1 >= currentLatMin && lat1 <= currentLatMax;
+                            const lon2InView = lon2 >= currentLonMin && lon2 <= currentLonMax;
+                            const lat2InView = lat2 >= currentLatMin && lat2 <= currentLatMax;
+
+                            if ((lon1InView && lat1InView) || (lon2InView && lat2InView)) {
+                                const norm1 = geoToNormalized(lon1, lat1);
+                                const norm2 = geoToNormalized(lon2, lat2);
+
+                                const x1 = (norm1.x - 0.5) * VOLUME_SCALE.x * adjustmentRatio;
+                                const y1 = (0.5 - norm1.y) * VOLUME_SCALE.y;
+                                const x2 = (norm2.x - 0.5) * VOLUME_SCALE.x * adjustmentRatio;
+                                const y2 = (0.5 - norm2.y) * VOLUME_SCALE.y;
+                                const z = 0.501;
+
+                                const points = [
+                                    new THREE.Vector3(x1, y1, z),
+                                    new THREE.Vector3(x2, y2, z)
+                                ];
+
+                                const lineGeometry = new THREE.BufferGeometry().setFromPoints(points);
+                                const line = new THREE.Line(lineGeometry, lineMaterial);
+                                coastlineGroupPlanar.add(line);
+                                addedLines++;
+                            }
+                        }
+                    });
+                }
+            });
+
+            console.log(`✅ Created ${addedLines} planar coastline segments`);
+            cachedPlanarViewport = { ...currentViewport };
+            scene.add(coastlineGroupPlanar);
+            coastlineGroupPlanar.visible = currentProjection === 'planar';
+        }
+
+        function createSphericalCoastlines() {
+            if (coastlineGroupSpherical) {
+                console.log('♻️  Reusing cached spherical coastlines');
+                return;
+            }
+
+            coastlineGroupSpherical = new THREE.Group();
+            const sphericalLineMaterial = new THREE.ShaderMaterial({
+                uniforms: {
+                    opacity: { value: 0.8 },
+                    innerRadius: { value: INNER_RADIUS },
+                    outerRadius: { value: 1.0 },
+                    cameraPosition: { value: new THREE.Vector3() }
+                },
+                vertexShader: /* glsl */`
+                    uniform vec3 cameraPosition;
+                    uniform float innerRadius;
+                    uniform float outerRadius;
+                    varying float vVisibility;
+                    
+                    void main() {
+                        vec4 worldPos = modelMatrix * vec4(position, 1.0);
+                        vec3 rayDir = normalize(worldPos.xyz - cameraPosition);
+                        
+                        float t = dot(-cameraPosition, rayDir);
+                        vec3 closestPoint = cameraPosition + rayDir * t;
+                        float distToCore = length(closestPoint);
+                        
+                        vVisibility = distToCore > innerRadius ? 1.0 : 0.3;
+                        
+                        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+                    }
+                `,
+                fragmentShader: /* glsl */`
+                    uniform float opacity;
+                    varying float vVisibility;
+                    
+                    void main() {
+                        gl_FragColor = vec4(1.0, 1.0, 1.0, opacity * vVisibility);
+                    }
+                `,
+                transparent: true,
+                depthTest: false,
+                depthWrite: false
+            });
+
+            coastlineGroupSpherical.userData.sharedMaterial = sphericalLineMaterial;
+
+            let addedLines = 0;
+            coastlinesData.forEach(feature => {
+                if (feature.geometry.type === 'MultiLineString' ||
+                    feature.geometry.type === 'LineString') {
+                    const coordinates = feature.geometry.type === 'LineString' ?
+                        [feature.geometry.coordinates] :
+                        feature.geometry.coordinates;
+
+                    coordinates.forEach(lineCoords => {
+                        const sphericalPoints = [];
+
+                        lineCoords.forEach(([lon, lat]) => {
+                            const theta = (90 - lat) * Math.PI / 180;
+                            const phi = lon * Math.PI / 180;
+                            const r = 1.005;
+                            const x = r * Math.sin(theta) * Math.cos(phi);
+                            const y = r * Math.cos(theta);
+                            const z = r * Math.sin(theta) * Math.sin(phi);
+                            sphericalPoints.push(new THREE.Vector3(x, y, z));
+                        });
+
+                        if (sphericalPoints.length > 1) {
+                            const lineGeometry = new THREE.BufferGeometry().setFromPoints(sphericalPoints);
+                            const line = new THREE.Line(lineGeometry, sphericalLineMaterial);
+                            coastlineGroupSpherical.add(line);
+                            addedLines++;
+                        }
+                    });
+                }
+            });
+
+            console.log(`✅ Created ${addedLines} spherical coastline segments`);
+            scene.add(coastlineGroupSpherical);
+            coastlineGroupSpherical.visible = currentProjection === 'spherical';
+        }
+
+        const moveSpeed = 5;
+
+        init();
+
+        function init() {
+            async function loadData() {
+                const response = await fetch('data/sat_world.json');
+                worldData = await response.json();
+                setViewportFromGeo(29, 37, 32, 37);
+
+                parameters.resolutionX = viewportSize.x;
+                parameters.resolutionY = viewportSize.y;
+                parameters.resolutionZ = viewportSize.z;
+
+                console.log('World data loaded:', worldData.length, 'points');
+                updateViewport();
+
+                renderer = new THREE.WebGLRenderer({ antialias: true });
+                renderer.setPixelRatio(window.devicePixelRatio);
+                renderer.setSize(window.innerWidth, window.innerHeight);
+                document.body.appendChild(renderer.domElement);
+
+                labelRenderer = new CSS2DRenderer();
+                labelRenderer.setSize(window.innerWidth, window.innerHeight);
+                labelRenderer.domElement.style.position = 'absolute';
+                labelRenderer.domElement.style.top = '0px';
+                labelRenderer.domElement.style.pointerEvents = 'none';
+                document.body.appendChild(labelRenderer.domElement);
+
+                scene = new THREE.Scene();
+                scene.background = new THREE.Color(0x000000);
+                camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 100);
+                camera.position.set(0, 0, 1.5);
+
+                controls = new OrbitControls(camera, renderer.domElement);
+                controls.enableDamping = true;
+                controls.dampingFactor = 0.05;
+
+                renderer.localClippingEnabled = true;
+
+                console.log('🎨 Creating textures...');
+
+                // Create planar texture (viewport subset)
+                const initialData = extractViewportData();
+                texturePlanar = new THREE.Data3DTexture(
+                    new Float32Array(initialData),
+                    viewportSize.x,
+                    viewportSize.y,
+                    viewportSize.z
+                );
+                texturePlanar.format = THREE.RedFormat;
+                texturePlanar.type = THREE.FloatType;
+                texturePlanar.minFilter = THREE.LinearFilter;
+                texturePlanar.magFilter = THREE.LinearFilter;
+                texturePlanar.unpackAlignment = 1;
+                texturePlanar.needsUpdate = true;
+
+                // Create spherical texture (full world data)
+                textureSpherical = new THREE.Data3DTexture(
+                    new Float32Array(worldData),
+                    WORLD_SIZE.x,
+                    WORLD_SIZE.y,
+                    WORLD_SIZE.z
+                );
+                textureSpherical.format = THREE.RedFormat;
+                textureSpherical.type = THREE.FloatType;
+                textureSpherical.minFilter = THREE.LinearFilter;
+                textureSpherical.magFilter = THREE.LinearFilter;
+                textureSpherical.wrapS = THREE.RepeatWrapping;
+                textureSpherical.wrapT = THREE.ClampToEdgeWrapping;
+                textureSpherical.wrapR = THREE.ClampToEdgeWrapping;
+                textureSpherical.unpackAlignment = 1;
+                textureSpherical.needsUpdate = true;
+
+                console.log('✅ Textures created:', {
+                    planar: `${viewportSize.x}×${viewportSize.y}×${viewportSize.z}`,
+                    spherical: `${WORLD_SIZE.x}×${WORLD_SIZE.y}×${WORLD_SIZE.z}`
+                });
+
+                createGeometries();
+                createShaders();
+                loadCoastlines();
+                createDepthLabels();
+                createCornerLabels();
+                setupKeyboardControls();
+                setupGUI();
+                setupStats();
+                setupLassoSelection();
+
+                function animate() {
+                    requestAnimationFrame(animate);
+
+                    processKeyboardInput();
+
+                    // Update camera position for active material
+                    if (currentProjection === 'planar' && materialPlanar) {
+                        materialPlanar.uniforms.cameraPos.value.copy(camera.position);
+                    } else if (currentProjection === 'spherical' && materialSpherical) {
+                        materialSpherical.uniforms.cameraPos.value.copy(camera.position);
+
+                        if (coastlineGroupSpherical && coastlineGroupSpherical.visible && 
+                            coastlineGroupSpherical.userData.sharedMaterial) {
+                            coastlineGroupSpherical.userData.sharedMaterial.uniforms.cameraPosition.value.copy(camera.position);
+                        }
+                    }
+
+                    controls.update();
+                    renderer.render(scene, camera);
+                    labelRenderer.render(scene, camera);
+                    stats.update();
+                }
+
+                animate();
+            }
+
+            loadData();
+        }
+
+        function createGeometries() {
+            console.log('🔷 Creating geometries...');
+            boxGeometry = new THREE.BoxGeometry(1, 1, 1);
+            sphereGeometry = new THREE.SphereGeometry(1.0, 128, 128);
+            console.log('✅ Geometries created');
+        }
+
+        function createShaders() {
+            const MAX_CLIP_POINTS = 128;
+
+            // PLANAR SHADER with SDF clipping
+            const vertexShaderPlanar = /* glsl */`
+                in vec3 position;
+                uniform mat4 modelMatrix;
+                uniform mat4 modelViewMatrix;
+                uniform mat4 projectionMatrix;
+                uniform vec3 cameraPos;
+
+                out vec3 vOrigin;
+                out vec3 vDirection;
+
+                void main() {
+                    vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+                    vOrigin = vec3(inverse(modelMatrix) * vec4(cameraPos, 1.0)).xyz;
+                    vDirection = position - vOrigin;
+                    gl_Position = projectionMatrix * mvPosition;
+                }
+            `;
+
+            const fragmentShaderPlanar = /* glsl */`
+                precision highp float;
+                precision highp sampler3D;
+                precision highp sampler2D;
+
+                uniform float clippingValues[6];
+                uniform bool Depth_Map;
+                uniform bool Trilinear;
+                uniform int raycastMode;
+
+                in vec3 vOrigin;
+                in vec3 vDirection;
+                out vec4 color;
+
+                uniform sampler3D map;
+                uniform sampler2D gradientMap;
+                uniform float threshold;
+                uniform float steps;
+                uniform float opacity;
+                uniform float rangeMin;
+                uniform float rangeMax;
+                uniform float rotationValues[3];
+                
+                // SDF Clipping uniforms
+                #define MAX_CLIP_POINTS 128
+                uniform vec3 clipPolygon[MAX_CLIP_POINTS];
+                uniform int clipPointCount;
+                uniform vec3 clipNormal;
+                uniform float clipDepth;
+                uniform float clipSmoothness;
+                uniform bool enableClipping;
+                uniform bool debugClipping;
+                
+                const float PI = 3.14159265359;
+
+                vec2 hitBox(vec3 orig, vec3 dir) {
+                    const vec3 box_min = vec3(-0.5);
+                    const vec3 box_max = vec3(0.5);
+                    vec3 inv_dir = 1.0 / dir;
+                    vec3 tmin_tmp = (box_min - orig) * inv_dir;
+                    vec3 tmax_tmp = (box_max - orig) * inv_dir;
+                    vec3 tmin = min(tmin_tmp, tmax_tmp);
+                    vec3 tmax = max(tmin_tmp, tmax_tmp);
+                    float t0 = max(tmin.x, max(tmin.y, tmin.z));
+                    float t1 = min(tmax.x, min(tmax.y, tmax.z));
+                    return vec2(t0, t1);
+                }
+
+                vec3 rotateX(vec3 p, float angle) {
+                    float s = sin(angle);
+                    float c = cos(angle);
+                    return vec3(p.x, c * p.y + s * p.z, -s * p.y + c * p.z);
+                }
+
+                vec3 rotateY(vec3 p, float angle) {
+                    float s = sin(angle);
+                    float c = cos(angle);
+                    return vec3(c * p.x + s * p.y, -s * p.x + c * p.y, p.z);
+                }
+
+                vec3 rotateZ(vec3 p, float angle) {
+                    float s = sin(angle);
+                    float c = cos(angle);
+                    return vec3(c * p.x - s * p.z, p.y, s * p.x + c * p.z);
+                }
+
+                // Signed distance to 2D polygon
+                float sdPolygon2D(vec2 p, vec2 polygon[MAX_CLIP_POINTS], int count) {
+                    float d = dot(p - polygon[0], p - polygon[0]);
+                    float s = 1.0;
+                    
+                    for (int i = 0, j = count - 1; i < count; j = i, i++) {
+                        vec2 e = polygon[j] - polygon[i];
+                        vec2 w = p - polygon[i];
+                        vec2 b = w - e * clamp(dot(w, e) / dot(e, e), 0.0, 1.0);
+                        d = min(d, dot(b, b));
+                        
+                        // Winding number for inside/outside
+                        bvec3 c = bvec3(p.y >= polygon[i].y, 
+                                       p.y < polygon[j].y, 
+                                       e.x * w.y > e.y * w.x);
+                        if (all(c) || all(not(c))) s *= -1.0;
+                    }
+                    
+                    return s * sqrt(d);
+                }
+
+                // SDF to clipping volume
+                float sdClippingVolume(vec3 p) {
+                    if (!enableClipping || clipPointCount < 3) {
+                        return 1.0; // Outside any clipping
+                    }
+                    
+                    // Project point onto clipping plane
+                    vec3 planeOrigin = clipPolygon[0];
+                    float distToPlane = dot(p - planeOrigin, clipNormal);
+                    
+                    // Check depth bounds
+                    if (abs(distToPlane) > clipDepth * 0.5) {
+                        return abs(distToPlane) - clipDepth * 0.5;
+                    }
+                    
+                    // Project onto plane for 2D test
+                    vec3 projectedPoint = p - clipNormal * distToPlane;
+                    
+                    // Create 2D basis
+                    vec3 u = normalize(clipPolygon[1] - clipPolygon[0]);
+                    vec3 v = normalize(cross(clipNormal, u));
+                    
+                    // Convert to 2D
+                    vec2 p2d = vec2(
+                        dot(projectedPoint - planeOrigin, u),
+                        dot(projectedPoint - planeOrigin, v)
+                    );
+                    
+                    // Convert polygon to 2D
+                    vec2 polygon2D[MAX_CLIP_POINTS];
+                    for (int i = 0; i < clipPointCount; i++) {
+                        vec3 vertex = clipPolygon[i] - planeOrigin;
+                        polygon2D[i] = vec2(dot(vertex, u), dot(vertex, v));
+                    }
+                    
+                    // Get 2D distance
+                    float dist2D = sdPolygon2D(p2d, polygon2D, clipPointCount);
+                    
+                    // Combine for 3D SDF
+                    return max(dist2D, abs(distToPlane) - clipDepth * 0.5);
+                }
+
+                // Apply smooth clipping
+                float applyClipping(float value, vec3 pos) {
+                    if (!enableClipping) return value;
+                    
+                    float d = sdClippingVolume(pos);
+                    
+                    if (d < -clipSmoothness) {
+                        return 0.0; // Fully clipped
+                    } else if (d < clipSmoothness) {
+                        // Smooth transition
+                        float t = (d + clipSmoothness) / (2.0 * clipSmoothness);
+                        return value * smoothstep(0.0, 1.0, t);
+                    }
+                    
+                    return value; // Unaffected
+                }
+
+                // Debug visualization
+                vec4 debugClippingVis(vec3 pos) {
+                    float d = abs(sdClippingVolume(pos));
+                    
+                    if (d < 0.002) {
+                        return vec4(1.0, 0.0, 0.0, 0.9); // Red boundary
+                    } else if (d < clipSmoothness) {
+                        float t = d / clipSmoothness;
+                        return vec4(1.0, 1.0, 0.0, 0.3 * (1.0 - t)); // Yellow fade
+                    }
+                    
+                    return vec4(0.0);
+                }
+
+                vec3 temperatureColor(float t) {
+                    return texture(gradientMap, vec2(t, 0.5)).rgb;
+                }
+
+                void main() {
+                    vec3 rayDir = normalize(vDirection);
+                    vec2 bounds = hitBox(vOrigin, rayDir);
+                    
+                    if (bounds.x > bounds.y) discard;
+                    
+                    bounds.x = max(bounds.x, 0.0);
+                    
+                    vec3 center = vec3(0.5, 0.5, 0.5);
+                    float delta = min(1.0 / steps, 0.01);
+                    vec3 p = vOrigin + bounds.x * rayDir;
+                    vec4 accumulatedColor = vec4(0.0);
+                    float accumulatedAlpha = 0.0;
+                    
+                    for (float t = bounds.x; t < bounds.y; t += delta) {
+                        p = vOrigin + t * rayDir;
+                        
+                        // Debug visualization takes priority
+                        if (debugClipping) {
+                            vec4 debugColor = debugClippingVis(p);
+                            if (debugColor.a > 0.01) {
+                                color = debugColor;
+                                return;
+                            }
+                        }
+                        
+                        // Apply rotation for clipping test
+                        vec3 pc = p - center;
+                        pc = rotateZ(pc, PI * rotationValues[2]);
+                        pc = rotateY(pc, PI * rotationValues[1]);
+                        pc = rotateX(pc, PI * rotationValues[0]);
+                        pc += center;
+                        
+                        // Geographic clipping
+                        if (pc.x < clippingValues[0] || pc.y < clippingValues[1] || pc.z < clippingValues[2] ||
+                            pc.x > clippingValues[3] || pc.y > clippingValues[4] || pc.z > clippingValues[5])
+                            continue;
+                        
+                        // Sample texture
+                        float d = texture(map, p + 0.5).r;
+                        
+                        // Apply SDF clipping
+                        d = applyClipping(d, p);
+                        
+                        if (d < rangeMin || d > rangeMax) continue;
+                        
+                        if (Depth_Map) {
+                            float depthValue = (p.z + 0.5);
+                            accumulatedColor = vec4(vec3(depthValue), 1.0);
+                            break;
+                        }
+                        
+                        vec3 gradient = vec3(
+                            texture(map, p + vec3(0.01, 0, 0) + 0.5).r - texture(map, p - vec3(0.01, 0, 0) + 0.5).r,
+                            texture(map, p + vec3(0, 0.01, 0) + 0.5).r - texture(map, p - vec3(0, 0.01, 0) + 0.5).r,
+                            texture(map, p + vec3(0, 0, 0.01) + 0.5).r - texture(map, p - vec3(0, 0, 0.01) + 0.5).r
+                        );
+                        
+                        vec3 normal = normalize(-gradient);
+                        vec3 lightDir = normalize(vec3(1.0, 1.0, 1.0));
+                        float diffuse = max(dot(normal, lightDir), 0.3);
+                        
+                        vec3 tempColor = temperatureColor(d) * diffuse;
+                        float alpha = 0.1 * opacity;
+                        
+                        accumulatedColor.rgb += tempColor * alpha * (1.0 - accumulatedAlpha);
+                        accumulatedAlpha += alpha * (1.0 - accumulatedAlpha);
+                        
+                        if (accumulatedAlpha > 0.95) break;
+                    }
+                    
+                    if (accumulatedAlpha < 0.01) discard;
+                    color = vec4(accumulatedColor.rgb, accumulatedAlpha);
+                }
+            `;
+
+            // SPHERICAL SHADER with SDF clipping
+            const vertexShaderSpherical = /* glsl */`
+                in vec3 position;
+                uniform mat4 modelViewMatrix;
+                uniform mat4 projectionMatrix;
+                uniform mat4 modelMatrix;
+                uniform vec3 cameraPos;
+
+                out vec3 vOrigin;
+                out vec3 vDirection;
+
+                void main() {
+                    vec4 worldPosition = modelMatrix * vec4(position, 1.0);
+                    vOrigin = cameraPos;
+                    vDirection = worldPosition.xyz - vOrigin;
+                    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+                }
+            `;
+
+            const fragmentShaderSpherical = /* glsl */`
+                precision highp float;
+                precision highp sampler3D;
+                precision highp sampler2D;
+
+                uniform sampler3D map;
+                uniform sampler2D gradientMap;
+                uniform float threshold;
+                uniform float steps;
+                uniform float opacity;
+                uniform float rangeMin;
+                uniform float rangeMax;
+                uniform float innerRadius;
+                uniform float outerRadius;
+                uniform int raycastMode;
+                uniform float lightIntensity;
+                uniform bool Trilinear;
+                uniform float clippingValues[6];
+                uniform float rotationValues[3];
+                
+                // SDF Clipping uniforms
+                #define MAX_CLIP_POINTS 128
+                uniform vec3 clipPolygon[MAX_CLIP_POINTS];
+                uniform int clipPointCount;
+                uniform vec3 clipNormal;
+                uniform float clipDepth;
+                uniform float clipSmoothness;
+                uniform bool enableClipping;
+                uniform bool debugClipping;
+
+                in vec3 vOrigin;
+                in vec3 vDirection;
+                out vec4 color;
+
+                const float PI = 3.14159265359;
+                const float ambientLight = 0.4;
+
+                // SDF functions (same as planar)
+                float sdPolygon2D(vec2 p, vec2 polygon[MAX_CLIP_POINTS], int count) {
+                    float d = dot(p - polygon[0], p - polygon[0]);
+                    float s = 1.0;
+                    
+                    for (int i = 0, j = count - 1; i < count; j = i, i++) {
+                        vec2 e = polygon[j] - polygon[i];
+                        vec2 w = p - polygon[i];
+                        vec2 b = w - e * clamp(dot(w, e) / dot(e, e), 0.0, 1.0);
+                        d = min(d, dot(b, b));
+                        
+                        bvec3 c = bvec3(p.y >= polygon[i].y, 
+                                       p.y < polygon[j].y, 
+                                       e.x * w.y > e.y * w.x);
+                        if (all(c) || all(not(c))) s *= -1.0;
+                    }
+                    
+                    return s * sqrt(d);
+                }
+
+                float sdClippingVolume(vec3 p) {
+                    if (!enableClipping || clipPointCount < 3) {
+                        return 1.0;
+                    }
+                    
+                    vec3 planeOrigin = clipPolygon[0];
+                    float distToPlane = dot(p - planeOrigin, clipNormal);
+                    
+                    if (abs(distToPlane) > clipDepth * 0.5) {
+                        return abs(distToPlane) - clipDepth * 0.5;
+                    }
+                    
+                    vec3 projectedPoint = p - clipNormal * distToPlane;
+                    vec3 u = normalize(clipPolygon[1] - clipPolygon[0]);
+                    vec3 v = normalize(cross(clipNormal, u));
+                    
+                    vec2 p2d = vec2(
+                        dot(projectedPoint - planeOrigin, u),
+                        dot(projectedPoint - planeOrigin, v)
+                    );
+                    
+                    vec2 polygon2D[MAX_CLIP_POINTS];
+                    for (int i = 0; i < clipPointCount; i++) {
+                        vec3 vertex = clipPolygon[i] - planeOrigin;
+                        polygon2D[i] = vec2(dot(vertex, u), dot(vertex, v));
+                    }
+                    
+                    float dist2D = sdPolygon2D(p2d, polygon2D, clipPointCount);
+                    return max(dist2D, abs(distToPlane) - clipDepth * 0.5);
+                }
+
+                float applyClipping(float value, vec3 pos) {
+                    if (!enableClipping) return value;
+                    
+                    float d = sdClippingVolume(pos);
+                    
+                    if (d < -clipSmoothness) {
+                        return 0.0;
+                    } else if (d < clipSmoothness) {
+                        float t = (d + clipSmoothness) / (2.0 * clipSmoothness);
+                        return value * smoothstep(0.0, 1.0, t);
+                    }
+                    
+                    return value;
+                }
+
+                vec4 debugClippingVis(vec3 pos) {
+                    float d = abs(sdClippingVolume(pos));
+                    
+                    if (d < 0.002) {
+                        return vec4(1.0, 0.0, 0.0, 0.9);
+                    } else if (d < clipSmoothness) {
+                        float t = d / clipSmoothness;
+                        return vec4(1.0, 1.0, 0.0, 0.3 * (1.0 - t));
+                    }
+                    
+                    return vec4(0.0);
+                }
+
+                float sampleSpherical(vec3 pos) {
+                    float r = length(pos);
+                    if (r < innerRadius || r > outerRadius) return 0.0;
+                    
+                    float theta = acos(pos.y / r);
+                    float phi = atan(pos.z, pos.x);
+                    
+                    float lon = phi * 180.0 / PI;
+                    float lat = 90.0 - theta * 180.0 / PI;
+                    
+                    float u = (lon + 180.0) / 360.0;
+                    float v = (90.0 - lat) / 180.0;
+                    float w = (r - innerRadius) / (outerRadius - innerRadius);
+                    
+                    u = clamp(u, clippingValues[0], clippingValues[3]);
+                    v = clamp(v, clippingValues[1], clippingValues[4]);
+                    w = clamp(w, clippingValues[2], clippingValues[5]);
+                    
+                    return texture(map, vec3(u, v, w)).r;
+                }
+
+                vec3 calculateNormal(vec3 pos) {
+                    float h = 0.01;
+                    float dx = sampleSpherical(pos + vec3(h, 0, 0)) - sampleSpherical(pos - vec3(h, 0, 0));
+                    float dy = sampleSpherical(pos + vec3(0, h, 0)) - sampleSpherical(pos - vec3(0, h, 0));
+                    float dz = sampleSpherical(pos + vec3(0, 0, h)) - sampleSpherical(pos - vec3(0, 0, h));
+                    return normalize(vec3(dx, dy, dz));
+                }
+
+                vec3 temperatureColor(float t) {
+                    return texture(gradientMap, vec2(t, 0.5)).rgb;
+                }
+
+                void main() {
+                    vec3 rayDir = normalize(vDirection);
+                    float a = dot(rayDir, rayDir);
+                    float b = 2.0 * dot(vOrigin, rayDir);
+                    float c1 = dot(vOrigin, vOrigin) - outerRadius * outerRadius;
+                    float c2 = dot(vOrigin, vOrigin) - innerRadius * innerRadius;
+                    
+                    float discriminant1 = b * b - 4.0 * a * c1;
+                    float discriminant2 = b * b - 4.0 * a * c2;
+                    
+                    if (discriminant1 < 0.0) discard;
+                    
+                    float t11 = (-b - sqrt(discriminant1)) / (2.0 * a);
+                    float t12 = (-b + sqrt(discriminant1)) / (2.0 * a);
+                    
+                    float seg1Start = -1.0, seg1End = -1.0;
+                    float seg2Start = -1.0, seg2End = -1.0;
+                    
+                    if (discriminant2 < 0.0) {
+                        seg1Start = max(t11, 0.0);
+                        seg1End = t12;
+                    } else {
+                        float t21 = (-b - sqrt(discriminant2)) / (2.0 * a);
+                        float t22 = (-b + sqrt(discriminant2)) / (2.0 * a);
+                        
+                        if (t11 >= 0.0 && t21 > t11) {
+                            seg1Start = t11;
+                            seg1End = t21;
+                        }
+                        
+                        if (t22 >= 0.0 && t12 > t22) {
+                            seg2Start = t22;
+                            seg2End = t12;
+                        }
+                    }
+                    
+                    if (seg1Start < 0.0 && seg2Start < 0.0) discard;
+                    
+                    float delta = min(outerRadius / steps, 0.01);
+                    vec4 accColor = vec4(0.0);
+                    
+                    // Ray march through volume segments
+                    if (seg1Start >= 0.0) {
+                        for (float t = seg1Start; t < seg1End; t += delta) {
+                            if (accColor.a > 0.95) break;
+                            vec3 pos = vOrigin + t * rayDir;
+                            
+                            if (debugClipping) {
+                                vec4 debugColor = debugClippingVis(pos);
+                                if (debugColor.a > 0.01) {
+                                    color = debugColor;
+                                    return;
+                                }
+                            }
+                            
+                            float value = sampleSpherical(pos);
+                            value = applyClipping(value, pos);
+                            
+                            if (value > rangeMin && value < rangeMax) {
+                                vec3 gradientColor = temperatureColor(value);
+                                vec3 normal = calculateNormal(pos);
+                                vec3 lightDir = normalize(vec3(1.0, 1.0, 1.0));
+                                float diff = max(dot(normal, lightDir), 0.3);
+                                gradientColor *= diff * lightIntensity;
+                                
+                                float alpha = 0.08 * (1.0 + value * 0.5);
+                                accColor.rgb += gradientColor * alpha * (1.0 - accColor.a);
+                                accColor.a += alpha * (1.0 - accColor.a);
+                            }
+                        }
+                    }
+                    
+                    if (seg2Start >= 0.0 && accColor.a < 0.95) {
+                        for (float t = seg2Start; t < seg2End; t += delta) {
+                            if (accColor.a > 0.95) break;
+                            vec3 pos = vOrigin + t * rayDir;
+                            
+                            if (debugClipping) {
+                                vec4 debugColor = debugClippingVis(pos);
+                                if (debugColor.a > 0.01) {
+                                    color = debugColor;
+                                    return;
+                                }
+                            }
+                            
+                            float value = sampleSpherical(pos);
+                            value = applyClipping(value, pos);
+                            
+                            if (value > rangeMin && value < rangeMax) {
+                                vec3 gradientColor = temperatureColor(value);
+                                vec3 normal = calculateNormal(pos);
+                                vec3 lightDir = normalize(vec3(1.0, 1.0, 1.0));
+                                float diff = max(dot(normal, lightDir), 0.3);
+                                gradientColor *= diff * lightIntensity;
+                                
+                                float alpha = 0.08 * (1.0 + value * 0.5);
+                                accColor.rgb += gradientColor * alpha * (1.0 - accColor.a);
+                                accColor.a += alpha * (1.0 - accColor.a);
+                            }
+                        }
+                    }
+                    
+                    if (accColor.a < 0.01) discard;
+                    color = accColor;
+                }
+            `;
+
+            console.log('🎨 Creating shader materials with SDF clipping...');
+
+            // Setup clipping uniform arrays
+            const clipPolygonArray = new Array(MAX_CLIP_POINTS).fill(null).map(() => new THREE.Vector3());
+
+            // Create planar material
+            materialPlanar = new THREE.RawShaderMaterial({
+                glslVersion: THREE.GLSL3,
+                uniforms: {
+                    map: { value: texturePlanar },
+                    gradientMap: { value: null },
+                    cameraPos: { value: new THREE.Vector3() },
+                    threshold: { value: 0.5 },
+                    steps: { value: parameters.steps },
+                    opacity: { value: parameters.opacity },
+                    rangeMin: { value: parameters.rangeMin },
+                    rangeMax: { value: parameters.rangeMax },
+                    Depth_Map: { value: parameters.Depth_Map },
+                    Trilinear: { value: parameters.Trilinear },
+                    raycastMode: { value: 0 },
+                    clippingValues: { value: [0.0, 0.0, 0.0, 1.0, 1.0, 1.0] },
+                    rotationValues: { value: [0.0, 0.0, 0.0] },
+                    // SDF clipping uniforms
+                    clipPolygon: { value: clipPolygonArray },
+                    clipPointCount: { value: 0 },
+                    clipNormal: { value: new THREE.Vector3(0, 0, 1) },
+                    clipDepth: { value: 2.0 },
+                    clipSmoothness: { value: parameters.clipSmoothness },
+                    enableClipping: { value: false },
+                    debugClipping: { value: false }
+                },
+                vertexShader: vertexShaderPlanar,
+                fragmentShader: fragmentShaderPlanar,
+                side: THREE.BackSide,
+                transparent: true
+            });
+
+            // Create spherical material
+            materialSpherical = new THREE.RawShaderMaterial({
+                glslVersion: THREE.GLSL3,
+                uniforms: {
+                    map: { value: textureSpherical },
+                    gradientMap: { value: null },
+                    cameraPos: { value: new THREE.Vector3() },
+                    threshold: { value: 0.5 },
+                    steps: { value: parameters.spherical.steps },
+                    opacity: { value: parameters.opacity },
+                    rangeMin: { value: parameters.spherical.rangeMin },
+                    rangeMax: { value: parameters.spherical.rangeMax },
+                    innerRadius: { value: INNER_RADIUS },
+                    outerRadius: { value: 1.0 },
+                    raycastMode: { value: parameters.spherical.raycastMode },
+                    lightIntensity: { value: parameters.spherical.lightIntensity },
+                    Trilinear: { value: parameters.Trilinear },
+                    clippingValues: { value: [0.0, 0.0, 0.0, 1.0, 1.0, 1.0] },
+                    rotationValues: { value: [0.0, 0.0, 0.0] },
+                    // SDF clipping uniforms
+                    clipPolygon: { value: clipPolygonArray.map(v => v.clone()) },
+                    clipPointCount: { value: 0 },
+                    clipNormal: { value: new THREE.Vector3(0, 0, 1) },
+                    clipDepth: { value: 2.0 },
+                    clipSmoothness: { value: parameters.clipSmoothness },
+                    enableClipping: { value: false },
+                    debugClipping: { value: false }
+                },
+                vertexShader: vertexShaderSpherical,
+                fragmentShader: fragmentShaderSpherical,
+                side: THREE.BackSide,
+                transparent: true
+            });
+
+            // Create meshes
+            meshPlanar = new THREE.Mesh(boxGeometry, materialPlanar);
+            meshPlanar.scale.set(...Object.values(VOLUME_SCALE));
+            scene.add(meshPlanar);
+
+            meshSpherical = new THREE.Mesh(sphereGeometry, materialSpherical);
+            meshSpherical.visible = false;
+            scene.add(meshSpherical);
+
+            console.log('✅ Shaders and materials created with SDF clipping support');
+
+            // Initialize gradient texture
+            const gradientTexture = createGradientTexture();
+            if (gradientTexture) {
+                materialPlanar.uniforms.gradientMap.value = gradientTexture;
+                materialSpherical.uniforms.gradientMap.value = gradientTexture;
+            }
+        }
+
+        // Simplified lasso selection system
+        function setupLassoSelection() {
+            const lassoCanvas = document.getElementById('lasso-canvas');
+            const lassoCtx = lassoCanvas.getContext('2d');
+            
+            let currentLasso = [];
+            let isDrawing = false;
+            let currentSelection = null;
+
+            // Resize canvas to match window
+            function resizeLassoCanvas() {
+                lassoCanvas.width = window.innerWidth;
+                lassoCanvas.height = window.innerHeight;
+            }
+            resizeLassoCanvas();
+            window.addEventListener('resize', resizeLassoCanvas);
+
+            // Draw lasso on canvas
+            function drawLasso() {
+                lassoCtx.clearRect(0, 0, lassoCanvas.width, lassoCanvas.height);
+                
+                if (currentLasso.length < 2) return;
+
+                lassoCtx.strokeStyle = parameters.selectionMode === 'subtract' ? '#ff3333' : '#33ff33';
+                lassoCtx.lineWidth = 2;
+                lassoCtx.setLineDash([5, 5]);
+                
+                lassoCtx.beginPath();
+                lassoCtx.moveTo(currentLasso[0].x, currentLasso[0].y);
+                for (let i = 1; i < currentLasso.length; i++) {
+                    lassoCtx.lineTo(currentLasso[i].x, currentLasso[i].y);
+                }
+                lassoCtx.closePath();
+                lassoCtx.stroke();
+            }
+
+            // Project lasso to world space
+            function projectLassoToWorld(screenPoints) {
+                if (screenPoints.length < 3) return null;
+
+                // Find center for reference depth
+                const center = screenPoints.reduce((acc, p) => ({
+                    x: acc.x + p.x / screenPoints.length,
+                    y: acc.y + p.y / screenPoints.length
+                }), {x: 0, y: 0});
+
+                // Raycast from center
+                const raycaster = new THREE.Raycaster();
+                const ndc = new THREE.Vector2(
+                    (center.x / window.innerWidth) * 2 - 1,
+                    -(center.y / window.innerHeight) * 2 + 1
+                );
+                raycaster.setFromCamera(ndc, camera);
+
+                const activeMesh = currentProjection === 'planar' ? meshPlanar : meshSpherical;
+                const intersects = raycaster.intersectObject(activeMesh);
+                
+                if (intersects.length === 0) {
+                    console.warn('No intersection found for lasso center');
+                    return null;
+                }
+
+                const referenceDepth = intersects[0].distance;
+
+                // Project all points at reference depth
+                const worldPoints = screenPoints.map(sp => {
+                    const ndc = new THREE.Vector2(
+                        (sp.x / window.innerWidth) * 2 - 1,
+                        -(sp.y / window.innerHeight) * 2 + 1
+                    );
+                    
+                    const ray = new THREE.Ray();
+                    ray.origin.copy(camera.position);
+                    ray.direction.set(ndc.x, ndc.y, 0.5).unproject(camera);
+                    ray.direction.sub(ray.origin).normalize();
+                    
+                    const worldPoint = ray.origin.clone();
+                    worldPoint.addScaledVector(ray.direction, referenceDepth);
+                    return worldPoint;
+                });
+
+                return {
+                    worldPoints,
+                    normal: camera.getWorldDirection(new THREE.Vector3()),
+                    depth: 2.0
+                };
+            }
+
+            // Apply selection to shader
+            function applySelectionToShader(selection) {
+                if (!selection || selection.worldPoints.length < 3) {
+                    materialPlanar.uniforms.enableClipping.value = false;
+                    materialSpherical.uniforms.enableClipping.value = false;
+                    return;
+                }
+
+                const activeMaterial = currentProjection === 'planar' ? materialPlanar : materialSpherical;
+                const activeMesh = currentProjection === 'planar' ? meshPlanar : meshSpherical;
+
+                // Transform to object space
+                const objectPoints = selection.worldPoints.map(wp => {
+                    const op = wp.clone();
+                    activeMesh.worldToLocal(op);
+                    return op;
+                });
+
+                // Update uniforms
+                for (let i = 0; i < Math.min(objectPoints.length, 128); i++) {
+                    activeMaterial.uniforms.clipPolygon.value[i].copy(objectPoints[i]);
+                }
+
+                activeMaterial.uniforms.clipPointCount.value = objectPoints.length;
+                activeMaterial.uniforms.clipNormal.value.copy(selection.normal);
+                activeMaterial.uniforms.clipDepth.value = selection.depth;
+                activeMaterial.uniforms.enableClipping.value = true;
+
+                console.log(`✂️ Applied ${parameters.selectionMode} selection with ${objectPoints.length} points`);
+            }
+
+            // Mouse event handlers
+            lassoCanvas.addEventListener('mousedown', (e) => {
+                if (!parameters.selectionActive || !lassoCanvas.classList.contains('active')) return;
+                
+                isDrawing = true;
+                currentLasso = [{ x: e.clientX, y: e.clientY }];
+                drawLasso();
+            });
+
+            lassoCanvas.addEventListener('mousemove', (e) => {
+                if (!isDrawing) return;
+                
+                const lastPoint = currentLasso[currentLasso.length - 1];
+                const dx = e.clientX - lastPoint.x;
+                const dy = e.clientY - lastPoint.y;
+                const dist = Math.sqrt(dx * dx + dy * dy);
+                
+                if (dist > 5) {
+                    currentLasso.push({ x: e.clientX, y: e.clientY });
+                    drawLasso();
+                }
+            });
+
+            lassoCanvas.addEventListener('mouseup', (e) => {
+                if (!isDrawing) return;
+                
+                isDrawing = false;
+                drawLasso();
+                console.log('🎯 Lasso drawn - press ENTER to apply or ESCAPE to cancel');
+            });
+
+            // Keyboard shortcuts for applying/canceling
+            window.addEventListener('keydown', (e) => {
+                if (!parameters.selectionActive) return;
+                
+                if (e.key === 'Enter' && currentLasso.length > 2) {
+                    currentSelection = projectLassoToWorld(currentLasso);
+                    applySelectionToShader(currentSelection);
+                    currentLasso = [];
+                    lassoCtx.clearRect(0, 0, lassoCanvas.width, lassoCanvas.height);
+                    lassoCanvas.classList.remove('active');
+                } else if (e.key === 'Escape') {
+                    currentLasso = [];
+                    lassoCtx.clearRect(0, 0, lassoCanvas.width, lassoCanvas.height);
+                    lassoCanvas.classList.remove('active');
+                }
+            });
+
+            // Clear selection function
+            window.clearSelection = () => {
+                currentSelection = null;
+                currentLasso = [];
+                lassoCtx.clearRect(0, 0, lassoCanvas.width, lassoCanvas.height);
+                materialPlanar.uniforms.enableClipping.value = false;
+                materialSpherical.uniforms.enableClipping.value = false;
+                console.log('🗑️ Selection cleared');
+            };
+        }
+
+        // The rest of your helper functions remain the same...
+        function setViewportFromGeo(lonMinDeg, lonMaxDeg, latMinDeg, latMaxDeg) {
+            const xMin = lonToX(lonMinDeg);
+            const xMax = lonToX(lonMaxDeg);
+            const yMin = latToY(latMaxDeg);
+            const yMax = latToY(latMinDeg);
+
+            sourceRegion.offsetX = xMin;
+            sourceRegion.offsetY = yMin;
+            sourceRegion.offsetZ = 0;
+            sourceRegion.sizeX = xMax - xMin + 1;
+            sourceRegion.sizeY = yMax - yMin + 1;
+            sourceRegion.sizeZ = WORLD_SIZE.z;
+
+            viewportSize.x = sourceRegion.sizeX;
+            viewportSize.y = sourceRegion.sizeY;
+            viewportSize.z = sourceRegion.sizeZ;
+
+            console.log(`Viewport set to: ${lonMinDeg}°-${lonMaxDeg}° lon, ${latMinDeg}°-${latMaxDeg}° lat`);
+            console.log(`Data indices: X[${xMin}-${xMax}], Y[${yMin}-${yMax}]`);
+            console.log(`Viewport size: ${viewportSize.x}×${viewportSize.y}×${viewportSize.z}`);
+        }
+
+        function extractViewportData() {
+            const size = viewportSize.x * viewportSize.y * viewportSize.z;
+            const viewportData = new Float32Array(size);
+            let idx = 0;
+
+            for (let z = 0; z < viewportSize.z; z++) {
+                for (let y = 0; y < viewportSize.y; y++) {
+                    for (let x = 0; x < viewportSize.x; x++) {
+                        const worldX = (sourceRegion.offsetX + x) % WORLD_SIZE.x;
+                        const worldY = sourceRegion.offsetY + y;
+                        const worldZ = sourceRegion.offsetZ + z;
+
+                        const worldIdx = worldX + worldY * WORLD_SIZE.x + worldZ * WORLD_SIZE.x * WORLD_SIZE.y;
+                        viewportData[idx++] = worldData[worldIdx];
+                    }
+                }
+            }
+
+            return viewportData;
+        }
+
+        function updateViewport() {
+            const viewportData = extractViewportData();
+
+            if (texturePlanar) {
+                texturePlanar.image.data = new Float32Array(viewportData);
+                texturePlanar.image.width = viewportSize.x;
+                texturePlanar.image.height = viewportSize.y;
+                texturePlanar.image.depth = viewportSize.z;
+                texturePlanar.needsUpdate = true;
+            }
+
+            parameters.resolutionX = viewportSize.x;
+            parameters.resolutionY = viewportSize.y;
+            parameters.resolutionZ = viewportSize.z;
+
+            if (xController) updateResolutionLabel(xController, viewportSize.x, LON_DEG_PER_PIXEL, 'Longitude');
+            if (yController) updateResolutionLabel(yController, viewportSize.y, LAT_DEG_PER_PIXEL, 'Latitude');
+
+            console.log(`Viewport updated: ${viewportSize.x}×${viewportSize.y}×${viewportSize.z} at offset (${sourceRegion.offsetX}, ${sourceRegion.offsetY})`);
+        }
+
+        function createDepthLabels() {
+            if (depthLabelGroup) {
+                scene.remove(depthLabelGroup);
+                depthLabelGroup.traverse((child) => {
+                    if (child instanceof CSS2DObject) {
+                        child.removeFromParent();
+                    }
+                });
+            }
+
+            depthLabelGroup = new THREE.Group();
+
+            const createLabel = (text, position) => {
+                const div = document.createElement('div');
+                div.textContent = text;
+                div.style.color = '#aaaaaa';
+                div.style.fontSize = '11px';
+                div.style.fontFamily = 'monospace';
+                div.style.backgroundColor = 'rgba(0, 0, 0, 0.5)';
+                div.style.padding = '2px 4px';
+                div.style.borderRadius = '2px';
+                div.style.whiteSpace = 'nowrap';
+
+                const label = new CSS2DObject(div);
+                label.position.copy(position);
+                return label;
+            };
+
+            const boxWidth = VOLUME_SCALE.x;
+            const boxHeight = VOLUME_SCALE.y;
+            const boxDepth = VOLUME_SCALE.z;
+
+            for (let i = 0; i < DEPTH_VALUES_KM.length; i++) {
+                const depth = DEPTH_VALUES_KM[i];
+                const normalizedDepth = i / (DEPTH_VALUES_KM.length - 1);
+                const z = boxDepth * (0.5 - normalizedDepth);
+                const x = -boxWidth * 0.52;
+                const y = boxHeight * 0.52;
+
+                const label = createLabel(`${depth.toFixed(0)} km`, new THREE.Vector3(x, y, z));
+                depthLabelGroup.add(label);
+            }
+
+            scene.add(depthLabelGroup);
+        }
+
+        function createCornerLabels() {
+            cornerLabels.forEach(label => {
+                label.removeFromParent();
+            });
+            cornerLabels = [];
+
+            if (currentProjection !== 'planar') return;
+
+            const createLabel = (text, position) => {
+                const div = document.createElement('div');
+                div.textContent = text;
+                div.style.color = '#ffff00';
+                div.style.fontSize = '10px';
+                div.style.fontFamily = 'monospace';
+                div.style.backgroundColor = 'rgba(0, 0, 0, 0.7)';
+                div.style.padding = '2px 4px';
+                div.style.borderRadius = '2px';
+                div.style.border = '1px solid #ffff00';
+                div.style.whiteSpace = 'nowrap';
+
+                const label = new CSS2DObject(div);
+                label.position.copy(position);
+                return label;
+            };
+
+            const corners = [
+                { x: sourceRegion.offsetX, y: sourceRegion.offsetY, px: -0.5, py: 0.5 },
+                { x: sourceRegion.offsetX + sourceRegion.sizeX - 1, y: sourceRegion.offsetY, px: 0.5, py: 0.5 },
+                { x: sourceRegion.offsetX, y: sourceRegion.offsetY + sourceRegion.sizeY - 1, px: -0.5, py: -0.5 },
+                { x: sourceRegion.offsetX + sourceRegion.sizeX - 1, y: sourceRegion.offsetY + sourceRegion.sizeY - 1, px: 0.5, py: -0.5 }
+            ];
+
+            const currentLonMin = xToLon(sourceRegion.offsetX);
+            const currentLonMax = xToLon(sourceRegion.offsetX + sourceRegion.sizeX - 1);
+            const currentLatMax = yToLat(sourceRegion.offsetY);
+            const currentLatMin = yToLat(sourceRegion.offsetY + sourceRegion.sizeY - 1);
+            const lonRangeDeg = currentLonMax - currentLonMin;
+            const latRangeDeg = currentLatMax - currentLatMin;
+            const geoAspectRatio = lonRangeDeg / latRangeDeg;
+            const targetAspectRatio = VOLUME_SCALE.x / VOLUME_SCALE.y;
+            const adjustmentRatio = targetAspectRatio / geoAspectRatio;
+
+            corners.forEach((corner, index) => {
+                const lon = xToLon(corner.x);
+                const lat = yToLat(corner.y);
+                const text = `${lat.toFixed(1)}°, ${lon.toFixed(1)}°`;
+
+                const position = new THREE.Vector3(
+                    corner.px * VOLUME_SCALE.x * adjustmentRatio * 1.05,
+                    corner.py * VOLUME_SCALE.y * 1.05,
+                    0.52
+                );
+
+                const label = createLabel(text, position);
+                cornerLabels.push(label);
+                scene.add(label);
+            });
+        }
+
+        function updateCornerLabels() {
+            createCornerLabels();
+        }
+
+        let keys = {};
+
+        function setupKeyboardControls() {
+            window.addEventListener('keydown', (e) => {
+                keys[e.key] = true;
+                if (e.key === 'Tab') {
+                    e.preventDefault();
+                    toggleProjection();
+                }
+            });
+
+            window.addEventListener('keyup', (e) => {
+                keys[e.key] = false;
+            });
+        }
+
+        function processKeyboardInput() {
+            let needsUpdate = false;
+            let positionChanged = false;
+
+            if (currentProjection === 'planar') {
+                if (keys['ArrowRight']) {
+                    sourceRegion.offsetX = Math.min(WORLD_SIZE.x - sourceRegion.sizeX, sourceRegion.offsetX + parameters.moveSpeed);
+                    needsUpdate = true;
+                    positionChanged = true;
+                    keys['ArrowRight'] = false;
+                }
+                if (keys['ArrowLeft']) {
+                    sourceRegion.offsetX = Math.max(0, sourceRegion.offsetX - parameters.moveSpeed);
+                    needsUpdate = true;
+                    positionChanged = true;
+                    keys['ArrowLeft'] = false;
+                }
+                if (keys['ArrowUp']) {
+                    sourceRegion.offsetY = Math.max(0, sourceRegion.offsetY - parameters.moveSpeed);
+                    needsUpdate = true;
+                    positionChanged = true;
+                    keys['ArrowUp'] = false;
+                }
+                if (keys['ArrowDown']) {
+                    sourceRegion.offsetY = Math.min(WORLD_SIZE.y - sourceRegion.sizeY, sourceRegion.offsetY + parameters.moveSpeed);
+                    needsUpdate = true;
+                    positionChanged = true;
+                    keys['ArrowDown'] = false;
+                }
+            }
+
+            if (needsUpdate) {
+                updateViewport();
+                updateInfoDisplay();
+                createPlanarCoastlines();
+                createCornerLabels();
+            }
+        }
+
+        function updateInfoDisplay() {
+            const centerLon = xToLon(sourceRegion.offsetX + sourceRegion.sizeX / 2);
+            const centerLat = yToLat(sourceRegion.offsetY + sourceRegion.sizeY / 2);
+            document.getElementById('position-info').textContent =
+                `Center: Lon=${centerLon.toFixed(1)}°, Lat=${centerLat.toFixed(1)}°, Size: ${viewportSize.x}×${viewportSize.y}×${viewportSize.z}`;
+        }
+
+        function toggleProjection() {
+            const newProjection = currentProjection === 'planar' ? 'spherical' : 'planar';
+            
+            console.log(`Switching from ${currentProjection} to ${newProjection} projection...`);
+            
+            currentProjection = newProjection;
+            parameters.projection = newProjection;
+            
+            if (currentProjection === 'planar') {
+                meshPlanar.visible = true;
+                meshSpherical.visible = false;
+                if (coastlineGroupPlanar) coastlineGroupPlanar.visible = true;
+                if (coastlineGroupSpherical) coastlineGroupSpherical.visible = false;
+                if (depthLabelGroup) depthLabelGroup.visible = true;
+                createCornerLabels();
+            } else {
+                meshPlanar.visible = false;
+                meshSpherical.visible = true;
+                if (coastlineGroupPlanar) coastlineGroupPlanar.visible = false;
+                if (coastlineGroupSpherical) coastlineGroupSpherical.visible = true;
+                if (depthLabelGroup) depthLabelGroup.visible = false;
+                cornerLabels.forEach(label => label.removeFromParent());
+                cornerLabels = [];
+            }
+            
+            gui.updateDisplay();
+        }
+
+        function setupGUI() {
+            gui = new GUI({ width: 300 });
+            stats = new Stats();
+            document.body.appendChild(stats.dom);
+
+            // Visualization Mode folder
+            const visualFolder = gui.addFolder('🎨 Visualization Mode');
+            
+            visualFolder.add(parameters, 'projection', ['planar', 'spherical'])
+                .name('Projection')
+                .onChange((value) => {
+                    if (value !== currentProjection) {
+                        toggleProjection();
+                    }
+                });
+
+            visualFolder.add(parameters, 'rangeMin', 0, 1, 0.001).onChange(update);
+            visualFolder.add(parameters, 'rangeMax', 0, 1, 0.001).onChange(update);
+            visualFolder.add(parameters, 'steps', 10, 500, 1).onChange(update);
+            visualFolder.open();
+
+            // Spherical controls
+            const sphericalFolder = gui.addFolder('🌍 Spherical Controls');
+            sphericalFolder.add(parameters.spherical, 'rangeMin', 0, 1, 0.001).onChange(updateSpherical);
+            sphericalFolder.add(parameters.spherical, 'rangeMax', 0, 1, 0.001).onChange(updateSpherical);
+            sphericalFolder.add(parameters.spherical, 'steps', 10, 500, 1).onChange(updateSpherical);
+            sphericalFolder.add(parameters.spherical, 'raycastMode', { 'MIP': 0, 'Isosurface': 1 }).onChange(updateSpherical);
+            sphericalFolder.add(parameters.spherical, 'lightIntensity', 0.1, 2.0, 0.1).onChange(updateSpherical);
+
+            // Geographic Clipping
+            const clippingFolder = gui.addFolder('📍 Geographic Clipping');
+            
+            let eastController = clippingFolder.add(parameters, 'clippingLonMax', -180, 180, 0.1)
+                .name('East (°E)').onChange(update);
+            let westController = clippingFolder.add(parameters, 'clippingLonMin', -180, 180, 0.1)
+                .name('West (°E)').onChange(update);
+            let northController = clippingFolder.add(parameters, 'clippingLatMax', -90, 90, 0.1)
+                .name('North (°N)').onChange(update);
+            let southController = clippingFolder.add(parameters, 'clippingLatMin', -90, 90, 0.1)
+                .name('South (°N)').onChange(update);
+            let topDepthController = clippingFolder.add(parameters, 'clippingTopDepth', -2815.5, -5, 0.5)
+                .name('Top Depth (km)').onChange(update);
+            let bottomDepthController = clippingFolder.add(parameters, 'clippingBottomDepth', -2815.5, -5, 0.5)
+                .name('Bottom Depth (km)').onChange(update);
+            
+            clippingFolder.open();
+
+            // Custom Selection Tool
+            const selectionFolder = gui.addFolder('✂️ Custom Selection Tool');
+            
+            selectionFolder.add(parameters, 'selectionActive')
+                .name('Active')
+                .onChange((value) => {
+                    if (!value) {
+                        window.clearSelection && window.clearSelection();
+                    }
+                });
+
+            selectionFolder.add({
+                startSubtract: () => {
+                    if (!parameters.selectionActive) {
+                        console.log('⚠️ Please activate the selection tool first');
+                        return;
+                    }
+                    parameters.selectionMode = 'subtract';
+                    document.getElementById('lasso-canvas').classList.add('active');
+                    console.log('🔴 Subtract mode: Draw your selection');
+                }
+            }, 'startSubtract').name('🔴 Subtract');
+
+            selectionFolder.add({
+                clearAll: () => {
+                    window.clearSelection && window.clearSelection();
+                }
+            }, 'clearAll').name('🗑️ Clear All');
+
+            selectionFolder.add(parameters, 'clipSmoothness', 0.001, 0.1, 0.001)
+                .name('Edge Smoothness')
+                .onChange((value) => {
+                    materialPlanar.uniforms.clipSmoothness.value = value;
+                    materialSpherical.uniforms.clipSmoothness.value = value;
+                });
+
+            selectionFolder.add(parameters, 'debugClipping')
+                .name('Show Clipping Volume')
+                .onChange((value) => {
+                    materialPlanar.uniforms.debugClipping.value = value;
+                    materialSpherical.uniforms.debugClipping.value = value;
+                });
+
+            selectionFolder.open();
+
+            gui.add(parameters, 'Trilinear').name('Trilinear Interp.').onChange((value) => {
+                if (materialPlanar) materialPlanar.uniforms.Trilinear.value = value;
+                if (materialSpherical) materialSpherical.uniforms.Trilinear.value = value;
+            });
+        }
+
+        function setupStats() {
+            stats = new Stats();
+            document.body.appendChild(stats.dom);
+        }
+
+        function update() {
+            if (materialPlanar) {
+                materialPlanar.uniforms.rangeMin.value = parameters.rangeMin;
+                materialPlanar.uniforms.rangeMax.value = parameters.rangeMax;
+                materialPlanar.uniforms.steps.value = parameters.steps;
+                materialPlanar.uniforms.opacity.value = parameters.opacity;
+                
+                const clippingValues = [
+                    lonToNormalized(parameters.clippingLonMin),
+                    latToNormalized(parameters.clippingLatMax),
+                    depthToNormalized(parameters.clippingTopDepth),
+                    lonToNormalized(parameters.clippingLonMax),
+                    latToNormalized(parameters.clippingLatMin),
+                    depthToNormalized(parameters.clippingBottomDepth)
+                ];
+                materialPlanar.uniforms.clippingValues.value = clippingValues;
+                materialPlanar.uniforms.rotationValues.value = [
+                    parameters.rotateClippingX,
+                    parameters.rotateClippingY,
+                    parameters.rotateClippingZ
+                ];
+            }
+        }
+
+        function updateSpherical() {
+            if (materialSpherical) {
+                materialSpherical.uniforms.rangeMin.value = parameters.spherical.rangeMin;
+                materialSpherical.uniforms.rangeMax.value = parameters.spherical.rangeMax;
+                materialSpherical.uniforms.steps.value = parameters.spherical.steps;
+                materialSpherical.uniforms.raycastMode.value = parameters.spherical.raycastMode;
+                materialSpherical.uniforms.lightIntensity.value = parameters.spherical.lightIntensity;
+                
+                const clippingValues = [
+                    lonToNormalized(parameters.spherical.clippingLonMin),
+                    latToNormalized(parameters.spherical.clippingLatMax),
+                    depthToNormalized(parameters.spherical.clippingTopDepth),
+                    lonToNormalized(parameters.spherical.clippingLonMax),
+                    latToNormalized(parameters.spherical.clippingLatMin),
+                    depthToNormalized(parameters.spherical.clippingBottomDepth)
+                ];
+                materialSpherical.uniforms.clippingValues.value = clippingValues;
+            }
+        }
+
+        // Gradient texture management
+        let gradientTexture = null;
+
+        function createGradientTexture() {
+            const width = 256;
+            const data = new Uint8Array(width * 4);
+            const handlers = gp.getHandlers();
+            
+            if (handlers.length === 0) return null;
+
+            const sortedHandlers = handlers.slice().sort((a, b) => a.getPosition() - b.getPosition());
+
+            for (let i = 0; i < width; i++) {
+                const t = i / (width - 1);
+                const position = t * 100;
+                
+                let color;
+                if (position <= sortedHandlers[0].getPosition()) {
+                    color = sortedHandlers[0].getColor();
+                } else if (position >= sortedHandlers[sortedHandlers.length - 1].getPosition()) {
+                    color = sortedHandlers[sortedHandlers.length - 1].getColor();
+                } else {
+                    for (let j = 0; j < sortedHandlers.length - 1; j++) {
+                        const h1 = sortedHandlers[j];
+                        const h2 = sortedHandlers[j + 1];
+                        if (position >= h1.getPosition() && position <= h2.getPosition()) {
+                            const t2 = (position - h1.getPosition()) / (h2.getPosition() - h1.getPosition());
+                            const c1 = new THREE.Color(h1.getColor());
+                            const c2 = new THREE.Color(h2.getColor());
+                            color = '#' + new THREE.Color().lerpColors(c1, c2, t2).getHexString();
+                            break;
+                        }
+                    }
+                }
+
+                const threeColor = new THREE.Color(color);
+                const idx = i * 4;
+                data[idx] = Math.floor(threeColor.r * 255);
+                data[idx + 1] = Math.floor(threeColor.g * 255);
+                data[idx + 2] = Math.floor(threeColor.b * 255);
+                data[idx + 3] = 255;
+            }
+
+            if (!gradientTexture) {
+                gradientTexture = new THREE.DataTexture(data, width, 1, THREE.RGBAFormat);
+                gradientTexture.minFilter = THREE.LinearFilter;
+                gradientTexture.magFilter = THREE.LinearFilter;
+                gradientTexture.wrapS = THREE.ClampToEdgeWrapping;
+                gradientTexture.wrapT = THREE.ClampToEdgeWrapping;
+            } else {
+                gradientTexture.image.data.set(data);
+            }
+
+            gradientTexture.needsUpdate = true;
+            return gradientTexture;
+        }
+
+        function updateTemperatureLabels() {
+            document.querySelectorAll('.temp-label').forEach(el => el.remove());
+
+            const handlers = gp.getHandlers();
+            const editorEl = document.getElementById('gradient-editor');
+
+            handlers.forEach(handler => {
+                const position = handler.getPosition();
+                const tempK = (position / 100) * 800 - 400;
+
+                const label = document.createElement('div');
+                label.className = 'temp-label';
+                label.textContent = `${tempK.toFixed(0)}K`;
+                label.style.left = `${position}%`;
+                label.style.top = '60px';
+
+                editorEl.appendChild(label);
+            });
+        }
+
+        setTimeout(updateTemperatureLabels, 100);
+
+        function updateGradient() {
+            updateTemperatureLabels();
+            if (materialPlanar && materialSpherical) {
+                const updatedTexture = createGradientTexture();
+                if (updatedTexture) {
+                    materialPlanar.uniforms.gradientMap.value = updatedTexture;
+                    materialSpherical.uniforms.gradientMap.value = updatedTexture;
+                }
+            }
+        }
+
+        gp.on('change', updateGradient);
+        gp.on('handler:add', updateGradient);
+        gp.on('handler:remove', updateGradient);
+        gp.on('handler:drag:end', updateGradient);
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            if (labelRenderer) {
+                labelRenderer.setSize(window.innerWidth, window.innerHeight);
+            }
+        });
+    </script>
+
+</body>
+
+</html>

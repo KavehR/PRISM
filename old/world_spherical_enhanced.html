@@ -1,0 +1,687 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <title>Earth Mantle - 3D Spherical Shell Visualization</title>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, user-scalable=no, minimum-scale=1.0, maximum-scale=1.0">
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            font-family: 'Courier New', monospace;
+            background: linear-gradient(to bottom, #000428, #004e92);
+        }
+
+        #info {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            color: white;
+            z-index: 100;
+            font-size: 14px;
+            text-shadow: 2px 2px 4px rgba(0, 0, 0, 0.8);
+            background: rgba(0, 0, 0, 0.5);
+            padding: 15px;
+            border-radius: 5px;
+            backdrop-filter: blur(10px);
+        }
+
+        #info h2 {
+            margin: 0 0 10px 0;
+            font-size: 18px;
+            color: #4af;
+        }
+
+        #info .detail {
+            font-size: 11px;
+            color: #aaa;
+            margin-top: 8px;
+        }
+
+        .color-legend {
+            position: absolute;
+            bottom: 20px;
+            right: 20px;
+            background: rgba(0, 0, 0, 0.7);
+            padding: 15px;
+            border-radius: 5px;
+            color: white;
+            font-size: 12px;
+            backdrop-filter: blur(10px);
+        }
+
+        .legend-gradient {
+            width: 200px;
+            height: 20px;
+            background: linear-gradient(to right,
+                    rgb(0, 0, 179),
+                    /* dark blue */
+                    rgb(128, 102, 255),
+                    /* blue */
+                    rgb(179, 255, 230),
+                    /* green */
+                    rgb(255, 219, 194),
+                    /* orange */
+                    rgb(255, 0, 0)
+                    /* red */
+                );
+            border: 1px solid white;
+            margin: 8px 0;
+        }
+
+        .legend-labels {
+            display: flex;
+            justify-content: space-between;
+            font-size: 10px;
+        }
+
+        canvas {
+            display: block;
+        }
+
+        #loading {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: white;
+            font-size: 24px;
+            text-shadow: 2px 2px 4px black;
+        }
+    </style>
+</head>
+
+<body>
+    <div id="loading">Loading Earth Mantle Data...</div>
+
+    <div id="info" style="display: none;">
+        <h2>🌍 Earth Mantle Spherical Shell</h2>
+        <div>Model: <strong>UU-P07</strong> (Wim Spakman dataset)</div>
+        <div>Depth Range: <strong>5 - 2,815 km</strong></div>
+        <div>Resolution: <strong>720×360×29</strong> (0.5° grid)</div>
+        <div class="detail">
+            Mouse: Rotate | Wheel: Zoom | Right-drag: Pan<br>
+            Earth Radius: 6,371 km | Inner Core: 3,555 km
+        </div>
+    </div>
+
+    <div class="color-legend" style="display: none;" id="legend">
+        <div><strong>Temperature Anomaly</strong></div>
+        <div class="legend-gradient"></div>
+        <div class="legend-labels">
+            <span>Cold</span>
+            <span>Neutral</span>
+            <span>Hot</span>
+        </div>
+    </div>
+
+    <script type="importmap">
+    {
+        "imports": {
+            "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+            "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+        }
+    }
+    </script>
+
+    <script type="module">
+        import * as THREE from 'three';
+        import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+        import { GUI } from 'three/addons/libs/lil-gui.module.min.js';
+
+        // World dataset parameters
+        const WORLD_SIZE = { x: 720, y: 360, z: 29 };
+
+        // Depth values in kilometers for each Z layer
+        const DEPTH_VALUES_KM = [
+            5.00, 15.00, 27.50, 52.50, 90.00, 135.00, 185.00, 235.00, 285.00, 335.00,
+            385.00, 440.00, 500.00, 562.50, 627.50, 710.00, 810.00, 920.00, 1040.00, 1175.00,
+            1325.00, 1500.00, 1700.00, 1900.00, 2100.00, 2300.00, 2480.00, 2650.00, 2815.50
+        ];
+
+        // Earth parameters
+        const EARTH_RADIUS_KM = 6371.0;
+        const MAX_DEPTH_KM = 2815.5;
+        const MIN_DEPTH_KM = 5.0;
+
+        // Sphere radii (normalized)
+        const OUTER_RADIUS = 1.0;
+        const INNER_RADIUS = (EARTH_RADIUS_KM - MAX_DEPTH_KM) / EARTH_RADIUS_KM;
+
+        let worldData = null;
+        let renderer, scene, camera, controls;
+        let sphereMesh, texture, material;
+        let gui;
+
+        const parameters = {
+            rangeMin: 0.0,
+            rangeMax: 1.0,
+            steps: 150,
+            rayMultiplier: 1.0,
+            showOuterShell: false,
+            showInnerShell: false,
+            shellOpacity: 0.2,
+            rotationSpeed: 0.1,
+            lightIntensity: 1.0,
+            ambientLight: 0.3,
+            crossSection: false,
+            crossSectionAngle: 0.0,
+            depthSlice: 1.0,
+            useRealData: true
+        };
+
+        // Generate synthetic test data
+        function generateDemoData() {
+            const data = new Float32Array(WORLD_SIZE.x * WORLD_SIZE.y * WORLD_SIZE.z);
+
+            for (let z = 0; z < WORLD_SIZE.z; z++) {
+                for (let y = 0; y < WORLD_SIZE.y; y++) {
+                    for (let x = 0; x < WORLD_SIZE.x; x++) {
+                        const lon = (x / WORLD_SIZE.x) * 2 * Math.PI;
+                        const lat = ((y / WORLD_SIZE.y) - 0.5) * Math.PI;
+                        const depth = z / WORLD_SIZE.z;
+
+                        // Create interesting patterns
+                        let value = 0.5;
+
+                        // Add depth variation
+                        value += depth * 0.2;
+
+                        // Add longitudinal variation (plates)
+                        value += Math.sin(lon * 6) * 0.15;
+
+                        // Add latitudinal bands
+                        value += Math.cos(lat * 3) * 0.1;
+
+                        // Add some turbulence
+                        value += Math.sin(lon * 20 + lat * 20 + depth * 10) * 0.05;
+
+                        // Add hot spots
+                        const hotSpot1 = Math.exp(-((lon - 2) ** 2 + (lat - 0.5) ** 2) * 20);
+                        const hotSpot2 = Math.exp(-((lon - 4) ** 2 + (lat + 0.3) ** 2) * 15);
+                        value += (hotSpot1 + hotSpot2) * 0.3;
+
+                        // Clamp to [0, 1]
+                        value = Math.max(0, Math.min(1, value));
+
+                        const idx = x + y * WORLD_SIZE.x + z * WORLD_SIZE.x * WORLD_SIZE.y;
+                        data[idx] = value;
+                    }
+                }
+            }
+
+            return data;
+        }
+
+        // Load data
+        async function loadData() {
+            try {
+                // Try to load real data
+                const response = await fetch('data/sat_world.json');
+                if (response.ok) {
+                    worldData = await response.json();
+                    console.log('Real world data loaded:', worldData.length, 'points');
+                    parameters.useRealData = true;
+                } else {
+                    throw new Error('Data file not found');
+                }
+            } catch (error) {
+                console.log('Using demo data (real data not available)');
+                worldData = generateDemoData();
+                parameters.useRealData = false;
+            }
+
+            createTexture();
+            init();
+        }
+
+        function createTexture() {
+            const data = new Float32Array(worldData);
+
+            texture = new THREE.Data3DTexture(
+                data,
+                WORLD_SIZE.x,
+                WORLD_SIZE.y,
+                WORLD_SIZE.z
+            );
+            texture.format = THREE.RedFormat;
+            texture.type = THREE.FloatType;
+            texture.minFilter = THREE.LinearFilter;
+            texture.magFilter = THREE.LinearFilter;
+            texture.wrapS = THREE.RepeatWrapping;
+            texture.wrapT = THREE.ClampToEdgeWrapping;
+            texture.wrapR = THREE.ClampToEdgeWrapping;
+            texture.unpackAlignment = 1;
+            texture.needsUpdate = true;
+        }
+
+        function init() {
+            // Hide loading, show info
+            document.getElementById('loading').style.display = 'none';
+            document.getElementById('info').style.display = 'block';
+            document.getElementById('legend').style.display = 'block';
+
+            // Renderer
+            renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+            renderer.setPixelRatio(window.devicePixelRatio);
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            document.body.appendChild(renderer.domElement);
+
+            // Scene
+            scene = new THREE.Scene();
+            scene.fog = new THREE.FogExp2(0x000428, 0.15);
+
+            // Camera
+            camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 100);
+            camera.position.set(2.5, 1.5, 2.5);
+
+            // Controls
+            controls = new OrbitControls(camera, renderer.domElement);
+            controls.enableDamping = true;
+            controls.dampingFactor = 0.05;
+            controls.minDistance = 1.5;
+            controls.maxDistance = 10;
+
+            // Create spherical shell
+            createSphericalShell();
+
+            // Add reference spheres
+            createReferenceSpheres();
+
+            // Add lights
+            const ambientLight = new THREE.AmbientLight(0x404040, 0.5);
+            scene.add(ambientLight);
+
+            const pointLight = new THREE.PointLight(0xffffff, 1, 100);
+            pointLight.position.set(5, 5, 5);
+            scene.add(pointLight);
+
+            // Add stars
+            createStarfield();
+
+            // GUI
+            setupGUI();
+
+            // Handle window resize
+            window.addEventListener('resize', onWindowResize);
+
+            // Start animation
+            animate();
+        }
+
+        function createSphericalShell() {
+            const geometry = new THREE.SphereGeometry(OUTER_RADIUS, 128, 128);
+
+            const vertexShader = /* glsl */`
+                varying vec3 vOrigin;
+                varying vec3 vDirection;
+                varying vec3 vWorldPosition;
+                varying vec3 vNormal;
+
+                uniform vec3 cameraPos;
+
+                void main() {
+                    vec4 worldPosition = modelMatrix * vec4(position, 1.0);
+                    vWorldPosition = worldPosition.xyz;
+                    vNormal = normalize(normalMatrix * normal);
+                    
+                    vOrigin = cameraPos;
+                    vDirection = worldPosition.xyz - cameraPos;
+                    
+                    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+                }
+            `;
+
+            const fragmentShader = /* glsl */`
+                precision highp float;
+                precision highp sampler3D;
+
+                varying vec3 vOrigin;
+                varying vec3 vDirection;
+                varying vec3 vWorldPosition;
+                varying vec3 vNormal;
+
+                uniform sampler3D map;
+                uniform float rangeMin;
+                uniform float rangeMax;
+                uniform float steps;
+                uniform float innerRadius;
+                uniform float outerRadius;
+                uniform float rayMultiplier;
+                uniform float lightIntensity;
+                uniform float ambientLight;
+                uniform bool crossSection;
+                uniform float crossSectionAngle;
+                uniform float depthSlice;
+
+                const float PI = 3.14159265359;
+                const float EARTH_RADIUS = 6371.0;
+                const float MAX_DEPTH = 2815.5;
+
+                vec2 intersectSphere(vec3 origin, vec3 direction, float radius) {
+                    float a = dot(direction, direction);
+                    float b = 2.0 * dot(origin, direction);
+                    float c = dot(origin, origin) - radius * radius;
+                    float discriminant = b * b - 4.0 * a * c;
+                    
+                    if (discriminant < 0.0) return vec2(-1.0, -1.0);
+                    
+                    float sqrtDisc = sqrt(discriminant);
+                    float t1 = (-b - sqrtDisc) / (2.0 * a);
+                    float t2 = (-b + sqrtDisc) / (2.0 * a);
+                    
+                    return vec2(t1, t2);
+                }
+
+                float sampleSpherical(vec3 pos) {
+                    float r = length(pos);
+                    
+                    // Check shell bounds
+                    if (r < innerRadius || r > outerRadius) return 0.0;
+                    
+                    // Apply depth slice
+                    float normalizedR = (r - innerRadius) / (outerRadius - innerRadius);
+                    if (normalizedR > depthSlice) return 0.0;
+                    
+                    // Cross-section clipping
+                    if (crossSection) {
+                        float angle = atan(pos.z, pos.x);
+                        float targetAngle = crossSectionAngle * PI;
+                        float diff = abs(angle - targetAngle);
+                        if (diff > PI) diff = 2.0 * PI - diff;
+                        if (diff > 0.1) return 0.0;
+                    }
+                    
+                    // Convert to spherical coordinates
+                    float depthKm = (outerRadius - r) * EARTH_RADIUS;
+                    float z = clamp(depthKm / MAX_DEPTH, 0.0, 1.0);
+                    
+                    float lon = atan(pos.x, pos.z);
+                    float lat = asin(clamp(pos.y / r, -1.0, 1.0));
+                    
+                    float x = (lon + PI) / (2.0 * PI);
+                    float y = 0.5 - (lat / PI);
+                    
+                    return texture(map, vec3(x, y, z)).r;
+                }
+
+                vec3 calculateNormal(vec3 pos) {
+                    float eps = 0.005;
+                    float dx = sampleSpherical(pos + vec3(eps, 0.0, 0.0)) - 
+                               sampleSpherical(pos - vec3(eps, 0.0, 0.0));
+                    float dy = sampleSpherical(pos + vec3(0.0, eps, 0.0)) - 
+                               sampleSpherical(pos - vec3(0.0, eps, 0.0));
+                    float dz = sampleSpherical(pos + vec3(0.0, 0.0, eps)) - 
+                               sampleSpherical(pos - vec3(0.0, 0.0, eps));
+                    
+                    vec3 grad = vec3(dx, dy, dz);
+                    return length(grad) > 0.0 ? normalize(grad) : normalize(pos);
+                }
+
+                vec3 temperatureColor(float t) {
+                    vec3 dark_blue = vec3(0.0, 0.0, 0.7);
+                    vec3 blue = vec3(0.5, 0.4, 1.0);
+                    vec3 cyan = vec3(0.4, 0.8, 0.9);
+                    vec3 green = vec3(0.7, 1.0, 0.9);
+                    vec3 yellow = vec3(1.0, 0.95, 0.6);
+                    vec3 orange = vec3(1.0, 0.6, 0.3);
+                    vec3 red = vec3(1.0, 0.1, 0.0);
+                    
+                    if (t < 0.2) return mix(dark_blue, blue, t / 0.2);
+                    if (t < 0.4) return mix(blue, cyan, (t - 0.2) / 0.2);
+                    if (t < 0.5) return mix(cyan, green, (t - 0.4) / 0.1);
+                    if (t < 0.6) return mix(green, yellow, (t - 0.5) / 0.1);
+                    if (t < 0.75) return mix(yellow, orange, (t - 0.6) / 0.15);
+                    return mix(orange, red, (t - 0.75) / 0.25);
+                }
+
+                void main() {
+                    vec3 rayDir = normalize(vDirection);
+                    
+                    vec2 outerHit = intersectSphere(vOrigin, rayDir, outerRadius);
+                    vec2 innerHit = intersectSphere(vOrigin, rayDir, innerRadius);
+                    
+                    float tStart, tEnd;
+                    
+                    if (outerHit.x < 0.0) {
+                        tStart = max(0.0, outerHit.x);
+                        tEnd = outerHit.y;
+                    } else {
+                        tStart = outerHit.x;
+                        tEnd = outerHit.y;
+                    }
+                    
+                    if (innerHit.x > 0.0 && innerHit.x < tEnd) {
+                        tEnd = innerHit.x;
+                    }
+                    
+                    if (tStart >= tEnd || tEnd < 0.0) discard;
+                    
+                    // Enhanced ray marching
+                    float rayLength = (tEnd - tStart) * rayMultiplier;
+                    float delta = rayLength / steps;
+                    vec4 accColor = vec4(0.0);
+                    float totalAlpha = 0.0;
+                    
+                    for (float t = tStart; t < tEnd; t += delta) {
+                        if (accColor.a > 0.98) break;
+                        
+                        vec3 pos = vOrigin + t * rayDir;
+                        float value = sampleSpherical(pos);
+                        
+                        if (value > rangeMin && value < rangeMax) {
+                            vec3 color = temperatureColor(value);
+                            
+                            // Enhanced lighting
+                            vec3 normal = calculateNormal(pos);
+                            vec3 lightDir1 = normalize(vec3(1.0, 1.0, 1.0));
+                            vec3 lightDir2 = normalize(vec3(-0.5, -0.5, 1.0));
+                            
+                            float diff1 = max(dot(normal, lightDir1), 0.0) * lightIntensity;
+                            float diff2 = max(dot(normal, lightDir2), 0.0) * 0.3;
+                            float diffuse = diff1 + diff2 + ambientLight;
+                            
+                            // Rim lighting
+                            float rim = 1.0 - max(dot(normal, -rayDir), 0.0);
+                            rim = pow(rim, 3.0) * 0.3;
+                            
+                            color = color * diffuse + vec3(rim);
+                            
+                            // Depth-based opacity
+                            float depth = (outerRadius - length(pos)) / (outerRadius - innerRadius);
+                            float alpha = 0.08 * (1.0 + value * 0.5) * (0.5 + depth);
+                            
+                            accColor.rgb += color * alpha * (1.0 - accColor.a);
+                            accColor.a += alpha * (1.0 - accColor.a);
+                        }
+                    }
+                    
+                    if (accColor.a < 0.01) discard;
+                    
+                    gl_FragColor = accColor;
+                }
+            `;
+
+            material = new THREE.ShaderMaterial({
+                uniforms: {
+                    map: { value: texture },
+                    cameraPos: { value: camera.position },
+                    rangeMin: { value: parameters.rangeMin },
+                    rangeMax: { value: parameters.rangeMax },
+                    steps: { value: parameters.steps },
+                    innerRadius: { value: INNER_RADIUS },
+                    outerRadius: { value: OUTER_RADIUS },
+                    rayMultiplier: { value: parameters.rayMultiplier },
+                    lightIntensity: { value: parameters.lightIntensity },
+                    ambientLight: { value: parameters.ambientLight },
+                    crossSection: { value: parameters.crossSection },
+                    crossSectionAngle: { value: parameters.crossSectionAngle },
+                    depthSlice: { value: parameters.depthSlice }
+                },
+                vertexShader: vertexShader,
+                fragmentShader: fragmentShader,
+                side: THREE.DoubleSide,
+                transparent: true,
+                depthWrite: false,
+                blending: THREE.NormalBlending
+            });
+
+            sphereMesh = new THREE.Mesh(geometry, material);
+            scene.add(sphereMesh);
+        }
+
+        function createReferenceSpheres() {
+            // Outer sphere
+            const outerGeometry = new THREE.SphereGeometry(OUTER_RADIUS, 64, 64);
+            const outerMaterial = new THREE.MeshBasicMaterial({
+                color: 0x4488ff,
+                wireframe: true,
+                transparent: true,
+                opacity: parameters.shellOpacity,
+                depthWrite: false
+            });
+            const outerSphere = new THREE.Mesh(outerGeometry, outerMaterial);
+            outerSphere.name = 'outerShell';
+            outerSphere.visible = parameters.showOuterShell;
+            scene.add(outerSphere);
+
+            // Inner sphere
+            const innerGeometry = new THREE.SphereGeometry(INNER_RADIUS, 64, 64);
+            const innerMaterial = new THREE.MeshBasicMaterial({
+                color: 0xff4444,
+                wireframe: true,
+                transparent: true,
+                opacity: parameters.shellOpacity,
+                depthWrite: false
+            });
+            const innerSphere = new THREE.Mesh(innerGeometry, innerMaterial);
+            innerSphere.name = 'innerShell';
+            innerSphere.visible = parameters.showInnerShell;
+            scene.add(innerSphere);
+
+            // Equator line
+            const equatorGeometry = new THREE.TorusGeometry(OUTER_RADIUS, 0.002, 16, 100);
+            const equatorMaterial = new THREE.MeshBasicMaterial({
+                color: 0x00ff00,
+                transparent: true,
+                opacity: 0.5
+            });
+            const equator = new THREE.Mesh(equatorGeometry, equatorMaterial);
+            equator.rotation.x = Math.PI / 2;
+            scene.add(equator);
+        }
+
+        function createStarfield() {
+            const starsGeometry = new THREE.BufferGeometry();
+            const starsMaterial = new THREE.PointsMaterial({
+                color: 0xffffff,
+                size: 0.02,
+                transparent: true,
+                opacity: 0.8
+            });
+
+            const starsVertices = [];
+            for (let i = 0; i < 1000; i++) {
+                const theta = Math.random() * Math.PI * 2;
+                const phi = Math.acos(2 * Math.random() - 1);
+                const r = 15 + Math.random() * 5;
+
+                starsVertices.push(
+                    r * Math.sin(phi) * Math.cos(theta),
+                    r * Math.sin(phi) * Math.sin(theta),
+                    r * Math.cos(phi)
+                );
+            }
+
+            starsGeometry.setAttribute('position',
+                new THREE.Float32BufferAttribute(starsVertices, 3));
+            const stars = new THREE.Points(starsGeometry, starsMaterial);
+            scene.add(stars);
+        }
+
+        function setupGUI() {
+            gui = new GUI({ width: 300 });
+
+            const renderFolder = gui.addFolder('Rendering');
+            renderFolder.add(parameters, 'steps', 50, 400, 10).name('Ray Steps').onChange(updateUniforms);
+            renderFolder.add(parameters, 'rayMultiplier', 0.5, 2.0, 0.1).name('Ray Length').onChange(updateUniforms);
+            renderFolder.add(parameters, 'lightIntensity', 0.0, 2.0, 0.1).name('Light Intensity').onChange(updateUniforms);
+            renderFolder.add(parameters, 'ambientLight', 0.0, 1.0, 0.05).name('Ambient Light').onChange(updateUniforms);
+            renderFolder.open();
+
+            const dataFolder = gui.addFolder('Data Range');
+            dataFolder.add(parameters, 'rangeMin', 0.0, 1.0, 0.01).name('Min Value').onChange(updateUniforms);
+            dataFolder.add(parameters, 'rangeMax', 0.0, 1.0, 0.01).name('Max Value').onChange(updateUniforms);
+            dataFolder.add(parameters, 'depthSlice', 0.0, 1.0, 0.01).name('Depth Slice').onChange(updateUniforms);
+            dataFolder.open();
+
+            const visualFolder = gui.addFolder('Visualization');
+            visualFolder.add(parameters, 'crossSection').name('Cross Section').onChange(updateUniforms);
+            visualFolder.add(parameters, 'crossSectionAngle', -1.0, 1.0, 0.01).name('Section Angle').onChange(updateUniforms);
+            visualFolder.add(parameters, 'rotationSpeed', 0.0, 1.0, 0.05).name('Auto Rotate');
+            visualFolder.open();
+
+            const shellFolder = gui.addFolder('Reference Shells');
+            shellFolder.add(parameters, 'showOuterShell').name('Outer Shell').onChange(toggleShells);
+            shellFolder.add(parameters, 'showInnerShell').name('Inner Shell').onChange(toggleShells);
+            shellFolder.add(parameters, 'shellOpacity', 0.0, 1.0, 0.05).name('Shell Opacity').onChange(updateShellOpacity);
+        }
+
+        function updateUniforms() {
+            material.uniforms.rangeMin.value = parameters.rangeMin;
+            material.uniforms.rangeMax.value = parameters.rangeMax;
+            material.uniforms.steps.value = parameters.steps;
+            material.uniforms.rayMultiplier.value = parameters.rayMultiplier;
+            material.uniforms.lightIntensity.value = parameters.lightIntensity;
+            material.uniforms.ambientLight.value = parameters.ambientLight;
+            material.uniforms.crossSection.value = parameters.crossSection;
+            material.uniforms.crossSectionAngle.value = parameters.crossSectionAngle;
+            material.uniforms.depthSlice.value = parameters.depthSlice;
+        }
+
+        function toggleShells() {
+            const outerShell = scene.getObjectByName('outerShell');
+            const innerShell = scene.getObjectByName('innerShell');
+            if (outerShell) outerShell.visible = parameters.showOuterShell;
+            if (innerShell) innerShell.visible = parameters.showInnerShell;
+        }
+
+        function updateShellOpacity() {
+            const outerShell = scene.getObjectByName('outerShell');
+            const innerShell = scene.getObjectByName('innerShell');
+            if (outerShell) outerShell.material.opacity = parameters.shellOpacity;
+            if (innerShell) innerShell.material.opacity = parameters.shellOpacity;
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+
+            // Auto-rotation
+            if (parameters.rotationSpeed > 0) {
+                sphereMesh.rotation.y += parameters.rotationSpeed * 0.01;
+                const outerShell = scene.getObjectByName('outerShell');
+                const innerShell = scene.getObjectByName('innerShell');
+                if (outerShell) outerShell.rotation.y = sphereMesh.rotation.y;
+                if (innerShell) innerShell.rotation.y = sphereMesh.rotation.y;
+            }
+
+            // Update camera position uniform
+            material.uniforms.cameraPos.value.copy(camera.position);
+
+            controls.update();
+            renderer.render(scene, camera);
+        }
+
+        // Start
+        loadData();
+    </script>
+</body>
+
+</html>

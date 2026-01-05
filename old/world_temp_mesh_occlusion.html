@@ -1,0 +1,1261 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <title>Earth Mantle - Mesh-Based Selection Occlusion</title>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, user-scalable=no, minimum-scale=1.0, maximum-scale=1.0">
+    <link type="text/css" rel="stylesheet" href="./css/main.css">
+    <link type="text/css" rel="stylesheet" href="./libs/grapick-master/dist/grapick.min.css">
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            font-family: monospace;
+            background: #000000;
+            color: #fff;
+        }
+
+        #info {
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            z-index: 100;
+        }
+        
+        #gradient-editor-container {
+            position: absolute;
+            bottom: 80px;
+            left: 50%;
+            transform: translateX(-50%);
+            width: 90vw;
+            max-width: 1800px;
+            padding: 15px;
+            background: rgba(0, 0, 0, 0.8);
+            border-radius: 5px;
+            z-index: 100;
+        }
+        
+        #gradient-editor-title {
+            color: #fff;
+            margin-bottom: 10px;
+            font-size: 14px;
+            text-align: center;
+        }
+        
+        #gradient-editor {
+            width: 100%;
+            height: 30px;
+        }
+        
+        .grp-handler-close {
+            display: none !important;
+        }
+        
+        .grp-handler {
+            padding: 15px 8px !important;
+            margin-top: -15px !important;
+            cursor: grab !important;
+        }
+        
+        .grp-handler:active {
+            cursor: grabbing !important;
+        }
+        
+        .temp-label {
+            position: absolute;
+            font-size: 10px;
+            color: #aaa;
+            transform: translateX(-50%);
+            margin-top: 40px;
+            pointer-events: none;
+            white-space: nowrap;
+        }
+        
+        /* Lasso selection canvas */
+        #lasso-canvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            z-index: 50;
+        }
+        
+        #lasso-canvas.active {
+            pointer-events: auto;
+            cursor: crosshair;
+        }
+    </style>
+</head>
+
+<body>
+    <div id="info">
+        Earth Mantle Visualization - Mesh-Based Occlusion<br>
+        Wim Spakman dataset - model UU-P07<br>
+        <span id="position-info" style="font-size: 12px; color: #ccc;">Position: X=0, Y=0, Z=0</span>
+    </div>
+    
+    <canvas id="lasso-canvas"></canvas>
+
+    <div id="gradient-editor-container">
+        <div id="gradient-editor-title">Temperature Anomaly Color Gradient (-400K to +400K)</div>
+        <div id="gradient-editor"></div>
+    </div>
+
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://cdn.jsdelivr.net/npm/three@0.167.0/build/three.module.js",
+                "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.167.0/examples/jsm/"
+            }
+        }
+    </script>
+
+    <script type="module">
+        import * as THREE from 'three';
+        import { GUI } from 'three/addons/libs/lil-gui.module.min.js';
+        import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+        import Grapick from './libs/grapick-master/dist/grapick.min.js';
+
+        // ========== Scene Setup ==========
+        let camera, scene, renderer, controls;
+        let meshPlanar, meshSpherical;
+        let texturePlanar, textureSpherical;
+        let currentProjection = 'planar';
+        let coastlineGroupPlanar = null;
+        let coastlineGroupSpherical = null;
+        let cachedPlanarViewport = null;
+        let coastlinesData = null;
+
+        // Selection occlusion meshes
+        let occlusionMeshes = []; // Array of THREE.Mesh objects for occlusion
+        
+        // Lasso canvas for drawing selections
+        const lassoCanvas = document.getElementById('lasso-canvas');
+        const lassoCtx = lassoCanvas.getContext('2d');
+        let isDrawing = false;
+        let currentLasso = []; // Array of {x, y} screen coordinates
+
+        // Resize lasso canvas to match window
+        function resizeLassoCanvas() {
+            lassoCanvas.width = window.innerWidth;
+            lassoCanvas.height = window.innerHeight;
+        }
+        resizeLassoCanvas();
+        window.addEventListener('resize', resizeLassoCanvas);
+
+        // ========== Initialize Three.js ==========
+        function init() {
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x000000);
+
+            camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 2000);
+            camera.position.set(1.5, 1.0, 1.5);
+
+            renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+            renderer.setPixelRatio(window.devicePixelRatio);
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            document.body.appendChild(renderer.domElement);
+
+            controls = new OrbitControls(camera, renderer.domElement);
+            controls.enableDamping = true;
+            controls.dampingFactor = 0.05;
+
+            window.addEventListener('resize', onWindowResize);
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            resizeLassoCanvas();
+        }
+
+        // ========== Parameters ==========
+        const parameters = {
+            projection: 'planar',
+            renderingMode: 'isosurface',
+            planar: {
+                tempAnomalyMin: -200.0,
+                tempAnomalyMax: 200.0,
+                planarSteps: 180,
+                lightIntensity: 1.0,
+                ambientLight: 0.3,
+                clippingWest: -180.0,
+                clippingEast: 180.0,
+                clippingNorth: 90.0,
+                clippingSouth: -90.0,
+                clippingTopDepth: -5.0,
+                clippingBottomDepth: -2815.5,
+                rotateClippingX: 0.0,
+                rotateClippingY: 0.0,
+                rotateClippingZ: 0.0
+            },
+            spherical: {
+                tempAnomalyMin: -200.0,
+                tempAnomalyMax: 200.0,
+                sphericalSteps: 150,
+                lightIntensity: 1.0,
+                ambientLight: 0.3,
+                clippingWest: -180.0,
+                clippingEast: 180.0,
+                clippingNorth: 90.0,
+                clippingSouth: -90.0,
+                clippingTopDepth: -5.0,
+                clippingBottomDepth: -2815.5,
+                rotateClippingX: 0.0,
+                rotateClippingY: 0.0,
+                rotateClippingZ: 0.0
+            },
+            selectionActive: false,
+            selectionMode: 'subtract',
+            extrusionDepth: 1.0 // How deep the tunnel goes (0.0 to 1.0 through the volume)
+        };
+
+        // Conversion functions
+        function lonToNormalized(lon) {
+            return (lon + 180.0) / 360.0;
+        }
+        
+        function normalizedToLon(norm) {
+            return norm * 360.0 - 180.0;
+        }
+        
+        function latToNormalized(lat) {
+            return (90.0 - lat) / 180.0;
+        }
+        
+        function normalizedToLat(norm) {
+            return 90.0 - norm * 180.0;
+        }
+        
+        function depthToNormalized(depthKm) {
+            return (depthKm - (-5.0)) / (-2815.5 - (-5.0));
+        }
+        
+        function normalizedToDepth(norm) {
+            return -5.0 + norm * (-2815.5 - (-5.0));
+        }
+        
+        function tempAnomalyToNormalized(tempK) {
+            return (tempK + 400.0) / 800.0;
+        }
+        
+        function normalizedToTempAnomaly(norm) {
+            return norm * 800.0 - 400.0;
+        }
+
+        const EARTH_RADIUS_KM = 6371.0;
+        const MAX_DEPTH_KM = 2815.5;
+        const INNER_RADIUS = (EARTH_RADIUS_KM - MAX_DEPTH_KM) / EARTH_RADIUS_KM;
+        const WORLD_SIZE = { x: 720, y: 360, z: 29 };
+        let worldData = null;
+        const VOLUME_SCALE = { x: 1.0, y: 0.5, z: 0.5 };
+        const DATA_EXTENTS = {
+            lonMin: -179.75,
+            lonMax: 179.75,
+            latMin: -89.75,
+            latMax: 89.75
+        };
+
+        let sourceRegion = {
+            offsetX: 0,
+            offsetY: 0,
+            offsetZ: 0,
+            sizeX: 16,
+            sizeY: 10,
+            sizeZ: 29
+        };
+
+        let viewportSize = { x: 16, y: 10, z: 29 };
+
+        // ========== Shaders with Mesh Occlusion ==========
+        const vertexShaderPlanar = /* glsl */`
+            in vec3 position;
+            uniform mat4 modelMatrix;
+            uniform mat4 modelViewMatrix;
+            uniform mat4 projectionMatrix;
+            uniform vec3 cameraPos;
+            out vec3 vOrigin;
+            out vec3 vDirection;
+
+            void main() {
+                vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+                vOrigin = vec3(inverse(modelMatrix) * vec4(cameraPos, 1.0));
+                vDirection = position - vOrigin;
+                gl_Position = projectionMatrix * mvPosition;
+            }
+        `;
+
+        const fragmentShaderPlanar = /* glsl */`
+            precision highp float;
+            precision highp sampler3D;
+            precision highp sampler2D;
+
+            uniform float clippingValues[6];
+            uniform bool Depth_Map;
+            uniform bool Trilinear;
+            uniform int raycastMode;
+
+            // Occlusion mesh data
+            uniform int numOcclusionMeshes;
+            uniform vec3 occlusionVertices[2000]; // Max vertices for all meshes
+            uniform int occlusionIndices[6000]; // Max indices (triangles * 3)
+            uniform int occlusionMeshStarts[10]; // Start index for each mesh
+            uniform int occlusionMeshCounts[10]; // Triangle count for each mesh
+
+            in vec3 vOrigin;
+            in vec3 vDirection;
+            out vec4 color;
+
+            uniform sampler3D map;
+            uniform sampler2D gradientMap;
+            uniform float threshold;
+            uniform float steps;
+            uniform float opacity;
+            uniform float rangeMin;
+            uniform float rangeMax;
+            uniform float rotationValues[3];
+
+            const float PI = 3.14159265359;
+            const float EPSILON = 0.0001;
+
+            vec2 hitBox(vec3 orig, vec3 dir) {
+                const vec3 box_min = vec3(-0.5);
+                const vec3 box_max = vec3(0.5);
+                vec3 inv_dir = 1.0 / dir;
+                vec3 tmin_tmp = (box_min - orig) * inv_dir;
+                vec3 tmax_tmp = (box_max - orig) * inv_dir;
+                vec3 tmin = min(tmin_tmp, tmax_tmp);
+                vec3 tmax = max(tmin_tmp, tmax_tmp);
+                float t0 = max(tmin.x, max(tmin.y, tmin.z));
+                float t1 = min(tmax.x, min(tmax.y, tmax.z));
+                return vec2(t0, t1);
+            }
+
+            // Ray-triangle intersection (Möller–Trumbore algorithm)
+            bool rayTriangleIntersect(vec3 orig, vec3 dir, vec3 v0, vec3 v1, vec3 v2, out float t) {
+                vec3 edge1 = v1 - v0;
+                vec3 edge2 = v2 - v0;
+                vec3 h = cross(dir, edge2);
+                float a = dot(edge1, h);
+                
+                if (abs(a) < EPSILON) return false; // Ray parallel to triangle
+                
+                float f = 1.0 / a;
+                vec3 s = orig - v0;
+                float u = f * dot(s, h);
+                
+                if (u < 0.0 || u > 1.0) return false;
+                
+                vec3 q = cross(s, edge1);
+                float v = f * dot(dir, q);
+                
+                if (v < 0.0 || u + v > 1.0) return false;
+                
+                t = f * dot(edge2, q);
+                return t > EPSILON;
+            }
+
+            // Check if point is inside any occlusion mesh
+            bool isInsideOcclusionMesh(vec3 point) {
+                if (numOcclusionMeshes == 0) return false;
+                
+                // Cast a ray from the point in an arbitrary direction
+                vec3 testDir = normalize(vec3(0.123, 0.456, 0.789));
+                int intersectionCount = 0;
+                
+                // Test against all meshes
+                for (int meshIdx = 0; meshIdx < numOcclusionMeshes; meshIdx++) {
+                    if (meshIdx >= 10) break; // Safety limit
+                    
+                    int startIdx = occlusionMeshStarts[meshIdx];
+                    int triCount = occlusionMeshCounts[meshIdx];
+                    
+                    // Test all triangles in this mesh
+                    for (int i = 0; i < triCount; i++) {
+                        if (i >= 2000) break; // Safety limit
+                        
+                        int baseIdx = startIdx + i * 3;
+                        if (baseIdx + 2 >= 6000) break; // Safety check
+                        
+                        int i0 = occlusionIndices[baseIdx];
+                        int i1 = occlusionIndices[baseIdx + 1];
+                        int i2 = occlusionIndices[baseIdx + 2];
+                        
+                        if (i0 >= 2000 || i1 >= 2000 || i2 >= 2000) continue; // Safety check
+                        
+                        vec3 v0 = occlusionVertices[i0];
+                        vec3 v1 = occlusionVertices[i1];
+                        vec3 v2 = occlusionVertices[i2];
+                        
+                        float t;
+                        if (rayTriangleIntersect(point, testDir, v0, v1, v2, t)) {
+                            if (t > 0.0) intersectionCount++;
+                        }
+                    }
+                }
+                
+                // Odd number of intersections = inside mesh
+                return (intersectionCount % 2) == 1;
+            }
+
+            vec3 rotateX(vec3 p, float angle) {
+                float s = sin(angle);
+                float c = cos(angle);
+                return vec3(p.x, c * p.y + s * p.z, -s * p.y + c * p.z);
+            }
+
+            vec3 rotateY(vec3 p, float angle) {
+                float s = sin(angle);
+                float c = cos(angle);
+                return vec3(c * p.x + s * p.y, -s * p.x + c * p.y, p.z);
+            }
+
+            vec3 rotateZ(vec3 p, float angle) {
+                float s = sin(angle);
+                float c = cos(angle);
+                return vec3(c * p.x - s * p.z, p.y, s * p.x + c * p.z);
+            }
+
+            float bilinearSample(vec3 coord) {
+                vec3 center = vec3(0.5, 0.5, 0.5);
+                vec3 pc = coord - center;
+                
+                pc = rotateZ(pc, PI * rotationValues[2]);
+                pc = rotateY(pc, PI * rotationValues[1]);
+                pc = rotateX(pc, PI * rotationValues[0]);
+                pc += center;
+                
+                if (pc.x < clippingValues[0] || pc.y < clippingValues[1] || pc.z < clippingValues[2] ||
+                    pc.x > clippingValues[3] || pc.y > clippingValues[4] || pc.z > clippingValues[5])
+                    return 0.0;
+                
+                return texture(map, coord).r;
+            }
+
+            float trilinearSample(vec3 coord) {
+                vec3 center = vec3(0.5, 0.5, 0.5);
+                vec3 pc = coord - center;
+                
+                pc = rotateZ(pc, PI * rotationValues[2]);
+                pc = rotateY(pc, PI * rotationValues[1]);
+                pc = rotateX(pc, PI * rotationValues[0]);
+                pc += center;
+                
+                if (pc.x < clippingValues[0] || pc.y < clippingValues[1] || pc.z < clippingValues[2] ||
+                    pc.x > clippingValues[3] || pc.y > clippingValues[4] || pc.z > clippingValues[5])
+                    return 0.0;
+                
+                vec3 texSize = vec3(textureSize(map, 0));
+                vec3 texelCoord = coord * texSize - 0.5;
+                vec3 base = floor(texelCoord);
+                vec3 frac = texelCoord - base;
+                vec3 baseTex = base / texSize;
+                vec3 nextTex = (base + vec3(1.0)) / texSize;
+                
+                float c000 = texture(map, baseTex).r;
+                float c100 = texture(map, vec3(nextTex.x, baseTex.y, baseTex.z)).r;
+                float c010 = texture(map, vec3(baseTex.x, nextTex.y, baseTex.z)).r;
+                float c110 = texture(map, vec3(nextTex.x, nextTex.y, baseTex.z)).r;
+                float c001 = texture(map, vec3(baseTex.x, baseTex.y, nextTex.z)).r;
+                float c101 = texture(map, vec3(nextTex.x, baseTex.y, nextTex.z)).r;
+                float c011 = texture(map, vec3(baseTex.x, nextTex.y, nextTex.z)).r;
+                float c111 = texture(map, nextTex).r;
+                
+                float c00 = mix(c000, c100, frac.x);
+                float c10 = mix(c010, c110, frac.x);
+                float c01 = mix(c001, c101, frac.x);
+                float c11 = mix(c011, c111, frac.x);
+                float c0 = mix(c00, c10, frac.y);
+                float c1 = mix(c01, c11, frac.y);
+                return mix(c0, c1, frac.z);
+            }
+
+            vec3 normal(vec3 coord) {
+                float step = 0.01;
+                float x = bilinearSample(coord + vec3(-step, 0.0, 0.0)) - bilinearSample(coord + vec3(step, 0.0, 0.0));
+                float y = bilinearSample(coord + vec3(0.0, -step, 0.0)) - bilinearSample(coord + vec3(0.0, step, 0.0));
+                float z = bilinearSample(coord + vec3(0.0, 0.0, -step)) - bilinearSample(coord + vec3(0.0, 0.0, step));
+                return normalize(vec3(x, y, z));
+            }
+
+            vec3 temperatureColor(float t) {
+                return texture(gradientMap, vec2(t, 0.5)).rgb;
+            }
+
+            void main() {
+                vec3 rayDir = normalize(vDirection);
+                vec2 bounds = hitBox(vOrigin, rayDir);
+                
+                if (bounds.x > bounds.y) discard;
+                bounds.x = max(bounds.x, 0.0);
+                
+                vec3 p = vOrigin + bounds.x * rayDir;
+                vec3 inc = 1.0 / abs(rayDir);
+                float delta = min(inc.x, min(inc.y, inc.z));
+                delta /= steps;
+                
+                if (raycastMode == 0) {
+                    // ISO-SURFACE
+                    for (float t = bounds.x; t < bounds.y; t += delta) {
+                        // Check occlusion first
+                        if (isInsideOcclusionMesh(p)) {
+                            p += rayDir * delta;
+                            continue;
+                        }
+                        
+                        float d = Trilinear ? trilinearSample(p + 0.5) : bilinearSample(p + 0.5);
+                        
+                        if (d > rangeMin && d < rangeMax) {
+                            vec3 gradientColor = temperatureColor(d);
+                            vec3 N = normal(p + 0.5);
+                            vec3 L = vec3(-0.577, 0.577, 0.577);
+                            vec3 L2 = vec3(-0.577, -0.577, -0.577);
+                            float diff = max(dot(N, L), 0.2);
+                            float diff2 = max(dot(N, L2), 0.2);
+                            color.rgb = (diff + diff2) * gradientColor;
+                            color.a = opacity;
+                            break;
+                        }
+                        p += rayDir * delta;
+                    }
+                    if (color.a == 0.0) discard;
+                    
+                } else {
+                    // MIP
+                    vec4 accColor = vec4(0.0);
+                    for (float t = bounds.x; t < bounds.y; t += delta) {
+                        if (accColor.a > 0.98) break;
+                        
+                        // Check occlusion first
+                        if (isInsideOcclusionMesh(p)) {
+                            p += rayDir * delta;
+                            continue;
+                        }
+                        
+                        float d = Trilinear ? trilinearSample(p + 0.5) : bilinearSample(p + 0.5);
+                        
+                        if (d > rangeMin && d < rangeMax) {
+                            vec3 gradientColor = temperatureColor(d);
+                            vec3 N = normal(p + 0.5);
+                            vec3 L = normalize(vec3(1.0, 1.0, 1.0));
+                            float diff = max(dot(N, L), 0.3);
+                            gradientColor *= diff;
+                            float alpha = 0.08 * (1.0 + d * 0.5);
+                            accColor.rgb += gradientColor * alpha * (1.0 - accColor.a);
+                            accColor.a += alpha * (1.0 - accColor.a);
+                        }
+                        p += rayDir * delta;
+                    }
+                    if (accColor.a < 0.01) discard;
+                    color = accColor;
+                }
+            }
+        `;
+
+        // Spherical shaders (simplified, no mesh occlusion for now)
+        const vertexShaderSpherical = /* glsl */`
+            in vec3 position;
+            uniform mat4 modelMatrix;
+            uniform mat4 modelViewMatrix;
+            uniform mat4 projectionMatrix;
+            uniform vec3 cameraPos;
+            out vec3 vOrigin;
+            out vec3 vDirection;
+
+            void main() {
+                vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+                vOrigin = vec3(inverse(modelMatrix) * vec4(cameraPos, 1.0));
+                vDirection = position - vOrigin;
+                gl_Position = projectionMatrix * mvPosition;
+            }
+        `;
+
+        const fragmentShaderSpherical = /* glsl */`
+            precision highp float;
+            precision highp sampler3D;
+            uniform float clippingValues[6];
+            uniform bool Depth_Map;
+            uniform bool Trilinear;
+            uniform int raycastMode;
+            in vec3 vOrigin;
+            in vec3 vDirection;
+            out vec4 color;
+            uniform sampler3D map;
+            uniform sampler2D gradientMap;
+            uniform float threshold;
+            uniform float steps;
+            uniform float opacity;
+            uniform float rangeMin;
+            uniform float rangeMax;
+            uniform float rotationValues[3];
+            const float PI = 3.14159265359;
+            const float EARTH_RADIUS = 6371.0;
+            const float MAX_DEPTH = 2815.5;
+            const float INNER_RADIUS = (EARTH_RADIUS - MAX_DEPTH) / EARTH_RADIUS;
+
+            vec2 hitSphere(vec3 orig, vec3 dir, float radius) {
+                float a = dot(dir, dir);
+                float b = 2.0 * dot(orig, dir);
+                float c = dot(orig, orig) - radius * radius;
+                float discriminant = b * b - 4.0 * a * c;
+                if (discriminant < 0.0) return vec2(-1.0);
+                float t1 = (-b - sqrt(discriminant)) / (2.0 * a);
+                float t2 = (-b + sqrt(discriminant)) / (2.0 * a);
+                return vec2(t1, t2);
+            }
+
+            vec3 cartesianToSpherical(vec3 p) {
+                float r = length(p);
+                float theta = atan(p.y, p.x);
+                float phi = acos(clamp(p.z / r, -1.0, 1.0));
+                float lon = theta;
+                float lat = PI / 2.0 - phi;
+                float depth = 1.0 - (r - INNER_RADIUS) / (1.0 - INNER_RADIUS);
+                return vec3(lon / (2.0 * PI) + 0.5, 0.5 - lat / PI, depth);
+            }
+
+            float bilinearSample(vec3 coord) {
+                vec3 center = vec3(0.5, 0.5, 0.5);
+                vec3 pc = coord - center;
+                if (pc.x < clippingValues[0] || pc.y < clippingValues[1] || pc.z < clippingValues[2] ||
+                    pc.x > clippingValues[3] || pc.y > clippingValues[4] || pc.z > clippingValues[5])
+                    return 0.0;
+                return texture(map, coord).r;
+            }
+
+            vec3 temperatureColor(float t) {
+                return texture(gradientMap, vec2(t, 0.5)).rgb;
+            }
+
+            void main() {
+                vec3 rayDir = normalize(vDirection);
+                vec2 outerBounds = hitSphere(vOrigin, rayDir, 1.0);
+                vec2 innerBounds = hitSphere(vOrigin, rayDir, INNER_RADIUS);
+                if (outerBounds.x < 0.0 && outerBounds.y < 0.0) discard;
+                float tStart = max(outerBounds.x, 0.0);
+                float tEnd;
+                if (innerBounds.x > 0.0) {
+                    tEnd = innerBounds.x;
+                } else {
+                    tEnd = outerBounds.y;
+                }
+                if (tStart >= tEnd) discard;
+                float delta = (tEnd - tStart) / steps;
+                vec3 p = vOrigin + tStart * rayDir;
+                
+                if (raycastMode == 0) {
+                    for (float t = tStart; t < tEnd; t += delta) {
+                        float r = length(p);
+                        if (r >= INNER_RADIUS && r <= 1.0) {
+                            vec3 texCoord = cartesianToSpherical(p);
+                            float d = bilinearSample(texCoord);
+                            if (d > rangeMin && d < rangeMax) {
+                                vec3 gradientColor = temperatureColor(d);
+                                color.rgb = gradientColor;
+                                color.a = opacity;
+                                break;
+                            }
+                        }
+                        p += rayDir * delta;
+                    }
+                    if (color.a == 0.0) discard;
+                } else {
+                    vec4 accColor = vec4(0.0);
+                    for (float t = tStart; t < tEnd; t += delta) {
+                        if (accColor.a > 0.98) break;
+                        float r = length(p);
+                        if (r >= INNER_RADIUS && r <= 1.0) {
+                            vec3 texCoord = cartesianToSpherical(p);
+                            float d = bilinearSample(texCoord);
+                            if (d > rangeMin && d < rangeMax) {
+                                vec3 gradientColor = temperatureColor(d);
+                                float alpha = 0.08;
+                                accColor.rgb += gradientColor * alpha * (1.0 - accColor.a);
+                                accColor.a += alpha * (1.0 - accColor.a);
+                            }
+                        }
+                        p += rayDir * delta;
+                    }
+                    if (accColor.a < 0.01) discard;
+                    color = accColor;
+                }
+            }
+        `;
+
+        // ========== Load Data and Create Materials ==========
+        async function loadData() {
+            const response = await fetch('data/world_temperature_P07.txt');
+            const text = await response.text();
+            const lines = text.split('\n');
+            
+            worldData = new Float32Array(WORLD_SIZE.x * WORLD_SIZE.y * WORLD_SIZE.z);
+            
+            let idx = 0;
+            for (const line of lines) {
+                if (line.trim() && !line.startsWith('#')) {
+                    const value = parseFloat(line);
+                    if (!isNaN(value)) {
+                        worldData[idx++] = value;
+                    }
+                }
+            }
+            
+            console.log('✅ Data loaded:', worldData.length, 'values');
+            await loadCoastlines();
+            createVolumeMeshes();
+            animate();
+        }
+
+        async function loadCoastlines() {
+            try {
+                const response = await fetch('data/coastlines.json');
+                coastlinesData = await response.json();
+                console.log('Coastlines loaded:', coastlinesData.length, 'features');
+            } catch (error) {
+                console.error('Failed to load coastlines:', error);
+            }
+        }
+
+        function extractViewportData() {
+            const { offsetX, offsetY, offsetZ, sizeX, sizeY, sizeZ } = sourceRegion;
+            const data = new Float32Array(sizeX * sizeY * sizeZ);
+            let idx = 0;
+            
+            for (let z = 0; z < sizeZ; z++) {
+                for (let y = 0; y < sizeY; y++) {
+                    for (let x = 0; x < sizeX; x++) {
+                        const srcX = offsetX + x;
+                        const srcY = offsetY + y;
+                        const srcZ = offsetZ + z;
+                        const srcIdx = srcX + srcY * WORLD_SIZE.x + srcZ * WORLD_SIZE.x * WORLD_SIZE.y;
+                        data[idx++] = worldData[srcIdx];
+                    }
+                }
+            }
+            
+            return data;
+        }
+
+        function createVolumeMeshes() {
+            const viewportData = extractViewportData();
+            
+            // Planar texture
+            texturePlanar = new THREE.Data3DTexture(
+                viewportData,
+                sourceRegion.sizeX,
+                sourceRegion.sizeY,
+                sourceRegion.sizeZ
+            );
+            texturePlanar.format = THREE.RedFormat;
+            texturePlanar.type = THREE.FloatType;
+            texturePlanar.minFilter = THREE.LinearFilter;
+            texturePlanar.magFilter = THREE.LinearFilter;
+            texturePlanar.unpackAlignment = 1;
+            texturePlanar.needsUpdate = true;
+
+            // Spherical texture (full dataset)
+            textureSpherical = new THREE.Data3DTexture(
+                worldData,
+                WORLD_SIZE.x,
+                WORLD_SIZE.y,
+                WORLD_SIZE.z
+            );
+            textureSpherical.format = THREE.RedFormat;
+            textureSpherical.type = THREE.FloatType;
+            textureSpherical.minFilter = THREE.LinearFilter;
+            textureSpherical.magFilter = THREE.LinearFilter;
+            textureSpherical.unpackAlignment = 1;
+            textureSpherical.needsUpdate = true;
+
+            // Create gradient texture
+            createGradientTexture();
+
+            // Geometry for planar
+            const geometryPlanar = new THREE.BoxGeometry(1, 1, 1);
+            geometryPlanar.translate(0, 0, 0);
+
+            // Geometry for spherical
+            const geometrySpherical = new THREE.SphereGeometry(1, 64, 64);
+
+            // Materials with occlusion uniforms
+            const commonUniforms = {
+                cameraPos: { value: new THREE.Vector3() },
+                threshold: { value: 0.5 },
+                opacity: { value: 1.0 },
+                steps: { value: parameters.planar.planarSteps },
+                map: { value: texturePlanar },
+                gradientMap: { value: gradientTexture },
+                rangeMin: { value: tempAnomalyToNormalized(parameters.planar.tempAnomalyMin) },
+                rangeMax: { value: tempAnomalyToNormalized(parameters.planar.tempAnomalyMax) },
+                clippingValues: { value: [0.0, 0.0, 0.0, 1.0, 1.0, 1.0] },
+                Depth_Map: { value: false },
+                Trilinear: { value: false },
+                raycastMode: { value: 0 },
+                rotationValues: { value: [0.0, 0.0, 0.0] },
+                // Occlusion mesh data
+                numOcclusionMeshes: { value: 0 },
+                occlusionVertices: { value: new Array(2000).fill(new THREE.Vector3()) },
+                occlusionIndices: { value: new Array(6000).fill(0) },
+                occlusionMeshStarts: { value: new Array(10).fill(0) },
+                occlusionMeshCounts: { value: new Array(10).fill(0) }
+            };
+
+            const materialPlanar = new THREE.RawShaderMaterial({
+                glslVersion: THREE.GLSL3,
+                uniforms: { ...commonUniforms },
+                vertexShader: vertexShaderPlanar,
+                fragmentShader: fragmentShaderPlanar,
+                side: THREE.BackSide,
+                transparent: true
+            });
+
+            const materialSpherical = new THREE.RawShaderMaterial({
+                glslVersion: THREE.GLSL3,
+                uniforms: {
+                    ...commonUniforms,
+                    map: { value: textureSpherical },
+                    steps: { value: parameters.spherical.sphericalSteps },
+                    rangeMin: { value: tempAnomalyToNormalized(parameters.spherical.tempAnomalyMin) },
+                    rangeMax: { value: tempAnomalyToNormalized(parameters.spherical.tempAnomalyMax) }
+                },
+                vertexShader: vertexShaderSpherical,
+                fragmentShader: fragmentShaderSpherical,
+                side: THREE.BackSide,
+                transparent: true
+            });
+
+            meshPlanar = new THREE.Mesh(geometryPlanar, materialPlanar);
+            meshPlanar.scale.set(VOLUME_SCALE.x, VOLUME_SCALE.y, VOLUME_SCALE.z);
+            
+            meshSpherical = new THREE.Mesh(geometrySpherical, materialSpherical);
+            meshSpherical.visible = false;
+
+            scene.add(meshPlanar);
+            scene.add(meshSpherical);
+
+            console.log('✅ Volume meshes created');
+        }
+
+        // ========== Gradient Texture ==========
+        let gradientTexture = null;
+        
+        function createGradientTexture() {
+            const width = 256;
+            const data = new Uint8Array(width * 4);
+            
+            // Default gradient
+            const gradient = [
+                { pos: 0, color: new THREE.Color(0x0000b3) },
+                { pos: 0.14, color: new THREE.Color(0x8066ff) },
+                { pos: 0.29, color: new THREE.Color(0x66cce6) },
+                { pos: 0.43, color: new THREE.Color(0xb3ffe6) },
+                { pos: 0.57, color: new THREE.Color(0xfff299) },
+                { pos: 0.71, color: new THREE.Color(0xff994d) },
+                { pos: 1.0, color: new THREE.Color(0xff1a00) }
+            ];
+            
+            for (let i = 0; i < width; i++) {
+                const t = i / (width - 1);
+                let color;
+                
+                for (let j = 0; j < gradient.length - 1; j++) {
+                    if (t >= gradient[j].pos && t <= gradient[j + 1].pos) {
+                        const localT = (t - gradient[j].pos) / (gradient[j + 1].pos - gradient[j].pos);
+                        color = new THREE.Color().lerpColors(gradient[j].color, gradient[j + 1].color, localT);
+                        break;
+                    }
+                }
+                
+                const idx = i * 4;
+                data[idx] = Math.floor(color.r * 255);
+                data[idx + 1] = Math.floor(color.g * 255);
+                data[idx + 2] = Math.floor(color.b * 255);
+                data[idx + 3] = 255;
+            }
+            
+            gradientTexture = new THREE.DataTexture(data, width, 1, THREE.RGBAFormat);
+            gradientTexture.needsUpdate = true;
+        }
+
+        // ========== Lasso Drawing ==========
+        function drawLasso() {
+            lassoCtx.clearRect(0, 0, lassoCanvas.width, lassoCanvas.height);
+            
+            if (currentLasso.length > 1) {
+                lassoCtx.beginPath();
+                lassoCtx.moveTo(currentLasso[0].x, currentLasso[0].y);
+                for (let i = 1; i < currentLasso.length; i++) {
+                    lassoCtx.lineTo(currentLasso[i].x, currentLasso[i].y);
+                }
+                lassoCtx.closePath();
+                
+                lassoCtx.setLineDash([5, 5]);
+                lassoCtx.strokeStyle = parameters.selectionMode === 'subtract' ? '#ff6666' : '#66ff66';
+                lassoCtx.lineWidth = 2;
+                lassoCtx.stroke();
+                
+                lassoCtx.fillStyle = parameters.selectionMode === 'subtract' ? 'rgba(255, 0, 0, 0.1)' : 'rgba(0, 255, 0, 0.1)';
+                lassoCtx.fill();
+            }
+        }
+
+        // ========== Screen to World Coordinate Conversion ==========
+        function screenToWorld(screenX, screenY) {
+            const mouse = new THREE.Vector2(
+                (screenX / window.innerWidth) * 2 - 1,
+                -(screenY / window.innerHeight) * 2 + 1
+            );
+            
+            const raycaster = new THREE.Raycaster();
+            raycaster.setFromCamera(mouse, camera);
+            
+            const activeMesh = currentProjection === 'planar' ? meshPlanar : meshSpherical;
+            const intersects = raycaster.intersectObject(activeMesh);
+            
+            if (intersects.length > 0) {
+                return intersects[0].point;
+            }
+            return null;
+        }
+
+        // ========== Create Occlusion Mesh from Lasso ==========
+        function createOcclusionMeshFromLasso(lassoPoints, extrusionDir, extrusionDepth) {
+            if (lassoPoints.length < 3) return null;
+            
+            console.log(`🔨 Creating occlusion mesh from ${lassoPoints.length} lasso points`);
+            
+            // Convert screen points to world space
+            const worldPoints = lassoPoints.map(p => screenToWorld(p.x, p.y)).filter(p => p !== null);
+            
+            if (worldPoints.length < 3) {
+                console.warn('Not enough valid world points');
+                return null;
+            }
+            
+            // Transform world points to object space
+            const activeMesh = currentProjection === 'planar' ? meshPlanar : meshSpherical;
+            const objectPoints = worldPoints.map(worldPoint => {
+                const localPoint = worldPoint.clone();
+                activeMesh.worldToLocal(localPoint);
+                return localPoint;
+            });
+            
+            // Get extrusion direction in object space
+            const extrusionDirLocal = extrusionDir.clone();
+            extrusionDirLocal.transformDirection(activeMesh.matrixWorld.clone().invert());
+            extrusionDirLocal.normalize();
+            
+            // Calculate extrusion distance (scaled by mesh dimensions)
+            const extrusionDistance = extrusionDepth * 2.0; // Through the entire volume
+            
+            // Create front and back cap vertices
+            const frontVertices = objectPoints;
+            const backVertices = objectPoints.map(p => 
+                p.clone().add(extrusionDirLocal.clone().multiplyScalar(extrusionDistance))
+            );
+            
+            // Create geometry
+            const geometry = new THREE.BufferGeometry();
+            const vertices = [];
+            const indices = [];
+            
+            // Add all vertices (front cap + back cap)
+            frontVertices.forEach(v => vertices.push(v.x, v.y, v.z));
+            backVertices.forEach(v => vertices.push(v.x, v.y, v.z));
+            
+            const n = frontVertices.length;
+            
+            // Front cap (triangle fan)
+            for (let i = 1; i < n - 1; i++) {
+                indices.push(0, i, i + 1);
+            }
+            
+            // Back cap (triangle fan, reversed winding)
+            for (let i = 1; i < n - 1; i++) {
+                indices.push(n, n + i + 1, n + i);
+            }
+            
+            // Side walls (quads made of two triangles)
+            for (let i = 0; i < n; i++) {
+                const next = (i + 1) % n;
+                // Triangle 1
+                indices.push(i, next, n + i);
+                // Triangle 2
+                indices.push(next, n + next, n + i);
+            }
+            
+            geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+            geometry.setIndex(indices);
+            geometry.computeVertexNormals();
+            
+            // Create visible mesh for debugging (optional)
+            const material = new THREE.MeshBasicMaterial({
+                color: 0xff0000,
+                transparent: true,
+                opacity: 0.1,
+                side: THREE.DoubleSide,
+                wireframe: true
+            });
+            
+            const mesh = new THREE.Mesh(geometry, material);
+            mesh.visible = false; // Hide by default, can be toggled for debugging
+            
+            // Copy transform from active volume mesh
+            mesh.position.copy(activeMesh.position);
+            mesh.rotation.copy(activeMesh.rotation);
+            mesh.scale.copy(activeMesh.scale);
+            
+            console.log(`✅ Occlusion mesh created: ${vertices.length / 3} vertices, ${indices.length / 3} triangles`);
+            
+            return mesh;
+        }
+
+        // ========== Update Shader with Occlusion Data ==========
+        function updateOcclusionUniforms() {
+            const activeMesh = currentProjection === 'planar' ? meshPlanar : meshSpherical;
+            if (!activeMesh) return;
+            
+            const material = activeMesh.material;
+            
+            // Clear arrays
+            const maxVertices = 2000;
+            const maxIndices = 6000;
+            const maxMeshes = 10;
+            
+            const verticesArray = new Array(maxVertices).fill(null).map(() => new THREE.Vector3());
+            const indicesArray = new Array(maxIndices).fill(0);
+            const startsArray = new Array(maxMeshes).fill(0);
+            const countsArray = new Array(maxMeshes).fill(0);
+            
+            let vertexOffset = 0;
+            let indexOffset = 0;
+            
+            // Process each occlusion mesh
+            occlusionMeshes.forEach((mesh, meshIdx) => {
+                if (meshIdx >= maxMeshes) return;
+                
+                const geometry = mesh.geometry;
+                const positions = geometry.attributes.position;
+                const indices = geometry.index;
+                
+                if (!positions || !indices) return;
+                
+                // Transform vertices to object space of volume mesh
+                const vertexCount = positions.count;
+                startsArray[meshIdx] = indexOffset;
+                
+                for (let i = 0; i < vertexCount && vertexOffset < maxVertices; i++) {
+                    const vertex = new THREE.Vector3(
+                        positions.getX(i),
+                        positions.getY(i),
+                        positions.getZ(i)
+                    );
+                    
+                    // Apply mesh transform
+                    vertex.applyMatrix4(mesh.matrixWorld);
+                    // Transform to volume mesh object space
+                    activeMesh.worldToLocal(vertex);
+                    
+                    verticesArray[vertexOffset++] = vertex;
+                }
+                
+                // Copy indices
+                const indexCount = indices.count;
+                countsArray[meshIdx] = Math.floor(indexCount / 3); // Triangle count
+                
+                for (let i = 0; i < indexCount && indexOffset < maxIndices; i++) {
+                    indicesArray[indexOffset++] = indices.getX(i);
+                }
+            });
+            
+            // Update uniforms
+            material.uniforms.numOcclusionMeshes.value = Math.min(occlusionMeshes.length, maxMeshes);
+            material.uniforms.occlusionVertices.value = verticesArray;
+            material.uniforms.occlusionIndices.value = indicesArray;
+            material.uniforms.occlusionMeshStarts.value = startsArray;
+            material.uniforms.occlusionMeshCounts.value = countsArray;
+            
+            console.log(`✅ Occlusion uniforms updated: ${occlusionMeshes.length} meshes, ${vertexOffset} vertices, ${indexOffset} indices`);
+        }
+
+        // ========== Finalize Lasso Selection ==========
+        function finalizeLasso() {
+            if (currentLasso.length > 3) {
+                // Capture camera view direction
+                const cameraDir = new THREE.Vector3();
+                camera.getWorldDirection(cameraDir);
+                
+                // Create occlusion mesh
+                const occlusionMesh = createOcclusionMeshFromLasso(
+                    currentLasso,
+                    cameraDir,
+                    parameters.extrusionDepth
+                );
+                
+                if (occlusionMesh) {
+                    occlusionMeshes.push(occlusionMesh);
+                    scene.add(occlusionMesh); // Add to scene (invisible, but helps with transforms)
+                    
+                    // Update shader uniforms
+                    updateOcclusionUniforms();
+                    
+                    console.log(`✅ Occlusion mesh added. Total: ${occlusionMeshes.length}`);
+                }
+            }
+            
+            isDrawing = false;
+            currentLasso = [];
+            lassoCtx.clearRect(0, 0, lassoCanvas.width, lassoCanvas.height);
+        }
+
+        // ========== Clear All Selections ==========
+        function clearAllSelections() {
+            // Remove all occlusion meshes
+            occlusionMeshes.forEach(mesh => {
+                scene.remove(mesh);
+                mesh.geometry.dispose();
+                mesh.material.dispose();
+            });
+            occlusionMeshes = [];
+            
+            currentLasso = [];
+            lassoCtx.clearRect(0, 0, lassoCanvas.width, lassoCanvas.height);
+            
+            // Clear shader uniforms
+            updateOcclusionUniforms();
+            
+            console.log('✅ All selections cleared');
+        }
+
+        // ========== Mouse Event Handlers ==========
+        lassoCanvas.addEventListener('mousedown', (e) => {
+            if (!parameters.selectionActive) return;
+            
+            if (!lassoCanvas.classList.contains('active')) {
+                lassoCanvas.classList.add('active');
+            }
+            
+            isDrawing = true;
+            currentLasso = [{x: e.clientX, y: e.clientY}];
+            drawLasso();
+        });
+        
+        lassoCanvas.addEventListener('mousemove', (e) => {
+            if (!parameters.selectionActive || !isDrawing) return;
+            
+            const lastPoint = currentLasso[currentLasso.length - 1];
+            const dx = e.clientX - lastPoint.x;
+            const dy = e.clientY - lastPoint.y;
+            const dist = Math.sqrt(dx * dx + dy * dy);
+            
+            if (dist > 5) {
+                currentLasso.push({x: e.clientX, y: e.clientY});
+                drawLasso();
+            }
+        });
+        
+        lassoCanvas.addEventListener('mouseup', (e) => {
+            if (!parameters.selectionActive || !isDrawing) return;
+            
+            finalizeLasso();
+            lassoCanvas.classList.remove('active');
+        });
+
+        // ========== Keyboard Controls ==========
+        window.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+                if (parameters.selectionActive && isDrawing && currentLasso.length > 3) {
+                    finalizeLasso();
+                }
+            } else if (e.key === 'Escape') {
+                if (!parameters.selectionActive) return;
+                
+                if (isDrawing) {
+                    isDrawing = false;
+                    currentLasso = [];
+                    lassoCtx.clearRect(0, 0, lassoCanvas.width, lassoCanvas.height);
+                } else {
+                    parameters.selectionActive = false;
+                    lassoCanvas.classList.remove('active');
+                }
+            }
+        });
+
+        // ========== GUI ==========
+        const gui = new GUI();
+        
+        // Selection tool
+        const selectionFolder = gui.addFolder('✂️ Custom Selection Tool');
+        
+        selectionFolder.add(parameters, 'selectionActive').name('Active').onChange((value) => {
+            if (value) {
+                lassoCanvas.classList.add('active');
+                controls.enabled = false;
+            } else {
+                lassoCanvas.classList.remove('active');
+                controls.enabled = true;
+            }
+        });
+        
+        selectionFolder.add(parameters, 'selectionMode', ['subtract', 'add']).name('Mode');
+        
+        selectionFolder.add(parameters, 'extrusionDepth', 0.1, 2.0).name('Extrusion Depth').step(0.1);
+        
+        selectionFolder.add({
+            clearAll: () => clearAllSelections()
+        }, 'clearAll').name('Clear All Selections');
+        
+        selectionFolder.open();
+        
+        // Visualization mode
+        const visualFolder = gui.addFolder('🎨 Visualization Mode');
+        visualFolder.add(parameters, 'projection', ['planar', 'spherical']).name('Projection').onChange((value) => {
+            currentProjection = value;
+            if (value === 'planar') {
+                meshPlanar.visible = true;
+                meshSpherical.visible = false;
+                if (coastlineGroupPlanar) coastlineGroupPlanar.visible = true;
+                if (coastlineGroupSpherical) coastlineGroupSpherical.visible = false;
+            } else {
+                meshPlanar.visible = false;
+                meshSpherical.visible = true;
+                if (coastlineGroupPlanar) coastlineGroupPlanar.visible = false;
+                if (coastlineGroupSpherical) coastlineGroupSpherical.visible = true;
+            }
+        });
+        
+        visualFolder.add(parameters, 'renderingMode', ['isosurface', 'mip']).name('Raycasting Mode').onChange((value) => {
+            const mode = value === 'isosurface' ? 0 : 1;
+            if (meshPlanar) meshPlanar.material.uniforms.raycastMode.value = mode;
+            if (meshSpherical) meshSpherical.material.uniforms.raycastMode.value = mode;
+        });
+        
+        visualFolder.open();
+
+        // ========== Animation Loop ==========
+        function animate() {
+            requestAnimationFrame(animate);
+            
+            controls.update();
+            
+            // Update camera position uniform
+            if (meshPlanar) {
+                meshPlanar.material.uniforms.cameraPos.value.copy(camera.position);
+            }
+            if (meshSpherical) {
+                meshSpherical.material.uniforms.cameraPos.value.copy(camera.position);
+            }
+            
+            renderer.render(scene, camera);
+        }
+
+        // ========== Start ==========
+        init();
+        loadData();
+    </script>
+</body>
+</html>

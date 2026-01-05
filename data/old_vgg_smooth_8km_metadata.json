@@ -1,0 +1,75 @@
+{
+    "minX": -180.0,
+    "maxX": 180.0,
+    "minY": -80.0,
+    "maxY": 80.0,
+    "resX": 0.016666666666666666,
+    "resY": -0.016666666666666666,
+    "width": 21600,
+    "height": 9600,
+    "Minimum": -758.98474121094,
+    "Maximum": 1011.9758911133,
+    "Mean": -0.049732428442701,
+    "StdDev": 23.540767097694,
+    "projection": "",
+    "driver_short_name": "netCDF",
+    "driver_long_name": "Network Common Data Format",
+    "raster_count": 1,
+    "gdal_metadata": {
+        "": {
+            "lat#actual_range": "{-80,80}",
+            "lat#axis": "Y",
+            "lat#long_name": "latitude",
+            "lat#standard_name": "latitude",
+            "lat#units": "degrees_north",
+            "lon#actual_range": "{-180,180}",
+            "lon#axis": "X",
+            "lon#long_name": "longitude",
+            "lon#standard_name": "longitude",
+            "lon#units": "degrees_east",
+            "NC_GLOBAL#Conventions": "CF-1.7",
+            "NC_GLOBAL#description": "",
+            "NC_GLOBAL#GMT_version": "6.5.0",
+            "NC_GLOBAL#history": "gmt grdfilter /Volumes/envisat2/SWOT/src/sandwell/grid_swot/curv_32.1.nc -D4 -Fg8 -Gold_vgg_smooth_8km.grd -I0.01666666666 -R-180/180/-80/80",
+            "NC_GLOBAL#node_offset": "1",
+            "NC_GLOBAL#title": "",
+            "z#actual_range": "{-758.9847412109375,1011.975891113281}",
+            "z#long_name": "z",
+            "z#_FillValue": "nan"
+        },
+        "DERIVED_SUBDATASETS": {
+            "DERIVED_SUBDATASET_1_NAME": "DERIVED_SUBDATASET:LOGAMPLITUDE:old_vgg_smooth_8km.grd",
+            "DERIVED_SUBDATASET_1_DESC": "log10 of amplitude of input bands from old_vgg_smooth_8km.grd"
+        }
+    },
+    "band_metadata": {
+        "actual_range": "{-758.9847412109375,1011.975891113281}",
+        "long_name": "z",
+        "NETCDF_VARNAME": "z",
+        "STATISTICS_MAXIMUM": "1011.9758911133",
+        "STATISTICS_MEAN": "-0.049732428442701",
+        "STATISTICS_MINIMUM": "-758.98474121094",
+        "STATISTICS_STDDEV": "23.540767097694",
+        "_FillValue": "nan"
+    },
+    "primitive": "DEM",
+    "scale_factor": 1.0,
+    "add_offset": 0.0,
+    "vertical_resolution": 1.0,
+    "maxZoom": 7,
+    "rescaleY": 200.0,
+    "stopColors": [
+        {
+            "position": 0.0,
+            "color": "#0011aa"
+        },
+        {
+            "position": 50,
+            "color": "#448eff"
+        },
+        {
+            "position": 100,
+            "color": "#ffffff"
+        }
+    ]
+}

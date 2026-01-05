@@ -1,0 +1,1267 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+	<title>three.js ve - handinput - point and drag</title>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+	<link type="text/css" rel="stylesheet" href="main.css">
+</head>
+
+<body>
+
+	<div id="info">
+		<a href="https://threejs.org" target="_blank" rel="noopener">three.js</a> vr - handinput - point and drag<br />
+		(Oculus Browser 15.1+)
+	</div>
+
+	<script type="importmap">
+		{
+			"imports": {
+				"three": "../build/three.module.js",
+				"three/addons/": "./jsm/"
+			}
+		}
+	</script>
+
+	<script type="module">
+
+		import * as THREE from 'three';
+		import { VRButton } from 'three/addons/webxr/VRButton.js';
+		import { XRControllerModelFactory } from 'three/addons/webxr/XRControllerModelFactory.js';
+		import { OculusHandModel } from 'three/addons/webxr/OculusHandModel.js';
+		import { OculusHandPointerModel } from 'three/addons/webxr/OculusHandPointerModel.js';
+		import { createText } from 'three/addons/webxr/Text2D.js';
+
+		import { World, System, Component, TagComponent, Types } from 'three/addons/libs/ecsy.module.js';
+
+
+
+			import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+			import { GUI } from 'three/addons/libs/lil-gui.module.min.js';
+
+			let container;
+			let mesh, planeMesh, depthsMesh, material, geometry, texture, parameters, sphereMaterial;
+			let hand1, hand2;
+			let controller1, controller2;
+			let controllerGrip1, controllerGrip2;
+
+
+
+		class Object3D extends Component { }
+
+		Object3D.schema = {
+			object: { type: Types.Ref }
+		};
+
+		class Button extends Component { }
+
+		Button.schema = {
+			// button states: [none, hovered, pressed]
+			currState: { type: Types.String, default: 'none' },
+			prevState: { type: Types.String, default: 'none' },
+			action: { type: Types.Ref, default: () => { } }
+		};
+
+		class ButtonSystem extends System {
+
+			execute( /*delta, time*/ ) {
+
+				this.queries.buttons.results.forEach( entity => {
+
+					const button = entity.getMutableComponent( Button );
+					const buttonMesh = entity.getComponent( Object3D ).object;
+					if ( button.currState == 'none' ) {
+
+						buttonMesh.scale.set( 1, 1, 1 );
+
+					} else {
+
+						buttonMesh.scale.set( 1.1, 1.1, 1.1 );
+
+					}
+
+					if ( button.currState == 'pressed' && button.prevState != 'pressed' ) {
+
+						button.action();
+
+					}
+
+					// preserve prevState, clear currState
+					// HandRaySystem will update currState
+					button.prevState = button.currState;
+					button.currState = 'none';
+
+				} );
+
+			}
+
+		}
+
+		ButtonSystem.queries = {
+			buttons: {
+				components: [ Button ]
+			}
+		};
+
+		class Draggable extends Component { }
+
+		Draggable.schema = {
+			// draggable states: [detached, hovered, to-be-attached, attached, to-be-detached]
+			state: { type: Types.String, default: 'none' },
+			originalParent: { type: Types.Ref, default: null },
+			attachedPointer: { type: Types.Ref, default: null }
+		};
+
+		class DraggableSystem extends System {
+
+			execute( /*delta, time*/ ) {
+
+				this.queries.draggable.results.forEach( entity => {
+
+					const draggable = entity.getMutableComponent( Draggable );
+					const object = entity.getComponent( Object3D ).object;
+					if ( draggable.originalParent == null ) {
+
+						draggable.originalParent = object.parent;
+
+					}
+
+					switch ( draggable.state ) {
+
+						case 'to-be-attached':
+							draggable.attachedPointer.children[ 0 ].attach( object );
+							draggable.state = 'attached';
+							break;
+						case 'to-be-detached':
+							draggable.originalParent.attach( object );
+							draggable.state = 'detached';
+							break;
+						default:
+							object.scale.set( 1, 1, 1 );
+
+					}
+
+				} );
+
+			}
+
+		}
+
+		DraggableSystem.queries = {
+			draggable: {
+				components: [ Draggable ]
+			}
+		};
+
+		class Intersectable extends TagComponent { }
+
+		class HandRaySystem extends System {
+
+			init( attributes ) {
+
+				this.handPointers = attributes.handPointers;
+
+			}
+
+			execute( /*delta, time*/ ) {
+
+				this.handPointers.forEach( hp => {
+
+//console.log(hp);
+
+        let hand = hp.hand;
+        //let inputSource = hp.inputSource;  // Now ensure this should be correctly set
+
+		//let handLeft = renderer.xr.getHand( 0 );
+if (hand){
+		//hp.pointerObject.children[0].material.color.b = 0;
+
+		//console.log(hand.handedness);
+
+}
+
+const session = renderer.xr.getSession();
+    if (session) {
+        session.inputSources.forEach(inputSource => {
+            if (inputSource.hand && inputSource.handedness === 'left' && hand.joints["index-finger-tip"]!==undefined && hand.joints["thumb-tip"]!==undefined) {
+                console.log(hand.joints["index-finger-tip"].position.distanceTo(hand.joints["thumb-tip"].position));
+				const dist = hand.joints["index-finger-tip"].position.distanceTo(hand.joints["thumb-tip"].position);
+				material.uniforms.rangeMin.value = clamp(0.49-(dist * 3),0,0.49);
+				material.uniforms.rangeMax.value = clamp(1- (0.49-(dist * 3)),0.5,0.99);
+
+				function clamp(num, min, max) {
+				return num <= min 
+					? min 
+					: num >= max 
+					? max 
+					: num
+				}
+
+            } else if (inputSource.hand && inputSource.handedness === 'right') {
+                console.log('Right hand is visible.');
+            }
+        });
+    }
+
+
+        if (hand) {
+            //console.log("Input Source:", inputSource);
+            if (hand.handedness === 'left') {
+				//console.log(hand.joints);
+                //console.log(hand.joints.index-finger-tip.position.distanceTo(hand.joints.thumb-tip.position))
+            }
+        }
+
+					let distance = null;
+					let intersectingEntity = null;
+					this.queries.intersectable.results.forEach( entity => {
+
+						const object = entity.getComponent( Object3D ).object;
+						const intersections = hp.intersectObject( object, false );
+						if ( intersections && intersections.length > 0 ) {
+
+							if ( distance == null || intersections[ 0 ].distance < distance ) {
+
+								distance = intersections[ 0 ].distance;
+								intersectingEntity = entity;
+
+							}
+
+						}
+
+					} );
+					if ( distance ) {
+
+						hp.setCursor( distance );
+						if ( intersectingEntity.hasComponent( Button ) ) {
+
+							const button = intersectingEntity.getMutableComponent( Button );
+							if ( hp.isPinched() ) {
+
+								button.currState = 'pressed';
+
+							} else if ( button.currState != 'pressed' ) {
+
+								button.currState = 'hovered';
+
+							}
+
+						}
+
+						if ( intersectingEntity.hasComponent( Draggable ) ) {
+
+							const draggable = intersectingEntity.getMutableComponent( Draggable );
+							const object = intersectingEntity.getComponent( Object3D ).object;
+							object.scale.set( 1.1, 1.1, 1.1 );
+							if ( hp.isPinched() ) {
+
+								if ( ! hp.isAttached() && draggable.state != 'attached' ) {
+
+									draggable.state = 'to-be-attached';
+									draggable.attachedPointer = hp;
+									hp.setAttached( true );
+
+								}
+
+							} else {
+
+								if ( hp.isAttached() && draggable.state == 'attached' ) {
+
+									//console.log( 'hello' );
+									draggable.state = 'to-be-detached';
+									draggable.attachedPointer = null;
+									hp.setAttached( false );
+
+								}
+
+							}
+
+						}
+
+					} else {
+
+						hp.setCursor( 1.5 );
+
+					}
+
+
+
+				} );
+
+				
+
+			}
+
+
+
+		}
+
+		HandRaySystem.queries = {
+			intersectable: {
+				components: [ Intersectable ]
+			}
+		};
+
+		class HandsInstructionText extends TagComponent { }
+
+		class InstructionSystem extends System {
+
+			init( attributes ) {
+
+				this.controllers = attributes.controllers;
+
+			}
+
+			execute( /*delta, time*/ ) {
+
+				let visible = false;
+				this.controllers.forEach( controller => {
+
+					if ( controller.visible ) {
+
+						visible = true;
+
+					}
+
+				} );
+
+				this.queries.instructionTexts.results.forEach( entity => {
+
+					const object = entity.getComponent( Object3D ).object;
+					object.visible = visible;
+
+				} );
+
+			}
+
+		}
+
+		InstructionSystem.queries = {
+			instructionTexts: {
+				components: [ HandsInstructionText ]
+			}
+		};
+
+		class OffsetFromCamera extends Component { }
+
+		OffsetFromCamera.schema = {
+			x: { type: Types.Number, default: 0 },
+			y: { type: Types.Number, default: 0 },
+			z: { type: Types.Number, default: 0 },
+		};
+
+		class NeedCalibration extends TagComponent { }
+
+		class CalibrationSystem extends System {
+
+			init( attributes ) {
+
+				this.camera = attributes.camera;
+				this.renderer = attributes.renderer;
+
+	}
+
+			execute( /*delta, time*/ ) {
+
+				this.queries.needCalibration.results.forEach( entity => {
+
+					if ( this.renderer.xr.getSession() ) {
+
+						const offset = entity.getComponent( OffsetFromCamera );
+						const object = entity.getComponent( Object3D ).object;
+						const xrCamera = this.renderer.xr.getCamera();
+						object.position.x = xrCamera.position.x + offset.x;
+						object.position.y = xrCamera.position.y + offset.y;
+						object.position.z = xrCamera.position.z + offset.z;
+						entity.removeComponent( NeedCalibration );
+
+					}
+
+				} );
+
+			}
+
+		}
+
+		CalibrationSystem.queries = {
+			needCalibration: {
+				components: [ NeedCalibration ]
+			}
+		};
+
+		class Randomizable extends TagComponent { }
+
+		class RandomizerSystem extends System {
+
+			init( /*attributes*/ ) {
+
+				this.needRandomizing = true;
+
+			}
+
+			execute( /*delta, time*/ ) {
+
+				if ( ! this.needRandomizing ) {
+
+					return;
+
+				}
+/*
+				this.queries.randomizable.results.forEach( entity => {
+
+					const object = entity.getComponent( Object3D ).object;
+
+					object.material.color.setHex( Math.random() * 0xffffff );
+
+					object.position.x = Math.random() * 2 - 1;
+					object.position.y = Math.random() * 2;
+					object.position.z = Math.random() * 2 - 1;
+
+					object.rotation.x = Math.random() * 2 * Math.PI;
+					object.rotation.y = Math.random() * 2 * Math.PI;
+					object.rotation.z = Math.random() * 2 * Math.PI;
+
+					object.scale.x = Math.random() + 0.5;
+					object.scale.y = Math.random() + 0.5;
+					object.scale.z = Math.random() + 0.5;
+					this.needRandomizing = false;
+
+				} );
+
+				*/
+
+			}
+
+		}
+
+		RandomizerSystem.queries = {
+			randomizable: {
+				components: [ Randomizable ]
+			}
+		};
+
+		const world = new World();
+		const clock = new THREE.Clock();
+		let camera, scene, renderer;
+
+		init();
+		init2();
+		animate();
+
+		function makeButtonMesh( x, y, z, color ) {
+
+			const geometry = new THREE.BoxGeometry( x, y, z );
+			const material = new THREE.MeshPhongMaterial( { color: color } );
+			const buttonMesh = new THREE.Mesh( geometry, material );
+			return buttonMesh;
+
+		}
+
+		function init() {
+
+			const container = document.createElement( 'div' );
+			document.body.appendChild( container );
+
+			scene = new THREE.Scene();
+			scene.background = new THREE.Color( 0x444444 );
+
+			camera = new THREE.PerspectiveCamera( 50, window.innerWidth / window.innerHeight, 0.1, 10 );
+			camera.position.set( 0, 1.2, 0.3 );
+
+			scene.add( new THREE.HemisphereLight( 0xcccccc, 0x999999, 3 ) );
+
+			const light = new THREE.DirectionalLight( 0xffffff, 3 );
+			light.position.set( 0, 6, 0 );
+			light.castShadow = true;
+			light.shadow.camera.top = 2;
+			light.shadow.camera.bottom = - 2;
+			light.shadow.camera.right = 2;
+			light.shadow.camera.left = - 2;
+			light.shadow.mapSize.set( 4096, 4096 );
+			scene.add( light );
+
+			renderer = new THREE.WebGLRenderer( { antialias: true } );
+			renderer.setPixelRatio( window.devicePixelRatio );
+			renderer.setSize( window.innerWidth, window.innerHeight );
+			renderer.shadowMap.enabled = true;
+			renderer.xr.enabled = true;
+			renderer.xr.cameraAutoUpdate = false;
+
+			container.appendChild( renderer.domElement );
+
+			document.body.appendChild( VRButton.createButton( renderer ) );
+
+			// controllers
+			const controller1 = renderer.xr.getController( 0 );
+			scene.add( controller1 );
+
+			const controller2 = renderer.xr.getController( 1 );
+			scene.add( controller2 );
+
+			const controllerModelFactory = new XRControllerModelFactory();
+
+			// Hand 1
+			const controllerGrip1 = renderer.xr.getControllerGrip( 0 );
+			controllerGrip1.add( controllerModelFactory.createControllerModel( controllerGrip1 ) );
+			scene.add( controllerGrip1 );
+
+			const hand1 = renderer.xr.getHand( 0 );
+			hand1.add( new OculusHandModel( hand1 ) );
+			const handPointer1 = new OculusHandPointerModel( hand1, controller1 );
+			hand1.add( handPointer1 );
+
+			scene.add( hand1 );
+
+			// Hand 2
+			const controllerGrip2 = renderer.xr.getControllerGrip( 1 );
+			controllerGrip2.add( controllerModelFactory.createControllerModel( controllerGrip2 ) );
+			scene.add( controllerGrip2 );
+
+			const hand2 = renderer.xr.getHand( 1 );
+			hand2.add( new OculusHandModel( hand2 ) );
+			const handPointer2 = new OculusHandPointerModel( hand2, controller2 );
+			hand2.add( handPointer2 );
+			scene.add( hand2 );
+
+/*
+			// setup objects in scene and entities
+			const floorGeometry = new THREE.PlaneGeometry( 4, 4 );
+			const floorMaterial = new THREE.MeshPhongMaterial( { color: 0x222222 } );
+			const floor = new THREE.Mesh( floorGeometry, floorMaterial );
+			floor.rotation.x = - Math.PI / 2;
+			floor.receiveShadow = true;
+			scene.add( floor );
+
+			const menuGeometry = new THREE.PlaneGeometry( 0.24, 0.5 );
+			const menuMaterial = new THREE.MeshPhongMaterial( {
+				opacity: 0,
+				transparent: true,
+			} );
+			const menuMesh = new THREE.Mesh( menuGeometry, menuMaterial );
+			menuMesh.position.set( 0.4, 1, - 1 );
+			menuMesh.rotation.y = - Math.PI / 12;
+			scene.add( menuMesh );
+
+			const resetButton = makeButtonMesh( 0.2, 0.1, 0.01, 0x355c7d );
+			const resetButtonText = createText( 'reset', 0.06 );
+			resetButton.add( resetButtonText );
+			resetButtonText.position.set( 0, 0, 0.0051 );
+			resetButton.position.set( 0, - 0.06, 0 );
+			menuMesh.add( resetButton );
+
+			const exitButton = makeButtonMesh( 0.2, 0.1, 0.01, 0xff0000 );
+			const exitButtonText = createText( 'exit', 0.06 );
+			exitButton.add( exitButtonText );
+			exitButtonText.position.set( 0, 0, 0.0051 );
+			exitButton.position.set( 0, - 0.18, 0 );
+			menuMesh.add( exitButton );
+
+			const instructionText = createText( 'This is a WebXR Hands demo, please explore with hands.', 0.04 );
+			instructionText.position.set( 0, 1.6, - 0.6 );
+			scene.add( instructionText );
+
+			const exitText = createText( 'Exiting session...', 0.04 );
+			exitText.position.set( 0, 1.5, - 0.6 );
+			exitText.visible = false;
+			scene.add( exitText );
+*/
+			world
+				.registerComponent( Object3D )
+				.registerComponent( Button )
+				.registerComponent( Intersectable )
+				.registerComponent( HandsInstructionText )
+				.registerComponent( OffsetFromCamera )
+				.registerComponent( NeedCalibration )
+				.registerComponent( Randomizable )
+				.registerComponent( Draggable );
+
+			world
+				.registerSystem( RandomizerSystem )
+				.registerSystem( InstructionSystem, { controllers: [ controllerGrip1, controllerGrip2 ] } )
+				.registerSystem( CalibrationSystem, { renderer: renderer, camera: camera } )
+				.registerSystem( ButtonSystem )
+				.registerSystem( DraggableSystem )
+				.registerSystem( HandRaySystem, { handPointers: [ handPointer1, handPointer2 ] } );
+/*
+			for ( let i = 0; i < 20; i ++ ) {
+
+				const object = new THREE.Mesh( new THREE.BoxGeometry( 0.15, 0.15, 0.15 ), new THREE.MeshLambertMaterial( { color: 0xffffff } ) );
+				scene.add( object );
+
+				const entity = world.createEntity();
+				entity.addComponent( Intersectable );
+				entity.addComponent( Randomizable );
+				entity.addComponent( Object3D, { object: object } );
+				entity.addComponent( Draggable );
+
+			}
+*/
+/*
+			const menuEntity = world.createEntity();
+			menuEntity.addComponent( Intersectable );
+			menuEntity.addComponent( OffsetFromCamera, { x: 0.4, y: 0, z: - 1 } );
+			menuEntity.addComponent( NeedCalibration );
+			menuEntity.addComponent( Object3D, { object: menuMesh } );
+
+			const rbEntity = world.createEntity();
+			rbEntity.addComponent( Intersectable );
+			rbEntity.addComponent( Object3D, { object: resetButton } );
+			const rbAction = function () {
+
+				world.getSystem( RandomizerSystem ).needRandomizing = true;
+
+			};
+
+			rbEntity.addComponent( Button, { action: rbAction } );
+
+			const ebEntity = world.createEntity();
+			ebEntity.addComponent( Intersectable );
+			ebEntity.addComponent( Object3D, { object: exitButton } );
+			const ebAction = function () {
+
+				exitText.visible = true;
+				setTimeout( function () {
+
+					exitText.visible = false; renderer.xr.getSession().end();
+
+				}, 2000 );
+
+			};
+
+			ebEntity.addComponent( Button, { action: ebAction } );
+
+			const itEntity = world.createEntity();
+			itEntity.addComponent( HandsInstructionText );
+			itEntity.addComponent( Object3D, { object: instructionText } );
+			*/
+
+			window.addEventListener( 'resize', onWindowResize );
+
+		}
+
+		function onWindowResize() {
+
+			camera.aspect = window.innerWidth / window.innerHeight;
+			camera.updateProjectionMatrix();
+
+			renderer.setSize( window.innerWidth, window.innerHeight );
+
+		}
+
+		function animate() {
+
+			renderer.setAnimationLoop( render );
+
+		}
+
+		function render() {
+
+			const delta = clock.getDelta();
+			const elapsedTime = clock.elapsedTime;
+			renderer.xr.updateCamera( camera );
+			world.execute( delta, elapsedTime );
+			renderer.render( scene, camera );
+
+		}
+
+
+
+		
+
+
+		function init2() {
+			async function loadData() {
+				const response = await fetch('sat.json');
+				const data = await response.json();
+
+				const minMaxValues = calculateMinMaxValues(data);
+				console.log(minMaxValues);
+
+				const { minLongitude, maxLongitude, minLatitude, maxLatitude, minDepth, maxDepth, minTemperature, maxTemperature } = minMaxValues;
+				const textureSize = [32,23,29];
+
+
+				//renderer = new THREE.WebGLRenderer();
+				renderer.setPixelRatio(window.devicePixelRatio);
+				renderer.setSize(window.innerWidth, window.innerHeight);
+				document.body.appendChild(renderer.domElement);
+
+				//scene = new THREE.Scene();
+
+				//camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 100);
+				camera.position.set(0, 0, 1.5);
+
+				new OrbitControls(camera, renderer.domElement);
+
+				renderer.localClippingEnabled = true;
+
+				texture = new THREE.Data3DTexture(new Float32Array(data), textureSize[0] , textureSize[1] , textureSize[2]);
+				texture.format = THREE.RedFormat;
+				texture.type = THREE.FloatType;
+				texture.minFilter = THREE.LinearFilter;
+				texture.magFilter = THREE.LinearFilter;
+
+				//texture.minFilter = THREE.NearestFilter;
+				//texture.magFilter = THREE.NearestFilter;
+
+				texture.unpackAlignment = 1;
+				texture.needsUpdate = true;
+
+				// Material
+				const vertexShader = /* glsl */`
+					in vec3 position;
+
+					uniform mat4 modelMatrix;
+					uniform mat4 modelViewMatrix;
+					uniform mat4 projectionMatrix;
+					uniform vec3 cameraPos;
+
+					out vec3 vOrigin;
+					out vec3 vDirection;
+
+					void main() {
+						vec4 mvPosition = modelViewMatrix * vec4( position, 1.0 );
+
+						vOrigin = vec3( inverse( modelMatrix ) * vec4( cameraPos, 1.0 ) ).xyz;
+						vDirection = position - vOrigin;
+
+						gl_Position = projectionMatrix * mvPosition;
+					}
+				`;
+
+				const fragmentShader = /* glsl */`
+	precision highp float;
+	precision highp sampler3D;
+
+	uniform mat4 modelViewMatrix;
+	uniform mat4 projectionMatrix;
+
+	uniform float clippingValues[6];
+	uniform bool Depth_Map;
+
+	in vec3 vOrigin;
+	in vec3 vDirection;
+
+	out vec4 color;
+
+	uniform sampler3D map;
+
+	uniform float threshold;
+	uniform float steps;
+	uniform float opacity;
+	uniform float rangeMin;
+	uniform float rangeMax;
+
+	
+
+	vec2 hitBox( vec3 orig, vec3 dir ) {
+		const vec3 box_min = vec3( - 0.5 );
+		const vec3 box_max = vec3( 0.5 );
+		vec3 inv_dir = 1.0 / dir;
+		vec3 tmin_tmp = ( box_min - orig ) * inv_dir;
+		vec3 tmax_tmp = ( box_max - orig ) * inv_dir;
+		vec3 tmin = min( tmin_tmp, tmax_tmp );
+		vec3 tmax = max( tmin_tmp, tmax_tmp );
+		float t0 = max( tmin.x, max( tmin.y, tmin.z ) );
+		float t1 = min( tmax.x, min( tmax.y, tmax.z ) );
+		return vec2( t0, t1 );
+	}
+
+	uniform float rotationValues[3]; 
+
+	
+vec3 rotateX(vec3 p, float angle) {
+    float s = sin(angle);
+    float c = cos(angle);
+    return vec3(p.x, c * p.y + s * p.z, -s * p.y + c * p.z);
+}
+
+vec3 rotateY(vec3 p, float angle) {
+
+
+	float s = sin(angle);
+    float c = cos(angle);
+    return vec3(c * p.x + s * p.y, -s * p.x + c * p.y, p.z);
+}
+
+vec3 rotateZ(vec3 p, float angle) {
+
+    float s = sin(angle);
+    float c = cos(angle);
+    return vec3(c * p.x - s * p.z, p.y, s * p.x + c * p.z);
+}
+
+float sample1(vec3 p) {
+    // Center of the texture
+    vec3 center = vec3(0.5, 0.5, 0.5);
+
+    // Translate p to center origin
+    vec3 pc = p - center;
+
+    // Apply inverse rotations using normalized values directly
+    float pi = 3.141592653589793;
+
+    pc = rotateZ(pc, pi * rotationValues[2]);
+    pc = rotateY(pc, pi * rotationValues[1]);
+    pc = rotateX(pc, pi * rotationValues[0]);
+
+    // Translate back to original position
+    pc += center;
+
+    // Clipping logic
+    if (
+        pc.x < clippingValues[0] ||
+        pc.y < clippingValues[1] ||
+        pc.z < clippingValues[2] ||
+        pc.x > clippingValues[3] ||
+        pc.y > clippingValues[4] ||
+        pc.z > clippingValues[5]
+    ) return 0.0;
+
+    // Sample the texture at original coordinates
+    float value = texture(map, p).r;
+
+    return value;
+}
+
+
+
+	#define epsilon .0001
+
+	vec3 normal( vec3 coord ) {
+		if ( coord.x < epsilon ) return vec3( 1.0, 0.0, 0.0 );
+		if ( coord.y < epsilon ) return vec3( 0.0, 1.0, 0.0 );
+		if ( coord.z < epsilon ) return vec3( 0.0, 0.0, 1.0 );
+		if ( coord.x > 1.0 - epsilon ) return vec3( - 1.0, 0.0, 0.0 );
+		if ( coord.y > 1.0 - epsilon ) return vec3( 0.0, - 1.0, 0.0 );
+		if ( coord.z > 1.0 - epsilon ) return vec3( 0.0, 0.0, - 1.0 );
+
+		float step = 0.01;
+		float x = sample1( coord + vec3( - step, 0.0, 0.0 ) ) - sample1( coord + vec3( step, 0.0, 0.0 ) );
+		float y = sample1( coord + vec3( 0.0, - step, 0.0 ) ) - sample1( coord + vec3( 0.0, step, 0.0 ) );
+		float z = sample1( coord + vec3( 0.0, 0.0, - step ) ) - sample1( coord + vec3( 0.0, 0.0, step ) );
+
+		return normalize( vec3( x, y, z ) );
+	}
+
+	vec3 rainbow(float h) {
+		return vec3(abs(h * 6.0 - 3.0) - 1.0, 2.0 - abs(h * 6.0 - 2.0), 2.0 - abs(h * 6.0 - 4.0));
+	}
+
+
+
+	void main(){
+
+		vec3 rayDir = normalize( vDirection );
+		vec2 bounds = hitBox( vOrigin, rayDir );
+
+		if ( bounds.x > bounds.y ) discard;
+
+		
+
+		bounds.x = max( bounds.x, 0.0 );
+
+		vec3 p = vOrigin + bounds.x * rayDir;
+
+		
+
+		vec3 inc = 1.0 / abs( rayDir );
+		float delta = min( inc.x, min( inc.y, inc.z ) );
+		delta /= steps;
+
+		
+		//if(!withinBoundaries( p * delta )) discard;
+		
+
+		for ( float t = bounds.x; t < bounds.y; t += delta ) {
+
+
+			//float d = sample1( p + 0.5 );
+			float d = sample1( p + 0.5);
+
+			//if(d < threshold)continue;
+
+			
+
+			float e = d;
+
+			//d = smoothstep( d - rangeMin, threshold + rangeMax, d );
+
+			//d = smoothstep( threshold - rangeMin, rangeMax + threshold, d );
+
+			if (d > rangeMin && d < rangeMax && !Depth_Map) {
+
+				
+
+				vec3 dark_blue = vec3(0.0, 0.0, 0.7);
+				vec3 blue = vec3(0.5, 0.4, 1.0);
+				vec3 white = vec3(1.0, 1.0, 1.0);
+				vec3 red = vec3(1.0, 0.0, 0.0);
+				vec3 orange = vec3(1.0, 0.86, 0.76);
+				vec3 green = vec3(0.7, 1.0, 0.9);
+
+				// Assuming rangeMin is the minimum value and rangeMax is the maximum value
+				float midpoint =0.5;
+
+				vec3 gradientColor = mix(dark_blue, blue, smoothstep(rangeMin, midpoint-0.05, d));
+
+				gradientColor = mix(gradientColor, green, smoothstep(midpoint-0.05, midpoint, d));
+
+				gradientColor = mix(gradientColor, orange, smoothstep(midpoint, midpoint+0.05, d));
+
+				// Add the red color to the gradient
+				gradientColor = mix(gradientColor, red, smoothstep(midpoint+0.05, 1.0, d));
+
+				vec3 N = normal(p + 0.5);
+				vec3 L = vec3(-0.577, 0.577, 0.577); // light direction
+				vec3 L2 = vec3(-0.577, -0.577, -0.577); // light direction
+				float diff = max(dot(N, L), 0.2);
+				float diff2 = max(dot(N, L2), 0.2);
+				color.rgb = (diff + diff2) * gradientColor ;
+				
+				color.a = opacity;
+				break;
+			}
+
+			else if (d > rangeMin && d < rangeMax && Depth_Map) {
+
+				
+
+				vec3 dark_blue = vec3(0.0, 0.0, 0.7);
+				vec3 darker_blue = vec3(0.0, 0.0, 0.4);
+
+				vec3 dark_violet = vec3(0.15, 0.0, 0.3);
+
+				vec3 blue = vec3(0.4, 0.3, 1.0);
+				vec3 blue_t = vec3(0.0, 1.0, 1.0);
+				vec3 white = vec3(1.0, 1.0, 1.0);
+				vec3 dark_red = vec3(0.3, 0.0, 0.0);
+				vec3 red = vec3(1.0, 0.0, 0.0);
+				vec3 orange = vec3(1.0, 0.86, 0.76);
+				vec3 green = vec3(0.7, 1.0, 0.9);
+
+				// Assuming rangeMin is the minimum value and rangeMax is the maximum value
+				float midpoint =0.5;
+
+				vec3 gradientColor = mix(dark_red, red, smoothstep(-0.5, -0.3, p.z));
+
+				gradientColor = mix(gradientColor, orange, smoothstep(-0.3, -0.22, p.z));
+
+				gradientColor = mix(gradientColor, green, smoothstep(-0.22, -0.21, p.z));
+
+				gradientColor = mix(gradientColor, blue_t, smoothstep(-0.21, -0.19, p.z));
+
+				gradientColor = mix(gradientColor, dark_blue, smoothstep(-0.19, -0.1, p.z));
+
+				gradientColor = mix(gradientColor, darker_blue, smoothstep(-0.1, 0.25, p.z));
+
+				gradientColor = mix(gradientColor, dark_violet, smoothstep(0.25, 0.5, p.z));
+
+				//gradientColor = mix(gradientColor, dark_blue, smoothstep(midpoint, midpoint+0.05, d));
+
+				// Add the red color to the gradient
+				//gradientColor = mix(gradientColor, red, smoothstep(midpoint+0.05, 1.0, d));
+
+				vec3 N = normal(p + 0.5);
+				vec3 L = vec3(0.577, 0.577, 0.577); // light direction
+				vec3 L2 = vec3(-0.577, -0.577, -0.577); // light direction
+				vec3 L3 = vec3(0.577, 0.577, -0.577); // light direction
+				float diff = max(dot(N, L), 0.2);
+				float diff2 = max(dot(N, L2), 0.2);
+				float diff3 = max(dot(N, L3), 0.2);
+				color.rgb = (diff2 + diff3) * gradientColor ;
+
+				color.a = opacity;
+				break;
+			}
+
+			p += rayDir * delta;
+
+		}
+
+		if ( color.a == 0.0 ) discard;
+
+	}
+`;
+
+
+				geometry = new THREE.BoxGeometry(1, 1, 1);
+				geometry.computeVertexNormals();
+				//geometry = new THREE.SphereGeometry(63.17, 32, 32);
+				material = new THREE.RawShaderMaterial({
+					glslVersion: THREE.GLSL3,
+					side: THREE.DoubleSide, // Make sure the sphere is visible from inside
+					clipping: true,
+    				//transparent: true,
+					uniforms: {
+						base: { value: new THREE.Color(0x798aa0) },
+						map: { value: texture },
+						cameraPos: { value: new THREE.Vector3() },
+						threshold: { value: 0.5 },
+						opacity: { value: 1.0 },
+						rangeMin: { value: 0.0 },
+						rangeMax: { value: 1.0 },
+						steps: { value: 300 },
+						frame: { value: 0 },
+						clippingValues: { type: "fv6", value: [0.0,0.0,0.0,1.0,1.0,1.0]},
+						rotationValues: { type: "fv3", value: [0.0,0.0,0.0]},
+						Depth_Map: {value: false}
+					},
+					vertexShader,
+					fragmentShader,
+					side: THREE.FrontSide,
+					transparent: true
+				});
+//material.side = THREE.DoubleSide;
+
+				mesh = new THREE.Mesh(geometry, material);
+				mesh.scale.set(0.64,0.46,0.58);
+				mesh.rotation.x = Math.PI/2.0;
+				mesh.position.x = 0.0;
+				mesh.position.y = 1.0;
+				mesh.position.z = -2.0;
+
+				renderer.sortObjects = true;
+
+				mesh.renderOrder = 0;
+
+				//mesh.rotation.y = Math.PI;
+				//mesh.rotation.z = Math.PI/2;
+
+				scene.add(mesh);
+
+				const entity = world.createEntity();
+				entity.addComponent( Intersectable );
+				entity.addComponent( Randomizable );
+				entity.addComponent( Object3D, { object: mesh } );
+				entity.addComponent( Draggable );
+
+				// Load the PNG texture
+				const textureLoader = new THREE.TextureLoader();
+
+
+				// Create a plane geometry
+				const planeGeometry = new THREE.PlaneGeometry(1.496 / 2.35, 1.097 /2.35);
+
+				const depthsGeometry = new THREE.PlaneGeometry(0.184 / 3.2, 1.903 /3.2);
+
+				
+				const texture2D = textureLoader.load('thyr.png');
+				const depthsTexture2D = textureLoader.load('depths.png');
+
+				// Create a transparent material
+				const material2D = new THREE.MeshBasicMaterial({
+					map: texture2D,
+					transparent: true,
+					opacity: 1.0,
+					side: THREE.DoubleSide
+				});
+
+				material2D.depthWrite = true;
+				material.depthWrite = false;
+
+				// Create a transparent material
+				const depthsMaterial2D = new THREE.MeshBasicMaterial({
+					map: depthsTexture2D,
+					transparent: true,
+					opacity: 1.0,
+					side: THREE.DoubleSide
+				});
+
+				// Create the mesh
+				planeMesh = new THREE.Mesh(planeGeometry, material2D);
+				planeMesh.rotation.x = -Math.PI;
+				//planeMesh.scale.set(1.496,1.097,0.0);
+				planeMesh.position.x = 0.0;
+				planeMesh.position.z = -1.01;
+				planeMesh.position.y = 0.295;
+				planeMesh.renderOrder = 1;
+
+				depthsMesh = new THREE.Mesh(depthsGeometry, depthsMaterial2D);
+				depthsMesh.position.z = 0.235;
+				depthsMesh.position.x = 0.36;
+				depthsMesh.position.y = 1.0;
+/*
+				mesh.add(planeMesh);
+				mesh.add(depthsMesh);
+*/
+				function animate() {
+					requestAnimationFrame(animate);
+
+					mesh.material.uniforms.cameraPos.value.copy(camera.position);
+					//mesh.rotation.y = - performance.now() / 7500;
+					mesh.material.uniforms.frame.value++;
+
+					renderer.render(scene, camera);
+				}
+
+				animate();
+			}
+
+			function calculateMinMaxValues(data) {
+				const properties = ['Longitude', 'Latitude', 'Depth', 'Temperature'];
+				const minMaxValues = {};
+
+				properties.forEach((property, index) => {
+					const minKey = `min${property}`;
+					const maxKey = `max${property}`;
+					minMaxValues[minKey] = Infinity;
+					minMaxValues[maxKey] = -Infinity;
+
+					data.forEach(entry => {
+						const value = entry[index];
+						minMaxValues[minKey] = Math.min(minMaxValues[minKey], value);
+						minMaxValues[maxKey] = Math.max(minMaxValues[maxKey], value);
+					});
+				});
+
+				return minMaxValues;
+			}
+
+			function normalize(value, min, max) {
+				return (value - min) / (max - min);
+			}
+			
+
+			function sphericalToTextureCoordinates(entry, minLongitude, maxLongitude, minLatitude, maxLatitude, minDepth, maxDepth, textureSize) {
+				//console.log('Input Spherical Coordinates:', entry[0], entry[1], entry[2]);
+
+				if (entry.some(value => value === undefined)) {
+					throw new Error('Latitude, longitude, or depth is undefined.');
+				}
+
+				const ranges = [
+					maxLongitude - minLongitude,
+					maxLatitude - minLatitude,
+					maxDepth - minDepth
+				];
+
+				if (ranges.some(range => range <= 0)) {
+					console.error('Invalid coordinate range. Ensure that the range for each coordinate is greater than zero.');
+					return { x: 0, y: 0, z: 0 };
+				}
+
+				const normalizedCoordinates = entry.map((value, index) =>
+					(value - [minLongitude, minLatitude, minDepth][index]) / ranges[index]
+				);
+
+				//console.log('Normalized Coordinates:', normalizedCoordinates);
+
+				const textureCoordinates = normalizedCoordinates.map((coord, index) =>
+					Math.floor(coord * textureSize[index])
+				);
+
+				// console.log('Texture Coordinates:', textureCoordinates);
+
+				const clampedCoordinates = textureCoordinates.map((coord, index) =>
+					Math.max(0, Math.min(textureSize[index] - 1, coord))
+				);
+
+				return { x: clampedCoordinates[0], y: clampedCoordinates[1], z: clampedCoordinates[2] };
+			}
+
+			loadData();
+		}
+
+		function update() {
+			//material.uniforms.threshold.value = parameters.threshold;
+			//material.uniforms.opacity.value = parameters.opacity;
+			material.uniforms.rangeMin.value = parameters.rangeMin;
+			material.uniforms.rangeMax.value = parameters.rangeMax;
+			material.uniforms.steps.value = parameters.steps;
+			material.uniforms.clippingValues.value = [parameters.clippingXMin,parameters.clippingZMin,parameters.clippingYMin,parameters.clippingXMax,parameters.clippingZMax,parameters.clippingYMax];
+			material.uniforms.rotationValues.value = [parameters.rotateClippingX,parameters.rotateClippingY,parameters.rotateClippingZ];
+			depthsMesh.position.z = 0.235 - (-parameters.clippingZMax/2.1 +0.470);
+			planeMesh.position.y = 0.295 - parameters.clippingYMin/2.1;
+			//sphereMaterial.opacity = parameters.EQ_Opacity;
+		}
+
+
+
+		parameters = {
+			//threshold: 0.5,
+			Ref_Map: true,
+			//opacity: 1.0,
+			rangeMin: 0.0,
+			rangeMax: 1.0,
+			steps: 300,
+			/*sizeX: 0.52,
+			sizeY: 0.46,
+			sizeZ: 0.58,*/
+			clippingXMin: 0.0,
+			clippingYMin: 0.0,
+			clippingZMin: 0.0,
+			clippingXMax: 1.0,
+			clippingYMax: 1.0,
+			clippingZMax: 1.0,
+			rotateClippingX: 0.0,
+			rotateClippingY: 0.0,
+			rotateClippingZ: 0.0,
+//			EQ_Opacity: 0.0,
+			Depth_Map: false
+		};
+
+		const gui = new GUI( { width: 400 } );
+		//gui.add( parameters, 'threshold', 0, 1, 0.01 ).onChange( update );
+		//gui.add(parameters, 'opacity', 0, 1, 0.01).onChange(update);
+
+		gui.add( parameters, 'Ref_Map' ).name( 'Reference map' ).onChange( function ( value ) {
+
+		//console.log(value);
+		planeMesh.visible = !planeMesh.visible;
+
+
+		} );
+
+		gui.add(parameters, 'rangeMin', 0, 1, 0.01).onChange(update);
+		gui.add(parameters, 'rangeMax', 0, 1, 0.01).onChange(update);
+		gui.add(parameters, 'steps', 0, 600, 1).onChange(update);
+		/*gui.add(parameters, 'sizeX', 0.001, 3, 0.01).onChange(updateSize);
+		gui.add(parameters, 'sizeY', 0.001, 3, 0.01).onChange(updateSize);
+		gui.add(parameters, 'sizeZ', 0.001, 3, 0.01).onChange(updateSize);*/
+		gui.add(parameters, 'clippingXMin', 0, 1, 0.01).onChange(update);
+		
+		gui.add(parameters, 'clippingXMax', 0, 1, 0.01).onChange(update);
+
+		gui.add(parameters, 'clippingYMin', 0, 1, 0.01).onChange(update);
+
+		gui.add(parameters, 'clippingYMax', 0, 1, 0.01).onChange(update);
+
+		gui.add(parameters, 'clippingZMin', 0, 1, 0.01).onChange(update);
+		
+		gui.add(parameters, 'clippingZMax', 0, 1, 0.01).onChange(update);
+
+		gui.add(parameters, 'rotateClippingX', 0, 1, 0.01).onChange(update);
+
+		gui.add(parameters, 'rotateClippingY', 0, 1, 0.01).onChange(update);
+		
+		gui.add(parameters, 'rotateClippingZ', 0, 1, 0.01).onChange(update);
+
+//		gui.add(parameters, 'EQ_Opacity', 0, 1, 0.01).onChange(update);
+
+		gui.add( parameters, 'Depth_Map' ).name( 'depth map' ).onChange( function ( value ) {
+
+			//console.log(value);
+			material.uniforms.Depth_Map.value = value;
+
+
+		} );
+
+
+		function updateSize() {
+			mesh.scale.set(parameters.sizeX, parameters.sizeY, parameters.sizeZ);
+
+
+
+			//planeMesh.scale.set(1.496 / 2.35 + parameters.sizeX, 1.097 /2.35 + parameters.sizeY, parameters.sizeZ);
+			//depthsMesh.scale.set(0.184 / 3.2 + parameters.sizeX, 1.903 /3.2 + parameters.sizeY, parameters.sizeZ);
+			//planeMesh.scale.set(parameters.sizeX, parameters.sizeY, parameters.sizeZ);
+		}
+
+
+
+	</script>
+</body>
+
+</html>

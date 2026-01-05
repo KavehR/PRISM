@@ -1,0 +1,358 @@
+/**
+ * PRISM Main UI Styles
+ *
+ * Custom font: Play-Regular.ttf
+ * Theme: Dark scientific visualization
+ */
+
+/* ============================================================================
+   FONT FACE
+   ============================================================================ */
+
+@font-face {
+    font-family: 'Play';
+    src: url('../../../fonts/Play-Regular.ttf') format('truetype');
+    font-weight: normal;
+    font-style: normal;
+    font-display: swap;
+}
+
+/* ============================================================================
+   CSS VARIABLES
+   ============================================================================ */
+
+:root {
+    /* Colors */
+    --prism-bg-primary: #1a1a2e;
+    --prism-bg-secondary: #16213e;
+    --prism-bg-tertiary: #0f0f1a;
+    --prism-bg-menu: #252540;
+    --prism-bg-menu-hover: #3a3a5c;
+    --prism-bg-menu-active: #4a4a6a;
+
+    --prism-text-primary: #e0e0e0;
+    --prism-text-secondary: #a0a0a0;
+    --prism-text-muted: #666680;
+
+    --prism-accent: #4fc3f7;
+    --prism-accent-hover: #81d4fa;
+    --prism-accent-dark: #0288d1;
+
+    --prism-border: #333355;
+    --prism-border-light: #444466;
+
+    --prism-success: #4caf50;
+    --prism-warning: #ff9800;
+    --prism-error: #f44336;
+
+    /* Sizing */
+    --prism-menu-height: 28px;
+    --prism-menu-font-size: 13px;
+    --prism-menu-padding: 8px 12px;
+
+    /* Transitions */
+    --prism-transition-fast: 0.15s ease;
+    --prism-transition-normal: 0.25s ease;
+
+    /* Shadows */
+    --prism-shadow-menu: 0 4px 12px rgba(0, 0, 0, 0.4);
+    --prism-shadow-dialog: 0 8px 32px rgba(0, 0, 0, 0.6);
+}
+
+/* ============================================================================
+   BASE STYLES
+   ============================================================================ */
+
+* {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+}
+
+body {
+    font-family: 'Play', 'Segoe UI', system-ui, sans-serif;
+    background: var(--prism-bg-primary);
+    color: var(--prism-text-primary);
+    overflow: hidden;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+}
+
+/* ============================================================================
+   SPLASH SCREEN
+   ============================================================================ */
+
+.prism-splash {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100vw;
+    height: 100vh;
+    background: var(--prism-bg-tertiary);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    z-index: 10000;
+    opacity: 1;
+    transition: opacity 0.5s ease;
+}
+
+.prism-splash.fade-out {
+    opacity: 0;
+    pointer-events: none;
+}
+
+.prism-splash-content {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    gap: 40px;
+    margin-bottom: 40px;
+}
+
+.prism-splash-logo {
+    width: 200px;
+    height: 200px;
+    border-radius: 6px;
+    object-fit: contain;
+    flex-shrink: 0;
+    overflow: hidden;
+}
+
+/* Only apply pulse animation to images, not videos */
+img.prism-splash-logo {
+    animation: prism-pulse 2s ease-in-out infinite;
+}
+
+video.prism-splash-logo {
+    background: transparent;
+}
+
+.prism-splash-text {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+    color: #aaaaff;
+}
+
+.prism-splash .prism-splash-title,
+.prism-splash h1.prism-splash-title {
+    font-size: 36px;
+    font-weight: normal;
+    color: #aaaaff !important;
+    margin: 0 0 8px 0;
+    padding: 0;
+    letter-spacing: 3px;
+    text-align: left;
+}
+
+.prism-splash .prism-splash-subtitle,
+.prism-splash p.prism-splash-subtitle {
+    font-size: 14px;
+    color: #aaaaff !important;
+    margin: 0;
+    padding: 0;
+    text-align: left;
+    line-height: 1.5;
+    max-width: 380px;
+}
+
+.prism-splash-footer {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+}
+
+.prism-splash-progress {
+    width: 400px;
+    height: 4px;
+    background: var(--prism-bg-menu);
+    border-radius: 2px;
+    overflow: hidden;
+    margin-bottom: 15px;
+}
+
+.prism-splash-progress-bar {
+    height: 100%;
+    background: linear-gradient(90deg, var(--prism-accent-dark), var(--prism-accent));
+    width: 0%;
+    transition: width 0.3s ease;
+}
+
+.prism-splash-status {
+    font-size: 12px;
+    color: var(--prism-text-muted);
+}
+
+@keyframes prism-pulse {
+    0%, 100% { transform: scale(1); opacity: 1; }
+    50% { transform: scale(1.02); opacity: 0.9; }
+}
+
+/* ============================================================================
+   MENU BAR
+   ============================================================================ */
+
+.prism-menubar {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: var(--prism-menu-height);
+    background: var(--prism-bg-secondary);
+    border-bottom: 1px solid var(--prism-border);
+    display: flex;
+    align-items: center;
+    z-index: 9000;
+    user-select: none;
+    font-family: 'Play', 'Segoe UI', system-ui, sans-serif;
+}
+
+.prism-menubar-logo {
+    width: 22px;
+    height: 22px;
+    margin: 0 8px 0 8px;
+    cursor: pointer;
+    transition: transform var(--prism-transition-fast);
+}
+
+.prism-menubar-logo:hover {
+    transform: scale(1.1);
+}
+
+.prism-menu-item {
+    position: relative;
+    height: 100%;
+    display: flex;
+    align-items: center;
+}
+
+.prism-menu-trigger {
+    height: 100%;
+    padding: var(--prism-menu-padding);
+    font-family: inherit;
+    font-size: var(--prism-menu-font-size);
+    color: var(--prism-text-primary);
+    background: transparent;
+    border: none;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    transition: background var(--prism-transition-fast);
+}
+
+.prism-menu-trigger:hover,
+.prism-menu-item.open .prism-menu-trigger {
+    background: var(--prism-bg-menu-hover);
+}
+
+.prism-menu-dropdown {
+    position: absolute;
+    top: 100%;
+    left: 0;
+    min-width: 200px;
+    background: var(--prism-bg-menu);
+    border: 1px solid var(--prism-border);
+    border-radius: 0 0 4px 4px;
+    box-shadow: var(--prism-shadow-menu);
+    opacity: 0;
+    visibility: hidden;
+    transform: translateY(-5px);
+    transition: all var(--prism-transition-fast);
+    font-family: 'Play', 'Segoe UI', system-ui, sans-serif;
+}
+
+.prism-menu-item.open .prism-menu-dropdown {
+    opacity: 1;
+    visibility: visible;
+    transform: translateY(0);
+}
+
+/* Logo menu opens to the right */
+.prism-menu-item.logo-menu .prism-menu-dropdown {
+    left: 0;
+}
+
+.prism-menu-dropdown-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 16px;
+    font-size: var(--prism-menu-font-size);
+    color: var(--prism-text-primary);
+    cursor: pointer;
+    transition: background var(--prism-transition-fast);
+}
+
+.prism-menu-dropdown-item:hover {
+    background: var(--prism-bg-menu-hover);
+}
+
+.prism-menu-dropdown-item:active {
+    background: var(--prism-bg-menu-active);
+}
+
+.prism-menu-dropdown-item.disabled {
+    color: var(--prism-text-muted);
+    cursor: not-allowed;
+}
+
+.prism-menu-dropdown-item.disabled:hover {
+    background: transparent;
+}
+
+.prism-menu-shortcut {
+    font-size: 11px;
+    color: var(--prism-text-muted);
+    margin-left: 20px;
+}
+
+.prism-menu-separator {
+    height: 1px;
+    background: var(--prism-border);
+    margin: 4px 8px;
+}
+
+.prism-menu-icon {
+    width: 16px;
+    height: 16px;
+    margin-right: 8px;
+    opacity: 0.8;
+}
+
+/* Submenu arrow */
+.prism-menu-dropdown-item.has-submenu::after {
+    content: '▶';
+    font-size: 8px;
+    color: var(--prism-text-muted);
+}
+
+/* ============================================================================
+   MENU BAR SPACER (for content below)
+   ============================================================================ */
+
+.prism-content {
+    margin-top: var(--prism-menu-height);
+    height: calc(100vh - var(--prism-menu-height));
+    position: relative;
+}
+
+/* ============================================================================
+   UTILITY CLASSES
+   ============================================================================ */
+
+.prism-hidden {
+    display: none !important;
+}
+
+.prism-invisible {
+    visibility: hidden !important;
+}
+
+.prism-no-select {
+    user-select: none;
+}

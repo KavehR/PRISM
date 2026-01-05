@@ -1,0 +1,10 @@
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            if (labelRenderer) {
+                labelRenderer.setSize(window.innerWidth, window.innerHeight);
+            }
+        }
+    </script>
+
+</body>
+
+</html>

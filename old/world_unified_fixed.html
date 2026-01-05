@@ -1,0 +1,1396 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <title>Earth Mantle - Unified Planar/Spherical Visualization</title>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, user-scalable=no, minimum-scale=1.0, maximum-scale=1.0">
+    <link type="text/css" rel="stylesheet" href="./css/main.css">
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            font-family: monospace;
+            background: #000;
+            color: #fff;
+        }
+        #info {
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            z-index: 100;
+        }
+    </style>
+</head>
+
+<body>
+    <div id="info">
+        Earth Mantle Visualization - Unified Planar/Spherical<br>
+        Wim Spakman dataset - model UU-P07<br>
+        <span id="position-info" style="font-size: 12px; color: #ccc;">Position: X=0, Y=0, Z=0</span><br>
+        <span id="morph-info" style="font-size: 11px; color: #4af;"></span>
+    </div>
+
+    <script type="importmap">
+		{
+			"imports": {
+                "three": "./libs/three.js-master/build/three.module.min.js",
+                "three/addons/": "./libs/three.js-master/examples/jsm/"
+			}
+		}
+	</script>
+
+    <script type="module">
+        import * as THREE from 'three';
+        import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+        import { GUI } from 'three/addons/libs/lil-gui.module.min.js';
+        import WebGL from 'three/addons/capabilities/WebGL.js';
+        import Stats from 'three/addons/libs/stats.module.js';
+        import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
+
+        if (WebGL.isWebGL2Available() === false) {
+            document.body.appendChild(WebGL.getWebGL2ErrorMessage());
+        }
+
+        let stats = new Stats();
+        let container = document.getElementById('info');
+        stats.domElement.style.position = 'absolute';
+        stats.domElement.style.top = '50px';
+        stats.domElement.style.left = '50px';
+        container.appendChild(stats.domElement);
+
+        let renderer, scene, camera, controls;
+        let meshPlanar, meshSpherical, planeMesh, depthsMesh;
+        let materialPlanar, materialSpherical, texture;
+        let labelRenderer;
+        let depthLabels = [];
+        let coastlinesData = null;
+        let coastlineGroupPlanar = null;
+        let coastlineGroupSpherical = null;
+
+        // Morph animation state
+        let morphTarget = 0.0;
+        let morphCurrent = 0.0;
+        let morphing = false;
+        const MORPH_DURATION = 2.5;
+
+        const EARTH_RADIUS_KM = 6371.0;
+        const MAX_DEPTH_KM = 2815.5;
+        const INNER_RADIUS = (EARTH_RADIUS_KM - MAX_DEPTH_KM) / EARTH_RADIUS_KM;
+
+        const DEPTH_VALUES_KM = [
+            5.00, 15.00, 27.50, 52.50, 90.00, 135.00, 185.00, 235.00, 285.00, 335.00,
+            385.00, 440.00, 500.00, 562.50, 627.50, 710.00, 810.00, 920.00, 1040.00, 1175.00,
+            1325.00, 1500.00, 1700.00, 1900.00, 2100.00, 2300.00, 2480.00, 2650.00, 2815.50
+        ];
+
+        let xController, yController;
+        const LON_DEG_PER_PIXEL = 360.0 / 720.0;
+        const LAT_DEG_PER_PIXEL = 180.0 / 360.0;
+
+        function updateResolutionLabel(controller, value, degreesPerPixel, axis) {
+            const degrees = (value * degreesPerPixel).toFixed(1);
+            controller.name(`${axis} (${degrees}°)`);
+        }
+
+        const WORLD_SIZE = { x: 720, y: 360, z: 29 };
+        let worldData = null;
+
+        const VOLUME_SCALE = { x: 1.0, y: 0.5, z: 0.5 };
+        const DATA_EXTENTS = {
+            lonMin: -179.75,
+            lonMax: 179.75,
+            latMin: -89.75,
+            latMax: 89.75
+        };
+
+        let sourceRegion = {
+            offsetX: 0,
+            offsetY: 0,
+            offsetZ: 0,
+            sizeX: 16,
+            sizeY: 10,
+            sizeZ: 29
+        };
+
+        let viewportSize = { x: 16, y: 10, z: 29 };
+        let zoomCenter = { x: null, y: null };
+        let ORIENT = { flipX: false, flipY: false, transposeXY: false };
+
+        const lonToX = (lonDeg) => {
+            const lonRange = DATA_EXTENTS.lonMax - DATA_EXTENTS.lonMin;
+            const x = Math.floor(((lonDeg - DATA_EXTENTS.lonMin) / lonRange) * WORLD_SIZE.x);
+            return Math.max(0, Math.min(WORLD_SIZE.x - 1, x));
+        };
+
+        const latToY = (latDeg) => {
+            const latRange = DATA_EXTENTS.latMax - DATA_EXTENTS.latMin;
+            const y = Math.floor(((DATA_EXTENTS.latMax - latDeg) / latRange) * WORLD_SIZE.y);
+            return Math.max(0, Math.min(WORLD_SIZE.y - 1, y));
+        };
+
+        const xToLon = (x) => {
+            const lonRange = DATA_EXTENTS.lonMax - DATA_EXTENTS.lonMin;
+            return DATA_EXTENTS.lonMin + (x + 0.5) * (lonRange / WORLD_SIZE.x);
+        };
+
+        const yToLat = (y) => {
+            const latRange = DATA_EXTENTS.latMax - DATA_EXTENTS.latMin;
+            return DATA_EXTENTS.latMax - (y + 0.5) * (latRange / WORLD_SIZE.y);
+        };
+
+        function geoToNormalized(lon, lat) {
+            const lonRange = DATA_EXTENTS.lonMax - DATA_EXTENTS.lonMin;
+            const latRange = DATA_EXTENTS.latMax - DATA_EXTENTS.latMin;
+            const worldX = ((lon - DATA_EXTENTS.lonMin) / lonRange) * WORLD_SIZE.x;
+            const worldY = ((DATA_EXTENTS.latMax - lat) / latRange) * WORLD_SIZE.y;
+            const normX = (worldX - sourceRegion.offsetX) / sourceRegion.sizeX;
+            const normY = (worldY - sourceRegion.offsetY) / sourceRegion.sizeY;
+            return { x: normX, y: normY };
+        }
+
+        // Load coastlines
+        async function loadCoastlines() {
+            try {
+                const response = await fetch('data/coastlines.json');
+                coastlinesData = await response.json();
+                console.log('Coastlines loaded:', coastlinesData.length, 'features');
+                createCoastlineGeometries();
+            } catch (error) {
+                console.error('Failed to load coastlines:', error);
+            }
+        }
+
+        // Create both planar and spherical coastline geometries
+        function createCoastlineGeometries() {
+            if (!coastlinesData) return;
+
+            // Create planar coastlines
+            createPlanarCoastlines();
+            // Create spherical coastlines
+            createSphericalCoastlines();
+        }
+
+        function createPlanarCoastlines() {
+            if (coastlineGroupPlanar) {
+                scene.remove(coastlineGroupPlanar);
+                coastlineGroupPlanar.traverse((child) => {
+                    if (child.geometry) child.geometry.dispose();
+                    if (child.material) child.material.dispose();
+                });
+            }
+
+            coastlineGroupPlanar = new THREE.Group();
+            const lineMaterial = new THREE.LineBasicMaterial({
+                color: 0xffffff,
+                transparent: true,
+                opacity: 0.8,
+                depthTest: false,
+                depthWrite: false
+            });
+
+            const currentLonMin = xToLon(sourceRegion.offsetX);
+            const currentLonMax = xToLon(sourceRegion.offsetX + sourceRegion.sizeX - 1);
+            const currentLatMax = yToLat(sourceRegion.offsetY);
+            const currentLatMin = yToLat(sourceRegion.offsetY + sourceRegion.sizeY - 1);
+            const lonRangeDeg = currentLonMax - currentLonMin;
+            const latRangeDeg = currentLatMax - currentLatMin;
+            const geoAspectRatio = lonRangeDeg / latRangeDeg;
+            const meshAspectRatio = VOLUME_SCALE.x / VOLUME_SCALE.z;
+
+            let scaleX, scaleZ;
+            if (geoAspectRatio > meshAspectRatio) {
+                scaleX = VOLUME_SCALE.x;
+                scaleZ = scaleX / geoAspectRatio;
+            } else {
+                scaleZ = VOLUME_SCALE.z;
+                scaleX = scaleZ * geoAspectRatio;
+            }
+
+            coastlinesData.forEach((multiLineString) => {
+                multiLineString.forEach((lineString) => {
+                    const points = [];
+                    for (let i = 0; i < lineString.length; i++) {
+                        const [lon, lat] = lineString[i];
+                        const norm = geoToNormalized(lon, lat);
+                        const epsilon = 0.0001;
+                        if (norm.x >= -epsilon && norm.x <= 1 + epsilon &&
+                            norm.y >= -epsilon && norm.y <= 1 + epsilon) {
+                            const x = (norm.x - 0.5) * scaleX;
+                            const y = 0;
+                            const z = (norm.y - 0.5) * scaleZ;
+                            points.push(new THREE.Vector3(x, y, z));
+                        }
+                    }
+                    if (points.length >= 2) {
+                        const geometry = new THREE.BufferGeometry().setFromPoints(points);
+                        const line = new THREE.Line(geometry, lineMaterial);
+                        line.renderOrder = 999;
+                        coastlineGroupPlanar.add(line);
+                    }
+                });
+            });
+
+            coastlineGroupPlanar.position.y = 0.25;
+            coastlineGroupPlanar.renderOrder = 999;
+            coastlineGroupPlanar.visible = parameters.Coastlines && morphCurrent < 0.5;
+            scene.add(coastlineGroupPlanar);
+        }
+
+        function createSphericalCoastlines() {
+            if (coastlineGroupSpherical) {
+                scene.remove(coastlineGroupSpherical);
+                coastlineGroupSpherical.traverse((child) => {
+                    if (child.geometry) child.geometry.dispose();
+                    if (child.material) child.material.dispose();
+                });
+            }
+
+            coastlineGroupSpherical = new THREE.Group();
+            const lineMaterial = new THREE.LineBasicMaterial({
+                color: 0xffffff,
+                transparent: true,
+                opacity: 0.8,
+                depthTest: false,
+                depthWrite: false
+            });
+
+            const SURFACE_RADIUS = 1.01;
+
+            coastlinesData.forEach((multiLineString) => {
+                multiLineString.forEach((lineString) => {
+                    const points = [];
+                    for (let i = 0; i < lineString.length; i++) {
+                        const [lon, lat] = lineString[i];
+                        const lonRad = (lon * Math.PI) / 180;
+                        const latRad = (lat * Math.PI) / 180;
+                        const x = SURFACE_RADIUS * Math.cos(latRad) * Math.sin(lonRad);
+                        const y = SURFACE_RADIUS * Math.sin(latRad);
+                        const z = SURFACE_RADIUS * Math.cos(latRad) * Math.cos(lonRad);
+                        points.push(new THREE.Vector3(x, y, z));
+                    }
+                    if (points.length >= 2) {
+                        const geometry = new THREE.BufferGeometry().setFromPoints(points);
+                        const line = new THREE.Line(geometry, lineMaterial);
+                        line.renderOrder = 999;
+                        coastlineGroupSpherical.add(line);
+                    }
+                });
+            });
+
+            coastlineGroupSpherical.renderOrder = 999;
+            coastlineGroupSpherical.visible = parameters.Coastlines && morphCurrent >= 0.5;
+            scene.add(coastlineGroupSpherical);
+        }
+
+        function updateCoastlines() {
+            if (coastlinesData && scene) {
+                createPlanarCoastlines();
+                if (!coastlineGroupSpherical) {
+                    createSphericalCoastlines();
+                }
+            }
+        }
+
+        function updateMeshScale() {
+            if (!meshPlanar) return;
+            const currentLonMin = xToLon(sourceRegion.offsetX);
+            const currentLonMax = xToLon(sourceRegion.offsetX + sourceRegion.sizeX - 1);
+            const currentLatMax = yToLat(sourceRegion.offsetY);
+            const currentLatMin = yToLat(sourceRegion.offsetY + sourceRegion.sizeY - 1);
+            const lonRangeDeg = currentLonMax - currentLonMin;
+            const latRangeDeg = currentLatMax - currentLatMin;
+            const geoAspectRatio = lonRangeDeg / latRangeDeg;
+            const baseAspectRatio = VOLUME_SCALE.x / VOLUME_SCALE.z;
+
+            let scaleX, scaleZ;
+            if (geoAspectRatio > baseAspectRatio) {
+                scaleX = VOLUME_SCALE.x;
+                scaleZ = scaleX / geoAspectRatio;
+            } else {
+                scaleZ = VOLUME_SCALE.z;
+                scaleX = scaleZ * geoAspectRatio;
+            }
+
+            meshPlanar.scale.set(scaleX, scaleZ, VOLUME_SCALE.y);
+        }
+
+        function setViewportFromGeo(lonMin, lonMax, latMin, latMax) {
+            zoomCenter.x = null;
+            zoomCenter.y = null;
+            const x0 = lonToX(lonMin);
+            const x1 = lonToX(lonMax);
+            const yTop = latToY(latMax);
+            const yBottom = latToY(latMin);
+            const xMin = Math.min(x0, x1);
+            const xMax = Math.max(x0, x1);
+            const yMin = Math.min(yTop, yBottom);
+            const yMax = Math.max(yTop, yBottom);
+
+            sourceRegion.offsetX = xMin;
+            sourceRegion.offsetY = yMin;
+            sourceRegion.offsetZ = 0;
+            sourceRegion.sizeX = Math.max(1, xMax - xMin);
+            sourceRegion.sizeY = Math.max(1, yMax - yMin);
+            sourceRegion.sizeZ = WORLD_SIZE.z;
+
+            viewportSize.x = sourceRegion.sizeX;
+            viewportSize.y = sourceRegion.sizeY;
+            viewportSize.z = sourceRegion.sizeZ;
+
+            if (typeof parameters !== 'undefined') {
+                parameters.resolutionX = viewportSize.x;
+                parameters.resolutionY = viewportSize.y;
+                parameters.resolutionZ = viewportSize.z;
+            }
+
+            if (typeof xController !== 'undefined' && typeof yController !== 'undefined') {
+                xController.updateDisplay();
+                yController.updateDisplay();
+                updateResolutionLabel(xController, viewportSize.x, LON_DEG_PER_PIXEL, 'Width X');
+                updateResolutionLabel(yController, viewportSize.y, LAT_DEG_PER_PIXEL, 'Height Y');
+            }
+
+            recreateTexture();
+            updateViewport();
+        }
+
+        const keys = {};
+        const moveSpeed = 5;
+
+        init();
+
+        function init() {
+            async function loadData() {
+                const response = await fetch('data/sat_world.json');
+                worldData = await response.json();
+                setViewportFromGeo(29, 37, 32, 37);
+
+                parameters.resolutionX = viewportSize.x;
+                parameters.resolutionY = viewportSize.y;
+                parameters.resolutionZ = viewportSize.z;
+
+                console.log('World data loaded:', worldData.length, 'points');
+                updateViewport();
+
+                renderer = new THREE.WebGLRenderer();
+                renderer.setPixelRatio(window.devicePixelRatio);
+                renderer.setSize(window.innerWidth, window.innerHeight);
+                document.body.appendChild(renderer.domElement);
+
+                labelRenderer = new CSS2DRenderer();
+                labelRenderer.setSize(window.innerWidth, window.innerHeight);
+                labelRenderer.domElement.style.position = 'absolute';
+                labelRenderer.domElement.style.top = '0px';
+                labelRenderer.domElement.style.pointerEvents = 'none';
+                document.body.appendChild(labelRenderer.domElement);
+
+                scene = new THREE.Scene();
+                camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 100);
+                camera.position.set(0, 0, 1.5);
+
+                controls = new OrbitControls(camera, renderer.domElement);
+                controls.enableDamping = true;
+                controls.dampingFactor = 0.05;
+
+                renderer.localClippingEnabled = true;
+
+                const initialData = extractViewportData();
+                texture = new THREE.Data3DTexture(
+                    new Float32Array(initialData),
+                    viewportSize.x,
+                    viewportSize.y,
+                    viewportSize.z
+                );
+                texture.format = THREE.RedFormat;
+                texture.type = THREE.FloatType;
+                texture.minFilter = THREE.LinearFilter;
+                texture.magFilter = THREE.LinearFilter;
+                texture.unpackAlignment = 1;
+                texture.needsUpdate = true;
+
+                createGeometries();
+                createShaders();
+                loadCoastlines();
+                createDepthLabels();
+                setupKeyboardControls();
+
+                function animate() {
+                    requestAnimationFrame(animate);
+                    processKeyboardInput();
+                    updateMorphAnimation();
+                    
+                    if (materialPlanar) {
+                        materialPlanar.uniforms.cameraPos.value.copy(camera.position);
+                        materialPlanar.uniforms.frame.value++;
+                    }
+                    if (materialSpherical) {
+                        materialSpherical.uniforms.cameraPos.value.copy(camera.position);
+                    }
+                    
+                    controls.update();
+                    renderer.render(scene, camera);
+                    labelRenderer.render(scene, camera);
+                    stats.update();
+                }
+
+                animate();
+            }
+
+            loadData();
+        }
+
+        function createGeometries() {
+            // Planar box geometry
+            const boxGeometry = new THREE.BoxGeometry(1, 1, 1);
+            // Spherical geometry
+            const sphereGeometry = new THREE.SphereGeometry(1.0, 128, 128);
+            
+            return { boxGeometry, sphereGeometry };
+        }
+
+        function createShaders() {
+            const geometries = createGeometries();
+
+            // PLANAR SHADER (original)
+            const vertexShaderPlanar = /* glsl */`
+                in vec3 position;
+                uniform mat4 modelMatrix;
+                uniform mat4 modelViewMatrix;
+                uniform mat4 projectionMatrix;
+                uniform vec3 cameraPos;
+
+                out vec3 vOrigin;
+                out vec3 vDirection;
+
+                void main() {
+                    vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+                    vOrigin = vec3(inverse(modelMatrix) * vec4(cameraPos, 1.0)).xyz;
+                    vDirection = position - vOrigin;
+                    gl_Position = projectionMatrix * mvPosition;
+                }
+            `;
+
+            const fragmentShaderPlanar = /* glsl */`
+                precision highp float;
+                precision highp sampler3D;
+
+                uniform float clippingValues[6];
+                uniform bool Depth_Map;
+                uniform bool Trilinear;
+                uniform int raycastMode;
+
+                in vec3 vOrigin;
+                in vec3 vDirection;
+                out vec4 color;
+
+                uniform sampler3D map;
+                uniform float threshold;
+                uniform float steps;
+                uniform float opacity;
+                uniform float rangeMin;
+                uniform float rangeMax;
+                uniform float rotationValues[3];
+
+                const float PI = 3.14159265359;
+
+                vec2 hitBox(vec3 orig, vec3 dir) {
+                    const vec3 box_min = vec3(-0.5);
+                    const vec3 box_max = vec3(0.5);
+                    vec3 inv_dir = 1.0 / dir;
+                    vec3 tmin_tmp = (box_min - orig) * inv_dir;
+                    vec3 tmax_tmp = (box_max - orig) * inv_dir;
+                    vec3 tmin = min(tmin_tmp, tmax_tmp);
+                    vec3 tmax = max(tmin_tmp, tmax_tmp);
+                    float t0 = max(tmin.x, max(tmin.y, tmin.z));
+                    float t1 = min(tmax.x, min(tmax.y, tmax.z));
+                    return vec2(t0, t1);
+                }
+
+                vec3 rotateX(vec3 p, float angle) {
+                    float s = sin(angle);
+                    float c = cos(angle);
+                    return vec3(p.x, c * p.y + s * p.z, -s * p.y + c * p.z);
+                }
+
+                vec3 rotateY(vec3 p, float angle) {
+                    float s = sin(angle);
+                    float c = cos(angle);
+                    return vec3(c * p.x + s * p.y, -s * p.x + c * p.y, p.z);
+                }
+
+                vec3 rotateZ(vec3 p, float angle) {
+                    float s = sin(angle);
+                    float c = cos(angle);
+                    return vec3(c * p.x - s * p.z, p.y, s * p.x + c * p.z);
+                }
+
+                float bilinearSample(vec3 coord) {
+                    vec3 center = vec3(0.5, 0.5, 0.5);
+                    vec3 pc = coord - center;
+                    
+                    pc = rotateZ(pc, PI * rotationValues[2]);
+                    pc = rotateY(pc, PI * rotationValues[1]);
+                    pc = rotateX(pc, PI * rotationValues[0]);
+                    pc += center;
+                    
+                    if (pc.x < clippingValues[0] || pc.y < clippingValues[1] || pc.z < clippingValues[2] ||
+                        pc.x > clippingValues[3] || pc.y > clippingValues[4] || pc.z > clippingValues[5])
+                        return 0.0;
+                    
+                    return texture(map, coord).r;
+                }
+
+                float trilinearSample(vec3 coord) {
+                    vec3 center = vec3(0.5, 0.5, 0.5);
+                    vec3 pc = coord - center;
+                    
+                    pc = rotateZ(pc, PI * rotationValues[2]);
+                    pc = rotateY(pc, PI * rotationValues[1]);
+                    pc = rotateX(pc, PI * rotationValues[0]);
+                    pc += center;
+                    
+                    if (pc.x < clippingValues[0] || pc.y < clippingValues[1] || pc.z < clippingValues[2] ||
+                        pc.x > clippingValues[3] || pc.y > clippingValues[4] || pc.z > clippingValues[5])
+                        return 0.0;
+                    
+                    vec3 texSize = vec3(textureSize(map, 0));
+                    vec3 texelCoord = coord * texSize - 0.5;
+                    vec3 base = floor(texelCoord);
+                    vec3 frac = texelCoord - base;
+                    vec3 baseTex = base / texSize;
+                    vec3 nextTex = (base + vec3(1.0)) / texSize;
+                    
+                    float c000 = texture(map, baseTex).r;
+                    float c100 = texture(map, vec3(nextTex.x, baseTex.y, baseTex.z)).r;
+                    float c010 = texture(map, vec3(baseTex.x, nextTex.y, baseTex.z)).r;
+                    float c110 = texture(map, vec3(nextTex.x, nextTex.y, baseTex.z)).r;
+                    float c001 = texture(map, vec3(baseTex.x, baseTex.y, nextTex.z)).r;
+                    float c101 = texture(map, vec3(nextTex.x, baseTex.y, nextTex.z)).r;
+                    float c011 = texture(map, vec3(baseTex.x, nextTex.y, nextTex.z)).r;
+                    float c111 = texture(map, nextTex).r;
+                    
+                    float c00 = mix(c000, c100, frac.x);
+                    float c10 = mix(c010, c110, frac.x);
+                    float c01 = mix(c001, c101, frac.x);
+                    float c11 = mix(c011, c111, frac.x);
+                    float c0 = mix(c00, c10, frac.y);
+                    float c1 = mix(c01, c11, frac.y);
+                    return mix(c0, c1, frac.z);
+                }
+
+                vec3 normal(vec3 coord) {
+                    float step = 0.01;
+                    float x = bilinearSample(coord + vec3(-step, 0.0, 0.0)) - bilinearSample(coord + vec3(step, 0.0, 0.0));
+                    float y = bilinearSample(coord + vec3(0.0, -step, 0.0)) - bilinearSample(coord + vec3(0.0, step, 0.0));
+                    float z = bilinearSample(coord + vec3(0.0, 0.0, -step)) - bilinearSample(coord + vec3(0.0, 0.0, step));
+                    return normalize(vec3(x, y, z));
+                }
+
+                vec3 temperatureColor(float t) {
+                    vec3 dark_blue = vec3(0.0, 0.0, 0.7);
+                    vec3 blue = vec3(0.5, 0.4, 1.0);
+                    vec3 green = vec3(0.7, 1.0, 0.9);
+                    vec3 orange = vec3(1.0, 0.86, 0.76);
+                    vec3 red = vec3(1.0, 0.0, 0.0);
+                    
+                    float midpoint = 0.5;
+                    vec3 gradientColor = mix(dark_blue, blue, smoothstep(0.0, midpoint - 0.05, t));
+                    gradientColor = mix(gradientColor, green, smoothstep(midpoint - 0.05, midpoint, t));
+                    gradientColor = mix(gradientColor, orange, smoothstep(midpoint, midpoint + 0.05, t));
+                    gradientColor = mix(gradientColor, red, smoothstep(midpoint + 0.05, 1.0, t));
+                    return gradientColor;
+                }
+
+                void main() {
+                    vec3 rayDir = normalize(vDirection);
+                    vec2 bounds = hitBox(vOrigin, rayDir);
+                    
+                    if (bounds.x > bounds.y) discard;
+                    bounds.x = max(bounds.x, 0.0);
+                    
+                    vec3 p = vOrigin + bounds.x * rayDir;
+                    vec3 inc = 1.0 / abs(rayDir);
+                    float delta = min(inc.x, min(inc.y, inc.z));
+                    delta /= steps;
+                    
+                    if (raycastMode == 0) {
+                        // ISO-SURFACE
+                        for (float t = bounds.x; t < bounds.y; t += delta) {
+                            float d = Trilinear ? trilinearSample(p + 0.5) : bilinearSample(p + 0.5);
+                            
+                            if (d > rangeMin && d < rangeMax) {
+                                vec3 gradientColor = temperatureColor(d);
+                                vec3 N = normal(p + 0.5);
+                                vec3 L = vec3(-0.577, 0.577, 0.577);
+                                vec3 L2 = vec3(-0.577, -0.577, -0.577);
+                                float diff = max(dot(N, L), 0.2);
+                                float diff2 = max(dot(N, L2), 0.2);
+                                color.rgb = (diff + diff2) * gradientColor;
+                                color.a = opacity;
+                                break;
+                            }
+                            p += rayDir * delta;
+                        }
+                        if (color.a == 0.0) discard;
+                        
+                    } else {
+                        // MIP
+                        vec4 accColor = vec4(0.0);
+                        for (float t = bounds.x; t < bounds.y; t += delta) {
+                            if (accColor.a > 0.98) break;
+                            float d = Trilinear ? trilinearSample(p + 0.5) : bilinearSample(p + 0.5);
+                            
+                            if (d > rangeMin && d < rangeMax) {
+                                vec3 gradientColor = temperatureColor(d);
+                                vec3 N = normal(p + 0.5);
+                                vec3 L = normalize(vec3(1.0, 1.0, 1.0));
+                                float diff = max(dot(N, L), 0.3);
+                                gradientColor *= diff;
+                                float alpha = 0.08 * (1.0 + d * 0.5);
+                                accColor.rgb += gradientColor * alpha * (1.0 - accColor.a);
+                                accColor.a += alpha * (1.0 - accColor.a);
+                            }
+                            p += rayDir * delta;
+                        }
+                        if (accColor.a < 0.01) discard;
+                        color = accColor;
+                    }
+                }
+            `;
+
+            // SPHERICAL SHADER
+            const vertexShaderSpherical = /* glsl */`
+                in vec3 position;
+                uniform mat4 modelMatrix;
+                uniform mat4 modelViewMatrix;
+                uniform mat4 projectionMatrix;
+                uniform vec3 cameraPos;
+
+                out vec3 vOrigin;
+                out vec3 vDirection;
+
+                void main() {
+                    vec4 worldPos = modelMatrix * vec4(position, 1.0);
+                    vOrigin = cameraPos;
+                    vDirection = worldPos.xyz - cameraPos;
+                    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+                }
+            `;
+
+            const fragmentShaderSpherical = /* glsl */`
+                precision highp float;
+                precision highp sampler3D;
+
+                in vec3 vOrigin;
+                in vec3 vDirection;
+                out vec4 color;
+
+                uniform sampler3D map;
+                uniform float rangeMin;
+                uniform float rangeMax;
+                uniform float steps;
+                uniform float innerRadius;
+                uniform float outerRadius;
+                uniform int raycastMode;
+                uniform float lightIntensity;
+                uniform float ambientLight;
+
+                const float PI = 3.14159265359;
+                const float EARTH_RADIUS = 6371.0;
+                const float MAX_DEPTH = 2815.5;
+
+                vec2 intersectSphere(vec3 origin, vec3 direction, float radius) {
+                    float a = dot(direction, direction);
+                    float b = 2.0 * dot(origin, direction);
+                    float c = dot(origin, origin) - radius * radius;
+                    float discriminant = b * b - 4.0 * a * c;
+                    if (discriminant < 0.0) return vec2(-1.0, -1.0);
+                    float sqrtDisc = sqrt(discriminant);
+                    float t1 = (-b - sqrtDisc) / (2.0 * a);
+                    float t2 = (-b + sqrtDisc) / (2.0 * a);
+                    return vec2(t1, t2);
+                }
+
+                float sampleSpherical(vec3 pos) {
+                    float r = length(pos);
+                    if (r < innerRadius || r > outerRadius) return 0.0;
+                    
+                    float depthKm = (outerRadius - r) * EARTH_RADIUS;
+                    float z = clamp(depthKm / MAX_DEPTH, 0.0, 1.0);
+                    float lon = atan(pos.x, pos.z);
+                    float lat = asin(clamp(pos.y / r, -1.0, 1.0));
+                    float x = (lon + PI) / (2.0 * PI);
+                    float y = 0.5 - (lat / PI);
+                    return texture(map, vec3(x, y, z)).r;
+                }
+
+                vec3 calculateNormal(vec3 pos) {
+                    float eps = 0.005;
+                    float dx = sampleSpherical(pos + vec3(eps, 0.0, 0.0)) - 
+                               sampleSpherical(pos - vec3(eps, 0.0, 0.0));
+                    float dy = sampleSpherical(pos + vec3(0.0, eps, 0.0)) - 
+                               sampleSpherical(pos - vec3(0.0, eps, 0.0));
+                    float dz = sampleSpherical(pos + vec3(0.0, 0.0, eps)) - 
+                               sampleSpherical(pos - vec3(0.0, 0.0, eps));
+                    vec3 grad = vec3(dx, dy, dz);
+                    return length(grad) > 0.0 ? normalize(grad) : normalize(pos);
+                }
+
+                vec3 temperatureColor(float t) {
+                    vec3 dark_blue = vec3(0.0, 0.0, 0.7);
+                    vec3 blue = vec3(0.5, 0.4, 1.0);
+                    vec3 cyan = vec3(0.4, 0.8, 0.9);
+                    vec3 green = vec3(0.7, 1.0, 0.9);
+                    vec3 yellow = vec3(1.0, 0.95, 0.6);
+                    vec3 orange = vec3(1.0, 0.6, 0.3);
+                    vec3 red = vec3(1.0, 0.1, 0.0);
+                    
+                    if (t < 0.2) return mix(dark_blue, blue, t / 0.2);
+                    if (t < 0.4) return mix(blue, cyan, (t - 0.2) / 0.2);
+                    if (t < 0.5) return mix(cyan, green, (t - 0.4) / 0.1);
+                    if (t < 0.6) return mix(green, yellow, (t - 0.5) / 0.1);
+                    if (t < 0.75) return mix(yellow, orange, (t - 0.6) / 0.15);
+                    return mix(orange, red, (t - 0.75) / 0.25);
+                }
+
+                void main() {
+                    vec3 rayDir = normalize(vDirection);
+                    vec2 outerHit = intersectSphere(vOrigin, rayDir, outerRadius);
+                    vec2 innerHit = intersectSphere(vOrigin, rayDir, innerRadius);
+                    
+                    float tStart = outerHit.x < 0.0 ? 0.0 : outerHit.x;
+                    float tEnd = outerHit.y;
+                    if (innerHit.x > 0.0 && innerHit.x < tEnd) tEnd = innerHit.x;
+                    if (tStart >= tEnd || tEnd < 0.0) discard;
+                    
+                    float delta = (tEnd - tStart) / steps;
+                    
+                    if (raycastMode == 0) {
+                        // ISO-SURFACE
+                        for (float t = tStart; t < tEnd; t += delta) {
+                            vec3 pos = vOrigin + t * rayDir;
+                            float value = sampleSpherical(pos);
+                            
+                            if (value > rangeMin && value < rangeMax) {
+                                vec3 gradientColor = temperatureColor(value);
+                                vec3 normal = calculateNormal(pos);
+                                vec3 lightDir = normalize(vec3(1.0, 1.0, 1.0));
+                                vec3 lightDir2 = normalize(vec3(-0.5, -0.5, 1.0));
+                                float diff1 = max(dot(normal, lightDir), 0.0) * lightIntensity;
+                                float diff2 = max(dot(normal, lightDir2), 0.0) * 0.3;
+                                float diffuse = diff1 + diff2 + ambientLight;
+                                color.rgb = gradientColor * diffuse;
+                                color.a = 1.0;
+                                break;
+                            }
+                        }
+                        if (color.a == 0.0) discard;
+                        
+                    } else {
+                        // MIP
+                        vec4 accColor = vec4(0.0);
+                        for (float t = tStart; t < tEnd; t += delta) {
+                            if (accColor.a > 0.98) break;
+                            vec3 pos = vOrigin + t * rayDir;
+                            float value = sampleSpherical(pos);
+                            
+                            if (value > rangeMin && value < rangeMax) {
+                                vec3 gradientColor = temperatureColor(value);
+                                vec3 normal = calculateNormal(pos);
+                                vec3 lightDir = normalize(vec3(1.0, 1.0, 1.0));
+                                float diff = max(dot(normal, lightDir), 0.3);
+                                gradientColor *= diff * lightIntensity;
+                                
+                                float depth = (outerRadius - length(pos)) / (outerRadius - innerRadius);
+                                float alpha = 0.08 * (1.0 + value * 0.5) * (0.5 + depth);
+                                
+                                accColor.rgb += gradientColor * alpha * (1.0 - accColor.a);
+                                accColor.a += alpha * (1.0 - accColor.a);
+                            }
+                        }
+                        if (accColor.a < 0.01) discard;
+                        color = accColor;
+                    }
+                }
+            `;
+
+            // Create planar material
+            materialPlanar = new THREE.RawShaderMaterial({
+                glslVersion: THREE.GLSL3,
+                side: THREE.DoubleSide,
+                uniforms: {
+                    base: { value: new THREE.Color(0x798aa0) },
+                    map: { value: texture },
+                    cameraPos: { value: new THREE.Vector3() },
+                    threshold: { value: 0.5 },
+                    opacity: { value: 1.0 },
+                    rangeMin: { value: 0.0 },
+                    rangeMax: { value: 1.0 },
+                    steps: { value: 300 },
+                    frame: { value: 0 },
+                    clippingValues: { type: "fv6", value: [0.0, 0.0, 0.0, 1.0, 1.0, 1.0] },
+                    rotationValues: { type: "fv3", value: [0.0, 0.0, 0.0] },
+                    Depth_Map: { value: false },
+                    Trilinear: { value: false },
+                    raycastMode: { value: 0 }
+                },
+                vertexShader: vertexShaderPlanar,
+                fragmentShader: fragmentShaderPlanar,
+                transparent: true
+            });
+
+            // Create spherical material
+            materialSpherical = new THREE.RawShaderMaterial({
+                glslVersion: THREE.GLSL3,
+                side: THREE.DoubleSide,
+                uniforms: {
+                    map: { value: texture },
+                    cameraPos: { value: new THREE.Vector3() },
+                    rangeMin: { value: 0.0 },
+                    rangeMax: { value: 1.0 },
+                    steps: { value: 150 },
+                    innerRadius: { value: INNER_RADIUS },
+                    outerRadius: { value: 1.0 },
+                    raycastMode: { value: 0 },
+                    lightIntensity: { value: 1.0 },
+                    ambientLight: { value: 0.3 }
+                },
+                vertexShader: vertexShaderSpherical,
+                fragmentShader: fragmentShaderSpherical,
+                transparent: true,
+                depthWrite: false
+            });
+
+            // Create meshes
+            meshPlanar = new THREE.Mesh(geometries.boxGeometry, materialPlanar);
+            meshPlanar.scale.set(VOLUME_SCALE.x, VOLUME_SCALE.y, VOLUME_SCALE.z);
+            meshPlanar.rotation.x = Math.PI / 2.0;
+            meshPlanar.renderOrder = 0;
+            meshPlanar.visible = true;
+            scene.add(meshPlanar);
+
+            meshSpherical = new THREE.Mesh(geometries.sphereGeometry, materialSpherical);
+            meshSpherical.renderOrder = 0;
+            meshSpherical.visible = false;
+            scene.add(meshSpherical);
+
+            updateMeshScale();
+
+            // Load reference images
+            const textureLoader = new THREE.TextureLoader();
+            const planeGeometry = new THREE.PlaneGeometry(1.496 / 2.35, 1.097 / 2.35);
+            const depthsGeometry = new THREE.PlaneGeometry(0.184 / 3.2, 1.903 / 3.2);
+
+            textureLoader.load('data/Cyp.png', (texture2D) => {
+                const material2D = new THREE.MeshBasicMaterial({
+                    map: texture2D,
+                    transparent: true,
+                    opacity: 1.0,
+                    side: THREE.DoubleSide
+                });
+                material2D.depthWrite = true;
+                planeMesh = new THREE.Mesh(planeGeometry, material2D);
+                planeMesh.rotation.x = -Math.PI / 2.0;
+                planeMesh.position.z = -0.01;
+                planeMesh.position.y = 0.295;
+                planeMesh.renderOrder = 1;
+                planeMesh.visible = false;
+                scene.add(planeMesh);
+            });
+
+            textureLoader.load('data/depths.png', (depthsTexture2D) => {
+                const depthsMaterial2D = new THREE.MeshBasicMaterial({
+                    map: depthsTexture2D,
+                    transparent: true,
+                    opacity: 1.0,
+                    side: THREE.DoubleSide
+                });
+                depthsMesh = new THREE.Mesh(depthsGeometry, depthsMaterial2D);
+                depthsMesh.position.z = 0.235;
+                depthsMesh.position.x = 0.36;
+                depthsMesh.visible = false;
+                scene.add(depthsMesh);
+            });
+        }
+
+        // Morph animation update
+        function updateMorphAnimation() {
+            if (!morphing && Math.abs(morphCurrent - morphTarget) < 0.001) return;
+            
+            const morphSpeed = 1.0 / (MORPH_DURATION * 60);
+            
+            if (morphCurrent < morphTarget) {
+                morphCurrent = Math.min(morphTarget, morphCurrent + morphSpeed);
+            } else if (morphCurrent > morphTarget) {
+                morphCurrent = Math.max(morphTarget, morphCurrent - morphSpeed);
+            }
+            
+            // Crossfade between planar and spherical meshes
+            if (meshPlanar && meshSpherical) {
+                if (morphCurrent < 0.5) {
+                    meshPlanar.visible = true;
+                    meshSpherical.visible = false;
+                    materialPlanar.opacity = 1.0;
+                } else {
+                    meshPlanar.visible = false;
+                    meshSpherical.visible = true;
+                    materialSpherical.opacity = 1.0;
+                }
+            }
+            
+            // Update coastline visibility
+            if (coastlineGroupPlanar && coastlineGroupSpherical) {
+                coastlineGroupPlanar.visible = parameters.Coastlines && morphCurrent < 0.5;
+                coastlineGroupSpherical.visible = parameters.Coastlines && morphCurrent >= 0.5;
+            }
+            
+            // Update info display
+            const morphInfo = document.getElementById('morph-info');
+            if (morphInfo) {
+                if (Math.abs(morphCurrent - morphTarget) > 0.001) {
+                    const percentage = (morphCurrent * 100).toFixed(1);
+                    morphInfo.textContent = `Morphing: ${percentage}% to ${morphTarget === 1 ? 'Spherical' : 'Planar'}`;
+                    morphing = true;
+                } else {
+                    morphInfo.textContent = '';
+                    morphing = false;
+                }
+            }
+        }
+
+        // Extract viewport data
+        function extractViewportData() {
+            const viewportData = [];
+            if (viewportSize.x === sourceRegion.sizeX &&
+                viewportSize.y === sourceRegion.sizeY &&
+                viewportSize.z === sourceRegion.sizeZ) {
+                for (let z = 0; z < sourceRegion.sizeZ; z++) {
+                    for (let y = 0; y < sourceRegion.sizeY; y++) {
+                        for (let x = 0; x < sourceRegion.sizeX; x++) {
+                            let wx = sourceRegion.offsetX + x;
+                            let wy = sourceRegion.offsetY + y;
+                            const wz = sourceRegion.offsetZ + z;
+
+                            if (ORIENT.transposeXY) {
+                                const t = wx; wx = wy; wy = t;
+                            }
+                            if (ORIENT.flipX) wx = WORLD_SIZE.x - 1 - wx;
+                            if (ORIENT.flipY) wy = WORLD_SIZE.y - 1 - wy;
+
+                            if (wx >= 0 && wx < WORLD_SIZE.x &&
+                                wy >= 0 && wy < WORLD_SIZE.y &&
+                                wz >= 0 && wz < WORLD_SIZE.z) {
+                                const worldIndex = wz * (WORLD_SIZE.x * WORLD_SIZE.y) + wy * WORLD_SIZE.x + wx;
+                                viewportData.push(worldData[worldIndex]);
+                            } else {
+                                viewportData.push(0.5);
+                            }
+                        }
+                    }
+                }
+            } else {
+                for (let vz = 0; vz < viewportSize.z; vz++) {
+                    for (let vy = 0; vy < viewportSize.y; vy++) {
+                        for (let vx = 0; vx < viewportSize.x; vx++) {
+                            const srcX = viewportSize.x > 1 ? (vx / (viewportSize.x - 1)) * (sourceRegion.sizeX - 1) : 0;
+                            const srcY = viewportSize.y > 1 ? (vy / (viewportSize.y - 1)) * (sourceRegion.sizeY - 1) : 0;
+                            const srcZ = viewportSize.z > 1 ? (vz / (viewportSize.z - 1)) * (sourceRegion.sizeZ - 1) : 0;
+                            const value = sampleSourceTrilinear(srcX, srcY, srcZ);
+                            viewportData.push(value);
+                        }
+                    }
+                }
+            }
+            return viewportData;
+        }
+
+        function sampleSourceTrilinear(sx, sy, sz) {
+            const x0 = Math.floor(sx);
+            const y0 = Math.floor(sy);
+            const z0 = Math.floor(sz);
+            const x1 = Math.min(x0 + 1, sourceRegion.sizeX - 1);
+            const y1 = Math.min(y0 + 1, sourceRegion.sizeY - 1);
+            const z1 = Math.min(z0 + 1, sourceRegion.sizeZ - 1);
+
+            const fx = sx - x0;
+            const fy = sy - y0;
+            const fz = sz - z0;
+
+            const getValue = (lx, ly, lz) => {
+                let wx = sourceRegion.offsetX + lx;
+                let wy = sourceRegion.offsetY + ly;
+                const wz = sourceRegion.offsetZ + lz;
+
+                if (ORIENT.transposeXY) {
+                    const t = wx; wx = wy; wy = t;
+                }
+                if (ORIENT.flipX) wx = WORLD_SIZE.x - 1 - wx;
+                if (ORIENT.flipY) wy = WORLD_SIZE.y - 1 - wy;
+
+                if (wx < 0 || wx >= WORLD_SIZE.x ||
+                    wy < 0 || wy >= WORLD_SIZE.y ||
+                    wz < 0 || wz >= WORLD_SIZE.z) {
+                    return 0.5;
+                }
+
+                const worldIndex = wz * (WORLD_SIZE.x * WORLD_SIZE.y) + wy * WORLD_SIZE.x + wx;
+                return worldData[worldIndex] || 0.5;
+            };
+
+            const c000 = getValue(x0, y0, z0);
+            const c100 = getValue(x1, y0, z0);
+            const c010 = getValue(x0, y1, z0);
+            const c110 = getValue(x1, y1, z0);
+            const c001 = getValue(x0, y0, z1);
+            const c101 = getValue(x1, y0, z1);
+            const c011 = getValue(x0, y1, z1);
+            const c111 = getValue(x1, y1, z1);
+
+            const c00 = c000 * (1 - fx) + c100 * fx;
+            const c01 = c001 * (1 - fx) + c101 * fx;
+            const c10 = c010 * (1 - fx) + c110 * fx;
+            const c11 = c011 * (1 - fx) + c111 * fx;
+            const c0 = c00 * (1 - fy) + c10 * fy;
+            const c1 = c01 * (1 - fy) + c11 * fy;
+            return c0 * (1 - fz) + c1 * fz;
+        }
+
+        function updateViewport() {
+            if (!worldData || !texture) return;
+            sourceRegion.offsetX = Math.max(0, Math.min(WORLD_SIZE.x - sourceRegion.sizeX, sourceRegion.offsetX));
+            sourceRegion.offsetY = Math.max(0, Math.min(WORLD_SIZE.y - sourceRegion.sizeY, sourceRegion.offsetY));
+            sourceRegion.offsetZ = Math.max(0, Math.min(WORLD_SIZE.z - sourceRegion.sizeZ, sourceRegion.offsetZ));
+
+            const viewportData = extractViewportData();
+            texture.image.data = new Float32Array(viewportData);
+            texture.image.width = viewportSize.x;
+            texture.image.height = viewportSize.y;
+            texture.image.depth = viewportSize.z;
+            texture.needsUpdate = true;
+
+            updatePositionDisplay();
+            updateMeshScale();
+            updateCoastlines();
+        }
+
+        function updatePositionDisplay() {
+            const posInfo = document.getElementById('position-info');
+            if (!posInfo) return;
+            const cx = sourceRegion.offsetX + sourceRegion.sizeX * 0.5;
+            const cy = sourceRegion.offsetY + sourceRegion.sizeY * 0.5;
+            const lon = xToLon(Math.max(0, Math.min(WORLD_SIZE.x - 1, cx)));
+            const lat = yToLat(Math.max(0, Math.min(WORLD_SIZE.y - 1, cy)));
+            posInfo.textContent = `Position: lon=${lon.toFixed(4)}°, lat=${lat.toFixed(4)}°, Z=${sourceRegion.offsetZ} | Source: ${sourceRegion.sizeX}×${sourceRegion.sizeY}×${sourceRegion.sizeZ}`;
+        }
+
+        function recreateTexture() {
+            if (!worldData) return;
+            const viewportData = extractViewportData();
+            if (texture) {
+                texture.dispose();
+            }
+            texture = new THREE.Data3DTexture(
+                new Float32Array(viewportData),
+                viewportSize.x,
+                viewportSize.y,
+                viewportSize.z
+            );
+            texture.format = THREE.RedFormat;
+            texture.type = THREE.FloatType;
+            texture.minFilter = THREE.LinearFilter;
+            texture.magFilter = THREE.LinearFilter;
+            texture.unpackAlignment = 1;
+            texture.needsUpdate = true;
+
+            if (materialPlanar) {
+                materialPlanar.uniforms.map.value = texture;
+            }
+            if (materialSpherical) {
+                materialSpherical.uniforms.map.value = texture;
+            }
+        }
+
+        function createDepthLabels() {
+            // Simplified
+        }
+
+        function setupKeyboardControls() {
+            document.addEventListener('keydown', (e) => {
+                keys[e.key] = true;
+            });
+            document.addEventListener('keyup', (e) => {
+                keys[e.key] = false;
+            });
+        }
+
+        function processKeyboardInput() {
+            let needsUpdate = false;
+            let positionChanged = false;
+
+            if (keys['ArrowRight']) {
+                sourceRegion.offsetX = Math.min(WORLD_SIZE.x - sourceRegion.sizeX, sourceRegion.offsetX + parameters.moveSpeed);
+                needsUpdate = true;
+                positionChanged = true;
+                keys['ArrowRight'] = false;
+            }
+            if (keys['ArrowLeft']) {
+                sourceRegion.offsetX = Math.max(0, sourceRegion.offsetX - parameters.moveSpeed);
+                needsUpdate = true;
+                positionChanged = true;
+                keys['ArrowLeft'] = false;
+            }
+            if (keys['ArrowUp']) {
+                sourceRegion.offsetY = Math.min(WORLD_SIZE.y - sourceRegion.sizeY, sourceRegion.offsetY + parameters.moveSpeed);
+                needsUpdate = true;
+                positionChanged = true;
+                keys['ArrowUp'] = false;
+            }
+            if (keys['ArrowDown']) {
+                sourceRegion.offsetY = Math.max(0, sourceRegion.offsetY - parameters.moveSpeed);
+                needsUpdate = true;
+                positionChanged = true;
+                keys['ArrowDown'] = false;
+            }
+
+            if (positionChanged) {
+                zoomCenter.x = null;
+                zoomCenter.y = null;
+            }
+
+            if (keys['Shift']) {
+                sourceRegion.offsetZ = Math.min(WORLD_SIZE.z - sourceRegion.sizeZ, sourceRegion.offsetZ + 1);
+                needsUpdate = true;
+                keys['Shift'] = false;
+            }
+            if (keys['Control']) {
+                sourceRegion.offsetZ = Math.max(0, sourceRegion.offsetZ - 1);
+                needsUpdate = true;
+                keys['Control'] = false;
+            }
+
+            if (keys['+'] || keys['=']) {
+                zoomViewport(0.9);
+                needsUpdate = true;
+                keys['+'] = false;
+                keys['='] = false;
+            }
+            if (keys['-'] || keys['_']) {
+                zoomViewport(1.1);
+                needsUpdate = true;
+                keys['-'] = false;
+                keys['_'] = false;
+            }
+
+            if (needsUpdate) {
+                updateViewport();
+            }
+        }
+
+        function zoomViewport(scaleFactor) {
+            if (zoomCenter.x === null || zoomCenter.y === null) {
+                zoomCenter.x = sourceRegion.offsetX + sourceRegion.sizeX / 2;
+                zoomCenter.y = sourceRegion.offsetY + sourceRegion.sizeY / 2;
+            }
+
+            let newSizeX = Math.max(4, Math.min(WORLD_SIZE.x, sourceRegion.sizeX * scaleFactor));
+            let newSizeY = Math.max(4, Math.min(WORLD_SIZE.y, sourceRegion.sizeY * scaleFactor));
+            const roundedSizeX = Math.round(newSizeX);
+            const roundedSizeY = Math.round(newSizeY);
+
+            let newOffsetX = zoomCenter.x - roundedSizeX / 2;
+            let newOffsetY = zoomCenter.y - roundedSizeY / 2;
+            newOffsetX = Math.round(newOffsetX);
+            newOffsetY = Math.round(newOffsetY);
+            newOffsetX = Math.max(0, Math.min(WORLD_SIZE.x - roundedSizeX, newOffsetX));
+            newOffsetY = Math.max(0, Math.min(WORLD_SIZE.y - roundedSizeY, newOffsetY));
+
+            sourceRegion.offsetX = newOffsetX;
+            sourceRegion.offsetY = newOffsetY;
+            sourceRegion.sizeX = roundedSizeX;
+            sourceRegion.sizeY = roundedSizeY;
+
+            viewportSize.x = roundedSizeX;
+            viewportSize.y = roundedSizeY;
+
+            if (typeof parameters !== 'undefined') {
+                parameters.resolutionX = viewportSize.x;
+                parameters.resolutionY = viewportSize.y;
+            }
+
+            if (typeof xController !== 'undefined' && typeof yController !== 'undefined') {
+                xController.updateDisplay();
+                yController.updateDisplay();
+                updateResolutionLabel(xController, viewportSize.x, LON_DEG_PER_PIXEL, 'Width X');
+                updateResolutionLabel(yController, viewportSize.y, LAT_DEG_PER_PIXEL, 'Height Y');
+            }
+
+            recreateTexture();
+        }
+
+        function update() {
+            if (!materialPlanar || !materialSpherical) return;
+            
+            // Update planar material
+            materialPlanar.uniforms.rangeMin.value = parameters.rangeMin;
+            materialPlanar.uniforms.rangeMax.value = parameters.rangeMax;
+            materialPlanar.uniforms.steps.value = parameters.steps;
+            materialPlanar.uniforms.clippingValues.value = [
+                parameters.clippingXMin,
+                parameters.clippingZMin,
+                parameters.clippingYMin,
+                parameters.clippingXMax,
+                parameters.clippingZMax,
+                parameters.clippingYMax
+            ];
+            materialPlanar.uniforms.rotationValues.value = [
+                parameters.rotateClippingX,
+                parameters.rotateClippingY,
+                parameters.rotateClippingZ
+            ];
+            
+            // Update spherical material
+            materialSpherical.uniforms.rangeMin.value = parameters.rangeMin;
+            materialSpherical.uniforms.rangeMax.value = parameters.rangeMax;
+            materialSpherical.uniforms.steps.value = parameters.sphericalSteps;
+            materialSpherical.uniforms.lightIntensity.value = parameters.lightIntensity;
+            materialSpherical.uniforms.ambientLight.value = parameters.ambientLight;
+
+            if (depthsMesh) {
+                depthsMesh.position.z = 0.235 - (-parameters.clippingZMax / 2.1 + 0.470);
+            }
+            if (planeMesh) {
+                planeMesh.position.y = 0.295 - parameters.clippingYMin / 2.1;
+            }
+            if (coastlineGroupPlanar) {
+                coastlineGroupPlanar.position.y = 0.25 - parameters.clippingYMin / 2.1;
+            }
+        }
+
+        let parameters = {
+            projection: 'planar',
+            raycastMode: 'iso-surface',
+            Ref_Map: false,
+            Coastlines: true,
+            rangeMin: 0.0,
+            rangeMax: 1.0,
+            steps: 300,
+            sphericalSteps: 150,
+            lightIntensity: 1.0,
+            ambientLight: 0.3,
+            clippingXMin: 0.0,
+            clippingYMin: 0.0,
+            clippingZMin: 0.0,
+            clippingXMax: 1.0,
+            clippingYMax: 1.0,
+            clippingZMax: 1.0,
+            rotateClippingX: 0.0,
+            rotateClippingY: 0.0,
+            rotateClippingZ: 0.0,
+            Depth_Map: false,
+            Trilinear: false,
+            resolutionX: 64,
+            resolutionY: 64,
+            resolutionZ: 29,
+            moveSpeed: 5
+        };
+
+        const gui = new GUI({ width: 400 });
+
+        // MAIN CONTROLS
+        const mainFolder = gui.addFolder('🌍 Visualization Mode');
+        mainFolder.add(parameters, 'projection', ['planar', 'spherical']).name('Projection').onChange((value) => {
+            morphTarget = value === 'spherical' ? 1.0 : 0.0;
+            console.log(`Switching to ${value} projection`);
+        });
+        mainFolder.add(parameters, 'raycastMode', ['iso-surface', 'MIP']).name('Raycasting Mode').onChange((value) => {
+            const mode = value === 'MIP' ? 1 : 0;
+            if (materialPlanar) materialPlanar.uniforms.raycastMode.value = mode;
+            if (materialSpherical) materialSpherical.uniforms.raycastMode.value = mode;
+            console.log(`Switching to ${value} raycasting mode`);
+        });
+        mainFolder.open();
+
+        // Spherical controls
+        const sphericalFolder = gui.addFolder('Spherical Controls');
+        sphericalFolder.add(parameters, 'sphericalSteps', 50, 400, 10).name('Ray Steps').onChange(update);
+        sphericalFolder.add(parameters, 'lightIntensity', 0.0, 2.0, 0.1).name('Light Intensity').onChange(update);
+        sphericalFolder.add(parameters, 'ambientLight', 0.0, 1.0, 0.05).name('Ambient Light').onChange(update);
+
+        const orientFolder = gui.addFolder('Orientation Debug');
+        orientFolder.add(ORIENT, 'flipX').name('Flip X (lon)').onChange(() => { updateViewport(); });
+        orientFolder.add(ORIENT, 'flipY').name('Flip Y (lat)').onChange(() => { updateViewport(); });
+        orientFolder.add(ORIENT, 'transposeXY').name('Transpose X/Y').onChange(() => { updateViewport(); });
+        orientFolder.add({ cyprus: () => setViewportFromGeo(29, 37, 32, 37) }, 'cyprus').name('Go to Cyprus');
+        orientFolder.add({ tyrrhenian: () => setViewportFromGeo(4, 20, 34.75, 45.75) }, 'tyrrhenian').name('Go to Tyrrhenian Sea');
+        orientFolder.open();
+
+        const resolutionFolder = gui.addFolder('Texture Resolution');
+        xController = resolutionFolder.add(parameters, 'resolutionX', 8, 256, 1).onChange((value) => {
+            viewportSize.x = Math.floor(value);
+            updateResolutionLabel(xController, value, LON_DEG_PER_PIXEL, 'Width X');
+            recreateTexture();
+        });
+        updateResolutionLabel(xController, parameters.resolutionX, LON_DEG_PER_PIXEL, 'Width X');
+
+        yController = resolutionFolder.add(parameters, 'resolutionY', 8, 256, 1).onChange((value) => {
+            viewportSize.y = Math.floor(value);
+            updateResolutionLabel(yController, value, LAT_DEG_PER_PIXEL, 'Height Y');
+            recreateTexture();
+        });
+        updateResolutionLabel(yController, parameters.resolutionY, LAT_DEG_PER_PIXEL, 'Height Y');
+
+        resolutionFolder.add(parameters, 'resolutionZ', 1, 29, 1).name('Depth (Z)').onChange((value) => {
+            viewportSize.z = Math.floor(value);
+            recreateTexture();
+        });
+        resolutionFolder.add(parameters, 'moveSpeed', 1, 20, 1).name('Move Speed');
+        resolutionFolder.open();
+
+        gui.add(parameters, 'Ref_Map').name('Reference map').onChange(function (value) {
+            if (planeMesh) planeMesh.visible = !planeMesh.visible;
+        });
+
+        gui.add(parameters, 'Coastlines').name('Coastlines').onChange(function (value) {
+            if (coastlineGroupPlanar) coastlineGroupPlanar.visible = value && morphCurrent < 0.5;
+            if (coastlineGroupSpherical) coastlineGroupSpherical.visible = value && morphCurrent >= 0.5;
+        });
+
+        gui.add(parameters, 'rangeMin', 0, 1, 0.01).onChange(update);
+        gui.add(parameters, 'rangeMax', 0, 1, 0.01).onChange(update);
+        gui.add(parameters, 'steps', 0, 600, 1).name('Planar Ray Steps').onChange(update);
+
+        gui.add(parameters, 'clippingXMin', 0, 1, 0.01).onChange(update);
+        gui.add(parameters, 'clippingXMax', 0, 1, 0.01).onChange(update);
+        gui.add(parameters, 'clippingYMin', 0, 1, 0.01).onChange(update);
+        gui.add(parameters, 'clippingYMax', 0, 1, 0.01).onChange(update);
+        gui.add(parameters, 'clippingZMin', 0, 1, 0.01).onChange(update);
+        gui.add(parameters, 'clippingZMax', 0, 1, 0.01).onChange(update);
+
+        gui.add(parameters, 'rotateClippingX', 0, 1, 0.01).onChange(update);
+        gui.add(parameters, 'rotateClippingY', 0, 1, 0.01).onChange(update);
+        gui.add(parameters, 'rotateClippingZ', 0, 1, 0.01).onChange(update);
+
+        gui.add(parameters, 'Depth_Map').name('depth map').onChange(function (value) {
+            if (materialPlanar) materialPlanar.uniforms.Depth_Map.value = value;
+        });
+
+        gui.add(parameters, 'Trilinear').name('trilinear int.').onChange(function (value) {
+            if (materialPlanar) materialPlanar.uniforms.Trilinear.value = value;
+        });
+
+        window.addEventListener('resize', onWindowResize);
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            if (labelRenderer) {
+                labelRenderer.setSize(window.innerWidth, window.innerHeight);
+            }
+        }
+    </script>
+
+</body>
+
+</html>

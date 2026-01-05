@@ -1,0 +1,3377 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+    <meta charset="utf-8">
+    <title>Tile Viewer with LZ4 Decompression, Raw Data, and Live Snapshot</title>
+    <style>
+        html,
+        body {
+            margin: 0;
+            padding: 0;
+            height: 100%;
+            overflow: hidden;
+            /* prevent body-scroll */
+        }
+
+        #sidebar {
+            position: absolute;
+            top: 0;
+            left: 0;
+            bottom: 0;
+            width: 300px;
+            /* adjust as you like */
+            overflow-y: auto;
+            /* scroll when many GUIs */
+            overflow-x: hidden;
+            background: #020024;
+            background: linear-gradient(1deg, rgba(2, 0, 36, 1) 0%, rgba(9, 9, 121, 1) 35%, rgba(0, 212, 255, 1) 100%);
+            /* optional, for contrast */
+            z-index: 1000;
+            /* keep GUIs on top */
+        }
+
+        #sceneContainer {
+            position: absolute;
+            top: 0;
+            bottom: 0;
+            left: 300px;
+            /* match sidebar width */
+            right: 0;
+            overflow: hidden;
+            /* clip overflow if any */
+        }
+
+        #sidebar-resizer {
+            position: absolute;
+            top: 0;
+            bottom: 0;
+            left: 300px;
+            /* match your sidebar’s initial width */
+            width: 4px;
+            /* thickness of the drag bar */
+            cursor: ew-resize;
+            background: rgba(0, 0, 0, 0.1);
+            z-index: 1001;
+        }
+
+        .mapController {
+
+            overflow: hidden;
+            transform: none;
+            /* e.g., scaling the 1024x1024 down to 256x256 */
+            transform-origin: top left;
+            margin-left: 20px;
+            margin-top: 10px;
+        }
+
+
+        .mapContainer {
+            position: relative;
+            top: 0;
+            left: 0;
+            background: transparent;
+            z-index: 1;
+            /* Make sure it appears behind GUI controls */
+            pointer-events: auto;
+        }
+
+
+        .map {
+            position: relative;
+            background: transparent;
+            cursor: grab;
+            display: block;
+            margin-top: 0px;
+            margin-left: 0px;
+            overflow: hidden;
+            background: black;
+        }
+
+        /* Override the GUI container’s overflow so the map is fully visible */
+        .lil-gui .children {
+            overflow: visible;
+            /*height: auto;*/
+        }
+
+        /* Each tile is absolutely positioned */
+        .tile {
+            position: absolute;
+            width: 256px;
+            height: 256px;
+            transform: translateZ(0);
+        }
+
+        /* lil-gui CSS (adapted from your original) */
+        .lil-gui {
+            position: relative;
+            left: 0 !important;
+            right: auto !important;
+            min-width: 300px;
+            max-width: 100%;
+            overflow: hidden;
+            margin-bottom: 10px;
+        }
+
+        .lil-gui .title {
+            cursor: ew-resize;
+        }
+
+        .lil-gui .controller {
+            display: grid;
+            grid-template-columns: 120px 1fr;
+            align-items: center;
+            width: 100%;
+        }
+
+        .lil-gui .lil-gui-name {
+            width: 120px !important;
+            min-width: 100%;
+            max-width: 120px;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .lil-gui .controller .widget {
+            width: 100%;
+            min-width: 50px;
+        }
+
+        .lil-gui .resize-handle {
+            position: absolute;
+            top: 0;
+            right: 0;
+            width: 10px;
+            height: 100%;
+            cursor: ew-resize;
+            background: transparent;
+            z-index: 999;
+        }
+
+        .fixedMapHeight.lil-gui .children {
+            max-height: 256px !important;
+            overflow: hidden !important;
+        }
+
+        /* a helper class for any lil-gui pane you want inset margins on */
+        .grapick-container {
+            position: relative;
+            box-sizing: border-box;
+            /* include padding in width/height */
+            padding-top: 30px;
+            padding-left: 40px;
+            padding-right: 40px;
+            /* fixed margin all around */
+            /*width: calc(100% - 30px) !important;*/
+            /* full minus left/right padding */
+            /*height: calc(100% - 30px) !important;*/
+            /* full minus top/bottom padding */
+        }
+
+        /* then ensure the Grapick canvas inside fills that container */
+        .grapick-container>div {
+            position: relative;
+        }
+
+        .grapick-container {
+            min-height: 90px;
+        }
+
+
+        /* the little marker under each stop */
+        .grapick-container .stop-marker {
+            position: absolute;
+            bottom: -30px;
+            /* 30px for line + ~20px for label + 10px gap */
+            transform: translateX(-50%);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            pointer-events: none;
+
+            padding-top: 30px;
+            padding-left: 0;
+            padding-right: 0;
+
+            /* so it doesn’t block handle drags */
+        }
+
+        /* ticks sit at z‑index 0 */
+        .grapick-container .stop-marker {
+            z-index: 0;
+            pointer-events: none;
+        }
+
+        /* make sure each handle wrapper is a positioning context */
+        .grapick-container .grp-handler-cp-wrap {
+            position: relative;
+        }
+
+        /* add a pseudo‐element that extends the hit‐area */
+        .grapick-container .grp-handler-cp-wrap::before {
+            content: "";
+            position: absolute;
+            top: -8px;
+            /* how far you want to enlarge upward */
+            bottom: -8px;
+            /* how far down */
+            left: -8px;
+            /* how far left */
+            right: -8px;
+            /* how far right */
+            /* no background so it stays invisible */
+            /* it will catch pointer events and pass them to the wrapper */
+        }
+
+        .grapick-container .grp-handler-drag::before {
+            content: "";
+            position: absolute;
+            top: -8px;
+            /* how far you want to enlarge upward */
+            bottom: -8px;
+            /* how far down */
+            left: -8px;
+            /* how far left */
+            right: -8px;
+            /* how far right */
+            /* no background so it stays invisible */
+            /* it will catch pointer events and pass them to the wrapper */
+        }
+
+
+        /* force each handle wrapper above the ticks */
+        .grapick-container .grp-handler-cp-wrap {
+            position: relative;
+            z-index: 1;
+        }
+
+        .grapick-container .stop-marker .tick {
+            width: 1px;
+            height: 15px;
+            background: #666;
+            z-index: 0;
+        }
+
+        .grapick-container .stop-marker .label {
+            pointer-events: auto;
+            margin-top: 4px;
+            font-size: 10px;
+            white-space: nowrap;
+            color: #aaf;
+        }
+    </style>
+    <script type="importmap">
+    {
+      "imports": {
+        "three": "./libs/three.js-master/build/three.module.min.js",
+        "three/addons/": "./libs/three.js-master/examples/jsm/"
+      }
+    }
+  </script>
+    <link rel="stylesheet" href="libs/grapick-master/dist/grapick.min.css">
+    <script src="libs/grapick-master/dist/grapick.min.js"></script>
+    <script src="libs/keydrown.min.js"></script>
+</head>
+
+<body>
+
+    <!-- 1a) Sidebar for all GUI panes -->
+    <div id="sidebar"></div>
+
+    <div id="sidebar-resizer"></div>
+
+    <!-- 1b) Main area for your Three.js canvas -->
+    <div id="sceneContainer"></div>
+
+    <div id="info"></div>
+
+    <script type="module">
+
+
+
+        const infoDiv = document.createElement('div');
+        Object.assign(infoDiv.style, {
+            position: 'absolute',
+            top: '10px',
+            right: '10px',
+            background: 'rgba(0, 0, 0, 0.6)',
+            color: 'white',
+            padding: '8px',
+            borderRadius: '4px',
+            font: '12px sans-serif',
+            whiteSpace: 'pre',        // preserve newlines
+            pointerEvents: 'none',
+            lineHeight: '1.2em',      // control spacing
+        });
+        document.getElementById('info').appendChild(infoDiv);
+
+
+        function updateOverlay() {
+
+            const containerWidth = globalSettings.planeSize;
+            const containerHeight = globalSettings.planeSize;
+
+            const centerX = -globalSettings.lockedOffset.x + containerWidth / 2;
+            const centerY = -globalSettings.lockedOffset.y + containerHeight / 2;
+            const dsName = globalSettings.currentDataset;
+            const pos = pixelToLatLonLinear(dsName, centerX, centerY, zoom); // Use global zoom
+
+            //console.log(pos);
+
+
+            const lat = pos.lat.toFixed(5);
+            const lon = pos.lon.toFixed(5);
+
+            const lines = [
+                `Lat: ${lat}`,
+                `Lon: ${lon}`,
+                // now sample each visualizer’s raw buffer directly:
+                ...visualizers.map(v => {
+                    //console.log(v.mainValue)
+                    return `${v.name}: ${isFinite(v.mainValue) ? v.mainValue.toFixed(5) : '–'}`;
+                })
+            ];
+            infoDiv.textContent = lines.join('\n');
+        }
+
+
+
+
+
+
+        /*
+                // 1) A global registry for all timing data
+                const __profileData = {};
+        
+                // 2) A helper that wraps any function
+                function __profile(fn, name) {
+                    return function (...args) {
+                        const t0 = performance.now();
+                        try {
+                            return fn.apply(this, args);
+                        } finally {
+                            const dt = performance.now() - t0;
+                            let rec = __profileData[name];
+                            if (!rec) rec = __profileData[name] = { count: 0, total: 0 };
+                            rec.count += 1;
+                            rec.total += dt;
+                        }
+                    };
+                }
+        
+                // 3) Automatically wrap all of your own globals
+                //    (adjust the predicate so you don’t wrap DOM/third-party APIs)
+                Object.keys(window).forEach(key => {
+                    const val = window[key];
+                    if (typeof val === 'function' && val.__profiled !== true) {
+                        const wrapped = __profile(val, key);
+                        wrapped.__profiled = true;
+                        window[key] = wrapped;
+                    }
+                });
+        
+                // 4) A printer that shows the top-10 by total time
+                function __printTop10() {
+                    const arr = Object.entries(__profileData)
+                        .map(([name, { count, total }]) => ({
+                            name,
+                            total: total.toFixed(2),
+                            avg: (total / count).toFixed(2),
+                            calls: count
+                        }))
+                        .sort((a, b) => b.total - a.total)
+                        .slice(0, 10);
+                    console.clear();
+                    console.table(arr);
+                }
+        
+                // 5) Fire it off every 5 seconds (or call __printTop10() manually)
+                setInterval(__printTop10, 5000);
+               
+*/
+        // --------------------------------------------------
+        // Debounce utility: coalesces rapid calls into one
+        // --------------------------------------------------
+        function debounce(fn, delay) {
+            let timer = null;
+            return (...args) => {
+                clearTimeout(timer);
+                timer = setTimeout(() => fn.apply(this, args), delay);
+            };
+        }
+
+        const debouncedUpdateFromLatLon = debounce(updateFromLatLon, 10);
+
+
+        import * as THREE from "three";
+        import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+        import { GUI } from "three/addons/libs/lil-gui.module.min.js";
+        import Stats from "three/addons/libs/stats.module.js";
+
+
+        //console.log(Object.keys(LZ4WasmBundle));
+
+        // Global store for all loaded metadata
+        window.datasetMetadata = {};
+
+        let planeSize = 1024;
+        let scaleFactor;
+
+        // at top‐level, once:
+        let sharedPlane = new THREE.PlaneGeometry(planeSize, planeSize, planeSize - 1, planeSize - 1)
+            .applyMatrix4(new THREE.Matrix4().makeRotationX(-Math.PI / 2));
+
+        //let volumeArray = new Float32Array(256 * 256 * 32);
+        //let sharedVolume = new THREE.Data3DTexture(volumeArray, 256, 256, 32);
+        const tileSize = 256;
+        let zoom = 3; // initial zoom level
+        let maxZoom = 9; // max zoom level
+
+        // ===========================================================
+        // DATASET POOL DEFINITION
+        // ===========================================================
+        const datasetPool = [
+            /* { name: "old_vgg_smooth_8km", folder: "old_vgg_smooth_8km_tile_lz4", metadataUrl: "old_vgg_smooth_8km_metadata.json" },*/
+            { name: "GEBCO_2024", folder: "./data/GEBCO_2024_tile_lz4", metadataUrl: "./data/GEBCO_2024_metadata.json" },
+            /*{ name: "EMODnet_2024", folder: "EMODnet_bathymetry_2024_tile_lz4", metadataUrl: "EMODnet_bathymetry_2024_metadata.json" }*/
+            { name: "vgg_smooth_Oct16", folder: "./data/vgg_smooth_Oct16_tile_lz4", metadataUrl: "./data/vgg_smooth_Oct16_metadata.json" }
+            /*{ name: "old_vgg_smooth_8km", folder: "old_vgg_smooth_8km_tile_lz4", metadataUrl: "old_vgg_smooth_8km_metadata.json" }*/
+        ];
+
+
+        class WorkerPool {
+            constructor(scriptURL, size = 4) {
+                this.workers = Array.from({ length: size }, () => new Worker(scriptURL, { type: 'module' }));
+                this.callbacks = new Map();
+                this.next = 0;
+                this.messageId = 0;
+
+                for (const w of this.workers) {
+                    w.onmessage = ev => {
+                        const { id, data, error } = ev.data; // Expect error property too
+                        const handler = this.callbacks.get(id);
+                        if (handler) {
+                            if (error) {
+                                handler.reject(new Error(error)); // Reject the promise on worker error
+                            } else {
+                                handler.resolve(data); // Resolve the promise with the data
+                            }
+                            this.callbacks.delete(id); // Clean up
+                        }
+                    };
+                    // Optional: Add worker error handler
+                    w.onerror = (err) => {
+                        console.error("Error in LZ4 Worker:", err.message, err);
+                        // Find and reject associated promises? More complex.
+                        // For now, rely on the main thread fetch/decompress error handling.
+                    };
+                }
+            }
+
+            // CHANGE THIS METHOD: Remove callback, return Promise
+            post(data, transfers) {
+                return new Promise((resolve, reject) => {
+                    const id = this.messageId++;
+                    const worker = this.workers[this.next];
+                    this.next = (this.next + 1) % this.workers.length;
+
+                    // Store resolve/reject handlers for the callback
+                    this.callbacks.set(id, { resolve, reject });
+
+                    try {
+                        worker.postMessage({ id, data }, transfers);
+                    } catch (postError) {
+                        console.error(`[WorkerPool] Error posting message ${id}:`, postError);
+                        this.callbacks.delete(id); // Clean up map
+                        reject(postError); // Reject the promise if posting fails
+                    }
+                });
+            }
+        }
+
+
+        const threadCount = Math.min(16, navigator.hardwareConcurrency || 4);
+        const lz4Pool = new WorkerPool('lz4Worker.js', threadCount);
+
+
+        // In your global settings definition:
+        let globalSettings = {
+            planeSize: planeSize,
+            currentDataset: datasetPool[0].name,
+            overOrbit: true,
+            lockPositions: true,
+            lockedOffset: { x: 0, y: 0 },
+            lat: 0,      // Default latitude (range: -90 to 90)
+            lon: 0,       // Default longitude (range: -180 to 180)
+            displayAxis: false,
+            useGPU: true,
+            compare: true,
+            zoom: 3
+        };
+
+        let isUpdatingFromProgram = false;
+
+
+        initOffset();
+        // ===========================================================
+        // SETUP THREE.JS SCENE, CAMERA, LIGHTS, AND RENDERER
+        // ===========================================================
+        const scene = new THREE.Scene();
+
+        const axisHelper = new THREE.AxesHelper(100); // Size of axes
+        axisHelper.visible = false;
+        scene.add(axisHelper);
+
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+
+        //console.log(renderer);
+
+        // 4a) Grab your scene container
+        const sceneContainer = document.getElementById("sceneContainer");
+
+        // 4b) Append Three.js canvas into that
+        sceneContainer.appendChild(renderer.domElement);
+
+        // 4c) Size it to fit the container
+        renderer.setSize(
+            sceneContainer.clientWidth,
+            sceneContainer.clientHeight
+        );
+
+        onWindowResize(); // <-- Ensure canvas size and camera aspect are correct at load
+
+        renderer.localClippingEnabled = true; // for CPU clipping
+        renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+        camera.position.set(0, 400, 400);
+        camera.far = 5000;
+        camera.updateProjectionMatrix();
+        camera.lookAt(0, 0, 0);
+        const controls = new OrbitControls(camera, renderer.domElement);
+
+        const ambientLight = new THREE.AmbientLight(0xffffff, 1.0);
+        scene.add(ambientLight);
+        const hemiLight = new THREE.HemisphereLight(0xffffff, 0x444444, 0.6);
+        hemiLight.position.set(0, 200, 0);
+        scene.add(hemiLight);
+        const directionalLight = new THREE.DirectionalLight(0xffffff, 0.8);
+        directionalLight.position.set(50, 200, 50);
+        directionalLight.castShadow = true;
+        scene.add(directionalLight);
+
+        // Array to hold each dataset visualizer instance
+        const visualizers = [];
+
+
+        // 3a) Point at your new sidebar
+        const sidebar = document.getElementById("sidebar");
+
+        const resizer = document.getElementById('sidebar-resizer');
+
+
+        let isResizing = false;
+
+        resizer.addEventListener('mousedown', e => {
+            e.preventDefault();
+            isResizing = true;
+        });
+
+        window.addEventListener('mousemove', e => {
+            if (!isResizing) return;
+
+            // Clamp between 200px and (window width – 200px)
+            const minW = 200;
+            const maxW = window.innerWidth - 200;
+            let newW = Math.min(Math.max(e.clientX, minW), maxW);
+
+            // 1) resize sidebar
+            sidebar.style.width = newW + 'px';
+
+            // 2) move & resize resizer bar
+            resizer.style.left = newW + 'px';
+
+            // 3) shift sceneContainer over and resize it
+            sceneContainer.style.left = newW + 'px';
+            sceneContainer.style.width = `calc(100% - ${newW}px)`;
+
+            // 4) update Three.js renderer & camera
+            const w = sceneContainer.clientWidth;
+            const h = sceneContainer.clientHeight;
+            renderer.setSize(w, h);
+            camera.aspect = w / h;
+            camera.updateProjectionMatrix();
+
+            // 5) let all your lil-guis stretch to fill the new sidebar width
+            document.querySelectorAll('.lil-gui').forEach(guiEl => {
+                guiEl.style.width = '100%';
+            });
+        });
+
+        window.addEventListener('mouseup', () => {
+            if (isResizing) isResizing = false;
+        });
+
+
+
+        // 3b) Create the GUI container inside that
+        const guiContainer = document.createElement("div");
+        guiContainer.style.position = "relative";  // let lil-gui absolutely position within
+        sidebar.appendChild(guiContainer);
+
+        let globalGUI = new GUI({ container: guiContainer });
+
+        const titleElement = globalGUI.domElement.querySelector('.title');
+        if (titleElement) {
+            titleElement.textContent = "global settings";
+        }
+
+
+        // ➊ Add master useGPU toggle:
+        const gpuController = globalGUI
+            .add(globalSettings, "useGPU")
+            .name("use GPU")
+            .onChange(value => {
+                // ➋ For each visualizer instance:
+                visualizers.forEach(vis => {
+                    // update its settings and its own GUI control:
+                    vis.settings.useGPU = value;
+                    vis.useGPUController.setValue(value);
+                });
+            });
+
+
+
+
+        // Add to your global settings:
+        globalSettings.planeSize = planeSize;
+        globalSettings.zoomAnchor = 'center';
+
+
+        const planeSizeController = globalGUI
+            .add(globalSettings, "planeSize", 1, 2048, 1)
+            .name("resolution")
+            .onFinishChange((value) => {
+                planeSize = value;
+                globalSettings.planeSize = value;
+
+                visualizers.forEach(vis => vis.setPlaneSize(value));
+                debouncedUpdateFromLatLon(globalSettings.currentDataset, globalSettings.lat, globalSettings.lon);
+            });
+
+
+
+        const latController = globalGUI
+            .add(globalSettings, "lat", -90, 90)
+            .name("latitude")
+            .onChange(v => {
+                if (!isUpdatingFromProgram) {
+                    debouncedUpdateFromLatLon(globalSettings.currentDataset, v, globalSettings.lon);
+                }
+            });
+
+        const lonController = globalGUI
+            .add(globalSettings, "lon", -180, 180)
+            .name("longitude")
+            .onChange(v => {
+                if (!isUpdatingFromProgram) {
+                    debouncedUpdateFromLatLon(globalSettings.currentDataset, globalSettings.lat, v);
+                }
+            });
+
+        const dataLevelController = globalGUI
+            .add(globalSettings, "zoom", 0, 9, 1)
+            .name("zoom level")
+            .onChange(v => {
+                if (!isUpdatingFromProgram) {
+                    visualizers.forEach(vis => vis.setTileZoom(v));
+                }
+            });
+
+
+        globalGUI.add(globalSettings, "displayAxis").name("display axis").onChange((value) => {
+            axisHelper.visible = value;
+        });
+
+        const compareController = globalGUI
+            .add(globalSettings, "compare")
+            .name("compare")
+            .onChange(enabled => {
+                visualizers.forEach(vis => {
+                    if (!enabled) {
+                        // ➊ Turn OFF curtain: clip at 0%
+                        vis.settings.clipValue = 0.0;
+                        vis.clipController.setValue(0.0);
+                    } else if (vis.settings.compareWith) {
+                        // ➋ Turn ON curtain for paired views: clip at 50%
+                        vis.settings.clipValue = 0.5;
+                        vis.clipController.setValue(0.5);
+                    }
+                });
+            });
+
+
+        const names = datasetPool.map(ds => ds.name);
+
+        let advFolder = globalGUI.addFolder('advanced settings');
+        advFolder.close();
+
+        // In your global GUI:
+        advFolder.add(globalSettings, "overOrbit").name("GUI gestures override").onChange((value) => {
+            controls.enabled = value;
+        });
+
+
+        advFolder.add(globalSettings, "lockPositions").name("lock Positions");
+
+        advFolder
+            .add(globalSettings, "currentDataset", names)
+            .name("active dataset")
+            .onChange(dsName => {
+                // whenever you switch source, re‐center the view using its own metadata
+                updateFromLatLon(dsName, globalSettings.lat, globalSettings.lon);
+            });
+
+
+        advFolder
+            .add(globalSettings, 'zoomAnchor', { 'Mouse pointer': 'mouse', 'Fixed center': 'center' })
+            .name('Zoom anchor');
+
+
+
+        let idleTimeout;
+        const IDLE_TIME = 1000; // 1 second
+
+        function resetIdleTimer() {
+            clearTimeout(idleTimeout);
+            idleTimeout = setTimeout(() => {
+                //console.log("User is idle");
+                updateFromLatLon(globalSettings.currentDataset, globalSettings.lat, globalSettings.lon);
+                updateOverlay();
+                // trigger idle logic here
+            }, IDLE_TIME);
+        }
+
+        ["mousemove", "keydown", "scroll", "touchstart"].forEach(evt =>
+            document.addEventListener(evt, resetIdleTimer)
+        );
+
+        resetIdleTimer(); // Start timer on load
+
+
+        // Modify updateFromLatLon to update visualizer properties before rendering
+        async function updateFromLatLon(name, lat, lon) {
+            isUpdatingFromProgram = true;
+
+            // 1) Compute new center pixel in mosaic for the *active* dataset
+            const { pixelX, pixelY } = latLonToPixelLinear(name, lat, lon, zoom); // Use global zoom for offset calculation
+            const containerWidth = globalSettings.planeSize;
+            const containerHeight = globalSettings.planeSize;
+            globalSettings.lockedOffset = {
+                x: containerWidth / 2 - pixelX,
+                y: containerHeight / 2 - pixelY
+            };
+            globalSettings.lat = lat;
+            globalSettings.lon = lon;
+
+            // 2) Update GUI display
+            latController.setValue(lat);
+            lonController.setValue(lon);
+            latController.updateDisplay();
+            lonController.updateDisplay();
+
+            // 3) Update zoom and offset for *all* visualizers and fire off renders in parallel
+            const renderPromises = visualizers.map(v => {
+                v.zoom = zoom; // Set the visualizer's zoom level
+                v.offset = { ...globalSettings.lockedOffset }; // Set the visualizer's offset
+                return v.renderTiles(); // returns a Promise from the async renderTiles()
+            });
+
+            // 4) Wait until every dataset has finished its tile batch rendering
+            try {
+                await Promise.all(renderPromises);
+
+
+                // console.log("All visualizers updated for new Lat/Lon");
+            } catch (error) {
+                console.error("Error during batched Lat/Lon update:", error);
+            }
+
+
+            isUpdatingFromProgram = false;
+
+            resetIdleTimer();
+        }
+
+        /**
+     * Map a mosaic‐space pixel back to lat/lon using the named dataset’s linear geotransform,
+     * wrapping seamlessly in both X and Y.
+     */
+        function pixelToLatLonLinear(datasetName, pixelX, pixelY, zoom) {
+            const md = window.datasetMetadata[datasetName];
+            const origW = md.width, origH = md.height;
+            const mosaicSize = tileSize * Math.pow(2, zoom);
+
+            const scale = mosaicSize / origW;
+            const scaledH = origH * scale;
+            const offsetY = (mosaicSize - scaledH) / 2;
+
+            // wrap horizontally across full world width
+            const wrappedX = mod(pixelX, mosaicSize);
+
+            // wrap vertically within just the data band
+            const wrappedY = mod(pixelY - offsetY, scaledH) + offsetY;
+
+            // dataset-space indices
+            let col = wrappedX / scale;
+            let row = (wrappedY - offsetY) / scale;
+
+            // wrap those into [0 .. origW) and [0 .. origH)
+            col = mod(col, origW);
+            row = mod(row, origH);
+
+            const lon = md.minX + col * md.resX;
+            const lat = md.maxY + row * md.resY;
+            return { lat, lon };
+        }
+
+        /**
+         * Given a lat/lon, find its (X,Y) pixel in the mosaic for the named dataset,
+         * wrapping automatically if lon/lat exceed dataset extents.
+         */
+        function latLonToPixelLinear(datasetName, lat, lon, zoom) {
+            const md = window.datasetMetadata[datasetName];
+            const origW = md.width, origH = md.height;
+            const mosaicSize = tileSize * Math.pow(2, zoom);
+
+            const scale = mosaicSize / origW;
+            const scaledH = origH * scale;
+            const offsetY = (mosaicSize - scaledH) / 2;
+
+            // raw dataset-space indices
+            let col = (lon - md.minX) / md.resX;
+            let row = (lat - md.maxY) / md.resY;
+
+            // wrap indices so any lon/lat outside extents loops around
+            col = mod(col, origW);
+            row = mod(row, origH);
+
+            const pixelX = col * scale;
+            const pixelY = row * scale + offsetY;
+            return { pixelX, pixelY };
+        }
+
+
+
+        // Log the current world position.
+        function setCurrentWorldPosition() {
+            const worldSize = tileSize * Math.pow(2, zoom);
+            const containerWidth = this.settings.planeSize;
+            const containerHeight = this.settings.planeSize;
+
+            const rawCenterX = -globalSettings.lockedOffset.x + containerWidth / 2;
+            const rawCenterY = -globalSettings.lockedOffset.y + containerHeight / 2;
+
+            const centerX = mod(rawCenterX, worldSize);
+            const centerY = mod(rawCenterY, worldSize);
+            const pos = pixelToLatLonLinear(datasetName, centerX, centerY, zoom);
+            //console.log('Current World Position:', pos);
+            latController.setValue(pos.lat);
+            lonController.setValue(pos.lon);
+            latController.updateDisplay();
+            lonController.updateDisplay();
+        }
+
+        // ===========================================================
+        // DATASET VISUALIZER CLASS
+        // ===========================================================
+        class DatasetVisualizer {
+            constructor(config) {
+                this.name = config.name;
+                this.folder = config.folder;
+                this.metadataUrl = config.metadataUrl;
+                // Dataset-specific settings
+                this.settings = {
+                    planeSize: planeSize,
+                    wireframe: false,
+                    ramp: true,
+                    filter: "linear",
+                    useGPU: globalSettings.useGPU,
+                    show: true,
+                    std_dev: 0,
+                    mean: 0,
+                    StdDev_mult: 3.0,
+                    scaleY: 1,
+                    // New clipping settings:
+                    clipValue: 0.5,   // normalized slider value (0 to 1)
+                    compareWith: "",  // name of the dataset to compare with
+                    clipSide: 0,       // will be set to +1 or -1 when paired
+                    topography: true,    // when false, throw away all d > 0
+                    bathymetry: true,     // when false, throw away all d < 0
+                    opacity: 1.0
+                };
+
+
+                this.mainValue = 0;
+                this.firstRenderComplete = false;
+                // Metadata and computed min/max Z
+                this.metadata = null;
+                this.minZ = 0;
+                this.maxZ = 0;
+
+                this.zoom = zoom;
+                this.maxZoom = maxZoom;
+                this.offset = { x: 0, y: 0 }; // Will be set from globalSettings
+
+                this.mapContainer = null;
+
+                this.map = null;
+
+                this.sampleOffsetX = 0;
+                this.sampleOffsetZ = 0;
+
+                this.updateDispWorker = this.createUpdateWorker();
+
+                // Geometry, materials and meshes
+                this.primitive = null;
+                this.planeGeometry = null;
+                this.planeShaderGeometry = null;
+                this.planeMaterial = null;
+                this.planeShaderMaterial = null;
+                this.planeMesh = null;
+                this.planeShaderMesh = null;
+                // Grapick instance (for gradient control)
+                this.gp = null;
+
+                // Will store the controller for the clipping slider
+                this.clipController = null;
+                this.compareController = null;
+
+                this.snapshotRawData = new Float32Array(this.settings.planeSize * this.settings.planeSize);
+                this.pendingTileBatch = null;
+
+                this.stopColors = null;
+
+                this._renderTilesInternal = this.renderTiles.bind(this);
+                this.renderTiles = debounce(this._renderTilesInternal, 16);
+
+                // Begin initialization
+                //this.init();
+            }
+
+            async init() {
+
+                this.firstRenderComplete = false; // Reset flag on init too, if applicable
+                this.snapshotRawData = new Float32Array(this.settings.planeSize * this.settings.planeSize); // Init snapshot buffer
+                await this.loadMetadata();
+                // Ensure metadata loaded successfully
+                if (!this.metadata || !this.metadata.width) {
+                    //console.error(`[${this.name}] Metadata loading failed or incomplete. Aborting init.`);
+                    return this; // Or throw error
+                }
+
+
+                this.stopColors = this.metadata.stopColors;
+                this.settings.rescaleY = this.metadata.rescaleY;
+
+                //console.log(this.metadata);
+                //console.log(`[${this.name}] init: Metadata loaded.`);
+
+                this.initGeometries();
+                this.initMaterials(); // Creates shader material stub
+                this.initMeshes();
+                scene.add(this.planeMesh);
+                scene.add(this.planeShaderMesh);
+                //console.log(`[${this.name}] init: Geometries, Materials, Meshes initialized.`);
+
+                // --- GUI and WebGL Setup ---
+                this.initGUI(); // Creates GL context, Grapick instance
+                //console.log(`[${this.name}] init: initGUI completed. GL context available: ${!!this.gl}`);
+
+                // Ensure GL context exists before proceeding
+                if (this.gl) {
+                    //console.log(`[${this.name}] init: Proceeding with WebGL setup.`);
+                    this.setupGLShadersAndBuffers(); // Compile shaders, create VAO, get uniform locations
+
+                    // --- *** Create Textures Immediately *** ---
+                    if (this.glProgram && this.gp) { // Check dependencies
+
+                        // Create placeholder LUT Texture
+                        //console.log(`[${this.name}] init: Creating placeholder LUT texture.`);
+                        this.lutTex = this.gl.createTexture();
+                        this.gl.bindTexture(this.gl.TEXTURE_2D, this.lutTex);
+                        // Create with placeholder data (e.g., black) - size must match final usage
+                        const placeholderLUT = new Uint8Array(1 * 256 * 4); // RGBA8
+                        this.gl.texImage2D(this.gl.TEXTURE_2D, 0, this.gl.RGBA, 1, 256, 0, this.gl.RGBA, this.gl.UNSIGNED_BYTE, placeholderLUT);
+                        this.gl.texParameteri(this.gl.TEXTURE_2D, this.gl.TEXTURE_MIN_FILTER, this.gl.LINEAR);
+                        this.gl.texParameteri(this.gl.TEXTURE_2D, this.gl.TEXTURE_MAG_FILTER, this.gl.LINEAR);
+                        this.gl.texParameteri(this.gl.TEXTURE_2D, this.gl.TEXTURE_WRAP_S, this.gl.CLAMP_TO_EDGE);
+                        this.gl.texParameteri(this.gl.TEXTURE_2D, this.gl.TEXTURE_WRAP_T, this.gl.CLAMP_TO_EDGE);
+                        this.gl.bindTexture(this.gl.TEXTURE_2D, null); // Unbind
+
+                        this.updateLUTTexture();
+
+
+
+                    } else {
+                        //console.error(`[${this.name}] init: Skipping initial texture creation. Program ready: ${!!this.glProgram}, Grapick ready: ${!!this.gp}`);
+                    }
+                } else {
+                    //console.warn(`[${this.name}] init: Skipping WebGL setup as context failed.`);
+                }
+
+                // --- Final Setup & Worker ---
+                this.firstRenderComplete = false; // Reset flag
+                this.snapshotRawData = new Float32Array(this.settings.planeSize * this.settings.planeSize); // Init snapshot buffer
+                this.useGPUController.setValue(this.settings.useGPU);
+                this.offset = { ...globalSettings.lockedOffset }; // Set offset
+                //console.log(`[${this.name}] init: GPU state and offset set.`);
+                this.updateDispWorker = this.createUpdateWorker();
+                this.setupWorkerListener();
+                //console.log(`[${this.name}] init: Displacement worker initialized.`);
+
+                // --- Initial Render ---
+                //console.log(`[${this.name}] init: Calling initial renderTiles...`);
+                await this.renderTiles(); // Await completion of tile processing AND the first direct/scheduled redraw
+                //console.log(`[${this.name}] init: Initial renderTiles async operation sequence completed.`);
+
+                return this;
+            }
+            /*
+                        setTileZoom(level) {
+                            this.settings.zoom = level;
+            
+                        }
+                            */
+
+            // Schedule one rebuild per animation frame:
+            _scheduleRedraw = (() => {
+
+                let pending = false;
+                return () => {
+                    if (!pending) {
+                        pending = true;
+                        requestAnimationFrame(() => {
+                            pending = false;
+                            this._doRedraw();
+                        });
+                    }
+                };
+            })();
+
+            _doRedraw() {
+
+                //console.log(`[${this.name}] _doRedraw called. Calling renderRawSnapshot...`);
+                //console.log(this.settings.show);
+                if (!this.settings.show) {
+                    //console.log("hidden");
+                    return;
+
+                }
+                else {
+                    this.renderRawSnapshot();
+                    //console.log(`[${this.name}] _doRedraw: Calling updateElevationTexture...`);
+                    this.updateElevationTexture(); // Ensure this happens BEFORE drawMiniMap
+                    //console.log(`[${this.name}] _doRedraw: Calling updateDisplacement...`);
+                    this.updateDisplacement(); // Ensure this happens BEFORE drawMiniMap
+                    //console.log(`[${this.name}] _doRedraw: Calling drawMiniMap...`);
+                    this.drawMiniMap(); // Draw last
+
+                }
+
+            }
+
+            async loadMetadata() {
+                try {
+                    const response = await fetch(this.metadataUrl);
+                    if (!response.ok) throw new Error("Failed to load metadata");
+                    this.metadata = await response.json();
+
+                    window.datasetMetadata[this.name] = this.metadata;
+
+                    this.primitive = this.metadata.primitive;
+
+                    // tell this visualizer its own maxZoom from the JSON
+                    this.maxZoom = this.metadata.maxZoom;
+
+                    this.settings.mean = this.metadata.Mean;
+                    this.settings.std_dev = this.metadata.StdDev;
+                    this.minZ = this.metadata.Mean - (this.settings.StdDev_mult * this.metadata.StdDev);
+                    this.maxZ = this.metadata.Mean + (this.settings.StdDev_mult * this.metadata.StdDev);
+
+
+                    //console.log(`Loaded metadata for ${this.name}:`, this.metadata);
+                } catch (error) {
+                    //console.error(`Error loading metadata for ${this.name}:`, error);
+                    this.metadata = {};
+                }
+            }
+
+            initGeometries() {
+                //this.planeGeometry = new THREE.PlaneGeometry(this.settings.planeSize, this.settings.planeSize, this.settings.planeSize - 1, this.settings.planeSize - 1);
+                //this.planeShaderGeometry = new THREE.PlaneGeometry(this.settings.planeSize, this.settings.planeSize, this.settings.planeSize - 1, this.settings.planeSize - 1);
+                if(this.primitive === "DEM"){
+
+                    this.planeGeometry = sharedPlane.clone();
+                    this.planeShaderGeometry = sharedPlane.clone();
+
+                }
+                else if (this.primitive === "Volume") {
+
+                    //this.volumeGeometry = sharedVolume.clone();
+                    //this.volumeShaderGeometry = sharedVolume.clone();
+
+                }
+
+                
+                //this.planeGeometry.applyMatrix4(new THREE.Matrix4().makeRotationX(-Math.PI / 2));
+                //this.planeShaderGeometry.applyMatrix4(new THREE.Matrix4().makeRotationX(-Math.PI / 2));
+            }
+
+            initMaterials() {
+                // CPU material (MeshPhongMaterial with clippingPlanes)
+                this.planeMaterial = new THREE.MeshPhongMaterial({
+                    color: 0xffffff,
+                    side: THREE.DoubleSide,
+                    wireframe: this.settings.wireframe,
+                    emissive: 0x000000,
+                    clippingPlanes: [], // start with none
+                    transparent: true,             // ← allow alpha blending
+                    opacity: this.settings.opacity
+                });
+
+
+                // 1) Sharpen & brighten your specular highlights…
+                this.planeMaterial.specular = new THREE.Color(0xaaaaaa);  // light gray rim-light
+                this.planeMaterial.shininess = 50;                        // tighter, smaller highlights
+
+                // 2) Lift the “fill” a bit by giving a subtle emissive tint
+                //    (acts like built-in ambient)
+                this.planeMaterial.emissive = new THREE.Color(0x000000);   // very dark gray glow
+                // if your three.js build supports it:
+                this.planeMaterial.emissiveIntensity = 0.5;                // controls emissive strength
+
+                // 3) (Optional) if you still want softer lighting, switch on flatShading
+                //    to exaggerate facets:
+                // this.planeMaterial.flatShading = true;
+
+                this.planeMaterial.needsUpdate = true;
+
+                // GPU Material: ShaderMaterial with added clipping uniforms.
+                const vertexShader = `
+    precision highp float;
+    uniform sampler2D displacementMap;
+    uniform vec2 sampleOffset;
+    uniform vec2 displacementMapSize;
+    uniform float displacementScale;
+    uniform float mean;
+    uniform float stdDev;
+    uniform float stdDev_mult;
+    uniform float planeSize;
+    varying vec3 vPosition;
+    varying float minZ;
+    varying float maxZ;
+    varying vec2 vUv;
+    varying vec2 vDispUV;
+    varying float vNormalized;
+    varying vec3 vWorldPosition;
+    varying float disp;
+    void main() {
+    minZ = mean - (stdDev_mult * stdDev);
+    maxZ = mean + (stdDev_mult * stdDev);
+    vUv = uv;
+    vec2 dispUV = (uv * planeSize + sampleOffset) / displacementMapSize;
+    vDispUV = dispUV;
+    float d = texture(displacementMap, dispUV).r;
+    disp = clamp(d, minZ, maxZ);
+    float localY = clamp(d * displacementScale, minZ, maxZ);
+    vNormalized = (localY - minZ) / (maxZ - minZ);
+    vUv.y = vNormalized;
+    vec3 displacedPosition = position;
+    displacedPosition.y = localY / 1000.0;
+    displacedPosition.z = -displacedPosition.z;
+    vWorldPosition = (modelMatrix * vec4(displacedPosition, 1.0)).xyz;
+    vPosition = displacedPosition;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(displacedPosition, 1.0);
+    }
+        `;
+                const fragmentShader = `
+precision highp float;
+
+varying vec3 vPosition;
+uniform float showTopo;
+uniform float showBathy;
+uniform float clipThreshold;
+uniform float clipSide;
+void applyClipping() {
+    if (clipSide < 0.0 && vPosition.x > clipThreshold) discard;
+    if (clipSide > 0.0 && vPosition.x < clipThreshold) discard;
+}
+
+varying float disp;
+uniform vec3 lightDirection;
+uniform sampler2D displacementMap;
+uniform sampler2D rampTexture;
+varying vec2 vUv;
+varying vec2 vDispUV;
+varying float minZ;
+varying float maxZ;
+varying float vNormalized;
+uniform float planeSize;
+
+vec3 getNormal() {
+    float offset = 1.0 / planeSize;
+    float hC = disp;
+    float hL = texture(displacementMap, vDispUV + vec2(-offset,  0.0)).r;
+    float hR = texture(displacementMap, vDispUV + vec2( offset,  0.0)).r;
+    float hD = texture(displacementMap, vDispUV + vec2( 0.0, -offset)).r;
+    float hU = texture(displacementMap, vDispUV + vec2( 0.0,  offset)).r;
+    float dX = hR - hL;
+    float dY = hU - hD;
+    return normalize(vec3(-dX, -dY, 1.0));
+}
+
+void main() {
+  // “white‐out” above sea level if topo is off
+  if (showTopo  < 0.5 && vPosition.y > 0.0) {
+    gl_FragColor = vec4(1.0);
+    return;
+  }
+  // “white‐out” below sea level if bathy is off
+  if (showBathy < 0.5 && vPosition.y < 0.0) {
+    gl_FragColor = vec4(0.0,0.0,0.3,1.0);
+    return;
+  }
+
+    applyClipping();
+
+#ifdef WIREFRAME_ENABLED
+    // wireframe overlay
+    vec2 grid    = fract(vUv * planeSize);
+    float edge   = min(min(grid.x,1.0-grid.x),min(grid.y,1.0-grid.y));
+    float aa     = fwidth(edge) * 0.5;
+    float lw     = 0.01;
+    float alpha  = 1.0 - smoothstep(lw - aa, lw + aa, edge);
+    if (alpha < 0.01) discard;
+
+    #ifdef RAMP_ENABLED
+        vec4 rampColorTex = texture(rampTexture, vUv);
+        gl_FragColor = vec4(rampColorTex.rgb, 1.0);
+    #else
+        gl_FragColor = vec4(vec3(1.0), alpha);
+    #endif
+
+#else
+    // compute normal from displacement
+    vec3 N = getNormal();
+
+    // 1) HemisphereLight (sky=white, ground≈0.27) @ 0.6
+    vec3 skyCol    = vec3(1.0);
+    vec3 groundCol = vec3(0.27);
+    float ny       = clamp(dot(N, vec3(0,1,0)) * 0.5 + 0.5, 0.0, 1.0);
+    vec3 hemi     = mix(groundCol, skyCol, ny) * 0.6;
+
+    // 2) AmbientLight white @ 1.0
+    vec3 amb      = vec3(1.0);
+
+    // 3) DirectionalLight using your uniform @ 0.8
+    float diff    = max(dot(N, normalize(lightDirection)), 0.0);
+    vec3 dir      = vec3(1.0) * diff * 0.8;
+
+    vec3 shading  = (amb / 2.0) + hemi + dir;
+
+    #ifdef RAMP_ENABLED
+        // sample ramp (no extra gamma!)
+        vec4 rampColorTex = texture(rampTexture, vUv);
+        gl_FragColor = vec4(rampColorTex.rgb * shading, 1.0);
+    #else
+        gl_FragColor = vec4(shading, 1.0);
+    #endif
+
+#endif
+}
+
+        `;
+                this.planeShaderMaterial = new THREE.ShaderMaterial({
+                    vertexShader: vertexShader,
+                    fragmentShader: fragmentShader,
+                    defines: {
+                        WIREFRAME_ENABLED: this.settings.wireframe,
+                        RAMP_ENABLED: this.settings.ramp
+                    },
+                    uniforms: {
+                        transparent: true,              // ← allow alpha blending
+                        opacity: this.settings.opacity,
+                        displacementMap: { value: null },
+                        rampTexture: { value: null },
+                        mean: { value: this.settings.mean },
+                        stdDev: { value: this.settings.std_dev },
+                        stdDev_mult: { value: this.settings.StdDev_mult },
+                        sampleOffset: { value: new THREE.Vector2(0, 0) },
+                        displacementMapSize: { value: new THREE.Vector2(1, 1) },
+                        displacementScale: { value: 1.0 },
+                        lightDirection: { value: new THREE.Vector3(0.0, 1.0, 0.0).normalize() },
+                        planeSize: { value: this.settings.planeSize },
+                        clipThreshold: { value: 0.0 },
+                        clipSide: { value: 0.0 },
+                        showTopo: { value: this.settings.topography ? 1.0 : 0.0 },
+                        showBathy: { value: this.settings.bathymetry ? 1.0 : 0.0 }
+                    },
+                    alphaToCoverage: true,
+                    side: THREE.DoubleSide
+                });
+            }
+
+            initMeshes() {
+                this.planeMesh = new THREE.Mesh(this.planeGeometry, this.planeMaterial);
+                this.planeShaderMesh = new THREE.Mesh(this.planeShaderGeometry, this.planeShaderMaterial);
+                this.planeShaderMesh.visible = true;
+
+                this.planeMesh.scale.y = this.settings.scaleY / 1000.0;
+
+            }
+
+            updateClipping() {
+                const planes = [];
+
+                // Bathymetry and topography clipping
+                if (!this.settings.bathymetry) {
+                    planes.push(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0));
+                }
+                if (!this.settings.topography) {
+                    planes.push(new THREE.Plane(new THREE.Vector3(0, -1, 0), 0));
+                }
+
+                // Curtain clipping (compareWith mode)
+                if (this.settings.compareWith && globalSettings.compare) {
+                    let clipThreshold;
+                    if (this.settings.clipSide === 1) {
+                        clipThreshold = -this.settings.planeSize / 2 + this.settings.clipValue * (this.settings.planeSize - 1);
+                        planes.push(new THREE.Plane(new THREE.Vector3(1, 0, 0), -clipThreshold));
+                    } else if (this.settings.clipSide === -1) {
+                        clipThreshold = this.settings.planeSize / 2 - this.settings.clipValue * (this.settings.planeSize - 1);
+                        planes.push(new THREE.Plane(new THREE.Vector3(-1, 0, 0), clipThreshold));
+                    }
+
+                    this.planeShaderMaterial.uniforms.clipThreshold.value = clipThreshold;
+                    this.planeShaderMaterial.uniforms.clipSide.value = this.settings.clipSide;
+                } else {
+                    this.planeShaderMaterial.uniforms.clipThreshold.value = 0.0;
+                    this.planeShaderMaterial.uniforms.clipSide.value = 0.0;
+                }
+
+                if (!this.settings.useGPU) {
+                    this.planeMaterial.clippingPlanes = planes;  // Apply merged list of clipping planes
+                }
+
+                if (this.settings.useGPU) {
+                    this.planeShaderMaterial.uniforms.showTopo.value = this.settings.topography ? 1.0 : 0.0;
+                    this.planeShaderMaterial.uniforms.showBathy.value = this.settings.bathymetry ? 1.0 : 0.0;
+                }
+            }
+
+
+            gradientToTexture(gpInstance) {
+                const canvas = document.createElement("canvas");
+                const ctx = canvas.getContext("2d");
+                canvas.width = 1;
+                canvas.height = 256;
+                const gradient = ctx.createLinearGradient(0, canvas.height, 0, 0);
+                gpInstance.getHandlers().forEach(handler => {
+                    const pos = handler.position / 100;
+                    let color = handler.color.trim();
+                    if (!color) color = "black";
+                    gradient.addColorStop(pos, color);
+                });
+                ctx.fillStyle = gradient;
+                ctx.setTransform(1, 0, 0, -1, 0, canvas.height);
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+                const texture = new THREE.CanvasTexture(canvas);
+                texture.flipY = false;
+                texture.wrapS = THREE.ClampToEdgeWrapping;
+                texture.wrapT = THREE.ClampToEdgeWrapping;
+                texture.minFilter = this.settings.filter === "nearest" ? THREE.NearestFilter : THREE.LinearFilter;
+                texture.magFilter = this.settings.filter === "nearest" ? THREE.NearestFilter : THREE.LinearFilter;
+                texture.colorSpace = THREE.SRGBColorSpace;
+                return texture;
+            }
+
+            updateGradientTexture() {
+                const gradientTexture = this.gradientToTexture(this.gp);
+                this.minZ = this.metadata.Mean - (this.settings.StdDev_mult * this.metadata.StdDev);
+                this.maxZ = this.metadata.Mean + (this.settings.StdDev_mult * this.metadata.StdDev);
+                let positions = this.planeGeometry.attributes.position;
+                let uvs = this.planeGeometry.attributes.uv;
+                for (let i = 0; i < positions.count; i++) {
+                    let posZ = positions.getY(i);
+                    let normalized = (posZ - this.minZ) / (this.maxZ - this.minZ);
+                    normalized = Math.max(0, Math.min(1, normalized));
+                    uvs.setY(i, normalized);
+                }
+                uvs.needsUpdate = true;
+                if (gradientTexture && this.settings.ramp) {
+                    gradientTexture.colorSpace = THREE.SRGBColorSpace;
+                    this.planeMaterial.map = gradientTexture;
+                    this.planeMaterial.needsUpdate = true;
+                }
+            }
+
+            drawMiniMap() {
+                const gl = this.gl;
+                // Add checks: is gl, glProgram, vao, elevationTex, lutTex valid?
+                if (!gl || !this.glProgram || !this.vao || !this.elevationTex || !this.lutTex) {
+                    console.warn(`[${this.name}] drawMiniMap skipped: Missing required GL resources.`, { gl: !!gl, prog: !!this.glProgram, vao: !!this.vao, elTex: !!this.elevationTex, lutTex: !!this.lutTex });
+                    return;
+                }
+
+
+                //console.log(`[${this.name}] Executing drawMiniMap. MinZ: ${this.minZ}, MaxZ: ${this.maxZ}`);
+
+                gl.viewport(0, 0, this.settings.planeSize, this.settings.planeSize);
+                gl.useProgram(this.glProgram);
+                gl.bindVertexArray(this.vao);
+
+                gl.activeTexture(gl.TEXTURE0);
+                gl.bindTexture(gl.TEXTURE_2D, this.elevationTex);
+                gl.uniform1i(this.uLocations.u_elevation, 0);
+
+                gl.activeTexture(gl.TEXTURE1);
+                gl.bindTexture(gl.TEXTURE_2D, this.lutTex);
+                gl.uniform1i(this.uLocations.u_lut, 1);
+
+                gl.uniform1f(this.uLocations.u_min, this.minZ);
+                gl.uniform1f(this.uLocations.u_max, this.maxZ);
+
+                // ... setup viewport, program, VAO, textures, uniforms ...
+                // Check error before draw
+                let err = gl.getError(); if (err !== gl.NO_ERROR) console.error(`[${this.name}] WebGL Error before drawArrays:`, err);
+                //console.log(`[${this.name}] Calling drawArrays...`);
+                gl.drawArrays(gl.TRIANGLES, 0, 6);
+                gl.flush();
+                // Check error *immediately after* draw
+                //err = gl.getError(); if (err !== gl.NO_ERROR) console.error(`[${this.name}] WebGL Error *after* drawArrays:`, err); else console.log(`[${this.name}] drawArrays completed without immediate error.`);
+                gl.bindVertexArray(null); // Unbind VAO
+                gl.useProgram(null); // Unbind program
+
+
+
+
+            }
+
+
+            setupGLShadersAndBuffers() {
+                const gl = this.gl;
+
+                this.elevationTex = gl.createTexture();
+                gl.bindTexture(gl.TEXTURE_2D, this.elevationTex);
+
+                // set your filtering & wrap modes once
+                gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+                gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+                gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+                gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
+                // immutable storage alloc (WebGL2 only!)
+                gl.texStorage2D(
+                    gl.TEXTURE_2D,
+                    1,          // levels
+                    gl.R32F,    // internal format
+                    2048, 2048  // width, height
+                );
+
+                gl.bindTexture(gl.TEXTURE_2D, null);
+
+                // Vertex shader: draw fullscreen quad
+                const vsSource = `#version 300 es
+    precision highp float;
+    in vec2 a_position;
+    out vec2 v_uv;
+    void main() {
+        v_uv = vec2((a_position.x + 1.0) * 0.5, (1.0 - a_position.y) * 0.5);
+
+        gl_Position = vec4(a_position, 0.0, 1.0);
+    }`;
+
+                const fsSource = `#version 300 es
+    precision highp float;
+    uniform sampler2D u_elevation;
+    uniform sampler2D u_lut;
+    uniform float u_min;
+    uniform float u_max;
+    in vec2 v_uv;
+    out vec4 fragColor;
+void main() {
+    float val = texture(u_elevation, v_uv).r;
+    float norm = clamp((val - u_min) / (u_max - u_min), 0.0, 1.0);
+
+    // Add a small screen-space dither using UV-based pseudo-random noise
+    float dither = fract(sin(dot(v_uv * vec2(1024.0, 1024.0), vec2(12.9898, 78.233))) * 43758.5453);
+    norm = clamp(norm + (dither - 0.5) * (1.0 / 256.0), 0.0, 1.0);  // 1/256 for subtle AA
+
+    vec4 color = texture(u_lut, vec2(0.0, norm));
+    fragColor = color;
+}`;
+
+                const compileShader = (type, source) => {
+                    const shader = gl.createShader(type);
+                    gl.shaderSource(shader, source);
+                    gl.compileShader(shader);
+                    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+                        //console.error("Shader error:", gl.getShaderInfoLog(shader));
+                        return null;
+                    }
+                    return shader;
+                };
+
+                const vs = compileShader(gl.VERTEX_SHADER, vsSource);
+                const fs = compileShader(gl.FRAGMENT_SHADER, fsSource);
+
+                const program = gl.createProgram();
+                gl.attachShader(program, vs);
+                gl.attachShader(program, fs);
+                gl.linkProgram(program);
+
+
+                if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+                    //console.error(`[${this.name}] Mini-map shader program link failed:`, gl.getProgramInfoLog(program));
+                    // Check compile status of individual shaders too if linking fails
+                    //console.error(`[${this.name}] VS Compile Status:`, gl.getShaderParameter(vs, gl.COMPILE_STATUS), gl.getShaderInfoLog(vs));
+                    //console.error(`[${this.name}] FS Compile Status:`, gl.getShaderParameter(fs, gl.COMPILE_STATUS), gl.getShaderInfoLog(fs));
+                    this.glProgram = null; // Mark as failed
+                } else {
+                    //console.log(`[${this.name}] Mini-map shader program linked successfully.`);
+                    this.glProgram = program; // Assign only on success
+                    let err = gl.getError();
+                    if (err !== gl.NO_ERROR) {
+                        console.error(`[${this.name}] WebGL Error after program link:`, err);
+                    }
+                    // ---> Set up uniforms, VAO, VBO etc.
+                }
+                // ... rest of setup ...
+                gl.bindVertexArray(this.vao); // Ensure VAO is bound BEFORE checking errors after setup
+                let err = gl.getError();
+                if (err !== gl.NO_ERROR) {
+                    //console.error(`[${this.name}] WebGL Error at end of setupGLShadersAndBuffers:`, err);
+                } else {
+                    //console.log(`[${this.name}] setupGLShadersAndBuffers completed without immediate errors.`);
+                }
+
+                if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+                    //console.error("Program link failed:", gl.getProgramInfoLog(program));
+                }
+
+                this.glProgram = program;
+                this.uLocations = {
+                    u_elevation: gl.getUniformLocation(program, "u_elevation"),
+                    u_lut: gl.getUniformLocation(program, "u_lut"),
+                    u_min: gl.getUniformLocation(program, "u_min"),
+                    u_max: gl.getUniformLocation(program, "u_max")
+                };
+
+                // Upload fullscreen quad
+                const quad = new Float32Array([
+                    -1, -1, 1, -1, -1, 1,
+                    1, -1, 1, 1, -1, 1
+                ]);
+                const vao = gl.createVertexArray();
+                const vbo = gl.createBuffer();
+                gl.bindVertexArray(vao);
+                gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+                gl.bufferData(gl.ARRAY_BUFFER, quad, gl.STATIC_DRAW);
+                const loc = gl.getAttribLocation(program, "a_position");
+                gl.enableVertexAttribArray(loc);
+                gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+                this.vao = vao;
+            }
+
+
+            initGUI() {
+
+
+                this.gui = new GUI({ container: guiContainer });
+                const guiDom = this.gui.domElement;
+
+                /*
+                const resizeHandle = document.createElement('div');
+                resizeHandle.className = 'resize-handle';
+                guiDom.appendChild(resizeHandle);
+
+                resizeHandle.addEventListener('mousedown', (e) => {
+                    e.preventDefault();
+                    const startX = e.clientX;
+                    const startWidth = guiDom.offsetWidth;
+
+                    function onMouseMove(e) {
+                        const newWidth = Math.max(300, Math.min(1920, startWidth + (e.clientX - startX)));
+                        guiDom.style.width = newWidth + 'px';
+                    }
+
+                    function onMouseUp() {
+                        window.removeEventListener('mousemove', onMouseMove);
+                        window.removeEventListener('mouseup', onMouseUp);
+                    }
+
+                    window.addEventListener('mousemove', onMouseMove);
+                    window.addEventListener('mouseup', onMouseUp);
+                });
+                */
+
+                let mapViewFolder = this.gui.addFolder('map : ' + this.name);
+                mapViewFolder.domElement.classList.add('fixedMapHeight');
+
+                //console.log(mapViewFolder.$children);
+
+                mapViewFolder.$children.style.width = '256px';
+                mapViewFolder.$children.style.height = '256px';
+
+                this.mapController = document.createElement("div");
+                this.mapController.className = "mapController";
+                this.mapController.style.position = "relative";
+
+                this.mapContainer = document.createElement("div");
+                this.mapContainer.className = "mapContainer";
+                this.mapContainer.style.position = "relative";
+                this.mapContainer.style.top = "0";
+                this.mapContainer.style.left = "0";
+
+                this.map = document.createElement("canvas");
+                this.map.className = "map";
+
+                this.mapController.style.width = this.settings.planeSize + "px";
+                this.mapController.style.height = this.settings.planeSize + "px";
+                scaleFactor = 1.0 / (this.settings.planeSize / tileSize);
+                this.mapController.style.transform = "scale(" + scaleFactor + ")";
+
+                this.mapContainer.style.width = this.settings.planeSize + "px";
+                this.mapContainer.style.height = this.settings.planeSize + "px";
+
+                this.map.width = this.settings.planeSize;
+                this.map.height = this.settings.planeSize;
+
+                this.gl = this.map.getContext('webgl2', { antialias: false });
+                if (!this.gl) {
+                    console.error(`[${this.name}] Failed to get WebGL2 context! Mini-map disabled.`);
+                    // Early exit or disable further WebGL operations for this visualizer
+                } else {
+                    //console.log(`[${this.name}] WebGL2 Context Obtained Successfully.`);
+                    const gl = this.gl;
+                    // Check for initial errors right after context creation
+                    let err = gl.getError();
+                    if (err !== gl.NO_ERROR) {
+                        //console.error(`[${this.name}] Initial WebGL Error after getContext:`, err);
+                    }
+                    // ---> Proceed with setupGLShadersAndBuffers etc.
+                }
+
+
+                this.mapContainer.appendChild(this.map);
+                this.mapController.appendChild(this.mapContainer);
+                mapViewFolder.$children.appendChild(this.mapController);
+
+                this.offset = { ...globalSettings.lockedOffset };
+
+
+                this.opacityController = this.gui
+                    .add(this.settings, "opacity", 0, 1, 0.01)
+                    .name("opacity")
+                    .onChange(value => {
+                        // CPU path
+                        this.planeMaterial.transparent = true;
+                        this.planeMaterial.opacity = value;
+                        this.planeMaterial.needsUpdate = true;
+                        // GPU path
+                        this.planeShaderMaterial.transparent = true;
+                        this.planeShaderMaterial.opacity = value;
+                        // no need to rebuild shaders—three.js will re-composite automatically
+                    });
+
+
+                this.gui
+                    .add(this.settings, "topography")
+                    .name("topography")
+                    .onChange(() => {
+                        this.updateClipping();
+                    });
+
+                // discard below zero?
+                this.gui
+                    .add(this.settings, "bathymetry")
+                    .name("bathymetry")
+                    .onChange(() => {
+                        this.updateClipping();
+                    });
+
+
+                this.showController = this.gui.add(this.settings, "show").name("show").onChange((value) => {
+                    this.settings.show = value;
+                    if (!value) {
+                        this.planeShaderMesh.visible = value;
+                        this.planeMesh.visible = value;
+                    } else {
+                        if (this.settings.useGPU)
+                            this.planeShaderMesh.visible = value;
+                        else
+                            this.planeMesh.visible = value;
+                    }
+                });
+
+
+
+                if ('rescaleY' in this.metadata) {
+                    this.settings.scaleY = this.metadata.rescaleY;
+                } else {
+                    this.settings.scaleY = 10.0;
+                }
+
+                this.planeMesh.scale.y = this.settings.scaleY / 1000.0;
+                this.planeShaderMesh.scale.y = this.settings.scaleY;
+
+                // Then create your GUI control
+                this.gui.add(this.settings, "scaleY", 0.0001, 500).name("rescale y").onChange((value) => {
+                    this.planeMesh.scale.y = value / 1000.0;
+                    this.planeShaderMesh.scale.y = value;
+                });
+
+
+                // ----------------- New Clipping Controls -----------------
+                this.clipController = this.gui.add(this.settings, "clipValue", 0, 1).name("clipping").onChange(() => {
+                    this.updateClipping();
+                    if (this.settings.compareWith && globalSettings.compare) {
+                        const other = visualizers.find(v => v.name === this.settings.compareWith);
+                        if (other) {
+                            other.settings.clipValue = 1 - this.settings.clipValue;
+                            other.updateClipping();
+                            if (other.clipController) { other.clipController.updateDisplay(); }
+                        }
+                    }
+                });
+
+
+                /*
+        if (this.name === "GEBCO_2024") {
+            this.clipController.setValue(0.5);
+            this.useGPUController.setValue(true);
+            this.showController.setValue(true);
+            nextFrame().then(() => {
+                this.compareWithController.setValue("vgg_smooth_Oct16");
+                this.compareWithController.updateDisplay();
+            });
+        }
+        else if (this.name === "vgg_smooth_Oct16") {
+            this.clipController.setValue(0.5);
+            this.useGPUController.setValue(true);
+            this.showController.setValue(true);
+            nextFrame().then(() => {
+                this.compareWithController.setValue("GEBCO_2024");
+                this.compareWithController.updateDisplay();
+            });
+        }
+*/
+
+                let folder = this.gui.addFolder('gradient editor');
+                const gradientEditorDiv = document.createElement("div");
+                // apply both the lil-gui name style and our new container helper
+                gradientEditorDiv.className = "lil-gui-name grapick-container";
+                folder.$children.appendChild(gradientEditorDiv);
+
+                const grapickDiv = document.createElement("div");
+                grapickDiv.id = "grapick-" + this.name;
+                // force it to fill the padded box
+                grapickDiv.style.width = "100%";
+                grapickDiv.style.height = "100%";
+                gradientEditorDiv.appendChild(grapickDiv);
+
+                this.gp = new Grapick({ el: grapickDiv });
+                this.gp.getHandlers().forEach(h => h.remove());
+
+                const stops = this.stopColors;
+                if (Array.isArray(stops) && stops.length) {
+                    stops.forEach(({ position, color }) => {
+                        this.gp.addHandler(position, color);
+                    });
+                } else {
+                    console.warn("No stopColors found in metadata, using fallback…");
+                    const colors = ["#000", "#00f", "#0ff", "#0f0", "#ff0", "#f00", "#fff"];
+                    const numStops = colors.length;
+                    const largestGap = 30;
+                    const smallestGap = 5;
+                    const totalIntervals = numStops - 1;
+                    const intervals = [];
+                    for (let i = 0; i < totalIntervals; i++) {
+                        const t = i / (totalIntervals - 1);
+                        intervals[i] = largestGap + (smallestGap - largestGap) * t;
+                    }
+                    const sumIntervals = intervals.reduce((acc, val) => acc + val, 0);
+                    const scale = 100 / sumIntervals;
+                    for (let i = 0; i < totalIntervals; i++) {
+                        intervals[i] *= scale;
+                    }
+                    let currentPos = 0;
+                    this.gp.addHandler(currentPos, colors[0]);
+                    for (let i = 0; i < totalIntervals; i++) {
+                        currentPos += intervals[i];
+                        this.gp.addHandler(currentPos, colors[i + 1]);
+                    }
+                }
+
+
+
+                this.gp.on("change", () => {
+                    this.planeShaderMaterial.uniforms.rampTexture.value = this.gradientToTexture(this.gp);
+                    this.updateGradientTexture();
+                    this.updateLUTTexture();
+                    this.drawMiniMap();
+
+                });
+
+                // capture for closures
+                const grapickEl = grapickDiv;              // your <div id="grapick-…">
+
+                const dataMin = this.minZ;
+                const dataMax = this.maxZ;
+
+                // helper to (re)build all the little ticks & labels
+                const updateStopMarkers = () => {
+                    // remove old
+                    grapickEl.querySelectorAll('.stop-marker').forEach(el => el.remove());
+
+                    const that = this;
+                    const handlers = this.gp.getHandlers();
+
+                    // Recompute current min/max based on current StdDev_mult
+                    const currentMin = this.settings.mean - (this.settings.StdDev_mult * this.settings.std_dev);
+                    const currentMax = this.settings.mean + (this.settings.StdDev_mult * this.settings.std_dev);
+
+                    // for each handler
+                    handlers.forEach((handler, idx) => {
+                        const p = handler.position; // 0–100%
+                        const val = currentMin + (currentMax - currentMin) * (p / 100);
+
+                        // build marker
+                        const marker = document.createElement('div');
+                        marker.classList.add('stop-marker');
+                        marker.style.left = `${p}%`;
+
+                        // vertical tick
+                        const tick = document.createElement('div');
+                        tick.classList.add('tick');
+
+                        // label
+                        const lbl = document.createElement('div');
+                        lbl.classList.add('label');
+                        lbl.textContent = val.toFixed(4);
+
+                        // Save both pieces of information
+                        lbl.dataset.value = val.toFixed(4);         // the default value (e.g., depth, data)
+                        lbl.dataset.position = p.toFixed(2) + '%';   // the stop position in %
+
+                        lbl.addEventListener('mouseenter', () => {
+                            lbl.textContent = lbl.dataset.position + " + " + handler.color;
+                        });
+
+                        lbl.addEventListener('mouseleave', () => {
+                            lbl.textContent = lbl.dataset.value;
+                        });
+
+                        // click‑to‑edit logic (optional, unchanged)
+                        lbl.addEventListener('click', () => {
+                            lbl.textContent = lbl.dataset.value;
+                            const prevText = lbl.textContent;
+                            const input = document.createElement('input');
+                            input.type = 'number';
+                            input.step = 'any';
+                            input.value = prevText;
+                            input.style.width = '5em';
+                            marker.replaceChild(input, lbl);
+                            input.focus();
+                            input.select();
+
+                            function commit() {
+                                const num = parseFloat(input.value);
+                                if (!isNaN(num) && num >= currentMin && num <= currentMax) {
+                                    const newP = ((num - currentMin) / (currentMax - currentMin)) * 100;
+                                    handler.position = newP;
+                                    handler.el.style.left = `${newP}%`;
+                                    that.gp.emit('change');
+                                } else {
+                                    lbl.textContent = prevText;
+                                }
+                                marker.replaceChild(lbl, input);
+                            }
+
+                            input.addEventListener('blur', commit);
+                            input.addEventListener('keydown', e => {
+                                if (e.key === 'Enter') commit();
+                                if (e.key === 'Escape') marker.replaceChild(lbl, input);
+                            });
+                        });
+
+                        marker.appendChild(tick);
+                        marker.appendChild(lbl);
+                        grapickEl.appendChild(marker);
+                    });
+                };
+
+
+
+                // wire it up
+                this.gp.on('change', () => {
+                    // your existing on‑change logic…
+                    this.planeShaderMaterial.uniforms.rampTexture.value = this.gradientToTexture(this.gp);
+                    this.updateGradientTexture();
+
+                    // then update ticks
+                    updateStopMarkers.call(this);
+                });
+
+                let advFolder = this.gui.addFolder('advanced settings');
+                advFolder.close();
+
+
+
+                advFolder.add(this.settings, "wireframe").name("wireframe").onChange((value) => {
+                    this.settings.wireframe = value;
+                    if (this.settings.useGPU) {
+                        this.planeShaderMaterial.defines.WIREFRAME_ENABLED = value;
+                        this.planeShaderMaterial.dispose();
+                        this.planeShaderMaterial.needsUpdate = true;
+                    } else {
+                        this.planeMaterial.wireframe = value;
+                        this.planeMaterial.needsUpdate = true;
+                    }
+                });
+
+                advFolder.add(this.settings, "ramp").name("ramp color").onChange((value) => {
+                    this.settings.ramp = value;
+                    if (this.settings.useGPU) {
+                        this.planeShaderMaterial.defines.RAMP_ENABLED = value;
+                        this.planeShaderMaterial.dispose();
+                        this.planeShaderMaterial.needsUpdate = true;
+                    } else if (value) {
+                        this.updateGradientTexture();
+                        this.planeMaterial.needsUpdate = true;
+                    } else {
+                        this.planeMaterial.map = "";
+                        this.planeMaterial.needsUpdate = true;
+                    }
+                });
+
+
+                const filterMap = { nearest: THREE.NearestFilter, linear: THREE.LinearFilter };
+                advFolder.add(this.settings, "filter", Object.keys(filterMap)).onChange((value) => {
+                    this.settings.filter = value;
+                    if (this.settings.useGPU) {
+                        this.planeShaderMaterial.dispose();
+                        this.planeShaderMaterial.needsUpdate = true;
+                        this.renderTiles();
+                        this.updateDisplacementTextureFromData(this.snapshotRawData, this.settings.planeSize);
+                    } else {
+                        if (value === "nearest")
+                            this.planeMaterial.flatShading = true;
+                        else
+                            this.planeMaterial.flatShading = false;
+                        this.planeMaterial.needsUpdate = true;
+                    }
+                });
+
+                this.useGPUController = advFolder.add(this.settings, "useGPU").name("use GPU").onChange((value) => {
+                    this.settings.useGPU = value;
+                    if (value) {
+                        if (this.settings.wireframe) {
+                            this.planeShaderMaterial.defines.WIREFRAME_ENABLED = this.settings.wireframe;
+                            this.planeShaderMaterial.dispose();
+                            this.planeShaderMaterial.needsUpdate = true;
+                        }
+                        if (this.settings.ramp) {
+                            this.planeShaderMaterial.defines.RAMP_ENABLED = this.settings.ramp;
+                            this.planeShaderMaterial.dispose();
+                            this.planeShaderMaterial.needsUpdate = true;
+                        }
+                        if (this.settings.show) {
+                            this.planeShaderMesh.visible = true;
+                            this.planeMesh.visible = false;
+                        } else {
+                            this.planeShaderMesh.visible = false;
+                            this.planeMesh.visible = false;
+                        }
+                        this.renderTiles();
+                        this.updateDisplacementTextureFromData(this.snapshotRawData, this.settings.planeSize);
+                    } else {
+                        this.updateClipping();
+                        if (this.settings.wireframe)
+                            this.planeMaterial.wireframe = true;
+                        else
+                            this.planeMaterial.wireframe = false;
+                        if (this.settings.show) {
+                            this.planeMesh.visible = true;
+                            this.planeShaderMesh.visible = false;
+                        } else {
+                            this.planeMesh.visible = false;
+                            this.planeShaderMesh.visible = false;
+                        }
+                        if (this.settings.filter === "nearest")
+                            this.planeMaterial.flatShading = true;
+                        else
+                            this.planeMaterial.flatShading = false;
+                        this.planeMaterial.needsUpdate = true;
+
+                        this.renderRawSnapshot();
+                        this.updateDisplacement();
+                    }
+                });
+
+                this.stdDevMultController = advFolder
+                    .add(this.settings, "StdDev_mult", 0, 10)
+                    .name("std_dev mult.")
+                    .onChange((value) => {
+                        this.settings.StdDev_mult = value;
+
+                        // Dynamically adjust slider range if needed
+                        if (value > this.stdDevMultController._max - 1) {
+                            this.stdDevMultController.max(this.stdDevMultController._max + 5);
+                        }
+                        if (value < this.stdDevMultController._min + 1) {
+                            this.stdDevMultController.min(Math.max(0, this.stdDevMultController._min - 5));
+                        }
+
+                        // GPU / CPU switch logic
+                        if (this.settings.useGPU) {
+                            this.planeShaderMaterial.uniforms.mean.value = this.settings.mean;
+                            this.planeShaderMaterial.uniforms.stdDev.value = this.settings.std_dev;
+                            this.planeShaderMaterial.uniforms.stdDev_mult.value = this.settings.StdDev_mult;
+                        } else {
+                            this.updateGradientTexture();
+                        }
+
+                        this.renderTiles();
+                        this.updateDisplacementTextureFromData(this.snapshotRawData, this.settings.planeSize);
+                        updateStopMarkers();
+                    });
+
+
+                const compareOptions = {};
+                for (const ds of datasetPool) {
+                    if (ds.name !== this.name) {
+                        compareOptions[ds.name] = ds.name;
+                    }
+                }
+                this.compareWithController = advFolder
+                    .add(this.settings, "compareWith", compareOptions)
+                    .name("compare with")
+                    .onChange((selected) => {
+                        this.settings.compareWith = selected;
+                        const other = visualizers.find(v => v.name === selected);
+                        if (other) {
+                            this.settings.clipSide = -1;
+                            other.settings.clipSide = 1;
+                            this.updateClipping();
+                            other.updateClipping();
+                        }
+                    });
+
+
+
+                // initial draw (after you first build the gradient)
+                this.updateGradientTexture();
+                updateStopMarkers.call(this);
+
+                const titleElement = this.gui.domElement.querySelector('.title');
+                if (titleElement) {
+                    titleElement.textContent = "loaded dataset : - " + this.name;
+                }
+
+                function nextFrame() {
+                    return new Promise(resolve => requestAnimationFrame(resolve));
+                }
+
+
+                const debouncedGlobalUpdate = debounce(e => {
+
+                    // now render (synchronously on each debounced call)
+
+
+                    visualizers.forEach(v => {
+                        v.offset = { ...globalSettings.lockedOffset };
+                        v.renderTiles();
+
+                    });
+
+                }, 16);  // ← adjust to taste (50ms gives ~20fps)
+
+                function panMap(dx, dy) {
+                    // apply the offset
+                    globalSettings.lockedOffset.x += dx;
+                    globalSettings.lockedOffset.y += dy;
+
+                    globalSettings.lon = globalSettings.lockedOffset.x;
+                    globalSettings.lat = globalSettings.lockedOffset.y;
+
+                    updateOverlay();
+
+                    debouncedGlobalUpdate();
+
+                }
+
+                const basePanStep = 0.2;     // pixels per tick
+                const panIntervalMS = 16;    // min ms between pans
+                let lastPanTime = 0;
+
+                // 1) track previous “any key down” state
+                let prevAnyKey = false;
+
+                kd.run(() => {
+                    kd.tick();
+
+                    // 2) check current down‐state of all arrows
+                    const anyKey = (
+                        kd.LEFT.isDown() ||
+                        kd.RIGHT.isDown() ||
+                        kd.UP.isDown() ||
+                        kd.DOWN.isDown()
+                    );
+
+                    // 3) detect the moment when we transition from pressed→released
+                    if (!anyKey && prevAnyKey) {
+
+
+                        const containerWidth = globalSettings.planeSize; // Use global plane size
+                        const containerHeight = globalSettings.planeSize;
+                        const centerX = -globalSettings.lockedOffset.x + containerWidth / 2;
+                        const centerY = -globalSettings.lockedOffset.y + containerHeight / 2;
+                        const dsName = globalSettings.currentDataset; // Use the globally selected dataset
+
+                        // Check if metadata exists for the active dataset
+                        if (!window.datasetMetadata[dsName]) {
+                            console.error(`Metadata not found for active dataset ${dsName} on mouseup.`);
+                            return;
+                        }
+
+                        const pos = pixelToLatLonLinear(dsName, centerX, centerY, zoom); // Use global zoom
+                        // Update global lat/lon state and GUI via updateFromLatLon
+                        // This will also trigger renderTiles for all visualizers implicitly
+                        //updateFromLatLon(dsName, pos.lat, pos.lon);
+                        debouncedUpdateFromLatLon(dsName, pos.lat, pos.lon);
+
+                    }
+                    prevAnyKey = anyKey;
+
+                    const now = performance.now();
+                    if (now - lastPanTime < panIntervalMS) return;
+
+                    let dx = 0, dy = 0;
+                    if (kd.LEFT.isDown()) dx -= basePanStep / scaleFactor;
+                    if (kd.RIGHT.isDown()) dx += basePanStep / scaleFactor;
+                    if (kd.UP.isDown()) dy -= basePanStep / scaleFactor;
+                    if (kd.DOWN.isDown()) dy += basePanStep / scaleFactor;
+
+
+
+                    if (dx !== 0 || dy !== 0) {
+                        panMap(dx, dy);
+
+                        lastPanTime = now;
+                    }
+                });
+
+
+
+                let isDragging = false,
+                    startDrag = { x: 0, y: 0 },
+                    startOffset = { x: 0, y: 0 };
+
+                this.map.addEventListener('mousedown', (e) => {
+                    isDragging = true;
+                    this.map.style.cursor = 'grabbing';
+                    // Adjust the starting coordinates by the scale factor.
+                    startDrag.x = e.clientX / scaleFactor;
+                    startDrag.y = e.clientY / scaleFactor;
+                    // Use the current (unscaled) global lockedOffset as the starting point:
+                    startOffset = { ...globalSettings.lockedOffset };
+                });
+
+                const debouncedMapDrag = debounce(e => {
+                    if (!isDragging) return;
+
+                    // compute new offset
+                    const dx = (e.clientX / scaleFactor) - startDrag.x;
+                    const dy = (e.clientY / scaleFactor) - startDrag.y;
+                    globalSettings.lockedOffset = {
+                        x: startOffset.x + dx/10,
+                        y: startOffset.y + dy/10
+                    };
+                    updateOverlay();
+
+                    // now render (synchronously on each debounced call)
+                    visualizers.forEach(v => {
+                        v.offset = { ...globalSettings.lockedOffset };
+                        v.renderTiles();
+                    });
+                }, 6);  // ← adjust to taste (50ms gives ~20fps)
+
+                window.addEventListener('mousemove', debouncedMapDrag);
+
+
+                // Modify map drag/zoom handlers to update all visualizers
+
+                /*
+                                let scheduledFrame = false;
+                
+                                window.addEventListener('mousemove', e => {
+                                    if (!isDragging) return;
+                
+                                    //console.log(e);
+                
+                                    // compute new offset
+                                    const dx = (e.clientX / scaleFactor) - startDrag.x;
+                                    const dy = (e.clientY / scaleFactor) - startDrag.y;
+                                    globalSettings.lockedOffset = {
+                                        x: startOffset.x + dx,
+                                        y: startOffset.y + dy
+                                    };
+                
+                                    // but only ever actually re-render once per frame
+                                    if (!scheduledFrame) {
+                                        scheduledFrame = true; //generalRender();
+                                        requestAnimationFrame(() => {
+                
+                                            visualizers.forEach(v => {
+                                                v.offset = { ...globalSettings.lockedOffset };
+                                                v.renderTiles();
+                                            });
+                                            scheduledFrame = false;
+                                        });
+                                    }
+                                });
+                                */
+
+                // Mouse Up (after drag)
+                window.addEventListener('mouseup', () => {
+                    if (!isDragging) return; // Check if we were actually dragging
+                    isDragging = false;
+                    this.map.style.cursor = 'grab'; // Use 'this', assuming it's inside initGUI
+
+                    // After drag, get new center lat/lon using the *active* dataset's metadata
+                    const containerWidth = globalSettings.planeSize; // Use global plane size
+                    const containerHeight = globalSettings.planeSize;
+                    const centerX = -globalSettings.lockedOffset.x + containerWidth / 2;
+                    const centerY = -globalSettings.lockedOffset.y + containerHeight / 2;
+                    const dsName = globalSettings.currentDataset; // Use the globally selected dataset
+
+                    // Check if metadata exists for the active dataset
+                    if (!window.datasetMetadata[dsName]) {
+                        console.error(`Metadata not found for active dataset ${dsName} on mouseup.`);
+                        return;
+                    }
+
+                    const pos = pixelToLatLonLinear(dsName, centerX, centerY, zoom); // Use global zoom
+                    // Update global lat/lon state and GUI via updateFromLatLon
+                    // This will also trigger renderTiles for all visualizers implicitly
+                    //updateFromLatLon(dsName, pos.lat, pos.lon);
+                    debouncedUpdateFromLatLon(dsName, pos.lat, pos.lon);
+                });
+
+
+                // Mouse Wheel Zoom (in initGUI for each visualizer)
+                this.map.addEventListener('wheel', (e) => {
+                    e.preventDefault();
+
+                    const oldZoom = zoom;
+                    const newZoom = e.deltaY < 0
+                        ? Math.min(maxZoom, zoom + 1)
+                        : Math.max(0, zoom - 1);
+                    if (newZoom === oldZoom) return;
+
+                    // mouse position in logical (unscaled) coords
+                    const rect = this.map.getBoundingClientRect();
+                    const mouseX = e.clientX - rect.left;
+                    const mouseY = e.clientY - rect.top;
+
+                    const dsName = globalSettings.currentDataset;
+                    let anchorLatLon;
+
+                    if (globalSettings.zoomAnchor === 'mouse') {
+                        // pivot around the data-value under the cursor
+                        const mosaicX = (mouseX / scaleFactor) - globalSettings.lockedOffset.x;
+                        const mosaicY = (mouseY / scaleFactor) - globalSettings.lockedOffset.y;
+                        anchorLatLon = pixelToLatLonLinear(dsName, mosaicX, mosaicY, oldZoom);
+                    } else {
+                        // pivot around the global center lat/lon
+                        anchorLatLon = { lat: globalSettings.lat, lon: globalSettings.lon };
+                    }
+
+                    // apply zoom
+                    zoom = newZoom;
+
+                    // 1. Sync the GUI’s data model:
+                    globalSettings.zoom = newZoom;
+
+                    // 2. Update the lil-gui slider’s display:
+                    dataLevelController.setValue(newZoom);
+
+                    // find where that anchor ends up in pixels at the new zoom
+                    const newAnchorPixel = latLonToPixelLinear(
+                        dsName,
+                        anchorLatLon.lat,
+                        anchorLatLon.lon,
+                        newZoom
+                    );
+
+                    // shift the map so anchor stays under the cursor
+                    globalSettings.lockedOffset.x = (mouseX / scaleFactor) - newAnchorPixel.pixelX;
+                    globalSettings.lockedOffset.y = (mouseY / scaleFactor) - newAnchorPixel.pixelY;
+
+                    // now update: either compute a new center‐lat/lon (mouse mode)
+                    // or re-use your old globalSettings.lat/lon (center mode)
+                    if (globalSettings.zoomAnchor === 'mouse') {
+                        const w = globalSettings.planeSize, h = globalSettings.planeSize;
+                        const cx = -globalSettings.lockedOffset.x + w / 2;
+                        const cy = -globalSettings.lockedOffset.y + h / 2;
+                        const centerPos = pixelToLatLonLinear(dsName, cx, cy, zoom);
+                        //updateFromLatLon(dsName, centerPos.lat, centerPos.lon);
+                        debouncedUpdateFromLatLon(dsName, centerPos.lat, centerPos.lon);
+                    } else {
+                        //updateFromLatLon(dsName, globalSettings.lat, globalSettings.lon);
+                        debouncedUpdateFromLatLon(dsName, globalSettings.lat, globalSettings.lon);
+                    }
+                });
+                // End wheel listener
+
+
+
+            }
+
+            updateDisplacementTextureFromData(data, size) {
+                if (!data) return;
+                if (!this.displacementTexture || this.displacementTexture.image.width !== size) {
+                    if (this.displacementTexture) {
+                        this.displacementTexture.dispose();
+                        this.displacementTexture = null;
+                    }
+                    this.displacementTexture = new THREE.DataTexture(data, size, size, THREE.RedFormat, THREE.FloatType);
+                    this.displacementTexture.minFilter = this.settings.filter === "nearest" ? THREE.NearestFilter : THREE.LinearFilter;
+                    this.displacementTexture.magFilter = this.settings.filter === "nearest" ? THREE.NearestFilter : THREE.LinearFilter;
+                    this.displacementTexture.needsUpdate = true;
+                    this.planeShaderMaterial.uniforms.displacementMap.value = this.displacementTexture;
+                    this.planeShaderMaterial.uniforms.rampTexture.value = this.gradientToTexture(this.gp);
+                    this.planeShaderMaterial.uniforms.displacementMapSize.value.set(size, size);
+                    this.planeShaderMaterial.uniforms.mean.value = this.settings.mean;
+                    this.planeShaderMaterial.uniforms.stdDev.value = this.settings.std_dev;
+                    this.planeShaderMaterial.uniforms.stdDev_mult.value = this.settings.StdDev_mult;
+                    this.planeShaderMaterial.uniforms.planeSize.value = this.settings.planeSize;
+                } else {
+                    this.displacementTexture.minFilter = this.settings.filter === "nearest" ? THREE.NearestFilter : THREE.LinearFilter;
+                    this.displacementTexture.magFilter = this.settings.filter === "nearest" ? THREE.NearestFilter : THREE.LinearFilter;
+                    this.displacementTexture.image.data = data;
+                    this.displacementTexture.needsUpdate = true;
+                }
+                this.planeShaderMaterial.uniforms.sampleOffset.value.set(this.sampleOffsetX, this.sampleOffsetZ);
+            }
+
+            updateDisplacementFromPoolWorker() {
+                if (!this.currentAssembledData) return;
+                const copy = new Float32Array(this.currentAssembledData);
+                this.updateDispWorker.postMessage({
+                    poolAssembledData: copy.buffer,
+                    sampleOffsetX: this.sampleOffsetX,
+                    sampleOffsetZ: this.sampleOffsetZ,
+                    planeSize: this.settings.planeSize,
+                    assembledSize: this.currentAssembledSize
+                }, [copy.buffer]);
+            }
+
+            setupWorkerListener() {
+                this.updateDispWorker.onmessage = (e) => {
+                    const outputBuffer = e.data.output;
+                    const computedY = new Float32Array(outputBuffer);
+                    const vertices = this.planeMesh.geometry.attributes.position.array;
+                    this.minZ = this.metadata.Mean - (this.settings.StdDev_mult * this.metadata.StdDev);
+                    this.maxZ = this.metadata.Mean + (this.settings.StdDev_mult * this.metadata.StdDev);
+                    for (let i = 0, len = computedY.length; i < len; i++) {
+                        const clipped = Math.max(this.minZ, Math.min(this.maxZ, computedY[i]));
+                        vertices[i * 3 + 1] = clipped;
+                    }
+                    this.planeMesh.geometry.attributes.position.needsUpdate = true;
+                    const data = this.currentAssembledData;
+                    const size = this.currentAssembledSize;
+                    function sampleLinear(data, size, u, v) {
+                        if (u < 0) u = 0;
+                        if (u > 1) u = 1;
+                        if (v < 0) v = 0;
+                        if (v > 1) v = 1;
+                        const x = u * (size - 1);
+                        const y = v * (size - 1);
+                        const x0 = Math.floor(x);
+                        const y0 = Math.floor(y);
+                        const x1 = Math.min(x0 + 1, size - 1);
+                        const y1 = Math.min(y0 + 1, size - 1);
+                        const dx = x - x0;
+                        const dy = y - y0;
+                        const c00 = data[y0 * size + x0];
+                        const c10 = data[y0 * size + x1];
+                        const c01 = data[y1 * size + x0];
+                        const c11 = data[y1 * size + x1];
+                        const c0 = c00 * (1.0 - dx) + c10 * dx;
+                        const c1 = c01 * (1.0 - dx) + c11 * dx;
+                        return c0 * (1.0 - dy) + c1 * dy;
+                    }
+                    const normalArray = new Float32Array(this.settings.planeSize * this.settings.planeSize * 3);
+                    if (this.settings.filter === "nearest") {
+                        for (let i = 0; i < this.settings.planeSize; i++) {
+                            for (let j = 0; j < this.settings.planeSize; j++) {
+                                const hC = computedY[i * this.settings.planeSize + j];
+                                const hL = computedY[i * this.settings.planeSize + Math.max(j - 1, 0)];
+                                const hR = computedY[i * this.settings.planeSize + Math.min(j + 1, this.settings.planeSize - 1)];
+                                const hU = computedY[Math.max(i - 1, 0) * this.settings.planeSize + j];
+                                const hD = computedY[Math.min(i + 1, this.settings.planeSize - 1) * this.settings.planeSize + j];
+                                const dX = hR - hL;
+                                const dZ = hU - hD;
+                                const nx = -dX;
+                                const ny = 1.0;
+                                const nz = -dZ;
+                                const len = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1.0;
+                                const invLen = 1.0 / len;
+                                const index = (i * this.settings.planeSize + j) * 3;
+                                normalArray[index] = nx * invLen;
+                                normalArray[index + 1] = ny * invLen;
+                                normalArray[index + 2] = nz * invLen;
+                            }
+                        }
+                    } else if (this.settings.filter === "linear") {
+                        for (let i = 0; i < this.settings.planeSize; i++) {
+                            for (let j = 0; j < this.settings.planeSize; j++) {
+                                const u = (j + this.sampleOffsetX) / size;
+                                const v = (i + this.sampleOffsetZ) / size;
+                                const oneOverPlaneSize = 1.0 / this.settings.planeSize;
+                                const hC = sampleLinear(data, size, u, v);
+                                const clipped = Math.max(this.minZ, Math.min(this.maxZ, hC));
+                                const posIndex = (i * this.settings.planeSize + j) * 3;
+                                vertices[posIndex + 1] = clipped;
+                                const hL = sampleLinear(data, size, u - oneOverPlaneSize, v);
+                                const hR = sampleLinear(data, size, u + oneOverPlaneSize, v);
+                                const hU = sampleLinear(data, size, u, v - oneOverPlaneSize);
+                                const hD = sampleLinear(data, size, u, v + oneOverPlaneSize);
+                                const dX = hR - hL;
+                                const dZ = hU - hD;
+                                let nx = -dX, ny = 1.0, nz = -dZ;
+                                const len = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1.0;
+                                nx /= len; ny /= len; nz /= len;
+                                const normalIndex = posIndex;
+                                normalArray[normalIndex] = nx;
+                                normalArray[normalIndex + 1] = ny;
+                                normalArray[normalIndex + 2] = nz;
+                            }
+                        }
+                    }
+                    this.planeMesh.geometry.deleteAttribute("normal");
+                    this.planeMesh.geometry.setAttribute("normal", new THREE.Float32BufferAttribute(normalArray, 3));
+                    this.planeMesh.geometry.attributes.normal.needsUpdate = true;
+                    /*this.planeMesh.scale.y = 1/1000;*/
+                    this.updateGradientTexture();
+                    this._scheduleRedraw();
+
+                };
+            }
+
+            updateDisplacement() {
+                // GPU path is synchronous
+                if (this.settings.useGPU) {
+
+                    this.updateDisplacementTextureFromData(this.snapshotRawData, this.settings.planeSize);
+
+
+                    return Promise.resolve();
+                } else {
+                    // CPU path via worker – return a promise that resolves when mesh is updated
+                    return new Promise(resolve => {
+                        this.updateDispWorker.onmessage = e => {
+                            const t1 = performance.now();
+                            //console.log(`[${this.name}] Received displacement update from worker. Time since post: ${(t1 - postTime).toFixed(2)} ms`);
+                            const outputBuffer = e.data.output;
+                            const computedY = new Float32Array(outputBuffer);
+                            const vertices = this.planeMesh.geometry.attributes.position.array;
+
+                            // Recompute min/max based on current StdDev_mult
+                            this.minZ = this.metadata.Mean - (this.settings.StdDev_mult * this.metadata.StdDev);
+                            this.maxZ = this.metadata.Mean + (this.settings.StdDev_mult * this.metadata.StdDev);
+
+                            // Update Y position of each vertex
+                            for (let i = 0, len = computedY.length; i < len; i++) {
+                                const clipped = Math.max(this.minZ, Math.min(this.maxZ, computedY[i]));
+                                vertices[i * 3 + 1] = clipped;
+                            }
+                            this.planeMesh.geometry.attributes.position.needsUpdate = true;
+
+                            // Recompute normals
+                            const data = this.currentAssembledData;
+                            const size = this.currentAssembledSize;
+                            function sampleLinear(data, size, u, v) {
+                                if (u < 0) u = 0;
+                                if (u > 1) u = 1;
+                                if (v < 0) v = 0;
+                                if (v > 1) v = 1;
+                                const x = u * (size - 1);
+                                const y = v * (size - 1);
+                                const x0 = Math.floor(x);
+                                const y0 = Math.floor(y);
+                                const x1 = Math.min(x0 + 1, size - 1);
+                                const y1 = Math.min(y0 + 1, size - 1);
+                                const dx = x - x0;
+                                const dy = y - y0;
+                                const c00 = data[y0 * size + x0];
+                                const c10 = data[y0 * size + x1];
+                                const c01 = data[y1 * size + x0];
+                                const c11 = data[y1 * size + x1];
+                                const c0 = c00 * (1.0 - dx) + c10 * dx;
+                                const c1 = c01 * (1.0 - dx) + c11 * dx;
+                                return c0 * (1.0 - dy) + c1 * dy;
+                            }
+                            const normalArray = new Float32Array(this.settings.planeSize * this.settings.planeSize * 3);
+
+                            if (this.settings.filter === "nearest") {
+                                for (let i = 0; i < this.settings.planeSize; i++) {
+                                    for (let j = 0; j < this.settings.planeSize; j++) {
+                                        const hC = computedY[i * this.settings.planeSize + j];
+                                        const hL = computedY[i * this.settings.planeSize + Math.max(j - 1, 0)];
+                                        const hR = computedY[i * this.settings.planeSize + Math.min(j + 1, this.settings.planeSize - 1)];
+                                        const hU = computedY[Math.max(i - 1, 0) * this.settings.planeSize + j];
+                                        const hD = computedY[Math.min(i + 1, this.settings.planeSize - 1) * this.settings.planeSize + j];
+                                        const dX = hR - hL;
+                                        const dZ = hU - hD;
+                                        const nx = -dX;
+                                        const ny = 1.0;
+                                        const nz = -dZ;
+                                        const len2 = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1.0;
+                                        const invLen = 1.0 / len2;
+                                        const index = (i * this.settings.planeSize + j) * 3;
+                                        normalArray[index] = nx * invLen;
+                                        normalArray[index + 1] = ny * invLen;
+                                        normalArray[index + 2] = nz * invLen;
+                                    }
+                                }
+                            } else /* linear filter */ {
+                                for (let i = 0; i < this.settings.planeSize; i++) {
+                                    for (let j = 0; j < this.settings.planeSize; j++) {
+                                        const u = (j + this.sampleOffsetX) / size;
+                                        const v = (i + this.sampleOffsetZ) / size;
+                                        const oneOverPlaneSize = 1.0 / this.settings.planeSize;
+                                        const hC = sampleLinear(data, size, u, v);
+                                        const clipped = Math.max(this.minZ, Math.min(this.maxZ, hC));
+                                        const posIndex = (i * this.settings.planeSize + j) * 3;
+                                        vertices[posIndex + 1] = clipped;
+                                        const hL = sampleLinear(data, size, u - oneOverPlaneSize, v);
+                                        const hR = sampleLinear(data, size, u + oneOverPlaneSize, v);
+                                        const hU = sampleLinear(data, size, u, v - oneOverPlaneSize);
+                                        const hD = sampleLinear(data, size, u, v + oneOverPlaneSize);
+                                        const dX = hR - hL;
+                                        const dZ = hU - hD;
+                                        let nx = -dX, ny = 1.0, nz = -dZ;
+                                        const len3 = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1.0;
+                                        nx /= len3; ny /= len3; nz /= len3;
+                                        const normalIndex = posIndex;
+                                        normalArray[normalIndex] = nx;
+                                        normalArray[normalIndex + 1] = ny;
+                                        normalArray[normalIndex + 2] = nz;
+                                    }
+                                }
+                            }
+
+                            this.planeMesh.geometry.deleteAttribute("normal");
+                            this.planeMesh.geometry.setAttribute("normal", new THREE.Float32BufferAttribute(normalArray, 3));
+                            this.planeMesh.geometry.attributes.normal.needsUpdate = true;
+
+                            // Finally, update your color gradient
+                            this.updateGradientTexture();
+
+                            this._scheduleRedraw();
+
+                            //console.log(`[${this.name}] Mesh geometry updated (CPU)`);
+                            resolve();
+                        };
+
+                        const postTime = performance.now();
+                        //console.log(`[${this.name}] Posting to displacement worker at ${postTime.toFixed(2)}`);
+
+                        // Post the assembled data to the worker
+                        const copy = new Float32Array(this.currentAssembledData);
+                        this.updateDispWorker.postMessage({
+                            poolAssembledData: copy.buffer,
+                            sampleOffsetX: this.sampleOffsetX,
+                            sampleOffsetZ: this.sampleOffsetZ,
+                            planeSize: this.settings.planeSize,
+                            assembledSize: this.currentAssembledSize
+                        }, [copy.buffer]);
+                    });
+                }
+            }
+
+
+            createUpdateWorker() {
+                const workerCode = `
+          self.onmessage = function(e) {
+            const { poolAssembledData, sampleOffsetX, sampleOffsetZ, planeSize, assembledSize } = e.data;
+            const poolData = new Float32Array(poolAssembledData);
+            const output = new Float32Array(planeSize * planeSize);
+            function mod(n, m) { return ((n % m) + m) % m; }
+            for (let i = 0; i < planeSize; i++) {
+              const row = mod(i + sampleOffsetZ, assembledSize);
+              const rowOffset = row * assembledSize;
+              for (let j = 0; j < planeSize; j++) {
+                const col = mod(j + sampleOffsetX, assembledSize);
+                const sampleIndex = rowOffset + col;
+                output[i * planeSize + j] = poolData[sampleIndex];
+              }
+            }
+            self.postMessage({ output: output.buffer });
+          };
+        `;
+                const blob = new Blob([workerCode], { type: "application/javascript" });
+                return new Worker(URL.createObjectURL(blob));
+            }
+
+            cloneTileCanvas(sourceCanvas) {
+                // ... (keep this function as is) ...
+                const newCanvas = document.createElement('canvas');
+                newCanvas.className = 'tile';
+                newCanvas.width = sourceCanvas.width;
+                newCanvas.height = sourceCanvas.height;
+                const ctx = newCanvas.getContext('2d');
+                // Check if source has content before drawing
+                if (sourceCanvas.dataset.loaded === 'true' || sourceCanvas.dataset.blank === 'true') {
+                    ctx.drawImage(sourceCanvas, 0, 0);
+                }
+                // Copy floatData if it exists
+                newCanvas.floatData = sourceCanvas.floatData ? new Float32Array(sourceCanvas.floatData) : new Float32Array(tileSize * tileSize);
+                newCanvas.dataset.loaded = sourceCanvas.dataset.loaded || 'false';
+                newCanvas.dataset.blank = sourceCanvas.dataset.blank || 'false'; // Track blank tiles
+                return newCanvas;
+            }
+
+
+            // ** REVISED renderTiles with Batching **
+            async renderTiles() {
+
+                // If a batch request is already in flight for this visualizer, cancel it or let it finish?
+                // For simplicity, let's assume the new request supersedes the old one.
+                // A more robust approach might use request IDs or AbortController.
+                if (this.pendingTileBatch) {
+                    // console.log(`Cancelling previous batch request for ${this.name}`);
+                    // If using AbortController, signal abort here.
+                    // For now, we just overwrite the pending promise.
+                }
+
+                // 1) Clear out any existing tiles from the map container
+                // Use this.mapContainer if it's the direct parent of tiles, otherwise this.map
+                const mapElement = this.map;
+                mapElement.innerHTML = '';
+
+                // 2) Compute tile grid bounds based on current zoom and offset
+                const containerWidth = this.settings.planeSize; // Use the visualizer's planeSize
+                const containerHeight = this.settings.planeSize;
+                const currentZoom = this.zoom; // Use the visualizer's current zoom
+                const currentOffset = this.offset; // Use the visualizer's current offset
+
+                if (currentZoom === undefined || !currentOffset) {
+                    console.error("Zoom or offset undefined for", this.name);
+                    return;
+                }
+
+                const numTiles = Math.pow(2, currentZoom);
+                const startX = Math.floor(-currentOffset.x / tileSize);
+                const startY = Math.floor(-currentOffset.y / tileSize);
+                const endX = Math.ceil((containerWidth - currentOffset.x) / tileSize);
+                const endY = Math.ceil((containerHeight - currentOffset.y) / tileSize);
+
+                // --- Metadata Bounds Check ---
+                // Calculate the valid tile range for the *current zoom* based on metadata
+                let validTxMin = 0, validTxMax = numTiles - 1, validTyMin = 0, validTyMax = numTiles - 1;
+                let dataExistsAtThisZoom = true;
+
+                if (this.metadata && this.metadata.width && this.metadata.height) {
+                    if (currentZoom > this.maxZoom) {
+                        // If current zoom exceeds dataset's maxZoom, no data exists
+                        dataExistsAtThisZoom = false;
+                    } else {
+                        const origW = this.metadata.width;
+                        const origH = this.metadata.height;
+                        const n = Math.pow(2, currentZoom);
+                        const mosaicSize = tileSize * n;
+
+                        // Calculate scale and offset as done in the python script
+                        // Determine if we should use downsampling or allow upsampling logic
+                        let scale;
+                        if (currentZoom < this.maxZoom) {
+                            // Downsample only calculation
+                            scale = Math.min(1.0, mosaicSize / origW, mosaicSize / origH);
+                        } else {
+                            // Allow upsampling calculation (relevant if maxZoom calculation differs slightly)
+                            scale = Math.min(mosaicSize / origW, mosaicSize / origH);
+                        }
+
+                        const sw = origW * scale;
+                        const sh = origH * scale;
+                        const offX = (mosaicSize - sw) / 2;
+                        const offY = (mosaicSize - sh) / 2;
+
+                        // Calculate the tile indices that contain actual data
+                        validTxMin = Math.max(0, Math.floor(offX / tileSize));
+                        validTxMax = Math.min(n - 1, Math.floor((offX + sw - 1) / tileSize));
+                        validTyMin = Math.max(0, Math.floor(offY / tileSize));
+                        validTyMax = Math.min(n - 1, Math.floor((offY + sh - 1) / tileSize));
+
+                        // If calculated range is invalid (e.g., min > max), no data exists
+                        if (validTxMin > validTxMax || validTyMin > validTyMax) {
+                            dataExistsAtThisZoom = false;
+                        }
+                    }
+                } else {
+                    console.warn(`Metadata missing for bounds check on ${this.name}. Assuming all tiles might exist.`);
+                }
+                // --- End Metadata Bounds Check ---
+
+
+                const batchToFetch = [];
+                const tilePlacementPromises = [];
+
+                for (let i = startX; i <= endX; i++) {
+                    const tileX = mod(i, numTiles);
+                    const posX = Math.round(i * tileSize + currentOffset.x);
+                    for (let j = startY; j <= endY; j++) {
+                        const tileY = mod(j, numTiles);
+                        const posY = Math.round(j * tileSize + currentOffset.y);
+                        const cacheKey = `${this.folder}/${currentZoom}/${tileX}/${tileY}`;
+
+                        const tileShouldExist = dataExistsAtThisZoom &&
+                            tileX >= validTxMin && tileX <= validTxMax &&
+                            tileY >= validTyMin && tileY <= validTyMax;
+
+                        if (!tileShouldExist) {
+                            // --- Create Blank Tile ---
+                            const blankCanvas = document.createElement('canvas');
+                            blankCanvas.className = 'tile';
+                            blankCanvas.width = tileSize;
+                            blankCanvas.height = tileSize;
+                            blankCanvas.style.left = posX + 'px';
+                            blankCanvas.style.top = posY + 'px';
+                            blankCanvas.floatData = new Float32Array(tileSize * tileSize).fill(NaN); // Use NaN for blank
+                            blankCanvas.dataset.blank = 'true'; // Mark as intentionally blank
+                            mapElement.appendChild(blankCanvas);
+                            // Optionally cache blank tiles if needed frequently
+                            // if (!tileCache.has(cacheKey)) tileCache.set(cacheKey, blankCanvas);
+                            tilePlacementPromises.push(Promise.resolve()); // Represents immediate completion
+                            continue; // Move to the next tile
+                        }
+
+                        // --- Check 2: Is the tile already in the cache? ---
+                        if (tileCache.has(cacheKey)) {
+                            // --- Use Cached Tile ---
+                            const cachedCanvas = tileCache.get(cacheKey);
+                            const tile = cachedCanvas;
+                            tile.style.left = posX + 'px';
+                            tile.style.top = posY + 'px';
+                            mapElement.appendChild(tile);
+                            //console.log(mapElement);
+                            tilePlacementPromises.push(Promise.resolve()); // Cached tile is ready immediately
+                        } else {
+                            // --- Needs Fetching ---
+                            // Store necessary info for the batch promise's .then() block
+                            batchToFetch.push({
+                                key: cacheKey,
+                                url: `${this.folder}/${currentZoom}/${tileX}/${tileY}.lz4`,
+                                posX: posX,
+                                posY: posY
+                            });
+                            // A promise for *this specific tile* will be created *after* the batch fetch resolves
+                        }
+                    }
+                }
+
+                // 3) Send the batch to the worker pool if needed
+                // --- Group fetches into batches (optional but good practice) ---
+                const BATCH_SIZE = 1; // Adjust as needed
+                const batchFetchPromises = [];
+
+                for (let b = 0; b < batchToFetch.length; b += BATCH_SIZE) {
+                    const currentBatchInfo = batchToFetch.slice(b, b + BATCH_SIZE);
+
+                    if (currentBatchInfo.length > 0) {
+                        // Create a promise that represents fetching AND processing this batch
+                        const batchPromise = lz4Pool.post({ batch: currentBatchInfo }, [])
+                            .then(response => {
+                                const { decompressedTiles } = response;
+
+                                currentBatchInfo.forEach(tileInfo => {
+                                    const { key, posX, posY } = tileInfo;
+                                    const decompressedBuffer = decompressedTiles ? decompressedTiles[key] : null;
+
+                                    const canvas = document.createElement('canvas');
+                                    canvas.width = tileSize;
+                                    canvas.height = tileSize;
+                                    canvas.className = 'tile';
+                                    canvas.style.left = posX + 'px';
+                                    canvas.style.top = posY + 'px';
+
+                                    if (decompressedBuffer && decompressedBuffer.byteLength === tileSize * tileSize * 4) {
+                                        try {
+                                            const floatData = new Float32Array(decompressedBuffer);
+                                            canvas.floatData = floatData;
+                                            canvas.dataset.loaded = 'true';
+                                        } catch (e) {
+                                            console.error(`[${this.name}] Error processing buffer for tile ${key}:`, e);
+                                            canvas.floatData = new Float32Array(tileSize * tileSize).fill(NaN);
+                                            canvas.dataset.loaded = 'false';
+                                        }
+                                    } else {
+                                        canvas.floatData = new Float32Array(tileSize * tileSize).fill(NaN);
+                                        canvas.dataset.loaded = 'false';
+                                        canvas.dataset.blank = 'true';
+                                    }
+
+                                    mapElement.appendChild(canvas);
+                                    tileCache.set(key, canvas);
+                                });
+                            });
+
+                        batchFetchPromises.push(batchPromise);
+                    }
+                }
+
+                const allOperations = [...tilePlacementPromises, ...batchFetchPromises];
+
+                try {
+
+                    (async () => {
+
+                        await Promise.all(allOperations);
+                        //console.log(`--- All tiles loaded for ${this.name} ---`);
+
+                        await new Promise(r => requestAnimationFrame(r));
+
+                        this._scheduleRedraw();
+
+
+                        //console.log(`--- _scheduleRedraw has been called for ${this.name} ---`);
+
+                        return this.pendingTileBatch;
+                    })();
+
+
+                } catch (error) {
+                    console.error(`[${this.name}] Error during renderTiles tile operations:`, error);
+                    this.pendingTileBatch = null; // Ensure cleanup on error
+                }
+
+            }
+
+
+
+
+
+            // Modified updateLUTTexture - ONLY UPDATES
+            updateLUTTexture() {
+                const gl = this.gl;
+                // Check if texture exists (should have been created in init)
+                if (!gl || !this.lutTex) {
+                    console.warn(`[${this.name}] updateLUTTexture skipped: GL context or lutTex not ready.`);
+                    return;
+                }
+                if (!this.gp) { /* ... Grapick check ... */ return; }
+
+                const gradTex = this.gradientToTexture(this.gp);
+                if (!gradTex || !gradTex.image) { /* ... gradient check ... */ return; }
+                const gradCanvas = gradTex.image;
+                const ctx = gradCanvas.getContext("2d");
+                if (!ctx) { /* ... context check ... */ return; }
+                const imageData = ctx.getImageData(0, 0, 1, 256).data;
+
+                try {
+                    // console.log(`[${this.name}] Updating existing LUT texture.`); // Less noisy
+                    gl.bindTexture(gl.TEXTURE_2D, this.lutTex);
+                    let err = gl.getError(); if (err !== gl.NO_ERROR) console.error(`[${this.name}] WebGL Error before LUT texSubImage2D:`, err);
+                    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 1, 256, gl.RGBA, gl.UNSIGNED_BYTE, imageData);
+                    err = gl.getError(); if (err !== gl.NO_ERROR) console.error(`[${this.name}] WebGL Error *after* LUT texSubImage2D:`, err);
+                    gl.bindTexture(gl.TEXTURE_2D, null); // Unbind
+                    // console.log(`[${this.name}] LUT texture updated.`);
+                } catch (e) {
+                    console.error(`[${this.name}] EXCEPTION during updateLUTTexture update:`, e);
+                }
+            }
+
+
+            updateElevationTexture() {
+                const gl = this.gl;
+                if (!gl) return;
+
+                const size = this.settings.planeSize;
+
+                // — free any previous allocation so the new one can actually grow —
+                if (this.elevationTex) {
+                    gl.deleteTexture(this.elevationTex);
+                    this.elevationTex = null;
+                }
+
+                // — create & bind a fresh texture —
+                this.elevationTex = gl.createTexture();
+                gl.bindTexture(gl.TEXTURE_2D, this.elevationTex);
+
+                gl.texImage2D(
+                    gl.TEXTURE_2D,
+                    0,                 // mip level
+                    gl.R32F,           // internal format
+                    size, size,        // width, height
+                    0,                 // border
+                    gl.RED,            // format
+                    gl.FLOAT,          // type
+                    null               // no initial data
+                );
+
+                // — set filtering & wrap (NEAREST is important for exact lookup) —
+                gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+                gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+                gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+                gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
+                gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+
+                gl.texStorage2D(
+                    gl.TEXTURE_2D,
+                    1,             // levels
+                    gl.R32F,       // internal format
+                    size, size     // width, height
+                );
+
+                gl.texSubImage2D(
+                    gl.TEXTURE_2D,
+                    0,
+                    0, 0,
+                    size, size,
+                    gl.RED, gl.FLOAT,
+                    this.snapshotRawData
+                );
+
+
+                // — unbind —
+                gl.bindTexture(gl.TEXTURE_2D, null);
+            }
+
+
+
+            renderRawSnapshot() {
+
+                const N = this.settings.planeSize;
+                const data = this.snapshotRawData;
+                // Ensure this uses the correct map element where tiles are appended
+                const mapElement = this.map;
+                const tiles = mapElement.querySelectorAll('.tile');
+                const regionSize = this.settings.planeSize;
+
+                //console.log(`[${this.name}] renderRawSnapshot started. Found ${tiles.length} tile elements.`);
+                this.snapshotRawData.fill(0);
+
+                const regionX0 = 0; // Snapshot region starts at 0,0 relative to the planeMesh/container
+                const regionY0 = 0;
+                const regionX1 = regionSize;
+                const regionY1 = regionSize;
+
+                let pixelsWritten = 0;
+
+                tiles.forEach(tile => {
+                    // Ensure tile has valid floatData and is not marked as blank due to being outside bounds
+                    if (!tile.floatData /*|| tile.dataset.blank === 'true'*/) {
+                        // Skip tiles that are intentionally blank or failed to load properly
+                        //console.log(`[${this.name}] Skipping tile (no floatData or blank):`, tile.style.left, tile.style.top);
+                        return;
+                    }
+
+                    // tileLeft/Top are the positions of the tile *within the mapElement container*
+                    const tileLeft = parseFloat(tile.style.left);
+                    const tileTop = parseFloat(tile.style.top);
+
+                    // No need for tileRight/Bottom, iterate over the *intersection* area directly
+
+                    // Determine the intersection bounds in mapElement coordinates
+                    const ix0 = Math.max(tileLeft, regionX0);
+                    const iy0 = Math.max(tileTop, regionY0);
+                    const ix1 = Math.min(tileLeft + tile.width, regionX1);
+                    const iy1 = Math.min(tileTop + tile.height, regionY1);
+
+                    // Iterate over the pixels of the *snapshot* that fall within this tile's intersection area
+                    for (let snapY = Math.floor(iy0); snapY < Math.floor(iy1); snapY++) {
+                        // Ensure snapY is within the snapshot bounds [0, regionSize-1]
+                        if (snapY < 0 || snapY >= regionSize) continue;
+
+                        for (let snapX = Math.floor(ix0); snapX < Math.floor(ix1); snapX++) {
+                            // Ensure snapX is within the snapshot bounds [0, regionSize-1]
+                            if (snapX < 0 || snapX >= regionSize) continue;
+
+                            // Calculate the corresponding pixel coordinates *within the tile*
+                            const localX = Math.floor(snapX - tileLeft);
+                            const localY = Math.floor(snapY - tileTop);
+
+                            // Ensure local coords are within the tile's bounds [0, tileSize-1]
+                            if (localX < 0 || localX >= tileSize || localY < 0 || localY >= tileSize) continue;
+
+
+                            // Calculate indices for both snapshot and tile data arrays
+                            const tileIndex = localY * tileSize + localX;
+                            const snapshotIndex = snapY * regionSize + snapX; // Note: snapY, snapX are already relative to region 0,0
+
+                            // Check if the tile data index is valid before accessing
+                            if (tileIndex >= 0 && tileIndex < tile.floatData.length) {
+                                this.snapshotRawData[snapshotIndex] = tile.floatData[tileIndex];
+                                pixelsWritten++;
+                            } else {
+                                // This shouldn't happen with the boundary checks, but good for safety
+                                // console.warn("Invalid tile index calculated:", tileIndex, "for tile at", tileLeft, tileTop);
+                            }
+                        }
+                    }
+                });
+
+                // Check if any data was actually written
+                const firstTen = this.snapshotRawData.slice(0, 10);
+                const hasData = firstTen.some(val => !isNaN(val));
+                //console.log(`[${this.name}] renderRawSnapshot finished. Pixels written: ${pixelsWritten}. Has data: ${hasData}. Sample:`, firstTen);
+
+                this.currentAssembledData = this.snapshotRawData;
+                this.currentAssembledSize = this.settings.planeSize;
+
+                const md = this.metadata;
+                const mosaicSize = tileSize * Math.pow(2, this.zoom);
+                const scale = mosaicSize / md.width;
+                const scaledH = md.height * scale;
+                const bandMinY = (mosaicSize - scaledH) / 2;      // top padding
+                const bandMaxY = bandMinY + scaledH;             // bottom of data
+
+                // 2) For each row in snapshot, compute its mosaic Y and zero‐out if outside band:
+                for (let row = 0; row < N; row++) {
+                    // convert snapshot‐row → mosaic‐row by undoing offset.y
+                    const mosaicY = row - this.offset.y;
+                    if (mosaicY < bandMinY || mosaicY >= bandMaxY) {
+                        const base = row * N;
+                        for (let col = 0; col < N; col++) {
+                            data[base + col] = 0;
+                        }
+                    }
+                }
+
+                //Optional: Fill remaining NaN values if necessary (e.g., with mean or a default value)
+                for (let i = 0; i < this.snapshotRawData.length; i++) {
+                    if (isNaN(this.snapshotRawData[i])) {
+                        this.snapshotRawData[i] = this.settings.mean || 0; // Example: fill with mean
+                    }
+                }
+
+
+                this.currentAssembledData = this.snapshotRawData;
+                this.currentAssembledSize = this.settings.planeSize;
+
+                const mid = Math.floor(this.settings.planeSize / 2);                // 512
+                const idx = mid * this.settings.planeSize + mid;                    // row=512, col=512
+                this.mainValue = this.snapshotRawData[idx];   // single Float32 at center
+
+                // This function *only* reads from tiles into the snapshot.
+                // The actual update of textures/meshes happens in _doRedraw / _scheduleRedraw
+            }
+
+            /**
+ * Rebuild everything at a new mesh‐grid resolution.
+ */
+            setPlaneSize(newSize) {
+                this.settings.planeSize = newSize;
+
+                // Recreate geometry
+                this.planeGeometry.dispose();
+                this.planeShaderGeometry.dispose();
+                this.planeGeometry = new THREE.PlaneGeometry(newSize, newSize, newSize - 1, newSize - 1);
+                this.planeShaderGeometry = this.planeGeometry.clone();
+
+                this.planeGeometry.applyMatrix4(new THREE.Matrix4().makeRotationX(-Math.PI / 2));
+                this.planeShaderGeometry.applyMatrix4(new THREE.Matrix4().makeRotationX(-Math.PI / 2));
+
+                this.planeMesh.geometry = this.planeGeometry;
+                this.planeShaderMesh.geometry = this.planeShaderGeometry;
+
+                // Recreate displacement texture
+                const gl = this.gl;
+
+                if (this.elevationTex) {
+                    gl.deleteTexture(this.elevationTex);
+                }
+
+                this.elevationTex = gl.createTexture();
+                gl.bindTexture(gl.TEXTURE_2D, this.elevationTex);
+
+                gl.texStorage2D(gl.TEXTURE_2D, 1, gl.R32F, newSize, newSize);
+
+                gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+                gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+                gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+                gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
+                gl.bindTexture(gl.TEXTURE_2D, null);
+
+                // Reallocate snapshot data buffer
+                this.snapshotRawData = new Float32Array(newSize * newSize);
+
+                // Shader uniform update
+                this.planeShaderMaterial.uniforms.planeSize.value = newSize;
+
+                // === CRITICAL FIX FOR MINI-MAP START ===
+
+                // Update scaleFactor and map dimensions
+                scaleFactor = 1.0 / (newSize / tileSize);
+
+                this.mapController.style.width = `${newSize}px`;
+                this.mapController.style.height = `${newSize}px`;
+                this.mapController.style.transform = `scale(${scaleFactor})`;
+
+                this.mapContainer.style.width = `${newSize}px`;
+                this.mapContainer.style.height = `${newSize}px`;
+
+                // Resize mini-map canvas itself
+                this.map.width = newSize;
+                this.map.height = newSize;
+
+                // Reset WebGL viewport explicitly
+                gl.viewport(0, 0, newSize, newSize);
+
+                // === CRITICAL FIX FOR MINI-MAP END ===
+
+                // Re-render immediately
+                this.renderTiles();
+                this.updateDisplacementTextureFromData(this.snapshotRawData, newSize);
+
+                this._scheduleRedraw();
+            }
+
+
+
+
+        };
+
+
+        /*
+                for (const dsConfig of datasetPool) {
+                    const vis = new DatasetVisualizer(dsConfig);
+                    visualizers.push(vis);
+                }
+        */
+
+        const loadAllDatasetsPromise = (async function loadAllDatasets() {
+            /*dragHack = setInterval(
+                () => updateFromLatLon(globalSettings.currentDataset, globalSettings.lat, globalSettings.lon),
+                2500
+            );
+            */
+
+            // 1) Init all in parallel
+            const initPromises = datasetPool.map(dsConfig => {
+                const vis = new DatasetVisualizer(dsConfig);
+                visualizers.push(vis);
+                return vis.init(); // Creates textures placeholders etc.
+            });
+            await Promise.all(initPromises);
+            //console.log("--- All initializations complete ---");
+
+            // Optional: Wake-up frame (might be redundant now, but keep for safety)
+            // console.log("--- Requesting a single wake-up animation frame ---");
+            // await new Promise(resolve => requestAnimationFrame(resolve));
+            // console.log("--- Wake-up animation frame passed ---");
+
+            // 2) Then do the first renderTiles in PARALLEL
+            //console.log("--- Starting parallel initial renderTiles ---");
+            const renderPromises = visualizers.map(vis => {
+                //console.log(`--- Calling renderTiles for ${vis.name} ---`);
+                return vis.renderTiles(); // This internally uses IIAFE to schedule _doRedraw
+            });
+            await Promise.all(renderPromises); // Wait for all calls to return (might be fast in FF)
+            //console.log("--- All parallel initial renderTiles calls returned ---");
+
+            // *** Force one render AFTER tile requests initiated ***
+            //console.log("--- Forcing one initial render AFTER loadAllDatasets ---");
+
+            try {
+                renderer.render(scene, camera);
+
+                const data1 = visualizers.find(v => v.name === "GEBCO_2024");
+                const data2 = visualizers.find(v => v.name === "vgg_smooth_Oct16");
+
+                if (data1 && data2) {
+                    // Set GEBCO to compare with VGG
+                    data1.settings.compareWith = data2.name;
+                    data1.compareWithController.setValue(data2.name);
+                    data1.updateClipping();
+
+                    // Set VGG to compare with GEBCO
+                    data2.settings.compareWith = data1.name;
+                    data2.compareWithController.setValue(data1.name);
+                    data2.updateClipping();
+                }
+            } catch (e) {
+                //console.error("Error during forced initial render:", e);
+            }
+
+
+        })().then(() => {
+            // *** Start the main animation loop AFTER loadAllDatasets finishes ***
+            //console.log("--- Starting main animation loop ---");
+
+            animate();
+        }).catch(err => {
+            console.error("Error during loadAllDatasets:", err);
+            // Optionally start animate loop even on error?
+            // console.log("--- Starting main animation loop despite error ---");
+            // animate();
+        });
+
+        // ——————————————————————————————————————————————
+        // LRU cache wrapper to limit tileCache size
+        // ——————————————————————————————————————————————
+        class LRUCache {
+            constructor(limit) {
+                this.limit = limit;
+                this.cache = new Map();
+            }
+            get(key) {
+                if (!this.cache.has(key)) return undefined;
+                const val = this.cache.get(key);
+                // re-insert to mark as most‐recently used
+                this.cache.delete(key);
+                this.cache.set(key, val);
+                return val;
+            }
+            set(key, val) {
+                if (this.cache.has(key)) {
+                    // update existing entry
+                    this.cache.delete(key);
+                } else if (this.cache.size >= this.limit) {
+                    // evict least‐recently used (first item in insertion order)
+                    const oldestKey = this.cache.keys().next().value;
+                    this.cache.delete(oldestKey);
+                }
+                this.cache.set(key, val);
+            }
+            has(key) { return this.cache.has(key); }
+            delete(key) { return this.cache.delete(key); }
+            clear() { this.cache.clear(); }
+        }
+
+        const MAX_CACHE_SIZE = 128;  // ← adjust this threshold as needed
+
+        const tileCache = new LRUCache(MAX_CACHE_SIZE);
+
+        const snapWidth = globalSettings.planeSize, snapHeight = globalSettings.planeSize;
+        let snapshotRawData = new Float32Array(snapWidth * snapHeight);
+        window.snapshotRawData = snapshotRawData;
+
+        function mod(a, b) {
+            return ((a % b) + b) % b;
+        }
+
+        function initOffset() {
+            const containerWidth = planeSize;
+            const containerHeight = planeSize;
+            const worldSize = tileSize * Math.pow(2, zoom);
+            globalSettings.lockedOffset = {
+                x: (containerWidth - worldSize) / 2,
+                y: (containerHeight - worldSize) / 2
+            };
+        }
+        /*
+                var stats = new Stats();
+                stats.showPanel(0); // 0: fps, 1: ms, 2: mb, 3+: custom
+                document.body.appendChild(stats.dom);
+        
+                // move it to the top-right
+                stats.dom.style.position = 'absolute';
+                stats.dom.style.top = '0px';
+                stats.dom.style.right = '0px';
+                // clear out the default left (if any)
+                stats.dom.style.left = 'auto';
+        */
+
+        function animate() {
+            //stats.begin();
+
+            requestAnimationFrame(animate);
+            renderer.render(scene, camera);
+
+            //stats.end();
+
+        }
+        //animate();
+
+        DatasetVisualizer.prototype.setTileZoom = function (targetZoom) {
+            // no-op if already at desired zoom
+            if (targetZoom === zoom) return;
+
+            // How many wheel “steps” we need (+1 for zoom out, –1 for zoom in)
+            const steps = targetZoom - zoom;
+            const direction = steps > 0 ? -1 : 1;
+            const count = Math.abs(steps);
+
+            // Compute a pivot point (here: the center of the canvas)
+            const rect = this.map.getBoundingClientRect();
+            const clientX = rect.left + rect.width / 2;
+            const clientY = rect.top + rect.height / 2;
+
+            // Fire one synthetic WheelEvent per zoom level change
+            for (let i = 0; i < count; i++) {
+                const fake = new WheelEvent('wheel', {
+                    deltaY: direction * 100,   // match large enough delta to trigger one tick
+                    clientX,
+                    clientY,
+                    bubbles: true,
+                    cancelable: true
+                });
+                this.map.dispatchEvent(fake);
+            }
+        };
+
+        window.addEventListener('resize', onWindowResize);
+
+        function onWindowResize() {
+            const w = sceneContainer.clientWidth;
+            const h = sceneContainer.clientHeight;
+            camera.aspect = w / h;
+            camera.updateProjectionMatrix();
+            renderer.setSize(w, h);
+        }
+        /*
+                function onWindowResize() {
+                    const width = window.innerWidth;
+                    const height = window.innerHeight;
+        
+                    camera.aspect = width / height;
+                    camera.updateProjectionMatrix();
+        
+                    renderer.setSize(width, height);
+                }
+        */
+        window.addEventListener('beforeunload', () => {
+            // 1. Terminate LZ4 workers
+            lz4Pool.workers.forEach(w => w.terminate());
+            // 2. Clear tile cache
+            tileCache.clear();
+            // 3. Dispose Three.js scene
+            scene.traverse(o => {
+                if (o.isMesh) {
+                    o.geometry.dispose();
+                    o.material.dispose();
+                }
+            });
+            renderer.dispose();
+            // 4. Lose the WebGL context (three.js)
+            const ext = renderer.getContext().getExtension('WEBGL_lose_context');
+            if (ext) ext.loseContext();
+            // 5. Remove event listeners (drag, wheel, stats loop, profiling)
+            //    e.g. clearInterval(profileIntervalId); stats.dom.remove();
+        });
+
+
+    </script>
+</body>
+
+</html>

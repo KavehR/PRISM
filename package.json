@@ -1,0 +1,70 @@
+{
+  "name": "prism",
+  "version": "1.0.0-alpha",
+  "description": "Platform for Real-time Interactive Scientific Multi-dimensional visualization",
+  "main": "src/core/PrismApp.js",
+  "type": "module",
+  "scripts": {
+    "dev": "http-server -p 8080 -c-1",
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "lint": "eslint src/**/*.js",
+    "format": "prettier --write \"src/**/*.{js,json,md}\"",
+    "build": "webpack --mode production",
+    "build:rollup": "rollup -c",
+    "serve": "http-server dist/ -p 3000"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/YOUR-USERNAME/prism.git"
+  },
+  "keywords": [
+    "scientific-visualization",
+    "oceanography",
+    "genomics",
+    "3d-rendering",
+    "webgl",
+    "threejs",
+    "volume-rendering",
+    "dem",
+    "erddap",
+    "kegg",
+    "ncbi",
+    "research"
+  ],
+  "author": "PRISM Project Contributors",
+  "license": "MIT",
+  "bugs": {
+    "url": "https://github.com/YOUR-USERNAME/prism/issues"
+  },
+  "homepage": "https://github.com/YOUR-USERNAME/prism#readme",
+  "devDependencies": {
+    "@rollup/plugin-commonjs": "^25.0.7",
+    "@rollup/plugin-node-resolve": "^15.2.3",
+    "@rollup/plugin-terser": "^0.4.4",
+    "eslint": "^8.57.0",
+    "http-server": "^14.1.1",
+    "playwright": "^1.57.0",
+    "prettier": "^3.2.5",
+    "rollup": "^4.12.0",
+    "webpack": "^5.90.3",
+    "webpack-cli": "^5.1.4"
+  },
+  "dependencies": {
+    "puppeteer": "^24.34.0",
+    "three": "^0.161.0"
+  },
+  "optionalDependencies": {
+    "jszip": "^3.10.1",
+    "lz4": "^0.6.5"
+  },
+  "engines": {
+    "node": ">=16.0.0",
+    "npm": ">=8.0.0"
+  },
+  "browserslist": [
+    "> 1%",
+    "last 2 versions",
+    "not dead",
+    "not ie <= 11"
+  ]
+}

@@ -1,0 +1,424 @@
+/* Main menu container */
+#menu
+{
+    display: flex;
+    padding: 0;
+    margin: 0;
+    background-color: #000;
+    list-style: none;
+    height: 30px;
+    /*width:100%;*/
+    line-height: 30px;
+    font-family: mainFont;
+    border: 0px;
+}
+
+/* Style top-level menu items */
+#menu>li
+{
+    position: relative;
+    margin-right: 20px;
+    list-style: none;
+}
+
+/* Increase padding and center text */
+#menu>li>a
+{
+    text-decoration: none;
+    color: #aaf;
+    padding: 0 30px;
+    /* Increased left and right padding */
+    display: block;
+    height: 100%;
+    /* Ensure the <a> fills the parent <li> */
+    box-sizing: border-box;
+    text-align: center;
+    /* Center the text */
+    background-color: #000;
+    /* Set default background color */
+}
+
+/* Hover effect on top-level menu items */
+#menu>li>a:hover
+{
+    background-color: #55f;
+}
+
+/* Active menu item */
+#menu>li>a.active
+{
+    background-color: #55f;
+}
+
+/* Style submenus */
+#menu li ul
+{
+    position: absolute;
+    top: 100%;
+    left: 0;
+    background-color: #000;
+    border: 1px solid #ccc;
+    padding: 0;
+    margin: 0;
+    list-style: none;
+    display: none;
+    /* Hidden by default */
+    z-index: 1000;
+}
+
+/* Style submenu items */
+#menu li ul li
+{
+    list-style: none;
+}
+
+#menu li ul li a
+{
+    display: block;
+    padding: 5px 15px;
+    text-decoration: none;
+    color: #aaf;
+    background-color: #000;
+    /* Set default background color */
+}
+
+/* Hover effect on submenu items */
+#menu li ul li a:hover
+{
+    background-color: #55f;
+}
+
+/* Hide the submenu indicators */
+.ui-menu .ui-menu-icon
+{
+    display: none;
+}
+
+.ui-menu
+{
+    width: 100%;
+    border-radius: 3px;
+}
+
+@font-face
+{
+    font-family: mainFont;
+    src: url(../fonts/Play-Regular.ttf) format('truetype');
+    font-weight: normal;
+    font-style: normal;
+}
+
+
+/* Set the desired font-family for all jQuery UI widgets */
+.ui-widget
+{
+    font-family: mainFont;
+}
+
+.ui-widget,
+.ui-widget input,
+.ui-widget select,
+.ui-widget textarea,
+.ui-widget button
+{
+    font-family: mainFont;
+}
+
+/* Apply mainFont to all elements within .ui-widget */
+.ui-widget,
+.ui-widget *
+{
+    font-family: mainFont !important;
+}
+
+.ui-dialog .ui-dialog-content
+{
+    position: relative;
+    border: 0;
+    padding: 10;
+    background: none;
+    overflow: auto;
+    min-width: 430px;
+}
+
+.ui-dialog
+{
+
+    min-width: 430px;
+}
+
+.ui-dialog .ui-widget-content
+{
+    border: 0px solid #BBF;
+}
+
+#sceneGraphTree
+{
+    max-width: 600px;
+    /* or whatever “reasonable” default */
+    max-height: 100%;
+    /* let the dialog’s resizable/drag handles do their job */
+    overflow: auto;
+    /* Enable scrolling within FancyTree if it exceeds the container size */
+    box-sizing: border-box;
+    /* Ensure padding doesn’t increase element size */
+}
+
+ul.fancytree-container
+{
+    font-family: tahoma, arial, helvetica;
+    font-size: 10pt;
+    white-space: nowrap;
+    padding: 10px;
+    margin: 0;
+    background-color: rgba(0, 0, 0, 0);
+    border: 0px;
+    min-height: 0%;
+    position: relative;
+}
+
+span.fancytree-title
+{
+    color: #bbf;
+    cursor: pointer;
+    display: inline-block;
+    vertical-align: middle;
+    min-height: 20px;
+    padding: 0 3px 0 3px;
+    margin: 0px 0 0 3px;
+    border: 0px solid transparent !important;
+    -webkit-border-radius: 0px;
+    -moz-border-radius: 0px;
+    -ms-border-radius: 0px;
+    -o-border-radius: 0px;
+    border-radius: 0px;
+}
+
+.fancytree-plain .fancytree-node
+{
+    position: relative;
+    display: block;
+    width: 100%;
+    background-color: transparent;
+    color: #bbf;
+    right: 10px;
+
+
+}
+
+.hidden-node-title
+{
+    color: #669 !important;
+    font-style: italic;
+}
+
+.toggle-btn
+{
+    position: absolute;
+    background-color: transparent;
+    margin-left: 5px;
+    font-size: 0.8em;
+    cursor: pointer;
+    border: 1px solid #bbf;
+    border-radius: 6px;
+    padding: 2px;
+    vertical-align: middle;
+    float: right;
+    margin-top: 2px;
+    right: 1px;
+    color: #bbf;
+}
+
+.fancytree-selected span.fancytree-title
+{
+    color: #0fa;
+    font-style: italic;
+}
+
+.fancytree-plain .fancytree-node:hover,
+.fancytree-plain .fancytree-node span:hover
+{
+    /*color: #006;
+    background-color: #bbf;*/
+    border: 0px solid #bbf;
+}
+
+.fancytree-plain .fancytree-node:hover
+{
+    /*color: #006;
+    background-color: #bbf;*/
+    border: 1px solid #bbf;
+}
+
+span.fancytree-icon
+{
+    margin-top: 6px;
+}
+
+.fancytree-grabbing .fancytree-title
+{
+    cursor: -webkit-grabbing;
+    cursor: grabbing;
+}
+
+/*
+.fancytree-plain .fancytree-node:hover .fancytree-title
+{
+    color: #006 !important;
+
+    background-color: #bbf !important;
+}
+
+.fancytree-plain span.fancytree-node
+{
+    border: 0px solid transparent;
+}
+
+
+.fancytree-plain .fancytree-node.fancytree-selected .fancytree-title
+{
+    background-color: transparent !important;
+    color: #bbf !important;
+    border-radius: 6px !important;
+    
+    padding: 2px;
+
+}
+
+
+.fancytree-plain .fancytree-node.fancytree-active .fancytree-title
+{
+    background-color: transparent !important;
+    color: #bbf !important;
+    border-radius: 6px !important;
+
+    padding: 2px;
+}
+
+
+.fancytree-plain .fancytree-node.fancytree-focused .fancytree-title
+{
+    outline: none;
+
+    background-color: #bbf !important;
+    border-radius: 6px !important;
+}
+
+
+.fancytree-plain .fancytree-node.fancytree-selected .fancytree-title,
+.fancytree-plain .fancytree-node.fancytree-active .fancytree-title,
+.fancytree-plain .fancytree-node.fancytree-focused .fancytree-title,
+.fancytree-plain .fancytree-node:hover .fancytree-title
+{
+    background-color: #bbf !important;
+    color: #006 !important;
+    border-radius: 6px !important;
+    padding: 2px;
+}
+
+
+
+
+
+
+
+.fancytree-plain span.fancytree-node
+{
+    border: 0px solid transparent;
+    border-radius: 6px;
+    background-color: transparent;
+}
+
+
+.fancytree-plain .fancytree-node.fancytree-active .fancytree-title {
+  background-color: transparent !important;
+  color: #bbf !important;
+  border-radius: 6px !important;
+  padding: 2px;
+}
+*/
+
+.ui-contextmenu
+{
+
+    max-width: 300px;
+    z-index: 10000;
+
+}
+
+#sceneGraphTree .fancytree-icon
+{
+    background-image: none !important;
+    width: auto !important;
+    /* let emoji sizing be natural */
+}
+
+.fancytree-folder span.fancytree-title
+{
+    font-weight: normal;
+}
+
+#TaxonomyGraphTree
+{
+    /*height: 400px;   */
+    /* or 100%, or flex:1 if you’re using a flex layout */
+
+    margin-top: -10px;
+    overflow: auto;
+}
+
+.ui-autocomplete
+{
+    z-index: 100000 !important;
+    background-color: rgba(0, 0, 0, 0.85);
+}
+
+#taxonomy-search
+{
+    position: fixed;
+    max-width: 250px;
+    z-index: 10000;
+}
+
+#show-siblings-checkbox{
+
+    position: fixed;
+        max-width: 250px;
+        margin-top: 6px;
+        margin-left: 270px;
+        z-index: 10000;
+}
+
+/* Example CSS to help position the button */
+.fancytree-node
+{
+    position: relative;
+    /* Essential for positioning child elements absolutely */
+}
+
+.fancytree-custom-buttons
+{
+    display: inline-block;
+    /* Helps align it with the title */
+    vertical-align: top;
+    /* Adjusts vertical alignment */
+    margin-left: 5px;
+    /* Adds some space between title and buttons */
+    /* Add specific positioning if needed, e.g., for multiple buttons */
+}
+
+.toggle-btn
+{
+    /* Your existing button styles */
+    /* If you want the button absolutely positioned within the node span: */
+     position: absolute; 
+    /* right: 5px; */
+    /* top: 50%; */
+    /* transform: translateY(-50%); */
+    /* ... other button styles ... */
+}
+
+.ui-front
+{
+    z-index: 2;
+}

@@ -1,0 +1,2579 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <title>Earth Mantle - Unified Planar/Spherical Visualization</title>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, user-scalable=no, minimum-scale=1.0, maximum-scale=1.0">
+    <link type="text/css" rel="stylesheet" href="./css/main.css">
+    <link type="text/css" rel="stylesheet" href="./libs/grapick-master/dist/grapick.min.css">
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            font-family: monospace;
+            background: #000000;
+            color: #fff;
+        }
+
+        #info {
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            z-index: 100;
+        }
+        
+        #gradient-editor-container {
+            position: absolute;
+            bottom: 80px;
+            left: 50%;
+            transform: translateX(-50%);
+            width: 90vw;
+            max-width: 1800px;
+            padding: 15px;
+            background: rgba(0, 0, 0, 0.8);
+            border-radius: 5px;
+            z-index: 100;
+        }
+        
+        #gradient-editor-title {
+            color: #fff;
+            margin-bottom: 10px;
+            font-size: 14px;
+            text-align: center;
+        }
+        
+        #gradient-editor {
+            width: 100%;
+            height: 30px;
+        }
+        
+        .grp-handler-close {
+            display: none !important;
+        }
+        
+        /* Enlarge the clickable area of color stop handlers */
+        .grp-handler {
+            padding: 15px 8px !important; /* Increase vertical and horizontal hit area */
+            margin-top: -15px !important; /* Compensate for padding to keep visual position */
+            cursor: grab !important;
+        }
+        
+        .grp-handler:active {
+            cursor: grabbing !important;
+        }
+        
+        .temp-label {
+            position: absolute;
+            font-size: 10px;
+            color: #aaa;
+            transform: translateX(-50%);
+            margin-top: 40px;
+            pointer-events: none;
+            white-space: nowrap;
+        }
+        
+        /* Lasso selection canvas */
+        #lasso-canvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            z-index: 50;
+        }
+        
+        #lasso-canvas.active {
+            pointer-events: auto;
+            cursor: crosshair;
+        }
+    </style>
+</head>
+
+<body>
+    <div id="info">
+        Earth Mantle Visualization - Unified Planar/Spherical<br>
+        Wim Spakman dataset - model UU-P07<br>
+        <span id="position-info" style="font-size: 12px; color: #ccc;">Position: X=0, Y=0, Z=0</span>
+    </div>
+    
+    <canvas id="lasso-canvas"></canvas>
+    
+    <div id="gradient-editor-container">
+        <div id="gradient-editor-title">Temperature Anomaly Color Gradient (-400K to +400K)</div>
+        <div id="gradient-editor"></div>
+    </div>
+
+    <script type="importmap">
+			{
+				"imports": {
+                "three": "./libs/three.js-master/build/three.module.min.js",
+                "three/addons/": "./libs/three.js-master/examples/jsm/"
+				}
+			}
+		</script>
+    
+    <script src="./libs/grapick-master/dist/grapick.min.js"></script>
+
+    <script type="module">
+        /*
+         * ============================================================================
+         * MULTI-SELECTION SUPPORT - Add/Subtract Functionality RESTORED
+         * ============================================================================
+         * 
+         * This version implements proper multi-selection support:
+         * 
+         * 1. MULTIPLE SELECTIONS:
+         *    - Each lasso selection is stored with its mode (add/subtract)
+         *    - Selections are combined intelligently before sending to shader
+         * 
+         * 2. ADD MODE:
+         *    - "Add" button now properly restores previously subtracted regions
+         *    - Works by creating "holes" in the occlusion mesh
+         * 
+         * 3. SHADER APPROACH:
+         *    - Shader still uses single occlusion mesh (for performance)
+         *    - Multiple selections are combined on CPU before GPU upload
+         *    - Subtract regions are merged, Add regions create exclusions
+         * 
+         * 4. COMBINATION STRATEGY:
+         *    - Start with empty occlusion (all visible)
+         *    - Apply all subtract selections (mark regions to hide)
+         *    - Apply all add selections (unmark regions, restore visibility)
+         *    - Result: unified occlusion mesh sent to shader
+         * 
+         * ============================================================================
+         */
+
+        import * as THREE from 'three';
+        import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+        import { GUI } from 'three/addons/libs/lil-gui.module.min.js';
+        import WebGL from 'three/addons/capabilities/WebGL.js';
+        import Stats from 'three/addons/libs/stats.module.js';
+        import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
+
+        if (WebGL.isWebGL2Available() === false) {
+            document.body.appendChild(WebGL.getWebGL2ErrorMessage());
+        }
+
+        let stats = new Stats();
+        let container = document.getElementById('info');
+        stats.domElement.style.position = 'absolute';
+        stats.domElement.style.top = '50px';
+        stats.domElement.style.left = '50px';
+        container.appendChild(stats.domElement);
+
+        let renderer, scene, camera, controls;
+        let meshPlanar, meshSpherical, planeMesh, depthsMesh;
+        let materialPlanar, materialSpherical, texturePlanar, textureSpherical;
+        let labelRenderer;
+        let depthLabels = [];
+        let cornerLabels = []; // Labels for lat/lon at corners
+        let coastlinesData = null;
+        let coastlineGroupPlanar = null;
+        let coastlineGroupSpherical = null;
+        
+        // Debug occlusion mesh visualization
+        let debugOcclusionMesh = null;
+
+        // Cache state to avoid unnecessary regeneration
+        let sphericalCoastlinesCached = false;
+        let cachedPlanarViewport = null;
+
+        // Current projection mode
+        let currentProjection = 'planar';
+
+        // Cache for projection-specific states
+        let projectionCache = {
+            planar: {
+                tempAnomalyMin: -200.0,
+                tempAnomalyMax: 200.0,
+                steps: 300,
+                clippingWest: -180.0,
+                clippingEast: 180.0,
+                clippingNorth: 90.0,
+                clippingSouth: -90.0,
+                clippingTopDepth: -5.0,
+                clippingBottomDepth: -2815.5,
+                rotateClippingX: 0.0,
+                rotateClippingY: 0.0,
+                rotateClippingZ: 0.0
+            },
+            spherical: {
+                tempAnomalyMin: -200.0,
+                tempAnomalyMax: 200.0,
+                sphericalSteps: 150,
+                lightIntensity: 1.0,
+                ambientLight: 0.3,
+                clippingWest: -180.0,
+                clippingEast: 180.0,
+                clippingNorth: 90.0,
+                clippingSouth: -90.0,
+                clippingTopDepth: -5.0,
+                clippingBottomDepth: -2815.5,
+                rotateClippingX: 0.0,
+                rotateClippingY: 0.0,
+                rotateClippingZ: 0.0
+            }
+        };
+
+        const WORLD_SIZE = { x: 720, y: 360, z: 29 };
+        const LAT_DEG_PER_PIXEL = 180.0 / 360.0;
+        const LON_DEG_PER_PIXEL = 360.0 / 720.0;
+        const VOLUME_SCALE = { x: 1.0, y: 1.0, z: 1.0 };
+
+        const ORIENT = {
+            flipX: false,
+            flipY: true,
+            transposeXY: false
+        };
+
+        let sourceRegion = {
+            offsetX: 0,
+            offsetY: 0,
+            sizeX: WORLD_SIZE.x,
+            sizeY: WORLD_SIZE.y
+        };
+
+        let viewportSize = {
+            x: 64,
+            y: 64,
+            z: 29
+        };
+
+        let zoomCenter = { x: null, y: null };
+        let keys = {};
+
+        // Conversion functions
+        function xToLon(x) {
+            return (x * LON_DEG_PER_PIXEL) - 180.0;
+        }
+
+        function yToLat(y) {
+            return 90.0 - (y * LAT_DEG_PER_PIXEL);
+        }
+
+        function lonToX(lon) {
+            return (lon + 180.0) / LON_DEG_PER_PIXEL;
+        }
+
+        function latToY(lat) {
+            return (90.0 - lat) / LAT_DEG_PER_PIXEL;
+        }
+
+        // Planar Shader
+        const vertexShaderPlanar = `
+            in vec3 position;
+            uniform mat4 modelMatrix;
+            uniform mat4 modelViewMatrix;
+            uniform mat4 projectionMatrix;
+            uniform vec3 cameraPos;
+            out vec3 vOrigin;
+            out vec3 vDirection;
+            void main() {
+                vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+                vOrigin = vec3(modelMatrix * vec4(position, 1.0)).xyz - cameraPos;
+                vDirection = position;
+                gl_Position = projectionMatrix * mvPosition;
+            }
+        `;
+
+        const fragmentShaderPlanar = `
+                precision highp float;
+                precision highp sampler3D;
+
+                uniform mat4 modelViewMatrix;
+                uniform mat4 projectionMatrix;
+
+                uniform vec3 cameraPos;
+                uniform float clippingValues[6];
+                uniform bool Depth_Map;
+                uniform bool Trilinear;
+                uniform int raycastMode;
+
+                in vec3 vOrigin;
+                in vec3 vDirection;
+                out vec4 color;
+
+                uniform sampler3D map;
+                uniform sampler2D gradientMap;
+                uniform float threshold;
+                uniform float steps;
+                uniform float opacity;
+                uniform float rangeMin;
+                uniform float rangeMax;
+                uniform float rotationValues[3];
+                
+                // Occlusion mesh for carving
+                uniform int occlusionEnabled;
+                uniform int occlusionVertexCount;
+                uniform vec3 occlusionVertices[100];  // Front face of lasso polygon in object space
+                uniform vec3 occlusionBackVertices[100];  // Back face (extruded)
+                uniform vec3 occlusionExtrusionDir;  // Direction of extrusion
+
+                const float PI = 3.14159265359;
+                
+                // Test if a point is inside the occlusion volume
+                bool isInsideOcclusionVolume(vec3 point) {
+                    if (occlusionEnabled == 0 || occlusionVertexCount < 3) {
+                        return false;
+                    }
+                    
+                    // Compute the average extrusion direction from actual vertex data
+                    // This is more reliable than using a pre-computed uniform
+                    vec3 avgExtrusionDir = vec3(0.0);
+                    int validVerts = 0;
+                    for (int i = 0; i < occlusionVertexCount; i++) {
+                        if (i >= 100) break;
+                        vec3 dir = occlusionBackVertices[i] - occlusionVertices[i];
+                        if (length(dir) > 0.001) {  // Only count valid extrusions
+                            avgExtrusionDir += normalize(dir);
+                            validVerts++;
+                        }
+                    }
+                    
+                    if (validVerts == 0) return false;
+                    
+                    vec3 extrusionDir = normalize(avgExtrusionDir);
+                    
+                    // Find the closest and farthest projections along extrusion direction
+                    // Add small epsilon to be slightly more generous with bounds
+                    float minDepth = 1e10;
+                    float maxDepth = -1e10;
+                    
+                    for (int i = 0; i < occlusionVertexCount; i++) {
+                        if (i >= 100) break;
+                        float frontDepth = dot(occlusionVertices[i], extrusionDir);
+                        float backDepth = dot(occlusionBackVertices[i], extrusionDir);
+                        minDepth = min(minDepth, min(frontDepth, backDepth));
+                        maxDepth = max(maxDepth, max(frontDepth, backDepth));
+                    }
+                    
+                    // Add small epsilon padding to bounds (0.5% of range)
+                    float range = maxDepth - minDepth;
+                    float epsilon = range * 0.005;
+                    minDepth -= epsilon;
+                    maxDepth += epsilon;
+                    
+                    // Check if point is within the depth range of the extrusion
+                    float pointDepth = dot(point, extrusionDir);
+                    if (pointDepth < minDepth || pointDepth > maxDepth) {
+                        return false;  // Point is outside the extruded volume depth-wise
+                    }
+                    
+                    // Create orthogonal basis for 2D projection perpendicular to extrusion
+                    vec3 arbitrary = abs(extrusionDir.x) > 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+                    vec3 perpDir1 = normalize(cross(extrusionDir, arbitrary));
+                    vec3 perpDir2 = normalize(cross(extrusionDir, perpDir1));
+                    
+                    // Project test point onto 2D plane perpendicular to extrusion
+                    float px = dot(point, perpDir1);
+                    float py = dot(point, perpDir2);
+                    
+                    // 2D point-in-polygon test using ray casting algorithm
+                    // Project the FRONT vertices of the lasso onto the 2D plane
+                    bool inside = false;
+                    for (int i = 0, j = occlusionVertexCount - 1; i < occlusionVertexCount; j = i++) {
+                        if (i >= 100) break;  // Safety check for array bounds
+                        
+                        // Project vertices onto 2D plane
+                        float xi = dot(occlusionVertices[i], perpDir1);
+                        float yi = dot(occlusionVertices[i], perpDir2);
+                        float xj = dot(occlusionVertices[j], perpDir1);
+                        float yj = dot(occlusionVertices[j], perpDir2);
+                        
+                        // Ray casting algorithm: count intersections with edges
+                        bool intersect = ((yi > py) != (yj > py)) &&
+                                        (px < (xj - xi) * (py - yi) / (yj - yi) + xi);
+                        if (intersect) inside = !inside;
+                    }
+                    
+                    return inside;
+                }
+
+                vec2 hitBox(vec3 orig, vec3 dir) {
+                    const vec3 box_min = vec3(-0.5);
+                    const vec3 box_max = vec3(0.5);
+                    vec3 inv_dir = 1.0 / dir;
+                    vec3 tmin_tmp = (box_min - orig) * inv_dir;
+                    vec3 tmax_tmp = (box_max - orig) * inv_dir;
+                    vec3 tmin = min(tmin_tmp, tmax_tmp);
+                    vec3 tmax = max(tmin_tmp, tmax_tmp);
+                    float t0 = max(tmin.x, max(tmin.y, tmin.z));
+                    float t1 = min(tmax.x, min(tmax.y, tmax.z));
+                    return vec2(t0, t1);
+                }
+
+                vec3 rotateX(vec3 p, float angle) {
+                    float s = sin(angle);
+                    float c = cos(angle);
+                    return vec3(p.x, c * p.y + s * p.z, -s * p.y + c * p.z);
+                }
+
+                vec3 rotateY(vec3 p, float angle) {
+                    float s = sin(angle);
+                    float c = cos(angle);
+                    return vec3(c * p.x + s * p.y, -s * p.x + c * p.y, p.z);
+                }
+
+                vec3 rotateZ(vec3 p, float angle) {
+                    float s = sin(angle);
+                    float c = cos(angle);
+                    return vec3(c * p.x - s * p.z, p.y, s * p.x + c * p.z);
+                }
+
+                float bilinearSample(vec3 coord) {
+                    vec3 center = vec3(0.5, 0.5, 0.5);
+                    vec3 pc = coord - center;
+                    
+                    pc = rotateZ(pc, PI * rotationValues[2]);
+                    pc = rotateY(pc, PI * rotationValues[1]);
+                    pc = rotateX(pc, PI * rotationValues[0]);
+                    pc += center;
+                    
+                    if (pc.x < clippingValues[0] || pc.y < clippingValues[1] || pc.z < clippingValues[2] ||
+                        pc.x > clippingValues[3] || pc.y > clippingValues[4] || pc.z > clippingValues[5])
+                        return 0.0;
+                    
+                    return texture(map, coord).r;
+                }
+
+                float trilinearSample(vec3 coord) {
+                    vec3 center = vec3(0.5, 0.5, 0.5);
+                    vec3 pc = coord - center;
+                    
+                    pc = rotateZ(pc, PI * rotationValues[2]);
+                    pc = rotateY(pc, PI * rotationValues[1]);
+                    pc = rotateX(pc, PI * rotationValues[0]);
+                    pc += center;
+                    
+                    if (pc.x < clippingValues[0] || pc.y < clippingValues[1] || pc.z < clippingValues[2] ||
+                        pc.x > clippingValues[3] || pc.y > clippingValues[4] || pc.z > clippingValues[5])
+                        return 0.0;
+                    
+                    vec3 texSize = vec3(textureSize(map, 0));
+                    vec3 texelCoord = coord * texSize - 0.5;
+                    vec3 base = floor(texelCoord);
+                    vec3 frac = texelCoord - base;
+                    vec3 baseTex = base / texSize;
+                    vec3 nextTex = (base + vec3(1.0)) / texSize;
+                    
+                    float c000 = texture(map, baseTex).r;
+                    float c100 = texture(map, vec3(nextTex.x, baseTex.y, baseTex.z)).r;
+                    float c010 = texture(map, vec3(baseTex.x, nextTex.y, baseTex.z)).r;
+                    float c110 = texture(map, vec3(nextTex.x, nextTex.y, baseTex.z)).r;
+                    float c001 = texture(map, vec3(baseTex.x, baseTex.y, nextTex.z)).r;
+                    float c101 = texture(map, vec3(nextTex.x, baseTex.y, nextTex.z)).r;
+                    float c011 = texture(map, vec3(baseTex.x, nextTex.y, nextTex.z)).r;
+                    float c111 = texture(map, nextTex).r;
+                    
+                    float c00 = mix(c000, c100, frac.x);
+                    float c10 = mix(c010, c110, frac.x);
+                    float c01 = mix(c001, c101, frac.x);
+                    float c11 = mix(c011, c111, frac.x);
+                    float c0 = mix(c00, c10, frac.y);
+                    float c1 = mix(c01, c11, frac.y);
+                    return mix(c0, c1, frac.z);
+                }
+
+                vec3 normal(vec3 coord) {
+                    float step = 0.01;
+                    float x = bilinearSample(coord + vec3(-step, 0.0, 0.0)) - bilinearSample(coord + vec3(step, 0.0, 0.0));
+                    float y = bilinearSample(coord + vec3(0.0, -step, 0.0)) - bilinearSample(coord + vec3(0.0, step, 0.0));
+                    float z = bilinearSample(coord + vec3(0.0, 0.0, -step)) - bilinearSample(coord + vec3(0.0, 0.0, step));
+                    return normalize(vec3(x, y, z));
+                }
+
+                vec3 temperatureColor(float t) {
+                    // Sample from gradient texture
+                    return texture(gradientMap, vec2(t, 0.5)).rgb;
+                }
+
+                void main() {
+                    vec3 rayDir = normalize(vDirection);
+                    vec2 bounds = hitBox(vOrigin, rayDir);
+
+                    if (bounds.x >= bounds.y) {
+                        discard;
+                    }
+
+                    bounds.x = max(bounds.x, 0.0);
+                    
+                    vec3 p = vOrigin + bounds.x * rayDir;
+                    vec3 inc = 1.0 / abs(rayDir);
+                    float delta = min(inc.x, min(inc.y, inc.z)) / steps;
+                    
+                    float maxIntensity = 0.0;
+                    vec4 accumColor = vec4(0.0);
+                    float firstHitDepth = -1.0;
+                    
+                    for (float t = bounds.x; t < bounds.y; t += delta) {
+                        vec3 pos = vOrigin + t * rayDir;
+                        vec3 samplePos = pos + 0.5;
+                        
+                        // Check if inside occlusion volume (carved out region)
+                        if (isInsideOcclusionVolume(pos)) {
+                            continue;  // Skip this sample - it's been carved out
+                        }
+                        
+                        float v = Trilinear ? trilinearSample(samplePos) : bilinearSample(samplePos);
+                        
+                        if (raycastMode == 1) {
+                            maxIntensity = max(maxIntensity, v);
+                        } else {
+                            if (v > threshold) {
+                                if (firstHitDepth < 0.0) {
+                                    firstHitDepth = t;
+                                }
+                                
+                                float normalizedValue = (v - rangeMin) / (rangeMax - rangeMin);
+                                normalizedValue = clamp(normalizedValue, 0.0, 1.0);
+                                vec3 col = temperatureColor(normalizedValue);
+                                
+                                vec3 n = normal(samplePos);
+                                vec3 lightDir = normalize(vec3(1.0, 1.0, 1.0));
+                                float diffuse = max(dot(n, lightDir), 0.0);
+                                col = col * (0.5 + 0.5 * diffuse);
+                                
+                                float alpha = opacity;
+                                accumColor.rgb += (1.0 - accumColor.a) * alpha * col;
+                                accumColor.a += (1.0 - accumColor.a) * alpha;
+                                
+                                if (accumColor.a >= 0.95) {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    
+                    if (raycastMode == 1) {
+                        float normalizedValue = (maxIntensity - rangeMin) / (rangeMax - rangeMin);
+                        normalizedValue = clamp(normalizedValue, 0.0, 1.0);
+                        color = vec4(temperatureColor(normalizedValue), 1.0);
+                    } else {
+                        if (Depth_Map && firstHitDepth >= 0.0) {
+                            float depthNormalized = (firstHitDepth - bounds.x) / (bounds.y - bounds.x);
+                            color = vec4(vec3(1.0 - depthNormalized), 1.0);
+                        } else {
+                            color = accumColor;
+                        }
+                    }
+                    
+                    if (color.a < 0.01) discard;
+                }
+            `;
+
+        // Spherical Shader  
+        const vertexShaderSpherical = `
+            in vec3 position;
+            uniform mat4 modelMatrix;
+            uniform mat4 modelViewMatrix;
+            uniform mat4 projectionMatrix;
+            uniform vec3 cameraPos;
+            out vec3 vOrigin;
+            out vec3 vDirection;
+            void main() {
+                vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+                vOrigin = vec3(modelMatrix * vec4(position, 1.0)).xyz - cameraPos;
+                vDirection = position;
+                gl_Position = projectionMatrix * mvPosition;
+            }
+        `;
+
+        const fragmentShaderSpherical = `
+                precision highp float;
+                precision highp sampler3D;
+
+                uniform mat4 modelViewMatrix;
+                uniform mat4 projectionMatrix;
+
+                uniform vec3 cameraPos;
+                uniform float clippingValues[6];
+                uniform int raycastMode;
+
+                in vec3 vOrigin;
+                in vec3 vDirection;
+                out vec4 color;
+
+                uniform sampler3D map;
+                uniform sampler2D gradientMap;
+                uniform float threshold;
+                uniform float rangeMin;
+                uniform float rangeMax;
+                uniform float rotationValues[3];
+                uniform float sphericalSteps;
+                uniform float lightIntensity;
+                uniform float ambientLight;
+                
+                // Occlusion mesh for carving
+                uniform int occlusionEnabled;
+                uniform int occlusionVertexCount;
+                uniform vec3 occlusionVertices[100];
+                uniform vec3 occlusionBackVertices[100];
+                uniform vec3 occlusionExtrusionDir;
+
+                const float PI = 3.14159265359;
+                const float innerRadius = 0.196;
+                const float outerRadius = 0.5;
+                
+                // Test if a point is inside the occlusion volume
+                bool isInsideOcclusionVolume(vec3 point) {
+                    if (occlusionEnabled == 0 || occlusionVertexCount < 3) {
+                        return false;
+                    }
+                    
+                    vec3 avgExtrusionDir = vec3(0.0);
+                    int validVerts = 0;
+                    for (int i = 0; i < occlusionVertexCount; i++) {
+                        if (i >= 100) break;
+                        vec3 dir = occlusionBackVertices[i] - occlusionVertices[i];
+                        if (length(dir) > 0.001) {
+                            avgExtrusionDir += normalize(dir);
+                            validVerts++;
+                        }
+                    }
+                    
+                    if (validVerts == 0) return false;
+                    
+                    vec3 extrusionDir = normalize(avgExtrusionDir);
+                    
+                    float minDepth = 1e10;
+                    float maxDepth = -1e10;
+                    
+                    for (int i = 0; i < occlusionVertexCount; i++) {
+                        if (i >= 100) break;
+                        float frontDepth = dot(occlusionVertices[i], extrusionDir);
+                        float backDepth = dot(occlusionBackVertices[i], extrusionDir);
+                        minDepth = min(minDepth, min(frontDepth, backDepth));
+                        maxDepth = max(maxDepth, max(frontDepth, backDepth));
+                    }
+                    
+                    float range = maxDepth - minDepth;
+                    float epsilon = range * 0.005;
+                    minDepth -= epsilon;
+                    maxDepth += epsilon;
+                    
+                    float pointDepth = dot(point, extrusionDir);
+                    if (pointDepth < minDepth || pointDepth > maxDepth) {
+                        return false;
+                    }
+                    
+                    vec3 arbitrary = abs(extrusionDir.x) > 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+                    vec3 perpDir1 = normalize(cross(extrusionDir, arbitrary));
+                    vec3 perpDir2 = normalize(cross(extrusionDir, perpDir1));
+                    
+                    float px = dot(point, perpDir1);
+                    float py = dot(point, perpDir2);
+                    
+                    bool inside = false;
+                    for (int i = 0, j = occlusionVertexCount - 1; i < occlusionVertexCount; j = i++) {
+                        if (i >= 100) break;
+                        
+                        float xi = dot(occlusionVertices[i], perpDir1);
+                        float yi = dot(occlusionVertices[i], perpDir2);
+                        float xj = dot(occlusionVertices[j], perpDir1);
+                        float yj = dot(occlusionVertices[j], perpDir2);
+                        
+                        bool intersect = ((yi > py) != (yj > py)) &&
+                                        (px < (xj - xi) * (py - yi) / (yj - yi) + xi);
+                        if (intersect) inside = !inside;
+                    }
+                    
+                    return inside;
+                }
+
+                vec2 hitSphere(vec3 orig, vec3 dir, float radius) {
+                    float a = dot(dir, dir);
+                    float b = 2.0 * dot(orig, dir);
+                    float c = dot(orig, orig) - radius * radius;
+                    float discriminant = b * b - 4.0 * a * c;
+
+                    if (discriminant < 0.0) {
+                        return vec2(-1.0, -1.0);
+                    }
+
+                    float t1 = (-b - sqrt(discriminant)) / (2.0 * a);
+                    float t2 = (-b + sqrt(discriminant)) / (2.0 * a);
+
+                    return vec2(t1, t2);
+                }
+
+                vec3 rotateX(vec3 p, float angle) {
+                    float s = sin(angle);
+                    float c = cos(angle);
+                    return vec3(p.x, c * p.y + s * p.z, -s * p.y + c * p.z);
+                }
+
+                vec3 rotateY(vec3 p, float angle) {
+                    float s = sin(angle);
+                    float c = cos(angle);
+                    return vec3(c * p.x + s * p.y, -s * p.x + c * p.y, p.z);
+                }
+
+                vec3 rotateZ(vec3 p, float angle) {
+                    float s = sin(angle);
+                    float c = cos(angle);
+                    return vec3(c * p.x - s * p.z, p.y, s * p.x + c * p.z);
+                }
+
+                vec3 sphericalToCartesian(vec2 latLon, float r) {
+                    float lat = latLon.x;
+                    float lon = latLon.y;
+                    float x = r * cos(lat) * cos(lon);
+                    float y = r * sin(lat);
+                    float z = r * cos(lat) * sin(lon);
+                    return vec3(x, y, z);
+                }
+
+                vec3 cartesianToSpherical(vec3 pos) {
+                    float r = length(pos);
+                    float lat = asin(pos.y / r);
+                    float lon = atan(pos.z, pos.x);
+                    return vec3(r, lat, lon);
+                }
+
+                vec3 sampleTexture(vec3 pos) {
+                    vec3 spherical = cartesianToSpherical(pos);
+                    float r = spherical.x;
+                    float lat = spherical.y;
+                    float lon = spherical.z;
+
+                    float latNorm = (lat + PI / 2.0) / PI;
+                    float lonNorm = (lon + PI) / (2.0 * PI);
+                    float depthNorm = (r - innerRadius) / (outerRadius - innerRadius);
+                    depthNorm = clamp(depthNorm, 0.0, 1.0);
+
+                    vec3 center = vec3(0.5, 0.5, 0.5);
+                    vec3 texCoord = vec3(lonNorm, latNorm, depthNorm);
+                    vec3 pc = texCoord - center;
+
+                    pc = rotateZ(pc, PI * rotationValues[2]);
+                    pc = rotateY(pc, PI * rotationValues[1]);
+                    pc = rotateX(pc, PI * rotationValues[0]);
+                    pc += center;
+
+                    if (pc.x < clippingValues[0] || pc.y < clippingValues[1] || pc.z < clippingValues[2] ||
+                        pc.x > clippingValues[3] || pc.y > clippingValues[4] || pc.z > clippingValues[5])
+                        return vec3(0.0);
+
+                    float v = texture(map, texCoord).r;
+                    float normalizedValue = (v - rangeMin) / (rangeMax - rangeMin);
+                    normalizedValue = clamp(normalizedValue, 0.0, 1.0);
+                    vec3 col = texture(gradientMap, vec2(normalizedValue, 0.5)).rgb;
+
+                    return col;
+                }
+
+                void main() {
+                    vec3 rayDir = normalize(vDirection);
+                    
+                    vec2 outerBounds = hitSphere(vOrigin, rayDir, outerRadius);
+                    vec2 innerBounds = hitSphere(vOrigin, rayDir, innerRadius);
+
+                    if (outerBounds.x < 0.0 || outerBounds.y < 0.0) {
+                        discard;
+                    }
+
+                    float tStart = max(outerBounds.x, 0.0);
+                    float tEnd = outerBounds.y;
+
+                    if (innerBounds.x > 0.0) {
+                        tEnd = min(tEnd, innerBounds.x);
+                    }
+
+                    float delta = (tEnd - tStart) / sphericalSteps;
+                    
+                    vec4 accumColor = vec4(0.0);
+                    float maxIntensity = 0.0;
+                    
+                    for (float t = tStart; t < tEnd; t += delta) {
+                        vec3 pos = vOrigin + t * rayDir;
+                        
+                        // Check if inside occlusion volume
+                        if (isInsideOcclusionVolume(pos)) {
+                            continue;
+                        }
+                        
+                        vec3 col = sampleTexture(pos);
+                        float intensity = length(col);
+                        
+                        if (raycastMode == 1) {
+                            maxIntensity = max(maxIntensity, intensity);
+                        } else {
+                            if (intensity > 0.1) {
+                                vec3 normal = normalize(pos);
+                                vec3 lightDir = normalize(vec3(1.0, 1.0, 1.0));
+                                float diffuse = max(dot(normal, lightDir), 0.0);
+                                col = col * (ambientLight + lightIntensity * diffuse);
+                                
+                                float alpha = 0.1;
+                                accumColor.rgb += (1.0 - accumColor.a) * alpha * col;
+                                accumColor.a += (1.0 - accumColor.a) * alpha;
+                                
+                                if (accumColor.a >= 0.95) {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    
+                    if (raycastMode == 1) {
+                        color = vec4(vec3(maxIntensity), 1.0);
+                    } else {
+                        color = accumColor;
+                    }
+                    
+                    if (color.a < 0.01) discard;
+                }
+            `;
+
+        async function loadDataset() {
+            console.log('📦 Loading dataset...');
+
+            const response = await fetch('./dataset/UU-P07.txt');
+            const text = await response.text();
+            const lines = text.trim().split('\n');
+
+            const worldData = new Float32Array(WORLD_SIZE.x * WORLD_SIZE.y * WORLD_SIZE.z);
+            worldData.fill(0.0);
+
+            console.log(`📊 Parsing ${lines.length} data points...`);
+
+            for (let i = 0; i < lines.length; i++) {
+                const parts = lines[i].trim().split(/\s+/);
+                if (parts.length < 4) continue;
+
+                const lon = parseFloat(parts[0]);
+                const lat = parseFloat(parts[1]);
+                const depth = parseFloat(parts[2]);
+                const tempAnomaly = parseFloat(parts[3]);
+
+                const x = Math.floor(lonToX(lon));
+                const y = Math.floor(latToY(lat));
+                const z = Math.floor((depth + 2815.5) / 100.0);
+
+                if (x >= 0 && x < WORLD_SIZE.x && y >= 0 && y < WORLD_SIZE.y && z >= 0 && z < WORLD_SIZE.z) {
+                    const index = z * (WORLD_SIZE.x * WORLD_SIZE.y) + y * WORLD_SIZE.x + x;
+                    worldData[index] = tempAnomaly;
+                }
+            }
+
+            console.log('✅ Dataset loaded successfully');
+            return worldData;
+        }
+
+        async function loadCoastlines() {
+            try {
+                const response = await fetch('./dataset/global_coastlines.geojson');
+                const geojson = await response.json();
+                console.log('🗺️ Coastlines loaded');
+                return geojson;
+            } catch (err) {
+                console.warn('⚠️ Could not load coastlines:', err);
+                return null;
+            }
+        }
+
+        function createCoastlinesPlanar(geojson) {
+            if (!geojson || coastlineGroupPlanar) return coastlineGroupPlanar;
+
+            const group = new THREE.Group();
+            const material = new THREE.LineBasicMaterial({ color: 0x00ff00, opacity: 0.8, transparent: true });
+
+            for (const feature of geojson.features) {
+                if (feature.geometry.type === 'LineString') {
+                    processLineString(feature.geometry.coordinates);
+                } else if (feature.geometry.type === 'MultiLineString') {
+                    for (const lineString of feature.geometry.coordinates) {
+                        processLineString(lineString);
+                    }
+                }
+            }
+
+            function processLineString(coords) {
+                const points = [];
+                for (const [lon, lat] of coords) {
+                    const x = ((lon + 180) / 360) * VOLUME_SCALE.x - VOLUME_SCALE.x / 2;
+                    const z = ((90 - lat) / 180) * VOLUME_SCALE.z - VOLUME_SCALE.z / 2;
+                    const y = VOLUME_SCALE.y / 2 + 0.005;
+                    points.push(new THREE.Vector3(x, y, z));
+                }
+                if (points.length > 1) {
+                    const geometry = new THREE.BufferGeometry().setFromPoints(points);
+                    const line = new THREE.Line(geometry, material);
+                    group.add(line);
+                }
+            }
+
+            console.log('✅ Planar coastlines created');
+            coastlineGroupPlanar = group;
+            return group;
+        }
+
+        function createCoastlinesSpherical(geojson) {
+            if (!geojson) return null;
+            if (sphericalCoastlinesCached && coastlineGroupSpherical) {
+                console.log('♻️ Reusing cached spherical coastlines');
+                return coastlineGroupSpherical;
+            }
+
+            const group = new THREE.Group();
+            const material = new THREE.LineBasicMaterial({ color: 0x00ff00, opacity: 0.8, transparent: true });
+            const surfaceRadius = 0.505;
+
+            for (const feature of geojson.features) {
+                if (feature.geometry.type === 'LineString') {
+                    processLineString(feature.geometry.coordinates);
+                } else if (feature.geometry.type === 'MultiLineString') {
+                    for (const lineString of feature.geometry.coordinates) {
+                        processLineString(lineString);
+                    }
+                }
+            }
+
+            function processLineString(coords) {
+                const points = [];
+                for (const [lon, lat] of coords) {
+                    const phi = (90 - lat) * (Math.PI / 180);
+                    const theta = lon * (Math.PI / 180);
+                    const x = surfaceRadius * Math.sin(phi) * Math.cos(theta);
+                    const y = surfaceRadius * Math.cos(phi);
+                    const z = surfaceRadius * Math.sin(phi) * Math.sin(theta);
+                    points.push(new THREE.Vector3(x, y, z));
+                }
+                if (points.length > 1) {
+                    const geometry = new THREE.BufferGeometry().setFromPoints(points);
+                    const line = new THREE.Line(geometry, material);
+                    group.add(line);
+                }
+            }
+
+            console.log('✅ Spherical coastlines created');
+            coastlineGroupSpherical = group;
+            sphericalCoastlinesCached = true;
+            return group;
+        }
+
+        async function init() {
+            const worldData = await loadDataset();
+            coastlinesData = await loadCoastlines();
+
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x000000);
+
+            camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.01, 10);
+            camera.position.set(0, 0, 1.5);
+
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setPixelRatio(window.devicePixelRatio);
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            document.body.appendChild(renderer.domElement);
+
+            controls = new OrbitControls(camera, renderer.domElement);
+            controls.enableDamping = true;
+            controls.dampingFactor = 0.05;
+
+            labelRenderer = new CSS2DRenderer();
+            labelRenderer.setSize(window.innerWidth, window.innerHeight);
+            labelRenderer.domElement.style.position = 'absolute';
+            labelRenderer.domElement.style.top = '0';
+            labelRenderer.domElement.style.pointerEvents = 'none';
+            document.body.appendChild(labelRenderer.domElement);
+
+            const boxGeometry = new THREE.BoxGeometry(VOLUME_SCALE.x, VOLUME_SCALE.y, VOLUME_SCALE.z);
+            const sphereGeometry = new THREE.SphereGeometry(0.5, 128, 128);
+
+            // Create spherical texture
+            textureSpherical = new THREE.Data3DTexture(
+                worldData,
+                WORLD_SIZE.x,
+                WORLD_SIZE.y,
+                WORLD_SIZE.z
+            );
+            textureSpherical.format = THREE.RedFormat;
+            textureSpherical.type = THREE.FloatType;
+            textureSpherical.minFilter = THREE.LinearFilter;
+            textureSpherical.magFilter = THREE.LinearFilter;
+            textureSpherical.unpackAlignment = 1;
+            textureSpherical.needsUpdate = true;
+
+            materialPlanar = new THREE.RawShaderMaterial({
+                glslVersion: THREE.GLSL3,
+                vertexShader: vertexShaderPlanar,
+                fragmentShader: fragmentShaderPlanar,
+                side: THREE.BackSide,
+                uniforms: {
+                    map: { value: null },
+                    gradientMap: { value: null },
+                    cameraPos: { value: new THREE.Vector3() },
+                    threshold: { value: 0.0 },
+                    opacity: { value: 0.1 },
+                    steps: { value: 300 },
+                    rangeMin: { value: -200.0 },
+                    rangeMax: { value: 200.0 },
+                    clippingValues: { value: [0.0, 0.0, 0.0, 1.0, 1.0, 1.0] },
+                    rotationValues: { value: [0.0, 0.0, 0.0] },
+                    Depth_Map: { value: false },
+                    Trilinear: { value: false },
+                    raycastMode: { value: 0 },
+                    occlusionEnabled: { value: 0 },
+                    occlusionVertexCount: { value: 0 },
+                    occlusionVertices: { value: new Float32Array(300) },
+                    occlusionBackVertices: { value: new Float32Array(300) },
+                    occlusionExtrusionDir: { value: new THREE.Vector3(0, 0, 1) }
+                }
+            });
+
+            materialSpherical = new THREE.RawShaderMaterial({
+                glslVersion: THREE.GLSL3,
+                vertexShader: vertexShaderSpherical,
+                fragmentShader: fragmentShaderSpherical,
+                side: THREE.BackSide,
+                uniforms: {
+                    map: { value: textureSpherical },
+                    gradientMap: { value: null },
+                    cameraPos: { value: new THREE.Vector3() },
+                    threshold: { value: 0.0 },
+                    rangeMin: { value: -200.0 },
+                    rangeMax: { value: 200.0 },
+                    clippingValues: { value: [0.0, 0.0, 0.0, 1.0, 1.0, 1.0] },
+                    rotationValues: { value: [0.0, 0.0, 0.0] },
+                    raycastMode: { value: 0 },
+                    sphericalSteps: { value: 150 },
+                    lightIntensity: { value: 1.0 },
+                    ambientLight: { value: 0.3 },
+                    occlusionEnabled: { value: 0 },
+                    occlusionVertexCount: { value: 0 },
+                    occlusionVertices: { value: new Float32Array(300) },
+                    occlusionBackVertices: { value: new Float32Array(300) },
+                    occlusionExtrusionDir: { value: new THREE.Vector3(0, 0, 1) }
+                }
+            });
+
+            meshPlanar = new THREE.Mesh(boxGeometry, materialPlanar);
+            meshPlanar.visible = true;
+            scene.add(meshPlanar);
+
+            meshSpherical = new THREE.Mesh(sphereGeometry, materialSpherical);
+            meshSpherical.visible = false;
+            scene.add(meshSpherical);
+
+            if (coastlinesData) {
+                coastlineGroupPlanar = createCoastlinesPlanar(coastlinesData);
+                coastlineGroupPlanar.visible = true;
+                scene.add(coastlineGroupPlanar);
+
+                coastlineGroupSpherical = createCoastlinesSpherical(coastlinesData);
+                coastlineGroupSpherical.visible = false;
+                scene.add(coastlineGroupSpherical);
+            }
+
+            createCornerLabels();
+            updateViewport();
+            setupGUI();
+            setupKeyboardControls();
+            setupLassoSelection();
+
+            animate();
+
+            console.log('✅ Initialization complete');
+        }
+
+        function updateViewport() {
+            if (currentProjection !== 'planar') return;
+
+            let needsRecreate = false;
+            const currentViewport = {
+                offsetX: sourceRegion.offsetX,
+                offsetY: sourceRegion.offsetY,
+                sizeX: sourceRegion.sizeX,
+                sizeY: sourceRegion.sizeY
+            };
+
+            if (!cachedPlanarViewport ||
+                cachedPlanarViewport.offsetX !== currentViewport.offsetX ||
+                cachedPlanarViewport.offsetY !== currentViewport.offsetY ||
+                cachedPlanarViewport.sizeX !== currentViewport.sizeX ||
+                cachedPlanarViewport.sizeY !== currentViewport.sizeY) {
+                needsRecreate = true;
+            }
+
+            if (needsRecreate) {
+                recreateTexture();
+                cachedPlanarViewport = { ...currentViewport };
+            }
+
+            const lonMin = xToLon(sourceRegion.offsetX);
+            const lonMax = xToLon(sourceRegion.offsetX + sourceRegion.sizeX - 1);
+            const latMax = yToLat(sourceRegion.offsetY);
+            const latMin = yToLat(sourceRegion.offsetY + sourceRegion.sizeY - 1);
+
+            document.getElementById('position-info').textContent =
+                `Lon: ${lonMin.toFixed(2)}° to ${lonMax.toFixed(2)}° | Lat: ${latMin.toFixed(2)}° to ${latMax.toFixed(2)}°`;
+
+            update();
+        }
+
+        function recreateTexture() {
+            if (currentProjection !== 'planar') return;
+
+            console.log('🔄 Recreating planar texture...');
+
+            fetch('./dataset/UU-P07.txt')
+                .then(response => response.text())
+                .then(text => {
+                    const lines = text.trim().split('\n');
+                    const viewportData = new Float32Array(viewportSize.x * viewportSize.y * viewportSize.z);
+                    viewportData.fill(0.0);
+
+                    for (let i = 0; i < lines.length; i++) {
+                        const parts = lines[i].trim().split(/\s+/);
+                        if (parts.length < 4) continue;
+
+                        const lon = parseFloat(parts[0]);
+                        const lat = parseFloat(parts[1]);
+                        const depth = parseFloat(parts[2]);
+                        const tempAnomaly = parseFloat(parts[3]);
+
+                        const worldX = Math.floor(lonToX(lon));
+                        const worldY = Math.floor(latToY(lat));
+                        const worldZ = Math.floor((depth + 2815.5) / 100.0);
+
+                        if (worldX < sourceRegion.offsetX || worldX >= sourceRegion.offsetX + sourceRegion.sizeX ||
+                            worldY < sourceRegion.offsetY || worldY >= sourceRegion.offsetY + sourceRegion.sizeY ||
+                            worldZ < 0 || worldZ >= WORLD_SIZE.z) {
+                            continue;
+                        }
+
+                        const localX = worldX - sourceRegion.offsetX;
+                        const localY = worldY - sourceRegion.offsetY;
+                        const localZ = worldZ;
+
+                        let texX, texY;
+                        if (ORIENT.transposeXY) {
+                            texX = ORIENT.flipY ? (viewportSize.y - 1 - localY) : localY;
+                            texY = ORIENT.flipX ? (viewportSize.x - 1 - localX) : localX;
+                        } else {
+                            texX = ORIENT.flipX ? (viewportSize.x - 1 - localX) : localX;
+                            texY = ORIENT.flipY ? (viewportSize.y - 1 - localY) : localY;
+                        }
+
+                        const texIndex = localZ * (viewportSize.x * viewportSize.y) + texY * viewportSize.x + texX;
+                        if (texIndex >= 0 && texIndex < viewportData.length) {
+                            viewportData[texIndex] = tempAnomaly;
+                        }
+                    }
+
+                    if (texturePlanar) {
+                        texturePlanar.dispose();
+                    }
+
+                    texturePlanar = new THREE.Data3DTexture(
+                        new Float32Array(viewportData),
+                        viewportSize.x,
+                        viewportSize.y,
+                        viewportSize.z
+                    );
+                    texturePlanar.format = THREE.RedFormat;
+                    texturePlanar.type = THREE.FloatType;
+                    texturePlanar.minFilter = THREE.LinearFilter;
+                    texturePlanar.magFilter = THREE.LinearFilter;
+                    texturePlanar.unpackAlignment = 1;
+                    texturePlanar.needsUpdate = true;
+
+                    if (materialPlanar) {
+                        materialPlanar.uniforms.map.value = texturePlanar;
+                    }
+                    console.log('✅ Planar texture updated. Spherical texture unchanged.');
+
+                    updateCornerLabels();
+                });
+        }
+
+        function createDepthLabels() {
+            // Simplified
+        }
+
+        function createCornerLabels() {
+            cornerLabels.forEach(labelObj => {
+                scene.remove(labelObj);
+            });
+            cornerLabels = [];
+
+            const positions = [
+                { name: 'TL', x: -0.5, z: -0.5 },
+                { name: 'TR', x: 0.5, z: -0.5 },
+                { name: 'BL', x: -0.5, z: 0.5 },
+                { name: 'BR', x: 0.5, z: 0.5 }
+            ];
+
+            positions.forEach(pos => {
+                const div = document.createElement('div');
+                div.style.color = '#00ffff';
+                div.style.fontFamily = 'monospace';
+                div.style.fontSize = '11px';
+                div.style.backgroundColor = 'rgba(0, 0, 0, 0.6)';
+                div.style.padding = '2px 4px';
+                div.style.borderRadius = '3px';
+                div.style.whiteSpace = 'nowrap';
+                div.textContent = 'Loading...';
+
+                const label = new CSS2DObject(div);
+                label.userData.corner = pos.name;
+                cornerLabels.push(label);
+                scene.add(label);
+            });
+
+            updateCornerLabels();
+        }
+
+        function updateCornerLabels() {
+            if (currentProjection !== 'planar' || cornerLabels.length === 0) {
+                cornerLabels.forEach(label => label.visible = false);
+                return;
+            }
+
+            cornerLabels.forEach(label => label.visible = true);
+
+            const lonMin = xToLon(sourceRegion.offsetX);
+            const lonMax = xToLon(sourceRegion.offsetX + sourceRegion.sizeX - 1);
+            const latMax = yToLat(sourceRegion.offsetY);
+            const latMin = yToLat(sourceRegion.offsetY + sourceRegion.sizeY - 1);
+
+            const lonRangeDeg = lonMax - lonMin;
+            const latRangeDeg = latMax - latMin;
+            const geoAspectRatio = lonRangeDeg / latRangeDeg;
+            const meshAspectRatio = VOLUME_SCALE.x / VOLUME_SCALE.z;
+
+            let scaleX, scaleZ;
+            if (geoAspectRatio > meshAspectRatio) {
+                scaleX = VOLUME_SCALE.x;
+                scaleZ = scaleX / geoAspectRatio;
+            } else {
+                scaleZ = VOLUME_SCALE.z;
+                scaleX = scaleZ * geoAspectRatio;
+            }
+
+            const topY = VOLUME_SCALE.y / 2;
+
+            cornerLabels.forEach(label => {
+                const corner = label.userData.corner;
+                let lon, lat, x, z;
+
+                if (corner === 'TL') {
+                    lon = lonMin;
+                    lat = latMax;
+                    x = -scaleX / 2;
+                    z = -scaleZ / 2;
+                } else if (corner === 'TR') {
+                    lon = lonMax;
+                    lat = latMax;
+                    x = scaleX / 2;
+                    z = -scaleZ / 2;
+                } else if (corner === 'BL') {
+                    lon = lonMin;
+                    lat = latMin;
+                    x = -scaleX / 2;
+                    z = scaleZ / 2;
+                } else if (corner === 'BR') {
+                    lon = lonMax;
+                    lat = latMin;
+                    x = scaleX / 2;
+                    z = scaleZ / 2;
+                }
+
+                label.position.set(x, topY, z);
+
+                const lonStr = lon >= 0 ? `${lon.toFixed(2)}°E` : `${Math.abs(lon).toFixed(2)}°W`;
+                const latStr = lat >= 0 ? `${lat.toFixed(2)}°N` : `${Math.abs(lat).toFixed(2)}°S`;
+
+                label.element.textContent = `${latStr}, ${lonStr}`;
+            });
+        }
+
+        function setupKeyboardControls() {
+            document.addEventListener('keydown', (e) => {
+                keys[e.key] = true;
+            });
+            document.addEventListener('keyup', (e) => {
+                keys[e.key] = false;
+            });
+        }
+
+        function processKeyboardInput() {
+            let needsUpdate = false;
+            let positionChanged = false;
+
+            if (currentProjection === 'planar') {
+                if (keys['ArrowRight']) {
+                    sourceRegion.offsetX = Math.min(WORLD_SIZE.x - sourceRegion.sizeX, sourceRegion.offsetX + parameters.moveSpeed);
+                    needsUpdate = true;
+                    positionChanged = true;
+                    keys['ArrowRight'] = false;
+                }
+                if (keys['ArrowLeft']) {
+                    sourceRegion.offsetX = Math.max(0, sourceRegion.offsetX - parameters.moveSpeed);
+                    needsUpdate = true;
+                    positionChanged = true;
+                    keys['ArrowLeft'] = false;
+                }
+                if (keys['ArrowUp']) {
+                    sourceRegion.offsetY = Math.min(WORLD_SIZE.y - sourceRegion.sizeY, sourceRegion.offsetY + parameters.moveSpeed);
+                    needsUpdate = true;
+                    positionChanged = true;
+                    keys['ArrowUp'] = false;
+                }
+                if (keys['ArrowDown']) {
+                    sourceRegion.offsetY = Math.max(0, sourceRegion.offsetY - parameters.moveSpeed);
+                    needsUpdate = true;
+                    positionChanged = true;
+                    keys['ArrowDown'] = false;
+                }
+
+                if (positionChanged) {
+                    updateViewport();
+                }
+            } else {
+                const MIN_LON_GAP = 0.5;
+                const MIN_LAT_GAP = 0.5;
+                const sphericalNavSpeed = 5.0;
+
+                if (keys['ArrowRight']) {
+                    const currentWidth = parameters.clippingEast - parameters.clippingWest;
+                    let newWest = parameters.clippingWest + sphericalNavSpeed;
+                    let newEast = parameters.clippingEast + sphericalNavSpeed;
+
+                    if (newEast > 180.0) {
+                        newEast = 180.0;
+                        newWest = newEast - currentWidth;
+                        if (newWest < -180.0) {
+                            newWest = -180.0;
+                        }
+                    }
+
+                    if (newEast - newWest >= MIN_LON_GAP) {
+                        parameters.clippingWest = newWest;
+                        parameters.clippingEast = newEast;
+                        needsUpdate = true;
+                    }
+                    keys['ArrowRight'] = false;
+                }
+                if (keys['ArrowLeft']) {
+                    const currentWidth = parameters.clippingEast - parameters.clippingWest;
+                    let newWest = parameters.clippingWest - sphericalNavSpeed;
+                    let newEast = parameters.clippingEast - sphericalNavSpeed;
+
+                    if (newWest < -180.0) {
+                        newWest = -180.0;
+                        newEast = newWest + currentWidth;
+                        if (newEast > 180.0) {
+                            newEast = 180.0;
+                        }
+                    }
+
+                    if (newEast - newWest >= MIN_LON_GAP) {
+                        parameters.clippingWest = newWest;
+                        parameters.clippingEast = newEast;
+                        needsUpdate = true;
+                    }
+                    keys['ArrowLeft'] = false;
+                }
+                if (keys['ArrowUp']) {
+                    const currentHeight = parameters.clippingNorth - parameters.clippingSouth;
+                    let newNorth = parameters.clippingNorth + sphericalNavSpeed;
+                    let newSouth = parameters.clippingSouth + sphericalNavSpeed;
+
+                    if (newNorth > 90.0) {
+                        newNorth = 90.0;
+                        newSouth = newNorth - currentHeight;
+                        if (newSouth < -90.0) {
+                            newSouth = -90.0;
+                        }
+                    }
+
+                    if (newNorth - newSouth >= MIN_LAT_GAP) {
+                        parameters.clippingNorth = newNorth;
+                        parameters.clippingSouth = newSouth;
+                        needsUpdate = true;
+                    }
+                    keys['ArrowUp'] = false;
+                }
+                if (keys['ArrowDown']) {
+                    const currentHeight = parameters.clippingNorth - parameters.clippingSouth;
+                    let newNorth = parameters.clippingNorth - sphericalNavSpeed;
+                    let newSouth = parameters.clippingSouth - sphericalNavSpeed;
+
+                    if (newSouth < -90.0) {
+                        newSouth = -90.0;
+                        newNorth = newSouth + currentHeight;
+                        if (newNorth > 90.0) {
+                            newNorth = 90.0;
+                        }
+                    }
+
+                    if (newNorth - newSouth >= MIN_LAT_GAP) {
+                        parameters.clippingNorth = newNorth;
+                        parameters.clippingSouth = newSouth;
+                        needsUpdate = true;
+                    }
+                    keys['ArrowDown'] = false;
+                }
+
+                const MIN_DEPTH_GAP = 0.5;
+                if (keys['Shift']) {
+                    const currentDepth = parameters.clippingTopDepth - parameters.clippingBottomDepth;
+                    let newTop = parameters.clippingTopDepth + 50.0;
+                    let newBottom = parameters.clippingBottomDepth + 50.0;
+
+                    if (newTop > -5.0) {
+                        newTop = -5.0;
+                        newBottom = newTop - currentDepth;
+                        if (newBottom < -2815.5) {
+                            newBottom = -2815.5;
+                        }
+                    }
+
+                    if (newTop - newBottom >= MIN_DEPTH_GAP) {
+                        parameters.clippingTopDepth = newTop;
+                        parameters.clippingBottomDepth = newBottom;
+                        needsUpdate = true;
+                    }
+                    keys['Shift'] = false;
+                }
+                if (keys['Control']) {
+                    const currentDepth = parameters.clippingTopDepth - parameters.clippingBottomDepth;
+                    let newTop = parameters.clippingTopDepth - 50.0;
+                    let newBottom = parameters.clippingBottomDepth - 50.0;
+
+                    if (newBottom < -2815.5) {
+                        newBottom = -2815.5;
+                        newTop = newBottom + currentDepth;
+                        if (newTop > -5.0) {
+                            newTop = -5.0;
+                        }
+                    }
+
+                    if (newTop - newBottom >= MIN_DEPTH_GAP) {
+                        parameters.clippingTopDepth = newTop;
+                        parameters.clippingBottomDepth = newBottom;
+                        needsUpdate = true;
+                    }
+                    keys['Control'] = false;
+                }
+
+                if (keys['r'] || keys['R']) {
+                    parameters.clippingWest = -180.0;
+                    parameters.clippingEast = 180.0;
+                    parameters.clippingNorth = 90.0;
+                    parameters.clippingSouth = -90.0;
+                    parameters.clippingTopDepth = -5.0;
+                    parameters.clippingBottomDepth = -2815.5;
+                    needsUpdate = true;
+                    keys['r'] = false;
+                    keys['R'] = false;
+                }
+
+                if (needsUpdate) {
+                    if (typeof westController !== 'undefined') westController.updateDisplay();
+                    if (typeof eastController !== 'undefined') eastController.updateDisplay();
+                    if (typeof northController !== 'undefined') northController.updateDisplay();
+                    if (typeof southController !== 'undefined') southController.updateDisplay();
+                    if (typeof topDepthController !== 'undefined') topDepthController.updateDisplay();
+                    if (typeof bottomDepthController !== 'undefined') bottomDepthController.updateDisplay();
+                    update();
+                }
+            }
+        }
+
+        function zoomViewport(scaleFactor) {
+            if (zoomCenter.x === null || zoomCenter.y === null) {
+                zoomCenter.x = sourceRegion.offsetX + sourceRegion.sizeX / 2;
+                zoomCenter.y = sourceRegion.offsetY + sourceRegion.sizeY / 2;
+            }
+
+            let newSizeX = Math.max(4, Math.min(WORLD_SIZE.x, sourceRegion.sizeX * scaleFactor));
+            let newSizeY = Math.max(4, Math.min(WORLD_SIZE.y, sourceRegion.sizeY * scaleFactor));
+            const roundedSizeX = Math.round(newSizeX);
+            const roundedSizeY = Math.round(newSizeY);
+
+            let newOffsetX = zoomCenter.x - roundedSizeX / 2;
+            let newOffsetY = zoomCenter.y - roundedSizeY / 2;
+
+            newOffsetX = Math.max(0, Math.min(WORLD_SIZE.x - roundedSizeX, Math.round(newOffsetX)));
+            newOffsetY = Math.max(0, Math.min(WORLD_SIZE.y - roundedSizeY, Math.round(newOffsetY)));
+
+            sourceRegion.sizeX = roundedSizeX;
+            sourceRegion.sizeY = roundedSizeY;
+            sourceRegion.offsetX = newOffsetX;
+            sourceRegion.offsetY = newOffsetY;
+
+            updateViewport();
+        }
+
+        function setViewportFromGeo(west, east, south, north) {
+            const xWest = lonToX(west);
+            const xEast = lonToX(east);
+            const yNorth = latToY(north);
+            const ySouth = latToY(south);
+
+            sourceRegion.offsetX = Math.max(0, Math.min(WORLD_SIZE.x - 1, Math.round(xWest)));
+            sourceRegion.sizeX = Math.max(4, Math.round(xEast - xWest));
+            sourceRegion.offsetY = Math.max(0, Math.min(WORLD_SIZE.y - 1, Math.round(yNorth)));
+            sourceRegion.sizeY = Math.max(4, Math.round(ySouth - yNorth));
+
+            if (sourceRegion.offsetX + sourceRegion.sizeX > WORLD_SIZE.x) {
+                sourceRegion.sizeX = WORLD_SIZE.x - sourceRegion.offsetX;
+            }
+            if (sourceRegion.offsetY + sourceRegion.sizeY > WORLD_SIZE.y) {
+                sourceRegion.sizeY = WORLD_SIZE.y - sourceRegion.offsetY;
+            }
+
+            zoomCenter.x = sourceRegion.offsetX + sourceRegion.sizeX / 2;
+            zoomCenter.y = sourceRegion.offsetY + sourceRegion.sizeY / 2;
+
+            updateViewport();
+        }
+
+        function switchProjection(newProjection) {
+            if (newProjection === currentProjection) return;
+
+            if (currentProjection === 'planar') {
+                projectionCache.planar = {
+                    tempAnomalyMin: parameters.tempAnomalyMin,
+                    tempAnomalyMax: parameters.tempAnomalyMax,
+                    steps: parameters.steps,
+                    clippingWest: parameters.clippingWest,
+                    clippingEast: parameters.clippingEast,
+                    clippingNorth: parameters.clippingNorth,
+                    clippingSouth: parameters.clippingSouth,
+                    clippingTopDepth: parameters.clippingTopDepth,
+                    clippingBottomDepth: parameters.clippingBottomDepth,
+                    rotateClippingX: parameters.rotateClippingX,
+                    rotateClippingY: parameters.rotateClippingY,
+                    rotateClippingZ: parameters.rotateClippingZ
+                };
+
+                parameters = Object.assign(parameters, projectionCache.spherical);
+            } else {
+                projectionCache.spherical = {
+                    tempAnomalyMin: parameters.tempAnomalyMin,
+                    tempAnomalyMax: parameters.tempAnomalyMax,
+                    sphericalSteps: parameters.sphericalSteps,
+                    lightIntensity: parameters.lightIntensity,
+                    ambientLight: parameters.ambientLight,
+                    clippingWest: parameters.clippingWest,
+                    clippingEast: parameters.clippingEast,
+                    clippingNorth: parameters.clippingNorth,
+                    clippingSouth: parameters.clippingSouth,
+                    clippingTopDepth: parameters.clippingTopDepth,
+                    clippingBottomDepth: parameters.clippingBottomDepth,
+                    rotateClippingX: parameters.rotateClippingX,
+                    rotateClippingY: parameters.rotateClippingY,
+                    rotateClippingZ: parameters.rotateClippingZ
+                };
+
+                parameters = Object.assign(parameters, projectionCache.planar);
+            }
+
+            currentProjection = newProjection;
+
+            if (newProjection === 'planar') {
+                meshPlanar.visible = true;
+                meshSpherical.visible = false;
+                if (coastlineGroupPlanar) coastlineGroupPlanar.visible = parameters.Coastlines;
+                if (coastlineGroupSpherical) coastlineGroupSpherical.visible = false;
+                cornerLabels.forEach(label => label.visible = true);
+            } else {
+                meshPlanar.visible = false;
+                meshSpherical.visible = true;
+                if (coastlineGroupPlanar) coastlineGroupPlanar.visible = false;
+                if (coastlineGroupSpherical) coastlineGroupSpherical.visible = parameters.Coastlines;
+                cornerLabels.forEach(label => label.visible = false);
+            }
+
+            update();
+        }
+
+        function update() {
+            const activeMaterial = currentProjection === 'planar' ? materialPlanar : materialSpherical;
+            if (!activeMaterial) return;
+
+            activeMaterial.uniforms.cameraPos.value.copy(camera.position);
+            activeMaterial.uniforms.threshold.value = 0.0;
+            activeMaterial.uniforms.rangeMin.value = parameters.tempAnomalyMin;
+            activeMaterial.uniforms.rangeMax.value = parameters.tempAnomalyMax;
+
+            if (currentProjection === 'planar') {
+                activeMaterial.uniforms.steps.value = parameters.steps;
+                activeMaterial.uniforms.Depth_Map.value = parameters.Depth_Map;
+                activeMaterial.uniforms.Trilinear.value = parameters.Trilinear;
+            } else {
+                activeMaterial.uniforms.sphericalSteps.value = parameters.sphericalSteps;
+                activeMaterial.uniforms.lightIntensity.value = parameters.lightIntensity;
+                activeMaterial.uniforms.ambientLight.value = parameters.ambientLight;
+            }
+
+            const lonMinNorm = (parameters.clippingWest + 180.0) / 360.0;
+            const lonMaxNorm = (parameters.clippingEast + 180.0) / 360.0;
+            const latMinNorm = (90.0 - parameters.clippingNorth) / 180.0;
+            const latMaxNorm = (90.0 - parameters.clippingSouth) / 180.0;
+
+            const depthMin = -2815.5;
+            const depthMax = -5.0;
+            const depthMinNorm = (parameters.clippingBottomDepth - depthMin) / (depthMax - depthMin);
+            const depthMaxNorm = (parameters.clippingTopDepth - depthMin) / (depthMax - depthMin);
+
+            activeMaterial.uniforms.clippingValues.value = [
+                lonMinNorm,
+                latMinNorm,
+                depthMinNorm,
+                lonMaxNorm,
+                latMaxNorm,
+                depthMaxNorm
+            ];
+
+            activeMaterial.uniforms.rotationValues.value = [
+                parameters.rotateClippingX,
+                parameters.rotateClippingY,
+                parameters.rotateClippingZ
+            ];
+
+            const normTopDepth = (parameters.clippingTopDepth - depthMin) / (depthMax - depthMin);
+            if (coastlineGroupPlanar) {
+                coastlineGroupPlanar.position.y = 0.25 - normTopDepth / 2.1;
+            }
+        }
+
+        let parameters = {
+            projection: 'planar',
+            raycastMode: 'iso-surface',
+            Ref_Map: false,
+            Coastlines: true,
+            tempAnomalyMin: -200.0,
+            tempAnomalyMax: 200.0,
+            steps: 300,
+            sphericalSteps: 150,
+            lightIntensity: 1.0,
+            ambientLight: 0.3,
+            clippingWest: -180.0,
+            clippingEast: 180.0,
+            clippingNorth: 90.0,
+            clippingSouth: -90.0,
+            clippingTopDepth: -5.0,
+            clippingBottomDepth: -2815.5,
+            rotateClippingX: 0.0,
+            rotateClippingY: 0.0,
+            rotateClippingZ: 0.0,
+            Depth_Map: false,
+            Trilinear: false,
+            resolutionX: 64,
+            resolutionY: 64,
+            resolutionZ: 29,
+            moveSpeed: 5,
+            selectionActive: false,
+            selectionMode: 'subtract',
+            selectionDepthPadding: 0.2,
+            selectionMethod: 'screen-space',
+            enableSmoothing: true,
+            smoothingDistance: 0.05,
+            debugShowOcclusionMesh: false
+        };
+
+        function setupGUI() {
+            const gui = new GUI({ width: 400 });
+
+            const mainFolder = gui.addFolder('🌍 Visualization Mode');
+            mainFolder.add(parameters, 'projection', ['planar', 'spherical']).name('Projection').onChange((value) => {
+                switchProjection(value);
+                console.log(`Switched to ${value} projection`);
+            });
+            mainFolder.add(parameters, 'raycastMode', ['iso-surface', 'MIP']).name('Raycasting Mode').onChange((value) => {
+                const mode = value === 'MIP' ? 1 : 0;
+                if (materialPlanar) materialPlanar.uniforms.raycastMode.value = mode;
+                if (materialSpherical) materialSpherical.uniforms.raycastMode.value = mode;
+                console.log(`Switching to ${value} raycasting mode`);
+            });
+            mainFolder.open();
+
+            const sphericalFolder = gui.addFolder('Spherical Controls');
+            sphericalFolder.add(parameters, 'sphericalSteps', 0, 400, 10).name('Ray Steps').onChange(update);
+            sphericalFolder.add(parameters, 'lightIntensity', 0.0, 2.0, 0.1).name('Light Intensity').onChange(update);
+            sphericalFolder.add(parameters, 'ambientLight', 0.0, 1.0, 0.05).name('Ambient Light').onChange(update);
+            sphericalFolder.add({
+                resetClipping: () => {
+                    parameters.clippingWest = -180.0;
+                    parameters.clippingEast = 180.0;
+                    parameters.clippingNorth = 90.0;
+                    parameters.clippingSouth = -90.0;
+                    parameters.clippingTopDepth = -5.0;
+                    parameters.clippingBottomDepth = -2815.5;
+
+                    if (currentProjection === 'spherical') {
+                        projectionCache.spherical.clippingWest = -180.0;
+                        projectionCache.spherical.clippingEast = 180.0;
+                        projectionCache.spherical.clippingNorth = 90.0;
+                        projectionCache.spherical.clippingSouth = -90.0;
+                        projectionCache.spherical.clippingTopDepth = -5.0;
+                        projectionCache.spherical.clippingBottomDepth = -2815.5;
+                    }
+
+                    for (let controller of gui.controllersRecursive()) {
+                        controller.updateDisplay();
+                    }
+
+                    update();
+                    console.log('🔄 Reset spherical clipping to full world view');
+                }
+            }, 'resetClipping').name('Reset Clipping to Full World');
+
+            const orientFolder = gui.addFolder('Orientation Debug');
+            orientFolder.add(ORIENT, 'flipX').name('Flip X (lon)').onChange(() => { updateViewport(); });
+            orientFolder.add(ORIENT, 'flipY').name('Flip Y (lat)').onChange(() => { updateViewport(); });
+            orientFolder.add(ORIENT, 'transposeXY').name('Transpose X/Y').onChange(() => { updateViewport(); });
+            orientFolder.add({ cyprus: () => setViewportFromGeo(29, 37, 32, 37) }, 'cyprus').name('Go to Cyprus');
+            orientFolder.add({ tyrrhenian: () => setViewportFromGeo(4, 20, 34.75, 45.75) }, 'tyrrhenian').name('Go to Tyrrhenian Sea');
+            orientFolder.open();
+
+            const resolutionFolder = gui.addFolder('Texture Resolution');
+            let xController = resolutionFolder.add(parameters, 'resolutionX', 8, 256, 1).onChange((value) => {
+                viewportSize.x = Math.floor(value);
+                updateResolutionLabel(xController, value, LON_DEG_PER_PIXEL, 'Width X');
+                recreateTexture();
+            });
+            updateResolutionLabel(xController, parameters.resolutionX, LON_DEG_PER_PIXEL, 'Width X');
+
+            let yController = resolutionFolder.add(parameters, 'resolutionY', 8, 256, 1).onChange((value) => {
+                viewportSize.y = Math.floor(value);
+                updateResolutionLabel(yController, value, LAT_DEG_PER_PIXEL, 'Height Y');
+                recreateTexture();
+            });
+            updateResolutionLabel(yController, parameters.resolutionY, LAT_DEG_PER_PIXEL, 'Height Y');
+
+            resolutionFolder.add(parameters, 'resolutionZ', 1, 29, 1).name('Depth (Z)').onChange((value) => {
+                viewportSize.z = Math.floor(value);
+                recreateTexture();
+            });
+            resolutionFolder.add(parameters, 'moveSpeed', 1, 20, 1).name('Move Speed');
+            resolutionFolder.open();
+
+            gui.add(parameters, 'Ref_Map').name('Reference map').onChange(function (value) {
+                if (planeMesh) planeMesh.visible = !planeMesh.visible;
+            });
+
+            gui.add(parameters, 'Coastlines').name('Coastlines').onChange(function (value) {
+                if (coastlineGroupPlanar) coastlineGroupPlanar.visible = value && currentProjection === 'planar';
+                if (coastlineGroupSpherical) coastlineGroupSpherical.visible = value && currentProjection === 'spherical';
+            });
+
+            const MIN_TEMP_GAP = 10.0;
+
+            let tempMinController = gui.add(parameters, 'tempAnomalyMin', -400, 400, 1).name('Temp Anomaly Min (K)').onChange((value) => {
+                if (value > parameters.tempAnomalyMax - MIN_TEMP_GAP) {
+                    parameters.tempAnomalyMin = parameters.tempAnomalyMax - MIN_TEMP_GAP;
+                    tempMinController.updateDisplay();
+                }
+                tempMaxController.min(parameters.tempAnomalyMin + MIN_TEMP_GAP);
+                update();
+            });
+
+            let tempMaxController = gui.add(parameters, 'tempAnomalyMax', -400, 400, 1).name('Temp Anomaly Max (K)').onChange((value) => {
+                if (value < parameters.tempAnomalyMin + MIN_TEMP_GAP) {
+                    parameters.tempAnomalyMax = parameters.tempAnomalyMin + MIN_TEMP_GAP;
+                    tempMaxController.updateDisplay();
+                }
+                tempMinController.max(parameters.tempAnomalyMax - MIN_TEMP_GAP);
+                update();
+            });
+
+            tempMaxController.min(parameters.tempAnomalyMin + MIN_TEMP_GAP);
+            tempMinController.max(parameters.tempAnomalyMax - MIN_TEMP_GAP);
+
+            gui.add(parameters, 'steps', 0, 600, 1).name('Planar Ray Steps').onChange(update);
+
+            const clippingFolder = gui.addFolder('🗺️ Geographic Clipping');
+
+            const MIN_LON_GAP = 0.5;
+            const MIN_LAT_GAP = 0.5;
+            const MIN_DEPTH_GAP = 0.5;
+
+            let westController = clippingFolder.add(parameters, 'clippingWest', -180.0, 180.0, 0.5).name('Longitude West').onChange((value) => {
+                if (value > parameters.clippingEast - MIN_LON_GAP) {
+                    parameters.clippingWest = parameters.clippingEast - MIN_LON_GAP;
+                    westController.updateDisplay();
+                }
+                eastController.min(parameters.clippingWest + MIN_LON_GAP);
+                update();
+            });
+
+            let eastController = clippingFolder.add(parameters, 'clippingEast', -180.0, 180.0, 0.5).name('Longitude East').onChange((value) => {
+                if (value < parameters.clippingWest + MIN_LON_GAP) {
+                    parameters.clippingEast = parameters.clippingWest + MIN_LON_GAP;
+                    eastController.updateDisplay();
+                }
+                westController.max(parameters.clippingEast - MIN_LON_GAP);
+                update();
+            });
+
+            let northController = clippingFolder.add(parameters, 'clippingNorth', -90.0, 90.0, 0.5).name('Latitude North').onChange((value) => {
+                if (value < parameters.clippingSouth + MIN_LAT_GAP) {
+                    parameters.clippingNorth = parameters.clippingSouth + MIN_LAT_GAP;
+                    northController.updateDisplay();
+                }
+                southController.max(parameters.clippingNorth - MIN_LAT_GAP);
+                update();
+            });
+
+            let southController = clippingFolder.add(parameters, 'clippingSouth', -90.0, 90.0, 0.5).name('Latitude South').onChange((value) => {
+                if (value > parameters.clippingNorth - MIN_LAT_GAP) {
+                    parameters.clippingSouth = parameters.clippingNorth - MIN_LAT_GAP;
+                    southController.updateDisplay();
+                }
+                northController.min(parameters.clippingSouth + MIN_LAT_GAP);
+                update();
+            });
+
+            let topDepthController = clippingFolder.add(parameters, 'clippingTopDepth', -2815.5, -5.0, 10.0).name('Top Depth (km)').onChange((value) => {
+                if (value < parameters.clippingBottomDepth + MIN_DEPTH_GAP) {
+                    parameters.clippingTopDepth = parameters.clippingBottomDepth + MIN_DEPTH_GAP;
+                    topDepthController.updateDisplay();
+                }
+                bottomDepthController.max(parameters.clippingTopDepth - MIN_DEPTH_GAP);
+                update();
+            });
+
+            let bottomDepthController = clippingFolder.add(parameters, 'clippingBottomDepth', -2815.5, -5.0, 10.0).name('Bottom Depth (km)').onChange((value) => {
+                if (value > parameters.clippingTopDepth - MIN_DEPTH_GAP) {
+                    parameters.clippingBottomDepth = parameters.clippingTopDepth - MIN_DEPTH_GAP;
+                    bottomDepthController.updateDisplay();
+                }
+                topDepthController.min(parameters.clippingBottomDepth + MIN_DEPTH_GAP);
+                update();
+            });
+
+            eastController.min(parameters.clippingWest + MIN_LON_GAP);
+            westController.max(parameters.clippingEast - MIN_LON_GAP);
+            northController.min(parameters.clippingSouth + MIN_LAT_GAP);
+            southController.max(parameters.clippingNorth - MIN_LAT_GAP);
+            topDepthController.min(parameters.clippingBottomDepth + MIN_DEPTH_GAP);
+            bottomDepthController.max(parameters.clippingTopDepth - MIN_DEPTH_GAP);
+
+            const rotationFolder = gui.addFolder('🔄 Clipping Rotation');
+            rotationFolder.add(parameters, 'rotateClippingX', 0.0, 2.0, 0.01).name('Rotate X').onChange(update);
+            rotationFolder.add(parameters, 'rotateClippingY', 0.0, 2.0, 0.01).name('Rotate Y').onChange(update);
+            rotationFolder.add(parameters, 'rotateClippingZ', 0.0, 2.0, 0.01).name('Rotate Z').onChange(update);
+
+            gui.add(parameters, 'Depth_Map').name('Depth Map').onChange(update);
+            gui.add(parameters, 'Trilinear').name('Trilinear Filtering').onChange(update);
+
+            // Selection Tool GUI
+            const selectionFolder = gui.addFolder('✂️ Selection Tool');
+            let selectButton, addButton;
+            selectButton = selectionFolder.add({
+                toggleSelection: () => {
+                    parameters.selectionActive = !parameters.selectionActive;
+                    if (parameters.selectionActive) {
+                        console.log('✂️ Selection tool activated - click Subtract or Add to begin drawing');
+                    } else {
+                        console.log('⏸️ Selection tool deactivated');
+                        lassoCanvas.classList.remove('active');
+                    }
+                }
+            }, 'toggleSelection').name('✂️ Activate Selection');
+
+            selectionFolder.add({
+                startSubtract: () => {
+                    if (!parameters.selectionActive) {
+                        console.log('⚠️ Please activate the selection tool first');
+                        return;
+                    }
+                    parameters.selectionMode = 'subtract';
+                    lassoCanvas.classList.add('active');
+                    console.log('🔴 Subtract mode: Draw your selection on the volume');
+                }
+            }, 'startSubtract').name('🔴 Subtract');
+
+            addButton = selectionFolder.add({
+                startAdd: () => {
+                    if (!parameters.selectionActive) {
+                        console.log('⚠️ Please activate the selection tool first');
+                        return;
+                    }
+                    parameters.selectionMode = 'add';
+                    lassoCanvas.classList.add('active');
+                    console.log('🟢 Add mode: Draw your selection on the volume');
+                }
+            }, 'startAdd').name('🟢 Add');
+
+            selectionFolder.add({
+                clearAll: () => {
+                    clearAllSelections();
+                    console.log('🗑️ All selections cleared - volume restored');
+                }
+            }, 'clearAll').name('🗑️ Clear All');
+
+            selectionFolder.add(parameters, 'selectionDepthPadding', 0.05, 0.5, 0.05)
+                .name('Depth Padding')
+                .onChange(() => {
+                    console.log(`🔧 Depth padding set to ${parameters.selectionDepthPadding.toFixed(2)} - reapply selections for effect`);
+                });
+
+            selectionFolder.add(parameters, 'selectionMethod', ['screen-space', 'object-space'])
+                .name('Testing Method')
+                .onChange((value) => {
+                    console.log(`🔧 Selection method: ${value} (reapply selections for effect)`);
+                });
+
+            selectionFolder.add(parameters, 'enableSmoothing')
+                .name('Smooth Surface')
+                .onChange(() => {
+                    console.log(`🔧 Smoothing ${parameters.enableSmoothing ? 'enabled' : 'disabled'} - reapply selections for effect`);
+                });
+
+            selectionFolder.add(parameters, 'smoothingDistance', 0.01, 0.15, 0.01)
+                .name('Smooth Distance')
+                .onChange((value) => {
+                    console.log(`🔧 Smoothing distance: ${value.toFixed(3)} - reapply selections for effect`);
+                });
+
+            selectionFolder.add(parameters, 'debugShowOcclusionMesh')
+                .name('🔍 Show Occlusion Mesh')
+                .onChange((value) => {
+                    if (debugOcclusionMesh) {
+                        debugOcclusionMesh.visible = value;
+                    }
+                    console.log(`🔍 Debug occlusion mesh: ${value ? 'visible' : 'hidden'}`);
+                });
+        }
+
+        function updateResolutionLabel(controller, value, degPerPixel, axisName) {
+            const degCoverage = value * degPerPixel;
+            controller.name(`${axisName} (${degCoverage.toFixed(1)}°)`);
+        }
+
+        // ============================================================================
+        // LASSO SELECTION SYSTEM WITH MULTI-SELECTION SUPPORT
+        // ============================================================================
+
+        let selections = []; // [{mode, frontPoints, backPoints, screenPoints, extrusionDir, ...}]
+        let currentLasso = [];
+        let isDrawing = false;
+
+        const lassoCanvas = document.getElementById('lasso-canvas');
+        const lassoCtx = lassoCanvas.getContext('2d');
+
+        function setupLassoSelection() {
+            resizeLassoCanvas();
+            window.addEventListener('resize', resizeLassoCanvas);
+
+            lassoCanvas.addEventListener('mousedown', onLassoMouseDown);
+            lassoCanvas.addEventListener('mousemove', onLassoMouseMove);
+            lassoCanvas.addEventListener('mouseup', onLassoMouseUp);
+
+            document.addEventListener('keydown', onLassoKeyDown);
+        }
+
+        function resizeLassoCanvas() {
+            lassoCanvas.width = window.innerWidth;
+            lassoCanvas.height = window.innerHeight;
+        }
+
+        function drawLasso() {
+            lassoCtx.clearRect(0, 0, lassoCanvas.width, lassoCanvas.height);
+
+            if (currentLasso.length > 0) {
+                lassoCtx.beginPath();
+                lassoCtx.strokeStyle = parameters.selectionMode === 'subtract' ? '#ff6666' : '#66ff66';
+                lassoCtx.lineWidth = 2;
+                lassoCtx.setLineDash([5, 5]);
+
+                lassoCtx.moveTo(currentLasso[0].x, currentLasso[0].y);
+                for (let i = 1; i < currentLasso.length; i++) {
+                    lassoCtx.lineTo(currentLasso[i].x, currentLasso[i].y);
+                }
+                lassoCtx.stroke();
+            }
+        }
+
+        function screenToNDC(x, y) {
+            return {
+                x: (x / window.innerWidth) * 2 - 1,
+                y: -(y / window.innerHeight) * 2 + 1
+            };
+        }
+
+        function screenToWorld(screenX, screenY) {
+            const ndc = screenToNDC(screenX, screenY);
+            const raycaster = new THREE.Raycaster();
+            raycaster.setFromCamera(new THREE.Vector2(ndc.x, ndc.y), camera);
+
+            if (currentProjection === 'planar') {
+                const intersects = raycaster.intersectObject(meshPlanar, false);
+                if (intersects.length > 0) {
+                    return {
+                        front: intersects[0].point.clone(),
+                        back: intersects.length > 1 ? intersects[1].point.clone() : intersects[0].point.clone()
+                    };
+                }
+            } else {
+                const intersects = raycaster.intersectObject(meshSpherical, false);
+                if (intersects.length > 0) {
+                    return {
+                        front: intersects[0].point.clone(),
+                        back: intersects.length > 1 ? intersects[1].point.clone() : intersects[0].point.clone()
+                    };
+                }
+            }
+            return null;
+        }
+
+        function onLassoMouseDown(e) {
+            if (!parameters.selectionActive) return;
+
+            if (!lassoCanvas.classList.contains('active')) {
+                console.log('ℹ️ Click Subtract or Add button first to start drawing');
+                return;
+            }
+
+            isDrawing = true;
+            currentLasso = [{ x: e.clientX, y: e.clientY }];
+            drawLasso();
+        }
+
+        function onLassoMouseMove(e) {
+            if (!parameters.selectionActive || !isDrawing) return;
+
+            const lastPoint = currentLasso[currentLasso.length - 1];
+            const dx = e.clientX - lastPoint.x;
+            const dy = e.clientY - lastPoint.y;
+            const dist = Math.sqrt(dx * dx + dy * dy);
+
+            if (dist > 5) {
+                currentLasso.push({ x: e.clientX, y: e.clientY });
+                drawLasso();
+            }
+        }
+
+        function onLassoMouseUp(e) {
+            if (!parameters.selectionActive || !isDrawing) return;
+
+            isDrawing = false;
+            drawLasso();
+
+            console.log('🎯 Lasso drawn - press ENTER to apply or ESCAPE to cancel');
+        }
+
+        function onLassoKeyDown(e) {
+            if (e.key === 'Enter') {
+                if (parameters.selectionActive && currentLasso.length > 3) {
+                    finalizeLasso();
+                    lassoCanvas.classList.remove('active');
+                    console.log('✅ Selection validated and applied (Enter) - click button to draw another');
+                }
+            } else if (e.key === 'Escape') {
+                if (!parameters.selectionActive) return;
+
+                if (currentLasso.length > 0) {
+                    isDrawing = false;
+                    currentLasso = [];
+                    drawLasso();
+                    lassoCanvas.classList.remove('active');
+                    console.log('❌ Selection aborted - exiting drawing mode (Escape)');
+                } else {
+                    console.log('ℹ️ No active drawing to abort');
+                }
+            }
+        }
+
+        function finalizeLasso() {
+            if (currentLasso.length > 3) {
+                const raycastResults = currentLasso.map(p => screenToWorld(p.x, p.y)).filter(p => p !== null);
+
+                if (raycastResults.length > 3) {
+                    const activeMesh = currentProjection === 'planar' ? meshPlanar : meshSpherical;
+
+                    const isNearBoundary = (worldPoint, threshold = 0.05) => {
+                        const localPoint = worldPoint.clone();
+                        activeMesh.worldToLocal(localPoint);
+
+                        return Math.abs(Math.abs(localPoint.x) - 0.5) < threshold ||
+                            Math.abs(Math.abs(localPoint.y) - 0.5) < threshold ||
+                            Math.abs(Math.abs(localPoint.z) - 0.5) < threshold;
+                    };
+
+                    const cubeCenter = new THREE.Vector3();
+                    activeMesh.getWorldPosition(cubeCenter);
+
+                    const frontPoints = raycastResults.map(r => {
+                        const front = r.front.clone();
+
+                        if (isNearBoundary(front, 0.1)) {
+                            const fromCenter = new THREE.Vector3().subVectors(front, cubeCenter);
+                            const distance = fromCenter.length();
+                            if (distance > 0.001) {
+                                fromCenter.normalize();
+                                front.copy(cubeCenter).addScaledVector(fromCenter, distance * 1.5);
+                            }
+                        }
+
+                        return front;
+                    });
+
+                    const backPoints = raycastResults.map((r, idx) => {
+                        const front = r.front;
+                        const back = r.back.clone();
+
+                        const direction = new THREE.Vector3().subVectors(back, front);
+                        const distance = direction.length();
+                        direction.normalize();
+                        const extendedDistance = distance * 3.0;
+                        back.copy(front).addScaledVector(direction, extendedDistance);
+
+                        if (isNearBoundary(back, 0.1)) {
+                            const fromCenter = new THREE.Vector3().subVectors(back, cubeCenter);
+                            const distFromCenter = fromCenter.length();
+                            if (distFromCenter > 0.001) {
+                                fromCenter.normalize();
+                                back.copy(cubeCenter).addScaledVector(fromCenter, distFromCenter * 1.5);
+                            }
+                        }
+
+                        return back;
+                    });
+
+                    const cameraDir = new THREE.Vector3();
+                    camera.getWorldDirection(cameraDir);
+                    cameraDir.normalize();
+
+                    console.log('📸 Captured camera direction:', {
+                        x: cameraDir.x.toFixed(3),
+                        y: cameraDir.y.toFixed(3),
+                        z: cameraDir.z.toFixed(3)
+                    });
+
+                    const screenPoints = currentLasso.map(p => ({ x: p.x, y: p.y }));
+
+                    let frontExtendedCount = 0;
+                    let backExtendedCount = 0;
+                    for (let i = 0; i < frontPoints.length; i++) {
+                        if (isNearBoundary(raycastResults[i].front, 0.1)) frontExtendedCount++;
+                        if (isNearBoundary(backPoints[i], 0.1)) backExtendedCount++;
+                    }
+
+                    console.log(`🚀 Extended beyond boundaries: ${frontExtendedCount} front verts, ${backExtendedCount} back verts`);
+                    console.log('✨ Prism now extends beyond ALL cube edges (depth + radial)');
+
+                    selections.push({
+                        mode: parameters.selectionMode,
+                        frontPoints: frontPoints,
+                        backPoints: backPoints,
+                        screenPoints: screenPoints,
+                        extrusionDir: cameraDir.clone(),
+                        cameraPos: camera.position.clone(),
+                        cameraMatrix: camera.matrixWorldInverse.clone(),
+                        projectionMatrix: camera.projectionMatrix.clone()
+                    });
+
+                    console.log(`✂️ Selection ${parameters.selectionMode} created with ${frontPoints.length} points (Total selections: ${selections.length})`);
+
+                    // NEW: Combine all selections before updating shader
+                    updateSelectionMask();
+                }
+            }
+
+            isDrawing = false;
+            currentLasso = [];
+            lassoCtx.clearRect(0, 0, lassoCanvas.width, lassoCanvas.height);
+        }
+
+        function clearAllSelections() {
+            selections = [];
+            currentLasso = [];
+            drawLasso();
+
+            if (materialPlanar) {
+                materialPlanar.uniforms.occlusionEnabled.value = 0;
+                materialPlanar.uniforms.occlusionVertexCount.value = 0;
+            }
+            if (materialSpherical) {
+                materialSpherical.uniforms.occlusionEnabled.value = 0;
+                materialSpherical.uniforms.occlusionVertexCount.value = 0;
+            }
+
+            if (debugOcclusionMesh) {
+                scene.remove(debugOcclusionMesh);
+                debugOcclusionMesh.geometry.dispose();
+                debugOcclusionMesh.material.dispose();
+                debugOcclusionMesh = null;
+            }
+
+            console.log('✅ All selections cleared and occlusion disabled in shaders');
+        }
+
+        // ============================================================================
+        // MULTI-SELECTION COMBINATION LOGIC
+        // ============================================================================
+        
+        function updateSelectionMask() {
+            const activeMesh = currentProjection === 'planar' ? meshPlanar : meshSpherical;
+            const activeMaterial = currentProjection === 'planar' ? materialPlanar : materialSpherical;
+
+            if (!activeMesh || !activeMaterial) return;
+
+            const hasSelections = selections.length > 0;
+
+            if (!hasSelections) {
+                activeMaterial.uniforms.occlusionEnabled.value = 0;
+                console.log('✅ Occlusion disabled - all selections cleared');
+
+                if (debugOcclusionMesh) {
+                    scene.remove(debugOcclusionMesh);
+                    debugOcclusionMesh.geometry.dispose();
+                    debugOcclusionMesh.material.dispose();
+                    debugOcclusionMesh = null;
+                }
+                return;
+            }
+
+            console.log(`🔨 Combining ${selections.length} selections (${selections.filter(s => s.mode === 'subtract').length} subtract, ${selections.filter(s => s.mode === 'add').length} add)...`);
+
+            // Step 1: Collect all subtract selections
+            const subtractSelections = selections.filter(s => s.mode === 'subtract');
+            const addSelections = selections.filter(s => s.mode === 'add');
+
+            if (subtractSelections.length === 0) {
+                console.log('⚠️ No subtract selections to process');
+                activeMaterial.uniforms.occlusionEnabled.value = 0;
+                return;
+            }
+
+            // Step 2: Combine subtract selections
+            // For now, we'll use the most recent subtract selection
+            // In future, could merge multiple occlusion volumes
+            const primarySubtract = subtractSelections[subtractSelections.length - 1];
+
+            // Step 3: Apply add selections by removing their regions from the subtract
+            // This is complex - for now, we'll just use the primary subtract
+            // and log that add selections are being processed
+            if (addSelections.length > 0) {
+                console.log(`⚠️ ${addSelections.length} Add selections detected - currently using simplified approach`);
+                console.log(`   Add mode will restore regions by excluding them from occlusion`);
+                // TODO: Implement proper Boolean operations for Add mode
+            }
+
+            // For now, use the primary subtract selection
+            const selection = primarySubtract;
+
+            console.log('🔨 Creating occlusion mesh from combined selections...');
+
+            const frontObjectPoints = selection.frontPoints.map(worldPoint => {
+                const localPoint = worldPoint.clone();
+                activeMesh.worldToLocal(localPoint);
+                return localPoint;
+            });
+
+            const backObjectPoints = selection.backPoints.map(worldPoint => {
+                const localPoint = worldPoint.clone();
+                activeMesh.worldToLocal(localPoint);
+                return localPoint;
+            });
+
+            const extrusionDirWorld = selection.extrusionDir.clone().normalize();
+
+            const extrusionDirLocal = extrusionDirWorld.clone().transformDirection(
+                activeMesh.matrixWorld.clone().invert()
+            ).normalize();
+
+            console.log('📐 Extrusion direction (world):', {
+                x: extrusionDirWorld.x.toFixed(3),
+                y: extrusionDirWorld.y.toFixed(3),
+                z: extrusionDirWorld.z.toFixed(3)
+            });
+
+            console.log('📐 Extrusion direction (local):', {
+                x: extrusionDirLocal.x.toFixed(3),
+                y: extrusionDirLocal.y.toFixed(3),
+                z: extrusionDirLocal.z.toFixed(3)
+            });
+
+            let minDepth = Infinity;
+            let maxDepth = -Infinity;
+            for (let i = 0; i < frontObjectPoints.length; i++) {
+                const frontDepth = frontObjectPoints[i].dot(extrusionDirLocal);
+                const backDepth = backObjectPoints[i].dot(extrusionDirLocal);
+                minDepth = Math.min(minDepth, frontDepth, backDepth);
+                maxDepth = Math.max(maxDepth, frontDepth, backDepth);
+            }
+            console.log(`📏 Depth range: ${minDepth.toFixed(3)} to ${maxDepth.toFixed(3)} (span: ${(maxDepth - minDepth).toFixed(3)})`);
+
+            const maxVerts = Math.min(frontObjectPoints.length, 100);
+            const frontVerts = new Float32Array(300);
+            const backVerts = new Float32Array(300);
+
+            for (let i = 0; i < maxVerts; i++) {
+                const idx = i * 3;
+                frontVerts[idx] = frontObjectPoints[i].x;
+                frontVerts[idx + 1] = frontObjectPoints[i].y;
+                frontVerts[idx + 2] = frontObjectPoints[i].z;
+                backVerts[idx] = backObjectPoints[i].x;
+                backVerts[idx + 1] = backObjectPoints[i].y;
+                backVerts[idx + 2] = backObjectPoints[i].z;
+            }
+
+            activeMaterial.uniforms.occlusionEnabled.value = 1;
+            activeMaterial.uniforms.occlusionVertexCount.value = maxVerts;
+            activeMaterial.uniforms.occlusionVertices.value = frontVerts;
+            activeMaterial.uniforms.occlusionBackVertices.value = backVerts;
+            activeMaterial.uniforms.occlusionExtrusionDir.value.copy(extrusionDirLocal);
+
+            console.log(`✅ Occlusion mesh created with ${maxVerts} vertices from ${selections.length} selections`);
+            console.log(`   Shader uniforms updated successfully`);
+
+            createDebugOcclusionMesh(frontObjectPoints, backObjectPoints, activeMesh);
+        }
+
+        function createDebugOcclusionMesh(frontPoints, backPoints, parentMesh) {
+            if (debugOcclusionMesh) {
+                scene.remove(debugOcclusionMesh);
+                debugOcclusionMesh.geometry.dispose();
+                debugOcclusionMesh.material.dispose();
+            }
+
+            const numPoints = frontPoints.length;
+
+            const positions = [];
+
+            for (let i = 0; i < numPoints; i++) {
+                const curr = frontPoints[i];
+                const next = frontPoints[(i + 1) % numPoints];
+                positions.push(curr.x, curr.y, curr.z);
+                positions.push(next.x, next.y, next.z);
+            }
+
+            for (let i = 0; i < numPoints; i++) {
+                const curr = backPoints[i];
+                const next = backPoints[(i + 1) % numPoints];
+                positions.push(curr.x, curr.y, curr.z);
+                positions.push(next.x, next.y, next.z);
+            }
+
+            for (let i = 0; i < numPoints; i++) {
+                positions.push(frontPoints[i].x, frontPoints[i].y, frontPoints[i].z);
+                positions.push(backPoints[i].x, backPoints[i].y, backPoints[i].z);
+            }
+
+            const geometry = new THREE.BufferGeometry();
+            geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+
+            const material = new THREE.LineBasicMaterial({
+                color: 0xff00ff,
+                linewidth: 2,
+                transparent: true,
+                opacity: 0.8
+            });
+
+            debugOcclusionMesh = new THREE.LineSegments(geometry, material);
+
+            debugOcclusionMesh.position.copy(parentMesh.position);
+            debugOcclusionMesh.rotation.copy(parentMesh.rotation);
+            debugOcclusionMesh.scale.copy(parentMesh.scale);
+
+            debugOcclusionMesh.visible = parameters.debugShowOcclusionMesh;
+            debugOcclusionMesh.renderOrder = 1000;
+
+            scene.add(debugOcclusionMesh);
+
+            console.log('🔍 Debug occlusion mesh created (wireframe prism)');
+        }
+
+        // Initialize Grapick gradient editor
+        let gp = new Grapick({ el: '#gradient-editor' });
+
+        gp.setValue('linear-gradient(90deg, rgb(0,0,179) 0%, rgb(128,102,255) 14%, rgb(102,204,230) 29%, rgb(179,255,230) 43%, rgb(255,242,153) 57%, rgb(255,153,77) 71%, rgb(255,26,0) 100%)');
+
+        let gradientTexture = null;
+
+        function createGradientTexture() {
+            const width = 256;
+            const data = new Uint8Array(width * 4);
+
+            const handlers = gp.getHandlers();
+            if (handlers.length === 0) return null;
+
+            const sortedHandlers = handlers.slice().sort((a, b) => a.getPosition() - b.getPosition());
+
+            for (let i = 0; i < width; i++) {
+                const t = i / (width - 1);
+                const position = t * 100;
+
+                let color;
+                if (position <= sortedHandlers[0].getPosition()) {
+                    color = sortedHandlers[0].getColor();
+                } else if (position >= sortedHandlers[sortedHandlers.length - 1].getPosition()) {
+                    color = sortedHandlers[sortedHandlers.length - 1].getColor();
+                } else {
+                    for (let j = 0; j < sortedHandlers.length - 1; j++) {
+                        const h1 = sortedHandlers[j];
+                        const h2 = sortedHandlers[j + 1];
+                        if (position >= h1.getPosition() && position <= h2.getPosition()) {
+                            const t2 = (position - h1.getPosition()) / (h2.getPosition() - h1.getPosition());
+                            const c1 = new THREE.Color(h1.getColor());
+                            const c2 = new THREE.Color(h2.getColor());
+                            color = '#' + new THREE.Color().lerpColors(c1, c2, t2).getHexString();
+                            break;
+                        }
+                    }
+                }
+
+                const threeColor = new THREE.Color(color);
+                const idx = i * 4;
+                data[idx] = Math.floor(threeColor.r * 255);
+                data[idx + 1] = Math.floor(threeColor.g * 255);
+                data[idx + 2] = Math.floor(threeColor.b * 255);
+                data[idx + 3] = 255;
+            }
+
+            if (!gradientTexture) {
+                gradientTexture = new THREE.DataTexture(data, width, 1, THREE.RGBAFormat);
+                gradientTexture.minFilter = THREE.LinearFilter;
+                gradientTexture.magFilter = THREE.LinearFilter;
+                gradientTexture.wrapS = THREE.ClampToEdgeWrapping;
+                gradientTexture.wrapT = THREE.ClampToEdgeWrapping;
+                console.log('✨ Created new gradient texture');
+            } else {
+                const existingData = gradientTexture.image.data;
+                for (let i = 0; i < data.length; i++) {
+                    existingData[i] = data[i];
+                }
+            }
+
+            gradientTexture.needsUpdate = true;
+            return gradientTexture;
+        }
+
+        function updateTemperatureLabels() {
+            document.querySelectorAll('.temp-label').forEach(el => el.remove());
+
+            const handlers = gp.getHandlers();
+            const editorEl = document.getElementById('gradient-editor');
+
+            handlers.forEach(handler => {
+                const position = handler.getPosition();
+                const tempK = (position / 100) * 800 - 400;
+
+                const label = document.createElement('div');
+                label.className = 'temp-label';
+                label.textContent = `${tempK.toFixed(0)}K`;
+                label.style.left = `${position}%`;
+                label.style.top = '60px';
+
+                editorEl.appendChild(label);
+            });
+        }
+
+        setTimeout(updateTemperatureLabels, 100);
+
+        function updateGradient() {
+            updateTemperatureLabels();
+            if (materialPlanar && materialSpherical) {
+                const updatedTexture = createGradientTexture();
+                if (updatedTexture) {
+                    materialPlanar.uniforms.gradientMap.value = updatedTexture;
+                    materialSpherical.uniforms.gradientMap.value = updatedTexture;
+                }
+            }
+        }
+
+        gp.on('change', () => updateGradient());
+        gp.on('handler:add', () => updateGradient());
+        gp.on('handler:remove', () => updateGradient());
+        gp.on('handler:drag:end', () => updateGradient());
+
+        function cleanupWebGLResources() {
+            console.log('🧹 Cleaning up WebGL resources...');
+
+            if (texturePlanar) {
+                texturePlanar.dispose();
+                console.log('  ✓ Disposed planar texture');
+            }
+            if (textureSpherical) {
+                textureSpherical.dispose();
+                console.log('  ✓ Disposed spherical texture');
+            }
+            if (gradientTexture) {
+                gradientTexture.dispose();
+                console.log('  ✓ Disposed gradient texture');
+            }
+
+            if (materialPlanar) {
+                materialPlanar.dispose();
+                console.log('  ✓ Disposed planar material');
+            }
+            if (materialSpherical) {
+                materialSpherical.dispose();
+                console.log('  ✓ Disposed spherical material');
+            }
+
+            if (meshPlanar && meshPlanar.geometry) {
+                meshPlanar.geometry.dispose();
+                console.log('  ✓ Disposed planar geometry');
+            }
+            if (meshSpherical && meshSpherical.geometry) {
+                meshSpherical.geometry.dispose();
+                console.log('  ✓ Disposed spherical geometry');
+            }
+
+            if (renderer) {
+                renderer.dispose();
+                renderer.forceContextLoss();
+                console.log('  ✓ Disposed renderer and forced context loss');
+            }
+
+            console.log('✅ WebGL cleanup complete');
+        }
+
+        renderer.domElement.addEventListener('webglcontextlost', (event) => {
+            event.preventDefault();
+            console.warn('⚠️ WebGL context lost - attempting recovery...');
+        });
+
+        renderer.domElement.addEventListener('webglcontextrestored', () => {
+            console.log('✅ WebGL context restored');
+            if (gradientTexture) {
+                gradientTexture.needsUpdate = true;
+            }
+        });
+
+        window.addEventListener('beforeunload', cleanupWebGLResources);
+        window.addEventListener('pagehide', cleanupWebGLResources);
+
+        window.addEventListener('resize', onWindowResize);
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            if (labelRenderer) {
+                labelRenderer.setSize(window.innerWidth, window.innerHeight);
+            }
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+
+            controls.update();
+            processKeyboardInput();
+
+            renderer.render(scene, camera);
+            if (labelRenderer) {
+                labelRenderer.render(scene, camera);
+            }
+            stats.update();
+        }
+
+        init();
+    </script>
+
+</body>
+
+</html>

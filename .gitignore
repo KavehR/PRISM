@@ -1,0 +1,130 @@
+# PRISM .gitignore - Standard JavaScript project
+
+# ============================================================================
+# Build outputs
+# ============================================================================
+dist/
+build/
+*.bundle.js
+*.bundle.js.map
+
+# ============================================================================
+# Dependencies
+# ============================================================================
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+package-lock.json
+yarn.lock
+
+# ============================================================================
+# IDE & Editor files
+# ============================================================================
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# ============================================================================
+# Temporary & Cache files
+# ============================================================================
+*.log
+*.tmp
+*.temp
+.cache/
+.temp/
+
+# Python cache (for build scripts)
+__pycache__/
+*.pyc
+*.pyo
+
+# ============================================================================
+# Development & Debug
+# ============================================================================
+.env
+.env.local
+.env.*.local
+
+# Profiling & performance data
+*.prof
+*.trace
+
+# Coverage reports (future)
+coverage/
+.nyc_output/
+
+# ============================================================================
+# OS-specific
+# ============================================================================
+# Windows
+Desktop.ini
+$RECYCLE.BIN/
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# Linux
+.directory
+.Trash-*
+
+# ============================================================================
+# Project-specific
+# ============================================================================
+
+# Old/backup files (keep in old/ folder, ignore elsewhere)
+*_old.*
+*_backup.*
+*.bak
+*~
+
+# Optimization scripts (already run, keep source)
+optimize*.py
+fix_syntax.py
+create_clean_optimized.py
+
+# Large data files (document in README where to get them)
+assets/data/*.nc
+assets/data/*.netcdf
+assets/data/*.hdf5
+Giuseppe/**/*.zip
+Giuseppe/**/*.tar.gz
+
+# Generated test files
+test-*.html
+world_temp_v6_optimized_step1.html
+world_temp_v6_optimized_fixed.html
+world_temp_v6_final.html
+
+# ============================================================================
+# Keep these files
+# ============================================================================
+!.gitignore
+!.gitkeep
+!lib/
+!lib/**/*
+!assets/data/.gitkeep
+
+# ============================================================================
+# Claude Code specific (optional)
+# ============================================================================
+.claude/
+!.claude/PROJECT_SUMMARY.md
+!.claude/README.md
+
+# ============================================================================
+# Playwright MCP (browser automation temp files)
+# ============================================================================
+.playwright-mcp/
+
+# ============================================================================
+# Windows specific
+# ============================================================================
+NUL
+~$*

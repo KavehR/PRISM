@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <title>MetaGenomic Sampler 0.1b</title>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, user-scalable=no, minimum-scale=1.0, maximum-scale=1.0">
+    <link type="text/css" rel="stylesheet" href="css/MGS.2.css">
+    <style>
+
+    </style>
+
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "./libs/three.js-master/build/three.module.min.js",
+                "three/addons/": "./libs/three.js-master/examples/jsm/"
+            }
+        }
+        </script>
+
+    <link type="text/css" rel="stylesheet" href="libs/jquery/jquery-ui-1.12.1.custom/jquery-ui.min.css" />
+
+    <script src="libs/jquery/jquery-3.6.0.min.js"></script>
+    <script src="libs/jquery/jquery-ui-1.12.1.custom/jquery-ui.min.js"></script>
+    <script type="module" src="libs/MGS.2.js"></script>
+    <script type="module" src="libs/MGS.2.GUI.js"></script>
+    <script type="module" src="libs/MGS.2.geometry.js"></script>
+
+    <link type="text/css" rel="stylesheet" href="css/main.css">
+
+
+    <link href="libs/fancytree-master/dist/skin-xp/ui.fancytree.css" rel="stylesheet" type="text/css">
+    <link rel="stylesheet" type="text/css" href="css/ui.css">
+
+    <script src="//cdn.jsdelivr.net/npm/ui-contextmenu/jquery.ui-contextmenu.min.js"></script>
+
+    <script src="libs/fancytree-master/src/jquery.fancytree.js"></script>
+    <script src="libs/fancytree-master/src/jquery.fancytree.dnd.js"></script>
+    <script src="libs/fancytree-master/src/jquery.fancytree.edit.js"></script>
+    <script src="libs/fancytree-master/src/jquery.fancytree.themeroller.js" type="text/javascript"></script>
+    <script src="libs/fancytree-master/dist/modules/jquery.fancytree.filter.js" type="text/javascript"></script>
+
+</head>
+
+<body>
+    <div id="sceneGraphDialog" title="outliner">
+        <div id="sceneGraphTree">
+        </div>
+    </div>
+
+    <div id="TaxonomyGraphDialog" title="select taxon">
+        <div id="TaxonomyGraphTree">
+        </div>
+    </div>
+
+    <div id="settingsPanel">
+        <!-- lil-gui will go here -->
+        <div class="resizer left"></div>
+        <div class="resizer bottom"></div>
+    </div>
+
+
+
+    <div id="sceneContainer"></div>
+    <script src="libs/jszip.min.js"></script>
+    <script src="libs/sha3.min.js"></script>
+    <script type="module">
+        import * as THREE from 'three';
+
+        import { ImprovedNoise } from 'three/addons/math/ImprovedNoise.js';
+        import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
+
+        import { GUI } from 'three/addons/libs/lil-gui.module.min.js';
+        import WebGL from 'three/addons/capabilities/WebGL.js';
+
+        import { Line2 } from 'three/addons/lines/Line2.js';
+        import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
+        import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
+        import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+        import { setupScenes } from './libs/MGS.2.geometry.js';
+        import { createFileGUI } from './libs/MGS.2.GUI.js';
+        import { createGUI } from './libs/MGS.2.GUI.js';
+        import { createExamplesGUI } from './libs/MGS.2.GUI.js';
+        import { createWindowsGUI } from './libs/MGS.2.GUI.js';
+        import { createSettingsGUI } from './libs/MGS.2.GUI.js';
+        import { initUI } from './libs/MGS.2.GUI.js';
+
+        import { renderCube } from './libs/MGS.2.geometry.js';
+
+
+
+
+        if (WebGL.isWebGL2Available() === false) { document.body.appendChild(WebGL.getWebGL2ErrorMessage()); }
+
+        function docReady(fn) {
+            // see if DOM is already available
+            if (document.readyState === "complete" || document.readyState === "interactive") {
+                // call on next available tick
+                setTimeout(fn, 1);
+            } else {
+                document.addEventListener("DOMContentLoaded", fn);
+            }
+        }
+        docReady(function () { console.info("Document ready"); init(); });
+
+
+        function init() {
+
+            initUI();
+
+            window.addEventListener('MC_UI:ready', () => {
+                setupScenes();    // or whatever kicks off createGrid/updateGridOpacity
+            });
+
+
+            createFileGUI();
+
+            createGUI();
+
+            createExamplesGUI();
+
+            createWindowsGUI();
+
+            createSettingsGUI();
+
+            renderCube();
+
+            //downloadKeggData();
+
+        }
+        /**
+     * Fetches pathway data from the local PHP proxy and triggers a download.
+     */
+            async function downloadKeggData() {
+                try {
+                    // 1. Fetch data from your local PHP script.
+                    const response = await fetch('kegg_request.php');
+
+                    // Check if the server responded successfully.
+                    if (!response.ok) {
+                        throw new Error(`Server error: ${response.status} ${response.statusText}`);
+                    }
+
+                    // 2. Parse the JSON response from the PHP script.
+                    const reactionData = await response.json();
+
+                    if (reactionData.error) {
+                        throw new Error(`PHP script error: ${reactionData.error}`);
+                    }
+
+                    // 3. Convert the JavaScript object back into a formatted JSON string.
+                    const jsonString = JSON.stringify(reactionData, null, 2);
+
+                    // 4. Create a Blob (a file-like object) to hold the data.
+                    const blob = new Blob([jsonString], { type: 'application/json' });
+
+                    // 5. Create a temporary URL for the Blob.
+                    const downloadUrl = URL.createObjectURL(blob);
+
+                    // 6. Create a temporary link element to trigger the download.
+                    const link = document.createElement('a');
+                    link.href = downloadUrl;
+                    link.download = 'kegg_reactions.json'; // The desired filename.
+
+                    // 7. Click the link to start the download, then clean up.
+                    document.body.appendChild(link);
+                    link.click();
+                    document.body.removeChild(link);
+                    URL.revokeObjectURL(downloadUrl); // Free up memory.
+
+                    console.log("Download initiated successfully!");
+
+                } catch (error) {
+                    console.error('Download failed:', error);
+                    alert('Could not download the file. Check the console for more details.');
+                }
+            }
+
+    </script>
+</body>
+
+</html>
