@@ -1498,7 +1498,11 @@
             volFolder.addDropdown('Interpolation', ['Nearest', 'Bilinear', 'Trilinear'], 'Bilinear', (value) => {
                 const mode = value.toLowerCase();
                 if (APP.volumeRenderer) {
+                    // Update both planar and spherical textures
                     APP.volumeRenderer.setInterpolation(mode, APP.volumeTexture);
+                    if (APP.sphericalTexture) {
+                        APP.volumeRenderer.setInterpolation(mode, APP.sphericalTexture);
+                    }
                 }
                 log.info('Interpolation mode:', mode);
             });
