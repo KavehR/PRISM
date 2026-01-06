@@ -227,8 +227,8 @@ float sampleSphericalBilinear(vec3 pos) {
     tc = rotateX(tc, PI * rotationValues[0]);
     tc += center;
 
-    if (tc.x < clippingValues[0] || tc.z < clippingValues[1] || tc.y < clippingValues[2] ||
-        tc.x > clippingValues[3] || tc.z > clippingValues[4] || tc.y > clippingValues[5]) {
+    if (tc.x < clippingValues[0] || tc.y < clippingValues[1] || tc.z < clippingValues[2] ||
+        tc.x > clippingValues[3] || tc.y > clippingValues[4] || tc.z > clippingValues[5]) {
         return 0.0;
     }
 
@@ -257,8 +257,8 @@ float sampleSphericalTrilinear(vec3 pos) {
     tc = rotateX(tc, PI * rotationValues[0]);
     tc += center;
 
-    if (tc.x < clippingValues[0] || tc.z < clippingValues[1] || tc.y < clippingValues[2] ||
-        tc.x > clippingValues[3] || tc.z > clippingValues[4] || tc.y > clippingValues[5]) {
+    if (tc.x < clippingValues[0] || tc.y < clippingValues[1] || tc.z < clippingValues[2] ||
+        tc.x > clippingValues[3] || tc.y > clippingValues[4] || tc.z > clippingValues[5]) {
         return 0.0;
     }
 
