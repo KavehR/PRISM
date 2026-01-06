@@ -1469,13 +1469,15 @@
             // Set initial view
             APP.lassoTool.setCurrentView(APP.currentView);
 
-            const targetGeometry = new THREE.PlaneGeometry(2, 2);
-            targetGeometry.rotateX(-Math.PI / 2);
+            // Create a large invisible plane for raycast intersection when placing first vertex
+            // Must be large enough to cover the entire view from any camera angle
+            const targetGeometry = new THREE.PlaneGeometry(20, 20);
+            targetGeometry.rotateX(-Math.PI / 2);  // Make it horizontal (XZ plane)
             const targetMesh = new THREE.Mesh(
                 targetGeometry,
                 new THREE.MeshBasicMaterial({ visible: false })
             );
-            targetMesh.position.y = 0.25;
+            targetMesh.position.y = 0.25;  // Position at volume center height
             APP.scene.add(targetMesh);
             APP.lassoTool.setTargetMesh(targetMesh);
 
