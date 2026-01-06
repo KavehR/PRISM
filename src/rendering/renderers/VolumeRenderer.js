@@ -1430,21 +1430,37 @@ export class VolumeRenderer extends BaseRenderer {
         this.sdfClip.planePoint = planePoint;
         this.sdfClip.depthMax = depthMax;
 
-        [this.materialPlanar, this.materialSpherical].forEach(mat => {
-            if (!mat) return;
+        // Get the meshes and their associated materials
+        const meshMaterialPairs = [
+            { mesh: this.meshPlanar, mat: this.materialPlanar },
+            { mesh: this.meshSpherical, mat: this.materialSpherical }
+        ];
+
+        meshMaterialPairs.forEach(({ mesh, mat }) => {
+            if (!mat || !mesh) return;
 
             mat.uniforms.sdfClipEnabled.value = this.sdfClip.enabled;
             mat.uniforms.sdfClipCount.value = this.sdfClip.vertices.length;
             mat.uniforms.sdfClipDepthMax.value = depthMax;
 
             if (this.sdfClip.enabled) {
-                mat.uniforms.sdfClipPlaneNormal.value.copy(planeNormal);
-                mat.uniforms.sdfClipPlanePoint.value.copy(planePoint);
+                // CRITICAL: Transform to mesh local space (same as world_temp_v7.html)
+                // Transform plane point to local space
+                const localPlanePoint = planePoint.clone();
+                mesh.worldToLocal(localPlanePoint);
+                mat.uniforms.sdfClipPlanePoint.value.copy(localPlanePoint);
 
-                // Copy vertices to uniform array
+                // Transform plane normal to local space
+                const localPlaneNormal = planeNormal.clone();
+                localPlaneNormal.transformDirection(mesh.matrixWorld.clone().invert());
+                mat.uniforms.sdfClipPlaneNormal.value.copy(localPlaneNormal);
+
+                // Transform and copy vertices to uniform array (in local space)
                 const uniformVertices = mat.uniforms.sdfClipVertices.value;
                 for (let i = 0; i < Math.min(vertices.length, 256); i++) {
-                    uniformVertices[i].copy(vertices[i]);
+                    const localVertex = vertices[i].clone();
+                    mesh.worldToLocal(localVertex);
+                    uniformVertices[i].copy(localVertex);
                 }
             }
         });
