@@ -31,6 +31,7 @@
  */
 
 import * as THREE from 'three';
+import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { eventBus } from '../../utils/EventBus.js';
 import { createLogger } from '../../utils/Logger.js';
 
@@ -207,8 +208,13 @@ export class LassoTool {
         this.raycaster = new THREE.Raycaster();
         this.targetMesh = null;
 
-        // Callbacks
-        this.onClippingUpdate = options.onClippingUpdate || null;
+        // Callbacks (use this.options which is properly merged)
+        this.onClippingUpdate = this.options.onClippingUpdate || null;
+        this.onValidated = this.options.onValidated || null;
+        this.getExtrusionAxisForViewCallback = this.options.getExtrusionAxisForView || null;
+
+        // View-dependent clipping
+        this.currentView = 'persp';  // persp, top, bottom, front, rear, left, right
 
         // Create overlay canvas for freehand drawing
         this._createOverlayCanvas();
@@ -218,6 +224,7 @@ export class LassoTool {
         this.visualsGroup.name = 'lasso-visuals';
         this.scene.add(this.visualsGroup);
         this.vertexMarkers = [];
+        this.vertexLabels = [];  // CSS2D labels for vertices
         this.lineSegments = [];
         this.highlightMesh = null;
         this._createHighlightMesh();
@@ -359,6 +366,11 @@ export class LassoTool {
         this._updateClipping();
         this.stopDrawing();
 
+        // Call validated callback (e.g., to re-enable orbit controls)
+        if (this.onValidated) {
+            this.onValidated();
+        }
+
         eventBus.emit(LassoEvents.POLYGON_VALIDATED, {
             mode: this.mode,
             vertexCount: this.mode === LassoMode.POLYGONAL
@@ -430,7 +442,8 @@ export class LassoTool {
         if (this.mode === LassoMode.FREEHAND) {
             this._startFreehandDrawing(mouseX, mouseY);
         } else {
-            // Polygonal mode
+            // Polygonal mode - update screen positions before hit testing
+            this._refreshScreenPositions();
             const vertexIndex = this._hitTestVertex(mouseX, mouseY);
             if (vertexIndex !== null) {
                 this.draggingVertexIndex = vertexIndex;
@@ -481,6 +494,9 @@ export class LassoTool {
                 this._moveSegment(this.draggingSegmentIndex, mouseX, mouseY);
                 return;
             }
+
+            // Update screen positions before hit testing
+            this._refreshScreenPositions();
 
             // Update hover state
             this.hoveredVertexIndex = this._hitTestVertex(mouseX, mouseY);
@@ -770,9 +786,60 @@ export class LassoTool {
     }
 
     _moveSegment(segmentIndex, mouseX, mouseY) {
-        // TODO: Implement proper segment dragging with world-space offset
-        // For now, just update the visual feedback
+        if (!this.dragStartPos) {
+            log.debug('_moveSegment: no dragStartPos');
+            return;
+        }
+
+        // Calculate mouse delta
+        const deltaX = mouseX - this.dragStartPos.x;
+        const deltaY = mouseY - this.dragStartPos.y;
+
+        // Get both vertices of the segment
+        const startIdx = segmentIndex;
+        const endIdx = (segmentIndex + 1) % this.vertices.length;
+        const startVertex = this.vertices[startIdx];
+        const endVertex = this.vertices[endIdx];
+
+        // Update screen positions based on camera projection using canvas bounds
+        const rect = this.renderCanvas.getBoundingClientRect();
+        [startVertex, endVertex].forEach(v => {
+            const pos = v.worldPos.clone().project(this.camera);
+            v.screenPos.x = rect.left + (pos.x + 1) * rect.width / 2;
+            v.screenPos.y = rect.top + (-pos.y + 1) * rect.height / 2;
+        });
+
+        // Calculate new screen positions
+        const newStartScreenX = startVertex.screenPos.x + deltaX;
+        const newStartScreenY = startVertex.screenPos.y + deltaY;
+        const newEndScreenX = endVertex.screenPos.x + deltaX;
+        const newEndScreenY = endVertex.screenPos.y + deltaY;
+
+        log.debug('_moveSegment', {
+            deltaX, deltaY,
+            newStartScreen: { x: newStartScreenX, y: newStartScreenY }
+        });
+
+        // Convert screen positions to normalized coordinates and raycast
+        const updateVertexFromScreen = (vertex, screenX, screenY, idx) => {
+            const normalized = this._getNormalizedCoords(screenX, screenY);
+            const intersection = this._raycast(normalized.x, normalized.y);
+            log.debug('updateVertexFromScreen', { idx, normalized, hasIntersection: !!intersection });
+            if (intersection) {
+                vertex.worldPos.copy(intersection.point);
+                vertex.screenPos.x = screenX;
+                vertex.screenPos.y = screenY;
+            }
+        };
+
+        updateVertexFromScreen(startVertex, newStartScreenX, newStartScreenY, startIdx);
+        updateVertexFromScreen(endVertex, newEndScreenX, newEndScreenY, endIdx);
+
+        // Update drag start position for next delta calculation
         this.dragStartPos = { x: mouseX, y: mouseY };
+
+        this._updateVisuals();
+        this._updateClipping();
     }
 
     _removeVertex(index) {
@@ -833,9 +900,19 @@ export class LassoTool {
     // ========================================================================
 
     _raycast(normalizedX, normalizedY) {
-        if (!this.targetMesh) return null;
-
         this.raycaster.setFromCamera({ x: normalizedX, y: normalizedY }, this.camera);
+
+        // If creationPlane exists, raycast against the plane for constrained movement
+        if (this.creationPlane) {
+            const intersectionPoint = new THREE.Vector3();
+            const hit = this.raycaster.ray.intersectPlane(this.creationPlane, intersectionPoint);
+            if (hit) {
+                return { point: intersectionPoint };
+            }
+        }
+
+        // Fall back to mesh intersection
+        if (!this.targetMesh) return null;
         const intersects = this.raycaster.intersectObject(this.targetMesh, false);
         return intersects.length > 0 ? intersects[0] : null;
     }
@@ -857,21 +934,59 @@ export class LassoTool {
     // ========================================================================
 
     getClippingData() {
-        const worldPositions = this.mode === LassoMode.POLYGONAL
+        let worldPositions = this.mode === LassoMode.POLYGONAL
             ? this.vertices.map(v => v.worldPos.clone())
             : this.freehand3DPath.map(p => p.clone());
 
         if (worldPositions.length < 2) return null;
 
+        // Get plane normal (extrusion axis)
+        const planeNormal = this.extrusionAxis
+            ? this.extrusionAxis.clone()
+            : this._getExtrusionAxisFromView();
+
+        // 2-vertex mode: Create virtual vertices to form a quad
+        // This allows a single edge to act as a clipping plane
+        if (worldPositions.length === 2) {
+            const v0 = worldPositions[0];
+            const v1 = worldPositions[1];
+            const edge = new THREE.Vector3().subVectors(v1, v0);
+
+            // Create perpendicular direction in the clipping plane
+            // Cross product of extrusion axis and edge gives perpendicular direction
+            const perpendicular = new THREE.Vector3().crossVectors(planeNormal, edge).normalize();
+
+            // If perpendicular is zero (edge parallel to normal), use alternative calculation
+            if (perpendicular.lengthSq() < 0.001) {
+                const arbitrary = Math.abs(planeNormal.y) > 0.9
+                    ? new THREE.Vector3(1, 0, 0)
+                    : new THREE.Vector3(0, 1, 0);
+                perpendicular.crossVectors(planeNormal, arbitrary).normalize();
+            }
+
+            // Extend far away to create virtual vertices
+            const farDistance = 10.0;  // Far enough to encompass entire volume
+
+            // Virtual vertex 2: extend from v1 in perpendicular direction
+            const virtualVertex2 = v1.clone().add(perpendicular.clone().multiplyScalar(farDistance));
+            // Virtual vertex 3: extend from v0 in perpendicular direction
+            const virtualVertex3 = v0.clone().add(perpendicular.clone().multiplyScalar(farDistance));
+
+            // Form quadrilateral: v0 -> v1 -> virtualVertex2 -> virtualVertex3
+            worldPositions = [v0, v1, virtualVertex2, virtualVertex3];
+
+            log.debug(`2-vertex mode: Created quad with virtual vertices`, {
+                v0: `(${v0.x.toFixed(2)}, ${v0.y.toFixed(2)}, ${v0.z.toFixed(2)})`,
+                v1: `(${v1.x.toFixed(2)}, ${v1.y.toFixed(2)}, ${v1.z.toFixed(2)})`,
+                v2: `(${virtualVertex2.x.toFixed(2)}, ${virtualVertex2.y.toFixed(2)}, ${virtualVertex2.z.toFixed(2)})`,
+                v3: `(${virtualVertex3.x.toFixed(2)}, ${virtualVertex3.y.toFixed(2)}, ${virtualVertex3.z.toFixed(2)})`
+            });
+        }
+
         // Calculate average point
         const avgPoint = new THREE.Vector3();
         worldPositions.forEach(p => avgPoint.add(p));
         avgPoint.divideScalar(worldPositions.length);
-
-        // Get plane normal
-        const planeNormal = this.extrusionAxis
-            ? this.extrusionAxis.clone()
-            : this._getExtrusionAxisFromView();
 
         // Calculate depth range
         let minDepth = Infinity, maxDepth = -Infinity;
@@ -910,6 +1025,22 @@ export class LassoTool {
     // VISUAL UPDATES
     // ========================================================================
 
+    /**
+     * Refresh screen positions for all vertices using current camera
+     * Called before hit testing to ensure positions are up-to-date
+     * Uses canvas bounds to correctly map 3D positions to screen coordinates
+     */
+    _refreshScreenPositions() {
+        const rect = this.renderCanvas.getBoundingClientRect();
+        this.vertices.forEach(v => {
+            // Project world position to NDC (-1 to 1)
+            const pos = v.worldPos.clone().project(this.camera);
+            // Convert NDC to screen coordinates relative to canvas
+            v.screenPos.x = rect.left + (pos.x + 1) * rect.width / 2;
+            v.screenPos.y = rect.top + (-pos.y + 1) * rect.height / 2;
+        });
+    }
+
     updateScreenPositions(width, height) {
         this.vertices.forEach(v => {
             v.updateScreenPos(this.camera, width, height);
@@ -937,6 +1068,31 @@ export class LassoTool {
             marker.material.dispose();
         }
 
+        // Update vertex labels (CSS2D)
+        while (this.vertexLabels.length < this.vertices.length) {
+            const div = document.createElement('div');
+            div.className = 'lasso-vertex-label';
+            div.style.cssText = `
+                color: white;
+                font-size: 11px;
+                font-family: monospace;
+                background: rgba(0,0,0,0.7);
+                padding: 2px 5px;
+                border-radius: 3px;
+                white-space: nowrap;
+                pointer-events: none;
+            `;
+            const label = new CSS2DObject(div);
+            label.center.set(0, -0.5); // Position above the vertex
+            this.visualsGroup.add(label);
+            this.vertexLabels.push(label);
+        }
+
+        while (this.vertexLabels.length > this.vertices.length) {
+            const label = this.vertexLabels.pop();
+            this.visualsGroup.remove(label);
+        }
+
         this.vertices.forEach((vertex, i) => {
             const marker = this.vertexMarkers[i];
             marker.position.copy(vertex.worldPos);
@@ -948,6 +1104,22 @@ export class LassoTool {
                 marker.material.color.set(this.options.vertexColor);
                 marker.scale.setScalar(1.0);
             }
+
+            // Update label position and text
+            const label = this.vertexLabels[i];
+            label.position.copy(vertex.worldPos);
+            label.position.y += 0.03; // Offset above vertex
+
+            // Format coordinates (use lat/lon if available, otherwise world pos)
+            let coordText;
+            if (vertex.lat !== 0 || vertex.lon !== 0) {
+                const latDir = vertex.lat >= 0 ? 'N' : 'S';
+                const lonDir = vertex.lon >= 0 ? 'E' : 'W';
+                coordText = `${Math.abs(vertex.lat).toFixed(2)}°${latDir}, ${Math.abs(vertex.lon).toFixed(2)}°${lonDir}`;
+            } else {
+                coordText = `(${vertex.worldPos.x.toFixed(2)}, ${vertex.worldPos.z.toFixed(2)})`;
+            }
+            label.element.textContent = `V${i + 1}: ${coordText}`;
         });
 
         this._updateLineSegments();
@@ -998,6 +1170,12 @@ export class LassoTool {
         });
         this.vertexMarkers = [];
 
+        // Clean up CSS2D labels
+        this.vertexLabels.forEach(label => {
+            this.visualsGroup.remove(label);
+        });
+        this.vertexLabels = [];
+
         this.lineSegments.forEach(line => {
             this.visualsGroup.remove(line);
             line.geometry.dispose();
@@ -1010,7 +1188,18 @@ export class LassoTool {
     // HELPER METHODS
     // ========================================================================
 
+    /**
+     * Get the extrusion axis based on current view.
+     * Uses the callback from options if provided (view-dependent clipping),
+     * otherwise falls back to camera direction (perspective-style clipping).
+     */
     _getExtrusionAxisFromView() {
+        // Use callback if provided (view-dependent clipping)
+        if (this.getExtrusionAxisForViewCallback) {
+            return this.getExtrusionAxisForViewCallback();
+        }
+
+        // Fallback: use camera direction (works for perspective view)
         const dir = new THREE.Vector3();
         this.camera.getWorldDirection(dir);
         return dir.normalize();
@@ -1021,6 +1210,15 @@ export class LassoTool {
         const plane = new THREE.Plane();
         plane.setFromNormalAndCoplanarPoint(normal, point);
         return plane;
+    }
+
+    /**
+     * Set the current camera view (for view-dependent clipping).
+     * @param {string} view - View name: persp, top, bottom, front, rear, left, right
+     */
+    setCurrentView(view) {
+        this.currentView = view;
+        log.debug(`LassoTool view set to: ${view}`);
     }
 
     // ========================================================================
@@ -1062,7 +1260,10 @@ export class LassoTool {
         if (this.mode === LassoMode.FREEHAND) {
             this._startFreehandDrawing(mouseX, mouseY);
         } else {
-            // Polygonal mode - check for vertex/segment hit first
+            // Polygonal mode - update screen positions before hit testing
+            this._refreshScreenPositions();
+
+            // Check for vertex/segment hit first
             const vertexIndex = this._hitTestVertex(mouseX, mouseY);
             if (vertexIndex !== null) {
                 this.draggingVertexIndex = vertexIndex;
@@ -1104,7 +1305,7 @@ export class LassoTool {
                 this._continueFreehandDrawing(mouseX, mouseY);
             }
         } else {
-            // Polygonal mode
+            // Polygonal mode - handle vertex dragging
             if (this.state === LassoState.DRAGGING_VERTEX && this.draggingVertexIndex !== null) {
                 const intersection = this._raycast(normalizedX, normalizedY);
                 if (intersection) {
@@ -1113,9 +1314,31 @@ export class LassoTool {
                 return;
             }
 
-            // Update hover state and highlight
-            this.hoveredVertexIndex = this._hitTestVertex(mouseX, mouseY);
+            // Handle segment dragging
+            if (this.state === LassoState.DRAGGING_SEGMENT && this.draggingSegmentIndex !== null) {
+                this._moveSegment(this.draggingSegmentIndex, mouseX, mouseY);
+                return;
+            }
 
+            // Update screen positions before hit testing
+            this._refreshScreenPositions();
+
+            // Update hover state
+            this.hoveredVertexIndex = this._hitTestVertex(mouseX, mouseY);
+            this.hoveredSegmentIndex = this.hoveredVertexIndex === null
+                ? this._hitTestSegment(mouseX, mouseY)
+                : null;
+
+            // Update cursor
+            if (this.hoveredVertexIndex !== null) {
+                document.body.style.cursor = 'grab';
+            } else if (this.hoveredSegmentIndex !== null) {
+                document.body.style.cursor = 'move';
+            } else {
+                document.body.style.cursor = this.state === LassoState.DRAWING ? 'crosshair' : 'default';
+            }
+
+            // Update highlight for drawing mode
             if (this.state === LassoState.DRAWING && this.highlightMesh) {
                 const intersection = this._raycast(normalizedX, normalizedY);
                 if (intersection) {

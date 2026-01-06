@@ -269,7 +269,8 @@
             rangeMax: 0.9,
             thresholdToMaterial: false,
 
-            // Projection and clipping state
+            // View and projection state
+            currentView: 'persp',  // persp, top, bottom, front, rear, left, right
             currentProjection: 'planar',
             projectionCache: {
                 planar: {
@@ -1100,6 +1101,92 @@
         }
 
         // ====================================================================
+        // CAMERA VIEW SWITCHING
+        // ====================================================================
+        function switchCameraView(view) {
+            log.info(`Switching camera view to: ${view}`);
+            APP.currentView = view;
+
+            // Set camera position based on view
+            switch(view) {
+                case 'persp':
+                    APP.camera.position.set(2, 1.5, 2);
+                    APP.camera.up.set(0, 1, 0);
+                    break;
+                case 'top':
+                    APP.camera.position.set(0, 2, 0);
+                    APP.camera.up.set(0, 0, -1);
+                    break;
+                case 'bottom':
+                    APP.camera.position.set(0, -2, 0);
+                    APP.camera.up.set(0, 0, 1);
+                    break;
+                case 'front':
+                    APP.camera.position.set(0, 0, 2);
+                    APP.camera.up.set(0, 1, 0);
+                    break;
+                case 'rear':
+                    APP.camera.position.set(0, 0, -2);
+                    APP.camera.up.set(0, 1, 0);
+                    break;
+                case 'left':
+                    APP.camera.position.set(-2, 0, 0);
+                    APP.camera.up.set(0, 1, 0);
+                    break;
+                case 'right':
+                    APP.camera.position.set(2, 0, 0);
+                    APP.camera.up.set(0, 1, 0);
+                    break;
+            }
+
+            APP.camera.lookAt(0, 0, 0);
+            APP.controls.target.set(0, 0, 0);
+
+            // Disable rotation for orthographic preset views to prevent gimbal lock
+            if (view !== 'persp') {
+                APP.controls.enableRotate = false;
+                log.debug('Rotation disabled for orthographic view');
+            } else {
+                APP.controls.enableRotate = true;
+                log.debug('Rotation enabled for perspective view');
+            }
+
+            APP.controls.update();
+
+            // Update lasso tool's current view if active
+            if (APP.lassoTool) {
+                APP.lassoTool.setCurrentView(view);
+            }
+        }
+
+        /**
+         * Get the extrusion axis (plane normal) for the current view
+         * Used for view-dependent clipping in the lasso tool
+         */
+        function getExtrusionAxisForView(view) {
+            switch (view) {
+                case 'top':
+                    return new THREE.Vector3(0, 1, 0);  // Looking down, clip horizontally
+                case 'bottom':
+                    return new THREE.Vector3(0, -1, 0);
+                case 'front':
+                    return new THREE.Vector3(0, 0, 1);  // Looking at front, clip along Z
+                case 'rear':
+                    return new THREE.Vector3(0, 0, -1);
+                case 'left':
+                    return new THREE.Vector3(-1, 0, 0);  // Looking from left, clip along X
+                case 'right':
+                    return new THREE.Vector3(1, 0, 0);
+                case 'persp':
+                default:
+                    // For perspective view, use camera direction
+                    const dir = new THREE.Vector3();
+                    APP.camera.getWorldDirection(dir);
+                    return dir.normalize();
+            }
+        }
+
+        // ====================================================================
         // TEXTURES & GRAPICK GRADIENT EDITOR
         // ====================================================================
         let grapickInstance = null;
@@ -1370,8 +1457,17 @@
                         APP.volumeRenderer.clearSDFClipping();
                         log.info('Lasso clipping cleared');
                     }
-                }
+                },
+                onValidated: () => {
+                    // Re-enable orbit controls after polygon validation
+                    APP.controls.enabled = true;
+                    log.info('Polygon validated - orbit controls re-enabled');
+                },
+                getExtrusionAxisForView: () => getExtrusionAxisForView(APP.currentView)
             });
+
+            // Set initial view
+            APP.lassoTool.setCurrentView(APP.currentView);
 
             const targetGeometry = new THREE.PlaneGeometry(2, 2);
             targetGeometry.rotateX(-Math.PI / 2);
@@ -1435,6 +1531,12 @@
                 title: 'Visualization Controls',
                 width: 300,
                 position: 'right'
+            });
+
+            // View folder (camera presets)
+            const viewFolder = APP.controlPanel.addFolder('View', true);
+            viewFolder.addDropdown('Camera', ['persp', 'top', 'bottom', 'front', 'rear', 'left', 'right'], 'persp', (value) => {
+                switchCameraView(value);
             });
 
             // Projection folder
