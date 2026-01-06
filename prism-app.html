@@ -267,7 +267,30 @@
             // Threshold/gradient state
             rangeMin: 0.1,
             rangeMax: 0.9,
-            thresholdToMaterial: false
+            thresholdToMaterial: false,
+
+            // Projection and clipping state
+            currentProjection: 'planar',
+            projectionCache: {
+                planar: {
+                    clippingWest: -180.0,
+                    clippingEast: 180.0,
+                    clippingNorth: 90.0,
+                    clippingSouth: -90.0,
+                    clippingTopDepth: 0,
+                    clippingBottomDepth: 2815
+                },
+                spherical: {
+                    clippingWest: -180.0,
+                    clippingEast: 180.0,
+                    clippingNorth: 90.0,
+                    clippingSouth: -90.0,
+                    clippingTopDepth: 0,
+                    clippingBottomDepth: 2815
+                }
+            },
+            // Clipping state (current values in degrees/km for UI)
+            clipping: null  // Will be initialized in initControlPanel
         });
 
         // ====================================================================
@@ -491,6 +514,9 @@
                 updateCornerLabels();
                 updateCoastlines();
 
+                // Set clipping slider ranges to match initial viewport
+                setPlanarClippingToViewport();
+
                 log.info('Test data loaded successfully');
 
             } catch (error) {
@@ -527,6 +553,175 @@
             const latRange = APP.DATA_EXTENTS.latMax - APP.DATA_EXTENTS.latMin;
             return APP.DATA_EXTENTS.latMax - (y + 0.5) * (latRange / APP.WORLD_SIZE.y);
         };
+
+        // ====================================================================
+        // CLIPPING SYNC FUNCTIONS
+        // ====================================================================
+
+        /**
+         * Set planar clipping slider ranges to match current viewport extents.
+         * Called when viewport changes (zoom, navigation) or when switching to planar mode.
+         */
+        function setPlanarClippingToViewport() {
+            if (!APP.controlPanel || APP.currentProjection !== 'planar') return;
+
+            // Get current viewport bounds in geographic coordinates
+            const lonMin = xToLon(APP.sourceRegion.offsetX);
+            const lonMax = xToLon(APP.sourceRegion.offsetX + APP.sourceRegion.sizeX - 1);
+            const latMax = yToLat(APP.sourceRegion.offsetY);
+            const latMin = yToLat(APP.sourceRegion.offsetY + APP.sourceRegion.sizeY - 1);
+
+            // Update slider ranges to match viewport
+            APP.controlPanel.setSliderRange('West (°)', lonMin, lonMax, lonMin);
+            APP.controlPanel.setSliderRange('East (°)', lonMin, lonMax, lonMax);
+            APP.controlPanel.setSliderRange('South (°)', latMin, latMax, latMin);
+            APP.controlPanel.setSliderRange('North (°)', latMin, latMax, latMax);
+
+            // Update clipping values to full viewport (no clipping)
+            if (APP.clipping) {
+                APP.clipping.west = lonMin;
+                APP.clipping.east = lonMax;
+                APP.clipping.north = latMax;
+                APP.clipping.south = latMin;
+                // Convert to normalized 0-1 for shader
+                APP.clipping.values[0] = 0.0;  // minX (west)
+                APP.clipping.values[3] = 1.0;  // maxX (east)
+                APP.clipping.values[1] = 0.0;  // minY (north in texture coords)
+                APP.clipping.values[4] = 1.0;  // maxY (south in texture coords)
+                updateClippingUniforms();
+            }
+
+            // Update planar cache
+            APP.projectionCache.planar.clippingWest = lonMin;
+            APP.projectionCache.planar.clippingEast = lonMax;
+            APP.projectionCache.planar.clippingNorth = latMax;
+            APP.projectionCache.planar.clippingSouth = latMin;
+
+            log.info('Planar clipping set to viewport:', {
+                lon: `${lonMin.toFixed(2)}° to ${lonMax.toFixed(2)}°`,
+                lat: `${latMin.toFixed(2)}° to ${latMax.toFixed(2)}°`
+            });
+        }
+
+        /**
+         * Set spherical clipping slider ranges to global extents.
+         * Called when switching to spherical mode.
+         */
+        function setSphericalClippingToGlobal() {
+            if (!APP.controlPanel) return;
+
+            // Restore global slider ranges
+            APP.controlPanel.setSliderRange('West (°)', -180, 180);
+            APP.controlPanel.setSliderRange('East (°)', -180, 180);
+            APP.controlPanel.setSliderRange('South (°)', -90, 90);
+            APP.controlPanel.setSliderRange('North (°)', -90, 90);
+
+            log.info('Spherical clipping ranges set to global');
+        }
+
+        /**
+         * Sync spherical clipping bounds to match the current planar viewport.
+         * Called when switching from planar to spherical mode.
+         */
+        function syncSphericalClippingFromPlanarViewport() {
+            // Get current viewport bounds in geographic coordinates
+            const lonMin = xToLon(APP.sourceRegion.offsetX);
+            const lonMax = xToLon(APP.sourceRegion.offsetX + APP.sourceRegion.sizeX - 1);
+            const latMax = yToLat(APP.sourceRegion.offsetY);
+            const latMin = yToLat(APP.sourceRegion.offsetY + APP.sourceRegion.sizeY - 1);
+
+            // Update spherical cache to match planar viewport
+            APP.projectionCache.spherical.clippingWest = Math.max(-180.0, Math.min(180.0, lonMin));
+            APP.projectionCache.spherical.clippingEast = Math.max(-180.0, Math.min(180.0, lonMax));
+            APP.projectionCache.spherical.clippingNorth = Math.max(-90.0, Math.min(90.0, latMax));
+            APP.projectionCache.spherical.clippingSouth = Math.max(-90.0, Math.min(90.0, latMin));
+
+            log.info('Synced spherical clipping from planar viewport:', {
+                lon: `${lonMin.toFixed(2)}° to ${lonMax.toFixed(2)}°`,
+                lat: `${latMin.toFixed(2)}° to ${latMax.toFixed(2)}°`
+            });
+        }
+
+        /**
+         * Restore clipping values from projection cache and update UI.
+         * Called when switching projection modes.
+         */
+        function restoreClippingFromCache(projection) {
+            if (!APP.controlPanel || !APP.clipping) return;
+
+            const cache = APP.projectionCache[projection];
+
+            // Update UI sliders
+            APP.controlPanel.setValue('West (°)', cache.clippingWest);
+            APP.controlPanel.setValue('East (°)', cache.clippingEast);
+            APP.controlPanel.setValue('South (°)', cache.clippingSouth);
+            APP.controlPanel.setValue('North (°)', cache.clippingNorth);
+            APP.controlPanel.setValue('Top Depth (km)', cache.clippingTopDepth);
+            APP.controlPanel.setValue('Bottom Depth (km)', cache.clippingBottomDepth);
+
+            // Update clipping state
+            APP.clipping.west = cache.clippingWest;
+            APP.clipping.east = cache.clippingEast;
+            APP.clipping.north = cache.clippingNorth;
+            APP.clipping.south = cache.clippingSouth;
+            APP.clipping.topDepth = cache.clippingTopDepth;
+            APP.clipping.bottomDepth = cache.clippingBottomDepth;
+
+            // Convert to normalized values for shader
+            if (projection === 'planar') {
+                // In planar mode, normalize relative to viewport
+                const lonMin = xToLon(APP.sourceRegion.offsetX);
+                const lonMax = xToLon(APP.sourceRegion.offsetX + APP.sourceRegion.sizeX - 1);
+                const latMax = yToLat(APP.sourceRegion.offsetY);
+                const latMin = yToLat(APP.sourceRegion.offsetY + APP.sourceRegion.sizeY - 1);
+
+                APP.clipping.values[0] = (cache.clippingWest - lonMin) / (lonMax - lonMin);
+                APP.clipping.values[3] = (cache.clippingEast - lonMin) / (lonMax - lonMin);
+                APP.clipping.values[1] = (latMax - cache.clippingNorth) / (latMax - latMin);
+                APP.clipping.values[4] = (latMax - cache.clippingSouth) / (latMax - latMin);
+            } else {
+                // In spherical mode, normalize relative to global extents
+                APP.clipping.values[0] = (cache.clippingWest + 180) / 360;
+                APP.clipping.values[3] = (cache.clippingEast + 180) / 360;
+                APP.clipping.values[1] = (90 - cache.clippingNorth) / 180;
+                APP.clipping.values[4] = (90 - cache.clippingSouth) / 180;
+            }
+
+            APP.clipping.values[2] = cache.clippingTopDepth / 2815.5;
+            APP.clipping.values[5] = cache.clippingBottomDepth / 2815.5;
+
+            updateClippingUniforms();
+
+            log.debug('Restored clipping from cache:', { projection, cache });
+        }
+
+        /**
+         * Save current clipping values to projection cache.
+         */
+        function saveClippingToCache(projection) {
+            if (!APP.clipping) return;
+
+            const cache = APP.projectionCache[projection];
+            cache.clippingWest = APP.clipping.west;
+            cache.clippingEast = APP.clipping.east;
+            cache.clippingNorth = APP.clipping.north;
+            cache.clippingSouth = APP.clipping.south;
+            cache.clippingTopDepth = APP.clipping.topDepth;
+            cache.clippingBottomDepth = APP.clipping.bottomDepth;
+        }
+
+        /**
+         * Update clipping uniforms on volume renderer materials.
+         */
+        function updateClippingUniforms() {
+            if (!APP.volumeRenderer) return;
+            const vals = APP.clipping.values;
+            [APP.volumeRenderer.materialPlanar, APP.volumeRenderer.materialSpherical].forEach(mat => {
+                if (mat && mat.uniforms.clippingValues) {
+                    mat.uniforms.clippingValues.value = vals;
+                }
+            });
+        }
 
         // ====================================================================
         // VIEWPORT FUNCTIONS
@@ -798,6 +993,8 @@
 
             if (needsUpdate) {
                 recreateTexture();
+                // Update clipping slider ranges to match new viewport
+                setPlanarClippingToViewport();
             }
 
             // Always update corner labels for smooth navigation display
@@ -836,6 +1033,9 @@
             // Reset fractional offsets
             APP.fractionalOffsetX = 0;
             APP.fractionalOffsetY = 0;
+
+            // Update clipping slider ranges to match new viewport
+            setPlanarClippingToViewport();
 
             log.info('Zoom applied:', { factor, size: [newSizeX, newSizeY] });
         }
@@ -1241,6 +1441,16 @@
             const projFolder = APP.controlPanel.addFolder('Projection', true);
             projFolder.addDropdown('Mode', ['Planar', 'Spherical'], 'Planar', (value) => {
                 const mode = value.toLowerCase();
+                const previousProjection = APP.currentProjection;
+
+                // Save current clipping values to cache before switching
+                saveClippingToCache(previousProjection);
+
+                // Sync spherical clipping from planar viewport when switching planar→spherical
+                if (previousProjection === 'planar' && mode === 'spherical') {
+                    syncSphericalClippingFromPlanarViewport();
+                }
+
                 if (APP.volumeRenderer) {
                     // Switch texture based on projection mode
                     // Spherical mode uses full world data (720x360x29)
@@ -1263,6 +1473,18 @@
                     }
                 }
                 if (APP.coastlineRenderer) APP.coastlineRenderer.setProjection(mode);
+
+                // Update projection state
+                APP.currentProjection = mode;
+
+                // Update clipping slider ranges and restore cached values
+                if (mode === 'planar') {
+                    setPlanarClippingToViewport();
+                } else {
+                    setSphericalClippingToGlobal();
+                    restoreClippingFromCache('spherical');
+                }
+
                 document.getElementById('mode-value').textContent = value;
                 log.info('Projection mode:', mode);
             });
@@ -1335,66 +1557,94 @@
             // Geographic Clipping folder
             const clipFolder = APP.controlPanel.addFolder('Geographic Clipping', false);
 
-            // Helper function to update clipping uniforms
-            const updateClipping = () => {
-                if (!APP.volumeRenderer) return;
-                const vals = APP.clipping.values;
-                [APP.volumeRenderer.materialPlanar, APP.volumeRenderer.materialSpherical].forEach(mat => {
-                    if (mat && mat.uniforms.clippingValues) {
-                        mat.uniforms.clippingValues.value = vals;
-                    }
-                });
+            // Initialize clipping state with both geographic values and normalized shader values
+            APP.clipping = {
+                values: [0.0, 0.0, 0.0, 1.0, 1.0, 1.0], // minX, minY, minZ, maxX, maxY, maxZ (normalized 0-1)
+                west: -180, east: 180,
+                south: -90, north: 90,
+                topDepth: 0, bottomDepth: 2815
             };
 
-            // Initialize clipping state
-            APP.clipping = {
-                values: [0.0, 0.0, 0.0, 1.0, 1.0, 1.0] // minX, minY, minZ, maxX, maxY, maxZ
+            // Helper to convert geographic values to normalized shader values
+            const updateClippingFromGeo = () => {
+                if (APP.currentProjection === 'planar') {
+                    // In planar mode, normalize relative to current viewport
+                    const lonMin = xToLon(APP.sourceRegion.offsetX);
+                    const lonMax = xToLon(APP.sourceRegion.offsetX + APP.sourceRegion.sizeX - 1);
+                    const latMax = yToLat(APP.sourceRegion.offsetY);
+                    const latMin = yToLat(APP.sourceRegion.offsetY + APP.sourceRegion.sizeY - 1);
+
+                    APP.clipping.values[0] = Math.max(0, Math.min(1, (APP.clipping.west - lonMin) / (lonMax - lonMin)));
+                    APP.clipping.values[3] = Math.max(0, Math.min(1, (APP.clipping.east - lonMin) / (lonMax - lonMin)));
+                    APP.clipping.values[1] = Math.max(0, Math.min(1, (latMax - APP.clipping.north) / (latMax - latMin)));
+                    APP.clipping.values[4] = Math.max(0, Math.min(1, (latMax - APP.clipping.south) / (latMax - latMin)));
+                } else {
+                    // In spherical mode, normalize relative to global extents
+                    APP.clipping.values[0] = (APP.clipping.west + 180) / 360;
+                    APP.clipping.values[3] = (APP.clipping.east + 180) / 360;
+                    APP.clipping.values[1] = (90 - APP.clipping.north) / 180;
+                    APP.clipping.values[4] = (90 - APP.clipping.south) / 180;
+                }
+                APP.clipping.values[2] = APP.clipping.topDepth / 2815.5;
+                APP.clipping.values[5] = APP.clipping.bottomDepth / 2815.5;
+
+                updateClippingUniforms();
             };
 
             // Longitude (X axis): West = min, East = max
-            clipFolder.addSlider('West (°)', -180, 180, 1, -180, (value) => {
-                APP.clipping.values[0] = (value + 180) / 360; // Convert to 0-1
-                updateClipping();
-            }, (v) => v.toFixed(0) + '°');
+            clipFolder.addSlider('West (°)', -180, 180, 0.1, -180, (value) => {
+                APP.clipping.west = value;
+                updateClippingFromGeo();
+            }, (v) => v.toFixed(2) + '°');
 
-            clipFolder.addSlider('East (°)', -180, 180, 1, 180, (value) => {
-                APP.clipping.values[3] = (value + 180) / 360; // Convert to 0-1
-                updateClipping();
-            }, (v) => v.toFixed(0) + '°');
+            clipFolder.addSlider('East (°)', -180, 180, 0.1, 180, (value) => {
+                APP.clipping.east = value;
+                updateClippingFromGeo();
+            }, (v) => v.toFixed(2) + '°');
 
             // Latitude (Y axis): South = min, North = max
-            clipFolder.addSlider('South (°)', -90, 90, 1, -90, (value) => {
-                APP.clipping.values[1] = (90 - value) / 180; // Convert to 0-1 (inverted: 90° = 0, -90° = 1)
-                updateClipping();
-            }, (v) => v.toFixed(0) + '°');
+            clipFolder.addSlider('South (°)', -90, 90, 0.1, -90, (value) => {
+                APP.clipping.south = value;
+                updateClippingFromGeo();
+            }, (v) => v.toFixed(2) + '°');
 
-            clipFolder.addSlider('North (°)', -90, 90, 1, 90, (value) => {
-                APP.clipping.values[4] = (90 - value) / 180; // Convert to 0-1 (inverted)
-                updateClipping();
-            }, (v) => v.toFixed(0) + '°');
+            clipFolder.addSlider('North (°)', -90, 90, 0.1, 90, (value) => {
+                APP.clipping.north = value;
+                updateClippingFromGeo();
+            }, (v) => v.toFixed(2) + '°');
 
             // Depth (Z axis): Top = min depth, Bottom = max depth
             clipFolder.addSlider('Top Depth (km)', 0, 2815, 10, 0, (value) => {
-                APP.clipping.values[2] = value / 2815.5; // Convert to 0-1
-                updateClipping();
+                APP.clipping.topDepth = value;
+                updateClippingFromGeo();
             }, (v) => v.toFixed(0) + ' km');
 
             clipFolder.addSlider('Bottom Depth (km)', 0, 2815, 10, 2815, (value) => {
-                APP.clipping.values[5] = value / 2815.5; // Convert to 0-1
-                updateClipping();
+                APP.clipping.bottomDepth = value;
+                updateClippingFromGeo();
             }, (v) => v.toFixed(0) + ' km');
 
             clipFolder.addButton('Reset Clipping', () => {
-                APP.clipping.values = [0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
-                updateClipping();
-                // Reset sliders
-                APP.controlPanel.setValue('West (°)', -180);
-                APP.controlPanel.setValue('East (°)', 180);
-                APP.controlPanel.setValue('South (°)', -90);
-                APP.controlPanel.setValue('North (°)', 90);
-                APP.controlPanel.setValue('Top Depth (km)', 0);
-                APP.controlPanel.setValue('Bottom Depth (km)', 2815);
-                log.info('Clipping reset to full volume');
+                // Reset to current viewport extents in planar mode, global in spherical
+                if (APP.currentProjection === 'planar') {
+                    setPlanarClippingToViewport();
+                } else {
+                    APP.clipping.west = -180;
+                    APP.clipping.east = 180;
+                    APP.clipping.south = -90;
+                    APP.clipping.north = 90;
+                    APP.clipping.topDepth = 0;
+                    APP.clipping.bottomDepth = 2815;
+                    APP.clipping.values = [0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+                    APP.controlPanel.setValue('West (°)', -180);
+                    APP.controlPanel.setValue('East (°)', 180);
+                    APP.controlPanel.setValue('South (°)', -90);
+                    APP.controlPanel.setValue('North (°)', 90);
+                    APP.controlPanel.setValue('Top Depth (km)', 0);
+                    APP.controlPanel.setValue('Bottom Depth (km)', 2815);
+                    updateClippingUniforms();
+                }
+                log.info('Clipping reset');
             });
 
             // Lasso folder

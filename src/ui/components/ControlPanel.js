@@ -350,6 +350,38 @@ export class ControlPanel {
     }
 
     /**
+     * Set slider range (min/max) dynamically
+     * @param {string} name - Slider name
+     * @param {number} min - New minimum value
+     * @param {number} max - New maximum value
+     * @param {number} [value] - Optional new value (clamped to range)
+     */
+    setSliderRange(name, min, max, value) {
+        const control = this.controls.get(name);
+        if (control && control.type === 'slider' && control.element) {
+            const slider = control.element;
+            slider.min = min;
+            slider.max = max;
+
+            // Update current value if provided, or clamp existing value
+            if (value !== undefined) {
+                slider.value = Math.max(min, Math.min(max, value));
+                this.values[name] = parseFloat(slider.value);
+                if (control.update) control.update(parseFloat(slider.value));
+            } else {
+                // Clamp current value to new range
+                const currentValue = parseFloat(slider.value);
+                const clampedValue = Math.max(min, Math.min(max, currentValue));
+                if (clampedValue !== currentValue) {
+                    slider.value = clampedValue;
+                    this.values[name] = clampedValue;
+                    if (control.update) control.update(clampedValue);
+                }
+            }
+        }
+    }
+
+    /**
      * Mount panel to DOM
      * @param {HTMLElement} container
      */
