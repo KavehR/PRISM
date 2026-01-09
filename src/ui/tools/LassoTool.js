@@ -1218,12 +1218,14 @@ export class LassoTool {
                 console.log(`📍 Target Z (${isPositiveDirection ? 'SOUTH' : 'NORTH'}): ${targetZ.toFixed(3)}`);
                 console.log(`✅ clipDirection: (${clipDirection.x.toFixed(3)}, ${clipDirection.y.toFixed(3)}, ${clipDirection.z.toFixed(3)})`);
 
-                // Virtual vertices at left and right X VOLUME BOUNDARIES (critical for full coverage)
-                // Y coordinates match the nearest real vertex for proper extension
+                // Virtual vertices EXTENDED BEYOND volume boundaries for complete coverage
+                // When the line is diagonal, using exact volume bounds leaves gaps
+                // Extend by 3x to ensure the clipping polygon covers everything behind the line
+                const extendedX = volumeHalfSize.x * 3;
                 const leftY = isPositiveDirection ? v0.y : v1.y;
                 const rightY = isPositiveDirection ? v1.y : v0.y;
-                const virtualV0 = new THREE.Vector3(-volumeHalfSize.x, leftY, targetZ);  // Left corner
-                const virtualV1 = new THREE.Vector3(volumeHalfSize.x, rightY, targetZ);   // Right corner
+                const virtualV0 = new THREE.Vector3(-extendedX, leftY, targetZ);  // Extended left corner
+                const virtualV1 = new THREE.Vector3(extendedX, rightY, targetZ);   // Extended right corner
 
                 console.log(`📍 Volume bounds: ±(${volumeHalfSize.x.toFixed(3)}, ${volumeHalfSize.y.toFixed(3)}, ${volumeHalfSize.z.toFixed(3)})`);
                 console.log(`📍 virtualV0 (left): (${virtualV0.x.toFixed(3)}, ${virtualV0.y.toFixed(3)}, ${virtualV0.z.toFixed(3)})`);
@@ -1255,10 +1257,12 @@ export class LassoTool {
                 targetBoundary = isPositiveDirection ? -volumeHalfSize.y : volumeHalfSize.y;
                 clipDirection = new THREE.Vector3(0, isPositiveDirection ? -1 : 1, 0);
 
+                // Extend beyond volume bounds for complete coverage with diagonal lines
+                const extendedX = volumeHalfSize.x * 3;
                 const leftZ = isPositiveDirection ? v0.z : v1.z;
                 const rightZ = isPositiveDirection ? v1.z : v0.z;
-                const virtualV0 = new THREE.Vector3(-volumeHalfSize.x, targetBoundary, leftZ);
-                const virtualV1 = new THREE.Vector3(volumeHalfSize.x, targetBoundary, rightZ);
+                const virtualV0 = new THREE.Vector3(-extendedX, targetBoundary, leftZ);
+                const virtualV1 = new THREE.Vector3(extendedX, targetBoundary, rightZ);
 
                 if (isPositiveDirection) {
                     worldPositions = [v0, v1, virtualV1, virtualV0];
@@ -1278,10 +1282,12 @@ export class LassoTool {
                 targetBoundary = isPositiveDirection ? volumeHalfSize.y : -volumeHalfSize.y;
                 clipDirection = new THREE.Vector3(0, isPositiveDirection ? 1 : -1, 0);
 
+                // Extend beyond volume bounds for complete coverage with diagonal lines
+                const extendedZ = volumeHalfSize.z * 3;
                 const frontX = isPositiveDirection ? v0.x : v1.x;
                 const backX = isPositiveDirection ? v1.x : v0.x;
-                const virtualV0 = new THREE.Vector3(frontX, targetBoundary, -volumeHalfSize.z);
-                const virtualV1 = new THREE.Vector3(backX, targetBoundary, volumeHalfSize.z);
+                const virtualV0 = new THREE.Vector3(frontX, targetBoundary, -extendedZ);
+                const virtualV1 = new THREE.Vector3(backX, targetBoundary, extendedZ);
 
                 if (isPositiveDirection) {
                     worldPositions = [v0, v1, virtualV1, virtualV0];
