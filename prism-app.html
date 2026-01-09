@@ -195,7 +195,7 @@
         // PRISM Rendering
         import { VolumeRenderer } from './src/rendering/renderers/VolumeRenderer.js?v=13';
         import { CoastlineRenderer } from './src/rendering/renderers/CoastlineRenderer.js';
-        import { LassoTool } from './src/ui/tools/LassoTool.js?v=36';
+        import { LassoTool } from './src/ui/tools/LassoTool.js?v=38';
 
         setLogLevel(LogLevel.DEBUG);
         const log = createLogger('PRISM-App');
@@ -1703,9 +1703,12 @@
                 // Update projection state
                 APP.currentProjection = mode;
 
-                // Reproject lasso vertices if any exist
-                if (APP.lassoTool && APP.lassoTool.vertices.length > 0) {
-                    APP.lassoTool.reprojectVertices(mode);
+                // Update lasso tool projection and reproject vertices if any exist
+                if (APP.lassoTool) {
+                    APP.lassoTool.currentProjection = mode;
+                    if (APP.lassoTool.vertices.length > 0) {
+                        APP.lassoTool.reprojectVertices(mode);
+                    }
                 }
 
                 // Update clipping slider ranges and restore cached values

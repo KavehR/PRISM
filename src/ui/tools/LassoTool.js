@@ -319,6 +319,81 @@ export class LassoTool {
     }
 
     /**
+     * Convert spherical Cartesian coordinates (x, y, z) on the sphere to geographic (lon, lat)
+     * Used when dragging vertices in spherical mode
+     * @param {THREE.Vector3} worldPos - Position on the sphere surface
+     * @returns {{lon: number, lat: number}} Geographic coordinates in degrees
+     */
+    _sphericalCartesianToGeo(worldPos) {
+        const r = worldPos.length();
+        if (r < 0.001) {
+            return { lon: 0, lat: 0 };
+        }
+
+        // lon = atan2(x, z) in degrees
+        const lon = Math.atan2(worldPos.x, worldPos.z) * (180 / Math.PI);
+        // lat = asin(y / r) in degrees
+        const lat = Math.asin(Math.max(-1, Math.min(1, worldPos.y / r))) * (180 / Math.PI);
+
+        return { lon, lat };
+    }
+
+    /**
+     * Constrain a world position to lie on the sphere surface (radius 1.0)
+     * @param {THREE.Vector3} worldPos - Input position
+     * @returns {THREE.Vector3} Position normalized to sphere surface
+     */
+    _constrainToSphere(worldPos) {
+        const r = worldPos.length();
+        if (r < 0.001) {
+            // Avoid division by zero - return a default point on sphere
+            return new THREE.Vector3(0, 1, 0);
+        }
+        // Normalize to radius 1.0 (sphere surface)
+        return worldPos.clone().multiplyScalar(1.0 / r);
+    }
+
+    /**
+     * Raycast against a unit sphere centered at origin
+     * Used for vertex placement/dragging in spherical mode
+     * @param {number} normalizedX - Normalized device coordinate X [-1, 1]
+     * @param {number} normalizedY - Normalized device coordinate Y [-1, 1]
+     * @returns {{point: THREE.Vector3}|null} Intersection point on sphere or null
+     */
+    _raycastSphere(normalizedX, normalizedY) {
+        this.raycaster.setFromCamera({ x: normalizedX, y: normalizedY }, this.camera);
+
+        const ray = this.raycaster.ray;
+        const sphereCenter = new THREE.Vector3(0, 0, 0);
+        const sphereRadius = 1.0;
+
+        // Ray-sphere intersection
+        // Solve: |origin + t*direction - center|^2 = radius^2
+        const oc = ray.origin.clone().sub(sphereCenter);
+        const a = ray.direction.dot(ray.direction);
+        const b = 2.0 * oc.dot(ray.direction);
+        const c = oc.dot(oc) - sphereRadius * sphereRadius;
+        const discriminant = b * b - 4 * a * c;
+
+        if (discriminant < 0) {
+            return null; // No intersection
+        }
+
+        // Get the nearest intersection point (smallest positive t)
+        const sqrtD = Math.sqrt(discriminant);
+        let t = (-b - sqrtD) / (2 * a);
+        if (t < 0) {
+            t = (-b + sqrtD) / (2 * a);
+        }
+        if (t < 0) {
+            return null; // Both intersections behind camera
+        }
+
+        const point = ray.origin.clone().add(ray.direction.clone().multiplyScalar(t));
+        return { point };
+    }
+
+    /**
      * Update geographic bounds (called when viewport changes)
      * @param {{lonMin: number, lonMax: number, latMin: number, latMax: number}} bounds
      */
@@ -542,8 +617,10 @@ export class LassoTool {
 
         // Format coordinates - use geographic if available, otherwise world coords
         let coordText;
-        if (this.options.geoBounds) {
-            const geo = this._worldToGeo(worldPos);
+        if (this.options.geoBounds || this.currentProjection === 'spherical') {
+            const geo = this.currentProjection === 'spherical'
+                ? this._sphericalCartesianToGeo(worldPos)
+                : this._worldToGeo(worldPos);
             const latDir = geo.lat >= 0 ? 'N' : 'S';
             const lonDir = geo.lon >= 0 ? 'E' : 'W';
             coordText = `${Math.abs(geo.lat).toFixed(2)}°${latDir}, ${Math.abs(geo.lon).toFixed(2)}°${lonDir}`;
@@ -753,7 +830,9 @@ export class LassoTool {
 
             // Add new vertex
             if (this.state === LassoState.DRAWING) {
-                const intersection = this._raycast(normalized.x, normalized.y);
+                const intersection = this.currentProjection === 'spherical'
+                    ? this._raycastSphere(normalized.x, normalized.y)
+                    : this._raycast(normalized.x, normalized.y);
                 if (intersection) {
                     this._addVertex(intersection.point);
                 }
@@ -773,7 +852,10 @@ export class LassoTool {
         } else {
             // Polygonal mode
             if (this.state === LassoState.DRAGGING_VERTEX && this.draggingVertexIndex !== null) {
-                const intersection = this._raycast(normalized.x, normalized.y);
+                // Use sphere raycast in spherical mode for proper surface constraint
+                const intersection = this.currentProjection === 'spherical'
+                    ? this._raycastSphere(normalized.x, normalized.y)
+                    : this._raycast(normalized.x, normalized.y);
                 if (intersection) {
                     this._moveVertex(this.draggingVertexIndex, intersection.point);
                 }
@@ -806,7 +888,9 @@ export class LassoTool {
 
             // Update highlight and cursor label for drawing mode
             if (this.state === LassoState.DRAWING) {
-                const intersection = this._raycast(normalized.x, normalized.y);
+                const intersection = this.currentProjection === 'spherical'
+                    ? this._raycastSphere(normalized.x, normalized.y)
+                    : this._raycast(normalized.x, normalized.y);
                 if (intersection) {
                     if (this.highlightMesh) {
                         this.highlightMesh.position.copy(intersection.point);
@@ -1049,13 +1133,21 @@ export class LassoTool {
             return -1;
         }
 
+        // In spherical mode, constrain position to sphere surface
+        let constrainedPos = worldPos;
+        if (this.currentProjection === 'spherical') {
+            constrainedPos = this._constrainToSphere(worldPos);
+        }
+
         // Compute geographic coordinates if not provided and geoBounds is available
         if ((!geoCoords.lat && !geoCoords.lon) && this.options.geoBounds) {
-            const geo = this._worldToGeo(worldPos);
+            const geo = this.currentProjection === 'spherical'
+                ? this._sphericalCartesianToGeo(constrainedPos)
+                : this._worldToGeo(constrainedPos);
             geoCoords = { ...geoCoords, lon: geo.lon, lat: geo.lat };
         }
 
-        const vertex = new LassoVertex(worldPos, geoCoords);
+        const vertex = new LassoVertex(constrainedPos, geoCoords);
         this.vertices.push(vertex);
 
         if (this.vertices.length === 1 && !this.creationPlane) {
@@ -1082,11 +1174,35 @@ export class LassoTool {
         if (index < 0 || index >= this.vertices.length) return;
 
         const vertex = this.vertices[index];
-        vertex.worldPos.copy(worldPos);
-        if (geoCoords) {
-            vertex.lat = geoCoords.lat;
-            vertex.lon = geoCoords.lon;
-            vertex.depth = geoCoords.depth;
+
+        // In spherical mode, constrain vertex to sphere surface and update lat/lon
+        if (this.currentProjection === 'spherical') {
+            const constrainedPos = this._constrainToSphere(worldPos);
+            vertex.worldPos.copy(constrainedPos);
+
+            // Update geographic coordinates from spherical position
+            const geo = this._sphericalCartesianToGeo(constrainedPos);
+            vertex.lon = geo.lon;
+            vertex.lat = geo.lat;
+
+            log.debug('Vertex moved (spherical)', {
+                index,
+                worldPos: `(${constrainedPos.x.toFixed(3)}, ${constrainedPos.y.toFixed(3)}, ${constrainedPos.z.toFixed(3)})`,
+                geo: `(${geo.lon.toFixed(2)}°, ${geo.lat.toFixed(2)}°)`
+            });
+        } else {
+            // Planar mode - standard behavior
+            vertex.worldPos.copy(worldPos);
+            if (geoCoords) {
+                vertex.lat = geoCoords.lat;
+                vertex.lon = geoCoords.lon;
+                vertex.depth = geoCoords.depth;
+            } else {
+                // Update geo from planar position
+                const geo = this._worldToGeo(worldPos);
+                vertex.lon = geo.lon;
+                vertex.lat = geo.lat;
+            }
         }
 
         this._updateVisuals();
@@ -1133,10 +1249,32 @@ export class LassoTool {
         // Convert screen positions to normalized coordinates and raycast
         const updateVertexFromScreen = (vertex, screenX, screenY, idx) => {
             const normalized = this._getNormalizedCoords(screenX, screenY);
-            const intersection = this._raycast(normalized.x, normalized.y);
+
+            // Use sphere raycast in spherical mode, plane raycast in planar mode
+            let intersection;
+            if (this.currentProjection === 'spherical') {
+                intersection = this._raycastSphere(normalized.x, normalized.y);
+            } else {
+                intersection = this._raycast(normalized.x, normalized.y);
+            }
+
             log.debug('updateVertexFromScreen', { idx, normalized, hasIntersection: !!intersection });
+
             if (intersection) {
-                vertex.worldPos.copy(intersection.point);
+                if (this.currentProjection === 'spherical') {
+                    // Constrain to sphere surface and update geo coords
+                    const constrainedPos = this._constrainToSphere(intersection.point);
+                    vertex.worldPos.copy(constrainedPos);
+                    const geo = this._sphericalCartesianToGeo(constrainedPos);
+                    vertex.lon = geo.lon;
+                    vertex.lat = geo.lat;
+                } else {
+                    vertex.worldPos.copy(intersection.point);
+                    // Update geo from planar position
+                    const geo = this._worldToGeo(intersection.point);
+                    vertex.lon = geo.lon;
+                    vertex.lat = geo.lat;
+                }
                 vertex.screenPos.x = screenX;
                 vertex.screenPos.y = screenY;
             }
@@ -1871,7 +2009,9 @@ export class LassoTool {
 
             // Add new vertex ONLY in DRAWING state (not after validation)
             if (this.state === LassoState.DRAWING) {
-                const intersection = this._raycast(normalizedX, normalizedY);
+                const intersection = this.currentProjection === 'spherical'
+                    ? this._raycastSphere(normalizedX, normalizedY)
+                    : this._raycast(normalizedX, normalizedY);
                 if (intersection) {
                     this._addVertex(intersection.point);
                 }
@@ -1898,7 +2038,10 @@ export class LassoTool {
         } else {
             // Polygonal mode - handle vertex dragging
             if (this.state === LassoState.DRAGGING_VERTEX && this.draggingVertexIndex !== null) {
-                const intersection = this._raycast(normalizedX, normalizedY);
+                // Use sphere raycast in spherical mode for proper surface constraint
+                const intersection = this.currentProjection === 'spherical'
+                    ? this._raycastSphere(normalizedX, normalizedY)
+                    : this._raycast(normalizedX, normalizedY);
                 if (intersection) {
                     this._moveVertex(this.draggingVertexIndex, intersection.point);
                 }
@@ -1931,7 +2074,9 @@ export class LassoTool {
 
             // Update highlight and cursor label for drawing mode
             if (this.state === LassoState.DRAWING) {
-                const intersection = this._raycast(normalizedX, normalizedY);
+                const intersection = this.currentProjection === 'spherical'
+                    ? this._raycastSphere(normalizedX, normalizedY)
+                    : this._raycast(normalizedX, normalizedY);
                 if (intersection) {
                     if (this.highlightMesh) {
                         this.highlightMesh.position.copy(intersection.point);
