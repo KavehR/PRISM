@@ -87,6 +87,9 @@ export class ControlPanel {
             color: #e0e0e0;
             z-index: 1000;
             backdrop-filter: blur(10px);
+            will-change: transform;
+            transform: translateZ(0);
+            isolation: isolate;
         `;
 
         // Header
