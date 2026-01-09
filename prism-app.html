@@ -195,7 +195,7 @@
         // PRISM Rendering
         import { VolumeRenderer } from './src/rendering/renderers/VolumeRenderer.js?v=13';
         import { CoastlineRenderer } from './src/rendering/renderers/CoastlineRenderer.js';
-        import { LassoTool } from './src/ui/tools/LassoTool.js?v=32';
+        import { LassoTool } from './src/ui/tools/LassoTool.js?v=33';
 
         setLogLevel(LogLevel.DEBUG);
         const log = createLogger('PRISM-App');
@@ -941,6 +941,16 @@
                 const latStr = lat >= 0 ? `${lat.toFixed(2)}°N` : `${Math.abs(lat).toFixed(2)}°S`;
                 label.element.textContent = `${latStr}, ${lonStr}`;
             });
+
+            // Update LassoTool geographic bounds so vertex coordinates display in lat/lon format
+            if (APP.lassoTool) {
+                APP.lassoTool.setGeoBounds({
+                    lonMin: displayedLonMin,
+                    lonMax: displayedLonMax,
+                    latMin: displayedLatMin,
+                    latMax: displayedLatMax
+                });
+            }
         }
 
         // ====================================================================

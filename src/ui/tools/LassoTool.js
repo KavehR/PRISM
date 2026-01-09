@@ -121,7 +121,11 @@ const DEFAULT_OPTIONS = {
     // Volume bounds for 2-vertex clipping
     // These should match or exceed the actual mesh half-extents in world space
     // Default is larger than typical use to ensure full coverage
-    volumeHalfSize: new THREE.Vector3(1.0, 0.5, 0.5)
+    volumeHalfSize: new THREE.Vector3(1.0, 0.5, 0.5),
+
+    // Geographic bounds for coordinate display (optional)
+    // If provided, vertex labels will show lat/lon instead of world coords
+    geoBounds: null  // { lonMin, lonMax, latMin, latMax }
 };
 
 // ============================================================================
@@ -252,6 +256,49 @@ export class LassoTool {
         this._onKeyDown = this._onKeyDown.bind(this);
 
         log.info('LassoTool initialized', { mode: this.mode });
+    }
+
+    // ========================================================================
+    // COORDINATE CONVERSION
+    // ========================================================================
+
+    /**
+     * Convert world coordinates (X, Z) to geographic coordinates (lon, lat)
+     * @param {THREE.Vector3} worldPos - World position
+     * @returns {{lon: number, lat: number}} Geographic coordinates
+     */
+    _worldToGeo(worldPos) {
+        const geoBounds = this.options.geoBounds;
+        if (!geoBounds) {
+            return { lon: 0, lat: 0 };
+        }
+
+        const halfSize = this.options.volumeHalfSize;
+
+        // World X ranges from -halfSize.x to +halfSize.x → longitude from lonMin to lonMax
+        const normalizedX = (worldPos.x + halfSize.x) / (2 * halfSize.x);
+        const lon = geoBounds.lonMin + normalizedX * (geoBounds.lonMax - geoBounds.lonMin);
+
+        // World Z ranges from -halfSize.z (north) to +halfSize.z (south) → lat from latMax to latMin
+        const normalizedZ = (worldPos.z + halfSize.z) / (2 * halfSize.z);
+        const lat = geoBounds.latMax - normalizedZ * (geoBounds.latMax - geoBounds.latMin);
+
+        return { lon, lat };
+    }
+
+    /**
+     * Update geographic bounds (called when viewport changes)
+     * @param {{lonMin: number, lonMax: number, latMin: number, latMax: number}} bounds
+     */
+    setGeoBounds(bounds) {
+        this.options.geoBounds = bounds;
+        // Update existing vertices with new geo coordinates
+        this.vertices.forEach(vertex => {
+            const geo = this._worldToGeo(vertex.worldPos);
+            vertex.lon = geo.lon;
+            vertex.lat = geo.lat;
+        });
+        this._updateVisuals();
     }
 
     // ========================================================================
@@ -427,10 +474,16 @@ export class LassoTool {
         this.cursorLabel.position.copy(worldPos);
         this.cursorLabel.visible = true;
 
-        // Format coordinates - use world position (X, Z) as simple coords
-        // In real geographic apps, this would convert to lat/lon
-        const x = worldPos.x.toFixed(2);
-        const z = worldPos.z.toFixed(2);
+        // Format coordinates - use geographic if available, otherwise world coords
+        let coordText;
+        if (this.options.geoBounds) {
+            const geo = this._worldToGeo(worldPos);
+            const latDir = geo.lat >= 0 ? 'N' : 'S';
+            const lonDir = geo.lon >= 0 ? 'E' : 'W';
+            coordText = `${Math.abs(geo.lat).toFixed(2)}°${latDir}, ${Math.abs(geo.lon).toFixed(2)}°${lonDir}`;
+        } else {
+            coordText = `(${worldPos.x.toFixed(2)}, ${worldPos.z.toFixed(2)})`;
+        }
 
         // If there's already a vertex, show distance/angle from it
         if (this.vertices.length > 0) {
@@ -440,9 +493,9 @@ export class LassoTool {
             const distance = Math.sqrt(dx * dx + dz * dz);
             const angle = Math.atan2(dz, dx) * 180 / Math.PI;
 
-            this.cursorLabel.element.textContent = `(${x}, ${z}) [${distance.toFixed(2)} @ ${angle.toFixed(1)}°]`;
+            this.cursorLabel.element.textContent = `${coordText} [${distance.toFixed(2)} @ ${angle.toFixed(1)}°]`;
         } else {
-            this.cursorLabel.element.textContent = `(${x}, ${z})`;
+            this.cursorLabel.element.textContent = coordText;
         }
     }
 
@@ -928,6 +981,12 @@ export class LassoTool {
         if (this.vertices.length >= this.options.maxVertices) {
             log.warn('Maximum vertices reached');
             return -1;
+        }
+
+        // Compute geographic coordinates if not provided and geoBounds is available
+        if ((!geoCoords.lat && !geoCoords.lon) && this.options.geoBounds) {
+            const geo = this._worldToGeo(worldPos);
+            geoCoords = { ...geoCoords, lon: geo.lon, lat: geo.lat };
         }
 
         const vertex = new LassoVertex(worldPos, geoCoords);
