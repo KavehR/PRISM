@@ -187,7 +187,7 @@
         import { SplashScreen } from './src/ui/components/SplashScreen.js';
         import { MenuBar } from './src/ui/components/MenuBar.js';
         import { ControlPanel } from './src/ui/components/ControlPanel.js';
-        import { PerformanceMonitor } from './src/ui/components/PerformanceMonitor.js';
+        import { PerformanceMonitor } from './src/ui/components/PerformanceMonitor.js?v=2';
 
         // PRISM Data
         import { VolumetricDataLoader, KNOWN_DATASETS } from './src/data/loaders/VolumetricDataLoader.js';
@@ -2075,8 +2075,10 @@
                 APP.volumeRenderer.update(0);
             }
 
-            // Render main scene
+            // Render main scene (measure actual render time for potential FPS)
+            if (APP.perfMonitor) APP.perfMonitor.beginRender();
             APP.renderer.render(APP.scene, APP.camera);
+            if (APP.perfMonitor) APP.perfMonitor.endRender();
 
             // Render CSS2D labels
             if (APP.labelRenderer) {

@@ -37,6 +37,13 @@ export class PerformanceMonitor {
         this.frameTimeHistory = new Array(60).fill(0);
         this.historyIndex = 0;
 
+        // Render timing (for potential FPS calculation)
+        this.renderStart = 0;
+        this.renderTime = 0;
+        this.renderTimeHistory = new Array(60).fill(0);
+        this.potentialFps = 0;
+        this.potentialFpsHistory = new Array(60).fill(0);
+
         // Memory data
         this.jsHeapUsed = 0;
         this.jsHeapTotal = 0;
@@ -63,7 +70,7 @@ export class PerformanceMonitor {
         this.startHeight = 0;
 
         // Mode cycling
-        this.modes = ['fps', 'ms', 'memory', 'all'];
+        this.modes = ['fps', 'ms', 'potential', 'memory', 'all'];
         this.currentModeIndex = this.modes.indexOf(this.options.mode);
 
         this._createElement();
@@ -323,6 +330,14 @@ export class PerformanceMonitor {
             html += `<div class="prism-perf-stat"><span class="label">Frame</span><span class="value ${msClass}">${this.frameTime.toFixed(1)}ms</span></div>`;
         }
 
+        if (mode === 'potential' || mode === 'all') {
+            // Potential FPS based on actual render time (ignoring VSync wait)
+            const potClass = this.potentialFps >= 120 ? 'good' : this.potentialFps >= 60 ? 'warn' : 'bad';
+            html += `<div class="prism-perf-stat"><span class="label">Potential</span><span class="value ${potClass}">${Math.round(this.potentialFps)} FPS</span></div>`;
+            const renderClass = this.renderTime <= 8 ? 'good' : this.renderTime <= 16 ? 'warn' : 'bad';
+            html += `<div class="prism-perf-stat"><span class="label">Render</span><span class="value ${renderClass}">${this.renderTime.toFixed(2)}ms</span></div>`;
+        }
+
         if (mode === 'memory' || mode === 'all') {
             const heapMB = (this.jsHeapUsed / 1024 / 1024).toFixed(1);
             const heapPercent = this.jsHeapTotal > 0 ? (this.jsHeapUsed / this.jsHeapTotal * 100) : 0;
@@ -358,22 +373,43 @@ export class PerformanceMonitor {
         ctx.fillStyle = 'rgba(15, 15, 25, 0.3)';
         ctx.fillRect(0, 0, w, h);
 
-        // Draw 60 FPS target line
+        // Determine graph parameters based on mode
+        let history, maxVal, targetVal, lineColor, fillColor;
+        const mode = this.options.mode;
+
+        if (mode === 'ms') {
+            history = this.frameTimeHistory;
+            maxVal = 50;
+            targetVal = 16.67;
+            lineColor = '#ff9800';
+            fillColor = 'rgba(255, 152, 0, 0.15)';
+        } else if (mode === 'potential') {
+            history = this.potentialFpsHistory;
+            maxVal = 500; // High ceiling for potential FPS
+            targetVal = 144; // Target for high refresh displays
+            lineColor = '#e040fb'; // Purple for potential
+            fillColor = 'rgba(224, 64, 251, 0.15)';
+        } else {
+            history = this.fpsHistory;
+            maxVal = 120;
+            targetVal = 60;
+            lineColor = '#4caf50';
+            fillColor = 'rgba(76, 175, 80, 0.15)';
+        }
+
+        // Draw target line
         ctx.strokeStyle = 'rgba(79, 195, 247, 0.3)';
         ctx.setLineDash([2, 2]);
         ctx.beginPath();
-        const targetY = this.options.mode === 'ms' ? h - (16.67 / 50) * h : h - (60 / 120) * h;
+        const targetY = h - (targetVal / maxVal) * h;
         ctx.moveTo(0, targetY);
         ctx.lineTo(w, targetY);
         ctx.stroke();
         ctx.setLineDash([]);
 
         // Draw graph line
-        const history = this.options.mode === 'ms' ? this.frameTimeHistory : this.fpsHistory;
-        const maxVal = this.options.mode === 'ms' ? 50 : 120;
-
         ctx.beginPath();
-        ctx.strokeStyle = this.options.mode === 'ms' ? '#ff9800' : '#4caf50';
+        ctx.strokeStyle = lineColor;
         ctx.lineWidth = 1.5;
 
         for (let i = 0; i < history.length; i++) {
@@ -391,12 +427,38 @@ export class PerformanceMonitor {
         ctx.lineTo(w, h);
         ctx.lineTo(0, h);
         ctx.closePath();
-        ctx.fillStyle = this.options.mode === 'ms' ? 'rgba(255, 152, 0, 0.15)' : 'rgba(76, 175, 80, 0.15)';
+        ctx.fillStyle = fillColor;
         ctx.fill();
     }
 
     begin() {
         this.frameStart = performance.now();
+    }
+
+    /**
+     * Mark the start of actual rendering work (call before renderer.render())
+     * This measures only GPU/CPU work time, excluding VSync wait
+     */
+    beginRender() {
+        this.renderStart = performance.now();
+    }
+
+    /**
+     * Mark the end of actual rendering work (call after renderer.render())
+     * This gives us the true render time without VSync blocking
+     */
+    endRender() {
+        if (this.renderStart > 0) {
+            this.renderTime = performance.now() - this.renderStart;
+            this.renderTimeHistory[this.historyIndex] = this.renderTime;
+
+            // Calculate potential FPS based on render time
+            // This is what FPS could be without VSync limiting
+            if (this.renderTime > 0) {
+                this.potentialFps = 1000 / this.renderTime;
+                this.potentialFpsHistory[this.historyIndex] = this.potentialFps;
+            }
+        }
     }
 
     end() {
