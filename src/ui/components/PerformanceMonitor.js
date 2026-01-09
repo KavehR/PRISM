@@ -48,6 +48,17 @@ export class PerformanceMonitor {
         this.jsHeapUsed = 0;
         this.jsHeapTotal = 0;
 
+        // System metrics
+        this.cpuLoad = 0;  // Estimated CPU load (0-100%)
+        this.cpuLoadHistory = new Array(60).fill(0);
+        this.deviceMemory = navigator.deviceMemory || 0;  // Approximate device RAM in GB
+        this.vramEstimate = 0;  // Estimated VRAM usage in MB
+        this.gpuRenderer = '';  // GPU renderer string
+        this.gpuVendor = '';    // GPU vendor string
+
+        // WebGL context reference (set via setWebGLContext)
+        this.gl = null;
+
         // Frame counting
         this.frameCount = 0;
         this.lastFpsUpdate = performance.now();
@@ -70,7 +81,7 @@ export class PerformanceMonitor {
         this.startHeight = 0;
 
         // Mode cycling
-        this.modes = ['fps', 'ms', 'potential', 'memory', 'all'];
+        this.modes = ['fps', 'ms', 'potential', 'memory', 'gpu', 'all'];
         this.currentModeIndex = this.modes.indexOf(this.options.mode);
 
         this._createElement();
@@ -342,7 +353,32 @@ export class PerformanceMonitor {
             const heapMB = (this.jsHeapUsed / 1024 / 1024).toFixed(1);
             const heapPercent = this.jsHeapTotal > 0 ? (this.jsHeapUsed / this.jsHeapTotal * 100) : 0;
             const memClass = heapPercent < 50 ? 'good' : heapPercent < 80 ? 'warn' : 'bad';
-            html += `<div class="prism-perf-stat"><span class="label">Heap</span><span class="value ${memClass}">${heapMB}MB</span></div>`;
+            html += `<div class="prism-perf-stat"><span class="label">JS Heap</span><span class="value ${memClass}">${heapMB}MB</span></div>`;
+
+            // Device RAM (if available)
+            if (this.deviceMemory > 0) {
+                html += `<div class="prism-perf-stat"><span class="label">Device RAM</span><span class="value">${this.deviceMemory}GB</span></div>`;
+            }
+        }
+
+        if (mode === 'gpu' || mode === 'all') {
+            // CPU load estimate (based on render time vs frame budget)
+            const cpuClass = this.cpuLoad < 50 ? 'good' : this.cpuLoad < 80 ? 'warn' : 'bad';
+            html += `<div class="prism-perf-stat"><span class="label">CPU Load*</span><span class="value ${cpuClass}">${this.cpuLoad.toFixed(0)}%</span></div>`;
+
+            // VRAM estimate
+            if (this.vramEstimate > 0) {
+                const vramClass = this.vramEstimate < 500 ? 'good' : this.vramEstimate < 1000 ? 'warn' : 'bad';
+                html += `<div class="prism-perf-stat"><span class="label">VRAM*</span><span class="value ${vramClass}">${this.vramEstimate.toFixed(0)}MB</span></div>`;
+            }
+
+            // GPU renderer (shortened)
+            if (this.gpuRenderer) {
+                const shortRenderer = this.gpuRenderer.length > 20
+                    ? this.gpuRenderer.substring(0, 20) + '...'
+                    : this.gpuRenderer;
+                html += `<div class="prism-perf-stat"><span class="label">GPU</span><span class="value" style="font-size:9px;">${shortRenderer}</span></div>`;
+            }
         }
 
         this.statsContainer.innerHTML = html;
@@ -389,6 +425,12 @@ export class PerformanceMonitor {
             targetVal = 144; // Target for high refresh displays
             lineColor = '#e040fb'; // Purple for potential
             fillColor = 'rgba(224, 64, 251, 0.15)';
+        } else if (mode === 'gpu') {
+            history = this.cpuLoadHistory;
+            maxVal = 100; // 0-100%
+            targetVal = 50; // Target 50% load
+            lineColor = '#00bcd4'; // Cyan for CPU/GPU
+            fillColor = 'rgba(0, 188, 212, 0.15)';
         } else {
             history = this.fpsHistory;
             maxVal = 120;
@@ -481,6 +523,17 @@ export class PerformanceMonitor {
                 this.jsHeapTotal = performance.memory.jsHeapSizeLimit;
             }
 
+            // Calculate CPU load estimate based on render time vs target frame time
+            // If rendering takes 8ms of a 16.67ms frame budget, CPU load ≈ 48%
+            const targetFrameTime = 1000 / 60;  // 16.67ms for 60 FPS
+            this.cpuLoad = Math.min(100, (this.renderTime / targetFrameTime) * 100);
+            this.cpuLoadHistory[this.historyIndex] = this.cpuLoad;
+
+            // Update VRAM estimate if WebGL context is available
+            if (this.gl) {
+                this._updateVRAMEstimate();
+            }
+
             this._updateDisplay();
             this._resizeCanvas();
         }
@@ -523,6 +576,77 @@ export class PerformanceMonitor {
             const modeLabel = this.element.querySelector('.prism-perf-mode');
             if (modeLabel) modeLabel.textContent = mode.toUpperCase();
         }
+    }
+
+    /**
+     * Set the WebGL context for GPU metrics
+     * @param {WebGLRenderingContext|WebGL2RenderingContext} gl - WebGL context
+     */
+    setWebGLContext(gl) {
+        this.gl = gl;
+
+        // Get GPU info via debug extension
+        const debugInfo = gl.getExtension('WEBGL_debug_renderer_info');
+        if (debugInfo) {
+            this.gpuVendor = gl.getParameter(debugInfo.UNMASKED_VENDOR_WEBGL) || 'Unknown';
+            this.gpuRenderer = gl.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL) || 'Unknown';
+        } else {
+            this.gpuVendor = gl.getParameter(gl.VENDOR) || 'Unknown';
+            this.gpuRenderer = gl.getParameter(gl.RENDERER) || 'Unknown';
+        }
+
+        log.info('GPU detected:', { vendor: this.gpuVendor, renderer: this.gpuRenderer });
+    }
+
+    /**
+     * Update VRAM usage estimate
+     * Note: This is an approximation based on tracked resources
+     * @private
+     */
+    _updateVRAMEstimate() {
+        if (!this.gl) return;
+
+        // Try to get memory info from WebGL extension (WEBGL_memory_info - non-standard)
+        const memInfo = this.gl.getExtension('WEBGL_memory_info');
+        if (memInfo) {
+            // This extension provides actual GPU memory info (mainly on Chrome)
+            const totalMemory = this.gl.getParameter(memInfo.GPU_MEMORY_INFO_TOTAL_AVAILABLE_MEMORY_NVX);
+            const currentMemory = this.gl.getParameter(memInfo.GPU_MEMORY_INFO_CURRENT_AVAILABLE_VIDMEM_NVX);
+            if (totalMemory && currentMemory) {
+                this.vramEstimate = (totalMemory - currentMemory) / 1024;  // Convert KB to MB
+                return;
+            }
+        }
+
+        // Fallback: estimate based on canvas size and typical texture allocations
+        // This is very rough - actual VRAM usage depends on textures, buffers, etc.
+        const canvas = this.gl.canvas;
+        if (canvas) {
+            // Estimate: canvas buffer (RGBA * 2 for front/back) + depth buffer
+            const canvasMemory = canvas.width * canvas.height * 4 * 2;
+            const depthBuffer = canvas.width * canvas.height * 4;
+            this.vramEstimate = (canvasMemory + depthBuffer) / (1024 * 1024);  // Convert to MB
+        }
+    }
+
+    /**
+     * Manually set VRAM estimate (call from VolumeRenderer after creating textures)
+     * @param {number} megabytes - Estimated VRAM usage in MB
+     */
+    setVRAMEstimate(megabytes) {
+        this.vramEstimate = megabytes;
+    }
+
+    /**
+     * Get GPU information
+     * @returns {Object} GPU vendor and renderer info
+     */
+    getGPUInfo() {
+        return {
+            vendor: this.gpuVendor,
+            renderer: this.gpuRenderer,
+            deviceMemory: this.deviceMemory
+        };
     }
 
     dispose() {

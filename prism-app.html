@@ -187,7 +187,7 @@
         import { SplashScreen } from './src/ui/components/SplashScreen.js';
         import { MenuBar } from './src/ui/components/MenuBar.js';
         import { ControlPanel } from './src/ui/components/ControlPanel.js';
-        import { PerformanceMonitor } from './src/ui/components/PerformanceMonitor.js?v=2';
+        import { PerformanceMonitor } from './src/ui/components/PerformanceMonitor.js?v=3';
 
         // PRISM Data
         import { VolumetricDataLoader, KNOWN_DATASETS } from './src/data/loaders/VolumetricDataLoader.js';
@@ -349,6 +349,11 @@
 
                 // Initialize Performance Monitor (hidden by default)
                 initPerformanceMonitor();
+
+                // Pass WebGL context to performance monitor for GPU metrics
+                if (APP.perfMonitor && APP.renderer) {
+                    APP.perfMonitor.setWebGLContext(APP.renderer.getContext());
+                }
 
                 splash.setProgress(100, 'Ready!');
                 await sleep(300);
