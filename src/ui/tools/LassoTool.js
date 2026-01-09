@@ -1644,12 +1644,12 @@ export class LassoTool {
                 // Plane normal points INWARD toward center (negative of normalized centroid)
                 planeNormal.copy(centroid).normalize().negate();
 
-                // Depth covers from sphere surface (r=1.0) to inner core (r≈0.56)
-                // The radial depth is approximately 0.44 (1.0 - 0.56)
-                // Add margin to ensure complete coverage
-                depthPadding = 0.6;  // Covers full radial depth with margin
+                // Depth covers the ENTIRE sphere diameter to carve through both sides
+                // For a unit sphere (radius=1.0), diameter=2.0
+                // Add margin to ensure complete coverage through antipodal side
+                depthPadding = 2.5;  // Full sphere diameter plus margin
 
-                log.debug('Spherical clipping - radial mode:', {
+                log.debug('Spherical clipping - radial mode (full through):', {
                     centroid: `(${centroid.x.toFixed(3)}, ${centroid.y.toFixed(3)}, ${centroid.z.toFixed(3)})`,
                     planeNormal: `(${planeNormal.x.toFixed(3)}, ${planeNormal.y.toFixed(3)}, ${planeNormal.z.toFixed(3)})`,
                     depthMax: depthPadding.toFixed(3)
