@@ -195,7 +195,7 @@
         // PRISM Rendering
         import { VolumeRenderer } from './src/rendering/renderers/VolumeRenderer.js?v=13';
         import { CoastlineRenderer } from './src/rendering/renderers/CoastlineRenderer.js';
-        import { LassoTool } from './src/ui/tools/LassoTool.js?v=34';
+        import { LassoTool } from './src/ui/tools/LassoTool.js?v=35';
 
         setLogLevel(LogLevel.DEBUG);
         const log = createLogger('PRISM-App');
@@ -272,6 +272,7 @@
             // View and projection state
             currentView: 'persp',  // persp, top, bottom, front, rear, left, right
             currentProjection: 'planar',
+            isOrthographic: false,  // True when using orthographic camera
             projectionCache: {
                 planar: {
                     clippingWest: -180.0,
@@ -1085,13 +1086,30 @@
             APP.scene = new THREE.Scene();
             APP.scene.background = new THREE.Color(0x0a0a15);
 
-            APP.camera = new THREE.PerspectiveCamera(
+            // Create perspective camera (default)
+            APP.perspCamera = new THREE.PerspectiveCamera(
                 60,
                 getContainerAspect(),
                 0.1,
                 100
             );
-            APP.camera.position.set(2, 1.5, 2);
+            APP.perspCamera.position.set(2, 1.5, 2);
+
+            // Create orthographic camera
+            const aspect = getContainerAspect();
+            const frustumSize = 2;
+            APP.orthoCamera = new THREE.OrthographicCamera(
+                -frustumSize * aspect / 2,
+                frustumSize * aspect / 2,
+                frustumSize / 2,
+                -frustumSize / 2,
+                0.1,
+                100
+            );
+            APP.orthoCamera.position.set(2, 1.5, 2);
+
+            // Set active camera to perspective by default
+            APP.camera = APP.perspCamera;
 
             APP.controls = new OrbitControls(APP.camera, APP.renderer.domElement);
             APP.controls.enableDamping = true;
@@ -1115,12 +1133,60 @@
 
         function onWindowResize() {
             const container = document.getElementById('canvas-container');
-            APP.camera.aspect = container.clientWidth / container.clientHeight;
-            APP.camera.updateProjectionMatrix();
+            const aspect = container.clientWidth / container.clientHeight;
+
+            // Update perspective camera
+            APP.perspCamera.aspect = aspect;
+            APP.perspCamera.updateProjectionMatrix();
+
+            // Update orthographic camera
+            updateOrthoCameraFrustum();
+
             APP.renderer.setSize(container.clientWidth, container.clientHeight);
             if (APP.labelRenderer) {
                 APP.labelRenderer.setSize(container.clientWidth, container.clientHeight);
             }
+        }
+
+        // ====================================================================
+        // ORTHOGRAPHIC CAMERA SUPPORT
+        // ====================================================================
+        function updateOrthoCameraFrustum() {
+            const aspect = getContainerAspect();
+            const frustumSize = 2;
+            APP.orthoCamera.left = -frustumSize * aspect / 2;
+            APP.orthoCamera.right = frustumSize * aspect / 2;
+            APP.orthoCamera.top = frustumSize / 2;
+            APP.orthoCamera.bottom = -frustumSize / 2;
+            APP.orthoCamera.updateProjectionMatrix();
+        }
+
+        function setOrthographicMode(enabled) {
+            APP.isOrthographic = enabled;
+            log.info(`Orthographic mode: ${enabled}`);
+
+            if (enabled) {
+                // Copy position/rotation from perspective camera
+                APP.orthoCamera.position.copy(APP.perspCamera.position);
+                APP.orthoCamera.rotation.copy(APP.perspCamera.rotation);
+                APP.orthoCamera.up.copy(APP.perspCamera.up);
+                APP.orthoCamera.lookAt(0, 0, 0);
+                updateOrthoCameraFrustum();
+                APP.camera = APP.orthoCamera;
+            } else {
+                // Copy position/rotation back to perspective camera
+                APP.perspCamera.position.copy(APP.orthoCamera.position);
+                APP.perspCamera.rotation.copy(APP.orthoCamera.rotation);
+                APP.perspCamera.up.copy(APP.orthoCamera.up);
+                APP.perspCamera.lookAt(0, 0, 0);
+                APP.camera = APP.perspCamera;
+            }
+
+            // Update OrbitControls with new camera
+            APP.controls.object = APP.camera;
+            APP.controls.update();
+
+            // VolumeRenderer auto-detects orthographic mode from camera.isOrthographicCamera
         }
 
         // ====================================================================
@@ -1586,6 +1652,9 @@
             viewFolder.addDropdown('Camera', ['persp', 'top', 'bottom', 'front', 'rear', 'left', 'right'], 'persp', (value) => {
                 switchCameraView(value);
             });
+            viewFolder.addToggle('Orthographic', false, (value) => {
+                setOrthographicMode(value);
+            });
 
             // Projection folder
             const projFolder = APP.controlPanel.addFolder('Projection', true);
@@ -1599,6 +1668,13 @@
                 // Sync spherical clipping from planar viewport when switching planar→spherical
                 if (previousProjection === 'planar' && mode === 'spherical') {
                     syncSphericalClippingFromPlanarViewport();
+                }
+
+                // Auto-switch to perspective camera when entering spherical mode
+                if (mode === 'spherical' && APP.currentView !== 'persp') {
+                    switchCameraView('persp');
+                    APP.controlPanel.setValue('Camera', 'persp');
+                    log.info('Auto-switched to perspective view for spherical projection');
                 }
 
                 if (APP.volumeRenderer) {
@@ -1626,6 +1702,11 @@
 
                 // Update projection state
                 APP.currentProjection = mode;
+
+                // Reproject lasso vertices if any exist
+                if (APP.lassoTool && APP.lassoTool.vertices.length > 0) {
+                    APP.lassoTool.reprojectVertices(mode);
+                }
 
                 // Update clipping slider ranges and restore cached values
                 if (mode === 'planar') {

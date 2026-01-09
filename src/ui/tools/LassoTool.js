@@ -34,6 +34,7 @@ import * as THREE from 'three';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { eventBus } from '../../utils/EventBus.js';
 import { createLogger } from '../../utils/Logger.js';
+import { sphericalToCartesian } from '../../utils/CoordinateTransforms.js';
 
 const log = createLogger('LassoTool');
 
@@ -288,6 +289,35 @@ export class LassoTool {
     }
 
     /**
+     * Convert geographic coordinates (lon, lat) back to planar world coordinates
+     * Inverse of _worldToGeo()
+     * @param {number} lon - Longitude in degrees
+     * @param {number} lat - Latitude in degrees
+     * @returns {THREE.Vector3} World position for planar mesh
+     */
+    _geoToWorldPlanar(lon, lat) {
+        const geoBounds = this.options.geoBounds;
+        const halfSize = this.options.volumeHalfSize;
+
+        if (!geoBounds) {
+            return new THREE.Vector3(0, halfSize.y, 0);
+        }
+
+        // Inverse of _worldToGeo:
+        // lon = lonMin + normalizedX * (lonMax - lonMin)  → normalizedX = (lon - lonMin) / (lonMax - lonMin)
+        // lat = latMax - normalizedZ * (latMax - latMin)  → normalizedZ = (latMax - lat) / (latMax - latMin)
+        const normalizedX = (lon - geoBounds.lonMin) / (geoBounds.lonMax - geoBounds.lonMin);
+        const normalizedZ = (geoBounds.latMax - lat) / (geoBounds.latMax - geoBounds.latMin);
+
+        // normalizedX = (worldX + halfSize.x) / (2 * halfSize.x)  → worldX = normalizedX * 2 * halfSize.x - halfSize.x
+        const worldX = normalizedX * 2 * halfSize.x - halfSize.x;
+        const worldZ = normalizedZ * 2 * halfSize.z - halfSize.z;
+        const worldY = halfSize.y; // Top of volume
+
+        return new THREE.Vector3(worldX, worldY, worldZ);
+    }
+
+    /**
      * Update geographic bounds (called when viewport changes)
      * @param {{lonMin: number, lonMax: number, latMin: number, latMax: number}} bounds
      */
@@ -300,6 +330,37 @@ export class LassoTool {
             vertex.lat = geo.lat;
         });
         this._updateVisuals();
+    }
+
+    /**
+     * Reproject vertices when switching between planar and spherical projection.
+     * Uses stored lat/lon to compute new world positions for the target projection.
+     * @param {string} projection - 'planar' or 'spherical'
+     */
+    reprojectVertices(projection) {
+        if (this.vertices.length === 0) return;
+
+        log.info(`Reprojecting ${this.vertices.length} vertices to ${projection} mode`);
+
+        if (projection === 'spherical') {
+            // Convert to spherical coordinates using lat/lon
+            // Depth of -5 puts vertices on the outer surface of the sphere
+            this.vertices.forEach(vertex => {
+                const spherePos = sphericalToCartesian(vertex.lon, vertex.lat, -5);
+                vertex.worldPos.set(spherePos.x, spherePos.y, spherePos.z);
+                log.debug(`Vertex reprojected to spherical: (${vertex.lon.toFixed(2)}°, ${vertex.lat.toFixed(2)}°) → (${spherePos.x.toFixed(3)}, ${spherePos.y.toFixed(3)}, ${spherePos.z.toFixed(3)})`);
+            });
+        } else {
+            // Convert back to planar coordinates
+            this.vertices.forEach(vertex => {
+                const planarPos = this._geoToWorldPlanar(vertex.lon, vertex.lat);
+                vertex.worldPos.copy(planarPos);
+                log.debug(`Vertex reprojected to planar: (${vertex.lon.toFixed(2)}°, ${vertex.lat.toFixed(2)}°) → (${planarPos.x.toFixed(3)}, ${planarPos.y.toFixed(3)}, ${planarPos.z.toFixed(3)})`);
+            });
+        }
+
+        this._updateVisuals();
+        this._updateClipping();
     }
 
     // ========================================================================
