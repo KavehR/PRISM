@@ -59,6 +59,9 @@ uniform bool simpleClipEnabled;
 uniform vec3 simpleClipPlaneNormal;
 uniform float simpleClipPlaneConstant;
 
+// Model matrix for local-to-world transformation
+uniform mat4 modelMatrix;
+
 // ============================================================================
 // CONSTANTS
 // ============================================================================
@@ -186,9 +189,13 @@ bool isInsideClippingPolygon(vec3 worldPoint) {
 }
 
 vec2 rayClipIntersection(vec3 rayOrigin, vec3 rayDir, vec2 rayBounds) {
-    vec3 invDir = 1.0 / rayDir;
-    vec3 tmin_tmp = (g_clipBBoxMin - rayOrigin) * invDir;
-    vec3 tmax_tmp = (g_clipBBoxMax - rayOrigin) * invDir;
+    // Transform ray from local to world space for intersection with world-space bounding box
+    vec3 worldRayOrigin = (modelMatrix * vec4(rayOrigin, 1.0)).xyz;
+    vec3 worldRayDir = normalize(mat3(modelMatrix) * rayDir);
+
+    vec3 invDir = 1.0 / worldRayDir;
+    vec3 tmin_tmp = (g_clipBBoxMin - worldRayOrigin) * invDir;
+    vec3 tmax_tmp = (g_clipBBoxMax - worldRayOrigin) * invDir;
     vec3 tmin = min(tmin_tmp, tmax_tmp);
     vec3 tmax = max(tmin_tmp, tmax_tmp);
     float tEnter = max(max(tmin.x, tmin.y), tmin.z);
@@ -307,11 +314,11 @@ void main() {
         // ISO-SURFACE mode
         for (float t = bounds.x; t < bounds.y; t += delta) {
             bool shouldRender = true;
-            if (clipRegion.x >= 0.0 && t >= clipRegion.x && t <= clipRegion.y) {
-                bool isInside = isInsideClippingPolygon(p);
+            if (sdfClipEnabled && sdfClipCount >= 3) {
+                // Transform local position to world space for polygon test
+                vec3 worldP = (modelMatrix * vec4(p, 1.0)).xyz;
+                bool isInside = isInsideClippingPolygon(worldP);
                 shouldRender = (sdfClipMode == 0) ? !isInside : isInside;
-            } else if (sdfClipMode == 1) {
-                shouldRender = false;
             }
 
             if (shouldRender) {
@@ -340,11 +347,11 @@ void main() {
             if (accColor.a > 0.98) break;
 
             bool shouldRender = true;
-            if (clipRegion.x >= 0.0 && t >= clipRegion.x && t <= clipRegion.y) {
-                bool isInside = isInsideClippingPolygon(p);
+            if (sdfClipEnabled && sdfClipCount >= 3) {
+                // Transform local position to world space for polygon test
+                vec3 worldP = (modelMatrix * vec4(p, 1.0)).xyz;
+                bool isInside = isInsideClippingPolygon(worldP);
                 shouldRender = (sdfClipMode == 0) ? !isInside : isInside;
-            } else if (sdfClipMode == 1) {
-                shouldRender = false;
             }
 
             if (shouldRender) {

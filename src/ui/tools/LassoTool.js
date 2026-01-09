@@ -116,7 +116,12 @@ const DEFAULT_OPTIONS = {
 
     // Clipping
     depthPadding: 0.1,
-    backPlaneMargin: 0.05
+    backPlaneMargin: 0.1,
+
+    // Volume bounds for 2-vertex clipping
+    // These should match or exceed the actual mesh half-extents in world space
+    // Default is larger than typical use to ensure full coverage
+    volumeHalfSize: new THREE.Vector3(1.0, 0.5, 0.5)
 };
 
 // ============================================================================
@@ -211,10 +216,13 @@ export class LassoTool {
         // Callbacks (use this.options which is properly merged)
         this.onClippingUpdate = this.options.onClippingUpdate || null;
         this.onValidated = this.options.onValidated || null;
+        this.onDragStart = this.options.onDragStart || null;  // Called when dragging vertex/segment starts
+        this.onDragEnd = this.options.onDragEnd || null;      // Called when dragging vertex/segment ends
         this.getExtrusionAxisForViewCallback = this.options.getExtrusionAxisForView || null;
 
         // View-dependent clipping
         this.currentView = 'persp';  // persp, top, bottom, front, rear, left, right
+        this.creationView = null;    // View when polygon was created (locked after first vertex)
 
         // Create overlay canvas for freehand drawing
         this._createOverlayCanvas();
@@ -228,6 +236,14 @@ export class LassoTool {
         this.lineSegments = [];
         this.highlightMesh = null;
         this._createHighlightMesh();
+
+        // Cursor preview label (shows coordinates before adding vertex)
+        this.cursorLabel = null;
+        this._createCursorLabel();
+
+        // Raycast plane helper - invisible plane for capturing clicks in orthographic views
+        this.raycastPlane = null;
+        this._createRaycastPlane();
 
         // Bind event handlers
         this._onMouseDown = this._onMouseDown.bind(this);
@@ -278,6 +294,156 @@ export class LassoTool {
         this.highlightMesh.visible = false;
         this.highlightMesh.renderOrder = 1000;
         this.visualsGroup.add(this.highlightMesh);
+    }
+
+    _createCursorLabel() {
+        const div = document.createElement('div');
+        div.className = 'lasso-cursor-label';
+        div.style.cssText = `
+            color: #00ff00;
+            font-size: 12px;
+            font-family: monospace;
+            background: rgba(0,0,0,0.8);
+            padding: 3px 8px;
+            border-radius: 4px;
+            white-space: nowrap;
+            pointer-events: none;
+            border: 1px solid #00ff00;
+        `;
+        this.cursorLabel = new CSS2DObject(div);
+        this.cursorLabel.center.set(0, -1.5); // Position below cursor
+        this.cursorLabel.visible = false;
+        this.visualsGroup.add(this.cursorLabel);
+    }
+
+    /**
+     * Create an invisible plane for raycasting in orthographic views.
+     * This plane captures clicks and places them at appropriate world coordinates.
+     * The plane orientation is updated based on currentView.
+     */
+    _createRaycastPlane() {
+        // Create a large plane geometry (3x3 should cover most volume visualizations)
+        const planeSize = 3.0;
+        const geometry = new THREE.PlaneGeometry(planeSize, planeSize);
+
+        // Transparent material - renders nothing but mesh is still raycastable
+        const material = new THREE.MeshBasicMaterial({
+            transparent: true,
+            opacity: 0,
+            side: THREE.DoubleSide,
+            depthWrite: false
+        });
+
+        this.raycastPlane = new THREE.Mesh(geometry, material);
+        this.raycastPlane.name = 'lasso-raycast-plane';
+        this.raycastPlane.renderOrder = -1000;  // Render first (behind everything)
+
+        // Initial orientation: horizontal (XZ plane) for top view
+        this.raycastPlane.rotation.x = -Math.PI / 2;
+        this.raycastPlane.position.set(0, 0, 0);
+
+        // Add to scene - invisible but raycastable
+        this.scene.add(this.raycastPlane);
+    }
+
+    /**
+     * Update raycast plane orientation and position based on current view.
+     * The plane is positioned at the SURFACE of the volume that the camera is looking at,
+     * so that vertices are placed on the visible surface, not at the center.
+     * @param {string} view - 'top', 'bottom', 'front', 'rear', 'left', 'right', 'persp'
+     */
+    _updateRaycastPlane(view) {
+        if (!this.raycastPlane) return;
+
+        // Reset rotation and position
+        this.raycastPlane.rotation.set(0, 0, 0);
+        this.raycastPlane.position.set(0, 0, 0);
+
+        // volumeHalfSize now contains the actual world-space half-extents
+        const halfX = this.options.volumeHalfSize.x;
+        const halfY = this.options.volumeHalfSize.y;
+        const halfZ = this.options.volumeHalfSize.z;
+
+        // Position raycast plane at the VISIBLE SURFACE of the volume.
+        // Since we're using world-space coordinates throughout (vertices stay in world space,
+        // shader transforms sample points to world space for polygon testing), we can
+        // position the plane at the actual surface the camera is looking at.
+
+        switch (view) {
+            case 'top':
+                // Horizontal XZ plane at TOP surface of volume
+                this.raycastPlane.rotation.x = -Math.PI / 2;
+                this.raycastPlane.position.y = halfY;  // Top surface
+                break;
+            case 'bottom':
+                // Horizontal XZ plane at BOTTOM surface of volume
+                this.raycastPlane.rotation.x = -Math.PI / 2;
+                this.raycastPlane.position.y = -halfY;  // Bottom surface
+                break;
+            case 'front':
+                // Vertical XY plane at FRONT surface of volume
+                // PlaneGeometry faces +Z by default, no rotation needed
+                this.raycastPlane.position.z = halfZ;  // Front surface
+                break;
+            case 'rear':
+                // Vertical XY plane at REAR surface of volume
+                this.raycastPlane.position.z = -halfZ;  // Rear surface
+                break;
+            case 'left':
+                // Vertical YZ plane at LEFT surface of volume
+                this.raycastPlane.rotation.y = Math.PI / 2;
+                this.raycastPlane.position.x = -halfX;  // Left surface
+                break;
+            case 'right':
+                // Vertical YZ plane at RIGHT surface of volume
+                this.raycastPlane.rotation.y = Math.PI / 2;
+                this.raycastPlane.position.x = halfX;  // Right surface
+                break;
+            default:
+                // Perspective view - use targetMesh instead
+                break;
+        }
+
+        log.debug('Raycast plane updated for view:', view, {
+            rotation: this.raycastPlane.rotation.toArray(),
+            position: this.raycastPlane.position.toArray()
+        });
+    }
+
+    _updateCursorLabel(worldPos) {
+        if (!this.cursorLabel) return;
+
+        // Only show cursor label in DRAWING state
+        if (this.state !== LassoState.DRAWING) {
+            this.cursorLabel.visible = false;
+            return;
+        }
+
+        if (!worldPos) {
+            this.cursorLabel.visible = false;
+            return;
+        }
+
+        this.cursorLabel.position.copy(worldPos);
+        this.cursorLabel.visible = true;
+
+        // Format coordinates - use world position (X, Z) as simple coords
+        // In real geographic apps, this would convert to lat/lon
+        const x = worldPos.x.toFixed(2);
+        const z = worldPos.z.toFixed(2);
+
+        // If there's already a vertex, show distance/angle from it
+        if (this.vertices.length > 0) {
+            const lastVertex = this.vertices[this.vertices.length - 1];
+            const dx = worldPos.x - lastVertex.worldPos.x;
+            const dz = worldPos.z - lastVertex.worldPos.z;
+            const distance = Math.sqrt(dx * dx + dz * dz);
+            const angle = Math.atan2(dz, dx) * 180 / Math.PI;
+
+            this.cursorLabel.element.textContent = `(${x}, ${z}) [${distance.toFixed(2)} @ ${angle.toFixed(1)}°]`;
+        } else {
+            this.cursorLabel.element.textContent = `(${x}, ${z})`;
+        }
     }
 
     // ========================================================================
@@ -341,6 +507,7 @@ export class LassoTool {
         this.draggingVertexIndex = null;
         this.draggingSegmentIndex = null;
         if (this.highlightMesh) this.highlightMesh.visible = false;
+        if (this.cursorLabel) this.cursorLabel.visible = false;
         log.debug('Drawing stopped');
     }
 
@@ -387,6 +554,7 @@ export class LassoTool {
         this.vertices = [];
         this.creationPlane = null;
         this.extrusionAxis = null;
+        this.creationView = null;  // Clear the locked creation view
         this.draggingVertexIndex = null;
         this.hoveredVertexIndex = null;
         this.draggingSegmentIndex = null;
@@ -449,6 +617,8 @@ export class LassoTool {
                 this.draggingVertexIndex = vertexIndex;
                 this.dragStartPos = { x: mouseX, y: mouseY };
                 this._setState(LassoState.DRAGGING_VERTEX);
+                // Notify drag start (e.g., to disable orbit controls)
+                if (this.onDragStart) this.onDragStart('vertex', vertexIndex);
                 return;
             }
 
@@ -457,6 +627,8 @@ export class LassoTool {
                 this.draggingSegmentIndex = segmentIndex;
                 this.dragStartPos = { x: mouseX, y: mouseY };
                 this._setState(LassoState.DRAGGING_SEGMENT);
+                // Notify drag start (e.g., to disable orbit controls)
+                if (this.onDragStart) this.onDragStart('segment', segmentIndex);
                 return;
             }
 
@@ -513,15 +685,21 @@ export class LassoTool {
                 this.overlayCanvas.style.cursor = this.state === LassoState.DRAWING ? 'crosshair' : 'default';
             }
 
-            // Update highlight for drawing mode
-            if (this.state === LassoState.DRAWING && this.highlightMesh) {
+            // Update highlight and cursor label for drawing mode
+            if (this.state === LassoState.DRAWING) {
                 const intersection = this._raycast(normalized.x, normalized.y);
                 if (intersection) {
-                    this.highlightMesh.position.copy(intersection.point);
-                    this.highlightMesh.visible = true;
+                    if (this.highlightMesh) {
+                        this.highlightMesh.position.copy(intersection.point);
+                        this.highlightMesh.visible = true;
+                    }
+                    this._updateCursorLabel(intersection.point);
                 } else {
-                    this.highlightMesh.visible = false;
+                    if (this.highlightMesh) this.highlightMesh.visible = false;
+                    this._updateCursorLabel(null);
                 }
+            } else {
+                this._updateCursorLabel(null);
             }
 
             this._updateVisuals();
@@ -535,10 +713,14 @@ export class LassoTool {
             if (this.state === LassoState.DRAGGING_VERTEX) {
                 this.draggingVertexIndex = null;
                 this._setState(LassoState.EDITING);
+                // Notify drag end (e.g., to re-enable orbit controls)
+                if (this.onDragEnd) this.onDragEnd('vertex');
             }
             if (this.state === LassoState.DRAGGING_SEGMENT) {
                 this.draggingSegmentIndex = null;
                 this._setState(LassoState.EDITING);
+                // Notify drag end (e.g., to re-enable orbit controls)
+                if (this.onDragEnd) this.onDragEnd('segment');
             }
         }
     }
@@ -754,6 +936,9 @@ export class LassoTool {
         if (this.vertices.length === 1 && !this.creationPlane) {
             this.creationPlane = this._getPlaneForCurrentView(worldPos);
             this.extrusionAxis = this._getExtrusionAxisFromView();
+            // Lock the creation view - this determines clipping orientation for all future operations
+            this.creationView = this.currentView;
+            log.debug('Creation view locked to:', this.creationView);
         }
 
         this._updateVisuals();
@@ -899,19 +1084,57 @@ export class LassoTool {
     // RAYCASTING
     // ========================================================================
 
+
+
     _raycast(normalizedX, normalizedY) {
         this.raycaster.setFromCamera({ x: normalizedX, y: normalizedY }, this.camera);
+        const half = this.options.volumeHalfSize;
 
         // If creationPlane exists, raycast against the plane for constrained movement
+        // This ensures all subsequent vertices stay on the same plane as the first vertex
+        // NOTE: Don't clamp here - vertices can extend beyond volume bounds for clipping
+        // The clipping polygon can be larger than the volume, which is correct behavior
         if (this.creationPlane) {
             const intersectionPoint = new THREE.Vector3();
             const hit = this.raycaster.ray.intersectPlane(this.creationPlane, intersectionPoint);
             if (hit) {
+                log.debug('Creation plane hit', {
+                    point: intersectionPoint.x.toFixed(3) + ', ' + intersectionPoint.y.toFixed(3) + ', ' + intersectionPoint.z.toFixed(3)
+                });
                 return { point: intersectionPoint };
             }
         }
 
-        // Fall back to mesh intersection
+        // For orthographic views with NO creationPlane (first vertex):
+        // Use raycast plane for FREE vertex placement anywhere on the screen.
+        // This allows drawing vertices beyond the volume bounds for flexible clipping.
+        // Unlike world_temp_v7.html which uses mesh intersection, we prefer the plane
+        // to allow placing vertices anywhere in the view.
+        const orthoViews = ['top', 'bottom', 'front', 'rear', 'left', 'right'];
+        if (orthoViews.includes(this.currentView)) {
+            // Use raycast plane for free placement (no clamping to volume bounds)
+            if (this.raycastPlane) {
+                const intersects = this.raycaster.intersectObject(this.raycastPlane, false);
+                if (intersects.length > 0) {
+                    const point = intersects[0].point;
+                    log.debug('First vertex: raycast plane hit (free placement)', {
+                        point: point.x.toFixed(3) + ', ' + point.y.toFixed(3) + ', ' + point.z.toFixed(3)
+                    });
+                    return { point: point };
+                }
+            }
+
+            // Fall back to mesh intersection if raycast plane fails
+            if (this.targetMesh) {
+                const meshIntersects = this.raycaster.intersectObject(this.targetMesh, false);
+                if (meshIntersects.length > 0) {
+                    log.debug('First vertex: mesh intersection hit (fallback)');
+                    return meshIntersects[0];
+                }
+            }
+        }
+
+        // Fall back to mesh intersection (for perspective view or if plane missed)
         if (!this.targetMesh) return null;
         const intersects = this.raycaster.intersectObject(this.targetMesh, false);
         return intersects.length > 0 ? intersects[0] : null;
@@ -945,50 +1168,172 @@ export class LassoTool {
             ? this.extrusionAxis.clone()
             : this._getExtrusionAxisFromView();
 
-        // 2-vertex mode: Create virtual vertices to form a quad
-        // This allows a single edge to act as a clipping plane
+        // 2-vertex mode: Create virtual vertices at volume bounds to form a proper half-plane clip
+        // Uses view-dependent logic to place virtual vertices at volume corners
+        // IMPORTANT: Use creationView (locked when first vertex added) not currentView
         if (worldPositions.length === 2) {
             const v0 = worldPositions[0];
             const v1 = worldPositions[1];
             const edge = new THREE.Vector3().subVectors(v1, v0);
 
-            // Create perpendicular direction in the clipping plane
-            // Cross product of extrusion axis and edge gives perpendicular direction
-            const perpendicular = new THREE.Vector3().crossVectors(planeNormal, edge).normalize();
+            // Get volume bounds
+            const volumeHalfSize = this.options.volumeHalfSize.clone();
 
-            // If perpendicular is zero (edge parallel to normal), use alternative calculation
-            if (perpendicular.lengthSq() < 0.001) {
-                const arbitrary = Math.abs(planeNormal.y) > 0.9
-                    ? new THREE.Vector3(1, 0, 0)
-                    : new THREE.Vector3(0, 1, 0);
-                perpendicular.crossVectors(planeNormal, arbitrary).normalize();
+            // Use the view that was active when the polygon was CREATED
+            // This ensures clipping orientation is preserved when switching views
+            const effectiveView = this.creationView || this.currentView;
+
+            // Determine edge direction based on view
+            // For top/bottom view: check X delta (left-to-right vs right-to-left)
+            // For front/rear view: check X delta
+            // For left/right view: check Z delta
+            let isPositiveDirection;
+            let clipDirection;
+            let targetBoundary;
+
+            if (effectiveView === 'top' || effectiveView === 'bottom') {
+                // Top/bottom view: Create a half-plane clipping polygon
+                // Uses same approach as world_temp_v7.html: virtual vertices at volume boundaries
+                // This ensures the clipping polygon covers the full volume width
+
+                console.log(`\n🔍 === 2-VERTEX CLIPPING DEBUG ===`);
+                console.log(`📍 View: ${effectiveView}`);
+                console.log(`📍 v0: (${v0.x.toFixed(3)}, ${v0.y.toFixed(3)}, ${v0.z.toFixed(3)})`);
+                console.log(`📍 v1: (${v1.x.toFixed(3)}, ${v1.y.toFixed(3)}, ${v1.z.toFixed(3)})`);
+
+                // Check if drawing left-to-right or right-to-left based on X delta
+                const deltaX = v1.x - v0.x;
+                isPositiveDirection = deltaX > 0;
+
+                console.log(`📍 deltaX: ${deltaX.toFixed(3)} → ${isPositiveDirection ? 'LEFT→RIGHT' : 'RIGHT→LEFT'}`);
+
+                // RULE for subtract mode in top view (matching world_temp_v7.html):
+                // - Left-to-right (deltaX > 0): clip SOUTH (place virtual vertices at +Z = south boundary)
+                // - Right-to-left (deltaX < 0): clip NORTH (place virtual vertices at -Z = north boundary)
+                const targetZ = isPositiveDirection ? volumeHalfSize.z : -volumeHalfSize.z;
+
+                // clipDirection points from the edge toward the virtual vertices
+                clipDirection = new THREE.Vector3(0, 0, targetZ > 0 ? 1 : -1);
+
+                console.log(`📍 Target Z (${isPositiveDirection ? 'SOUTH' : 'NORTH'}): ${targetZ.toFixed(3)}`);
+                console.log(`✅ clipDirection: (${clipDirection.x.toFixed(3)}, ${clipDirection.y.toFixed(3)}, ${clipDirection.z.toFixed(3)})`);
+
+                // Virtual vertices at left and right X VOLUME BOUNDARIES (critical for full coverage)
+                // Y coordinates match the nearest real vertex for proper extension
+                const leftY = isPositiveDirection ? v0.y : v1.y;
+                const rightY = isPositiveDirection ? v1.y : v0.y;
+                const virtualV0 = new THREE.Vector3(-volumeHalfSize.x, leftY, targetZ);  // Left corner
+                const virtualV1 = new THREE.Vector3(volumeHalfSize.x, rightY, targetZ);   // Right corner
+
+                console.log(`📍 Volume bounds: ±(${volumeHalfSize.x.toFixed(3)}, ${volumeHalfSize.y.toFixed(3)}, ${volumeHalfSize.z.toFixed(3)})`);
+                console.log(`📍 virtualV0 (left): (${virtualV0.x.toFixed(3)}, ${virtualV0.y.toFixed(3)}, ${virtualV0.z.toFixed(3)})`);
+                console.log(`📍 virtualV1 (right): (${virtualV1.x.toFixed(3)}, ${virtualV1.y.toFixed(3)}, ${virtualV1.z.toFixed(3)})`);
+
+                // Add virtual vertices in correct order to form a proper rectangle
+                // Left-to-right: v0(left) → v1(right) → virtualV1(right) → virtualV0(left)
+                // Right-to-left: v0(right) → v1(left) → virtualV0(left) → virtualV1(right)
+                if (isPositiveDirection) {
+                    worldPositions = [v0, v1, virtualV1, virtualV0];
+                } else {
+                    worldPositions = [v0, v1, virtualV0, virtualV1];
+                }
+
+                // CRITICAL: planeNormal should be the polygon's actual plane normal, not the clip direction
+                // For top/bottom view, polygon is in XZ plane (Y=0), so normal is (0, 1, 0)
+                // This is used for 2D projection in the winding number algorithm
+                planeNormal.set(0, 1, 0);
+
+                console.log(`📐 planeNormal (polygon plane normal for XZ plane): (${planeNormal.x.toFixed(3)}, ${planeNormal.y.toFixed(3)}, ${planeNormal.z.toFixed(3)})`);
+                console.log(`✂️ Quad vertices: ${isPositiveDirection ? 'v0 → v1 → virtualV1 → virtualV0' : 'v0 → v1 → virtualV0 → virtualV1'}\n`);
+
+            } else if (effectiveView === 'front' || effectiveView === 'rear') {
+                // Front/rear view: X is horizontal, Y is vertical on screen
+                // planeNormal remains as Z axis (extrusion direction) - DO NOT CHANGE IT
+                const deltaX = v1.x - v0.x;
+                isPositiveDirection = deltaX > 0;
+
+                targetBoundary = isPositiveDirection ? -volumeHalfSize.y : volumeHalfSize.y;
+                clipDirection = new THREE.Vector3(0, isPositiveDirection ? -1 : 1, 0);
+
+                const leftZ = isPositiveDirection ? v0.z : v1.z;
+                const rightZ = isPositiveDirection ? v1.z : v0.z;
+                const virtualV0 = new THREE.Vector3(-volumeHalfSize.x, targetBoundary, leftZ);
+                const virtualV1 = new THREE.Vector3(volumeHalfSize.x, targetBoundary, rightZ);
+
+                if (isPositiveDirection) {
+                    worldPositions = [v0, v1, virtualV1, virtualV0];
+                } else {
+                    worldPositions = [v0, v1, virtualV0, virtualV1];
+                }
+
+                // For front/rear view, polygon is in XY plane (Z=const), so normal is (0, 0, 1)
+                planeNormal.set(0, 0, 1);
+
+            } else if (effectiveView === 'left' || effectiveView === 'right') {
+                // Left/right view: Z is horizontal, Y is vertical on screen
+                // planeNormal remains as X axis (extrusion direction) - DO NOT CHANGE IT
+                const deltaZ = v1.z - v0.z;
+                isPositiveDirection = deltaZ > 0;
+
+                targetBoundary = isPositiveDirection ? volumeHalfSize.y : -volumeHalfSize.y;
+                clipDirection = new THREE.Vector3(0, isPositiveDirection ? 1 : -1, 0);
+
+                const frontX = isPositiveDirection ? v0.x : v1.x;
+                const backX = isPositiveDirection ? v1.x : v0.x;
+                const virtualV0 = new THREE.Vector3(frontX, targetBoundary, -volumeHalfSize.z);
+                const virtualV1 = new THREE.Vector3(backX, targetBoundary, volumeHalfSize.z);
+
+                if (isPositiveDirection) {
+                    worldPositions = [v0, v1, virtualV1, virtualV0];
+                } else {
+                    worldPositions = [v0, v1, virtualV0, virtualV1];
+                }
+
+                // For left/right view, polygon is in YZ plane (X=const), so normal is (1, 0, 0)
+                planeNormal.set(1, 0, 0);
+
+            } else {
+                // Perspective or unknown view: use perpendicular extension (fallback)
+                const perpendicular = new THREE.Vector3().crossVectors(planeNormal, edge).normalize();
+                if (perpendicular.lengthSq() < 0.001) {
+                    const arbitrary = Math.abs(planeNormal.y) > 0.9
+                        ? new THREE.Vector3(1, 0, 0)
+                        : new THREE.Vector3(0, 1, 0);
+                    perpendicular.crossVectors(planeNormal, arbitrary).normalize();
+                }
+
+                const farDistance = 10.0;
+                const virtualVertex2 = v1.clone().add(perpendicular.clone().multiplyScalar(farDistance));
+                const virtualVertex3 = v0.clone().add(perpendicular.clone().multiplyScalar(farDistance));
+                worldPositions = [v0, v1, virtualVertex2, virtualVertex3];
             }
 
-            // Extend far away to create virtual vertices
-            const farDistance = 10.0;  // Far enough to encompass entire volume
-
-            // Virtual vertex 2: extend from v1 in perpendicular direction
-            const virtualVertex2 = v1.clone().add(perpendicular.clone().multiplyScalar(farDistance));
-            // Virtual vertex 3: extend from v0 in perpendicular direction
-            const virtualVertex3 = v0.clone().add(perpendicular.clone().multiplyScalar(farDistance));
-
-            // Form quadrilateral: v0 -> v1 -> virtualVertex2 -> virtualVertex3
-            worldPositions = [v0, v1, virtualVertex2, virtualVertex3];
-
             log.debug(`2-vertex mode: Created quad with virtual vertices`, {
-                v0: `(${v0.x.toFixed(2)}, ${v0.y.toFixed(2)}, ${v0.z.toFixed(2)})`,
-                v1: `(${v1.x.toFixed(2)}, ${v1.y.toFixed(2)}, ${v1.z.toFixed(2)})`,
-                v2: `(${virtualVertex2.x.toFixed(2)}, ${virtualVertex2.y.toFixed(2)}, ${virtualVertex2.z.toFixed(2)})`,
-                v3: `(${virtualVertex3.x.toFixed(2)}, ${virtualVertex3.y.toFixed(2)}, ${virtualVertex3.z.toFixed(2)})`
+                view: effectiveView,
+                v0: `(${worldPositions[0].x.toFixed(2)}, ${worldPositions[0].y.toFixed(2)}, ${worldPositions[0].z.toFixed(2)})`,
+                v1: `(${worldPositions[1].x.toFixed(2)}, ${worldPositions[1].y.toFixed(2)}, ${worldPositions[1].z.toFixed(2)})`,
+                v2: `(${worldPositions[2].x.toFixed(2)}, ${worldPositions[2].y.toFixed(2)}, ${worldPositions[2].z.toFixed(2)})`,
+                v3: `(${worldPositions[3].x.toFixed(2)}, ${worldPositions[3].y.toFixed(2)}, ${worldPositions[3].z.toFixed(2)})`
             });
         }
 
-        // Calculate average point
-        const avgPoint = new THREE.Vector3();
-        worldPositions.forEach(p => avgPoint.add(p));
-        avgPoint.divideScalar(worldPositions.length);
+        // CRITICAL: For 2-vertex mode (4 vertices = 2 real + 2 virtual),
+        // use only the first 2 REAL vertices for avgPoint calculation.
+        // This prevents offsetting the clipping plane away from the user-drawn line.
+        const realVertexCount = this.vertices.length;  // Original vertex count before virtual vertices
+        const numVerticesForAvg = (worldPositions.length === 4 && realVertexCount === 2) ? 2 : worldPositions.length;
 
-        // Calculate depth range
+        const avgPoint = new THREE.Vector3();
+        for (let i = 0; i < numVerticesForAvg; i++) {
+            avgPoint.add(worldPositions[i]);
+        }
+        avgPoint.divideScalar(numVerticesForAvg);
+
+        log.debug(`Clipping avgPoint calculated from ${numVerticesForAvg} vertices`, {
+            avgPoint: `(${avgPoint.x.toFixed(3)}, ${avgPoint.y.toFixed(3)}, ${avgPoint.z.toFixed(3)})`
+        });
+
+        // Calculate depth range from vertex positions
         let minDepth = Infinity, maxDepth = -Infinity;
         worldPositions.forEach(p => {
             const depth = p.clone().sub(avgPoint).dot(planeNormal);
@@ -997,7 +1342,25 @@ export class LassoTool {
         });
 
         const depthRange = maxDepth - minDepth;
-        const depthPadding = depthRange * 0.5 + this.options.backPlaneMargin;
+        let depthPadding = depthRange * 0.5 + this.options.backPlaneMargin;
+
+        // CRITICAL FIX: For coplanar vertices (like 2-vertex mode), the depth range is ~0.
+        // The clipping plane must extend through the FULL volume depth along the normal axis.
+        // Calculate minimum required depth based on volumeHalfSize and plane normal direction.
+        const volumeHalfSize = this.options.volumeHalfSize;
+        const volumeDepthAlongNormal = Math.abs(planeNormal.x) * volumeHalfSize.x * 2 +
+                                       Math.abs(planeNormal.y) * volumeHalfSize.y * 2 +
+                                       Math.abs(planeNormal.z) * volumeHalfSize.z * 2;
+
+        // Ensure depthMax covers the full volume extent plus margin
+        const minRequiredDepth = volumeDepthAlongNormal + this.options.backPlaneMargin;
+        depthPadding = Math.max(depthPadding, minRequiredDepth);
+
+        log.debug('Clipping depth calculation:', {
+            depthRange: depthRange.toFixed(4),
+            volumeDepthAlongNormal: volumeDepthAlongNormal.toFixed(4),
+            finalDepthMax: depthPadding.toFixed(4)
+        });
 
         return {
             vertices: worldPositions,
@@ -1006,6 +1369,7 @@ export class LassoTool {
             depthMin: 0.0,
             depthMax: depthPadding,
             vertexCount: worldPositions.length,
+            realVertexCount: realVertexCount,  // Number of real (user-drawn) vertices
             clipMode: this.clipMode,
             mode: this.mode
         };
@@ -1053,10 +1417,13 @@ export class LassoTool {
             const geometry = new THREE.SphereGeometry(0.015, 16, 16);
             const material = new THREE.MeshBasicMaterial({
                 color: this.options.vertexColor,
-                depthTest: false
+                transparent: true,
+                opacity: 1.0,
+                depthTest: false,
+                depthWrite: false
             });
             const marker = new THREE.Mesh(geometry, material);
-            marker.renderOrder = 1001;
+            marker.renderOrder = 10000;  // Higher than lines (9999)
             this.visualsGroup.add(marker);
             this.vertexMarkers.push(marker);
         }
@@ -1152,10 +1519,13 @@ export class LassoTool {
                     ? this.options.lineColor
                     : this.options.lineColorAdd,
                 linewidth: 2,
-                depthTest: false
+                transparent: true,
+                opacity: 0.9,
+                depthTest: false,
+                depthWrite: false
             });
             const line = new THREE.Line(geometry, material);
-            line.renderOrder = 999;
+            line.renderOrder = 9999;  // Higher than volume (which is typically 0)
 
             this.visualsGroup.add(line);
             this.lineSegments.push(line);
@@ -1218,7 +1588,20 @@ export class LassoTool {
      */
     setCurrentView(view) {
         this.currentView = view;
+        this._updateRaycastPlane(view);
         log.debug(`LassoTool view set to: ${view}`);
+    }
+
+    /**
+     * Update the volume half-size used for virtual vertex generation and raycast plane positioning.
+     * Call this after the mesh scale changes (e.g., after data loading).
+     * @param {THREE.Vector3} volumeHalfSize - World-space half-extents of the volume
+     */
+    setVolumeHalfSize(volumeHalfSize) {
+        this.options.volumeHalfSize = volumeHalfSize.clone();
+        // Update raycast plane position for current view
+        this._updateRaycastPlane(this.currentView);
+        log.info('LassoTool volumeHalfSize updated:', volumeHalfSize.toArray());
     }
 
     // ========================================================================
@@ -1258,17 +1641,21 @@ export class LassoTool {
         const mouseY = event.clientY;
 
         if (this.mode === LassoMode.FREEHAND) {
-            this._startFreehandDrawing(mouseX, mouseY);
+            if (this.state === LassoState.DRAWING) {
+                this._startFreehandDrawing(mouseX, mouseY);
+            }
         } else {
             // Polygonal mode - update screen positions before hit testing
             this._refreshScreenPositions();
 
-            // Check for vertex/segment hit first
+            // Check for vertex/segment hit first (allow editing in EDITING state)
             const vertexIndex = this._hitTestVertex(mouseX, mouseY);
             if (vertexIndex !== null) {
                 this.draggingVertexIndex = vertexIndex;
                 this.dragStartPos = { x: mouseX, y: mouseY };
                 this._setState(LassoState.DRAGGING_VERTEX);
+                // Notify drag start (e.g., to disable orbit controls)
+                if (this.onDragStart) this.onDragStart('vertex', vertexIndex);
                 return;
             }
 
@@ -1277,13 +1664,17 @@ export class LassoTool {
                 this.draggingSegmentIndex = segmentIndex;
                 this.dragStartPos = { x: mouseX, y: mouseY };
                 this._setState(LassoState.DRAGGING_SEGMENT);
+                // Notify drag start (e.g., to disable orbit controls)
+                if (this.onDragStart) this.onDragStart('segment', segmentIndex);
                 return;
             }
 
-            // Add new vertex
-            const intersection = this._raycast(normalizedX, normalizedY);
-            if (intersection) {
-                this._addVertex(intersection.point);
+            // Add new vertex ONLY in DRAWING state (not after validation)
+            if (this.state === LassoState.DRAWING) {
+                const intersection = this._raycast(normalizedX, normalizedY);
+                if (intersection) {
+                    this._addVertex(intersection.point);
+                }
             }
         }
     }
@@ -1338,15 +1729,21 @@ export class LassoTool {
                 document.body.style.cursor = this.state === LassoState.DRAWING ? 'crosshair' : 'default';
             }
 
-            // Update highlight for drawing mode
-            if (this.state === LassoState.DRAWING && this.highlightMesh) {
+            // Update highlight and cursor label for drawing mode
+            if (this.state === LassoState.DRAWING) {
                 const intersection = this._raycast(normalizedX, normalizedY);
                 if (intersection) {
-                    this.highlightMesh.position.copy(intersection.point);
-                    this.highlightMesh.visible = true;
+                    if (this.highlightMesh) {
+                        this.highlightMesh.position.copy(intersection.point);
+                        this.highlightMesh.visible = true;
+                    }
+                    this._updateCursorLabel(intersection.point);
                 } else {
-                    this.highlightMesh.visible = false;
+                    if (this.highlightMesh) this.highlightMesh.visible = false;
+                    this._updateCursorLabel(null);
                 }
+            } else {
+                this._updateCursorLabel(null);
             }
 
             this._updateVisuals();
@@ -1364,10 +1761,14 @@ export class LassoTool {
             if (this.state === LassoState.DRAGGING_VERTEX) {
                 this.draggingVertexIndex = null;
                 this._setState(LassoState.EDITING);
+                // Notify drag end (e.g., to re-enable orbit controls)
+                if (this.onDragEnd) this.onDragEnd('vertex');
             }
             if (this.state === LassoState.DRAGGING_SEGMENT) {
                 this.draggingSegmentIndex = null;
                 this._setState(LassoState.EDITING);
+                // Notify drag end (e.g., to re-enable orbit controls)
+                if (this.onDragEnd) this.onDragEnd('segment');
             }
         }
     }
@@ -1405,6 +1806,11 @@ export class LassoTool {
             this.highlightMesh.geometry.dispose();
             this.highlightMesh.material.dispose();
             this.highlightMesh = null;
+        }
+
+        if (this.cursorLabel) {
+            this.visualsGroup.remove(this.cursorLabel);
+            this.cursorLabel = null;
         }
 
         this.scene.remove(this.visualsGroup);

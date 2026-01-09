@@ -266,6 +266,7 @@ export class VolumeRenderer extends BaseRenderer {
         const commonUniforms = {
             map: { value: null },
             gradientMap: { value: null },
+            modelMatrix: { value: new THREE.Matrix4() }, // For fragment shader local-to-world transform
             cameraPos: { value: new THREE.Vector3() },
             cameraDirection: { value: new THREE.Vector3(0, 0, -1) },
             isOrthographic: { value: false },
@@ -373,6 +374,7 @@ export class VolumeRenderer extends BaseRenderer {
             uniform int raycastMode; // 0 = ISO-surface, 1 = MIP
             uniform bool Trilinear;  // Enable manual trilinear interpolation
             uniform float lightingIntensity; // 0 = flat color, 1 = full lighting
+            uniform mat4 modelMatrix; // For local-to-world transform in SDF clipping
 
             // ============================================================================
             // SDF-BASED CLIPPING UNIFORMS
@@ -524,10 +526,15 @@ export class VolumeRenderer extends BaseRenderer {
             }
 
             // Ray-bbox intersection to skip samples outside clipping region
+            // Ray is in local space, bbox is in world space
             vec2 rayClipIntersection(vec3 rayOrigin, vec3 rayDir, vec2 rayBounds) {
-                vec3 invDir = 1.0 / rayDir;
-                vec3 tmin_tmp = (g_clipBBoxMin - rayOrigin) * invDir;
-                vec3 tmax_tmp = (g_clipBBoxMax - rayOrigin) * invDir;
+                // Transform ray to world space for intersection with world-space bbox
+                vec3 worldRayOrigin = (modelMatrix * vec4(rayOrigin, 1.0)).xyz;
+                vec3 worldRayDir = normalize(mat3(modelMatrix) * rayDir);
+
+                vec3 invDir = 1.0 / worldRayDir;
+                vec3 tmin_tmp = (g_clipBBoxMin - worldRayOrigin) * invDir;
+                vec3 tmax_tmp = (g_clipBBoxMax - worldRayOrigin) * invDir;
                 vec3 tmin = min(tmin_tmp, tmax_tmp);
                 vec3 tmax = max(tmin_tmp, tmax_tmp);
                 float tEnter = max(max(tmin.x, tmin.y), tmin.z);
@@ -647,16 +654,15 @@ export class VolumeRenderer extends BaseRenderer {
                 if (raycastMode == 0) {
                     // ISO-SURFACE mode with SDF clipping
                     for (float t = bounds.x; t < bounds.y; t += delta) {
-                        // Check clipping in the intersection region
+                        // Check clipping - always test when enabled
                         bool shouldRender = true;
-                        if (clipRegion.x >= 0.0 && t >= clipRegion.x && t <= clipRegion.y) {
-                            bool isInside = isInsideClippingPolygon(p);
+                        if (sdfClipEnabled && sdfClipCount >= 3) {
+                            // Transform local position to world space for polygon test
+                            vec3 worldP = (modelMatrix * vec4(p, 1.0)).xyz;
+                            bool isInside = isInsideClippingPolygon(worldP);
                             // Subtract mode (0): render if NOT inside polygon
                             // Add mode (1): render ONLY if inside polygon
                             shouldRender = (sdfClipMode == 0) ? !isInside : isInside;
-                        } else if (sdfClipMode == 1) {
-                            // Add mode: don't render anything outside clip region
-                            shouldRender = false;
                         }
 
                         if (shouldRender) {
@@ -686,16 +692,15 @@ export class VolumeRenderer extends BaseRenderer {
                     for (float t = bounds.x; t < bounds.y; t += delta) {
                         if (accColor.a > 0.98) break;
 
-                        // Check clipping in the intersection region
+                        // Check clipping - always test when enabled
                         bool shouldRender = true;
-                        if (clipRegion.x >= 0.0 && t >= clipRegion.x && t <= clipRegion.y) {
-                            bool isInside = isInsideClippingPolygon(p);
+                        if (sdfClipEnabled && sdfClipCount >= 3) {
+                            // Transform local position to world space for polygon test
+                            vec3 worldP = (modelMatrix * vec4(p, 1.0)).xyz;
+                            bool isInside = isInsideClippingPolygon(worldP);
                             // Subtract mode (0): render if NOT inside polygon
                             // Add mode (1): render ONLY if inside polygon
                             shouldRender = (sdfClipMode == 0) ? !isInside : isInside;
-                        } else if (sdfClipMode == 1) {
-                            // Add mode: don't render anything outside clip region
-                            shouldRender = false;
                         }
 
                         if (shouldRender) {
@@ -761,6 +766,7 @@ export class VolumeRenderer extends BaseRenderer {
             uniform int raycastMode; // 0 = ISO-surface, 1 = MIP
             uniform bool Trilinear;  // Enable manual trilinear interpolation
             uniform float lightingIntensity; // 0 = flat color, 1 = full lighting
+            uniform mat4 modelMatrix; // For local-to-world transform in SDF clipping
 
             // ============================================================================
             // SDF-BASED CLIPPING UNIFORMS
@@ -912,10 +918,15 @@ export class VolumeRenderer extends BaseRenderer {
             }
 
             // Ray-bbox intersection to skip samples outside clipping region
+            // Ray is in local space, bbox is in world space
             vec2 rayClipIntersection(vec3 rayOrigin, vec3 rayDir, vec2 rayBounds) {
-                vec3 invDir = 1.0 / rayDir;
-                vec3 tmin_tmp = (g_clipBBoxMin - rayOrigin) * invDir;
-                vec3 tmax_tmp = (g_clipBBoxMax - rayOrigin) * invDir;
+                // Transform ray to world space for intersection with world-space bbox
+                vec3 worldRayOrigin = (modelMatrix * vec4(rayOrigin, 1.0)).xyz;
+                vec3 worldRayDir = normalize(mat3(modelMatrix) * rayDir);
+
+                vec3 invDir = 1.0 / worldRayDir;
+                vec3 tmin_tmp = (g_clipBBoxMin - worldRayOrigin) * invDir;
+                vec3 tmax_tmp = (g_clipBBoxMax - worldRayOrigin) * invDir;
                 vec3 tmin = min(tmin_tmp, tmax_tmp);
                 vec3 tmax = max(tmin_tmp, tmax_tmp);
                 float tEnter = max(max(tmin.x, tmin.y), tmin.z);
@@ -1085,13 +1096,13 @@ export class VolumeRenderer extends BaseRenderer {
                         for (float t = seg1Start; t < seg1End; t += delta) {
                             vec3 pos = vOrigin + t * rayDir;
 
-                            // Check clipping
+                            // Check clipping - always test when enabled
                             bool shouldRender = true;
-                            if (clipRegion.x >= 0.0 && t >= clipRegion.x && t <= clipRegion.y) {
-                                bool isInside = isInsideClippingPolygon(pos);
+                            if (sdfClipEnabled && sdfClipCount >= 3) {
+                                // Transform local position to world space for polygon test
+                                vec3 worldPos = (modelMatrix * vec4(pos, 1.0)).xyz;
+                                bool isInside = isInsideClippingPolygon(worldPos);
                                 shouldRender = (sdfClipMode == 0) ? !isInside : isInside;
-                            } else if (sdfClipMode == 1) {
-                                shouldRender = false;
                             }
 
                             if (shouldRender) {
@@ -1109,13 +1120,13 @@ export class VolumeRenderer extends BaseRenderer {
                         for (float t = seg2Start; t < seg2End; t += delta) {
                             vec3 pos = vOrigin + t * rayDir;
 
-                            // Check clipping
+                            // Check clipping - always test when enabled
                             bool shouldRender = true;
-                            if (clipRegion.x >= 0.0 && t >= clipRegion.x && t <= clipRegion.y) {
-                                bool isInside = isInsideClippingPolygon(pos);
+                            if (sdfClipEnabled && sdfClipCount >= 3) {
+                                // Transform local position to world space for polygon test
+                                vec3 worldPos = (modelMatrix * vec4(pos, 1.0)).xyz;
+                                bool isInside = isInsideClippingPolygon(worldPos);
                                 shouldRender = (sdfClipMode == 0) ? !isInside : isInside;
-                            } else if (sdfClipMode == 1) {
-                                shouldRender = false;
                             }
 
                             if (shouldRender) {
@@ -1139,13 +1150,13 @@ export class VolumeRenderer extends BaseRenderer {
                             if (accColor.a > 0.98) break;
                             vec3 pos = vOrigin + t * rayDir;
 
-                            // Check clipping
+                            // Check clipping - always test when enabled
                             bool shouldRender = true;
-                            if (clipRegion.x >= 0.0 && t >= clipRegion.x && t <= clipRegion.y) {
-                                bool isInside = isInsideClippingPolygon(pos);
+                            if (sdfClipEnabled && sdfClipCount >= 3) {
+                                // Transform local position to world space for polygon test
+                                vec3 worldPos = (modelMatrix * vec4(pos, 1.0)).xyz;
+                                bool isInside = isInsideClippingPolygon(worldPos);
                                 shouldRender = (sdfClipMode == 0) ? !isInside : isInside;
-                            } else if (sdfClipMode == 1) {
-                                shouldRender = false;
                             }
 
                             if (shouldRender) {
@@ -1165,13 +1176,13 @@ export class VolumeRenderer extends BaseRenderer {
                             if (accColor.a > 0.98) break;
                             vec3 pos = vOrigin + t * rayDir;
 
-                            // Check clipping
+                            // Check clipping - always test when enabled
                             bool shouldRender = true;
-                            if (clipRegion.x >= 0.0 && t >= clipRegion.x && t <= clipRegion.y) {
-                                bool isInside = isInsideClippingPolygon(pos);
+                            if (sdfClipEnabled && sdfClipCount >= 3) {
+                                // Transform local position to world space for polygon test
+                                vec3 worldPos = (modelMatrix * vec4(pos, 1.0)).xyz;
+                                bool isInside = isInsideClippingPolygon(worldPos);
                                 shouldRender = (sdfClipMode == 0) ? !isInside : isInside;
-                            } else if (sdfClipMode == 1) {
-                                shouldRender = false;
                             }
 
                             if (shouldRender) {
@@ -1221,13 +1232,21 @@ export class VolumeRenderer extends BaseRenderer {
         this.camera.getWorldDirection(cameraDir);
         const isOrtho = this.camera.isOrthographicCamera;
 
-        // Update both materials
-        [this.materialPlanar, this.materialSpherical].forEach(mat => {
-            if (mat) {
+        // Update both materials with their respective mesh's modelMatrix
+        const meshMaterialPairs = [
+            { mesh: this.meshPlanar, mat: this.materialPlanar },
+            { mesh: this.meshSpherical, mat: this.materialSpherical }
+        ];
+
+        meshMaterialPairs.forEach(({ mesh, mat }) => {
+            if (mat && mesh) {
                 mat.uniforms.cameraPos.value.copy(cameraPos);
                 mat.uniforms.cameraDirection.value.copy(cameraDir);
                 mat.uniforms.isOrthographic.value = isOrtho;
                 mat.uniforms.sdfCameraPosition.value.copy(cameraPos);
+                // Update modelMatrix for fragment shader (for local-to-world transform in clipping)
+                mesh.updateMatrixWorld(true);
+                mat.uniforms.modelMatrix.value.copy(mesh.matrixWorld);
             }
         });
     }
@@ -1422,8 +1441,9 @@ export class VolumeRenderer extends BaseRenderer {
      * @param {THREE.Vector3} planeNormal - Clipping plane normal
      * @param {THREE.Vector3} planePoint - Point on clipping plane
      * @param {number} depthMax - Maximum clipping depth
+     * @param {number} realVertexCount - Number of real (user-drawn) vertices (excludes virtual vertices)
      */
-    setSDFClipping(vertices, planeNormal, planePoint, depthMax = 1.0) {
+    setSDFClipping(vertices, planeNormal, planePoint, depthMax = 1.0, realVertexCount = 0) {
         this.sdfClip.enabled = vertices && vertices.length >= 3;
         this.sdfClip.vertices = vertices || [];
         this.sdfClip.planeNormal = planeNormal;
@@ -1442,32 +1462,38 @@ export class VolumeRenderer extends BaseRenderer {
             mat.uniforms.sdfClipEnabled.value = this.sdfClip.enabled;
             mat.uniforms.sdfClipCount.value = this.sdfClip.vertices.length;
             mat.uniforms.sdfClipDepthMax.value = depthMax;
+            // CRITICAL: Set real vertex count for proper centroid calculation in shader
+            mat.uniforms.sdfClipRealVertexCount.value = realVertexCount;
 
             if (this.sdfClip.enabled) {
-                // CRITICAL: Transform to mesh local space (same as world_temp_v7.html)
-                // Transform plane point to local space
-                const localPlanePoint = planePoint.clone();
-                mesh.worldToLocal(localPlanePoint);
-                mat.uniforms.sdfClipPlanePoint.value.copy(localPlanePoint);
+                // Ensure matrix is up to date
+                mesh.updateMatrixWorld(true);
 
-                // Transform plane normal to local space
-                const localPlaneNormal = planeNormal.clone();
-                localPlaneNormal.transformDirection(mesh.matrixWorld.clone().invert());
-                mat.uniforms.sdfClipPlaneNormal.value.copy(localPlaneNormal);
+                // Pass world coordinates directly to shader
+                // The shader will transform sample points to world space for polygon testing
+                mat.uniforms.sdfClipPlanePoint.value.copy(planePoint);
+                mat.uniforms.sdfClipPlaneNormal.value.copy(planeNormal);
 
-                // Transform and copy vertices to uniform array (in local space)
+                // DEBUG: Log clipping data (world space)
+                console.log(`[VolumeRenderer] SDF Clipping for mesh: ${mesh.name || 'unnamed'}`);
+                console.log(`  planeNormal (world): (${planeNormal.x.toFixed(3)}, ${planeNormal.y.toFixed(3)}, ${planeNormal.z.toFixed(3)})`);
+                console.log(`  planePoint (world): (${planePoint.x.toFixed(3)}, ${planePoint.y.toFixed(3)}, ${planePoint.z.toFixed(3)})`);
+                console.log(`  depthMax: ${depthMax}`);
+
+                // Copy vertices to uniform array (in world space)
                 const uniformVertices = mat.uniforms.sdfClipVertices.value;
+                console.log(`  ${vertices.length} vertices (world space):`);
                 for (let i = 0; i < Math.min(vertices.length, 256); i++) {
-                    const localVertex = vertices[i].clone();
-                    mesh.worldToLocal(localVertex);
-                    uniformVertices[i].copy(localVertex);
+                    uniformVertices[i].copy(vertices[i]);
+                    console.log(`    V${i}: (${vertices[i].x.toFixed(3)}, ${vertices[i].y.toFixed(3)}, ${vertices[i].z.toFixed(3)})`);
                 }
             }
         });
 
         eventBus.emit(VolumeRendererEvents.CLIPPING_UPDATE, {
             enabled: this.sdfClip.enabled,
-            vertexCount: this.sdfClip.vertices.length
+            vertexCount: this.sdfClip.vertices.length,
+            realVertexCount: realVertexCount
         });
     }
 
@@ -1506,7 +1532,8 @@ export class VolumeRenderer extends BaseRenderer {
             clipData.vertices,
             clipData.planeNormal,
             clipData.planePoint,
-            clipData.depthMax
+            clipData.depthMax,
+            clipData.realVertexCount || 0  // Pass real vertex count for centroid calculation
         );
     }
 

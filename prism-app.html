@@ -193,9 +193,9 @@
         import { VolumetricDataLoader, KNOWN_DATASETS } from './src/data/loaders/VolumetricDataLoader.js';
 
         // PRISM Rendering
-        import { VolumeRenderer } from './src/rendering/renderers/VolumeRenderer.js?v=8';
+        import { VolumeRenderer } from './src/rendering/renderers/VolumeRenderer.js?v=13';
         import { CoastlineRenderer } from './src/rendering/renderers/CoastlineRenderer.js';
-        import { LassoTool } from './src/ui/tools/LassoTool.js';
+        import { LassoTool } from './src/ui/tools/LassoTool.js?v=31';
 
         setLogLevel(LogLevel.DEBUG);
         const log = createLogger('PRISM-App');
@@ -517,6 +517,19 @@
 
                 // Set clipping slider ranges to match initial viewport
                 setPlanarClippingToViewport();
+
+                // Update LassoTool with actual mesh dimensions after scaling
+                if (APP.lassoTool && APP.volumeRenderer) {
+                    const meshScale = APP.volumeRenderer.meshPlanar.scale;
+                    // Mesh scale is (scaleX, scaleZ, VOLUME_SCALE.y) - see applySliceMesh()
+                    // After -90° X rotation: local X->world X, local Z->world Y, local Y->world -Z
+                    const volumeHalfSize = new THREE.Vector3(
+                        meshScale.x / 2,    // World X half-extent
+                        meshScale.z / 2,    // World Y half-extent (mesh Z -> world Y after rotation)
+                        meshScale.y / 2     // World Z half-extent (mesh Y -> world Z after rotation)
+                    );
+                    APP.lassoTool.setVolumeHalfSize(volumeHalfSize);
+                }
 
                 log.info('Test data loaded successfully');
 
@@ -1447,8 +1460,28 @@
         // LASSO TOOL
         // ====================================================================
         function initLassoTool() {
+            // Calculate volumeHalfSize from the ACTUAL mesh scale, not theoretical VOLUME_SCALE
+            // The mesh uses a unit box (-0.5 to 0.5) scaled by mesh.scale
+            // The mesh scale may differ from VOLUME_SCALE due to aspect ratio calculations
+            // After mesh rotation, world bounds are: mesh.scale * 0.5 for each axis
+            const meshScale = APP.volumeRenderer.meshPlanar.scale;
+            // Note: meshPlanar has rotation, but scale still gives us the pre-rotation dimensions
+            // Mesh scale is (scaleX, scaleZ, VOLUME_SCALE.y) - see applySliceMesh()
+            // World half-extents after rotation are approximately:
+            // X: meshScale.x / 2, Y: meshScale.z / 2 (due to rotation), Z: meshScale.y / 2
+            const volumeHalfSize = new THREE.Vector3(
+                meshScale.x / 2,    // World X half-extent
+                meshScale.z / 2,    // World Y half-extent (mesh Y becomes world Z after rotation)
+                meshScale.y / 2     // World Z half-extent (mesh Z becomes world Y after rotation)
+            );
+            log.info('LassoTool volumeHalfSize from actual mesh scale:', {
+                meshScale: meshScale.toArray(),
+                volumeHalfSize: volumeHalfSize.toArray()
+            });
+
             APP.lassoTool = new LassoTool(APP.scene, APP.camera, {
                 maxVertices: 8,
+                volumeHalfSize: volumeHalfSize,
                 onClippingUpdate: (clipData) => {
                     if (clipData && APP.volumeRenderer) {
                         APP.volumeRenderer.applyLassoClipping(clipData);
@@ -1463,23 +1496,26 @@
                     APP.controls.enabled = true;
                     log.info('Polygon validated - orbit controls re-enabled');
                 },
+                onDragStart: (type, index) => {
+                    // Disable orbit controls while dragging vertex/segment
+                    APP.controls.enabled = false;
+                    log.debug(`Drag started: ${type} ${index}`);
+                },
+                onDragEnd: (type) => {
+                    // Re-enable orbit controls after dragging
+                    APP.controls.enabled = true;
+                    log.debug(`Drag ended: ${type}`);
+                },
                 getExtrusionAxisForView: () => getExtrusionAxisForView(APP.currentView)
             });
 
-            // Set initial view
+            // Set initial view - this also updates the internal raycast plane orientation
             APP.lassoTool.setCurrentView(APP.currentView);
 
-            // Create a large invisible plane for raycast intersection when placing first vertex
-            // Must be large enough to cover the entire view from any camera angle
-            const targetGeometry = new THREE.PlaneGeometry(20, 20);
-            targetGeometry.rotateX(-Math.PI / 2);  // Make it horizontal (XZ plane)
-            const targetMesh = new THREE.Mesh(
-                targetGeometry,
-                new THREE.MeshBasicMaterial({ visible: false })
-            );
-            targetMesh.position.y = 0.25;  // Position at volume center height
-            APP.scene.add(targetMesh);
-            APP.lassoTool.setTargetMesh(targetMesh);
+            // Set target mesh as fallback for perspective view raycasting
+            // For orthographic views (top, front, left, etc.), LassoTool uses its internal
+            // raycast plane which is properly oriented for each view
+            APP.lassoTool.setTargetMesh(APP.volumeRenderer.meshPlanar);
 
             const canvas = APP.renderer.domElement;
             canvas.addEventListener('mousedown', onMouseDown);
@@ -1766,7 +1802,7 @@
             });
             lassoFolder.addButton('Clear Lasso', () => {
                 if (APP.lassoTool) {
-                    APP.lassoTool.stopDrawing();
+                    APP.lassoTool.clear();  // Use clear() to properly reset all state including creationPlane
                     APP.controls.enabled = true;
                 }
                 if (APP.volumeRenderer) {
