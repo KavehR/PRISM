@@ -51,7 +51,6 @@ export class PerformanceMonitor {
         // System metrics
         this.cpuLoad = 0;  // Estimated CPU load (0-100%)
         this.cpuLoadHistory = new Array(60).fill(0);
-        this.deviceMemory = navigator.deviceMemory || 0;  // Approximate device RAM in GB
         this.vramEstimate = 0;  // Estimated VRAM usage in MB
         this.gpuRenderer = '';  // GPU renderer string
         this.gpuVendor = '';    // GPU vendor string
@@ -366,11 +365,6 @@ export class PerformanceMonitor {
             const heapPercent = this.jsHeapTotal > 0 ? (this.jsHeapUsed / this.jsHeapTotal * 100) : 0;
             const memClass = heapPercent < 50 ? 'good' : heapPercent < 80 ? 'warn' : 'bad';
             html += `<div class="prism-perf-stat"><span class="label">JS Heap</span><span class="value ${memClass}">${heapMB}MB</span></div>`;
-
-            // Device RAM (if available)
-            if (this.deviceMemory > 0) {
-                html += `<div class="prism-perf-stat"><span class="label">Device RAM</span><span class="value">${this.deviceMemory}GB</span></div>`;
-            }
         }
 
         if (mode === 'gpu' || mode === 'all') {
@@ -799,8 +793,7 @@ export class PerformanceMonitor {
     getGPUInfo() {
         return {
             vendor: this.gpuVendor,
-            renderer: this.gpuRenderer,
-            deviceMemory: this.deviceMemory
+            renderer: this.gpuRenderer
         };
     }
 
