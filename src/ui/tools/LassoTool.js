@@ -228,6 +228,7 @@ export class LassoTool {
         // View-dependent clipping
         this.currentView = 'persp';  // persp, top, bottom, front, rear, left, right
         this.creationView = null;    // View when polygon was created (locked after first vertex)
+        this.currentProjection = 'planar';  // 'planar' or 'spherical' - affects clipping calculation
 
         // Create overlay canvas for freehand drawing
         this._createOverlayCanvas();
@@ -342,11 +343,14 @@ export class LassoTool {
 
         log.info(`Reprojecting ${this.vertices.length} vertices to ${projection} mode`);
 
+        // Update projection mode - affects clipping calculation
+        this.currentProjection = projection;
+
         if (projection === 'spherical') {
             // Convert to spherical coordinates using lat/lon
-            // Depth of -5 puts vertices on the outer surface of the sphere
+            // Depth of 0 puts vertices on the outer surface of the sphere (radius 1.0)
             this.vertices.forEach(vertex => {
-                const spherePos = sphericalToCartesian(vertex.lon, vertex.lat, -5);
+                const spherePos = sphericalToCartesian(vertex.lon, vertex.lat, 0);
                 vertex.worldPos.set(spherePos.x, spherePos.y, spherePos.z);
                 log.debug(`Vertex reprojected to spherical: (${vertex.lon.toFixed(2)}°, ${vertex.lat.toFixed(2)}°) → (${spherePos.x.toFixed(3)}, ${spherePos.y.toFixed(3)}, ${spherePos.z.toFixed(3)})`);
             });
@@ -1488,6 +1492,32 @@ export class LassoTool {
             volumeDepthAlongNormal: volumeDepthAlongNormal.toFixed(4),
             finalDepthMax: depthPadding.toFixed(4)
         });
+
+        // ================================================================
+        // SPHERICAL MODE: Radial clipping toward Earth's center
+        // ================================================================
+        if (this.currentProjection === 'spherical' && worldPositions.length >= 3) {
+            // For spherical clipping, the plane normal points from the polygon centroid
+            // toward Earth's center (0,0,0). This creates radial clipping.
+            const centroid = avgPoint.clone();
+            const centroidLength = centroid.length();
+
+            if (centroidLength > 0.001) {
+                // Plane normal points INWARD toward center (negative of normalized centroid)
+                planeNormal.copy(centroid).normalize().negate();
+
+                // Depth covers from sphere surface (r=1.0) to inner core (r≈0.56)
+                // The radial depth is approximately 0.44 (1.0 - 0.56)
+                // Add margin to ensure complete coverage
+                depthPadding = 0.6;  // Covers full radial depth with margin
+
+                log.debug('Spherical clipping - radial mode:', {
+                    centroid: `(${centroid.x.toFixed(3)}, ${centroid.y.toFixed(3)}, ${centroid.z.toFixed(3)})`,
+                    planeNormal: `(${planeNormal.x.toFixed(3)}, ${planeNormal.y.toFixed(3)}, ${planeNormal.z.toFixed(3)})`,
+                    depthMax: depthPadding.toFixed(3)
+                });
+            }
+        }
 
         return {
             vertices: worldPositions,
