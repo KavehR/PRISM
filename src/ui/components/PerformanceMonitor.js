@@ -59,6 +59,18 @@ export class PerformanceMonitor {
         // WebGL context reference (set via setWebGLContext)
         this.gl = null;
 
+        // GPU timer query (for accurate GPU time measurement)
+        this.gpuTimerExt = null;  // EXT_disjoint_timer_query_webgl2 extension
+        this.gpuQueries = [];     // Pool of query objects
+        this.gpuQueryPool = [];   // Available queries
+        this.pendingQueries = []; // Queries waiting for results
+        this.currentGpuQuery = null;  // Currently active query
+        this.gpuTime = 0;         // Actual GPU execution time in ms
+        this.gpuTimeHistory = new Array(60).fill(0);
+        this.gpuUsage = 0;        // GPU usage as percentage of frame budget
+        this.gpuUsageHistory = new Array(60).fill(0);
+        this.gpuTimerSupported = false;
+
         // Frame counting
         this.frameCount = 0;
         this.lastFpsUpdate = performance.now();
@@ -362,9 +374,18 @@ export class PerformanceMonitor {
         }
 
         if (mode === 'gpu' || mode === 'all') {
-            // CPU load estimate (based on render time vs frame budget)
-            const cpuClass = this.cpuLoad < 50 ? 'good' : this.cpuLoad < 80 ? 'warn' : 'bad';
-            html += `<div class="prism-perf-stat"><span class="label">CPU Load*</span><span class="value ${cpuClass}">${this.cpuLoad.toFixed(0)}%</span></div>`;
+            // GPU Usage (from timer queries if supported, else from CPU load estimate)
+            if (this.gpuTimerSupported && this.gpuTime > 0) {
+                // Actual GPU usage from timer queries
+                const gpuClass = this.gpuUsage < 50 ? 'good' : this.gpuUsage < 80 ? 'warn' : 'bad';
+                html += `<div class="prism-perf-stat"><span class="label">GPU Usage</span><span class="value ${gpuClass}">${this.gpuUsage.toFixed(1)}%</span></div>`;
+                const gpuTimeClass = this.gpuTime <= 8 ? 'good' : this.gpuTime <= 16 ? 'warn' : 'bad';
+                html += `<div class="prism-perf-stat"><span class="label">GPU Time</span><span class="value ${gpuTimeClass}">${this.gpuTime.toFixed(2)}ms</span></div>`;
+            } else {
+                // Fallback: CPU load estimate (based on render time vs frame budget)
+                const cpuClass = this.cpuLoad < 50 ? 'good' : this.cpuLoad < 80 ? 'warn' : 'bad';
+                html += `<div class="prism-perf-stat"><span class="label">CPU Load*</span><span class="value ${cpuClass}">${this.cpuLoad.toFixed(0)}%</span></div>`;
+            }
 
             // VRAM estimate
             if (this.vramEstimate > 0) {
@@ -426,7 +447,8 @@ export class PerformanceMonitor {
             lineColor = '#e040fb'; // Purple for potential
             fillColor = 'rgba(224, 64, 251, 0.15)';
         } else if (mode === 'gpu') {
-            history = this.cpuLoadHistory;
+            // Use GPU usage history if timer queries are supported, else CPU load
+            history = (this.gpuTimerSupported && this.gpuTime > 0) ? this.gpuUsageHistory : this.cpuLoadHistory;
             maxVal = 100; // 0-100%
             targetVal = 50; // Target 50% load
             lineColor = '#00bcd4'; // Cyan for CPU/GPU
@@ -503,6 +525,115 @@ export class PerformanceMonitor {
         }
     }
 
+    /**
+     * Start GPU timer query (call before renderer.render())
+     * Uses EXT_disjoint_timer_query_webgl2 for accurate GPU timing
+     */
+    beginGpuTimer() {
+        if (!this.gpuTimerSupported || !this.gl || this.gpuQueryPool.length === 0) {
+            return;
+        }
+
+        // Get a query from the pool
+        const query = this.gpuQueryPool.pop();
+        if (!query) return;
+
+        // Check for disjoint before starting
+        const disjoint = this.gl.getParameter(this.gpuTimerExt.GPU_DISJOINT_EXT);
+        if (disjoint) {
+            // GPU timing was disrupted, return query to pool and skip
+            this.gpuQueryPool.push(query);
+            return;
+        }
+
+        // Begin the query
+        this.gl.beginQuery(this.gpuTimerExt.TIME_ELAPSED_EXT, query);
+        this.currentGpuQuery = query;
+    }
+
+    /**
+     * End GPU timer query (call after renderer.render())
+     * Results are async and will be processed in _processGpuQueries()
+     */
+    endGpuTimer() {
+        if (!this.gpuTimerSupported || !this.gl || !this.currentGpuQuery) {
+            return;
+        }
+
+        // End the current query
+        this.gl.endQuery(this.gpuTimerExt.TIME_ELAPSED_EXT);
+
+        // Add to pending queries for later result retrieval
+        this.pendingQueries.push({
+            query: this.currentGpuQuery,
+            timestamp: performance.now()
+        });
+
+        this.currentGpuQuery = null;
+    }
+
+    /**
+     * Process pending GPU queries and update GPU time/usage metrics
+     * Called during end() to retrieve async query results
+     * @private
+     */
+    _processGpuQueries() {
+        if (!this.gpuTimerSupported || !this.gl) {
+            return;
+        }
+
+        // Check for disjoint - if true, all pending results are invalid
+        const disjoint = this.gl.getParameter(this.gpuTimerExt.GPU_DISJOINT_EXT);
+        if (disjoint) {
+            // Return all pending queries to pool and clear
+            this.pendingQueries.forEach(pq => {
+                this.gpuQueryPool.push(pq.query);
+            });
+            this.pendingQueries = [];
+            return;
+        }
+
+        // Process pending queries
+        const stillPending = [];
+        for (const pq of this.pendingQueries) {
+            // Check if result is available
+            const available = this.gl.getQueryParameter(
+                pq.query,
+                this.gl.QUERY_RESULT_AVAILABLE
+            );
+
+            if (available) {
+                // Get the GPU time in nanoseconds
+                const gpuTimeNs = this.gl.getQueryParameter(
+                    pq.query,
+                    this.gl.QUERY_RESULT
+                );
+
+                // Convert nanoseconds to milliseconds
+                this.gpuTime = gpuTimeNs / 1000000;
+                this.gpuTimeHistory[this.historyIndex] = this.gpuTime;
+
+                // Calculate GPU usage as percentage of frame budget (16.67ms for 60 FPS)
+                const targetFrameTime = 1000 / 60;
+                this.gpuUsage = Math.min(100, (this.gpuTime / targetFrameTime) * 100);
+                this.gpuUsageHistory[this.historyIndex] = this.gpuUsage;
+
+                // Return query to pool for reuse
+                this.gpuQueryPool.push(pq.query);
+            } else {
+                // Query not ready yet, keep it pending (but drop if too old)
+                if (performance.now() - pq.timestamp < 500) {
+                    stillPending.push(pq);
+                } else {
+                    // Too old, return to pool
+                    this.gpuQueryPool.push(pq.query);
+                }
+            }
+        }
+
+        this.pendingQueries = stillPending;
+    }
+
     end() {
         const now = performance.now();
         this.frameTime = now - this.frameStart;
@@ -533,6 +664,9 @@ export class PerformanceMonitor {
             if (this.gl) {
                 this._updateVRAMEstimate();
             }
+
+            // Process GPU timer queries and update GPU usage
+            this._processGpuQueries();
 
             this._updateDisplay();
             this._resizeCanvas();
@@ -593,6 +727,27 @@ export class PerformanceMonitor {
         } else {
             this.gpuVendor = gl.getParameter(gl.VENDOR) || 'Unknown';
             this.gpuRenderer = gl.getParameter(gl.RENDERER) || 'Unknown';
+        }
+
+        // Initialize GPU timer query extension for accurate GPU timing
+        // Try WebGL2 extension first, then WebGL1
+        this.gpuTimerExt = gl.getExtension('EXT_disjoint_timer_query_webgl2') ||
+                          gl.getExtension('EXT_disjoint_timer_query');
+
+        if (this.gpuTimerExt) {
+            this.gpuTimerSupported = true;
+            // Pre-allocate query pool (need multiple for async results)
+            for (let i = 0; i < 5; i++) {
+                const query = gl.createQuery();
+                if (query) {
+                    this.gpuQueryPool.push(query);
+                    this.gpuQueries.push(query);
+                }
+            }
+            log.info('GPU timer queries enabled:', { queryPoolSize: this.gpuQueryPool.length });
+        } else {
+            this.gpuTimerSupported = false;
+            log.warn('GPU timer queries not supported - GPU usage will be estimated from render time');
         }
 
         log.info('GPU detected:', { vendor: this.gpuVendor, renderer: this.gpuRenderer });
