@@ -238,6 +238,7 @@ export class LassoTool {
         this.vertexMarkers = [];
         this.vertexLabels = [];  // CSS2D labels for vertices
         this.lineSegments = [];
+        this.closingPreviewLine = null;  // Dashed line showing polygon closure preview
         this.highlightMesh = null;
         this._createHighlightMesh();
 
@@ -1565,6 +1566,14 @@ export class LassoTool {
         });
         this.lineSegments = [];
 
+        // Clean up existing closing preview line
+        if (this.closingPreviewLine) {
+            this.visualsGroup.remove(this.closingPreviewLine);
+            this.closingPreviewLine.geometry.dispose();
+            this.closingPreviewLine.material.dispose();
+            this.closingPreviewLine = null;
+        }
+
         if (this.vertices.length < 2) return;
 
         const numSegments = this.validated
@@ -1595,6 +1604,33 @@ export class LassoTool {
             this.visualsGroup.add(line);
             this.lineSegments.push(line);
         }
+
+        // Add dashed closing preview line when 3+ vertices and not validated
+        if (this.vertices.length >= 3 && !this.validated) {
+            const firstVertex = this.vertices[0].worldPos;
+            const lastVertex = this.vertices[this.vertices.length - 1].worldPos;
+            const closingPoints = [lastVertex, firstVertex];
+
+            const closingGeometry = new THREE.BufferGeometry().setFromPoints(closingPoints);
+            const closingMaterial = new THREE.LineDashedMaterial({
+                color: this.clipMode === ClipMode.SUBTRACT
+                    ? this.options.lineColor
+                    : this.options.lineColorAdd,
+                linewidth: 2,
+                transparent: true,
+                opacity: 0.6,
+                depthTest: false,
+                depthWrite: false,
+                dashSize: 0.03,
+                gapSize: 0.02
+            });
+
+            this.closingPreviewLine = new THREE.Line(closingGeometry, closingMaterial);
+            this.closingPreviewLine.computeLineDistances();  // Required for dashed lines
+            this.closingPreviewLine.renderOrder = 9998;  // Slightly below solid lines
+
+            this.visualsGroup.add(this.closingPreviewLine);
+        }
     }
 
     _clearVisuals() {
@@ -1617,6 +1653,14 @@ export class LassoTool {
             line.material.dispose();
         });
         this.lineSegments = [];
+
+        // Clean up closing preview line
+        if (this.closingPreviewLine) {
+            this.visualsGroup.remove(this.closingPreviewLine);
+            this.closingPreviewLine.geometry.dispose();
+            this.closingPreviewLine.material.dispose();
+            this.closingPreviewLine = null;
+        }
     }
 
     // ========================================================================
