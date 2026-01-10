@@ -1913,29 +1913,28 @@ export class LassoTool {
         });
 
         // ================================================================
-        // SPHERICAL MODE: Radial clipping toward Earth's center
+        // SPHERICAL MODE: View-aligned clipping ("bullet hole" style)
         // ================================================================
         if (this.currentProjection === 'spherical' && worldPositions.length >= 3) {
-            // For spherical clipping, the plane normal points from the polygon centroid
-            // toward Earth's center (0,0,0). This creates radial clipping.
-            const centroid = avgPoint.clone();
-            const centroidLength = centroid.length();
-
-            if (centroidLength > 0.001) {
-                // Plane normal points INWARD toward center (negative of normalized centroid)
-                planeNormal.copy(centroid).normalize().negate();
-
-                // Depth covers the ENTIRE sphere diameter to carve through both sides
-                // For a unit sphere (radius=1.0), diameter=2.0
-                // Add margin to ensure complete coverage through antipodal side
-                depthPadding = 2.5;  // Full sphere diameter plus margin
-
-                log.debug('Spherical clipping - radial mode (full through):', {
-                    centroid: `(${centroid.x.toFixed(3)}, ${centroid.y.toFixed(3)}, ${centroid.z.toFixed(3)})`,
-                    planeNormal: `(${planeNormal.x.toFixed(3)}, ${planeNormal.y.toFixed(3)}, ${planeNormal.z.toFixed(3)})`,
-                    depthMax: depthPadding.toFixed(3)
-                });
+            // Use the stored extrusion axis (camera direction at time of drawing)
+            // This creates "bullet hole" style clipping perpendicular to the original view
+            // The hole stays fixed even if the camera orbits after drawing
+            if (this.extrusionAxis) {
+                planeNormal.copy(this.extrusionAxis);
+            } else {
+                // Fallback to current camera direction if no extrusion axis stored
+                this.camera.getWorldDirection(planeNormal);
             }
+
+            // Depth covers the ENTIRE sphere diameter to carve through both sides
+            // For a unit sphere (radius=1.0), diameter=2.0
+            // Add margin to ensure complete coverage through antipodal side
+            depthPadding = 2.5;  // Full sphere diameter plus margin
+
+            log.debug('Spherical clipping - view-aligned mode:', {
+                extrusionAxis: `(${planeNormal.x.toFixed(3)}, ${planeNormal.y.toFixed(3)}, ${planeNormal.z.toFixed(3)})`,
+                depthMax: depthPadding.toFixed(3)
+            });
         }
 
         return {
