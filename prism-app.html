@@ -1899,11 +1899,18 @@
                     log.info('Lasso mode:', mode);
                 }
             });
-            lassoFolder.addEditableSlider('Max Vertices', 3, 16, 1, 8, (value) => {
+            lassoFolder.addEditableSlider('Max Vertices', 3, 64, 1, 8, (value) => {
                 if (APP.lassoTool) {
                     // Call setMaxVertices which will re-resample existing freehand paths
                     APP.lassoTool.setMaxVertices(value);
                     log.debug('Max vertices set to:', value);
+                }
+            }, {
+                onDragStart: () => {
+                    if (APP.lassoTool) APP.lassoTool.showOriginalFreehandPreview(true);
+                },
+                onDragEnd: () => {
+                    if (APP.lassoTool) APP.lassoTool.showOriginalFreehandPreview(false);
                 }
             });
             lassoFolder.addButton('Start Lasso', () => {

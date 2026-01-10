@@ -539,9 +539,12 @@ class ControlFolder {
      * @param {number} step - Step increment
      * @param {number} initialValue - Initial value
      * @param {Function} onChange - Callback when value changes
+     * @param {Object} [options] - Optional callbacks
+     * @param {Function} [options.onDragStart] - Called when slider drag starts
+     * @param {Function} [options.onDragEnd] - Called when slider drag ends
      * @returns {ControlFolder} this for chaining
      */
-    addEditableSlider(name, min, max, step, initialValue, onChange) {
+    addEditableSlider(name, min, max, step, initialValue, onChange, options = {}) {
         const row = this._createRow(name);
         const widget = row.querySelector('.prism-control-widget');
         widget.style.gap = '4px';  // Reduce gap for editable slider
@@ -581,6 +584,25 @@ class ControlFolder {
                 numberInput.blur();
             }
         });
+
+        // Drag start/end callbacks for slider
+        if (options.onDragStart) {
+            slider.addEventListener('mousedown', () => options.onDragStart());
+        }
+        if (options.onDragEnd) {
+            slider.addEventListener('mouseup', () => options.onDragEnd());
+            // Also handle case where mouse leaves slider while dragging
+            slider.addEventListener('mouseleave', (e) => {
+                if (e.buttons === 1) {
+                    // Mouse still pressed, wait for global mouseup
+                    const handleGlobalMouseUp = () => {
+                        options.onDragEnd();
+                        document.removeEventListener('mouseup', handleGlobalMouseUp);
+                    };
+                    document.addEventListener('mouseup', handleGlobalMouseUp);
+                }
+            });
+        }
 
         widget.appendChild(slider);
         widget.appendChild(numberInput);

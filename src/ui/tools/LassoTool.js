@@ -213,7 +213,8 @@ export class LassoTool {
         this.freehandPath = [];      // Screen space points {x, y}
         this.freehand3DPath = [];    // World space THREE.Vector3[]
         this.isDrawingFreehand = false;
-        this.originalSimplifiedPath = [];  // Stored for re-resampling when maxVertices changes
+        this.originalFreehandScreenPath = [];  // Original screen path for preview display
+        this.original3DPath = [];    // Original 3D world positions for resampling (not screen coords)
 
         // Raycasting
         this.raycaster = new THREE.Raycaster();
@@ -687,20 +688,15 @@ export class LassoTool {
         count = Math.max(3, Math.min(64, Math.round(count)));
         this.options.maxSimplifiedPoints = count;
 
-        // If we have a stored freehand path, re-resample and reconstruct
-        if (this.originalSimplifiedPath && this.originalSimplifiedPath.length >= 3) {
-            log.debug(`Re-resampling freehand path to ${count} vertices`);
+        // If we have stored 3D world positions, resample from those (camera-independent)
+        if (this.original3DPath && this.original3DPath.length >= 3) {
+            log.debug(`Re-resampling 3D path to ${count} vertices`);
 
-            // Resample from stored simplified path
-            const resampled = this._resamplePath(this.originalSimplifiedPath, count);
+            // Resample the 3D path directly (no raycasting needed)
+            const resampled3D = this._resample3DPath(this.original3DPath, count);
 
-            // Clear current visuals (vertex markers, lines, labels)
-            this._clearVisuals();
-            this.vertices = [];
-            this.freehand3DPath = [];
-
-            // Convert to 3D
-            this._convertFreehandTo3D(resampled);
+            // Convert to vertices and update visuals
+            this._convert3DPathToVertices(resampled3D);
 
             // Update clipping
             this._updateClipping();
@@ -785,6 +781,8 @@ export class LassoTool {
         this.freehandPath = [];
         this.freehand3DPath = [];
         this.isDrawingFreehand = false;
+        this.originalFreehandScreenPath = [];
+        this.original3DPath = [];
 
         this.validated = false;
         this._clearVisuals();
@@ -1010,6 +1008,9 @@ export class LassoTool {
             return;
         }
 
+        // Store original screen path for preview display (before any modification)
+        this.originalFreehandScreenPath = this.freehandPath.map(p => ({ ...p }));
+
         // Close the path
         const first = this.freehandPath[0];
         const last = this.freehandPath[this.freehandPath.length - 1];
@@ -1022,21 +1023,24 @@ export class LassoTool {
         const simplified = this._douglasPeucker(this.freehandPath, this.options.simplifyEpsilon);
         log.debug(`Douglas-Peucker: ${this.freehandPath.length} → ${simplified.length} points`);
 
-        // Store simplified path for later re-resampling when maxVertices changes
-        this.originalSimplifiedPath = simplified.map(p => ({ ...p }));
+        // Convert simplified path to 3D first (raycast while camera is in original position)
+        this._convertFreehandTo3D(simplified);
 
-        // Resample to exactly maxSimplifiedPoints vertices, evenly distributed
+        // Store the 3D path for later resampling (these are world positions that won't change with camera)
+        this.original3DPath = this.freehand3DPath.map(p => p.clone());
+        log.debug(`Stored ${this.original3DPath.length} original 3D positions`);
+
+        // Now resample the 3D path to target vertex count
         const targetCount = this.options.maxSimplifiedPoints;
-        const resampled = this._resamplePath(simplified, targetCount);
-        log.debug(`Resampled to ${resampled.length} vertices (target: ${targetCount})`);
+        const resampled3D = this._resample3DPath(this.original3DPath, targetCount);
 
-        // Convert to 3D
-        this._convertFreehandTo3D(resampled);
+        // Convert resampled 3D points to vertices
+        this._convert3DPathToVertices(resampled3D);
 
         // Update clipping
         this._updateClipping();
 
-        eventBus.emit(LassoEvents.PATH_UPDATED, { pointCount: this.freehand3DPath.length });
+        eventBus.emit(LassoEvents.PATH_UPDATED, { pointCount: this.vertices.length });
     }
 
     _convertFreehandTo3D(screenPoints) {
@@ -1089,9 +1093,7 @@ export class LassoTool {
         this.extrusionAxis = this._getExtrusionAxisFromView();
 
         log.debug(`Converted to ${this.freehand3DPath.length} 3D points`);
-
-        // Convert freehand path to editable vertices (like polygonal mode)
-        this._convertFreehandToVertices();
+        // Note: Vertex conversion is now handled by caller (_endFreehandDrawing or setMaxVertices)
     }
 
     /**
@@ -1148,6 +1150,132 @@ export class LassoTool {
         this._updateVisuals();
 
         log.info(`Freehand converted to ${this.vertices.length} editable vertices`);
+    }
+
+    /**
+     * Resample a 3D path to a target number of evenly-distributed points
+     * Works directly with world positions, no raycasting needed
+     */
+    _resample3DPath(points, targetCount) {
+        if (points.length < 2) return points.map(p => p.clone());
+        if (points.length <= targetCount) return points.map(p => p.clone());
+
+        // Calculate cumulative distances along the 3D path
+        const distances = [0];
+        for (let i = 1; i < points.length; i++) {
+            distances.push(distances[i - 1] + points[i].distanceTo(points[i - 1]));
+        }
+        const totalLength = distances[distances.length - 1];
+
+        if (totalLength === 0) return points.map(p => p.clone());
+
+        // Generate evenly-spaced points
+        const result = [];
+        const segmentLength = totalLength / (targetCount - 1);
+
+        for (let i = 0; i < targetCount; i++) {
+            const targetDist = i * segmentLength;
+
+            // Find the segment containing this distance
+            let segIdx = 0;
+            while (segIdx < distances.length - 1 && distances[segIdx + 1] < targetDist) {
+                segIdx++;
+            }
+
+            if (segIdx >= points.length - 1) {
+                result.push(points[points.length - 1].clone());
+            } else {
+                // Interpolate between points[segIdx] and points[segIdx + 1]
+                const segStart = distances[segIdx];
+                const segEnd = distances[segIdx + 1];
+                const t = segEnd > segStart ? (targetDist - segStart) / (segEnd - segStart) : 0;
+                result.push(points[segIdx].clone().lerp(points[segIdx + 1], t));
+            }
+        }
+
+        return result;
+    }
+
+    /**
+     * Convert an array of 3D world positions to LassoVertex objects
+     * Used for resampling without re-raycasting
+     */
+    _convert3DPathToVertices(worldPoints) {
+        if (worldPoints.length < 3) return;
+
+        // Clear existing vertices
+        this._clearVisuals();
+        this.vertices = [];
+
+        // Set up creation plane from first point if not set
+        const firstPoint = worldPoints[0];
+        if (!this.creationPlane) {
+            this.creationPlane = this._getPlaneForCurrentView(firstPoint);
+            this.creationView = this.currentView;
+        }
+
+        // Skip the last point if it's a duplicate of the first (closed path)
+        const lastIdx = worldPoints.length - 1;
+        const isClosed = worldPoints[0].distanceTo(worldPoints[lastIdx]) < 0.001;
+        const endIdx = isClosed ? lastIdx : worldPoints.length;
+
+        for (let i = 0; i < endIdx; i++) {
+            const worldPos = worldPoints[i];
+
+            // Compute geographic coordinates
+            let geoCoords = {};
+            if (this.options.geoBounds) {
+                const geo = this.currentProjection === 'spherical'
+                    ? this._sphericalCartesianToGeo(worldPos)
+                    : this._worldToGeo(worldPos);
+                geoCoords = { lon: geo.lon, lat: geo.lat };
+            }
+
+            const vertex = new LassoVertex(worldPos.clone(), geoCoords);
+            this.vertices.push(vertex);
+        }
+
+        // Mark as validated
+        this.validated = true;
+
+        // Update visuals
+        this._updateVisuals();
+
+        log.debug(`Converted ${this.vertices.length} 3D points to vertices`);
+    }
+
+    /**
+     * Show or hide the original freehand path preview on the overlay
+     * Used when dragging the max vertices slider
+     */
+    showOriginalFreehandPreview(show) {
+        if (show && this.originalFreehandScreenPath.length >= 3) {
+            this._drawOriginalFreehandPreview();
+        } else {
+            this._clearOverlay();
+        }
+    }
+
+    /**
+     * Draw the original freehand screen path as a dashed preview
+     */
+    _drawOriginalFreehandPreview() {
+        this._clearOverlay();
+        if (this.originalFreehandScreenPath.length < 2) return;
+
+        const ctx = this.overlayCtx;
+        ctx.beginPath();
+        ctx.strokeStyle = '#ffff00';  // Yellow for preview
+        ctx.lineWidth = 1;
+        ctx.setLineDash([4, 4]);
+
+        ctx.moveTo(this.originalFreehandScreenPath[0].x, this.originalFreehandScreenPath[0].y);
+        for (let i = 1; i < this.originalFreehandScreenPath.length; i++) {
+            ctx.lineTo(this.originalFreehandScreenPath[i].x, this.originalFreehandScreenPath[i].y);
+        }
+        // Close the path
+        ctx.lineTo(this.originalFreehandScreenPath[0].x, this.originalFreehandScreenPath[0].y);
+        ctx.stroke();
     }
 
     _drawFreehandPath() {
