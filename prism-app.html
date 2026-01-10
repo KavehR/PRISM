@@ -195,7 +195,7 @@
         // PRISM Rendering
         import { VolumeRenderer } from './src/rendering/renderers/VolumeRenderer.js?v=13';
         import { CoastlineRenderer } from './src/rendering/renderers/CoastlineRenderer.js';
-        import { LassoTool } from './src/ui/tools/LassoTool.js?v=39';
+        import { LassoTool } from './src/ui/tools/LassoTool.js?v=41';
 
         setLogLevel(LogLevel.DEBUG);
         const log = createLogger('PRISM-App');
@@ -1561,7 +1561,7 @@
             });
 
             APP.lassoTool = new LassoTool(APP.scene, APP.camera, {
-                maxVertices: 8,
+                maxVertices: 64,  // Increased for freehand mode (shader supports up to 256)
                 volumeHalfSize: volumeHalfSize,
                 onClippingUpdate: (clipData) => {
                     if (clipData && APP.volumeRenderer) {
@@ -1892,6 +1892,24 @@
 
             // Lasso folder
             const lassoFolder = APP.controlPanel.addFolder('Lasso Tool', true);
+            lassoFolder.addDropdown('Mode', ['Polygonal', 'Freehand'], 'Polygonal', (value) => {
+                if (APP.lassoTool) {
+                    const mode = value.toLowerCase();
+                    APP.lassoTool.setMode(mode);
+                    log.info('Lasso mode:', mode);
+                }
+            });
+            lassoFolder.addSlider('Simplify Vertices', 8, 64, 20, 1, (value) => {
+                if (APP.lassoTool) {
+                    // Adjust simplification parameters based on target vertex count
+                    // Lower target = higher epsilon for more aggressive simplification
+                    APP.lassoTool.options.maxSimplifiedPoints = value;
+                    APP.lassoTool.options.minSimplifiedPoints = Math.max(3, Math.floor(value / 2));
+                    // Epsilon scales inversely with target count
+                    APP.lassoTool.options.simplifyEpsilon = Math.max(1.0, 5.0 - (value / 20));
+                    log.debug('Freehand simplification:', { maxPoints: value, epsilon: APP.lassoTool.options.simplifyEpsilon });
+                }
+            });
             lassoFolder.addButton('Start Lasso', () => {
                 if (APP.lassoTool) {
                     APP.lassoTool.startDrawing();

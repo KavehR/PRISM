@@ -694,7 +694,8 @@ export class LassoTool {
     }
 
     stopDrawing() {
-        this._setState(this.vertices.length > 0 || this.freehand3DPath.length > 0
+        // Both modes now use vertices (freehand converts to vertices after drawing)
+        this._setState(this.vertices.length > 0
             ? LassoState.EDITING
             : LassoState.IDLE);
         this.overlayCanvas.style.pointerEvents = 'none';
@@ -708,16 +709,10 @@ export class LassoTool {
     }
 
     validate() {
-        if (this.mode === LassoMode.POLYGONAL) {
-            if (this.vertices.length < 2) {
-                log.warn('Need at least 2 vertices to validate');
-                return false;
-            }
-        } else {
-            if (this.freehand3DPath.length < 3) {
-                log.warn('Need at least 3 points to validate');
-                return false;
-            }
+        // Both modes now use vertices array (freehand converts after drawing)
+        if (this.vertices.length < 2) {
+            log.warn('Need at least 2 vertices to validate');
+            return false;
         }
 
         this.validated = true;
@@ -736,9 +731,7 @@ export class LassoTool {
 
         eventBus.emit(LassoEvents.POLYGON_VALIDATED, {
             mode: this.mode,
-            vertexCount: this.mode === LassoMode.POLYGONAL
-                ? this.vertices.length
-                : this.freehand3DPath.length
+            vertexCount: this.vertices.length
         });
 
         log.info('Polygon validated');
@@ -1045,6 +1038,65 @@ export class LassoTool {
         this.extrusionAxis = this._getExtrusionAxisFromView();
 
         log.debug(`Converted to ${this.freehand3DPath.length} 3D points`);
+
+        // Convert freehand path to editable vertices (like polygonal mode)
+        this._convertFreehandToVertices();
+    }
+
+    /**
+     * Convert freehand 3D path to editable LassoVertex objects
+     * This makes freehand shapes behave like polygonal shapes after drawing
+     */
+    _convertFreehandToVertices() {
+        if (this.freehand3DPath.length < 3) return;
+
+        // Clear existing vertices
+        this.vertices = [];
+
+        // Set up creation plane from first point (like polygonal mode)
+        const firstPoint = this.freehand3DPath[0];
+        if (!this.creationPlane) {
+            this.creationPlane = this._getPlaneForCurrentView(firstPoint);
+            this.creationView = this.currentView;
+            log.debug('Freehand creation view locked to:', this.creationView);
+        }
+
+        // Convert each 3D point to a LassoVertex
+        // Skip the last point if it's a duplicate of the first (closed path)
+        const lastIdx = this.freehand3DPath.length - 1;
+        const firstPos = this.freehand3DPath[0];
+        const lastPos = this.freehand3DPath[lastIdx];
+        const isClosed = firstPos.distanceTo(lastPos) < 0.001;
+        const endIdx = isClosed ? lastIdx : this.freehand3DPath.length;
+
+        for (let i = 0; i < endIdx; i++) {
+            const worldPos = this.freehand3DPath[i];
+
+            // Compute geographic coordinates
+            let geoCoords = {};
+            if (this.options.geoBounds) {
+                const geo = this.currentProjection === 'spherical'
+                    ? this._sphericalCartesianToGeo(worldPos)
+                    : this._worldToGeo(worldPos);
+                geoCoords = { lon: geo.lon, lat: geo.lat };
+            }
+
+            const vertex = new LassoVertex(worldPos, geoCoords);
+            this.vertices.push(vertex);
+        }
+
+        // Clear freehand data - we now use vertices array
+        this.freehand3DPath = [];
+        this.freehandPath = [];
+        this._clearOverlay();
+
+        // Mark as validated (closed polygon ready for clipping)
+        this.validated = true;
+
+        // Update visuals to show vertex markers
+        this._updateVisuals();
+
+        log.info(`Freehand converted to ${this.vertices.length} editable vertices`);
     }
 
     _drawFreehandPath() {
@@ -1420,9 +1472,14 @@ export class LassoTool {
     // ========================================================================
 
     getClippingData() {
-        let worldPositions = this.mode === LassoMode.POLYGONAL
-            ? this.vertices.map(v => v.worldPos.clone())
-            : this.freehand3DPath.map(p => p.clone());
+        // Both polygonal and freehand modes now use vertices array
+        // (freehand is converted to vertices after drawing completes)
+        let worldPositions = this.vertices.map(v => v.worldPos.clone());
+
+        // Fallback to freehand3DPath if vertices is empty (during freehand drawing)
+        if (worldPositions.length === 0 && this.freehand3DPath.length > 0) {
+            worldPositions = this.freehand3DPath.map(p => p.clone());
+        }
 
         if (worldPositions.length < 2) return null;
 
@@ -1950,9 +2007,8 @@ export class LassoTool {
      * Get vertex count
      */
     getVertexCount() {
-        return this.mode === LassoMode.POLYGONAL
-            ? this.vertices.length
-            : this.freehand3DPath.length;
+        // Both modes now use vertices (freehand converts after drawing)
+        return this.vertices.length;
     }
 
     /**
