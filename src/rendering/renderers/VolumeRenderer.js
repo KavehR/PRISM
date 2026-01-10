@@ -1474,18 +1474,10 @@ export class VolumeRenderer extends BaseRenderer {
                 mat.uniforms.sdfClipPlanePoint.value.copy(planePoint);
                 mat.uniforms.sdfClipPlaneNormal.value.copy(planeNormal);
 
-                // DEBUG: Log clipping data (world space)
-                console.log(`[VolumeRenderer] SDF Clipping for mesh: ${mesh.name || 'unnamed'}`);
-                console.log(`  planeNormal (world): (${planeNormal.x.toFixed(3)}, ${planeNormal.y.toFixed(3)}, ${planeNormal.z.toFixed(3)})`);
-                console.log(`  planePoint (world): (${planePoint.x.toFixed(3)}, ${planePoint.y.toFixed(3)}, ${planePoint.z.toFixed(3)})`);
-                console.log(`  depthMax: ${depthMax}`);
-
                 // Copy vertices to uniform array (in world space)
                 const uniformVertices = mat.uniforms.sdfClipVertices.value;
-                console.log(`  ${vertices.length} vertices (world space):`);
                 for (let i = 0; i < Math.min(vertices.length, 256); i++) {
                     uniformVertices[i].copy(vertices[i]);
-                    console.log(`    V${i}: (${vertices[i].x.toFixed(3)}, ${vertices[i].y.toFixed(3)}, ${vertices[i].z.toFixed(3)})`);
                 }
             }
         });

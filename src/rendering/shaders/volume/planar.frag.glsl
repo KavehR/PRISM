@@ -143,6 +143,7 @@ void initClipping() {
         g_clipBBoxMax = max(g_clipBBoxMax, sdfClipVertices[i]);
     }
 
+    // Extend bounding box along the clipping plane normal
     vec3 backwardExtension = sdfClipPlaneNormal * -10.0;
     vec3 forwardExtension = sdfClipPlaneNormal * sdfClipDepthMax;
     g_clipBBoxMin = min(g_clipBBoxMin, g_clipBBoxMin + backwardExtension);

@@ -1004,9 +1004,12 @@ export class LassoTool {
         let validHits = 0;
 
         // First pass: raycast all points
+        // Use sphere raycast in spherical mode, planar raycast otherwise
         const rawResults = screenPoints.map(p => {
             const normalized = this._getNormalizedCoords(p.x, p.y);
-            const intersection = this._raycast(normalized.x, normalized.y);
+            const intersection = this.currentProjection === 'spherical'
+                ? this._raycastSphere(normalized.x, normalized.y)
+                : this._raycast(normalized.x, normalized.y);
             return intersection ? intersection.point.clone() : null;
         });
 
