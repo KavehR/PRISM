@@ -106,8 +106,8 @@ const DEFAULT_OPTIONS = {
     pointDensity: 5,        // Min pixels between points
     maxPoints: 500,         // Max points in path
     simplifyEpsilon: 2.0,   // Douglas-Peucker epsilon
-    minSimplifiedPoints: 10,
-    maxSimplifiedPoints: 64,
+    minSimplifiedPoints: 3,
+    maxSimplifiedPoints: 8,  // Default max vertices for freehand (matches UI)
 
     // Appearance
     lineColor: '#ff4444',
@@ -213,6 +213,7 @@ export class LassoTool {
         this.freehandPath = [];      // Screen space points {x, y}
         this.freehand3DPath = [];    // World space THREE.Vector3[]
         this.isDrawingFreehand = false;
+        this.originalSimplifiedPath = [];  // Stored for re-resampling when maxVertices changes
 
         // Raycasting
         this.raycaster = new THREE.Raycaster();
@@ -677,6 +678,37 @@ export class LassoTool {
         log.debug('Clip mode set to', mode === ClipMode.SUBTRACT ? 'subtract' : 'add');
     }
 
+    /**
+     * Set maximum vertices for freehand mode and re-resample if needed
+     * @param {number} count - Target vertex count (clamped to 3-64)
+     */
+    setMaxVertices(count) {
+        // Clamp to valid range
+        count = Math.max(3, Math.min(64, Math.round(count)));
+        this.options.maxSimplifiedPoints = count;
+
+        // If we have a stored freehand path, re-resample and reconstruct
+        if (this.originalSimplifiedPath && this.originalSimplifiedPath.length >= 3) {
+            log.debug(`Re-resampling freehand path to ${count} vertices`);
+
+            // Resample from stored simplified path
+            const resampled = this._resamplePath(this.originalSimplifiedPath, count);
+
+            // Clear current visuals (vertex markers, lines, labels)
+            this._clearVisuals();
+            this.vertices = [];
+            this.freehand3DPath = [];
+
+            // Convert to 3D
+            this._convertFreehandTo3D(resampled);
+
+            // Update clipping
+            this._updateClipping();
+
+            log.debug(`Resampled to ${this.vertices.length} vertices`);
+        }
+    }
+
     // ========================================================================
     // DRAWING CONTROL
     // ========================================================================
@@ -986,12 +1018,20 @@ export class LassoTool {
             this.freehandPath.push({ ...first });
         }
 
-        // Simplify path
+        // Simplify path using Douglas-Peucker
         const simplified = this._douglasPeucker(this.freehandPath, this.options.simplifyEpsilon);
-        log.debug(`Simplified from ${this.freehandPath.length} to ${simplified.length} points`);
+        log.debug(`Douglas-Peucker: ${this.freehandPath.length} → ${simplified.length} points`);
+
+        // Store simplified path for later re-resampling when maxVertices changes
+        this.originalSimplifiedPath = simplified.map(p => ({ ...p }));
+
+        // Resample to exactly maxSimplifiedPoints vertices, evenly distributed
+        const targetCount = this.options.maxSimplifiedPoints;
+        const resampled = this._resamplePath(simplified, targetCount);
+        log.debug(`Resampled to ${resampled.length} vertices (target: ${targetCount})`);
 
         // Convert to 3D
-        this._convertFreehandTo3D(simplified);
+        this._convertFreehandTo3D(resampled);
 
         // Update clipping
         this._updateClipping();
@@ -1184,6 +1224,62 @@ export class LassoTool {
         const projX = lineStart.x + t * dx;
         const projY = lineStart.y + t * dy;
         return Math.sqrt((point.x - projX) ** 2 + (point.y - projY) ** 2);
+    }
+
+    /**
+     * Resample a path to have exactly targetCount vertices, evenly distributed
+     * @param {Array<{x: number, y: number}>} points - Input path points
+     * @param {number} targetCount - Desired number of output vertices
+     * @returns {Array<{x: number, y: number}>} Resampled path
+     */
+    _resamplePath(points, targetCount) {
+        if (points.length <= 2 || targetCount <= 2) {
+            return points.slice(0, Math.min(points.length, targetCount));
+        }
+
+        // Calculate cumulative distances along the path
+        const distances = [0];
+        for (let i = 1; i < points.length; i++) {
+            const dx = points[i].x - points[i - 1].x;
+            const dy = points[i].y - points[i - 1].y;
+            distances.push(distances[i - 1] + Math.sqrt(dx * dx + dy * dy));
+        }
+        const totalLength = distances[distances.length - 1];
+
+        if (totalLength === 0) {
+            return [points[0]];
+        }
+
+        // Generate evenly-spaced points
+        const result = [{ ...points[0] }];  // Always include first point
+        const segmentLength = totalLength / (targetCount - 1);
+
+        let currentDist = segmentLength;
+        let segmentIdx = 0;
+
+        for (let i = 1; i < targetCount - 1; i++) {
+            // Find which segment contains this distance
+            while (segmentIdx < distances.length - 1 && distances[segmentIdx + 1] < currentDist) {
+                segmentIdx++;
+            }
+
+            // Interpolate within the segment
+            const segStart = distances[segmentIdx];
+            const segEnd = distances[segmentIdx + 1];
+            const t = (currentDist - segStart) / (segEnd - segStart);
+
+            const p0 = points[segmentIdx];
+            const p1 = points[segmentIdx + 1];
+            result.push({
+                x: p0.x + t * (p1.x - p0.x),
+                y: p0.y + t * (p1.y - p0.y)
+            });
+
+            currentDist += segmentLength;
+        }
+
+        result.push({ ...points[points.length - 1] });  // Always include last point
+        return result;
     }
 
     // ========================================================================
@@ -1527,27 +1623,17 @@ export class LassoTool {
                 // Uses same approach as world_temp_v7.html: virtual vertices at volume boundaries
                 // This ensures the clipping polygon covers the full volume width
 
-                console.log(`\n🔍 === 2-VERTEX CLIPPING DEBUG ===`);
-                console.log(`📍 View: ${effectiveView}`);
-                console.log(`📍 v0: (${v0.x.toFixed(3)}, ${v0.y.toFixed(3)}, ${v0.z.toFixed(3)})`);
-                console.log(`📍 v1: (${v1.x.toFixed(3)}, ${v1.y.toFixed(3)}, ${v1.z.toFixed(3)})`);
-
                 // Check if drawing left-to-right or right-to-left based on X delta
                 const deltaX = v1.x - v0.x;
                 isPositiveDirection = deltaX > 0;
 
-                console.log(`📍 deltaX: ${deltaX.toFixed(3)} → ${isPositiveDirection ? 'LEFT→RIGHT' : 'RIGHT→LEFT'}`);
-
-                // RULE for subtract mode in top view (matching world_temp_v7.html):
+                // RULE for subtract mode in top view:
                 // - Left-to-right (deltaX > 0): clip SOUTH (place virtual vertices at +Z = south boundary)
                 // - Right-to-left (deltaX < 0): clip NORTH (place virtual vertices at -Z = north boundary)
                 const targetZ = isPositiveDirection ? volumeHalfSize.z : -volumeHalfSize.z;
 
                 // clipDirection points from the edge toward the virtual vertices
                 clipDirection = new THREE.Vector3(0, 0, targetZ > 0 ? 1 : -1);
-
-                console.log(`📍 Target Z (${isPositiveDirection ? 'SOUTH' : 'NORTH'}): ${targetZ.toFixed(3)}`);
-                console.log(`✅ clipDirection: (${clipDirection.x.toFixed(3)}, ${clipDirection.y.toFixed(3)}, ${clipDirection.z.toFixed(3)})`);
 
                 // Virtual vertices EXTENDED BEYOND volume boundaries for complete coverage
                 // When the line is diagonal, using exact volume bounds leaves gaps
@@ -1557,10 +1643,6 @@ export class LassoTool {
                 const rightY = isPositiveDirection ? v1.y : v0.y;
                 const virtualV0 = new THREE.Vector3(-extendedX, leftY, targetZ);  // Extended left corner
                 const virtualV1 = new THREE.Vector3(extendedX, rightY, targetZ);   // Extended right corner
-
-                console.log(`📍 Volume bounds: ±(${volumeHalfSize.x.toFixed(3)}, ${volumeHalfSize.y.toFixed(3)}, ${volumeHalfSize.z.toFixed(3)})`);
-                console.log(`📍 virtualV0 (left): (${virtualV0.x.toFixed(3)}, ${virtualV0.y.toFixed(3)}, ${virtualV0.z.toFixed(3)})`);
-                console.log(`📍 virtualV1 (right): (${virtualV1.x.toFixed(3)}, ${virtualV1.y.toFixed(3)}, ${virtualV1.z.toFixed(3)})`);
 
                 // Add virtual vertices in correct order to form a proper rectangle
                 // Left-to-right: v0(left) → v1(right) → virtualV1(right) → virtualV0(left)
@@ -1575,9 +1657,6 @@ export class LassoTool {
                 // For top/bottom view, polygon is in XZ plane (Y=0), so normal is (0, 1, 0)
                 // This is used for 2D projection in the winding number algorithm
                 planeNormal.set(0, 1, 0);
-
-                console.log(`📐 planeNormal (polygon plane normal for XZ plane): (${planeNormal.x.toFixed(3)}, ${planeNormal.y.toFixed(3)}, ${planeNormal.z.toFixed(3)})`);
-                console.log(`✂️ Quad vertices: ${isPositiveDirection ? 'v0 → v1 → virtualV1 → virtualV0' : 'v0 → v1 → virtualV0 → virtualV1'}\n`);
 
             } else if (effectiveView === 'front' || effectiveView === 'rear') {
                 // Front/rear view: X is horizontal, Y is vertical on screen

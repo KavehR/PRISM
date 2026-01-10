@@ -1899,15 +1899,11 @@
                     log.info('Lasso mode:', mode);
                 }
             });
-            lassoFolder.addSlider('Simplify Vertices', 8, 64, 20, 1, (value) => {
+            lassoFolder.addEditableSlider('Max Vertices', 3, 16, 1, 8, (value) => {
                 if (APP.lassoTool) {
-                    // Adjust simplification parameters based on target vertex count
-                    // Lower target = higher epsilon for more aggressive simplification
-                    APP.lassoTool.options.maxSimplifiedPoints = value;
-                    APP.lassoTool.options.minSimplifiedPoints = Math.max(3, Math.floor(value / 2));
-                    // Epsilon scales inversely with target count
-                    APP.lassoTool.options.simplifyEpsilon = Math.max(1.0, 5.0 - (value / 20));
-                    log.debug('Freehand simplification:', { maxPoints: value, epsilon: APP.lassoTool.options.simplifyEpsilon });
+                    // Call setMaxVertices which will re-resample existing freehand paths
+                    APP.lassoTool.setMaxVertices(value);
+                    log.debug('Max vertices set to:', value);
                 }
             });
             lassoFolder.addButton('Start Lasso', () => {

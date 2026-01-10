@@ -532,6 +532,74 @@ class ControlFolder {
     }
 
     /**
+     * Add a slider with editable number input
+     * @param {string} name - Control label
+     * @param {number} min - Minimum value
+     * @param {number} max - Maximum value
+     * @param {number} step - Step increment
+     * @param {number} initialValue - Initial value
+     * @param {Function} onChange - Callback when value changes
+     * @returns {ControlFolder} this for chaining
+     */
+    addEditableSlider(name, min, max, step, initialValue, onChange) {
+        const row = this._createRow(name);
+        const widget = row.querySelector('.prism-control-widget');
+        widget.style.gap = '4px';  // Reduce gap for editable slider
+
+        const slider = document.createElement('input');
+        slider.type = 'range';
+        slider.className = 'prism-slider';
+        slider.min = min;
+        slider.max = max;
+        slider.step = step;
+        slider.value = initialValue;
+
+        const numberInput = document.createElement('input');
+        numberInput.type = 'number';
+        numberInput.className = 'prism-number-input';
+        numberInput.min = min;
+        numberInput.max = max;
+        numberInput.step = step;
+        numberInput.value = initialValue;
+        numberInput.style.cssText = 'width: 32px; text-align: center; padding: 1px 2px; flex-shrink: 0; font-size: 10px;';
+
+        const updateValue = (value) => {
+            value = Math.max(min, Math.min(max, parseFloat(value) || min));
+            slider.value = value;
+            numberInput.value = value;
+            this.panel.values[name] = value;
+            if (onChange) onChange(value);
+            eventBus.emit(ControlPanelEvents.VALUE_CHANGE, { name, value });
+        };
+
+        slider.addEventListener('input', () => updateValue(slider.value));
+        numberInput.addEventListener('change', () => updateValue(numberInput.value));
+        numberInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                updateValue(numberInput.value);
+                numberInput.blur();
+            }
+        });
+
+        widget.appendChild(slider);
+        widget.appendChild(numberInput);
+        this.contentElement.appendChild(row);
+
+        this.panel.values[name] = initialValue;
+        this.panel.controls.set(name, {
+            type: 'editableSlider',
+            element: slider,
+            update: (v) => {
+                slider.value = v;
+                numberInput.value = v;
+            }
+        });
+
+        return this;
+    }
+
+    /**
      * Add a dropdown control
      */
     addDropdown(name, options, initialValue, onChange) {
