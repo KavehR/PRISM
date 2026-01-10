@@ -796,39 +796,42 @@ export class LassoTool {
         const mouseY = event.clientY;
         const normalized = this._getNormalizedCoords(mouseX, mouseY);
 
-        if (this.mode === LassoMode.FREEHAND) {
+        // Freehand mode: only handle freehand drawing if no vertices exist yet
+        // Once freehand is converted to vertices, allow editing like polygonal mode
+        if (this.mode === LassoMode.FREEHAND && this.vertices.length === 0) {
             this._startFreehandDrawing(mouseX, mouseY);
-        } else {
-            // Polygonal mode - update screen positions before hit testing
-            this._refreshScreenPositions();
-            const vertexIndex = this._hitTestVertex(mouseX, mouseY);
-            if (vertexIndex !== null) {
-                this.draggingVertexIndex = vertexIndex;
-                this.dragStartPos = { x: mouseX, y: mouseY };
-                this._setState(LassoState.DRAGGING_VERTEX);
-                // Notify drag start (e.g., to disable orbit controls)
-                if (this.onDragStart) this.onDragStart('vertex', vertexIndex);
-                return;
-            }
+            return;
+        }
 
-            const segmentIndex = this._hitTestSegment(mouseX, mouseY);
-            if (segmentIndex !== null) {
-                this.draggingSegmentIndex = segmentIndex;
-                this.dragStartPos = { x: mouseX, y: mouseY };
-                this._setState(LassoState.DRAGGING_SEGMENT);
-                // Notify drag start (e.g., to disable orbit controls)
-                if (this.onDragStart) this.onDragStart('segment', segmentIndex);
-                return;
-            }
+        // Polygonal mode OR freehand with converted vertices - handle editing
+        this._refreshScreenPositions();
+        const vertexIndex = this._hitTestVertex(mouseX, mouseY);
+        if (vertexIndex !== null) {
+            this.draggingVertexIndex = vertexIndex;
+            this.dragStartPos = { x: mouseX, y: mouseY };
+            this._setState(LassoState.DRAGGING_VERTEX);
+            // Notify drag start (e.g., to disable orbit controls)
+            if (this.onDragStart) this.onDragStart('vertex', vertexIndex);
+            return;
+        }
 
-            // Add new vertex
-            if (this.state === LassoState.DRAWING) {
-                const intersection = this.currentProjection === 'spherical'
-                    ? this._raycastSphere(normalized.x, normalized.y)
-                    : this._raycast(normalized.x, normalized.y);
-                if (intersection) {
-                    this._addVertex(intersection.point);
-                }
+        const segmentIndex = this._hitTestSegment(mouseX, mouseY);
+        if (segmentIndex !== null) {
+            this.draggingSegmentIndex = segmentIndex;
+            this.dragStartPos = { x: mouseX, y: mouseY };
+            this._setState(LassoState.DRAGGING_SEGMENT);
+            // Notify drag start (e.g., to disable orbit controls)
+            if (this.onDragStart) this.onDragStart('segment', segmentIndex);
+            return;
+        }
+
+        // Add new vertex (only in polygonal mode, freehand uses conversion)
+        if (this.mode === LassoMode.POLYGONAL && this.state === LassoState.DRAWING) {
+            const intersection = this.currentProjection === 'spherical'
+                ? this._raycastSphere(normalized.x, normalized.y)
+                : this._raycast(normalized.x, normalized.y);
+            if (intersection) {
+                this._addVertex(intersection.point);
             }
         }
     }
@@ -838,86 +841,90 @@ export class LassoTool {
         const mouseY = event.clientY;
         const normalized = this._getNormalizedCoords(mouseX, mouseY);
 
-        if (this.mode === LassoMode.FREEHAND) {
-            if (this.isDrawingFreehand) {
-                this._continueFreehandDrawing(mouseX, mouseY);
+        // Freehand mode: only continue freehand drawing if actively drawing
+        // Once freehand is converted to vertices, allow editing like polygonal mode
+        if (this.mode === LassoMode.FREEHAND && this.isDrawingFreehand) {
+            this._continueFreehandDrawing(mouseX, mouseY);
+            return;
+        }
+
+        // Polygonal mode OR freehand with converted vertices - handle editing
+        if (this.state === LassoState.DRAGGING_VERTEX && this.draggingVertexIndex !== null) {
+            // Use sphere raycast in spherical mode for proper surface constraint
+            const intersection = this.currentProjection === 'spherical'
+                ? this._raycastSphere(normalized.x, normalized.y)
+                : this._raycast(normalized.x, normalized.y);
+            if (intersection) {
+                this._moveVertex(this.draggingVertexIndex, intersection.point);
             }
+            return;
+        }
+
+        if (this.state === LassoState.DRAGGING_SEGMENT && this.draggingSegmentIndex !== null) {
+            // Move segment (both vertices)
+            this._moveSegment(this.draggingSegmentIndex, mouseX, mouseY);
+            return;
+        }
+
+        // Update screen positions before hit testing
+        this._refreshScreenPositions();
+
+        // Update hover state
+        this.hoveredVertexIndex = this._hitTestVertex(mouseX, mouseY);
+        this.hoveredSegmentIndex = this.hoveredVertexIndex === null
+            ? this._hitTestSegment(mouseX, mouseY)
+            : null;
+
+        // Update cursor
+        if (this.hoveredVertexIndex !== null) {
+            this.overlayCanvas.style.cursor = 'grab';
+        } else if (this.hoveredSegmentIndex !== null) {
+            this.overlayCanvas.style.cursor = 'move';
         } else {
-            // Polygonal mode
-            if (this.state === LassoState.DRAGGING_VERTEX && this.draggingVertexIndex !== null) {
-                // Use sphere raycast in spherical mode for proper surface constraint
-                const intersection = this.currentProjection === 'spherical'
-                    ? this._raycastSphere(normalized.x, normalized.y)
-                    : this._raycast(normalized.x, normalized.y);
-                if (intersection) {
-                    this._moveVertex(this.draggingVertexIndex, intersection.point);
+            this.overlayCanvas.style.cursor = this.state === LassoState.DRAWING ? 'crosshair' : 'default';
+        }
+
+        // Update highlight and cursor label for drawing mode (polygonal only)
+        if (this.mode === LassoMode.POLYGONAL && this.state === LassoState.DRAWING) {
+            const intersection = this.currentProjection === 'spherical'
+                ? this._raycastSphere(normalized.x, normalized.y)
+                : this._raycast(normalized.x, normalized.y);
+            if (intersection) {
+                if (this.highlightMesh) {
+                    this.highlightMesh.position.copy(intersection.point);
+                    this.highlightMesh.visible = true;
                 }
-                return;
-            }
-
-            if (this.state === LassoState.DRAGGING_SEGMENT && this.draggingSegmentIndex !== null) {
-                // Move segment (both vertices)
-                this._moveSegment(this.draggingSegmentIndex, mouseX, mouseY);
-                return;
-            }
-
-            // Update screen positions before hit testing
-            this._refreshScreenPositions();
-
-            // Update hover state
-            this.hoveredVertexIndex = this._hitTestVertex(mouseX, mouseY);
-            this.hoveredSegmentIndex = this.hoveredVertexIndex === null
-                ? this._hitTestSegment(mouseX, mouseY)
-                : null;
-
-            // Update cursor
-            if (this.hoveredVertexIndex !== null) {
-                this.overlayCanvas.style.cursor = 'grab';
-            } else if (this.hoveredSegmentIndex !== null) {
-                this.overlayCanvas.style.cursor = 'move';
+                this._updateCursorLabel(intersection.point);
             } else {
-                this.overlayCanvas.style.cursor = this.state === LassoState.DRAWING ? 'crosshair' : 'default';
-            }
-
-            // Update highlight and cursor label for drawing mode
-            if (this.state === LassoState.DRAWING) {
-                const intersection = this.currentProjection === 'spherical'
-                    ? this._raycastSphere(normalized.x, normalized.y)
-                    : this._raycast(normalized.x, normalized.y);
-                if (intersection) {
-                    if (this.highlightMesh) {
-                        this.highlightMesh.position.copy(intersection.point);
-                        this.highlightMesh.visible = true;
-                    }
-                    this._updateCursorLabel(intersection.point);
-                } else {
-                    if (this.highlightMesh) this.highlightMesh.visible = false;
-                    this._updateCursorLabel(null);
-                }
-            } else {
+                if (this.highlightMesh) this.highlightMesh.visible = false;
                 this._updateCursorLabel(null);
             }
-
-            this._updateVisuals();
+        } else {
+            this._updateCursorLabel(null);
         }
+
+        this._updateVisuals();
     }
 
     _onMouseUp(event) {
-        if (this.mode === LassoMode.FREEHAND) {
+        // Freehand mode: end freehand drawing if actively drawing
+        if (this.mode === LassoMode.FREEHAND && this.isDrawingFreehand) {
             this._endFreehandDrawing();
-        } else {
-            if (this.state === LassoState.DRAGGING_VERTEX) {
-                this.draggingVertexIndex = null;
-                this._setState(LassoState.EDITING);
-                // Notify drag end (e.g., to re-enable orbit controls)
-                if (this.onDragEnd) this.onDragEnd('vertex');
-            }
-            if (this.state === LassoState.DRAGGING_SEGMENT) {
-                this.draggingSegmentIndex = null;
-                this._setState(LassoState.EDITING);
-                // Notify drag end (e.g., to re-enable orbit controls)
-                if (this.onDragEnd) this.onDragEnd('segment');
-            }
+            return;
+        }
+
+        // Polygonal mode OR freehand with converted vertices - handle drag end
+        if (this.state === LassoState.DRAGGING_VERTEX) {
+            this.draggingVertexIndex = null;
+            this._setState(LassoState.EDITING);
+            // Notify drag end (e.g., to re-enable orbit controls)
+            if (this.onDragEnd) this.onDragEnd('vertex');
+        }
+        if (this.state === LassoState.DRAGGING_SEGMENT) {
+            this.draggingSegmentIndex = null;
+            this._setState(LassoState.EDITING);
+            // Notify drag end (e.g., to re-enable orbit controls)
+            if (this.onDragEnd) this.onDragEnd('segment');
         }
     }
 
@@ -931,7 +938,8 @@ export class LassoTool {
                 this.clear();
             }
         } else if (event.key === 'Delete' || event.key === 'Backspace') {
-            if (this.mode === LassoMode.POLYGONAL && this.hoveredVertexIndex !== null) {
+            // Allow vertex deletion for both modes when vertices exist
+            if (this.vertices.length > 0 && this.hoveredVertexIndex !== null) {
                 this._removeVertex(this.hoveredVertexIndex);
             }
         }
@@ -1766,7 +1774,7 @@ export class LassoTool {
     _updateVisuals() {
         // Update vertex markers
         while (this.vertexMarkers.length < this.vertices.length) {
-            const geometry = new THREE.SphereGeometry(0.015, 16, 16);
+            const geometry = new THREE.SphereGeometry(0.005, 12, 12);
             const material = new THREE.MeshBasicMaterial({
                 color: this.options.vertexColor,
                 transparent: true,
@@ -1816,7 +1824,9 @@ export class LassoTool {
             const marker = this.vertexMarkers[i];
             marker.position.copy(vertex.worldPos);
 
-            if (i === this.hoveredVertexIndex || i === this.draggingVertexIndex) {
+            const isHoveredOrDragging = i === this.hoveredVertexIndex || i === this.draggingVertexIndex;
+
+            if (isHoveredOrDragging) {
                 marker.material.color.setHex(0xffff00);
                 marker.scale.setScalar(1.5);
             } else {
@@ -1824,21 +1834,25 @@ export class LassoTool {
                 marker.scale.setScalar(1.0);
             }
 
-            // Update label position and text
+            // Update label - only visible when vertex is hovered or being dragged
             const label = this.vertexLabels[i];
-            label.position.copy(vertex.worldPos);
-            label.position.y += 0.03; // Offset above vertex
+            label.visible = isHoveredOrDragging;
 
-            // Format coordinates (use lat/lon if available, otherwise world pos)
-            let coordText;
-            if (vertex.lat !== 0 || vertex.lon !== 0) {
-                const latDir = vertex.lat >= 0 ? 'N' : 'S';
-                const lonDir = vertex.lon >= 0 ? 'E' : 'W';
-                coordText = `${Math.abs(vertex.lat).toFixed(2)}°${latDir}, ${Math.abs(vertex.lon).toFixed(2)}°${lonDir}`;
-            } else {
-                coordText = `(${vertex.worldPos.x.toFixed(2)}, ${vertex.worldPos.z.toFixed(2)})`;
+            if (isHoveredOrDragging) {
+                label.position.copy(vertex.worldPos);
+                label.position.y += 0.02; // Offset above vertex
+
+                // Format coordinates (use lat/lon if available, otherwise world pos)
+                let coordText;
+                if (vertex.lat !== 0 || vertex.lon !== 0) {
+                    const latDir = vertex.lat >= 0 ? 'N' : 'S';
+                    const lonDir = vertex.lon >= 0 ? 'E' : 'W';
+                    coordText = `${Math.abs(vertex.lat).toFixed(2)}°${latDir}, ${Math.abs(vertex.lon).toFixed(2)}°${lonDir}`;
+                } else {
+                    coordText = `(${vertex.worldPos.x.toFixed(2)}, ${vertex.worldPos.z.toFixed(2)})`;
+                }
+                label.element.textContent = `V${i + 1}: ${coordText}`;
             }
-            label.element.textContent = `V${i + 1}: ${coordText}`;
         });
 
         this._updateLineSegments();
