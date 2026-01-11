@@ -35,6 +35,8 @@ import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { eventBus } from '../../utils/EventBus.js';
 import { createLogger } from '../../utils/Logger.js';
 import { sphericalToCartesian } from '../../utils/CoordinateTransforms.js';
+import { historyManager } from '../../history/HistoryManager.js';
+import { LassoCommand } from '../../history/commands/LassoCommand.js';
 
 const log = createLogger('LassoTool');
 
@@ -208,6 +210,7 @@ export class LassoTool {
         this.draggingSegmentIndex = null;
         this.hoveredSegmentIndex = null;
         this.dragStartPos = { x: 0, y: 0 };
+        this.dragBeforeState = null;  // For history tracking during drag operations
 
         // Freehand mode data
         this.freehandPath = [];      // Screen space points {x, y}
@@ -673,9 +676,22 @@ export class LassoTool {
         return this.state !== LassoState.IDLE;
     }
 
-    setClipMode(mode) {
-        this.clipMode = mode;
-        this._updateClipping();
+    setClipMode(mode, skipHistory = false) {
+        if (this.clipMode === mode) return;
+
+        const oldMode = this.clipMode;
+        const actionName = `Clip mode: ${mode === ClipMode.SUBTRACT ? 'Subtract' : 'Add'}`;
+
+        if (skipHistory) {
+            this.clipMode = mode;
+            this._updateClipping();
+        } else {
+            this._executeWithHistory(actionName, () => {
+                this.clipMode = mode;
+                this._updateClipping();
+            });
+        }
+
         log.debug('Clip mode set to', mode === ClipMode.SUBTRACT ? 'subtract' : 'add');
     }
 
@@ -766,7 +782,22 @@ export class LassoTool {
         return true;
     }
 
-    clear() {
+    clear(skipHistory = false) {
+        // Only track in history if we have vertices to clear
+        if (!skipHistory && this.vertices.length > 0) {
+            this._executeWithHistory('Clear lasso', () => {
+                this._doClear();
+            });
+        } else {
+            this._doClear();
+        }
+    }
+
+    /**
+     * Internal clear implementation (no history tracking)
+     * @private
+     */
+    _doClear() {
         // Clear polygonal data
         this.vertices = [];
         this.creationPlane = null;
@@ -797,6 +828,87 @@ export class LassoTool {
 
         eventBus.emit(LassoEvents.CLEARED);
         log.info('Lasso cleared');
+    }
+
+    // ========================================================================
+    // STATE SNAPSHOT (for undo/redo)
+    // ========================================================================
+
+    /**
+     * Capture current lasso state as a snapshot for undo/redo
+     * @returns {Object} State snapshot
+     */
+    captureState() {
+        return {
+            vertices: this.vertices.map(v => v.clone()),
+            clipMode: this.clipMode,
+            validated: this.validated,
+            creationPlane: this.creationPlane ? this.creationPlane.clone() : null,
+            extrusionAxis: this.extrusionAxis ? this.extrusionAxis.clone() : null,
+            creationView: this.creationView,
+            currentProjection: this.currentProjection,
+            original3DPath: this.original3DPath.map(p => p.clone()),
+            originalFreehandScreenPath: this.originalFreehandScreenPath.map(p => ({ ...p }))
+        };
+    }
+
+    /**
+     * Restore lasso state from a snapshot (for undo/redo)
+     * @param {Object} state - State snapshot to restore
+     */
+    restoreState(state) {
+        if (!state) {
+            this.clear();
+            return;
+        }
+
+        // Restore vertices
+        this.vertices = state.vertices.map(v => v.clone());
+        this.clipMode = state.clipMode;
+        this.validated = state.validated;
+        this.creationPlane = state.creationPlane ? state.creationPlane.clone() : null;
+        this.extrusionAxis = state.extrusionAxis ? state.extrusionAxis.clone() : null;
+        this.creationView = state.creationView;
+        this.currentProjection = state.currentProjection;
+        this.original3DPath = state.original3DPath ? state.original3DPath.map(p => p.clone()) : [];
+        this.originalFreehandScreenPath = state.originalFreehandScreenPath ?
+            state.originalFreehandScreenPath.map(p => ({ ...p })) : [];
+
+        // Update visuals
+        this._clearVisuals();
+        this._updateVisuals();
+
+        // Update clipping if we have vertices
+        if (this.vertices.length >= 3) {
+            this._updateClipping();
+        } else if (this.onClippingUpdate) {
+            this.onClippingUpdate(null);
+        }
+
+        log.debug('Lasso state restored', { vertexCount: this.vertices.length });
+    }
+
+    /**
+     * Execute an action with history tracking
+     * @param {string} actionName - Name for the history entry
+     * @param {Function} action - Function that performs the action
+     */
+    _executeWithHistory(actionName, action) {
+        const beforeState = this.captureState();
+        action();
+        const afterState = this.captureState();
+
+        // Only add to history if state actually changed
+        const changed = beforeState.vertices.length !== afterState.vertices.length ||
+            beforeState.clipMode !== afterState.clipMode ||
+            beforeState.validated !== afterState.validated ||
+            JSON.stringify(beforeState.vertices.map(v => [v.worldPos.x, v.worldPos.y, v.worldPos.z])) !==
+            JSON.stringify(afterState.vertices.map(v => [v.worldPos.x, v.worldPos.y, v.worldPos.z]));
+
+        if (changed) {
+            const command = new LassoCommand(actionName, this, beforeState, afterState);
+            historyManager.execute(command);
+        }
     }
 
     // ========================================================================
@@ -839,6 +951,7 @@ export class LassoTool {
         if (vertexIndex !== null) {
             this.draggingVertexIndex = vertexIndex;
             this.dragStartPos = { x: mouseX, y: mouseY };
+            this.dragBeforeState = this.captureState();  // Capture state for history
             this._setState(LassoState.DRAGGING_VERTEX);
             // Notify drag start (e.g., to disable orbit controls)
             if (this.onDragStart) this.onDragStart('vertex', vertexIndex);
@@ -849,6 +962,7 @@ export class LassoTool {
         if (segmentIndex !== null) {
             this.draggingSegmentIndex = segmentIndex;
             this.dragStartPos = { x: mouseX, y: mouseY };
+            this.dragBeforeState = this.captureState();  // Capture state for history
             this._setState(LassoState.DRAGGING_SEGMENT);
             // Notify drag start (e.g., to disable orbit controls)
             if (this.onDragStart) this.onDragStart('segment', segmentIndex);
@@ -861,7 +975,9 @@ export class LassoTool {
                 ? this._raycastSphere(normalized.x, normalized.y)
                 : this._raycast(normalized.x, normalized.y);
             if (intersection) {
-                this._addVertex(intersection.point);
+                this._executeWithHistory('Add vertex', () => {
+                    this._addVertex(intersection.point);
+                });
             }
         }
     }
@@ -945,12 +1061,26 @@ export class LassoTool {
 
         // Polygonal mode OR freehand with converted vertices - handle drag end
         if (this.state === LassoState.DRAGGING_VERTEX) {
+            // Create history command for vertex drag
+            if (this.dragBeforeState) {
+                const afterState = this.captureState();
+                const command = new LassoCommand('Move vertex', this, this.dragBeforeState, afterState);
+                historyManager.execute(command);
+                this.dragBeforeState = null;
+            }
             this.draggingVertexIndex = null;
             this._setState(LassoState.EDITING);
             // Notify drag end (e.g., to re-enable orbit controls)
             if (this.onDragEnd) this.onDragEnd('vertex');
         }
         if (this.state === LassoState.DRAGGING_SEGMENT) {
+            // Create history command for segment drag
+            if (this.dragBeforeState) {
+                const afterState = this.captureState();
+                const command = new LassoCommand('Move segment', this, this.dragBeforeState, afterState);
+                historyManager.execute(command);
+                this.dragBeforeState = null;
+            }
             this.draggingSegmentIndex = null;
             this._setState(LassoState.EDITING);
             // Notify drag end (e.g., to re-enable orbit controls)
@@ -1008,6 +1138,9 @@ export class LassoTool {
             return;
         }
 
+        // Capture state before for history
+        const beforeState = this.captureState();
+
         // Store original screen path for preview display (before any modification)
         this.originalFreehandScreenPath = this.freehandPath.map(p => ({ ...p }));
 
@@ -1039,6 +1172,13 @@ export class LassoTool {
 
         // Update clipping
         this._updateClipping();
+
+        // Add to history
+        const afterState = this.captureState();
+        if (afterState.vertices.length > 0) {
+            const command = new LassoCommand('Draw freehand shape', this, beforeState, afterState);
+            historyManager.execute(command);
+        }
 
         eventBus.emit(LassoEvents.PATH_UPDATED, { pointCount: this.vertices.length });
     }
@@ -1583,9 +1723,19 @@ export class LassoTool {
         this._updateClipping();
     }
 
-    _removeVertex(index) {
+    _removeVertex(index, skipHistory = false) {
         if (index < 0 || index >= this.vertices.length) return;
 
+        if (skipHistory) {
+            this._doRemoveVertex(index);
+        } else {
+            this._executeWithHistory('Remove vertex', () => {
+                this._doRemoveVertex(index);
+            });
+        }
+    }
+
+    _doRemoveVertex(index) {
         this.vertices.splice(index, 1);
         if (this.vertices.length < 2) {
             this.validated = false;
@@ -2280,6 +2430,7 @@ export class LassoTool {
         if (vertexIndex !== null) {
             this.draggingVertexIndex = vertexIndex;
             this.dragStartPos = { x: mouseX, y: mouseY };
+            this.dragBeforeState = this.captureState();  // Capture state for history
             this._setState(LassoState.DRAGGING_VERTEX);
             // Notify drag start (e.g., to disable orbit controls)
             if (this.onDragStart) this.onDragStart('vertex', vertexIndex);
@@ -2290,6 +2441,7 @@ export class LassoTool {
         if (segmentIndex !== null) {
             this.draggingSegmentIndex = segmentIndex;
             this.dragStartPos = { x: mouseX, y: mouseY };
+            this.dragBeforeState = this.captureState();  // Capture state for history
             this._setState(LassoState.DRAGGING_SEGMENT);
             // Notify drag start (e.g., to disable orbit controls)
             if (this.onDragStart) this.onDragStart('segment', segmentIndex);
@@ -2302,7 +2454,9 @@ export class LassoTool {
                 ? this._raycastSphere(normalizedX, normalizedY)
                 : this._raycast(normalizedX, normalizedY);
             if (intersection) {
-                this._addVertex(intersection.point);
+                this._executeWithHistory('Add vertex', () => {
+                    this._addVertex(intersection.point);
+                });
             }
         }
     }
@@ -2397,12 +2551,26 @@ export class LassoTool {
 
         // Polygonal mode OR freehand with converted vertices - handle drag end
         if (this.state === LassoState.DRAGGING_VERTEX) {
+            // Create history command for vertex drag
+            if (this.dragBeforeState) {
+                const afterState = this.captureState();
+                const command = new LassoCommand('Move vertex', this, this.dragBeforeState, afterState);
+                historyManager.execute(command);
+                this.dragBeforeState = null;
+            }
             this.draggingVertexIndex = null;
             this._setState(LassoState.EDITING);
             // Notify drag end (e.g., to re-enable orbit controls)
             if (this.onDragEnd) this.onDragEnd('vertex');
         }
         if (this.state === LassoState.DRAGGING_SEGMENT) {
+            // Create history command for segment drag
+            if (this.dragBeforeState) {
+                const afterState = this.captureState();
+                const command = new LassoCommand('Move segment', this, this.dragBeforeState, afterState);
+                historyManager.execute(command);
+                this.dragBeforeState = null;
+            }
             this.draggingSegmentIndex = null;
             this._setState(LassoState.EDITING);
             // Notify drag end (e.g., to re-enable orbit controls)
