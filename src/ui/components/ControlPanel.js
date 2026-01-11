@@ -25,6 +25,10 @@
 
 import { eventBus } from '../../utils/EventBus.js';
 import { createLogger } from '../../utils/Logger.js';
+import { historyManager } from '../../history/HistoryManager.js';
+import { SliderCommand } from '../../history/commands/SliderCommand.js';
+import { ToggleCommand } from '../../history/commands/ToggleCommand.js';
+import { DropdownCommand } from '../../history/commands/DropdownCommand.js';
 
 const log = createLogger('ControlPanel');
 
@@ -485,9 +489,9 @@ class ControlFolder {
     }
 
     /**
-     * Add a slider control
+     * Add a slider control with history tracking
      */
-    addSlider(name, min, max, step, initialValue, onChange, formatter = null) {
+    addSlider(name, min, max, step, initialValue, onChange, formatter = null, options = {}) {
         const row = this._createRow(name);
         const widget = row.querySelector('.prism-control-widget');
 
@@ -506,12 +510,70 @@ class ControlFolder {
         valueDisplay.className = 'prism-slider-value';
         valueDisplay.textContent = formatFn(initialValue);
 
+        // History tracking state
+        let previousValue = initialValue;
+        let dragStartValue = initialValue;
+        let isDragging = false;
+
+        // Skip history for certain controls (opt-out)
+        const skipHistory = options.skipHistory === true;
+
+        slider.addEventListener('mousedown', () => {
+            isDragging = true;
+            dragStartValue = parseFloat(slider.value);
+            if (!skipHistory) {
+                historyManager.beginGroup(name);
+            }
+        });
+
         slider.addEventListener('input', () => {
             const value = parseFloat(slider.value);
             valueDisplay.textContent = formatFn(value);
             this.panel.values[name] = value;
-            if (onChange) onChange(value);
+
+            // During drag, create individual commands that will be grouped
+            if (!skipHistory && isDragging && value !== previousValue) {
+                const oldVal = previousValue;
+                const newVal = value;
+                const cmd = new SliderCommand(
+                    `${name}: ${formatFn(oldVal)} -> ${formatFn(newVal)}`,
+                    oldVal,
+                    newVal,
+                    (v) => {
+                        slider.value = v;
+                        valueDisplay.textContent = formatFn(v);
+                        this.panel.values[name] = v;
+                        if (onChange) onChange(v);
+                    }
+                );
+                historyManager.execute(cmd);
+            } else {
+                if (onChange) onChange(value);
+            }
+
+            previousValue = value;
             eventBus.emit(ControlPanelEvents.VALUE_CHANGE, { name, value });
+        });
+
+        slider.addEventListener('mouseup', () => {
+            if (isDragging && !skipHistory) {
+                historyManager.endGroup();
+            }
+            isDragging = false;
+        });
+
+        // Handle case where mouse leaves slider while dragging
+        slider.addEventListener('mouseleave', (e) => {
+            if (e.buttons === 1 && isDragging) {
+                const handleGlobalMouseUp = () => {
+                    if (!skipHistory) {
+                        historyManager.endGroup();
+                    }
+                    isDragging = false;
+                    document.removeEventListener('mouseup', handleGlobalMouseUp);
+                };
+                document.addEventListener('mouseup', handleGlobalMouseUp);
+            }
         });
 
         widget.appendChild(slider);
@@ -525,6 +587,7 @@ class ControlFolder {
             update: (v) => {
                 slider.value = v;
                 valueDisplay.textContent = formatFn(v);
+                previousValue = v;  // Update tracking
             }
         });
 
@@ -532,7 +595,7 @@ class ControlFolder {
     }
 
     /**
-     * Add a slider with editable number input
+     * Add a slider with editable number input and history tracking
      * @param {string} name - Control label
      * @param {number} min - Minimum value
      * @param {number} max - Maximum value
@@ -542,6 +605,7 @@ class ControlFolder {
      * @param {Object} [options] - Optional callbacks
      * @param {Function} [options.onDragStart] - Called when slider drag starts
      * @param {Function} [options.onDragEnd] - Called when slider drag ends
+     * @param {boolean} [options.skipHistory] - Skip history tracking
      * @returns {ControlFolder} this for chaining
      */
     addEditableSlider(name, min, max, step, initialValue, onChange, options = {}) {
@@ -566,7 +630,12 @@ class ControlFolder {
         numberInput.value = initialValue;
         numberInput.style.cssText = 'width: 32px; text-align: center; padding: 1px 2px; flex-shrink: 0; font-size: 10px;';
 
-        const updateValue = (value) => {
+        // History tracking state
+        let previousValue = initialValue;
+        let isDragging = false;
+        const skipHistory = options.skipHistory === true;
+
+        const updateValue = (value, fromSlider = false) => {
             value = Math.max(min, Math.min(max, parseFloat(value) || min));
             slider.value = value;
             numberInput.value = value;
@@ -575,34 +644,95 @@ class ControlFolder {
             eventBus.emit(ControlPanelEvents.VALUE_CHANGE, { name, value });
         };
 
-        slider.addEventListener('input', () => updateValue(slider.value));
-        numberInput.addEventListener('change', () => updateValue(numberInput.value));
-        numberInput.addEventListener('keydown', (e) => {
-            if (e.key === 'Enter') {
-                e.preventDefault();
-                updateValue(numberInput.value);
-                numberInput.blur();
+        // Slider mousedown - start grouping
+        slider.addEventListener('mousedown', () => {
+            isDragging = true;
+            if (!skipHistory) {
+                historyManager.beginGroup(name);
+            }
+            if (options.onDragStart) options.onDragStart();
+        });
+
+        slider.addEventListener('input', () => {
+            const value = parseFloat(slider.value);
+            numberInput.value = value;
+            this.panel.values[name] = value;
+
+            // Create command during drag (will be grouped)
+            if (!skipHistory && isDragging && value !== previousValue) {
+                const oldVal = previousValue;
+                const newVal = value;
+                const cmd = new SliderCommand(
+                    `${name}: ${oldVal} -> ${newVal}`,
+                    oldVal,
+                    newVal,
+                    (v) => {
+                        slider.value = v;
+                        numberInput.value = v;
+                        this.panel.values[name] = v;
+                        if (onChange) onChange(v);
+                    }
+                );
+                historyManager.execute(cmd);
+            } else {
+                if (onChange) onChange(value);
+            }
+
+            previousValue = value;
+            eventBus.emit(ControlPanelEvents.VALUE_CHANGE, { name, value });
+        });
+
+        slider.addEventListener('mouseup', () => {
+            if (isDragging) {
+                if (!skipHistory) historyManager.endGroup();
+                if (options.onDragEnd) options.onDragEnd();
+            }
+            isDragging = false;
+        });
+
+        // Handle mouse leaving slider while dragging
+        slider.addEventListener('mouseleave', (e) => {
+            if (e.buttons === 1 && isDragging) {
+                const handleGlobalMouseUp = () => {
+                    if (!skipHistory) historyManager.endGroup();
+                    if (options.onDragEnd) options.onDragEnd();
+                    isDragging = false;
+                    document.removeEventListener('mouseup', handleGlobalMouseUp);
+                };
+                document.addEventListener('mouseup', handleGlobalMouseUp);
             }
         });
 
-        // Drag start/end callbacks for slider
-        if (options.onDragStart) {
-            slider.addEventListener('mousedown', () => options.onDragStart());
-        }
-        if (options.onDragEnd) {
-            slider.addEventListener('mouseup', () => options.onDragEnd());
-            // Also handle case where mouse leaves slider while dragging
-            slider.addEventListener('mouseleave', (e) => {
-                if (e.buttons === 1) {
-                    // Mouse still pressed, wait for global mouseup
-                    const handleGlobalMouseUp = () => {
-                        options.onDragEnd();
-                        document.removeEventListener('mouseup', handleGlobalMouseUp);
-                    };
-                    document.addEventListener('mouseup', handleGlobalMouseUp);
-                }
-            });
-        }
+        // Number input change - single command (no grouping)
+        numberInput.addEventListener('change', () => {
+            const value = Math.max(min, Math.min(max, parseFloat(numberInput.value) || min));
+            if (!skipHistory && value !== previousValue) {
+                const oldVal = previousValue;
+                const cmd = new SliderCommand(
+                    `${name}: ${oldVal} -> ${value}`,
+                    oldVal,
+                    value,
+                    (v) => {
+                        slider.value = v;
+                        numberInput.value = v;
+                        this.panel.values[name] = v;
+                        if (onChange) onChange(v);
+                    }
+                );
+                historyManager.execute(cmd);
+                previousValue = value;
+            } else {
+                updateValue(value);
+                previousValue = value;
+            }
+        });
+
+        numberInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                numberInput.blur();
+            }
+        });
 
         widget.appendChild(slider);
         widget.appendChild(numberInput);
@@ -615,6 +745,7 @@ class ControlFolder {
             update: (v) => {
                 slider.value = v;
                 numberInput.value = v;
+                previousValue = v;
             }
         });
 
@@ -622,9 +753,15 @@ class ControlFolder {
     }
 
     /**
-     * Add a dropdown control
+     * Add a dropdown control with history tracking
+     * @param {string} name - Control label
+     * @param {Array} options - Dropdown options
+     * @param {string} initialValue - Initial selection
+     * @param {Function} onChange - Callback when value changes
+     * @param {Object} [opts] - Additional options
+     * @param {boolean} [opts.skipHistory] - Skip history tracking
      */
-    addDropdown(name, options, initialValue, onChange) {
+    addDropdown(name, options, initialValue, onChange, opts = {}) {
         const row = this._createRow(name);
         const widget = row.querySelector('.prism-control-widget');
 
@@ -646,10 +783,32 @@ class ControlFolder {
             select.appendChild(option);
         });
 
+        // History tracking
+        let previousValue = initialValue;
+        const skipHistory = opts.skipHistory === true;
+
         select.addEventListener('change', () => {
             const value = select.value;
             this.panel.values[name] = value;
-            if (onChange) onChange(value);
+
+            if (!skipHistory && value !== previousValue) {
+                const oldVal = previousValue;
+                const cmd = new DropdownCommand(
+                    `${name}: ${oldVal} -> ${value}`,
+                    oldVal,
+                    value,
+                    (v) => {
+                        select.value = v;
+                        this.panel.values[name] = v;
+                        if (onChange) onChange(v);
+                    }
+                );
+                historyManager.execute(cmd);
+            } else {
+                if (onChange) onChange(value);
+            }
+
+            previousValue = value;
             eventBus.emit(ControlPanelEvents.VALUE_CHANGE, { name, value });
         });
 
@@ -660,16 +819,24 @@ class ControlFolder {
         this.panel.controls.set(name, {
             type: 'dropdown',
             element: select,
-            update: (v) => { select.value = v; }
+            update: (v) => {
+                select.value = v;
+                previousValue = v;
+            }
         });
 
         return this;
     }
 
     /**
-     * Add a toggle control
+     * Add a toggle control with history tracking
+     * @param {string} name - Control label
+     * @param {boolean} initialValue - Initial state
+     * @param {Function} onChange - Callback when value changes
+     * @param {Object} [opts] - Additional options
+     * @param {boolean} [opts.skipHistory] - Skip history tracking
      */
-    addToggle(name, initialValue, onChange) {
+    addToggle(name, initialValue, onChange, opts = {}) {
         const row = this._createRow(name);
         const widget = row.querySelector('.prism-control-widget');
 
@@ -677,10 +844,32 @@ class ControlFolder {
         toggle.className = `prism-toggle ${initialValue ? 'active' : ''}`;
         toggle.innerHTML = '<div class="prism-toggle-knob"></div>';
 
+        // History tracking
+        let previousValue = initialValue;
+        const skipHistory = opts.skipHistory === true;
+
         toggle.addEventListener('click', () => {
             const active = toggle.classList.toggle('active');
             this.panel.values[name] = active;
-            if (onChange) onChange(active);
+
+            if (!skipHistory) {
+                const oldVal = previousValue;
+                const cmd = new ToggleCommand(
+                    `${name}: ${active ? 'ON' : 'OFF'}`,
+                    oldVal,
+                    active,
+                    (v) => {
+                        toggle.classList.toggle('active', v);
+                        this.panel.values[name] = v;
+                        if (onChange) onChange(v);
+                    }
+                );
+                historyManager.execute(cmd);
+            } else {
+                if (onChange) onChange(active);
+            }
+
+            previousValue = active;
             eventBus.emit(ControlPanelEvents.VALUE_CHANGE, { name, value: active });
         });
 
@@ -691,7 +880,10 @@ class ControlFolder {
         this.panel.controls.set(name, {
             type: 'toggle',
             element: toggle,
-            update: (v) => { toggle.classList.toggle('active', v); }
+            update: (v) => {
+                toggle.classList.toggle('active', v);
+                previousValue = v;
+            }
         });
 
         return this;

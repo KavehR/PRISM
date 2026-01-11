@@ -109,6 +109,7 @@ const DEFAULT_MENUS = {
             { id: 'window-layers', label: 'Layers Panel', action: 'window:layers', shortcut: 'F1' },
             { id: 'window-properties', label: 'Properties Panel', action: 'window:properties', shortcut: 'F2' },
             { id: 'window-timeline', label: 'Timeline', action: 'window:timeline', shortcut: 'F3' },
+            { id: 'window-history', label: 'History', action: 'window:history', shortcut: 'Ctrl+H' },
             { id: 'window-console', label: 'Console', action: 'window:console', shortcut: 'F12' },
             { type: 'separator' },
             { id: 'window-performance', label: 'Performance Monitor', action: 'window:performance', shortcut: 'F4' },

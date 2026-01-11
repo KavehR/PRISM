@@ -188,6 +188,10 @@
         import { MenuBar } from './src/ui/components/MenuBar.js';
         import { ControlPanel } from './src/ui/components/ControlPanel.js';
         import { PerformanceMonitor } from './src/ui/components/PerformanceMonitor.js?v=4';
+        import { HistoryPanel } from './src/ui/panels/HistoryPanel.js';
+
+        // PRISM History (Undo/Redo)
+        import { historyManager } from './src/history/HistoryManager.js';
 
         // PRISM Data
         import { VolumetricDataLoader, KNOWN_DATASETS } from './src/data/loaders/VolumetricDataLoader.js';
@@ -216,6 +220,7 @@
             lassoTool: null,
             controlPanel: null,
             menuBar: null,
+            historyPanel: null,
             perfMonitor: null,
             dataLoader: new VolumetricDataLoader(),
             volumeData: null,
@@ -349,6 +354,9 @@
 
                 // Initialize Performance Monitor (hidden by default)
                 initPerformanceMonitor();
+
+                // Initialize History Panel (hidden by default)
+                initHistoryPanel();
 
                 // Pass WebGL context to performance monitor for GPU metrics
                 if (APP.perfMonitor && APP.renderer) {
@@ -1979,6 +1987,18 @@
                     if (APP.perfMonitor) APP.perfMonitor.toggle();
                     break;
 
+                case 'window:history':
+                    if (APP.historyPanel) APP.historyPanel.toggle();
+                    break;
+
+                case 'edit:undo':
+                    historyManager.undo();
+                    break;
+
+                case 'edit:redo':
+                    historyManager.redo();
+                    break;
+
                 default:
                     log.debug('Unhandled action:', action);
             }
@@ -1995,6 +2015,22 @@
             APP.perfMonitor.mount(document.body);
             APP.perfMonitor.hide(); // Hidden by default
             log.info('PerformanceMonitor initialized (press F4 or Windows > Performance Monitor to show)');
+        }
+
+        // ====================================================================
+        // HISTORY PANEL
+        // ====================================================================
+        function initHistoryPanel() {
+            APP.historyPanel = new HistoryPanel(document.body);
+            log.info('HistoryPanel initialized (press Ctrl+H or Windows > History to show)');
+
+            // Add keyboard shortcut Ctrl+H
+            document.addEventListener('keydown', (e) => {
+                if (e.ctrlKey && e.key === 'h') {
+                    e.preventDefault();
+                    APP.historyPanel.toggle();
+                }
+            });
         }
 
         // ====================================================================
