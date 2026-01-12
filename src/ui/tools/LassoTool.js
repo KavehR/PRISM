@@ -205,6 +205,7 @@ export class LassoTool {
         this.vertices = [];
         this.creationPlane = null;
         this.extrusionAxis = null;
+        this._planarExtrusionAxis = null;  // Stores planar axis when switching to spherical
         this.draggingVertexIndex = null;
         this.hoveredVertexIndex = null;
         this.draggingSegmentIndex = null;
@@ -427,6 +428,11 @@ export class LassoTool {
         this.currentProjection = projection;
 
         if (projection === 'spherical') {
+            // Store the planar extrusion axis before overwriting
+            if (this.extrusionAxis && !this._planarExtrusionAxis) {
+                this._planarExtrusionAxis = this.extrusionAxis.clone();
+            }
+
             // Convert to spherical coordinates using lat/lon
             // Depth of 0 puts vertices on the outer surface of the sphere (radius 1.0)
             this.vertices.forEach(vertex => {
@@ -434,6 +440,18 @@ export class LassoTool {
                 vertex.worldPos.set(spherePos.x, spherePos.y, spherePos.z);
                 log.debug(`Vertex reprojected to spherical: (${vertex.lon.toFixed(2)}°, ${vertex.lat.toFixed(2)}°) → (${spherePos.x.toFixed(3)}, ${spherePos.y.toFixed(3)}, ${spherePos.z.toFixed(3)})`);
             });
+
+            // Recalculate extrusion axis to point towards Earth's center
+            // For spherical mode, the "bullet" should go from surface towards origin (0,0,0)
+            if (this.vertices.length >= 3) {
+                const centroid = new THREE.Vector3();
+                this.vertices.forEach(v => centroid.add(v.worldPos));
+                centroid.divideScalar(this.vertices.length);
+                // Extrusion axis points from centroid towards origin (inward)
+                this.extrusionAxis = centroid.clone().negate().normalize();
+                log.debug('Spherical extrusion axis (towards center):',
+                    `(${this.extrusionAxis.x.toFixed(3)}, ${this.extrusionAxis.y.toFixed(3)}, ${this.extrusionAxis.z.toFixed(3)})`);
+            }
         } else {
             // Convert back to planar coordinates
             this.vertices.forEach(vertex => {
@@ -441,6 +459,12 @@ export class LassoTool {
                 vertex.worldPos.copy(planarPos);
                 log.debug(`Vertex reprojected to planar: (${vertex.lon.toFixed(2)}°, ${vertex.lat.toFixed(2)}°) → (${planarPos.x.toFixed(3)}, ${planarPos.y.toFixed(3)}, ${planarPos.z.toFixed(3)})`);
             });
+
+            // Restore the original planar extrusion axis
+            if (this._planarExtrusionAxis) {
+                this.extrusionAxis = this._planarExtrusionAxis.clone();
+                log.debug('Planar extrusion axis restored');
+            }
         }
 
         this._updateVisuals();
@@ -711,8 +735,28 @@ export class LassoTool {
             // Resample the 3D path directly (no raycasting needed)
             const resampled3D = this._resample3DPath(this.original3DPath, count);
 
-            // Convert to vertices and update visuals
+            // Remember current projection mode
+            const wasSpherical = this.currentProjection === 'spherical';
+
+            // original3DPath contains planar coordinates, so temporarily switch to planar
+            // mode to compute correct lat/lon from these positions
+            if (wasSpherical) {
+                this.currentProjection = 'planar';
+            }
+
+            // Convert to vertices (computes lat/lon from planar coordinates)
             this._convert3DPathToVertices(resampled3D);
+
+            // If we were in spherical mode, reproject vertices to sphere surface
+            if (wasSpherical) {
+                this.currentProjection = 'spherical';
+                // Reproject each vertex to sphere using its lat/lon
+                this.vertices.forEach(vertex => {
+                    const spherePos = sphericalToCartesian(vertex.lon, vertex.lat, 0);
+                    vertex.worldPos.set(spherePos.x, spherePos.y, spherePos.z);
+                });
+                this._updateVisuals();
+            }
 
             // Update clipping
             this._updateClipping();
@@ -810,6 +854,7 @@ export class LassoTool {
         this.vertices = [];
         this.creationPlane = null;
         this.extrusionAxis = null;
+        this._planarExtrusionAxis = null;
         this.creationView = null;  // Clear the locked creation view
         this.draggingVertexIndex = null;
         this.hoveredVertexIndex = null;
