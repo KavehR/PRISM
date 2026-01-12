@@ -759,6 +759,9 @@ export class LassoTool {
             return false;
         }
 
+        // Capture state before validation for history
+        const beforeState = this.captureState();
+
         this.validated = true;
         if (!this.extrusionAxis) {
             this.extrusionAxis = this._getExtrusionAxisFromView();
@@ -767,6 +770,11 @@ export class LassoTool {
         this._setState(LassoState.EDITING);
         this._updateClipping();
         this.stopDrawing();
+
+        // Create history command for validation
+        const afterState = this.captureState();
+        const command = new LassoCommand('Validate lasso', this, beforeState, afterState);
+        historyManager.execute(command);
 
         // Call validated callback (e.g., to re-enable orbit controls)
         if (this.onValidated) {
@@ -843,6 +851,7 @@ export class LassoTool {
             vertices: this.vertices.map(v => v.clone()),
             clipMode: this.clipMode,
             validated: this.validated,
+            state: this.state,
             creationPlane: this.creationPlane ? this.creationPlane.clone() : null,
             extrusionAxis: this.extrusionAxis ? this.extrusionAxis.clone() : null,
             creationView: this.creationView,
@@ -862,10 +871,13 @@ export class LassoTool {
             return;
         }
 
-        // Restore vertices
+        // Restore vertices and state
         this.vertices = state.vertices.map(v => v.clone());
         this.clipMode = state.clipMode;
         this.validated = state.validated;
+        if (state.state !== undefined) {
+            this._setState(state.state);
+        }
         this.creationPlane = state.creationPlane ? state.creationPlane.clone() : null;
         this.extrusionAxis = state.extrusionAxis ? state.extrusionAxis.clone() : null;
         this.creationView = state.creationView;
@@ -878,14 +890,15 @@ export class LassoTool {
         this._clearVisuals();
         this._updateVisuals();
 
-        // Update clipping if we have vertices
-        if (this.vertices.length >= 3) {
+        // Update clipping based on validation state
+        if (this.validated && this.vertices.length >= 3) {
             this._updateClipping();
         } else if (this.onClippingUpdate) {
+            // Clear clipping if not validated or insufficient vertices
             this.onClippingUpdate(null);
         }
 
-        log.debug('Lasso state restored', { vertexCount: this.vertices.length });
+        log.debug('Lasso state restored', { vertexCount: this.vertices.length, validated: this.validated });
     }
 
     /**
