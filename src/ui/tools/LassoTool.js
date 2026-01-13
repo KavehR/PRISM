@@ -235,6 +235,7 @@ export class LassoTool {
         this.currentView = 'persp';  // persp, top, bottom, front, rear, left, right
         this.creationView = null;    // View when polygon was created (locked after first vertex)
         this.currentProjection = 'planar';  // 'planar' or 'spherical' - affects clipping calculation
+        this.originalPathProjection = null;  // Projection mode when original3DPath was stored
 
         // Create overlay canvas for freehand drawing
         this._createOverlayCanvas();
@@ -360,6 +361,33 @@ export class LassoTool {
     }
 
     /**
+     * Convert an array of 3D points from one projection mode to another
+     * Used when resampling freehand paths after projection has changed
+     * @param {THREE.Vector3[]} points - Array of 3D world positions
+     * @param {string} fromProjection - Source projection mode ('planar' or 'spherical')
+     * @param {string} toProjection - Target projection mode ('planar' or 'spherical')
+     * @returns {THREE.Vector3[]} Array of converted 3D positions
+     */
+    _convertPathToProjection(points, fromProjection, toProjection) {
+        return points.map(p => {
+            // Get lat/lon from the source projection
+            const geo = fromProjection === 'spherical'
+                ? this._sphericalCartesianToGeo(p)
+                : this._worldToGeo(p);
+
+            // Convert to target projection
+            if (toProjection === 'spherical') {
+                // Convert to spherical cartesian (unit sphere surface)
+                const spherePos = sphericalToCartesian(geo.lon, geo.lat, 0);
+                return new THREE.Vector3(spherePos.x, spherePos.y, spherePos.z);
+            } else {
+                // Convert to planar world coordinates
+                return this._geoToWorldPlanar(geo.lon, geo.lat);
+            }
+        });
+    }
+
+    /**
      * Raycast against a unit sphere centered at origin
      * Used for vertex placement/dragging in spherical mode
      * @param {number} normalizedX - Normalized device coordinate X [-1, 1]
@@ -467,6 +495,18 @@ export class LassoTool {
             }
         }
 
+        // Also update original3DPath if it exists, so Max Vertices resampling stays consistent
+        if (this.original3DPath && this.original3DPath.length >= 3 &&
+            this.originalPathProjection && this.originalPathProjection !== projection) {
+            log.debug(`Converting original3DPath from ${this.originalPathProjection} to ${projection}`);
+            this.original3DPath = this._convertPathToProjection(
+                this.original3DPath,
+                this.originalPathProjection,
+                projection
+            );
+            this.originalPathProjection = projection;
+        }
+
         this._updateVisuals();
         this._updateClipping();
     }
@@ -534,13 +574,13 @@ export class LassoTool {
     }
 
     /**
-     * Create an invisible plane for raycasting in orthographic views.
+     * Create an invisible plane for raycasting in all views.
      * This plane captures clicks and places them at appropriate world coordinates.
      * The plane orientation is updated based on currentView.
      */
     _createRaycastPlane() {
-        // Create a large plane geometry (3x3 should cover most volume visualizations)
-        const planeSize = 3.0;
+        // Create a large plane geometry (10x10 to cover extended areas beyond volume)
+        const planeSize = 10.0;
         const geometry = new THREE.PlaneGeometry(planeSize, planeSize);
 
         // Transparent material - renders nothing but mesh is still raycastable
@@ -616,8 +656,53 @@ export class LassoTool {
                 this.raycastPlane.rotation.y = Math.PI / 2;
                 this.raycastPlane.position.x = halfX;  // Right surface
                 break;
+            case 'persp':
             default:
-                // Perspective view - use targetMesh instead
+                // Perspective view - plane perpendicular to camera at front of volume
+                // This allows free placement of vertices in perspective mode
+                if (this.camera) {
+                    // Get camera direction
+                    const camDir = new THREE.Vector3();
+                    this.camera.getWorldDirection(camDir);
+
+                    // Find the closest point on the volume bounds to the camera
+                    const camPos = this.camera.position.clone();
+
+                    // Calculate which face of the volume is closest to the camera
+                    // by finding the volume surface point closest along the camera ray
+                    let closestDist = Infinity;
+                    let planePos = new THREE.Vector3(0, halfY, 0);  // Default to top
+                    let planeNormal = new THREE.Vector3(0, 1, 0);
+
+                    // Check each face of the volume bounding box
+                    const faces = [
+                        { pos: new THREE.Vector3(0, halfY, 0), normal: new THREE.Vector3(0, 1, 0) },    // Top
+                        { pos: new THREE.Vector3(0, -halfY, 0), normal: new THREE.Vector3(0, -1, 0) },  // Bottom
+                        { pos: new THREE.Vector3(0, 0, halfZ), normal: new THREE.Vector3(0, 0, 1) },    // Front
+                        { pos: new THREE.Vector3(0, 0, -halfZ), normal: new THREE.Vector3(0, 0, -1) },  // Back
+                        { pos: new THREE.Vector3(-halfX, 0, 0), normal: new THREE.Vector3(-1, 0, 0) },  // Left
+                        { pos: new THREE.Vector3(halfX, 0, 0), normal: new THREE.Vector3(1, 0, 0) }     // Right
+                    ];
+
+                    for (const face of faces) {
+                        // Check if camera is "in front of" this face (normal pointing toward camera)
+                        const toCamera = camPos.clone().sub(face.pos);
+                        if (toCamera.dot(face.normal) > 0) {
+                            const dist = camPos.distanceTo(face.pos);
+                            if (dist < closestDist) {
+                                closestDist = dist;
+                                planePos = face.pos.clone();
+                                planeNormal = face.normal.clone();
+                            }
+                        }
+                    }
+
+                    // Position plane at the closest visible face
+                    this.raycastPlane.position.copy(planePos);
+
+                    // Orient plane to face the camera (perpendicular to plane normal)
+                    this.raycastPlane.lookAt(planePos.clone().add(planeNormal));
+                }
                 break;
         }
 
@@ -732,31 +817,33 @@ export class LassoTool {
         if (this.original3DPath && this.original3DPath.length >= 3) {
             log.debug(`Re-resampling 3D path to ${count} vertices`);
 
+            // Check if projection has changed since the path was created
+            let pathToResample = this.original3DPath;
+            if (this.originalPathProjection && this.originalPathProjection !== this.currentProjection) {
+                log.debug(`Converting path from ${this.originalPathProjection} to ${this.currentProjection}`);
+                pathToResample = this._convertPathToProjection(
+                    this.original3DPath,
+                    this.originalPathProjection,
+                    this.currentProjection
+                );
+            }
+
             // Resample the 3D path directly (no raycasting needed)
-            const resampled3D = this._resample3DPath(this.original3DPath, count);
+            let resampled3D = this._resample3DPath(pathToResample, count);
 
-            // Remember current projection mode
-            const wasSpherical = this.currentProjection === 'spherical';
-
-            // original3DPath contains planar coordinates, so temporarily switch to planar
-            // mode to compute correct lat/lon from these positions
-            if (wasSpherical) {
-                this.currentProjection = 'planar';
-            }
-
-            // Convert to vertices (computes lat/lon from planar coordinates)
-            this._convert3DPathToVertices(resampled3D);
-
-            // If we were in spherical mode, reproject vertices to sphere surface
-            if (wasSpherical) {
-                this.currentProjection = 'spherical';
-                // Reproject each vertex to sphere using its lat/lon
-                this.vertices.forEach(vertex => {
-                    const spherePos = sphericalToCartesian(vertex.lon, vertex.lat, 0);
-                    vertex.worldPos.set(spherePos.x, spherePos.y, spherePos.z);
+            // For spherical mode, linear interpolation creates points INSIDE the sphere,
+            // so we need to normalize them back to the sphere surface.
+            if (this.currentProjection === 'spherical') {
+                resampled3D = resampled3D.map(p => {
+                    const len = p.length();
+                    // Normalize to unit sphere (radius 1.0)
+                    return len > 0.001 ? p.clone().multiplyScalar(1.0 / len) : p.clone();
                 });
-                this._updateVisuals();
             }
+
+            // Convert to vertices - _convert3DPathToVertices handles both planar and
+            // spherical coordinate conversion based on this.currentProjection
+            this._convert3DPathToVertices(resampled3D);
 
             // Update clipping
             this._updateClipping();
@@ -867,6 +954,7 @@ export class LassoTool {
         this.isDrawingFreehand = false;
         this.originalFreehandScreenPath = [];
         this.original3DPath = [];
+        this.originalPathProjection = null;
 
         this.validated = false;
         this._clearVisuals();
@@ -902,6 +990,7 @@ export class LassoTool {
             creationView: this.creationView,
             currentProjection: this.currentProjection,
             original3DPath: this.original3DPath.map(p => p.clone()),
+            originalPathProjection: this.originalPathProjection,
             originalFreehandScreenPath: this.originalFreehandScreenPath.map(p => ({ ...p }))
         };
     }
@@ -928,6 +1017,7 @@ export class LassoTool {
         this.creationView = state.creationView;
         this.currentProjection = state.currentProjection;
         this.original3DPath = state.original3DPath ? state.original3DPath.map(p => p.clone()) : [];
+        this.originalPathProjection = state.originalPathProjection || null;
         this.originalFreehandScreenPath = state.originalFreehandScreenPath ?
             state.originalFreehandScreenPath.map(p => ({ ...p })) : [];
 
@@ -1219,7 +1309,8 @@ export class LassoTool {
 
         // Store the 3D path for later resampling (these are world positions that won't change with camera)
         this.original3DPath = this.freehand3DPath.map(p => p.clone());
-        log.debug(`Stored ${this.original3DPath.length} original 3D positions`);
+        this.originalPathProjection = this.currentProjection;  // Track which mode it was created in
+        log.debug(`Stored ${this.original3DPath.length} original 3D positions in ${this.originalPathProjection} mode`);
 
         // Now resample the 3D path to target vertex count
         const targetCount = this.options.maxSimplifiedPoints;
@@ -1869,39 +1960,37 @@ export class LassoTool {
             }
         }
 
-        // For orthographic views with NO creationPlane (first vertex):
+        // For ALL views with NO creationPlane (first vertex):
         // Use raycast plane for FREE vertex placement anywhere on the screen.
         // This allows drawing vertices beyond the volume bounds for flexible clipping.
-        // Unlike world_temp_v7.html which uses mesh intersection, we prefer the plane
-        // to allow placing vertices anywhere in the view.
-        const orthoViews = ['top', 'bottom', 'front', 'rear', 'left', 'right'];
-        if (orthoViews.includes(this.currentView)) {
-            // Use raycast plane for free placement (no clamping to volume bounds)
-            if (this.raycastPlane) {
-                const intersects = this.raycaster.intersectObject(this.raycastPlane, false);
-                if (intersects.length > 0) {
-                    const point = intersects[0].point;
-                    log.debug('First vertex: raycast plane hit (free placement)', {
-                        point: point.x.toFixed(3) + ', ' + point.y.toFixed(3) + ', ' + point.z.toFixed(3)
-                    });
-                    return { point: point };
-                }
-            }
+        // For perspective view, update the raycast plane to face the camera first.
+        if (this.currentView === 'persp') {
+            this._updateRaycastPlane('persp');
+        }
 
-            // Fall back to mesh intersection if raycast plane fails
-            if (this.targetMesh) {
-                const meshIntersects = this.raycaster.intersectObject(this.targetMesh, false);
-                if (meshIntersects.length > 0) {
-                    log.debug('First vertex: mesh intersection hit (fallback)');
-                    return meshIntersects[0];
-                }
+        // Use raycast plane for free placement (no clamping to volume bounds)
+        if (this.raycastPlane) {
+            const intersects = this.raycaster.intersectObject(this.raycastPlane, false);
+            if (intersects.length > 0) {
+                const point = intersects[0].point;
+                log.debug('First vertex: raycast plane hit (free placement)', {
+                    view: this.currentView,
+                    point: point.x.toFixed(3) + ', ' + point.y.toFixed(3) + ', ' + point.z.toFixed(3)
+                });
+                return { point: point };
             }
         }
 
-        // Fall back to mesh intersection (for perspective view or if plane missed)
-        if (!this.targetMesh) return null;
-        const intersects = this.raycaster.intersectObject(this.targetMesh, false);
-        return intersects.length > 0 ? intersects[0] : null;
+        // Fall back to mesh intersection if raycast plane fails
+        if (this.targetMesh) {
+            const meshIntersects = this.raycaster.intersectObject(this.targetMesh, false);
+            if (meshIntersects.length > 0) {
+                log.debug('First vertex: mesh intersection hit (fallback)');
+                return meshIntersects[0];
+            }
+        }
+
+        return null;
     }
 
     _getNormalizedCoords(screenX, screenY) {

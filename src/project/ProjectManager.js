@@ -1,0 +1,501 @@
+/**
+ * ProjectManager.js - Core project state management singleton
+ *
+ * Manages project lifecycle: New, Load, Save
+ * Handles multiple datasets with per-dataset history
+ * Emits events for UI synchronization
+ */
+
+import { eventBus } from '../utils/EventBus.js';
+import { Dataset, DataSpec } from './Dataset.js';
+import { DatasetHistoryManager } from './DatasetHistoryManager.js';
+import { createLogger } from '../utils/Logger.js';
+
+const log = createLogger('ProjectManager');
+
+/**
+ * Project Events
+ */
+export const ProjectEvents = {
+    NEW_PROJECT: 'project:new',
+    PROJECT_LOADING: 'project:loading',
+    PROJECT_LOADED: 'project:loaded',
+    PROJECT_SAVED: 'project:saved',
+    PROJECT_MODIFIED: 'project:modified',
+    DATASET_ADDED: 'project:dataset:added',
+    DATASET_REMOVED: 'project:dataset:removed',
+    DATASET_SELECTED: 'project:dataset:selected',
+    ACTIVE_DATASET_CHANGED: 'project:activeDataset:changed'
+};
+
+/**
+ * Project file version
+ */
+const PROJECT_VERSION = '1.0.0';
+const PRISM_VERSION = '1.0.0';
+
+/**
+ * ProjectManager - Singleton managing project state
+ */
+class ProjectManager {
+    constructor() {
+        // Project metadata
+        this.metadata = {
+            name: 'Untitled Project',
+            description: '',
+            author: '',
+            created: new Date().toISOString(),
+            modified: new Date().toISOString(),
+            thumbnail: null
+        };
+
+        // Datasets (Map for O(1) lookup by ID)
+        this.datasets = new Map();
+
+        // Active dataset ID
+        this.activeDatasetId = null;
+
+        // Project file path (null for unsaved projects)
+        this.filePath = null;
+
+        // Dirty flag (unsaved changes)
+        this.isDirty = false;
+
+        // Global view settings (shared across datasets)
+        this.view = {
+            camera: {
+                position: [2, 1.5, 2],
+                target: [0, 0, 0],
+                up: [0, 1, 0]
+            },
+            currentView: 'persp',
+            isOrthographic: false,
+            showCoastlines: true,
+            showGrid: true
+        };
+
+        // Callbacks for scene integration
+        this._onClearScene = null;
+        this._onLoadDataset = null;
+
+        log.info('ProjectManager initialized');
+    }
+
+    /**
+     * Set callbacks for scene integration
+     * @param {Object} callbacks - { onClearScene, onLoadDataset }
+     */
+    setCallbacks(callbacks) {
+        this._onClearScene = callbacks.onClearScene;
+        this._onLoadDataset = callbacks.onLoadDataset;
+    }
+
+    /**
+     * Create a new empty project
+     * Clears all datasets and resets state
+     */
+    newProject() {
+        log.info('Creating new project...');
+
+        // Clear existing datasets
+        this.datasets.forEach(dataset => {
+            dataset.dispose();
+        });
+        this.datasets.clear();
+
+        // Reset state
+        this.activeDatasetId = null;
+        this.filePath = null;
+        this.isDirty = false;
+
+        // Reset metadata
+        this.metadata = {
+            name: 'Untitled Project',
+            description: '',
+            author: '',
+            created: new Date().toISOString(),
+            modified: new Date().toISOString(),
+            thumbnail: null
+        };
+
+        // Reset view
+        this.view = {
+            camera: {
+                position: [2, 1.5, 2],
+                target: [0, 0, 0],
+                up: [0, 1, 0]
+            },
+            currentView: 'persp',
+            isOrthographic: false,
+            showCoastlines: true,
+            showGrid: true
+        };
+
+        // Clear scene via callback
+        if (this._onClearScene) {
+            this._onClearScene();
+        }
+
+        log.info('New project created');
+        eventBus.emit(ProjectEvents.NEW_PROJECT);
+    }
+
+    /**
+     * Add a dataset to the project
+     * @param {Dataset|Object} datasetOrOptions - Dataset instance or options
+     * @returns {Dataset} The added dataset
+     */
+    addDataset(datasetOrOptions) {
+        const dataset = datasetOrOptions instanceof Dataset
+            ? datasetOrOptions
+            : new Dataset(datasetOrOptions);
+
+        // Attach history manager if not present
+        if (!dataset.historyManager) {
+            dataset.historyManager = new DatasetHistoryManager(dataset.id);
+        }
+
+        // Restore serialized history if present
+        if (dataset._serializedHistory) {
+            dataset.historyManager.deserialize(dataset._serializedHistory);
+            delete dataset._serializedHistory;
+        }
+
+        this.datasets.set(dataset.id, dataset);
+
+        // If no active dataset, make this one active
+        if (!this.activeDatasetId) {
+            this.setActiveDataset(dataset.id);
+        }
+
+        this._markDirty();
+
+        log.info(`Dataset added: ${dataset.name} (${dataset.id})`);
+        eventBus.emit(ProjectEvents.DATASET_ADDED, { dataset });
+
+        return dataset;
+    }
+
+    /**
+     * Remove a dataset from the project
+     * @param {string} datasetId - ID of the dataset to remove
+     * @returns {boolean} Whether removal was successful
+     */
+    removeDataset(datasetId) {
+        const dataset = this.datasets.get(datasetId);
+        if (!dataset) {
+            log.warn(`Dataset not found: ${datasetId}`);
+            return false;
+        }
+
+        // Dispose resources
+        dataset.dispose();
+        this.datasets.delete(datasetId);
+
+        // If removed dataset was active, select another
+        if (this.activeDatasetId === datasetId) {
+            const remaining = Array.from(this.datasets.keys());
+            this.activeDatasetId = remaining.length > 0 ? remaining[0] : null;
+
+            if (this.activeDatasetId) {
+                eventBus.emit(ProjectEvents.ACTIVE_DATASET_CHANGED, {
+                    datasetId: this.activeDatasetId,
+                    previousDatasetId: datasetId
+                });
+            }
+        }
+
+        this._markDirty();
+
+        log.info(`Dataset removed: ${dataset.name}`);
+        eventBus.emit(ProjectEvents.DATASET_REMOVED, { datasetId, dataset });
+
+        return true;
+    }
+
+    /**
+     * Get a dataset by ID
+     * @param {string} datasetId - Dataset ID
+     * @returns {Dataset|undefined}
+     */
+    getDataset(datasetId) {
+        return this.datasets.get(datasetId);
+    }
+
+    /**
+     * Get the currently active dataset
+     * @returns {Dataset|null}
+     */
+    getActiveDataset() {
+        return this.activeDatasetId ? this.datasets.get(this.activeDatasetId) : null;
+    }
+
+    /**
+     * Set the active dataset
+     * @param {string} datasetId - ID of the dataset to activate
+     * @returns {boolean} Whether activation was successful
+     */
+    setActiveDataset(datasetId) {
+        if (!this.datasets.has(datasetId)) {
+            log.warn(`Cannot activate non-existent dataset: ${datasetId}`);
+            return false;
+        }
+
+        const previousId = this.activeDatasetId;
+        this.activeDatasetId = datasetId;
+
+        log.info(`Active dataset changed: ${datasetId}`);
+        eventBus.emit(ProjectEvents.ACTIVE_DATASET_CHANGED, {
+            datasetId,
+            previousDatasetId: previousId
+        });
+        eventBus.emit(ProjectEvents.DATASET_SELECTED, { datasetId });
+
+        return true;
+    }
+
+    /**
+     * Get all datasets as an array
+     * @returns {Dataset[]}
+     */
+    getAllDatasets() {
+        return Array.from(this.datasets.values());
+    }
+
+    /**
+     * Get dataset count
+     * @returns {number}
+     */
+    getDatasetCount() {
+        return this.datasets.size;
+    }
+
+    /**
+     * Save project to a file (triggers download in browser)
+     * @param {string} fileName - File name (without extension)
+     * @returns {Promise<void>}
+     */
+    async saveProject(fileName = null) {
+        const saveName = fileName || this.metadata.name || 'project';
+
+        // Update modification time
+        this.metadata.modified = new Date().toISOString();
+
+        // Serialize project
+        const projectData = this.serialize();
+        const json = JSON.stringify(projectData, null, 2);
+
+        // Trigger download
+        const blob = new Blob([json], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = saveName.endsWith('.prism') ? saveName : `${saveName}.prism`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+
+        this.filePath = a.download;
+        this.isDirty = false;
+
+        log.info(`Project saved: ${a.download}`);
+        eventBus.emit(ProjectEvents.PROJECT_SAVED, { filePath: a.download });
+    }
+
+    /**
+     * Load project from a file
+     * @param {File} file - The file to load
+     * @returns {Promise<void>}
+     */
+    async loadProject(file) {
+        log.info(`Loading project: ${file.name}`);
+        eventBus.emit(ProjectEvents.PROJECT_LOADING, { fileName: file.name });
+
+        return new Promise((resolve, reject) => {
+            const reader = new FileReader();
+
+            reader.onload = async (e) => {
+                try {
+                    const data = JSON.parse(e.target.result);
+
+                    // Validate project file
+                    if (!data.version || !data.datasets) {
+                        throw new Error('Invalid project file format');
+                    }
+
+                    // Clear current project
+                    this.newProject();
+
+                    // Deserialize
+                    await this.deserialize(data);
+
+                    this.filePath = file.name;
+                    this.isDirty = false;
+
+                    log.info(`Project loaded: ${file.name}`);
+                    eventBus.emit(ProjectEvents.PROJECT_LOADED, {
+                        filePath: file.name,
+                        project: this
+                    });
+
+                    resolve();
+                } catch (error) {
+                    log.error('Failed to load project:', error);
+                    reject(error);
+                }
+            };
+
+            reader.onerror = () => {
+                log.error('File read error:', reader.error);
+                reject(reader.error);
+            };
+
+            reader.readAsText(file);
+        });
+    }
+
+    /**
+     * Serialize project to JSON-compatible object
+     * @returns {Object}
+     */
+    serialize() {
+        return {
+            version: PROJECT_VERSION,
+            prismVersion: PRISM_VERSION,
+            metadata: { ...this.metadata },
+            datasets: this.getAllDatasets().map(ds => ds.serialize()),
+            view: { ...this.view },
+            activeDatasetId: this.activeDatasetId
+        };
+    }
+
+    /**
+     * Deserialize project from JSON object
+     * @param {Object} data - Project data
+     */
+    async deserialize(data) {
+        // Restore metadata
+        this.metadata = {
+            name: 'Untitled Project',
+            description: '',
+            author: '',
+            created: new Date().toISOString(),
+            modified: new Date().toISOString(),
+            thumbnail: null,
+            ...data.metadata
+        };
+
+        // Restore datasets
+        if (data.datasets && Array.isArray(data.datasets)) {
+            for (const dsData of data.datasets) {
+                const dataset = Dataset.deserialize(dsData);
+                this.addDataset(dataset);
+
+                // Load data via callback if source is available
+                if (this._onLoadDataset && dataset.dataSource && dataset.dataSource.path) {
+                    try {
+                        await this._onLoadDataset(dataset);
+                    } catch (error) {
+                        log.error(`Failed to load dataset data: ${dataset.name}`, error);
+                    }
+                }
+            }
+        }
+
+        // Restore view
+        if (data.view) {
+            this.view = { ...this.view, ...data.view };
+        }
+
+        // Restore active dataset
+        if (data.activeDatasetId && this.datasets.has(data.activeDatasetId)) {
+            this.setActiveDataset(data.activeDatasetId);
+        } else if (this.datasets.size > 0) {
+            // Default to first dataset
+            this.setActiveDataset(Array.from(this.datasets.keys())[0]);
+        }
+
+        log.info('Project deserialized:', this.metadata.name);
+    }
+
+    /**
+     * Set project name
+     * @param {string} name - New project name
+     */
+    setProjectName(name) {
+        this.metadata.name = name;
+        this._markDirty();
+    }
+
+    /**
+     * Get project name
+     * @returns {string}
+     */
+    getProjectName() {
+        return this.metadata.name;
+    }
+
+    /**
+     * Check if project has unsaved changes
+     * @returns {boolean}
+     */
+    hasUnsavedChanges() {
+        return this.isDirty;
+    }
+
+    /**
+     * Update view settings
+     * @param {Object} viewSettings - View settings to update
+     */
+    updateView(viewSettings) {
+        Object.assign(this.view, viewSettings);
+        this._markDirty();
+    }
+
+    /**
+     * Get the active dataset's history manager
+     * @returns {DatasetHistoryManager|null}
+     */
+    getActiveHistoryManager() {
+        const dataset = this.getActiveDataset();
+        return dataset ? dataset.historyManager : null;
+    }
+
+    /**
+     * Undo on the active dataset
+     */
+    undo() {
+        const historyManager = this.getActiveHistoryManager();
+        if (historyManager) {
+            historyManager.undo();
+        }
+    }
+
+    /**
+     * Redo on the active dataset
+     */
+    redo() {
+        const historyManager = this.getActiveHistoryManager();
+        if (historyManager) {
+            historyManager.redo();
+        }
+    }
+
+    /**
+     * Mark project as modified
+     * @private
+     */
+    _markDirty() {
+        if (!this.isDirty) {
+            this.isDirty = true;
+            eventBus.emit(ProjectEvents.PROJECT_MODIFIED);
+        }
+    }
+}
+
+// Singleton instance
+export const projectManager = new ProjectManager();
+
+// Re-export DataSpec for convenience
+export { DataSpec } from './Dataset.js';

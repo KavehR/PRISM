@@ -106,6 +106,7 @@ const DEFAULT_MENUS = {
         id: 'windows',
         label: 'Windows',
         items: [
+            { id: 'window-outliner', label: 'Outliner', action: 'window:outliner', shortcut: 'F5' },
             { id: 'window-layers', label: 'Layers Panel', action: 'window:layers', shortcut: 'F1' },
             { id: 'window-properties', label: 'Properties Panel', action: 'window:properties', shortcut: 'F2' },
             { id: 'window-timeline', label: 'Timeline', action: 'window:timeline', shortcut: 'F3' },

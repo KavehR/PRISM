@@ -474,20 +474,43 @@ export class VolumeRenderer extends BaseRenderer {
                     g_clipBBoxMax = max(g_clipBBoxMax, sdfClipVertices[i]);
                 }
 
-                // Extend bbox in both directions along normal
-                vec3 backwardExtension = sdfClipPlaneNormal * -10.0;
-                vec3 forwardExtension = sdfClipPlaneNormal * sdfClipDepthMax;
-                g_clipBBoxMin = min(g_clipBBoxMin, g_clipBBoxMin + backwardExtension);
-                g_clipBBoxMin = min(g_clipBBoxMin, g_clipBBoxMin + forwardExtension);
-                g_clipBBoxMax = max(g_clipBBoxMax, g_clipBBoxMax + backwardExtension);
-                g_clipBBoxMax = max(g_clipBBoxMax, g_clipBBoxMax + forwardExtension);
+                // Extend bbox based on normal orientation:
+                // - Axis-aligned normal (planar mode): extend BOTH directions (volume may be on either side)
+                // - Diagonal normal (spherical mode): extend DIRECTIONALLY (tighter bbox, better culling)
+                float extentAlongNormal = max(sdfClipDepthMax, 2.0);
+
+                // Check if normal is axis-aligned (any component > 0.95 means planar mode)
+                bool isAxisAligned = (abs(sdfClipPlaneNormal.x) > 0.95 ||
+                                      abs(sdfClipPlaneNormal.y) > 0.95 ||
+                                      abs(sdfClipPlaneNormal.z) > 0.95);
+
+                if (isAxisAligned) {
+                    // Planar mode: symmetric extension in both directions
+                    vec3 normalExtent = abs(sdfClipPlaneNormal) * extentAlongNormal;
+                    g_clipBBoxMin -= normalExtent;
+                    g_clipBBoxMax += normalExtent;
+                } else {
+                    // Spherical mode: directional extension only (tighter bbox)
+                    vec3 positiveExtent = max(sdfClipPlaneNormal, 0.0) * extentAlongNormal;
+                    vec3 negativeExtent = max(-sdfClipPlaneNormal, 0.0) * extentAlongNormal;
+                    g_clipBBoxMin -= negativeExtent;
+                    g_clipBBoxMax += positiveExtent;
+                }
             }
 
             // Point-in-polygon test with depth culling
             bool isInsideClippingPolygon(vec3 worldPoint) {
-                // Early out: depth test (cheapest - 1 dot product)
+                // Early out 1: 3D bounding box test (CHEAPEST - 6 comparisons)
+                if (worldPoint.x < g_clipBBoxMin.x || worldPoint.x > g_clipBBoxMax.x ||
+                    worldPoint.y < g_clipBBoxMin.y || worldPoint.y > g_clipBBoxMax.y ||
+                    worldPoint.z < g_clipBBoxMin.z || worldPoint.z > g_clipBBoxMax.z) {
+                    return false;
+                }
+
+                // Early out 2: depth test (cheap - 1 dot product)
+                // Use abs(depth) to handle both directions (spherical: forward, planar top: backward)
                 float depth = dot(worldPoint - sdfClipPlanePoint, sdfClipPlaneNormal);
-                if (depth > sdfClipDepthMax) return false;
+                if (abs(depth) > sdfClipDepthMax) return false;
 
                 // Project to 2D using CACHED basis
                 vec3 relativePoint = worldPoint - sdfClipPlanePoint;
@@ -866,20 +889,43 @@ export class VolumeRenderer extends BaseRenderer {
                     g_clipBBoxMax = max(g_clipBBoxMax, sdfClipVertices[i]);
                 }
 
-                // Extend bbox in both directions along normal
-                vec3 backwardExtension = sdfClipPlaneNormal * -10.0;
-                vec3 forwardExtension = sdfClipPlaneNormal * sdfClipDepthMax;
-                g_clipBBoxMin = min(g_clipBBoxMin, g_clipBBoxMin + backwardExtension);
-                g_clipBBoxMin = min(g_clipBBoxMin, g_clipBBoxMin + forwardExtension);
-                g_clipBBoxMax = max(g_clipBBoxMax, g_clipBBoxMax + backwardExtension);
-                g_clipBBoxMax = max(g_clipBBoxMax, g_clipBBoxMax + forwardExtension);
+                // Extend bbox based on normal orientation:
+                // - Axis-aligned normal (planar mode): extend BOTH directions (volume may be on either side)
+                // - Diagonal normal (spherical mode): extend DIRECTIONALLY (tighter bbox, better culling)
+                float extentAlongNormal = max(sdfClipDepthMax, 2.0);
+
+                // Check if normal is axis-aligned (any component > 0.95 means planar mode)
+                bool isAxisAligned = (abs(sdfClipPlaneNormal.x) > 0.95 ||
+                                      abs(sdfClipPlaneNormal.y) > 0.95 ||
+                                      abs(sdfClipPlaneNormal.z) > 0.95);
+
+                if (isAxisAligned) {
+                    // Planar mode: symmetric extension in both directions
+                    vec3 normalExtent = abs(sdfClipPlaneNormal) * extentAlongNormal;
+                    g_clipBBoxMin -= normalExtent;
+                    g_clipBBoxMax += normalExtent;
+                } else {
+                    // Spherical mode: directional extension only (tighter bbox)
+                    vec3 positiveExtent = max(sdfClipPlaneNormal, 0.0) * extentAlongNormal;
+                    vec3 negativeExtent = max(-sdfClipPlaneNormal, 0.0) * extentAlongNormal;
+                    g_clipBBoxMin -= negativeExtent;
+                    g_clipBBoxMax += positiveExtent;
+                }
             }
 
             // Point-in-polygon test with depth culling
             bool isInsideClippingPolygon(vec3 worldPoint) {
-                // Early out: depth test (cheapest - 1 dot product)
+                // Early out 1: 3D bounding box test (CHEAPEST - 6 comparisons)
+                if (worldPoint.x < g_clipBBoxMin.x || worldPoint.x > g_clipBBoxMax.x ||
+                    worldPoint.y < g_clipBBoxMin.y || worldPoint.y > g_clipBBoxMax.y ||
+                    worldPoint.z < g_clipBBoxMin.z || worldPoint.z > g_clipBBoxMax.z) {
+                    return false;
+                }
+
+                // Early out 2: depth test (cheap - 1 dot product)
+                // Use abs(depth) to handle both directions (spherical: forward, planar top: backward)
                 float depth = dot(worldPoint - sdfClipPlanePoint, sdfClipPlaneNormal);
-                if (depth > sdfClipDepthMax) return false;
+                if (abs(depth) > sdfClipDepthMax) return false;
 
                 // Project to 2D using CACHED basis
                 vec3 relativePoint = worldPoint - sdfClipPlanePoint;
@@ -918,15 +964,13 @@ export class VolumeRenderer extends BaseRenderer {
             }
 
             // Ray-bbox intersection to skip samples outside clipping region
-            // Ray is in local space, bbox is in world space
+            // For SPHERICAL projection: ray is ALREADY in world space (no transform needed)
             vec2 rayClipIntersection(vec3 rayOrigin, vec3 rayDir, vec2 rayBounds) {
-                // Transform ray to world space for intersection with world-space bbox
-                vec3 worldRayOrigin = (modelMatrix * vec4(rayOrigin, 1.0)).xyz;
-                vec3 worldRayDir = normalize(mat3(modelMatrix) * rayDir);
-
-                vec3 invDir = 1.0 / worldRayDir;
-                vec3 tmin_tmp = (g_clipBBoxMin - worldRayOrigin) * invDir;
-                vec3 tmax_tmp = (g_clipBBoxMax - worldRayOrigin) * invDir;
+                // Ray is already in world space for spherical projection
+                vec3 nRayDir = normalize(rayDir);
+                vec3 invDir = 1.0 / nRayDir;
+                vec3 tmin_tmp = (g_clipBBoxMin - rayOrigin) * invDir;
+                vec3 tmax_tmp = (g_clipBBoxMax - rayOrigin) * invDir;
                 vec3 tmin = min(tmin_tmp, tmax_tmp);
                 vec3 tmax = max(tmin_tmp, tmax_tmp);
                 float tEnter = max(max(tmin.x, tmin.y), tmin.z);
@@ -1088,6 +1132,10 @@ export class VolumeRenderer extends BaseRenderer {
                     clipRegion = rayClipIntersection(vOrigin, rayDir, vec2(seg1Start, seg2End > 0.0 ? seg2End : seg1End));
                 }
 
+                // OPTIMIZATION: For subtract mode, if ray doesn't intersect clip region at all,
+                // skip all clipping tests (everything renders). clipRegion.x < 0 means no intersection.
+                bool skipClipTest = (sdfClipEnabled && sdfClipCount >= 3 && sdfClipMode == 0 && clipRegion.x < 0.0);
+
                 if (raycastMode == 0) {
                     // ISO-SURFACE mode with SDF clipping
 
@@ -1096,13 +1144,19 @@ export class VolumeRenderer extends BaseRenderer {
                         for (float t = seg1Start; t < seg1End; t += delta) {
                             vec3 pos = vOrigin + t * rayDir;
 
-                            // Check clipping - always test when enabled
+                            // Check clipping - use clipRegion to skip tests outside clip bbox
                             bool shouldRender = true;
-                            if (sdfClipEnabled && sdfClipCount >= 3) {
-                                // Transform local position to world space for polygon test
-                                vec3 worldPos = (modelMatrix * vec4(pos, 1.0)).xyz;
-                                bool isInside = isInsideClippingPolygon(worldPos);
-                                shouldRender = (sdfClipMode == 0) ? !isInside : isInside;
+                            if (sdfClipEnabled && sdfClipCount >= 3 && !skipClipTest) {
+                                // For subtract mode: only test if t is within clip region
+                                // For add mode: must always test
+                                if (sdfClipMode == 0 && (t < clipRegion.x || t > clipRegion.y)) {
+                                    // Outside clip region in subtract mode - definitely render
+                                    shouldRender = true;
+                                } else {
+                                    // pos is already in world space for spherical projection
+                                    bool isInside = isInsideClippingPolygon(pos);
+                                    shouldRender = (sdfClipMode == 0) ? !isInside : isInside;
+                                }
                             }
 
                             if (shouldRender) {
@@ -1120,13 +1174,15 @@ export class VolumeRenderer extends BaseRenderer {
                         for (float t = seg2Start; t < seg2End; t += delta) {
                             vec3 pos = vOrigin + t * rayDir;
 
-                            // Check clipping - always test when enabled
+                            // Check clipping - use clipRegion to skip tests outside clip bbox
                             bool shouldRender = true;
-                            if (sdfClipEnabled && sdfClipCount >= 3) {
-                                // Transform local position to world space for polygon test
-                                vec3 worldPos = (modelMatrix * vec4(pos, 1.0)).xyz;
-                                bool isInside = isInsideClippingPolygon(worldPos);
-                                shouldRender = (sdfClipMode == 0) ? !isInside : isInside;
+                            if (sdfClipEnabled && sdfClipCount >= 3 && !skipClipTest) {
+                                if (sdfClipMode == 0 && (t < clipRegion.x || t > clipRegion.y)) {
+                                    shouldRender = true;
+                                } else {
+                                    bool isInside = isInsideClippingPolygon(pos);
+                                    shouldRender = (sdfClipMode == 0) ? !isInside : isInside;
+                                }
                             }
 
                             if (shouldRender) {
@@ -1150,13 +1206,15 @@ export class VolumeRenderer extends BaseRenderer {
                             if (accColor.a > 0.98) break;
                             vec3 pos = vOrigin + t * rayDir;
 
-                            // Check clipping - always test when enabled
+                            // Check clipping - use clipRegion to skip tests outside clip bbox
                             bool shouldRender = true;
-                            if (sdfClipEnabled && sdfClipCount >= 3) {
-                                // Transform local position to world space for polygon test
-                                vec3 worldPos = (modelMatrix * vec4(pos, 1.0)).xyz;
-                                bool isInside = isInsideClippingPolygon(worldPos);
-                                shouldRender = (sdfClipMode == 0) ? !isInside : isInside;
+                            if (sdfClipEnabled && sdfClipCount >= 3 && !skipClipTest) {
+                                if (sdfClipMode == 0 && (t < clipRegion.x || t > clipRegion.y)) {
+                                    shouldRender = true;
+                                } else {
+                                    bool isInside = isInsideClippingPolygon(pos);
+                                    shouldRender = (sdfClipMode == 0) ? !isInside : isInside;
+                                }
                             }
 
                             if (shouldRender) {
@@ -1176,13 +1234,15 @@ export class VolumeRenderer extends BaseRenderer {
                             if (accColor.a > 0.98) break;
                             vec3 pos = vOrigin + t * rayDir;
 
-                            // Check clipping - always test when enabled
+                            // Check clipping - use clipRegion to skip tests outside clip bbox
                             bool shouldRender = true;
-                            if (sdfClipEnabled && sdfClipCount >= 3) {
-                                // Transform local position to world space for polygon test
-                                vec3 worldPos = (modelMatrix * vec4(pos, 1.0)).xyz;
-                                bool isInside = isInsideClippingPolygon(worldPos);
-                                shouldRender = (sdfClipMode == 0) ? !isInside : isInside;
+                            if (sdfClipEnabled && sdfClipCount >= 3 && !skipClipTest) {
+                                if (sdfClipMode == 0 && (t < clipRegion.x || t > clipRegion.y)) {
+                                    shouldRender = true;
+                                } else {
+                                    bool isInside = isInsideClippingPolygon(pos);
+                                    shouldRender = (sdfClipMode == 0) ? !isInside : isInside;
+                                }
                             }
 
                             if (shouldRender) {

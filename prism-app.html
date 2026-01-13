@@ -6,6 +6,10 @@
     <meta name="viewport" content="width=device-width, user-scalable=no, minimum-scale=1.0, maximum-scale=1.0">
     <link rel="stylesheet" href="src/ui/styles/main.css">
     <link rel="stylesheet" href="./libs/grapick-master/dist/grapick.min.css">
+    <!-- jQuery UI CSS for draggable/resizable panels -->
+    <link rel="stylesheet" href="./libs/jquery/jquery-ui-1.12.1.custom/jquery-ui.min.css">
+    <!-- Fancytree CSS (win8 skin as base for dark theme override) -->
+    <link rel="stylesheet" href="./libs/fancytree-master/dist/skin-win8/ui.fancytree.min.css">
     <style>
         #canvas-container {
             position: fixed;
@@ -142,15 +146,15 @@
 <body>
     <div id="canvas-container">
         <div class="no-data-message" id="no-data-message">
-            <h2>Loading Data...</h2>
-            <p>Please wait while the volumetric data loads</p>
+            <h2>Initializing...</h2>
+            <p>Please wait while PRISM loads</p>
         </div>
     </div>
 
     <div id="status-bar">
         <span class="status-item">FPS: <span class="status-value" id="fps-value">--</span></span>
         <span class="status-item">Mode: <span class="status-value" id="mode-value">Planar</span></span>
-        <span class="status-item">Data: <span class="status-value" id="data-value">Loading...</span></span>
+        <span class="status-item">Data: <span class="status-value" id="data-value">No data loaded</span></span>
     </div>
 
     <div id="gradient-editor-container">
@@ -161,6 +165,11 @@
     <div id="nav-info">Arrow keys: navigate | +/-: zoom</div>
 
     <script src="./libs/grapick-master/dist/grapick.min.js"></script>
+
+    <!-- jQuery and Fancytree (for OutlinerPanel) -->
+    <script src="./libs/jquery/jquery-3.6.0.min.js"></script>
+    <script src="./libs/jquery/jquery-ui-1.12.1.custom/jquery-ui.min.js"></script>
+    <script src="./libs/fancytree-master/dist/jquery.fancytree-all-deps.min.js"></script>
 
     <script type="importmap">
     {
@@ -189,9 +198,14 @@
         import { ControlPanel } from './src/ui/components/ControlPanel.js';
         import { PerformanceMonitor } from './src/ui/components/PerformanceMonitor.js?v=4';
         import { HistoryPanel } from './src/ui/panels/HistoryPanel.js';
+        import { OutlinerPanel } from './src/ui/panels/OutlinerPanel.js';
 
         // PRISM History (Undo/Redo)
         import { historyManager } from './src/history/HistoryManager.js';
+
+        // PRISM Project System
+        import { projectManager, ProjectEvents } from './src/project/ProjectManager.js';
+        import { Dataset, DataSpec, DatasetEvents } from './src/project/Dataset.js';
 
         // PRISM Data
         import { VolumetricDataLoader, KNOWN_DATASETS } from './src/data/loaders/VolumetricDataLoader.js';
@@ -217,10 +231,12 @@
             controls: null,
             volumeRenderer: null,
             coastlineRenderer: null,
+            coastlineDatasetId: null, // ID of coastline Dataset in ProjectManager
             lassoTool: null,
             controlPanel: null,
             menuBar: null,
             historyPanel: null,
+            outlinerPanel: null,
             perfMonitor: null,
             dataLoader: new VolumetricDataLoader(),
             volumeData: null,
@@ -357,6 +373,12 @@
 
                 // Initialize History Panel (hidden by default)
                 initHistoryPanel();
+
+                // Initialize Outliner Panel (hidden by default)
+                initOutlinerPanel();
+
+                // Setup project event listeners
+                initProjectEventListeners();
 
                 // Pass WebGL context to performance monitor for GPU metrics
                 if (APP.perfMonitor && APP.renderer) {
@@ -516,8 +538,15 @@
                     log.info('Volume texture applied, root and meshes made visible');
                 }
 
+                // Make coastlines visible and sync dataset visibility
                 if (APP.coastlineRenderer) {
-                    APP.coastlineRenderer.visible = true;
+                    APP.coastlineRenderer.setVisible(true);
+
+                    // Sync coastline Dataset visibility
+                    const coastlineDataset = projectManager.getDataset(APP.coastlineDatasetId);
+                    if (coastlineDataset) {
+                        coastlineDataset.visualization.visible = true;
+                    }
                 }
 
                 // Hide "no data" message
@@ -545,6 +574,46 @@
                     APP.lassoTool.setVolumeHalfSize(volumeHalfSize);
                 }
 
+                // Create Dataset for the volume and add to ProjectManager
+                const volumeDataset = new Dataset({
+                    name: 'UU-P07',
+                    dataSpec: DataSpec.VOLUMETRIC_3D,
+                    dataSource: {
+                        type: 'file',
+                        path: 'data/sat_world.bin',
+                        format: 'binary'
+                    },
+                    dataMetadata: {
+                        dimensions: { x: APP.WORLD_SIZE.x, y: APP.WORLD_SIZE.y, z: APP.WORLD_SIZE.z },
+                        bounds: {
+                            lon: [APP.DATA_EXTENTS.lonMin, APP.DATA_EXTENTS.lonMax],
+                            lat: [APP.DATA_EXTENTS.latMin, APP.DATA_EXTENTS.latMax],
+                            depth: [0, 2815]
+                        },
+                        valueRange: { min: -400, max: 400 },
+                        unit: 'K',
+                        description: 'P-wave velocity anomalies (Prof. Spakman, UU-P07 model)'
+                    },
+                    visualization: {
+                        visible: true,
+                        projection: APP.volumeRenderer?.projection || 'planar',
+                        renderMode: APP.volumeRenderer?.currentMode || 'iso',
+                        thresholdMin: APP.volumeRenderer?.uniforms?.u_threshold_min?.value || 0.1,
+                        thresholdMax: APP.volumeRenderer?.uniforms?.u_threshold_max?.value || 0.9,
+                        opacity: APP.volumeRenderer?.uniforms?.u_opacity?.value || 0.8,
+                        lighting: APP.volumeRenderer?.uniforms?.u_lighting?.value || 1.0,
+                        raySteps: APP.volumeRenderer?.uniforms?.u_steps?.value || 300
+                    }
+                });
+
+                // Store runtime data in dataset
+                volumeDataset.setVolumeData(APP.worldData, APP.volumeTexture);
+
+                // Add to project
+                projectManager.addDataset(volumeDataset);
+                projectManager.setProjectName('UU-P07 Sample');
+
+                log.info('Volume Dataset created:', volumeDataset.name);
                 log.info('Test data loaded successfully');
 
             } catch (error) {
@@ -1471,10 +1540,12 @@
             });
 
             // Load real coastline data
+            let coastlinesLoaded = false;
             try {
                 const loaded = await APP.coastlineRenderer.loadData('data/coastlines.json');
                 if (loaded) {
                     log.info('Coastlines loaded successfully');
+                    coastlinesLoaded = true;
                 } else {
                     log.warn('Failed to load coastlines, using empty data');
                 }
@@ -1486,6 +1557,32 @@
             APP.coastlineRenderer.setMeshScale(APP.VOLUME_SCALE.x, APP.VOLUME_SCALE.z);
             APP.coastlineRenderer.setPlanarYOffset(APP.VOLUME_SCALE.y / 2); // On top of volume (Y = 0.25)
             APP.coastlineRenderer.visible = false;
+
+            // Create Coastlines Dataset and add to ProjectManager
+            if (coastlinesLoaded) {
+                const coastlineDataset = new Dataset({
+                    name: 'Coastlines',
+                    dataSpec: DataSpec.COASTLINES,
+                    dataSource: {
+                        type: 'file',
+                        path: 'data/coastlines.json',
+                        format: 'json'
+                    },
+                    dataMetadata: {
+                        description: 'World coastlines overlay'
+                    },
+                    visualization: {
+                        visible: false, // Start hidden
+                        projection: 'planar',
+                        renderMode: 'lines',
+                        opacity: 0.8
+                    }
+                });
+
+                projectManager.addDataset(coastlineDataset);
+                APP.coastlineDatasetId = coastlineDataset.id;
+                log.info('Coastlines Dataset created:', coastlineDataset.id);
+            }
         }
 
         function updateCoastlines() {
@@ -1965,6 +2062,23 @@
             log.debug('Menu action:', action);
 
             switch (action) {
+                // Project operations
+                case 'file:new':
+                    handleNewProject();
+                    break;
+
+                case 'file:open':
+                    handleOpenProject();
+                    break;
+
+                case 'file:save':
+                    handleSaveProject();
+                    break;
+
+                case 'file:save-as':
+                    handleSaveProjectAs();
+                    break;
+
                 case 'file:import':
                     openFileImport();
                     break;
@@ -1983,6 +2097,10 @@
                     APP.controlPanel.toggle();
                     break;
 
+                case 'window:outliner':
+                    if (APP.outlinerPanel) APP.outlinerPanel.toggle();
+                    break;
+
                 case 'window:performance':
                     if (APP.perfMonitor) APP.perfMonitor.toggle();
                     break;
@@ -1992,15 +2110,58 @@
                     break;
 
                 case 'edit:undo':
-                    historyManager.undo();
+                    projectManager.undo();
                     break;
 
                 case 'edit:redo':
-                    historyManager.redo();
+                    projectManager.redo();
                     break;
 
                 default:
                     log.debug('Unhandled action:', action);
+            }
+        }
+
+        // ====================================================================
+        // PROJECT OPERATIONS
+        // ====================================================================
+        function handleNewProject() {
+            if (projectManager.hasUnsavedChanges()) {
+                if (!confirm('You have unsaved changes. Create new project anyway?')) {
+                    return;
+                }
+            }
+            projectManager.newProject();
+        }
+
+        function handleOpenProject() {
+            const input = document.createElement('input');
+            input.type = 'file';
+            input.accept = '.prism,.json';
+            input.onchange = async (e) => {
+                const file = e.target.files[0];
+                if (file) {
+                    try {
+                        await projectManager.loadProject(file);
+                        log.info('Project loaded successfully');
+                    } catch (error) {
+                        log.error('Failed to load project:', error);
+                        alert('Failed to load project: ' + error.message);
+                    }
+                }
+            };
+            input.click();
+        }
+
+        function handleSaveProject() {
+            const name = projectManager.getProjectName();
+            projectManager.saveProject(name);
+        }
+
+        function handleSaveProjectAs() {
+            const name = prompt('Save project as:', projectManager.getProjectName());
+            if (name) {
+                projectManager.saveProject(name);
             }
         }
 
@@ -2031,6 +2192,153 @@
                     APP.historyPanel.toggle();
                 }
             });
+        }
+
+        // ====================================================================
+        // OUTLINER PANEL
+        // ====================================================================
+        function initOutlinerPanel() {
+            APP.outlinerPanel = new OutlinerPanel(document.body);
+            log.info('OutlinerPanel initialized (press F5 or Windows > Outliner to show)');
+
+            // Add keyboard shortcut F5 for Outliner
+            document.addEventListener('keydown', (e) => {
+                if (e.key === 'F5') {
+                    e.preventDefault();
+                    APP.outlinerPanel.toggle();
+                }
+            });
+
+            // Add keyboard shortcuts for project operations
+            document.addEventListener('keydown', (e) => {
+                // Ctrl+N: New Project
+                if (e.ctrlKey && e.key === 'n') {
+                    e.preventDefault();
+                    handleNewProject();
+                }
+                // Ctrl+O: Open Project
+                if (e.ctrlKey && e.key === 'o') {
+                    e.preventDefault();
+                    handleOpenProject();
+                }
+                // Ctrl+S: Save Project
+                if (e.ctrlKey && !e.shiftKey && e.key === 's') {
+                    e.preventDefault();
+                    handleSaveProject();
+                }
+                // Ctrl+Shift+S: Save As
+                if (e.ctrlKey && e.shiftKey && e.key === 'S') {
+                    e.preventDefault();
+                    handleSaveProjectAs();
+                }
+            });
+        }
+
+        // ====================================================================
+        // PROJECT EVENT LISTENERS
+        // ====================================================================
+        function initProjectEventListeners() {
+            // Set up ProjectManager callbacks for scene integration
+            projectManager.setCallbacks({
+                onClearScene: () => {
+                    // Clear scene when new project is created
+                    if (APP.volumeRenderer) {
+                        if (APP.volumeRenderer.meshPlanar) APP.volumeRenderer.meshPlanar.visible = false;
+                        if (APP.volumeRenderer.meshSpherical) APP.volumeRenderer.meshSpherical.visible = false;
+                    }
+                    if (APP.coastlineRenderer) {
+                        APP.coastlineRenderer.setVisible(false);
+                    }
+                    if (APP.lassoTool) {
+                        APP.lassoTool.clear();
+                    }
+                    APP.volumeData = null;
+                    APP.volumeTexture = null;
+                },
+                onLoadDataset: async (dataset) => {
+                    // Load dataset from file when project is opened
+                    // This is called during deserialization if dataSource.path exists
+                    log.info('Loading dataset:', dataset.name, dataset.dataSource);
+                    // TODO: Implement actual file loading from path
+                    // For now, datasets need to be re-imported manually
+                }
+            });
+
+            // Listen for active dataset change to update UI
+            eventBus.on(ProjectEvents.ACTIVE_DATASET_CHANGED, ({ datasetId }) => {
+                log.info('Active dataset changed:', datasetId);
+
+                const dataset = projectManager.getDataset(datasetId);
+                if (dataset) {
+                    // Update control panel for the new dataset
+                    if (APP.controlPanel) {
+                        APP.controlPanel.updateForDataset(dataset);
+                    }
+
+                    // History panel will auto-update via its own event listener
+                }
+            });
+
+            // Listen for dataset visibility changes (for Coastlines dataset)
+            eventBus.on(DatasetEvents.VISIBILITY_CHANGED, ({ datasetId, visible }) => {
+                // Handle Coastlines visibility
+                if (datasetId === APP.coastlineDatasetId && APP.coastlineRenderer) {
+                    APP.coastlineRenderer.setVisible(visible);
+                    log.info('Coastlines visibility changed:', visible);
+                }
+            });
+
+            // Listen for new project
+            eventBus.on(ProjectEvents.NEW_PROJECT, () => {
+                log.info('New project created');
+
+                // Note: Scene clearing is handled by ProjectManager's onClearScene callback
+                // This handler is for UI updates only
+
+                // Show no data message with proper content and reset status bar
+                const noDataMsg = document.getElementById('no-data-message');
+                noDataMsg.innerHTML = `
+                    <h2>No Data Loaded</h2>
+                    <p>Use <strong>File → Import Data...</strong> (Ctrl+I) to load a dataset</p>
+                    <p>Or <strong>File → Open Project...</strong> (Ctrl+O) to open a project file</p>
+                `;
+                noDataMsg.style.display = '';
+                document.getElementById('data-value').textContent = 'No data loaded';
+
+                // Re-create Coastlines dataset (renderer is still available)
+                if (APP.coastlineRenderer) {
+                    const coastlineDataset = new Dataset({
+                        name: 'Coastlines',
+                        dataSpec: DataSpec.COASTLINES,
+                        dataSource: {
+                            type: 'file',
+                            path: 'data/coastlines.json',
+                            format: 'json'
+                        },
+                        dataMetadata: {
+                            description: 'World coastlines overlay'
+                        },
+                        visualization: {
+                            visible: false, // Start hidden
+                            projection: 'planar',
+                            renderMode: 'lines',
+                            opacity: 0.8
+                        }
+                    });
+
+                    projectManager.addDataset(coastlineDataset);
+                    APP.coastlineDatasetId = coastlineDataset.id;
+                    log.info('Coastlines Dataset re-created:', coastlineDataset.id);
+                }
+            });
+
+            // Listen for project loaded
+            eventBus.on(ProjectEvents.PROJECT_LOADED, ({ filePath, project }) => {
+                log.info('Project loaded:', filePath);
+                document.getElementById('no-data-message').style.display = 'none';
+            });
+
+            log.info('Project event listeners initialized');
         }
 
         // ====================================================================
@@ -2070,14 +2378,79 @@
                 APP.volumeTexture.needsUpdate = true;
 
                 APP.volumeRenderer.setVolumeTexture(APP.volumeTexture);
-                APP.volumeRenderer.visible = true;
-                APP.coastlineRenderer.visible = true;
+
+                // Make volume visible (setProjection controls mesh visibility)
+                APP.volumeRenderer.setProjection(APP.volumeRenderer.projection || 'planar');
+
+                // Make coastlines visible and sync dataset visibility
+                if (APP.coastlineRenderer) {
+                    APP.coastlineRenderer.setProjection(APP.volumeRenderer.projection || 'planar');
+                    APP.coastlineRenderer.setVisible(true);
+
+                    // Sync coastline Dataset visibility
+                    const coastlineDataset = projectManager.getDataset(APP.coastlineDatasetId);
+                    if (coastlineDataset) {
+                        coastlineDataset.visualization.visible = true;
+                    }
+                }
 
                 document.getElementById('no-data-message').style.display = 'none';
                 document.getElementById('data-value').textContent =
                     `${file.name} (${dims.x}x${dims.y}x${dims.z})`;
 
-                log.info('Data loaded successfully');
+                // Create Dataset and add to ProjectManager
+                const datasetName = file.name.replace(/\.[^/.]+$/, ''); // Remove extension
+                const dataset = new Dataset({
+                    name: datasetName,
+                    dataSpec: DataSpec.VOLUMETRIC_3D,
+                    dataSource: {
+                        type: 'file',
+                        path: file.name,
+                        format: file.name.endsWith('.bin') ? 'binary' : 'nrrd'
+                    },
+                    dataMetadata: {
+                        dimensions: { x: dims.x, y: dims.y, z: dims.z },
+                        bounds: APP.volumeData.bounds || null,
+                        valueRange: APP.volumeData.valueRange || null,
+                        unit: APP.volumeData.unit || '',
+                        description: `Loaded from ${file.name}`
+                    },
+                    visualization: {
+                        visible: true,
+                        projection: APP.controlPanel?.values?.['Mode']?.toLowerCase() || 'planar',
+                        renderMode: APP.volumeRenderer?.currentMode || 'iso',
+                        thresholdMin: APP.volumeRenderer?.uniforms?.u_threshold_min?.value || 0.1,
+                        thresholdMax: APP.volumeRenderer?.uniforms?.u_threshold_max?.value || 0.9,
+                        opacity: APP.volumeRenderer?.uniforms?.u_opacity?.value || 0.8,
+                        lighting: APP.volumeRenderer?.uniforms?.u_lighting?.value || 1.0,
+                        raySteps: APP.volumeRenderer?.uniforms?.u_steps?.value || 300
+                    },
+                    clipping: {
+                        geo: {
+                            west: APP.controlPanel?.values?.['West (°)'] || -180,
+                            east: APP.controlPanel?.values?.['East (°)'] || 180,
+                            south: APP.controlPanel?.values?.['South (°)'] || -90,
+                            north: APP.controlPanel?.values?.['North (°)'] || 90
+                        },
+                        depth: {
+                            top: APP.controlPanel?.values?.['Top Depth (km)'] || 0,
+                            bottom: APP.controlPanel?.values?.['Bottom Depth (km)'] || 2815
+                        }
+                    }
+                });
+
+                // Store runtime data in dataset
+                dataset.setVolumeData(APP.volumeData.data, APP.volumeTexture);
+
+                // Add to project
+                projectManager.addDataset(dataset);
+
+                // Set project name based on first dataset if still untitled
+                if (projectManager.getProjectName() === 'Untitled Project') {
+                    projectManager.setProjectName(datasetName);
+                }
+
+                log.info('Dataset created and added to project:', dataset.name);
 
             } catch (error) {
                 log.error('Failed to load file:', error);

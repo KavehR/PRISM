@@ -6,12 +6,18 @@
  * - Click to jump to any point
  * - Delete key to remove commands
  * - Branch indicators for branching history
+ * - Per-dataset history support (shows active dataset's history)
  *
  * @license MIT
  */
 
 import { eventBus } from '../../utils/EventBus.js';
 import { historyManager, HistoryEvents } from '../../history/HistoryManager.js';
+import { projectManager, ProjectEvents } from '../../project/ProjectManager.js';
+import { DatasetHistoryEvents } from '../../project/DatasetHistoryManager.js';
+import { createLogger } from '../../utils/Logger.js';
+
+const log = createLogger('HistoryPanel');
 
 export class HistoryPanel {
     /**
@@ -22,8 +28,54 @@ export class HistoryPanel {
         this.visible = false;
         this.selectedCommandId = null;
 
+        /**
+         * Current dataset ID (null = use global historyManager)
+         * @type {string|null}
+         */
+        this.currentDatasetId = null;
+
+        /**
+         * Reference to title element for dynamic updates
+         * @type {HTMLElement|null}
+         */
+        this.titleElement = null;
+
         this._createPanel();
         this._bindEvents();
+    }
+
+    /**
+     * Get the current history manager (per-dataset or global)
+     * @returns {Object} The history manager to use
+     * @private
+     */
+    _getHistoryManager() {
+        if (this.currentDatasetId) {
+            const dataset = projectManager.getDataset(this.currentDatasetId);
+            if (dataset && dataset.historyManager) {
+                return dataset.historyManager;
+            }
+        }
+        return historyManager;
+    }
+
+    /**
+     * Set the active dataset for this panel
+     * @param {string|null} datasetId - Dataset ID or null for global history
+     */
+    setDataset(datasetId) {
+        this.currentDatasetId = datasetId;
+
+        // Update title
+        this._updateTitle();
+
+        // Refresh display
+        if (this.visible) {
+            const hm = this._getHistoryManager();
+            this._updateList(hm.getState());
+        }
+
+        log.info(`HistoryPanel now showing: ${datasetId || 'global'}`);
     }
 
     /**
@@ -63,22 +115,27 @@ export class HistoryPanel {
             border-bottom: 1px solid #333355;
             border-radius: 4px 4px 0 0;
         `;
-        header.innerHTML = `
-            <span style="color: #4fc3f7; font-weight: normal; letter-spacing: 1px;">History</span>
-            <button class="history-close-btn" style="
-                background: none;
-                border: none;
-                color: #888;
-                cursor: pointer;
-                font-size: 16px;
-                padding: 0 4px;
-                line-height: 1;
-            ">&times;</button>
-        `;
-        this.panel.appendChild(header);
+        this.titleElement = document.createElement('span');
+        this.titleElement.style.cssText = 'color: #4fc3f7; font-weight: normal; letter-spacing: 1px;';
+        this.titleElement.textContent = 'History';
+        header.appendChild(this.titleElement);
 
-        // Close button handler
-        header.querySelector('.history-close-btn').addEventListener('click', () => this.hide());
+        const closeBtn = document.createElement('button');
+        closeBtn.className = 'history-close-btn';
+        closeBtn.style.cssText = `
+            background: none;
+            border: none;
+            color: #888;
+            cursor: pointer;
+            font-size: 16px;
+            padding: 0 4px;
+            line-height: 1;
+        `;
+        closeBtn.innerHTML = '&times;';
+        closeBtn.addEventListener('click', () => this.hide());
+        header.appendChild(closeBtn);
+
+        this.panel.appendChild(header);
 
         // Command list container
         this.listContainer = document.createElement('div');
@@ -127,9 +184,32 @@ export class HistoryPanel {
      * @private
      */
     _bindEvents() {
-        // Update list when history changes
+        // Update list when global history changes (fallback)
         eventBus.on(HistoryEvents.CHANGED, (state) => {
-            this._updateList(state);
+            // Only update if we're showing global history
+            if (!this.currentDatasetId) {
+                this._updateList(state);
+            }
+        });
+
+        // Update list when dataset history changes
+        eventBus.on(DatasetHistoryEvents.CHANGED, ({ datasetId, state }) => {
+            // Only update if we're showing this dataset's history
+            if (this.currentDatasetId === datasetId) {
+                this._updateList(state);
+            }
+        });
+
+        // Switch to new dataset's history when active dataset changes
+        eventBus.on(ProjectEvents.ACTIVE_DATASET_CHANGED, ({ datasetId }) => {
+            this.setDataset(datasetId);
+        });
+
+        // Clear history when new project is created
+        eventBus.on(ProjectEvents.NEW_PROJECT, () => {
+            this.currentDatasetId = null;
+            this._updateTitle();
+            this._updateList({ commands: [], currentIndex: -1, canUndo: false, canRedo: false, branches: [] });
         });
 
         // Delete key handling
@@ -146,6 +226,25 @@ export class HistoryPanel {
                 this._clearSelection();
             }
         });
+    }
+
+    /**
+     * Update the panel title to reflect current dataset
+     * @private
+     */
+    _updateTitle() {
+        if (!this.titleElement) return;
+
+        if (this.currentDatasetId) {
+            const dataset = projectManager.getDataset(this.currentDatasetId);
+            if (dataset) {
+                this.titleElement.textContent = `History: ${dataset.name}`;
+            } else {
+                this.titleElement.textContent = 'History';
+            }
+        } else {
+            this.titleElement.textContent = 'History';
+        }
     }
 
     /**
@@ -325,7 +424,8 @@ export class HistoryPanel {
      * @private
      */
     _jumpToCommand(commandId) {
-        historyManager.jumpTo(commandId);
+        const hm = this._getHistoryManager();
+        hm.jumpTo(commandId);
     }
 
     /**
@@ -334,11 +434,12 @@ export class HistoryPanel {
      * @private
      */
     _confirmDelete(commandId) {
-        const cmd = historyManager.commands.get(commandId);
+        const hm = this._getHistoryManager();
+        const cmd = hm.commands.get(commandId);
         if (!cmd) return;
 
         if (confirm(`Delete "${cmd.name}" from history?\n\nThis cannot be undone.`)) {
-            historyManager.deleteCommand(commandId);
+            hm.deleteCommand(commandId);
             this.selectedCommandId = null;
         }
     }
@@ -362,7 +463,9 @@ export class HistoryPanel {
     show() {
         this.panel.style.display = 'flex';
         this.visible = true;
-        this._updateList(historyManager.getState());
+        this._updateTitle();
+        const hm = this._getHistoryManager();
+        this._updateList(hm.getState());
     }
 
     /**

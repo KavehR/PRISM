@@ -1,0 +1,913 @@
+/**
+ * OutlinerPanel.js - Hierarchical dataset browser panel
+ *
+ * Uses Fancytree for dataset management with:
+ * - Dataset selection triggering active dataset change
+ * - Drag-to-reorder support
+ * - Search/filter functionality
+ * - Dark theme styling matching Prism design
+ * - Dockable/floating panel via jQuery UI
+ *
+ * @license MIT
+ */
+
+import { eventBus } from '../../utils/EventBus.js';
+import { projectManager, ProjectEvents } from '../../project/ProjectManager.js';
+import { DataSpec } from '../../project/Dataset.js';
+import { createLogger } from '../../utils/Logger.js';
+
+const log = createLogger('OutlinerPanel');
+
+/**
+ * OutlinerPanel - Hierarchical dataset browser
+ */
+export class OutlinerPanel {
+    /**
+     * @param {HTMLElement} container - Container to append panel to
+     */
+    constructor(container) {
+        this.container = container;
+        this.visible = false;
+        this.fancytree = null;
+        this.searchTimeout = null;
+
+        this._createPanel();
+        this._injectStyles();
+        this._bindEvents();
+
+        log.info('OutlinerPanel created');
+    }
+
+    /**
+     * Create panel DOM structure
+     * @private
+     */
+    _createPanel() {
+        this.panel = document.createElement('div');
+        this.panel.className = 'outliner-panel';
+        this.panel.id = 'outliner-panel';
+        this.panel.style.cssText = `
+            position: fixed;
+            left: 10px;
+            top: 40px;
+            width: 280px;
+            min-height: 200px;
+            max-height: 500px;
+            background: rgba(20, 20, 35, 0.95);
+            border: 1px solid #333355;
+            border-radius: 4px;
+            display: none;
+            flex-direction: column;
+            z-index: 1001;
+            box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+            backdrop-filter: blur(10px);
+            font-family: 'Play', sans-serif;
+            font-size: 12px;
+        `;
+
+        // Header with title and close button
+        const header = document.createElement('div');
+        header.className = 'outliner-panel-header';
+        header.style.cssText = `
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 10px 12px;
+            background: rgba(30, 30, 50, 0.9);
+            border-bottom: 1px solid #333355;
+            border-radius: 4px 4px 0 0;
+            cursor: move;
+        `;
+        header.innerHTML = `
+            <span style="color: #4fc3f7; font-weight: normal; letter-spacing: 1px;">Outliner</span>
+            <button class="outliner-close-btn" style="
+                background: none;
+                border: none;
+                color: #888;
+                cursor: pointer;
+                font-size: 16px;
+                padding: 0 4px;
+                line-height: 1;
+            ">&times;</button>
+        `;
+        this.panel.appendChild(header);
+
+        // Close button handler
+        header.querySelector('.outliner-close-btn').addEventListener('click', () => this.hide());
+
+        // Toolbar with search
+        const toolbar = document.createElement('div');
+        toolbar.className = 'outliner-toolbar';
+        toolbar.style.cssText = `
+            display: flex;
+            align-items: center;
+            padding: 8px;
+            background: rgba(25, 25, 40, 0.5);
+            border-bottom: 1px solid #333355;
+            gap: 6px;
+        `;
+
+        // Search input
+        this.searchInput = document.createElement('input');
+        this.searchInput.type = 'text';
+        this.searchInput.placeholder = 'Search datasets...';
+        this.searchInput.style.cssText = `
+            flex: 1;
+            padding: 6px 10px;
+            background: rgba(15, 15, 25, 0.8);
+            border: 1px solid #333355;
+            border-radius: 3px;
+            color: #b0b0c0;
+            font-size: 11px;
+            outline: none;
+        `;
+        this.searchInput.addEventListener('input', () => this._onSearch());
+        this.searchInput.addEventListener('focus', () => {
+            this.searchInput.style.borderColor = '#4fc3f7';
+        });
+        this.searchInput.addEventListener('blur', () => {
+            this.searchInput.style.borderColor = '#333355';
+        });
+        toolbar.appendChild(this.searchInput);
+
+        // Clear search button
+        const clearBtn = document.createElement('button');
+        clearBtn.innerHTML = '&times;';
+        clearBtn.title = 'Clear search';
+        clearBtn.style.cssText = `
+            background: none;
+            border: none;
+            color: #666;
+            cursor: pointer;
+            font-size: 14px;
+            padding: 4px 6px;
+        `;
+        clearBtn.addEventListener('click', () => {
+            this.searchInput.value = '';
+            this._onSearch();
+        });
+        toolbar.appendChild(clearBtn);
+
+        this.panel.appendChild(toolbar);
+
+        // Tree container
+        this.treeContainer = document.createElement('div');
+        this.treeContainer.className = 'outliner-tree-container';
+        this.treeContainer.style.cssText = `
+            flex: 1;
+            overflow-y: auto;
+            padding: 8px;
+            min-height: 120px;
+        `;
+
+        // Tree element (Fancytree will attach here)
+        this.treeElement = document.createElement('div');
+        this.treeElement.id = 'outliner-tree';
+        this.treeContainer.appendChild(this.treeElement);
+
+        this.panel.appendChild(this.treeContainer);
+
+        // Footer with dataset count
+        this.footer = document.createElement('div');
+        this.footer.style.cssText = `
+            padding: 8px 12px;
+            border-top: 1px solid #333355;
+            font-size: 10px;
+            color: #666;
+            background: rgba(25, 25, 40, 0.5);
+            border-radius: 0 0 4px 4px;
+        `;
+        this.footer.textContent = '0 datasets';
+        this.panel.appendChild(this.footer);
+
+        this.container.appendChild(this.panel);
+    }
+
+    /**
+     * Inject CSS styles for Fancytree dark theme
+     * @private
+     */
+    _injectStyles() {
+        // Check if styles already injected
+        if (document.getElementById('outliner-panel-styles')) return;
+
+        const style = document.createElement('style');
+        style.id = 'outliner-panel-styles';
+        style.textContent = `
+            /* Fancytree Dark Theme for Prism */
+            #outliner-tree {
+                background: transparent;
+                border: none;
+            }
+
+            #outliner-tree .fancytree-container {
+                background: transparent;
+                border: none;
+            }
+
+            #outliner-tree ul.fancytree-container {
+                padding: 0;
+                margin: 0;
+            }
+
+            #outliner-tree ul.fancytree-container ul {
+                padding: 0 0 0 16px;
+                margin: 0;
+            }
+
+            #outliner-tree li {
+                list-style: none;
+                margin: 0;
+            }
+
+            #outliner-tree .fancytree-node {
+                display: flex;
+                align-items: center;
+                padding: 4px 8px;
+                margin: 1px 0;
+                border-radius: 3px;
+                cursor: pointer;
+                transition: background 0.15s;
+            }
+
+            #outliner-tree .fancytree-node:hover {
+                background: rgba(60, 60, 90, 0.3);
+            }
+
+            #outliner-tree .fancytree-active {
+                background: rgba(79, 195, 247, 0.2) !important;
+                border-left: 3px solid #4fc3f7;
+                padding-left: 5px;
+            }
+
+            #outliner-tree .fancytree-selected {
+                background: rgba(100, 100, 150, 0.3);
+            }
+
+            #outliner-tree .fancytree-focused {
+                outline: none;
+            }
+
+            #outliner-tree .fancytree-title {
+                color: #b0b0c0;
+                font-size: 12px;
+                margin-left: 6px;
+                overflow: hidden;
+                text-overflow: ellipsis;
+                white-space: nowrap;
+            }
+
+            #outliner-tree .fancytree-active .fancytree-title {
+                color: #4fc3f7;
+            }
+
+            #outliner-tree .fancytree-expander {
+                color: #666;
+                font-size: 10px;
+                width: 16px;
+                text-align: center;
+            }
+
+            #outliner-tree .fancytree-icon {
+                width: 16px;
+                height: 16px;
+                margin-right: 4px;
+                display: inline-flex;
+                align-items: center;
+                justify-content: center;
+                font-size: 12px;
+            }
+
+            /* Custom icons for data types */
+            #outliner-tree .fancytree-icon.dataspec-volumetric::before {
+                content: '\\25A6';
+                color: #81d4fa;
+            }
+
+            #outliner-tree .fancytree-icon.dataspec-dem::before {
+                content: '\\25B2';
+                color: #a5d6a7;
+            }
+
+            #outliner-tree .fancytree-icon.dataspec-coastlines::before {
+                content: '\\2307';
+                color: #ffcc80;
+            }
+
+            #outliner-tree .fancytree-icon.dataspec-overlay::before {
+                content: '\\25A1';
+                color: #ce93d8;
+            }
+
+            #outliner-tree .fancytree-icon.dataspec-default::before {
+                content: '\\25CF';
+                color: #888;
+            }
+
+            /* Project root icon */
+            #outliner-tree .fancytree-icon.project-root::before {
+                content: '\\1F4C1';
+                font-size: 14px;
+            }
+
+            /* Visibility toggle */
+            .outliner-visibility-toggle {
+                width: 16px;
+                height: 16px;
+                margin-left: auto;
+                cursor: pointer;
+                color: #666;
+                font-size: 10px;
+                opacity: 0.7;
+                transition: opacity 0.15s;
+            }
+
+            .outliner-visibility-toggle:hover {
+                opacity: 1;
+            }
+
+            .outliner-visibility-toggle.visible {
+                color: #4fc3f7;
+            }
+
+            /* Drag and drop indicators */
+            #outliner-tree .fancytree-drag-helper {
+                background: rgba(79, 195, 247, 0.2);
+                border: 1px dashed #4fc3f7;
+                border-radius: 3px;
+                padding: 4px 8px;
+            }
+
+            #outliner-tree .fancytree-drop-target {
+                background: rgba(79, 195, 247, 0.1);
+            }
+
+            #outliner-tree .fancytree-drop-after::after,
+            #outliner-tree .fancytree-drop-before::before {
+                content: '';
+                position: absolute;
+                left: 0;
+                right: 0;
+                height: 2px;
+                background: #4fc3f7;
+            }
+
+            /* Match indicator for search */
+            #outliner-tree .fancytree-match {
+                background: rgba(255, 235, 59, 0.2);
+            }
+
+            #outliner-tree .fancytree-submatch {
+                opacity: 0.7;
+            }
+
+            /* Hide filtered nodes */
+            #outliner-tree .fancytree-hide {
+                display: none;
+            }
+
+            /* Resize handle styling */
+            .outliner-panel .ui-resizable-handle {
+                background: transparent;
+            }
+
+            .outliner-panel .ui-resizable-se {
+                width: 16px;
+                height: 16px;
+                right: 0;
+                bottom: 0;
+                cursor: se-resize;
+            }
+
+            .outliner-panel .ui-resizable-se::after {
+                content: '';
+                position: absolute;
+                right: 4px;
+                bottom: 4px;
+                width: 8px;
+                height: 8px;
+                border-right: 2px solid #444;
+                border-bottom: 2px solid #444;
+            }
+        `;
+        document.head.appendChild(style);
+    }
+
+    /**
+     * Initialize Fancytree (called after jQuery and Fancytree are loaded)
+     * @private
+     */
+    _initFancytree() {
+        if (!window.jQuery || !window.jQuery.fn.fancytree) {
+            log.warn('jQuery or Fancytree not loaded, using fallback tree');
+            this._createFallbackTree();
+            return;
+        }
+
+        const $ = window.jQuery;
+        const self = this;
+
+        // Build initial tree data from ProjectManager
+        const treeData = this._buildTreeData();
+
+        // Initialize Fancytree
+        $(this.treeElement).fancytree({
+            source: treeData,
+            selectMode: 1, // Single selection
+            clickFolderMode: 4, // Activate and expand on click
+            icon: (event, data) => {
+                // Custom icon class based on data type
+                const node = data.node;
+                if (node.data.isRoot) {
+                    return 'project-root';
+                } else if (node.data.dataSpec === DataSpec.VOLUMETRIC_3D) {
+                    return 'dataspec-volumetric';
+                } else if (node.data.dataSpec === DataSpec.DEM_3D) {
+                    return 'dataspec-dem';
+                } else if (node.data.dataSpec === DataSpec.COASTLINES) {
+                    return 'dataspec-coastlines';
+                } else if (node.data.dataSpec === DataSpec.OVERLAY_2D) {
+                    return 'dataspec-overlay';
+                }
+                return 'dataspec-default';
+            },
+            activate: (event, data) => {
+                // Node activated (clicked)
+                const node = data.node;
+                if (!node.data.isRoot && node.data.datasetId) {
+                    self._onDatasetSelected(node.data.datasetId);
+                }
+            },
+            renderNode: (event, data) => {
+                // Custom render for visibility toggle
+                const node = data.node;
+                if (!node.data.isRoot && node.data.datasetId) {
+                    const $span = $(node.span);
+
+                    // Remove existing toggle if any
+                    $span.find('.outliner-visibility-toggle').remove();
+
+                    // Add visibility toggle
+                    const dataset = projectManager.getDataset(node.data.datasetId);
+                    const isVisible = dataset ? dataset.visualization.visible : true;
+                    const $toggle = $(`<span class="outliner-visibility-toggle ${isVisible ? 'visible' : ''}" title="Toggle visibility">&#128065;</span>`);
+
+                    $toggle.on('click', (e) => {
+                        e.stopPropagation();
+                        self._toggleDatasetVisibility(node.data.datasetId);
+                    });
+
+                    $span.find('.fancytree-title').after($toggle);
+                }
+            },
+            extensions: ['filter', 'dnd5'],
+            filter: {
+                autoApply: true,
+                autoExpand: true,
+                counter: false,
+                fuzzy: true,
+                highlight: true,
+                mode: 'hide'
+            },
+            dnd5: {
+                autoExpandMS: 400,
+                preventForeignNodes: true,
+                preventNonNodes: true,
+                preventRecursion: true,
+                preventVoidMoves: true,
+                dragStart: (node, data) => {
+                    // Allow dragging datasets (not root)
+                    return !node.data.isRoot;
+                },
+                dragEnter: (node, data) => {
+                    // Allow dropping on root or between datasets
+                    return node.data.isRoot ? ['over'] : ['before', 'after'];
+                },
+                dragDrop: (node, data) => {
+                    // Handle reorder
+                    self._onDatasetReorder(data.otherNode, node, data.hitMode);
+                }
+            }
+        });
+
+        this.fancytree = $.ui.fancytree.getTree(this.treeElement);
+
+        // Make panel draggable and resizable with jQuery UI
+        if ($.fn.draggable && $.fn.resizable) {
+            $(this.panel).draggable({
+                handle: '.outliner-panel-header',
+                containment: 'window'
+            }).resizable({
+                handles: 'se',
+                minWidth: 200,
+                minHeight: 150,
+                maxWidth: 500,
+                maxHeight: 600
+            });
+        }
+
+        log.info('Fancytree initialized');
+    }
+
+    /**
+     * Create fallback tree without Fancytree (vanilla JS)
+     * @private
+     */
+    _createFallbackTree() {
+        this.treeElement.innerHTML = '';
+        this.treeElement.className = 'outliner-fallback-tree';
+
+        // Create simple list
+        const list = document.createElement('ul');
+        list.style.cssText = `
+            list-style: none;
+            padding: 0;
+            margin: 0;
+        `;
+
+        const datasets = projectManager.getAllDatasets();
+        const activeId = projectManager.activeDatasetId;
+
+        if (datasets.length === 0) {
+            const emptyItem = document.createElement('li');
+            emptyItem.style.cssText = `
+                padding: 20px;
+                text-align: center;
+                color: #666;
+                font-style: italic;
+            `;
+            emptyItem.textContent = 'No datasets loaded';
+            list.appendChild(emptyItem);
+        } else {
+            datasets.forEach(dataset => {
+                const item = document.createElement('li');
+                const isActive = dataset.id === activeId;
+                item.style.cssText = `
+                    display: flex;
+                    align-items: center;
+                    padding: 6px 10px;
+                    margin: 2px 0;
+                    border-radius: 3px;
+                    cursor: pointer;
+                    background: ${isActive ? 'rgba(79, 195, 247, 0.2)' : 'transparent'};
+                    border-left: ${isActive ? '3px solid #4fc3f7' : '3px solid transparent'};
+                `;
+                item.dataset.id = dataset.id;
+
+                // Icon based on dataSpec
+                const icon = document.createElement('span');
+                let iconColor = '#888';
+                let iconChar = '\u25CF';
+
+                if (dataset.dataSpec === DataSpec.VOLUMETRIC_3D) {
+                    iconColor = '#81d4fa';
+                    iconChar = '\u25A6';
+                } else if (dataset.dataSpec === DataSpec.DEM_3D) {
+                    iconColor = '#a5d6a7';
+                    iconChar = '\u25B2';
+                } else if (dataset.dataSpec === DataSpec.COASTLINES) {
+                    iconColor = '#ffcc80';
+                    iconChar = '\u2307';
+                } else if (dataset.dataSpec === DataSpec.OVERLAY_2D) {
+                    iconColor = '#ce93d8';
+                    iconChar = '\u25A1';
+                }
+
+                icon.style.cssText = `
+                    width: 16px;
+                    margin-right: 8px;
+                    color: ${iconColor};
+                `;
+                icon.textContent = iconChar;
+                item.appendChild(icon);
+
+                // Name
+                const name = document.createElement('span');
+                name.style.cssText = `
+                    flex: 1;
+                    color: ${isActive ? '#4fc3f7' : '#b0b0c0'};
+                    overflow: hidden;
+                    text-overflow: ellipsis;
+                    white-space: nowrap;
+                `;
+                name.textContent = dataset.name;
+                name.title = dataset.name;
+                item.appendChild(name);
+
+                // Visibility toggle
+                const toggle = document.createElement('span');
+                toggle.className = 'outliner-visibility-toggle' + (dataset.visualization.visible ? ' visible' : '');
+                toggle.style.cssText = `
+                    margin-left: auto;
+                    cursor: pointer;
+                    color: ${dataset.visualization.visible ? '#4fc3f7' : '#666'};
+                `;
+                toggle.innerHTML = '&#128065;';
+                toggle.title = 'Toggle visibility';
+                toggle.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    this._toggleDatasetVisibility(dataset.id);
+                });
+                item.appendChild(toggle);
+
+                // Click to select
+                item.addEventListener('click', () => {
+                    this._onDatasetSelected(dataset.id);
+                });
+
+                // Hover effect
+                item.addEventListener('mouseenter', () => {
+                    if (!isActive) {
+                        item.style.background = 'rgba(60, 60, 90, 0.3)';
+                    }
+                });
+                item.addEventListener('mouseleave', () => {
+                    if (!isActive) {
+                        item.style.background = 'transparent';
+                    }
+                });
+
+                list.appendChild(item);
+            });
+        }
+
+        this.treeElement.appendChild(list);
+        this._updateFooter();
+    }
+
+    /**
+     * Build tree data structure from ProjectManager
+     * @returns {Array} Tree data for Fancytree
+     * @private
+     */
+    _buildTreeData() {
+        const datasets = projectManager.getAllDatasets();
+        const activeId = projectManager.activeDatasetId;
+
+        const children = datasets.map(dataset => ({
+            title: dataset.name,
+            key: dataset.id,
+            active: dataset.id === activeId,
+            data: {
+                datasetId: dataset.id,
+                dataSpec: dataset.dataSpec,
+                visible: dataset.visualization.visible
+            }
+        }));
+
+        return [{
+            title: projectManager.getProjectName(),
+            key: 'project-root',
+            expanded: true,
+            folder: true,
+            data: { isRoot: true },
+            children: children
+        }];
+    }
+
+    /**
+     * Bind event handlers
+     * @private
+     */
+    _bindEvents() {
+        // Project events
+        eventBus.on(ProjectEvents.NEW_PROJECT, () => this._refreshTree());
+        eventBus.on(ProjectEvents.PROJECT_LOADED, () => this._refreshTree());
+        eventBus.on(ProjectEvents.DATASET_ADDED, () => this._refreshTree());
+        eventBus.on(ProjectEvents.DATASET_REMOVED, () => this._refreshTree());
+        eventBus.on(ProjectEvents.ACTIVE_DATASET_CHANGED, ({ datasetId }) => {
+            this._setActiveNode(datasetId);
+        });
+
+        // Keyboard shortcut for filtering (when panel is visible)
+        this.searchInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape') {
+                this.searchInput.value = '';
+                this._onSearch();
+                this.searchInput.blur();
+            }
+        });
+    }
+
+    /**
+     * Handle search input
+     * @private
+     */
+    _onSearch() {
+        clearTimeout(this.searchTimeout);
+        this.searchTimeout = setTimeout(() => {
+            const query = this.searchInput.value.trim();
+
+            if (this.fancytree) {
+                // Use Fancytree filter extension
+                if (query) {
+                    this.fancytree.filterNodes(query, { autoExpand: true });
+                } else {
+                    this.fancytree.clearFilter();
+                }
+            } else {
+                // Fallback: simple filter
+                this._filterFallbackTree(query);
+            }
+        }, 200);
+    }
+
+    /**
+     * Filter fallback tree by search query
+     * @param {string} query
+     * @private
+     */
+    _filterFallbackTree(query) {
+        const items = this.treeElement.querySelectorAll('li[data-id]');
+        const lowerQuery = query.toLowerCase();
+
+        items.forEach(item => {
+            const dataset = projectManager.getDataset(item.dataset.id);
+            if (dataset) {
+                const matches = !query || dataset.name.toLowerCase().includes(lowerQuery);
+                item.style.display = matches ? '' : 'none';
+            }
+        });
+    }
+
+    /**
+     * Handle dataset selection
+     * @param {string} datasetId
+     * @private
+     */
+    _onDatasetSelected(datasetId) {
+        if (projectManager.activeDatasetId !== datasetId) {
+            projectManager.setActiveDataset(datasetId);
+            log.info('Dataset selected:', datasetId);
+        }
+    }
+
+    /**
+     * Toggle dataset visibility
+     * @param {string} datasetId
+     * @private
+     */
+    _toggleDatasetVisibility(datasetId) {
+        const dataset = projectManager.getDataset(datasetId);
+        if (dataset) {
+            const newVisible = !dataset.visualization.visible;
+            dataset.setVisible(newVisible);
+
+            // Update UI
+            if (this.fancytree) {
+                const node = this.fancytree.getNodeByKey(datasetId);
+                if (node) {
+                    node.render(true);
+                }
+            } else {
+                this._refreshTree();
+            }
+
+            log.info(`Dataset visibility toggled: ${dataset.name} -> ${newVisible}`);
+        }
+    }
+
+    /**
+     * Handle dataset reorder via drag and drop
+     * @param {Object} sourceNode - Dragged node
+     * @param {Object} targetNode - Target node
+     * @param {string} hitMode - 'before', 'after', or 'over'
+     * @private
+     */
+    _onDatasetReorder(sourceNode, targetNode, hitMode) {
+        // For now, just log the reorder attempt
+        // Full implementation would update ProjectManager's dataset order
+        log.info('Dataset reorder:', {
+            source: sourceNode.title,
+            target: targetNode.title,
+            hitMode: hitMode
+        });
+
+        // Move the node in the tree
+        if (hitMode === 'over') {
+            sourceNode.moveTo(targetNode, 'child');
+        } else {
+            sourceNode.moveTo(targetNode, hitMode);
+        }
+    }
+
+    /**
+     * Set active node in tree
+     * @param {string} datasetId
+     * @private
+     */
+    _setActiveNode(datasetId) {
+        if (this.fancytree) {
+            const node = this.fancytree.getNodeByKey(datasetId);
+            if (node) {
+                node.setActive(true);
+            }
+        } else {
+            // Fallback: refresh to update styling
+            this._refreshTree();
+        }
+    }
+
+    /**
+     * Refresh the entire tree
+     * @private
+     */
+    _refreshTree() {
+        if (this.fancytree) {
+            const rootNode = this.fancytree.getRootNode();
+            const projectNode = rootNode.getFirstChild();
+
+            if (projectNode) {
+                // Update project name
+                projectNode.setTitle(projectManager.getProjectName());
+
+                // Rebuild children
+                const newData = this._buildTreeData()[0].children;
+                projectNode.removeChildren();
+
+                newData.forEach(childData => {
+                    projectNode.addChildren(childData);
+                });
+
+                projectNode.setExpanded(true);
+            }
+        } else {
+            // Fallback tree
+            this._createFallbackTree();
+        }
+
+        this._updateFooter();
+    }
+
+    /**
+     * Update footer with dataset count
+     * @private
+     */
+    _updateFooter() {
+        const count = projectManager.getDatasetCount();
+        this.footer.textContent = `${count} dataset${count !== 1 ? 's' : ''}`;
+    }
+
+    /**
+     * Show the panel
+     */
+    show() {
+        this.panel.style.display = 'flex';
+        this.visible = true;
+
+        // Initialize Fancytree on first show (after jQuery is loaded)
+        if (!this.fancytree && !this.treeElement.children.length) {
+            this._initFancytree();
+        } else {
+            this._refreshTree();
+        }
+
+        log.info('OutlinerPanel shown');
+    }
+
+    /**
+     * Hide the panel
+     */
+    hide() {
+        this.panel.style.display = 'none';
+        this.visible = false;
+        log.info('OutlinerPanel hidden');
+    }
+
+    /**
+     * Toggle panel visibility
+     * @returns {boolean} New visibility state
+     */
+    toggle() {
+        if (this.visible) {
+            this.hide();
+        } else {
+            this.show();
+        }
+        return this.visible;
+    }
+
+    /**
+     * Check if panel is visible
+     * @returns {boolean}
+     */
+    isVisible() {
+        return this.visible;
+    }
+
+    /**
+     * Dispose of resources
+     */
+    dispose() {
+        if (this.fancytree) {
+            this.fancytree.destroy();
+            this.fancytree = null;
+        }
+
+        if (this.panel && this.panel.parentNode) {
+            this.panel.parentNode.removeChild(this.panel);
+        }
+
+        log.info('OutlinerPanel disposed');
+    }
+}

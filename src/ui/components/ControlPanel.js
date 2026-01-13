@@ -433,6 +433,148 @@ export class ControlPanel {
         this.controls.clear();
         log.info('ControlPanel disposed');
     }
+
+    /**
+     * Update controls based on dataset visualization settings and aptitudes
+     * @param {Object} dataset - The Dataset object to sync with
+     */
+    updateForDataset(dataset) {
+        if (!dataset) {
+            log.warn('updateForDataset called with null dataset');
+            return;
+        }
+
+        log.info(`Updating controls for dataset: ${dataset.name}`);
+
+        // Get visualization aptitudes for this dataset type
+        const aptitudes = dataset.getVisualizationAptitudes();
+
+        // Sync visualization settings to controls
+        const viz = dataset.visualization;
+
+        // Update render mode dropdown options based on aptitudes
+        this._updateDropdownOptions('Render Mode', aptitudes.renderModes.map(m => m.label));
+
+        // Update projection dropdown options based on aptitudes
+        this._updateDropdownOptions('Mode', aptitudes.projections.map(p => p.label));
+
+        // Sync current values
+        if (viz.renderMode) {
+            const modeLabel = viz.renderMode === 'iso' ? 'ISO Surface' : 'MIP';
+            this.setValue('Render Mode', modeLabel);
+        }
+
+        if (viz.projection) {
+            const projLabel = viz.projection === 'planar' ? 'Planar' : 'Spherical';
+            this.setValue('Mode', projLabel);
+        }
+
+        if (viz.thresholdMin !== undefined) {
+            this.setValue('Threshold Min', viz.thresholdMin);
+        }
+
+        if (viz.thresholdMax !== undefined) {
+            this.setValue('Threshold Max', viz.thresholdMax);
+        }
+
+        if (viz.opacity !== undefined) {
+            this.setValue('Opacity', viz.opacity);
+        }
+
+        if (viz.lighting !== undefined) {
+            this.setValue('Lighting', viz.lighting);
+        }
+
+        if (viz.raySteps !== undefined) {
+            this.setValue('Ray Steps', viz.raySteps);
+        }
+
+        // Show/hide folders based on aptitudes
+        const clipFolder = this.getFolder('Geographic Clipping');
+        if (clipFolder) {
+            if (aptitudes.supportsClipping) {
+                clipFolder.element.style.display = '';
+            } else {
+                clipFolder.element.style.display = 'none';
+            }
+        }
+
+        const lassoFolder = this.getFolder('Lasso Tool');
+        if (lassoFolder) {
+            if (aptitudes.supportsLasso) {
+                lassoFolder.element.style.display = '';
+            } else {
+                lassoFolder.element.style.display = 'none';
+            }
+        }
+
+        // Sync clipping values if supported
+        if (aptitudes.supportsClipping && dataset.clipping) {
+            const clip = dataset.clipping;
+            if (clip.geo) {
+                this.setValue('West (°)', clip.geo.west);
+                this.setValue('East (°)', clip.geo.east);
+                this.setValue('South (°)', clip.geo.south);
+                this.setValue('North (°)', clip.geo.north);
+            }
+            if (clip.depth) {
+                this.setValue('Top Depth (km)', clip.depth.top);
+                this.setValue('Bottom Depth (km)', clip.depth.bottom);
+            }
+        }
+
+        log.info(`Controls updated for dataset: ${dataset.name} (${dataset.dataSpec})`);
+    }
+
+    /**
+     * Update dropdown options dynamically
+     * @param {string} name - Control name
+     * @param {Array<string>} options - New option values
+     * @private
+     */
+    _updateDropdownOptions(name, options) {
+        const control = this.controls.get(name);
+        if (!control || control.type !== 'dropdown') return;
+
+        const select = control.element;
+        const currentValue = select.value;
+
+        // Clear existing options
+        select.innerHTML = '';
+
+        // Add new options
+        options.forEach(opt => {
+            const option = document.createElement('option');
+            option.value = opt;
+            option.textContent = opt;
+            if (opt === currentValue) {
+                option.selected = true;
+            }
+            select.appendChild(option);
+        });
+
+        // If current value no longer exists, select first option
+        if (!options.includes(currentValue) && options.length > 0) {
+            select.value = options[0];
+        }
+    }
+
+    /**
+     * Enable or disable a control
+     * @param {string} name - Control name
+     * @param {boolean} enabled - Whether the control should be enabled
+     */
+    setControlEnabled(name, enabled) {
+        const control = this.controls.get(name);
+        if (!control) return;
+
+        const element = control.element;
+        if (element) {
+            element.disabled = !enabled;
+            element.style.opacity = enabled ? '1' : '0.5';
+            element.style.pointerEvents = enabled ? '' : 'none';
+        }
+    }
 }
 
 // ============================================================================
