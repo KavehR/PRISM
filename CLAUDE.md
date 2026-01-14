@@ -34,8 +34,42 @@ When implementing new features or fixing bugs in HTML5/JavaScript code:
 - `src/ui/panels/HistoryPanel.js` - Undo/redo history panel
 - `src/ui/components/ControlPanel.js` - Visualization controls
 
+## Shader Debugging with Spector.js
+When debugging WebGL shader issues (visual artifacts, incorrect rendering, shader compilation errors):
+
+1. **Spector.js is available** at `libs/spectorjs/spector.bundle.js`
+
+2. **To enable Spector.js for debugging**, add this to prism-app.html temporarily:
+   ```html
+   <script src="libs/spectorjs/spector.bundle.js"></script>
+   <script>
+       var spector = new SPECTOR.Spector();
+       spector.displayUI(); // Shows floating UI to capture frames
+   </script>
+   ```
+
+3. **What Spector.js captures**:
+   - All WebGL draw calls in a frame
+   - Shader source code (vertex + fragment)
+   - Uniform values at each draw call
+   - Texture states and framebuffer contents
+   - WebGL state (blending, depth test, etc.)
+
+4. **Common shader debugging workflow**:
+   - Add Spector.js script to the page
+   - Use Playwright to navigate and trigger the problematic rendering
+   - Click "Capture" in Spector UI (or call `spector.captureNextFrame()`)
+   - Analyze the captured frame for shader issues
+   - Check uniform values, texture bindings, and draw call order
+
+5. **Shader files location**:
+   - `src/rendering/shaders/volume.vert` - Volume vertex shader
+   - `src/rendering/shaders/volume.frag` - Volume fragment shader (ISO/MIP modes)
+   - `src/rendering/shaders/coastline.vert/.frag` - Coastline shaders
+
 ## Architecture Notes
 - VolumeRenderer visibility is controlled via `setProjection()`, not `.visible`
 - CoastlineRenderer visibility is controlled via `setVisible()` method
 - Datasets are managed by ProjectManager singleton
 - EventBus is used for component communication
+- Volume shaders use raymarching for ISO-surface and MIP rendering

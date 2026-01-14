@@ -109,6 +109,7 @@ world_temp_v6_final.html
 !.gitkeep
 !lib/
 !lib/**/*
+!libs/spectorjs/*.js
 !assets/data/.gitkeep
 
 # ============================================================================
