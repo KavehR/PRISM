@@ -35,7 +35,7 @@ When implementing new features or fixing bugs in HTML5/JavaScript code:
 - `src/ui/components/ControlPanel.js` - Visualization controls
 
 ## Shader Debugging with Spector.js
-When debugging WebGL shader issues (visual artifacts, incorrect rendering, shader compilation errors):
+**IMPORTANT**: When ANY rendering issue occurs (visual artifacts, incorrect output, black screen, missing geometry, wrong colors, shader errors), proactively use Spector.js to capture a frame and inspect the WebGL state before asking the user for more details.
 
 1. **Spector.js is available** at `libs/spectorjs/spector.bundle.js`
 
