@@ -16,7 +16,9 @@ const log = createLogger('Dataset');
  */
 export const DataSpec = {
     VOLUMETRIC_3D: '3D Volumetric',  // ISO-Surface and MIP rendering
-    DEM_3D: '3D DEM',                 // Surface/terrain visualization (future)
+    DEM_3D: '3D DEM',                 // Surface/terrain visualization (legacy)
+    DEM_TILED: 'Tiled DEM',          // Tiled DEM with streaming
+    TRACKING_DATA: 'Tracking Data',   // GPS/tracking trajectory data
     COASTLINES: 'Coastlines',         // 2D overlay coastline data
     OVERLAY_2D: '2D Overlay'          // Generic 2D overlay (future)
 };
@@ -101,6 +103,39 @@ export class Dataset {
         // Lasso clipping data (if any)
         this.lassoClipping = options.lassoClipping || null;
 
+        // Tiled DEM metadata (for DEM_TILED type)
+        this.tileMetadata = {
+            folder: '',
+            metadataUrl: '',
+            maxZoom: 9,
+            tileSize: 256,
+            bounds: null,      // { minX, maxX, minY, maxY }
+            statistics: null,  // { mean, stdDev, min, max }
+            gradientStops: [], // Color gradient stops
+            rescaleY: 1.0,     // Vertical exaggeration
+            ...options.tileMetadata
+        };
+
+        // Tracking data metadata (for TRACKING_DATA type)
+        this.trackingMetadata = {
+            csvUrl: '',
+            columnMapping: {}, // { lat: 'Latitude', lon: 'Longitude', ... }
+            hierarchy: {},     // { country: [individuals] }
+            timeRange: { min: 0, max: 0 },
+            artifactFilter: null,
+            individualColors: {},
+            ...options.trackingMetadata
+        };
+
+        // Comparison settings for curtain comparison
+        this.comparison = {
+            enabled: false,
+            compareWith: null,    // Dataset ID to compare with
+            clipSide: 0,          // +1 right, -1 left
+            clipValue: 0.5,       // 0-1 slider position
+            ...options.comparison
+        };
+
         // Per-dataset history manager (will be set by ProjectManager)
         this.historyManager = null;
 
@@ -146,6 +181,41 @@ export class Dataset {
                     supportsLasso: false,
                     supportsTrilinear: false,
                     supportsLighting: true
+                };
+            case DataSpec.DEM_TILED:
+                return {
+                    renderModes: [
+                        { value: 'surface', label: 'Surface' },
+                        { value: 'wireframe', label: 'Wireframe' }
+                    ],
+                    projections: [
+                        { value: 'planar', label: 'Planar' }
+                    ],
+                    supportsClipping: false,
+                    supportsLasso: false,
+                    supportsTrilinear: false,
+                    supportsLighting: true,
+                    supportsGradient: true,
+                    supportsComparison: true,
+                    supportsTileStreaming: true
+                };
+            case DataSpec.TRACKING_DATA:
+                return {
+                    renderModes: [
+                        { value: 'lines', label: 'Trajectory Lines' },
+                        { value: 'points', label: 'Points Only' },
+                        { value: 'fatlines', label: 'Fat Lines' }
+                    ],
+                    projections: [
+                        { value: 'planar', label: 'Planar' }
+                    ],
+                    supportsClipping: false,
+                    supportsLasso: false,
+                    supportsTrilinear: false,
+                    supportsLighting: false,
+                    supportsAnimation: true,
+                    supportsTimeline: true,
+                    supportsHierarchy: true
                 };
             case DataSpec.COASTLINES:
                 return {
@@ -281,6 +351,9 @@ export class Dataset {
                 depth: { ...this.clipping.depth }
             },
             lassoClipping: this.lassoClipping ? { ...this.lassoClipping } : null,
+            tileMetadata: { ...this.tileMetadata },
+            trackingMetadata: { ...this.trackingMetadata },
+            comparison: { ...this.comparison },
             history: this.historyManager ? this.historyManager.serialize() : null
         };
     }
@@ -299,7 +372,10 @@ export class Dataset {
             dataMetadata: data.dataMetadata,
             visualization: data.visualization,
             clipping: data.clipping,
-            lassoClipping: data.lassoClipping
+            lassoClipping: data.lassoClipping,
+            tileMetadata: data.tileMetadata,
+            trackingMetadata: data.trackingMetadata,
+            comparison: data.comparison
         });
 
         // History will be restored by ProjectManager after DatasetHistoryManager is attached

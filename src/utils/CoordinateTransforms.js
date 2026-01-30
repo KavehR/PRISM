@@ -377,6 +377,239 @@ export function inverseLerp(a, b, value) {
 }
 
 // ============================================================================
+// TILED DEM COORDINATE CONVERSIONS
+// ============================================================================
+
+/**
+ * Convert lat/lon to scene coordinates for tiled DEM display
+ * Matches the yelkouan_tracking.html birdLatLonToScene function
+ *
+ * @param {number} lat - Latitude in degrees
+ * @param {number} lon - Longitude in degrees
+ * @param {number} altitude - Altitude in meters (optional, for Z offset)
+ * @param {Object} metadata - DEM metadata { width, height, minX, maxX, minY, maxY, resX, resY }
+ * @param {number} zoom - Current zoom level
+ * @param {Object} offset - Current pan offset { x, y }
+ * @param {number} planeSize - Size of the rendering plane
+ * @param {number} [tileSize=256] - Size of each tile
+ * @param {number} [rescaleY=1] - Vertical exaggeration factor
+ * @returns {Object} { x, y, z } in scene coordinates
+ */
+export function latLonToTiledScene(lat, lon, altitude, metadata, zoom, offset, planeSize, tileSize = 256, rescaleY = 1) {
+    const origW = metadata.width;
+    const origH = metadata.height;
+    const mosaicSize = tileSize * Math.pow(2, zoom);
+
+    // Scale factor for current zoom
+    const scale = mosaicSize / origW;
+    const scaledH = origH * scale;
+    const offsetY = (mosaicSize - scaledH) / 2;
+
+    // Convert lat/lon to dataset-space indices
+    let col = (lon - metadata.minX) / metadata.resX;
+    let row = (lat - metadata.maxY) / metadata.resY;
+
+    // Wrap indices
+    col = ((col % origW) + origW) % origW;
+    row = ((row % origH) + origH) % origH;
+
+    // Convert to mosaic pixel coordinates
+    const pixelX = col * scale;
+    const pixelY = row * scale + offsetY;
+
+    // Apply pan offset and center on plane
+    const halfPlane = planeSize / 2;
+    const x = pixelX + offset.x - halfPlane;
+    const z = pixelY + offset.y - halfPlane;
+
+    // Altitude to Y with rescaling
+    const y = (altitude / 1000) * rescaleY;
+
+    return { x, y, z };
+}
+
+/**
+ * Convert scene coordinates back to lat/lon for tiled DEM
+ *
+ * @param {number} x - Scene X coordinate
+ * @param {number} z - Scene Z coordinate
+ * @param {Object} metadata - DEM metadata
+ * @param {number} zoom - Current zoom level
+ * @param {Object} offset - Current pan offset { x, y }
+ * @param {number} planeSize - Size of the rendering plane
+ * @param {number} [tileSize=256] - Size of each tile
+ * @returns {Object} { lat, lon }
+ */
+export function tiledSceneToLatLon(x, z, metadata, zoom, offset, planeSize, tileSize = 256) {
+    const origW = metadata.width;
+    const origH = metadata.height;
+    const mosaicSize = tileSize * Math.pow(2, zoom);
+
+    const scale = mosaicSize / origW;
+    const scaledH = origH * scale;
+    const offsetY = (mosaicSize - scaledH) / 2;
+
+    const halfPlane = planeSize / 2;
+
+    // Reverse the scene transformation
+    const pixelX = x - offset.x + halfPlane;
+    const pixelY = z - offset.y + halfPlane;
+
+    // Wrap horizontally across full mosaic
+    const wrappedX = ((pixelX % mosaicSize) + mosaicSize) % mosaicSize;
+
+    // Wrap vertically within data band
+    const wrappedY = ((pixelY - offsetY) % scaledH + scaledH) % scaledH + offsetY;
+
+    // Convert to dataset-space indices
+    let col = wrappedX / scale;
+    let row = (wrappedY - offsetY) / scale;
+
+    // Wrap into dataset bounds
+    col = ((col % origW) + origW) % origW;
+    row = ((row % origH) + origH) % origH;
+
+    // Convert to lat/lon
+    const lon = metadata.minX + col * metadata.resX;
+    const lat = metadata.maxY + row * metadata.resY;
+
+    return { lat, lon };
+}
+
+/**
+ * Convert lat/lon to mosaic pixel coordinates for tile lookup
+ *
+ * @param {number} lat - Latitude in degrees
+ * @param {number} lon - Longitude in degrees
+ * @param {Object} metadata - DEM metadata
+ * @param {number} zoom - Current zoom level
+ * @param {number} [tileSize=256] - Size of each tile
+ * @returns {Object} { pixelX, pixelY }
+ */
+export function latLonToMosaicPixel(lat, lon, metadata, zoom, tileSize = 256) {
+    const origW = metadata.width;
+    const origH = metadata.height;
+    const mosaicSize = tileSize * Math.pow(2, zoom);
+
+    const scale = mosaicSize / origW;
+    const scaledH = origH * scale;
+    const offsetY = (mosaicSize - scaledH) / 2;
+
+    // Raw dataset-space indices
+    let col = (lon - metadata.minX) / metadata.resX;
+    let row = (lat - metadata.maxY) / metadata.resY;
+
+    // Wrap indices
+    col = ((col % origW) + origW) % origW;
+    row = ((row % origH) + origH) % origH;
+
+    const pixelX = col * scale;
+    const pixelY = row * scale + offsetY;
+
+    return { pixelX, pixelY };
+}
+
+/**
+ * Convert mosaic pixel coordinates to lat/lon
+ *
+ * @param {number} pixelX - Mosaic X pixel
+ * @param {number} pixelY - Mosaic Y pixel
+ * @param {Object} metadata - DEM metadata
+ * @param {number} zoom - Current zoom level
+ * @param {number} [tileSize=256] - Size of each tile
+ * @returns {Object} { lat, lon }
+ */
+export function mosaicPixelToLatLon(pixelX, pixelY, metadata, zoom, tileSize = 256) {
+    const origW = metadata.width;
+    const origH = metadata.height;
+    const mosaicSize = tileSize * Math.pow(2, zoom);
+
+    const scale = mosaicSize / origW;
+    const scaledH = origH * scale;
+    const offsetY = (mosaicSize - scaledH) / 2;
+
+    // Wrap horizontally
+    const wrappedX = ((pixelX % mosaicSize) + mosaicSize) % mosaicSize;
+
+    // Wrap vertically within data band
+    const wrappedY = ((pixelY - offsetY) % scaledH + scaledH) % scaledH + offsetY;
+
+    // Dataset-space indices
+    let col = wrappedX / scale;
+    let row = (wrappedY - offsetY) / scale;
+
+    // Wrap
+    col = ((col % origW) + origW) % origW;
+    row = ((row % origH) + origH) % origH;
+
+    const lon = metadata.minX + col * metadata.resX;
+    const lat = metadata.maxY + row * metadata.resY;
+
+    return { lat, lon };
+}
+
+/**
+ * Calculate visible tile range for given view parameters
+ *
+ * @param {number} zoom - Current zoom level
+ * @param {Object} offset - Pan offset { x, y }
+ * @param {number} planeSize - Size of rendering plane
+ * @param {number} [tileSize=256] - Tile size
+ * @returns {Object} { startX, endX, startY, endY, numTiles }
+ */
+export function calculateVisibleTileRange(zoom, offset, planeSize, tileSize = 256) {
+    const numTiles = Math.pow(2, zoom);
+    const startX = Math.floor(-offset.x / tileSize);
+    const startY = Math.floor(-offset.y / tileSize);
+    const endX = Math.ceil((planeSize - offset.x) / tileSize);
+    const endY = Math.ceil((planeSize - offset.y) / tileSize);
+
+    return { startX, endX, startY, endY, numTiles };
+}
+
+/**
+ * Calculate tile bounds with metadata validation
+ *
+ * @param {Object} metadata - DEM metadata
+ * @param {number} zoom - Current zoom level
+ * @param {number} maxZoom - Maximum zoom level
+ * @param {number} [tileSize=256] - Tile size
+ * @returns {Object} { validTxMin, validTxMax, validTyMin, validTyMax, dataExists }
+ */
+export function calculateValidTileBounds(metadata, zoom, maxZoom, tileSize = 256) {
+    if (!metadata || !metadata.width || !metadata.height) {
+        return { validTxMin: 0, validTxMax: 0, validTyMin: 0, validTyMax: 0, dataExists: false };
+    }
+
+    if (zoom > maxZoom) {
+        return { validTxMin: 0, validTxMax: 0, validTyMin: 0, validTyMax: 0, dataExists: false };
+    }
+
+    const origW = metadata.width;
+    const origH = metadata.height;
+    const n = Math.pow(2, zoom);
+    const mosaicSize = tileSize * n;
+
+    const scale = zoom < maxZoom
+        ? Math.min(1.0, mosaicSize / origW, mosaicSize / origH)
+        : Math.min(mosaicSize / origW, mosaicSize / origH);
+
+    const sw = origW * scale;
+    const sh = origH * scale;
+    const offX = (mosaicSize - sw) / 2;
+    const offY = (mosaicSize - sh) / 2;
+
+    const validTxMin = Math.max(0, Math.floor(offX / tileSize));
+    const validTxMax = Math.min(n - 1, Math.floor((offX + sw - 1) / tileSize));
+    const validTyMin = Math.max(0, Math.floor(offY / tileSize));
+    const validTyMax = Math.min(n - 1, Math.floor((offY + sh - 1) / tileSize));
+
+    const dataExists = validTxMin <= validTxMax && validTyMin <= validTyMax;
+
+    return { validTxMin, validTxMax, validTyMin, validTyMax, dataExists };
+}
+
+// ============================================================================
 // EXAMPLE USAGE
 // ============================================================================
 

@@ -1,0 +1,411 @@
+/**
+ * TrackingDataLoader.js - CSV tracking data loader with artifact filtering
+ *
+ * Parses CSV tracking data (GPS trajectories) with:
+ * - Configurable column mapping
+ * - Artifact filtering for bad GPS points
+ * - Data organization by country/individual
+ * - Timestamp parsing (ISO and DD/MM/YYYY formats)
+ */
+
+import { createLogger } from '../../utils/Logger.js';
+
+const log = createLogger('TrackingDataLoader');
+
+/**
+ * Default column mapping for tracking CSV files
+ */
+export const DEFAULT_COLUMN_MAPPING = {
+    dataset: 'dataset',
+    deviceId: 'device_id',
+    datetime: 'UTC_datetime',
+    latitude: 'Latitude',
+    longitude: 'Longitude',
+    altitude: 'Altitude_m',
+    speed: 'speed_km_h',
+    direction: 'direction_deg'
+};
+
+/**
+ * Color palette for individual tracks
+ */
+export const TRACK_COLOR_PALETTE = [
+    '#FF6B6B', '#4ECDC4', '#45B7D1', '#FFA07A',
+    '#98D8C8', '#F7DC6F', '#BB8FCE', '#82E0AA',
+    '#F8B500', '#00CED1'
+];
+
+/**
+ * TrackingDataLoader class
+ */
+export class TrackingDataLoader {
+    /**
+     * Create a TrackingDataLoader
+     * @param {Object} [options] - Configuration options
+     * @param {Object} [options.columnMapping] - Column name mapping
+     * @param {Function} [options.artifactFilter] - Custom artifact filter function
+     */
+    constructor(options = {}) {
+        this.columnMapping = {
+            ...DEFAULT_COLUMN_MAPPING,
+            ...options.columnMapping
+        };
+
+        this.artifactFilter = options.artifactFilter || this._defaultArtifactFilter;
+
+        // Data storage
+        this.allData = [];
+        this.dataByCountry = {};
+        this.dataByIndividual = {};
+        this.individualColors = {};
+
+        // Time range
+        this.globalMinTime = Infinity;
+        this.globalMaxTime = -Infinity;
+
+        // Statistics
+        this.totalRecords = 0;
+        this.filteredRecords = 0;
+
+        log.info('TrackingDataLoader created');
+    }
+
+    /**
+     * Load tracking data from CSV URL
+     * @param {string} url - CSV file URL
+     * @returns {Promise<boolean>} Success status
+     */
+    async load(url) {
+        try {
+            log.info(`Loading tracking data from: ${url}`);
+
+            const response = await fetch(url);
+            if (!response.ok) {
+                throw new Error(`HTTP ${response.status}`);
+            }
+
+            const text = await response.text();
+            return this.parseCSV(text);
+        } catch (error) {
+            log.error('Failed to load tracking data:', error);
+            return false;
+        }
+    }
+
+    /**
+     * Parse CSV text data
+     * @param {string} csvText - Raw CSV text
+     * @returns {boolean} Success status
+     */
+    parseCSV(csvText) {
+        // Reset data
+        this.allData = [];
+        this.dataByCountry = {};
+        this.dataByIndividual = {};
+        this.individualColors = {};
+        this.globalMinTime = Infinity;
+        this.globalMaxTime = -Infinity;
+        this.totalRecords = 0;
+        this.filteredRecords = 0;
+
+        const lines = csvText.trim().split('\n');
+        if (lines.length < 2) {
+            log.warn('CSV has no data rows');
+            return false;
+        }
+
+        // Parse headers
+        const headers = lines[0].split(',').map(h => h.replace(/"/g, '').trim());
+        const columnIndices = this._getColumnIndices(headers);
+
+        // Parse data rows
+        for (let i = 1; i < lines.length; i++) {
+            const values = this._parseCsvLine(lines[i]);
+            if (values.length < headers.length) continue;
+
+            this.totalRecords++;
+
+            // Extract values
+            const lat = parseFloat(values[columnIndices.latitude]);
+            const lon = parseFloat(values[columnIndices.longitude]);
+
+            if (isNaN(lat) || isNaN(lon)) continue;
+
+            // Apply artifact filter
+            if (this.artifactFilter && this.artifactFilter(lat, lon)) {
+                this.filteredRecords++;
+                continue;
+            }
+
+            const dataset = values[columnIndices.dataset] || 'Unknown';
+            const deviceId = values[columnIndices.deviceId] || 'Unknown';
+            const datetime = values[columnIndices.datetime] || '';
+
+            // Parse timestamp
+            const timestamp = this._parseTimestamp(datetime);
+            if (timestamp === null) continue;
+
+            const record = {
+                dataset,
+                deviceId,
+                datetime,
+                timestamp,
+                lat,
+                lon,
+                alt: parseFloat(values[columnIndices.altitude]) || 0,
+                speed: parseFloat(values[columnIndices.speed]) || 0,
+                direction: parseFloat(values[columnIndices.direction]) || 0
+            };
+
+            this.allData.push(record);
+
+            // Organize by country/dataset
+            if (!this.dataByCountry[dataset]) {
+                this.dataByCountry[dataset] = [];
+            }
+            this.dataByCountry[dataset].push(record);
+
+            // Organize by individual
+            const individualKey = `${dataset}_${deviceId}`;
+            if (!this.dataByIndividual[individualKey]) {
+                this.dataByIndividual[individualKey] = {
+                    dataset,
+                    deviceId,
+                    records: [],
+                    visible: true
+                };
+            }
+            this.dataByIndividual[individualKey].records.push(record);
+
+            // Update time range
+            if (timestamp < this.globalMinTime) this.globalMinTime = timestamp;
+            if (timestamp > this.globalMaxTime) this.globalMaxTime = timestamp;
+        }
+
+        // Sort records by timestamp
+        for (const key in this.dataByIndividual) {
+            this.dataByIndividual[key].records.sort((a, b) => a.timestamp - b.timestamp);
+        }
+
+        // Assign colors
+        let colorIdx = 0;
+        for (const key in this.dataByIndividual) {
+            this.individualColors[key] = TRACK_COLOR_PALETTE[colorIdx % TRACK_COLOR_PALETTE.length];
+            colorIdx++;
+        }
+
+        log.info(`Loaded ${this.allData.length} records (${this.filteredRecords} filtered), ` +
+                 `${Object.keys(this.dataByIndividual).length} individuals`);
+
+        return true;
+    }
+
+    /**
+     * Get column indices from headers
+     * @param {string[]} headers
+     * @returns {Object}
+     * @private
+     */
+    _getColumnIndices(headers) {
+        const indices = {};
+        for (const [key, columnName] of Object.entries(this.columnMapping)) {
+            indices[key] = headers.indexOf(columnName);
+            if (indices[key] === -1) {
+                log.warn(`Column not found: ${columnName}`);
+                indices[key] = 0; // Fallback
+            }
+        }
+        return indices;
+    }
+
+    /**
+     * Parse a single CSV line handling quoted values
+     * @param {string} line
+     * @returns {string[]}
+     * @private
+     */
+    _parseCsvLine(line) {
+        return line.split(',').map(v => v.replace(/"/g, '').trim());
+    }
+
+    /**
+     * Parse timestamp from various formats
+     * @param {string} datetime
+     * @returns {number|null} Unix timestamp in milliseconds
+     * @private
+     */
+    _parseTimestamp(datetime) {
+        if (!datetime) return null;
+
+        // Try ISO format first
+        let timestamp = new Date(datetime).getTime();
+
+        if (!isNaN(timestamp)) {
+            return timestamp;
+        }
+
+        // Try DD/MM/YYYY HH:MM format
+        const match = datetime.match(/(\d{2})\/(\d{2})\/(\d{4})\s+(\d{2}):(\d{2})/);
+        if (match) {
+            const [, day, month, year, hour, minute] = match;
+            timestamp = new Date(year, month - 1, day, hour, minute).getTime();
+            if (!isNaN(timestamp)) {
+                return timestamp;
+            }
+        }
+
+        // Try YYYY/MM/DD format
+        const match2 = datetime.match(/(\d{4})\/(\d{2})\/(\d{2})\s+(\d{2}):(\d{2})/);
+        if (match2) {
+            const [, year, month, day, hour, minute] = match2;
+            timestamp = new Date(year, month - 1, day, hour, minute).getTime();
+            if (!isNaN(timestamp)) {
+                return timestamp;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Default artifact filter - removes obvious GPS errors
+     * @param {number} lat
+     * @param {number} lon
+     * @returns {boolean} True if point should be filtered out
+     * @private
+     */
+    _defaultArtifactFilter(lat, lon) {
+        // Filter points outside valid geographic range
+        if (lat < -90 || lat > 90) return true;
+        if (lon < -180 || lon > 180) return true;
+
+        // Filter obvious GPS artifacts (e.g., 0,0)
+        if (lat === 0 && lon === 0) return true;
+
+        return false;
+    }
+
+    /**
+     * Get all data
+     * @returns {Array}
+     */
+    getAllData() {
+        return this.allData;
+    }
+
+    /**
+     * Get data organized by country/dataset
+     * @returns {Object}
+     */
+    getDataByCountry() {
+        return this.dataByCountry;
+    }
+
+    /**
+     * Get data organized by individual
+     * @returns {Object}
+     */
+    getDataByIndividual() {
+        return this.dataByIndividual;
+    }
+
+    /**
+     * Get individual colors
+     * @returns {Object}
+     */
+    getIndividualColors() {
+        return this.individualColors;
+    }
+
+    /**
+     * Get time range
+     * @returns {{min: number, max: number}}
+     */
+    getTimeRange() {
+        return {
+            min: this.globalMinTime,
+            max: this.globalMaxTime
+        };
+    }
+
+    /**
+     * Get statistics
+     * @returns {Object}
+     */
+    getStatistics() {
+        return {
+            totalRecords: this.totalRecords,
+            validRecords: this.allData.length,
+            filteredRecords: this.filteredRecords,
+            countries: Object.keys(this.dataByCountry).length,
+            individuals: Object.keys(this.dataByIndividual).length,
+            timeRange: this.getTimeRange()
+        };
+    }
+
+    /**
+     * Get hierarchy structure for Outliner
+     * @returns {Object}
+     */
+    getHierarchy() {
+        const hierarchy = {};
+
+        for (const country in this.dataByCountry) {
+            hierarchy[country] = [];
+            const individuals = Object.keys(this.dataByIndividual)
+                .filter(key => key.startsWith(country + '_'));
+
+            for (const key of individuals) {
+                const individual = this.dataByIndividual[key];
+                hierarchy[country].push({
+                    key,
+                    deviceId: individual.deviceId,
+                    recordCount: individual.records.length,
+                    color: this.individualColors[key]
+                });
+            }
+        }
+
+        return hierarchy;
+    }
+
+    /**
+     * Set individual visibility
+     * @param {string} individualKey
+     * @param {boolean} visible
+     */
+    setIndividualVisible(individualKey, visible) {
+        if (this.dataByIndividual[individualKey]) {
+            this.dataByIndividual[individualKey].visible = visible;
+        }
+    }
+
+    /**
+     * Set country/dataset visibility (all individuals)
+     * @param {string} country
+     * @param {boolean} visible
+     */
+    setCountryVisible(country, visible) {
+        for (const key in this.dataByIndividual) {
+            if (key.startsWith(country + '_')) {
+                this.dataByIndividual[key].visible = visible;
+            }
+        }
+    }
+
+    /**
+     * Clear all data
+     */
+    clear() {
+        this.allData = [];
+        this.dataByCountry = {};
+        this.dataByIndividual = {};
+        this.individualColors = {};
+        this.globalMinTime = Infinity;
+        this.globalMaxTime = -Infinity;
+        this.totalRecords = 0;
+        this.filteredRecords = 0;
+    }
+}
+
+export default TrackingDataLoader;

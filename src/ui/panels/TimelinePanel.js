@@ -1,0 +1,467 @@
+/**
+ * TimelinePanel.js - Animation timeline control panel
+ *
+ * Fixed bottom panel with:
+ * - Play/pause button
+ * - Progress slider (0-1000 mapped to time)
+ * - Time display (formatted datetime)
+ * - Duration selector
+ * - Speed multiplier
+ * - Mode toggle: "All Sync" vs "Chronological"
+ */
+
+import { eventBus } from '../../utils/EventBus.js';
+import { createLogger } from '../../utils/Logger.js';
+
+const log = createLogger('TimelinePanel');
+
+/**
+ * Timeline Events
+ */
+export const TimelineEvents = {
+    PLAY: 'timeline:play',
+    PAUSE: 'timeline:pause',
+    PROGRESS_CHANGE: 'timeline:progressChange',
+    DURATION_CHANGE: 'timeline:durationChange',
+    SPEED_CHANGE: 'timeline:speedChange',
+    MODE_CHANGE: 'timeline:modeChange'
+};
+
+/**
+ * TimelinePanel class
+ */
+export class TimelinePanel {
+    /**
+     * Create a TimelinePanel
+     * @param {HTMLElement} container - Container to append panel to
+     * @param {Object} [options] - Configuration options
+     */
+    constructor(container, options = {}) {
+        this.container = container;
+        this.visible = false;
+
+        // State
+        this.isPlaying = false;
+        this.progress = 0;  // 0-1
+        this.duration = options.duration || 45;  // seconds
+        this.speed = options.speed || 1.0;
+        this.showAllCampaigns = true;  // Sync mode
+
+        // Time range (set by tracking renderer)
+        this.timeRange = { min: 0, max: 0 };
+
+        // DOM elements
+        this.panel = null;
+        this.playBtn = null;
+        this.playIcon = null;
+        this.slider = null;
+        this.timeDisplay = null;
+        this.durationSelect = null;
+        this.speedSelect = null;
+        this.modeToggle = null;
+
+        // Callback for progress updates
+        this.onProgressChange = options.onProgressChange || null;
+
+        this._createPanel();
+        this._injectStyles();
+        this._bindEvents();
+
+        log.info('TimelinePanel created');
+    }
+
+    /**
+     * Create panel DOM structure
+     * @private
+     */
+    _createPanel() {
+        this.panel = document.createElement('div');
+        this.panel.className = 'timeline-panel';
+        this.panel.id = 'timeline-panel';
+        this.panel.style.cssText = `
+            position: fixed;
+            bottom: 0;
+            left: 0;
+            right: 0;
+            height: 60px;
+            background: linear-gradient(180deg, #1a1a2e 0%, #16213e 100%);
+            display: none;
+            align-items: center;
+            padding: 0 20px;
+            box-sizing: border-box;
+            z-index: 1000;
+            border-top: 1px solid #333355;
+        `;
+
+        // Play/Pause button
+        this.playBtn = document.createElement('button');
+        this.playBtn.className = 'timeline-play-btn';
+        this.playBtn.title = 'Play/Pause';
+        this.playBtn.innerHTML = '<span class="play-icon">&#9658;</span>';
+        this.playBtn.style.cssText = `
+            width: 40px;
+            height: 40px;
+            border: none;
+            border-radius: 50%;
+            background: #4CAF50;
+            color: white;
+            font-size: 16px;
+            cursor: pointer;
+            margin-right: 15px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            transition: background 0.3s;
+        `;
+        this.playIcon = this.playBtn.querySelector('.play-icon');
+        this.panel.appendChild(this.playBtn);
+
+        // Progress slider
+        this.slider = document.createElement('input');
+        this.slider.type = 'range';
+        this.slider.min = '0';
+        this.slider.max = '1000';
+        this.slider.value = '0';
+        this.slider.className = 'timeline-slider';
+        this.slider.style.cssText = `
+            flex: 1;
+            height: 8px;
+            -webkit-appearance: none;
+            background: #394867;
+            border-radius: 4px;
+            outline: none;
+        `;
+        this.panel.appendChild(this.slider);
+
+        // Time display
+        this.timeDisplay = document.createElement('span');
+        this.timeDisplay.className = 'timeline-time-display';
+        this.timeDisplay.textContent = '--';
+        this.timeDisplay.style.cssText = `
+            color: white;
+            margin-left: 15px;
+            font-size: 12px;
+            min-width: 150px;
+            text-align: right;
+            font-family: 'Play', monospace;
+        `;
+        this.panel.appendChild(this.timeDisplay);
+
+        // Duration selector
+        this.durationSelect = document.createElement('select');
+        this.durationSelect.className = 'timeline-duration-select';
+        this.durationSelect.title = 'Animation Duration';
+        this.durationSelect.innerHTML = `
+            <option value="15">15 sec</option>
+            <option value="30">30 sec</option>
+            <option value="45" selected>45 sec</option>
+            <option value="60">60 sec</option>
+            <option value="90">90 sec</option>
+            <option value="120">2 min</option>
+        `;
+        this.durationSelect.style.cssText = `
+            margin-left: 15px;
+            padding: 5px;
+            border-radius: 4px;
+            border: none;
+            background: #394867;
+            color: white;
+            cursor: pointer;
+        `;
+        this.panel.appendChild(this.durationSelect);
+
+        // Speed selector
+        this.speedSelect = document.createElement('select');
+        this.speedSelect.className = 'timeline-speed-select';
+        this.speedSelect.title = 'Playback Speed';
+        this.speedSelect.innerHTML = `
+            <option value="0.25">0.25x</option>
+            <option value="0.5">0.5x</option>
+            <option value="1" selected>1x</option>
+            <option value="1.5">1.5x</option>
+            <option value="2">2x</option>
+            <option value="3">3x</option>
+        `;
+        this.speedSelect.style.cssText = `
+            margin-left: 10px;
+            padding: 5px;
+            border-radius: 4px;
+            border: none;
+            background: #394867;
+            color: white;
+            cursor: pointer;
+        `;
+        this.panel.appendChild(this.speedSelect);
+
+        // Mode toggle button
+        this.modeToggle = document.createElement('button');
+        this.modeToggle.className = 'timeline-mode-toggle';
+        this.modeToggle.textContent = 'Sync';
+        this.modeToggle.title = 'Toggle: Sync all campaigns / Chronological';
+        this.modeToggle.style.cssText = `
+            margin-left: 15px;
+            padding: 5px 10px;
+            border-radius: 4px;
+            border: 1px solid #4fc3f7;
+            background: transparent;
+            color: #4fc3f7;
+            cursor: pointer;
+            font-size: 12px;
+            transition: all 0.2s;
+        `;
+        this.panel.appendChild(this.modeToggle);
+
+        this.container.appendChild(this.panel);
+    }
+
+    /**
+     * Inject CSS styles for slider thumb
+     * @private
+     */
+    _injectStyles() {
+        if (document.getElementById('timeline-panel-styles')) return;
+
+        const style = document.createElement('style');
+        style.id = 'timeline-panel-styles';
+        style.textContent = `
+            .timeline-slider::-webkit-slider-thumb {
+                -webkit-appearance: none;
+                width: 20px;
+                height: 20px;
+                border-radius: 50%;
+                background: #00d4ff;
+                cursor: pointer;
+                box-shadow: 0 0 10px rgba(0, 212, 255, 0.5);
+            }
+
+            .timeline-slider::-moz-range-thumb {
+                width: 20px;
+                height: 20px;
+                border-radius: 50%;
+                background: #00d4ff;
+                cursor: pointer;
+                border: none;
+                box-shadow: 0 0 10px rgba(0, 212, 255, 0.5);
+            }
+
+            .timeline-play-btn:hover {
+                background: #45a049;
+            }
+
+            .timeline-play-btn.playing {
+                background: #f44336;
+            }
+
+            .timeline-play-btn.playing:hover {
+                background: #d32f2f;
+            }
+
+            .timeline-mode-toggle:hover {
+                background: rgba(79, 195, 247, 0.2);
+            }
+
+            .timeline-mode-toggle.chronological {
+                background: #4fc3f7;
+                color: #16213e;
+            }
+        `;
+        document.head.appendChild(style);
+    }
+
+    /**
+     * Bind event handlers
+     * @private
+     */
+    _bindEvents() {
+        // Play/Pause button
+        this.playBtn.addEventListener('click', () => {
+            this.togglePlay();
+        });
+
+        // Slider input
+        this.slider.addEventListener('input', (e) => {
+            this.progress = e.target.value / 1000;
+            this._updateTimeDisplay();
+
+            if (this.onProgressChange) {
+                this.onProgressChange(this.progress, true); // true = manual slider drag
+            }
+
+            eventBus.emit(TimelineEvents.PROGRESS_CHANGE, {
+                progress: this.progress,
+                isManual: true
+            });
+        });
+
+        // Duration select
+        this.durationSelect.addEventListener('change', (e) => {
+            this.duration = parseInt(e.target.value);
+            eventBus.emit(TimelineEvents.DURATION_CHANGE, { duration: this.duration });
+        });
+
+        // Speed select
+        this.speedSelect.addEventListener('change', (e) => {
+            this.speed = parseFloat(e.target.value);
+            eventBus.emit(TimelineEvents.SPEED_CHANGE, { speed: this.speed });
+        });
+
+        // Mode toggle
+        this.modeToggle.addEventListener('click', () => {
+            this.showAllCampaigns = !this.showAllCampaigns;
+            this.modeToggle.textContent = this.showAllCampaigns ? 'Sync' : 'Chrono';
+            this.modeToggle.classList.toggle('chronological', !this.showAllCampaigns);
+
+            // Reset progress when switching modes
+            this.progress = 0;
+            this.slider.value = '0';
+            this._updateTimeDisplay();
+
+            eventBus.emit(TimelineEvents.MODE_CHANGE, { showAllCampaigns: this.showAllCampaigns });
+        });
+    }
+
+    /**
+     * Toggle play/pause state
+     */
+    togglePlay() {
+        this.isPlaying = !this.isPlaying;
+
+        if (this.isPlaying) {
+            this.playBtn.classList.add('playing');
+            this.playIcon.innerHTML = '&#10074;&#10074;';
+            eventBus.emit(TimelineEvents.PLAY, { progress: this.progress });
+        } else {
+            this.playBtn.classList.remove('playing');
+            this.playIcon.innerHTML = '&#9658;';
+            eventBus.emit(TimelineEvents.PAUSE, { progress: this.progress });
+        }
+    }
+
+    /**
+     * Set playing state
+     * @param {boolean} playing
+     */
+    setPlaying(playing) {
+        if (this.isPlaying === playing) return;
+        this.togglePlay();
+    }
+
+    /**
+     * Set progress (0-1)
+     * @param {number} progress
+     */
+    setProgress(progress) {
+        this.progress = Math.max(0, Math.min(1, progress));
+        this.slider.value = Math.round(this.progress * 1000);
+        this._updateTimeDisplay();
+    }
+
+    /**
+     * Set time range for chronological display
+     * @param {{min: number, max: number}} range - Unix timestamps in milliseconds
+     */
+    setTimeRange(range) {
+        this.timeRange = range;
+        this._updateTimeDisplay();
+    }
+
+    /**
+     * Update time display
+     * @private
+     */
+    _updateTimeDisplay() {
+        if (this.showAllCampaigns) {
+            this.timeDisplay.textContent = `Progress: ${(this.progress * 100).toFixed(1)}%`;
+        } else {
+            const currentTime = this.timeRange.min +
+                this.progress * (this.timeRange.max - this.timeRange.min);
+
+            if (currentTime > 0) {
+                const date = new Date(currentTime);
+                this.timeDisplay.textContent = date.toLocaleDateString() + ' ' +
+                    date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+            } else {
+                this.timeDisplay.textContent = '--';
+            }
+        }
+    }
+
+    /**
+     * Get current state
+     * @returns {Object}
+     */
+    getState() {
+        return {
+            isPlaying: this.isPlaying,
+            progress: this.progress,
+            duration: this.duration,
+            speed: this.speed,
+            showAllCampaigns: this.showAllCampaigns
+        };
+    }
+
+    /**
+     * Show the panel
+     */
+    show() {
+        this.panel.style.display = 'flex';
+        this.visible = true;
+        log.info('TimelinePanel shown');
+    }
+
+    /**
+     * Hide the panel
+     */
+    hide() {
+        this.panel.style.display = 'none';
+        this.visible = false;
+
+        // Pause if playing
+        if (this.isPlaying) {
+            this.togglePlay();
+        }
+
+        log.info('TimelinePanel hidden');
+    }
+
+    /**
+     * Toggle panel visibility
+     * @returns {boolean} New visibility state
+     */
+    toggle() {
+        if (this.visible) {
+            this.hide();
+        } else {
+            this.show();
+        }
+        return this.visible;
+    }
+
+    /**
+     * Check if panel is visible
+     * @returns {boolean}
+     */
+    isVisible() {
+        return this.visible;
+    }
+
+    /**
+     * Set left offset (for sidebar)
+     * @param {number} left - Left offset in pixels
+     */
+    setLeftOffset(left) {
+        this.panel.style.left = left + 'px';
+    }
+
+    /**
+     * Dispose of resources
+     */
+    dispose() {
+        if (this.panel && this.panel.parentNode) {
+            this.panel.parentNode.removeChild(this.panel);
+        }
+        log.info('TimelinePanel disposed');
+    }
+}
+
+export default TimelinePanel;

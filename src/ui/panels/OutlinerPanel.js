@@ -289,6 +289,26 @@ export class OutlinerPanel {
                 color: #a5d6a7;
             }
 
+            #outliner-tree .fancytree-icon.dataspec-dem-tiled::before {
+                content: '\\2630';
+                color: #00d4ff;
+            }
+
+            #outliner-tree .fancytree-icon.dataspec-tracking::before {
+                content: '\\2708';
+                color: #ff9f43;
+            }
+
+            #outliner-tree .fancytree-icon.dataspec-individual::before {
+                content: '\\25CF';
+                color: inherit;
+            }
+
+            #outliner-tree .fancytree-icon.dataspec-country::before {
+                content: '\\1F4C1';
+                color: #ff9f43;
+            }
+
             #outliner-tree .fancytree-icon.dataspec-coastlines::before {
                 content: '\\2307';
                 color: #ffcc80;
@@ -302,6 +322,12 @@ export class OutlinerPanel {
             #outliner-tree .fancytree-icon.dataspec-default::before {
                 content: '\\25CF';
                 color: #888;
+            }
+
+            /* Folder icons for category grouping */
+            #outliner-tree .fancytree-icon.category-folder::before {
+                content: '\\1F4C2';
+                font-size: 14px;
             }
 
             /* Project root icon */
@@ -420,10 +446,20 @@ export class OutlinerPanel {
                 const node = data.node;
                 if (node.data.isRoot) {
                     return 'project-root';
+                } else if (node.data.isCategory) {
+                    return 'category-folder';
+                } else if (node.data.isCountry) {
+                    return 'dataspec-country';
+                } else if (node.data.isIndividual) {
+                    return 'dataspec-individual';
                 } else if (node.data.dataSpec === DataSpec.VOLUMETRIC_3D) {
                     return 'dataspec-volumetric';
                 } else if (node.data.dataSpec === DataSpec.DEM_3D) {
                     return 'dataspec-dem';
+                } else if (node.data.dataSpec === DataSpec.DEM_TILED) {
+                    return 'dataspec-dem-tiled';
+                } else if (node.data.dataSpec === DataSpec.TRACKING_DATA) {
+                    return 'dataspec-tracking';
                 } else if (node.data.dataSpec === DataSpec.COASTLINES) {
                     return 'dataspec-coastlines';
                 } else if (node.data.dataSpec === DataSpec.OVERLAY_2D) {
@@ -565,6 +601,12 @@ export class OutlinerPanel {
                 } else if (dataset.dataSpec === DataSpec.DEM_3D) {
                     iconColor = '#a5d6a7';
                     iconChar = '\u25B2';
+                } else if (dataset.dataSpec === DataSpec.DEM_TILED) {
+                    iconColor = '#00d4ff';
+                    iconChar = '\u2630';  // Trigram for heaven (grid pattern)
+                } else if (dataset.dataSpec === DataSpec.TRACKING_DATA) {
+                    iconColor = '#ff9f43';
+                    iconChar = '\u2708';  // Airplane symbol
                 } else if (dataset.dataSpec === DataSpec.COASTLINES) {
                     iconColor = '#ffcc80';
                     iconChar = '\u2307';
@@ -637,6 +679,11 @@ export class OutlinerPanel {
 
     /**
      * Build tree data structure from ProjectManager
+     * Organizes datasets hierarchically by type:
+     * - DEMs
+     * - Volumetric
+     * - Tracking (with countries > individuals)
+     * - Overlays
      * @returns {Array} Tree data for Fancytree
      * @private
      */
@@ -644,16 +691,68 @@ export class OutlinerPanel {
         const datasets = projectManager.getAllDatasets();
         const activeId = projectManager.activeDatasetId;
 
-        const children = datasets.map(dataset => ({
-            title: dataset.name,
-            key: dataset.id,
-            active: dataset.id === activeId,
-            data: {
-                datasetId: dataset.id,
-                dataSpec: dataset.dataSpec,
-                visible: dataset.visualization.visible
+        // Categorize datasets
+        const categories = {
+            dems: { title: 'DEMs', datasets: [], key: 'cat-dems' },
+            volumetric: { title: 'Volumetric', datasets: [], key: 'cat-volumetric' },
+            tracking: { title: 'Tracking', datasets: [], key: 'cat-tracking' },
+            overlays: { title: 'Overlays', datasets: [], key: 'cat-overlays' }
+        };
+
+        datasets.forEach(dataset => {
+            switch (dataset.dataSpec) {
+                case DataSpec.DEM_3D:
+                case DataSpec.DEM_TILED:
+                    categories.dems.datasets.push(dataset);
+                    break;
+                case DataSpec.VOLUMETRIC_3D:
+                    categories.volumetric.datasets.push(dataset);
+                    break;
+                case DataSpec.TRACKING_DATA:
+                    categories.tracking.datasets.push(dataset);
+                    break;
+                case DataSpec.COASTLINES:
+                case DataSpec.OVERLAY_2D:
+                    categories.overlays.datasets.push(dataset);
+                    break;
+                default:
+                    categories.overlays.datasets.push(dataset);
             }
-        }));
+        });
+
+        // Build children array with categories
+        const children = [];
+
+        for (const [catKey, category] of Object.entries(categories)) {
+            if (category.datasets.length === 0) continue;
+
+            const categoryChildren = category.datasets.map(dataset => {
+                // Special handling for tracking datasets - show hierarchy
+                if (dataset.dataSpec === DataSpec.TRACKING_DATA && dataset.trackingMetadata.hierarchy) {
+                    return this._buildTrackingHierarchy(dataset, activeId);
+                }
+
+                return {
+                    title: dataset.name,
+                    key: dataset.id,
+                    active: dataset.id === activeId,
+                    data: {
+                        datasetId: dataset.id,
+                        dataSpec: dataset.dataSpec,
+                        visible: dataset.visualization.visible
+                    }
+                };
+            });
+
+            children.push({
+                title: category.title,
+                key: category.key,
+                expanded: true,
+                folder: true,
+                data: { isCategory: true, categoryKey: catKey },
+                children: categoryChildren
+            });
+        }
 
         return [{
             title: projectManager.getProjectName(),
@@ -663,6 +762,62 @@ export class OutlinerPanel {
             data: { isRoot: true },
             children: children
         }];
+    }
+
+    /**
+     * Build hierarchical tree for tracking dataset (countries > individuals)
+     * @param {Dataset} dataset - Tracking dataset
+     * @param {string} activeId - Active dataset ID
+     * @returns {Object} Tree node data
+     * @private
+     */
+    _buildTrackingHierarchy(dataset, activeId) {
+        const hierarchy = dataset.trackingMetadata.hierarchy;
+        const colors = dataset.trackingMetadata.individualColors || {};
+
+        const countryNodes = [];
+
+        for (const country in hierarchy) {
+            const individuals = hierarchy[country];
+            const individualNodes = individuals.map(ind => ({
+                title: `${ind.deviceId} (${ind.recordCount} pts)`,
+                key: `${dataset.id}_${ind.key}`,
+                data: {
+                    datasetId: dataset.id,
+                    individualKey: ind.key,
+                    isIndividual: true,
+                    color: ind.color || colors[ind.key],
+                    visible: true
+                }
+            }));
+
+            countryNodes.push({
+                title: `${country} (${individuals.length})`,
+                key: `${dataset.id}_country_${country}`,
+                expanded: false,
+                folder: true,
+                data: {
+                    datasetId: dataset.id,
+                    isCountry: true,
+                    country: country
+                },
+                children: individualNodes
+            });
+        }
+
+        return {
+            title: dataset.name,
+            key: dataset.id,
+            active: dataset.id === activeId,
+            expanded: true,
+            folder: true,
+            data: {
+                datasetId: dataset.id,
+                dataSpec: dataset.dataSpec,
+                visible: dataset.visualization.visible
+            },
+            children: countryNodes
+        };
     }
 
     /**
