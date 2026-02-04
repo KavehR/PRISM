@@ -45,6 +45,10 @@ export class DEMTileRenderer extends BaseRenderer {
         this.tileSize = options.tileSize || DEFAULT_TILE_SIZE;
         this.maxZoom = options.maxZoom || 9;
 
+        // Coordinate scale factor to align with VolumeRenderer
+        // Default 1.0 keeps original coordinates, 1/planeSize normalizes to [-0.5, 0.5]
+        this.coordinateScale = options.coordinateScale || 1.0;
+
         // State
         this.zoom = options.initialZoom || 3;
         this.offset = { x: 0, y: 0 };
@@ -98,6 +102,14 @@ export class DEMTileRenderer extends BaseRenderer {
         this.currentAssembledData = null;
         this.currentAssembledSize = 0;
 
+        // Tile assembly origin (for proper sampling)
+        this.assemblyOriginX = 0;
+        this.assemblyOriginY = 0;
+
+        // Manual alignment adjustment (in source pixels, positive = shift east/south)
+        // Use for fine-tuning alignment with coastlines
+        this.alignmentOffset = { x: 0, y: 0 };
+
         // Mini-map canvas
         this.miniMapCanvas = null;
         this.miniMapCtx = null;
@@ -128,6 +140,13 @@ export class DEMTileRenderer extends BaseRenderer {
         this.planeMesh = new THREE.Mesh(this.planeGeometry, this.planeMaterial);
         this.planeMesh.rotation.x = -Math.PI / 2;
         this.planeMesh.name = 'dem-plane';
+
+        // Apply coordinate scale to align with other renderers (e.g., VolumeRenderer)
+        if (this.coordinateScale !== 1.0) {
+            this.planeMesh.scale.set(this.coordinateScale, this.coordinateScale, this.coordinateScale);
+            log.info('DEM plane scaled by:', this.coordinateScale);
+        }
+
         this.addToScene(this.planeMesh);
 
         // Initialize worker pool
@@ -148,7 +167,8 @@ export class DEMTileRenderer extends BaseRenderer {
      * @private
      */
     _initWorkerPool() {
-        const workerUrl = new URL('../../workers/lz4Worker.js', import.meta.url).href;
+        // Use root-level lz4Worker.js which has correct paths to LZ4 WASM bundle
+        const workerUrl = new URL('../../../lz4Worker.js', import.meta.url).href;
         const threadCount = Math.min(16, navigator.hardwareConcurrency || 4);
         this.workerPool = new WorkerPool(workerUrl, threadCount);
         log.info(`WorkerPool initialized with ${threadCount} workers`);
@@ -186,7 +206,12 @@ export class DEMTileRenderer extends BaseRenderer {
                 rescaleY: { value: this.settings.rescaleY },
                 opacity: { value: this.settings.opacity },
                 clipThreshold: { value: 0.5 },
-                clipSide: { value: 0 }
+                clipSide: { value: 0 },
+                debugLandWater: { value: 0 },  // 1 = show land in red, water in blue
+                // Viewport clipping bounds (in world coordinates)
+                viewportClipEnabled: { value: 0 },  // 0 = disabled, 1 = enabled
+                viewportClipMin: { value: new THREE.Vector2(-1, -1) },  // min X, min Z
+                viewportClipMax: { value: new THREE.Vector2(1, 1) }     // max X, max Z
             },
             vertexShader: this._getVertexShader(),
             fragmentShader: this._getFragmentShader(),
@@ -215,8 +240,10 @@ export class DEMTileRenderer extends BaseRenderer {
 
             varying vec2 vUv;
             varying float vElevation;
+            varying float vRawElevation;  // Raw elevation in meters for land/water detection
             varying vec3 vNormal;
             varying vec3 vPosition;
+            varying vec3 vWorldPosition;  // World position for viewport clipping
 
             void main() {
                 vUv = uv;
@@ -224,6 +251,9 @@ export class DEMTileRenderer extends BaseRenderer {
                 // Sample elevation from displacement map
                 vec2 texCoord = uv;
                 float elevation = texture2D(displacementMap, texCoord).r;
+
+                // Store raw elevation for land/water detection (positive = land, negative = water)
+                vRawElevation = elevation;
 
                 // Clamp to statistical range
                 float minZ = mean - (stdDev_mult * stdDev);
@@ -241,6 +271,10 @@ export class DEMTileRenderer extends BaseRenderer {
                 displacedPosition.z = displacement;
 
                 vPosition = displacedPosition;
+
+                // Calculate world position for viewport clipping
+                vec4 worldPos = modelMatrix * vec4(displacedPosition, 1.0);
+                vWorldPosition = worldPos.xyz;
 
                 // Calculate normal from neighboring samples
                 float texelSize = 1.0 / planeSize;
@@ -271,19 +305,46 @@ export class DEMTileRenderer extends BaseRenderer {
             uniform float opacity;
             uniform float clipThreshold;
             uniform float clipSide;
+            uniform float debugLandWater;
+            uniform float viewportClipEnabled;
+            uniform vec2 viewportClipMin;
+            uniform vec2 viewportClipMax;
 
             varying vec2 vUv;
             varying float vElevation;
+            varying float vRawElevation;
             varying vec3 vNormal;
             varying vec3 vPosition;
+            varying vec3 vWorldPosition;
 
             void main() {
+                // Viewport clipping (in world coordinates)
+                if (viewportClipEnabled > 0.5) {
+                    if (vWorldPosition.x < viewportClipMin.x || vWorldPosition.x > viewportClipMax.x) discard;
+                    if (vWorldPosition.z < viewportClipMin.y || vWorldPosition.z > viewportClipMax.y) discard;
+                }
+
                 // Curtain clipping
                 if (clipSide < 0.0 && vPosition.x > clipThreshold * 1024.0 - 512.0) discard;
                 if (clipSide > 0.0 && vPosition.x < clipThreshold * 1024.0 - 512.0) discard;
 
-                // Sample color from gradient ramp
-                vec4 color = texture2D(rampTexture, vec2(vElevation, 0.5));
+                vec4 color;
+
+                if (debugLandWater > 0.5) {
+                    // Debug mode: Land (elevation > 0) in red/orange, Water in blue
+                    if (vRawElevation > 0.0) {
+                        // Land: red to yellow based on elevation
+                        float landIntensity = clamp(vRawElevation / 3000.0, 0.0, 1.0);
+                        color = vec4(1.0, landIntensity * 0.7, 0.0, 1.0);
+                    } else {
+                        // Water: dark blue to light blue based on depth
+                        float waterDepth = clamp(-vRawElevation / 5000.0, 0.0, 1.0);
+                        color = vec4(0.0, 0.3 + (1.0 - waterDepth) * 0.4, 0.7 + (1.0 - waterDepth) * 0.3, 1.0);
+                    }
+                } else {
+                    // Normal mode: use gradient ramp
+                    color = texture2D(rampTexture, vec2(vElevation, 0.5));
+                }
 
                 // Simple lighting
                 vec3 lightDir = normalize(vec3(0.5, 1.0, 0.3));
@@ -369,6 +430,92 @@ export class DEMTileRenderer extends BaseRenderer {
     setOffset(offset) {
         this.offset = { ...offset };
         this.renderTiles();
+    }
+
+    /**
+     * Center the DEM view on specific geographic coordinates
+     * @param {number} lat - Latitude in degrees
+     * @param {number} lon - Longitude in degrees
+     * @param {number} [zoom] - Optional zoom level to set
+     */
+    centerOnLatLon(lat, lon, zoom = null) {
+        if (!this.metadata) {
+            log.warn('Cannot center on lat/lon: metadata not loaded');
+            return;
+        }
+
+        if (zoom !== null) {
+            this.zoom = Math.max(0, Math.min(this.maxZoom, zoom));
+        }
+
+        const origW = this.metadata.width;
+        const origH = this.metadata.height;
+        const mosaicSize = this.tileSize * Math.pow(2, this.zoom);
+
+        const scale = mosaicSize / origW;
+        const scaledH = origH * scale;
+        const offsetY = (mosaicSize - scaledH) / 2;
+
+        // Convert lat/lon to dataset-space indices
+        let col = (lon - this.metadata.minX) / this.metadata.resX;
+        let row = (lat - this.metadata.maxY) / this.metadata.resY;
+
+        // Wrap indices
+        col = this._mod(col, origW);
+        row = this._mod(row, origH);
+
+        // Convert to mosaic pixel coordinates
+        const pixelX = col * scale;
+        const pixelY = row * scale + offsetY;
+
+        // Calculate offset to center this pixel on the plane
+        const halfPlane = this.planeSize / 2;
+        this.offset = {
+            x: halfPlane - pixelX,
+            y: halfPlane - pixelY
+        };
+
+        log.info(`Centered on lat=${lat}, lon=${lon}, zoom=${this.zoom}, offset=`, this.offset);
+        this.renderTiles();
+    }
+
+    /**
+     * Set manual alignment offset for fine-tuning position
+     * @param {number} x - X offset in source pixels (positive = shift east)
+     * @param {number} y - Y offset in source pixels (positive = shift south)
+     */
+    setAlignmentOffset(x, y) {
+        this.alignmentOffset = { x: x || 0, y: y || 0 };
+        log.info(`Alignment offset set to: x=${x}, y=${y}`);
+        this.renderTiles();
+    }
+
+    /**
+     * Toggle debug land/water coloring mode
+     * @param {boolean} enabled - Whether to show land in red, water in blue
+     */
+    setDebugLandWater(enabled) {
+        if (this.planeMaterial) {
+            this.planeMaterial.uniforms.debugLandWater.value = enabled ? 1 : 0;
+            log.info(`Debug land/water mode: ${enabled ? 'ON (land=red, water=blue)' : 'OFF'}`);
+        }
+    }
+
+    /**
+     * Set viewport clipping bounds (in world coordinates)
+     * @param {boolean} enabled - Whether viewport clipping is enabled
+     * @param {number} minX - Minimum X bound (west)
+     * @param {number} maxX - Maximum X bound (east)
+     * @param {number} minZ - Minimum Z bound (south)
+     * @param {number} maxZ - Maximum Z bound (north)
+     */
+    setViewportClipping(enabled, minX = -1, maxX = 1, minZ = -1, maxZ = 1) {
+        if (this.planeMaterial) {
+            this.planeMaterial.uniforms.viewportClipEnabled.value = enabled ? 1 : 0;
+            this.planeMaterial.uniforms.viewportClipMin.value.set(minX, minZ);
+            this.planeMaterial.uniforms.viewportClipMax.value.set(maxX, maxZ);
+            log.info(`Viewport clipping: ${enabled ? 'ON' : 'OFF'}`, { minX, maxX, minZ, maxZ });
+        }
     }
 
     /**
@@ -501,6 +648,10 @@ export class DEMTileRenderer extends BaseRenderer {
         const tilesToFetch = [];
         const assembledSize = (endX - startX + 1) * this.tileSize;
 
+        // Store assembly origin for proper sampling
+        this.assemblyOriginX = startX * this.tileSize;
+        this.assemblyOriginY = startY * this.tileSize;
+
         // Prepare assembled data buffer
         if (!this.currentAssembledData || this.currentAssembledSize !== assembledSize) {
             this.currentAssembledData = new Float32Array(assembledSize * assembledSize);
@@ -592,16 +743,39 @@ export class DEMTileRenderer extends BaseRenderer {
      * @private
      */
     _sampleToSnapshot() {
-        const sampleOffsetX = this._mod(Math.round(-this.offset.x), this.currentAssembledSize);
-        const sampleOffsetY = this._mod(Math.round(-this.offset.y), this.currentAssembledSize);
+        // Calculate the offset from assembled buffer origin to visible plane origin
+        // The visible plane displays mosaic pixels starting at (-offset.x, -offset.y)
+        // The assembled buffer stores mosaic pixels starting at (assemblyOriginX, assemblyOriginY)
+        // The alignment offset allows fine-tuning the position (in mosaic pixels at current zoom)
+        const mosaicScale = this.metadata ? (this.tileSize * Math.pow(2, this.zoom)) / this.metadata.width : 1;
+        const alignX = Math.round(this.alignmentOffset.x * mosaicScale);
+        const alignY = Math.round(this.alignmentOffset.y * mosaicScale);
+
+        const sampleOffsetX = Math.round(-this.offset.x) - this.assemblyOriginX + alignX;
+        const sampleOffsetY = Math.round(-this.offset.y) - this.assemblyOriginY + alignY;
 
         for (let i = 0; i < this.planeSize; i++) {
-            const row = this._mod(i + sampleOffsetY, this.currentAssembledSize);
-            const rowOffset = row * this.currentAssembledSize;
+            // Flip Y axis: DEM tiles have north at top (row 0), but texture UV Y=0 is at bottom
+            // So we need to sample from the bottom of the source to the top of the destination
+            const srcY = sampleOffsetY + (this.planeSize - 1 - i);
+
+            // Clamp to buffer bounds (don't wrap - that causes discontinuities)
+            if (srcY < 0 || srcY >= this.currentAssembledSize) {
+                // Fill with NaN for out-of-bounds rows
+                for (let j = 0; j < this.planeSize; j++) {
+                    this.snapshotRawData[i * this.planeSize + j] = NaN;
+                }
+                continue;
+            }
+            const rowOffset = srcY * this.currentAssembledSize;
 
             for (let j = 0; j < this.planeSize; j++) {
-                const col = this._mod(j + sampleOffsetX, this.currentAssembledSize);
-                this.snapshotRawData[i * this.planeSize + j] = this.currentAssembledData[rowOffset + col];
+                const srcX = sampleOffsetX + j;
+                if (srcX < 0 || srcX >= this.currentAssembledSize) {
+                    this.snapshotRawData[i * this.planeSize + j] = NaN;
+                } else {
+                    this.snapshotRawData[i * this.planeSize + j] = this.currentAssembledData[rowOffset + srcX];
+                }
             }
         }
     }
@@ -730,6 +904,90 @@ export class DEMTileRenderer extends BaseRenderer {
      */
     update(deltaTime, elapsedTime) {
         // No per-frame updates needed unless animating
+    }
+
+    /**
+     * Get diagnostic info about current coordinate mapping
+     * Useful for debugging alignment issues with coastlines
+     * @returns {Object} Diagnostic information
+     */
+    getDiagnostics() {
+        if (!this.metadata) {
+            return { error: 'No metadata loaded' };
+        }
+
+        const origW = this.metadata.width;
+        const origH = this.metadata.height;
+        const mosaicSize = this.tileSize * Math.pow(2, this.zoom);
+        const scale = mosaicSize / origW;
+        const scaledH = origH * scale;
+        const offsetY = (mosaicSize - scaledH) / 2;
+
+        // Calculate what geographic bounds the texture center represents
+        const halfPlane = this.planeSize / 2;
+
+        // Mosaic pixels at plane corners (before Y-flip in sampling)
+        const mosaicLeft = Math.round(-this.offset.x);
+        const mosaicTop = Math.round(-this.offset.y);
+        const mosaicRight = mosaicLeft + this.planeSize - 1;
+        const mosaicBottom = mosaicTop + this.planeSize - 1;
+        const mosaicCenterX = mosaicLeft + halfPlane;
+        const mosaicCenterY = mosaicTop + halfPlane;
+
+        // Convert mosaic pixels to lat/lon
+        const mosaicToLatLon = (px, py) => {
+            const col = px / scale;
+            const row = (py - offsetY) / scale;
+            const lon = this.metadata.minX + col * this.metadata.resX;
+            const lat = this.metadata.maxY + row * this.metadata.resY;
+            return { lat, lon };
+        };
+
+        // Geographic bounds of displayed data
+        // Note: mosaicTop is actually south after Y-flip in texture
+        const geoTopLeft = mosaicToLatLon(mosaicLeft, mosaicTop);
+        const geoBottomRight = mosaicToLatLon(mosaicRight, mosaicBottom);
+        const geoCenter = mosaicToLatLon(mosaicCenterX, mosaicCenterY);
+
+        // After Y-flip in _sampleToSnapshot:
+        // Texture row 0 = assembled row (sampleOffsetY + planeSize - 1) = south
+        // Texture row max = assembled row sampleOffsetY = north
+        const displayedBounds = {
+            west: geoTopLeft.lon,
+            east: geoBottomRight.lon,
+            // Flip north/south because of the Y-flip in sampling
+            north: geoTopLeft.lat,  // mosaicTop row = north after sampling flip
+            south: geoBottomRight.lat   // mosaicBottom row = south after sampling flip
+        };
+
+        return {
+            zoom: this.zoom,
+            offset: { x: this.offset.x, y: this.offset.y },
+            planeSize: this.planeSize,
+            mosaicSize,
+            scale,
+            scaledH,
+            offsetY,
+            mosaicBounds: {
+                left: mosaicLeft,
+                right: mosaicRight,
+                top: mosaicTop,
+                bottom: mosaicBottom,
+                centerX: mosaicCenterX,
+                centerY: mosaicCenterY
+            },
+            displayedGeo: {
+                center: geoCenter,
+                bounds: displayedBounds,
+                lonRange: displayedBounds.east - displayedBounds.west,
+                latRange: displayedBounds.north - displayedBounds.south
+            },
+            assemblyOrigin: {
+                x: this.assemblyOriginX,
+                y: this.assemblyOriginY
+            },
+            alignmentOffset: { ...this.alignmentOffset }
+        };
     }
 
     /**
