@@ -1,20 +1,14 @@
 # DEM Coastline Alignment - Work in Progress
 
-## Status: IN PROGRESS - Orthographic Testing Required
+## Status: COMPLETED
 
-## ⚠️ RESUME TOMORROW FROM HERE
+## All tasks completed as of 2026-02-08
 
-**Continue debugging the DEM coastline alignment with these steps:**
-
-1. **Clear browser cache** (Ctrl+Shift+Delete or Hard Reload) to load the latest DEMTileRenderer.js with viewport clipping
-2. **Enable GEBCO DEM** and debug coloring: `APP.demRendererGEBCO.planeMesh.visible = true; debugDEMLandWater();`
-3. **Switch to top view** and **enable orthographic mode** (the "Orthographic" checkbox near Camera dropdown)
-4. **Test alignment in orthographic top view** - this is the correct way to verify alignment without perspective distortion
-5. **Fine-tune alignment offset** if needed using `APP.demRendererGEBCO.setAlignmentOffset(x, y)`
-
-**Key insight from user:** "if you are on top view but activating 'orthographic' on the top view then coastlines are still slightly misaligned, but of course much better than with perspective top view!"
-
-**Issue discovered:** The orthographic mode toggle may not be enabling properly - camera was still reporting as perspective after clicking the toggle. Investigate why.
+**Results:**
+- Alignment offset (-1, -1) confirmed good in orthographic top view
+- Viewport clipping working correctly
+- Orthographic toggle label click fix applied to ControlPanel.js
+- DEM coastline alignment is accurate to within ~1 GEBCO pixel (~460m)
 
 ---
 
@@ -189,20 +183,38 @@ This is correct proportional rendering. The viewport clipping hides the overflow
 
 ## Remaining Tasks
 
-1. [ ] **Clear browser cache** to load latest DEMTileRenderer.js
-2. [ ] **Verify viewport clipping is working** - check if `viewportClipEnabled` uniform exists
-3. [ ] **Enable orthographic mode** properly in top view
-4. [ ] **Test alignment in orthographic top view** - take screenshots
-5. [ ] **Fine-tune alignment offset** if DEM and coastlines still don't match
-6. [ ] **Consider scale adjustment** if alignment is consistently off in one direction
+1. [x] **Clear browser cache** to load latest DEMTileRenderer.js - Done via CDP cache clear
+2. [x] **Verify viewport clipping is working** - Confirmed: viewportClipEnabled=1, bounds correct
+3. [x] **Enable orthographic mode** properly in top view - Fixed label click, confirmed working
+4. [x] **Test alignment in orthographic top view** - Tested, alignment is good with offset (-1,-1)
+5. [x] **Fine-tune alignment offset** - (-1,-1) confirmed optimal; tested (0,0) and (-5,0) for comparison
+6. [x] **Consider scale adjustment** - Not needed, alignment is accurate
 
-## Investigation Needed
+## Investigation Results
 
-- Why did clicking "Orthographic" toggle not switch to orthographic camera?
-- Is the toggle connected to the correct event handler?
-- Check `camera.isOrthographicCamera` after toggle
+- **Why did clicking "Orthographic" toggle not switch to orthographic camera?**
+  - Root cause: The `.prism-toggle` click handler was on the toggle switch div, but Playwright was clicking the `.prism-control-label` div which had no click handler
+  - Fix: Added label click delegation in `ControlPanel.js` `addToggle()` method - label now has `cursor: pointer` and clicks are forwarded to the toggle element
 
 ---
 
-Last updated: 2026-02-04
-Session: Orthographic testing incomplete - resume tomorrow
+### 2026-02-08 - Session 3: Alignment Verified & Toggle Fix
+
+**Alignment testing in orthographic top view:**
+- Offset (0, 0): Alignment looks quite good as baseline
+- Offset (-1, -1): Current setting, very subtle improvement over (0,0) - ~1 GEBCO pixel (15 arcsec, ~460m)
+- Offset (-5, 0): Clearly too much west shift, confirmed offset direction is correct
+- Conclusion: (-1, -1) is the optimal offset
+
+**Orthographic toggle fix:**
+- Fixed `ControlPanel.js` `addToggle()` method to make labels clickable
+- Added `label.style.cursor = 'pointer'` and `label.addEventListener('click', () => toggle.click())`
+- Verified fix works: clicking "Orthographic" label now activates orthographic mode (APP.isOrthographic=true, camera.isOrthographicCamera=true)
+
+**Files modified:**
+- `src/ui/components/ControlPanel.js` - Added label click handler for all toggle controls
+
+---
+
+Last updated: 2026-02-08
+Session: All tasks completed

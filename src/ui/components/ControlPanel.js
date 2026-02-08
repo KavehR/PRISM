@@ -1016,6 +1016,14 @@ class ControlFolder {
         });
 
         widget.appendChild(toggle);
+
+        // Make the label clickable to toggle as well
+        const label = row.querySelector('.prism-control-label');
+        if (label) {
+            label.style.cursor = 'pointer';
+            label.addEventListener('click', () => toggle.click());
+        }
+
         this.contentElement.appendChild(row);
 
         this.panel.values[name] = initialValue;
