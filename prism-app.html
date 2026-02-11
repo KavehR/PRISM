@@ -622,7 +622,7 @@
                         bounds: {
                             lon: [APP.DATA_EXTENTS.lonMin, APP.DATA_EXTENTS.lonMax],
                             lat: [APP.DATA_EXTENTS.latMin, APP.DATA_EXTENTS.latMax],
-                            depth: [0, 2815]
+                            depth: [-5, 2815]
                         },
                         valueRange: { min: -400, max: 400 },
                         unit: 'K',
@@ -1594,7 +1594,7 @@
 
             APP.coastlineRenderer.init(APP.camera);
             APP.coastlineRenderer.setMeshScale(APP.VOLUME_SCALE.x, APP.VOLUME_SCALE.z);
-            APP.coastlineRenderer.setPlanarYOffset(APP.VOLUME_SCALE.y / 2); // On top of volume (Y = 0.25)
+            APP.coastlineRenderer.setPlanarYOffset(0.251);  // Align with GEBCO DEM level
             APP.coastlineRenderer.visible = false;
 
             // Create Coastlines Dataset and add to ProjectManager
@@ -1949,7 +1949,7 @@
                 values: [0.0, 0.0, 0.0, 1.0, 1.0, 1.0], // minX, minY, minZ, maxX, maxY, maxZ (normalized 0-1)
                 west: -180, east: 180,
                 south: -90, north: 90,
-                topDepth: 0, bottomDepth: 2815
+                topDepth: -5, bottomDepth: 2815
             };
 
             // Helper to convert geographic values to normalized shader values
@@ -1972,8 +1972,8 @@
                     APP.clipping.values[1] = (90 - APP.clipping.north) / 180;
                     APP.clipping.values[4] = (90 - APP.clipping.south) / 180;
                 }
-                APP.clipping.values[2] = APP.clipping.topDepth / 2815.5;
-                APP.clipping.values[5] = APP.clipping.bottomDepth / 2815.5;
+                APP.clipping.values[2] = (APP.clipping.topDepth + 5) / 2820;
+                APP.clipping.values[5] = (APP.clipping.bottomDepth + 5) / 2820;
 
                 updateClippingUniforms();
             };
@@ -2001,12 +2001,12 @@
             }, (v) => v.toFixed(2) + '°');
 
             // Depth (Z axis): Top = min depth, Bottom = max depth
-            clipFolder.addSlider('Top Depth (km)', 0, 2815, 10, 0, (value) => {
+            clipFolder.addSlider('Top Depth (km)', -5, 2815, 10, -5, (value) => {
                 APP.clipping.topDepth = value;
                 updateClippingFromGeo();
             }, (v) => v.toFixed(0) + ' km');
 
-            clipFolder.addSlider('Bottom Depth (km)', 0, 2815, 10, 2815, (value) => {
+            clipFolder.addSlider('Bottom Depth (km)', -5, 2815, 10, 2815, (value) => {
                 APP.clipping.bottomDepth = value;
                 updateClippingFromGeo();
             }, (v) => v.toFixed(0) + ' km');
@@ -2020,14 +2020,14 @@
                     APP.clipping.east = 180;
                     APP.clipping.south = -90;
                     APP.clipping.north = 90;
-                    APP.clipping.topDepth = 0;
+                    APP.clipping.topDepth = -5;
                     APP.clipping.bottomDepth = 2815;
                     APP.clipping.values = [0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
                     APP.controlPanel.setValue('West (°)', -180);
                     APP.controlPanel.setValue('East (°)', 180);
                     APP.controlPanel.setValue('South (°)', -90);
                     APP.controlPanel.setValue('North (°)', 90);
-                    APP.controlPanel.setValue('Top Depth (km)', 0);
+                    APP.controlPanel.setValue('Top Depth (km)', -5);
                     APP.controlPanel.setValue('Bottom Depth (km)', 2815);
                     updateClippingUniforms();
                 }
@@ -2308,7 +2308,7 @@
             }
 
             // Position GEBCO so -5km depth aligns with top of UU-P07 volume (y=+0.25)
-            const gebcoY = 0.275;
+            const gebcoY = 0.251;  // Just above volume top (Y=0.25), minimal gap to prevent z-fighting
             const vggY = -0.26;
 
             // Calculate viewport center for DEM positioning
