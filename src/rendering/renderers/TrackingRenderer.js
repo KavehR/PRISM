@@ -50,6 +50,10 @@ export class TrackingRenderer extends BaseRenderer {
         this.tileSize = options.tileSize || 256;
         this.rescaleY = options.rescaleY || 1;
 
+        // Coordinate scale factor to align with VolumeRenderer
+        // Default 1.0 keeps original coordinates, 1/planeSize normalizes to [-0.5, 0.5]
+        this.coordinateScale = options.coordinateScale || 1.0;
+
         // Animation state
         this.currentProgress = 0;
         this.isPlaying = false;
@@ -290,25 +294,36 @@ export class TrackingRenderer extends BaseRenderer {
      * @private
      */
     _latLonToScene(lat, lon, altitude) {
+        let x, y, z;
+
         if (!this.demMetadata) {
             // Fallback: simple linear mapping
-            const x = ((lon + 180) / 360) * this.planeSize - this.planeSize / 2;
-            const z = ((90 - lat) / 180) * this.planeSize - this.planeSize / 2;
-            const y = (altitude / 1000) * this.rescaleY;
-            return new THREE.Vector3(x, y, z);
+            x = ((lon + 180) / 360) * this.planeSize - this.planeSize / 2;
+            z = ((90 - lat) / 180) * this.planeSize - this.planeSize / 2;
+            y = (altitude / 1000) * this.rescaleY;
+        } else {
+            const pos = latLonToTiledScene(
+                lat, lon, altitude,
+                this.demMetadata,
+                this.zoom,
+                this.offset,
+                this.planeSize,
+                this.tileSize,
+                this.rescaleY
+            );
+            x = pos.x;
+            y = pos.y;
+            z = pos.z;
         }
 
-        const pos = latLonToTiledScene(
-            lat, lon, altitude,
-            this.demMetadata,
-            this.zoom,
-            this.offset,
-            this.planeSize,
-            this.tileSize,
-            this.rescaleY
-        );
+        // Apply coordinate scale to align with other renderers (e.g., VolumeRenderer)
+        if (this.coordinateScale !== 1.0) {
+            x *= this.coordinateScale;
+            y *= this.coordinateScale;
+            z *= this.coordinateScale;
+        }
 
-        return new THREE.Vector3(pos.x, pos.y, pos.z);
+        return new THREE.Vector3(x, y, z);
     }
 
     /**
