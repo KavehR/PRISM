@@ -59,6 +59,7 @@ export class DEMTileRenderer extends BaseRenderer {
             wireframe: false,
             useGPU: true,
             rescaleY: 1.0,
+            sphericalRescaleY: 0.000005,  // Separate scale for unit sphere
             stdDevMult: 3.0,
             filter: 'linear',
             topography: true,
@@ -406,7 +407,7 @@ export class DEMTileRenderer extends BaseRenderer {
                 mean: { value: 0 },
                 stdDev: { value: 1 },
                 stdDev_mult: { value: this.settings.stdDevMult },
-                rescaleY: { value: 0.001 },  // Much smaller for sphere scale
+                rescaleY: { value: this.settings.sphericalRescaleY },
                 opacity: { value: this.settings.opacity },
                 // cameraPosition is provided by Three.js automatically
                 sphereRadius: { value: this.sphereRadius },
@@ -444,6 +445,7 @@ export class DEMTileRenderer extends BaseRenderer {
             varying vec2 vUv;
             varying float vElevation;
             varying float vRawElevation;
+            varying float vElevGrad;
             varying vec3 vNormal;
             varying vec3 vWorldPosition;
 
@@ -453,6 +455,14 @@ export class DEMTileRenderer extends BaseRenderer {
                 // Sample elevation from displacement map
                 float elevation = texture2D(displacementMap, uv).r;
                 vRawElevation = elevation;
+
+                // Sample neighbors for elevation gradient (contour anti-aliasing)
+                float texelSize = 1.0 / 256.0;  // sphere tessellation is 256x128
+                float left = texture2D(displacementMap, uv - vec2(texelSize, 0.0)).r;
+                float right = texture2D(displacementMap, uv + vec2(texelSize, 0.0)).r;
+                float up = texture2D(displacementMap, uv - vec2(0.0, texelSize)).r;
+                float down = texture2D(displacementMap, uv + vec2(0.0, texelSize)).r;
+                vElevGrad = abs(right - left) + abs(down - up);
 
                 // Clamp to statistical range
                 float minZ = mean - (stdDev_mult * stdDev);
@@ -481,6 +491,8 @@ export class DEMTileRenderer extends BaseRenderer {
      * @private
      */
     _getSphericalFragmentShader() {
+        // Elevation gradient (vElevGrad) is computed in vertex shader,
+        // avoiding dFdx/dFdy/fwidth which cause ESSL3 extension errors
         return `
             uniform sampler2D rampTexture;
             uniform float opacity;
@@ -498,6 +510,7 @@ export class DEMTileRenderer extends BaseRenderer {
             varying vec2 vUv;
             varying float vElevation;
             varying float vRawElevation;
+            varying float vElevGrad;
             varying vec3 vNormal;
             varying vec3 vWorldPosition;
 
@@ -515,7 +528,7 @@ export class DEMTileRenderer extends BaseRenderer {
                 // Contour lines
                 if (contourEnabled > 0.5) {
                     float elev = vRawElevation;
-                    float dElev = fwidth(elev);
+                    float dElev = vElevGrad;
                     float minorDist = abs(mod(elev + contourInterval * 0.5, contourInterval) - contourInterval * 0.5);
                     float minorLine = 1.0 - smoothstep(0.0, dElev * contourWidth, minorDist);
                     float majorDist = abs(mod(elev + contourMajorInterval * 0.5, contourMajorInterval) - contourMajorInterval * 0.5);
@@ -553,6 +566,7 @@ export class DEMTileRenderer extends BaseRenderer {
             varying vec2 vUv;
             varying float vElevation;
             varying float vRawElevation;  // Raw elevation in meters for land/water detection
+            varying float vElevGrad;      // Elevation gradient magnitude for contour anti-aliasing
             varying vec3 vNormal;
             varying vec3 vPosition;
             varying vec3 vWorldPosition;  // World position for viewport clipping
@@ -595,6 +609,9 @@ export class DEMTileRenderer extends BaseRenderer {
                 float up = texture2D(displacementMap, texCoord - vec2(0.0, texelSize)).r;
                 float down = texture2D(displacementMap, texCoord + vec2(0.0, texelSize)).r;
 
+                // Elevation gradient for contour anti-aliasing (replaces fwidth in fragment)
+                vElevGrad = abs(right - left) + abs(down - up);
+
                 vec3 normal = normalize(vec3(
                     (left - right) * rescaleY,
                     2.0,
@@ -612,6 +629,9 @@ export class DEMTileRenderer extends BaseRenderer {
      * @private
      */
     _getFragmentShader() {
+        // Elevation gradient (vElevGrad) is computed in vertex shader from
+        // neighboring texel samples, avoiding dFdx/dFdy/fwidth which cause
+        // Three.js to inject #extension GL_OES_standard_derivatives (breaks ESSL3)
         return `
             uniform sampler2D rampTexture;
             uniform float opacity;
@@ -634,6 +654,7 @@ export class DEMTileRenderer extends BaseRenderer {
             varying vec2 vUv;
             varying float vElevation;
             varying float vRawElevation;
+            varying float vElevGrad;
             varying vec3 vNormal;
             varying vec3 vPosition;
             varying vec3 vWorldPosition;
@@ -675,10 +696,10 @@ export class DEMTileRenderer extends BaseRenderer {
 
                 color.rgb *= lighting;
 
-                // Contour lines (anti-aliased via fwidth)
+                // Contour lines (anti-aliased via vertex-computed elevation gradient)
                 if (contourEnabled > 0.5) {
                     float elev = vRawElevation;
-                    float dElev = fwidth(elev);
+                    float dElev = vElevGrad;
                     // Minor contours
                     float minorDist = abs(mod(elev + contourInterval * 0.5, contourInterval) - contourInterval * 0.5);
                     float minorLine = 1.0 - smoothstep(0.0, dElev * contourWidth, minorDist);
@@ -718,8 +739,16 @@ export class DEMTileRenderer extends BaseRenderer {
             if (this.metadata.rescaleY !== undefined) {
                 this.settings.rescaleY = this.metadata.rescaleY;
             }
+            if (this.metadata.sphericalRescaleY !== undefined) {
+                this.settings.sphericalRescaleY = this.metadata.sphericalRescaleY;
+            } else if (this.metadata.rescaleY !== undefined) {
+                this.settings.sphericalRescaleY = this.metadata.rescaleY * 0.000001;
+            }
             if (this.metadata.stopColors) {
-                this.gradientStops = this.metadata.stopColors;
+                this.gradientStops = this.metadata.stopColors.map(s => ({
+                    position: s.position / 100,  // Normalize 0-100 → 0-1
+                    color: s.color
+                }));
                 this._updateGradientTexture();
             }
 
@@ -756,6 +785,7 @@ export class DEMTileRenderer extends BaseRenderer {
             su.mean.value = this.settings.mean || 0;
             su.stdDev.value = this.settings.stdDev || 1;
             su.stdDev_mult.value = this.settings.stdDevMult;
+            su.rescaleY.value = this.settings.sphericalRescaleY;
             su.opacity.value = this.settings.opacity;
         }
     }
