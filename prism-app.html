@@ -216,7 +216,7 @@
         import { LassoTool } from './src/ui/tools/LassoTool.js?v=41';
 
         // Yelkouan Tracking Features
-        import { DEMTileRenderer } from './src/rendering/renderers/DEMTileRenderer.js?v=3';
+        import { DEMTileRenderer } from './src/rendering/renderers/DEMTileRenderer.js?v=8';
         import { TrackingRenderer } from './src/rendering/renderers/TrackingRenderer.js';
         import { TimelinePanel, TimelineEvents } from './src/ui/panels/TimelinePanel.js';
         import { TimelineAnimator, AnimatorEvents } from './src/rendering/controllers/TimelineAnimator.js';
@@ -2435,7 +2435,6 @@
                 const zoom = dem.zoom;
                 const planeSize = dem.planeSize;
                 const tileSize = dem.tileSize;
-                const coordScale = dem.coordinateScale;
 
                 // Calculate DEM geographic coverage at current zoom
                 // Mosaic size at zoom level = tileSize * 2^zoom
@@ -2456,14 +2455,16 @@
                 const demScaleX = volumeScaleX * (demLonCoverage / viewportLonRange);
                 const demScaleZ = volumeScaleZ * (demLatCoverage / viewportLatRange);
 
-                // The geometry is planeSize x planeSize (1024x1024) pixels
-                // scale.set() replaces any previous scale, so we must include coordinateScale
-                // World size = geometry_size * scale = planeSize * (demScale * coordScale)
+                // The geometry is planeSize x planeSize units (dynamic: 512/1024/2048/4096).
+                // We need: world_size = demScale, so mesh_scale = demScale / planeSize.
+                // Use 1/planeSize (not the fixed coordinateScale=1/1024) to account for
+                // dynamic snapshot resolution changes.
+                const effectiveScale = 1 / planeSize;
                 // After -90° X rotation: local Y becomes world Z, so we use demScaleZ for Y
                 dem.planeMesh.scale.set(
-                    demScaleX * coordScale,     // X scale
-                    demScaleZ * coordScale,     // Y (becomes Z after rotation) - use Z scale for proper aspect
-                    demScaleX * coordScale      // Z (not used for flat plane, but keep uniform)
+                    demScaleX * effectiveScale,     // X scale
+                    demScaleZ * effectiveScale,     // Y (becomes Z after rotation)
+                    demScaleX * effectiveScale      // Z (not used for flat plane, but keep uniform)
                 );
 
                 // Position DEM at origin (centered on viewport)
@@ -2495,7 +2496,6 @@
                 const zoom = dem.zoom;
                 const planeSize = dem.planeSize;
                 const tileSize = dem.tileSize;
-                const coordScale = dem.coordinateScale;
 
                 const mosaicSize = tileSize * Math.pow(2, zoom);
                 const demLonCoverage = (planeSize / mosaicSize) * 360;
@@ -2506,10 +2506,11 @@
                 const demScaleX = volumeScaleX * (demLonCoverage / viewportLonRange);
                 const demScaleZ = volumeScaleZ * (demLatCoverage / viewportLatRange);
 
+                const effectiveScale_vgg = 1 / planeSize;
                 dem.planeMesh.scale.set(
-                    demScaleX * coordScale,     // X scale
-                    demScaleZ * coordScale,     // Y (becomes Z after rotation)
-                    demScaleX * coordScale      // Z (not used for flat plane)
+                    demScaleX * effectiveScale_vgg,     // X scale
+                    demScaleZ * effectiveScale_vgg,     // Y (becomes Z after rotation)
+                    demScaleX * effectiveScale_vgg      // Z (not used for flat plane)
                 );
                 dem.planeMesh.position.set(0, vggY, 0);
 
@@ -2572,9 +2573,10 @@
                 log.warn('Failed to load GEBCO_2024 metadata:', error.message);
             }
 
-            // Initially hide GEBCO renderer and disable frustum culling (scaled geometry causes issues)
+            // Initially hide GEBCO renderer (outliner eyes start closed) and disable frustum culling
+            APP.demRendererGEBCO._datasetVisible = false;
+            APP.demRendererGEBCO.setVisible(false);
             if (APP.demRendererGEBCO.planeMesh) {
-                APP.demRendererGEBCO.planeMesh.visible = false;
                 APP.demRendererGEBCO.planeMesh.frustumCulled = false;
             }
 
@@ -2608,9 +2610,10 @@
                 log.warn('Failed to load vgg_smooth_Oct16 metadata:', error.message);
             }
 
-            // Initially hide VGG renderer and disable frustum culling
+            // Initially hide VGG renderer (outliner eyes start closed) and disable frustum culling
+            APP.demRendererVGG._datasetVisible = false;
+            APP.demRendererVGG.setVisible(false);
             if (APP.demRendererVGG.planeMesh) {
-                APP.demRendererVGG.planeMesh.visible = false;
                 APP.demRendererVGG.planeMesh.frustumCulled = false;
             }
 
@@ -2892,31 +2895,15 @@
 
                 // Handle GEBCO_2024 DEM visibility
                 if (datasetId === APP.gebcoDatasetId && APP.demRendererGEBCO) {
-                    const dem = APP.demRendererGEBCO;
-                    if (dem.planeMesh) {
-                        dem.planeMesh.visible = visible && dem.projection === 'planar';
-                    }
-                    if (dem.sphereMesh) {
-                        dem.sphereMesh.visible = visible && dem.projection === 'spherical';
-                    }
-                    if (visible) {
-                        dem.renderTiles();
-                    }
+                    APP.demRendererGEBCO.setVisible(visible);
+                    if (visible) APP.demRendererGEBCO.renderTiles();
                     log.info('GEBCO_2024 visibility changed:', visible);
                 }
 
                 // Handle vgg_smooth_Oct16 DEM visibility
                 if (datasetId === APP.vggDatasetId && APP.demRendererVGG) {
-                    const dem = APP.demRendererVGG;
-                    if (dem.planeMesh) {
-                        dem.planeMesh.visible = visible && dem.projection === 'planar';
-                    }
-                    if (dem.sphereMesh) {
-                        dem.sphereMesh.visible = visible && dem.projection === 'spherical';
-                    }
-                    if (visible) {
-                        dem.renderTiles();
-                    }
+                    APP.demRendererVGG.setVisible(visible);
+                    if (visible) APP.demRendererVGG.renderTiles();
                     log.info('vgg_smooth_Oct16 visibility changed:', visible);
                 }
 

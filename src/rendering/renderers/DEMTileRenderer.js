@@ -108,6 +108,7 @@ export class DEMTileRenderer extends BaseRenderer {
         this.sphereRadius = 1.005;
         this.camera = null;
         this._loadingGlobe = false;
+        this._datasetVisible = true;  // Track outliner visibility state
 
         // Raw data buffer
         this.snapshotRawData = null;
@@ -312,6 +313,8 @@ export class DEMTileRenderer extends BaseRenderer {
         }
 
         this.planeMesh.frustumCulled = false;
+        // Respect current visibility and projection state
+        this.planeMesh.visible = this._datasetVisible && this.projection === 'planar';
         this.addToScene(this.planeMesh);
 
         // Force displacement texture recreation
@@ -403,6 +406,7 @@ export class DEMTileRenderer extends BaseRenderer {
         this.sphereMaterial = new THREE.ShaderMaterial({
             uniforms: {
                 displacementMap: { value: null },
+                displacementMapSize: { value: new THREE.Vector2(256, 128) },
                 rampTexture: { value: null },
                 mean: { value: 0 },
                 stdDev: { value: 1 },
@@ -411,6 +415,9 @@ export class DEMTileRenderer extends BaseRenderer {
                 opacity: { value: this.settings.opacity },
                 // cameraPosition is provided by Three.js automatically
                 sphereRadius: { value: this.sphereRadius },
+                // Data Y range in texture (for equirectangular data that doesn't fill full texture)
+                dataYMin: { value: 0.0 },
+                dataYMax: { value: 1.0 },
                 // Contour line uniforms
                 contourEnabled: { value: 0 },
                 contourInterval: { value: 100.0 },
@@ -436,11 +443,14 @@ export class DEMTileRenderer extends BaseRenderer {
     _getSphericalVertexShader() {
         return `
             uniform sampler2D displacementMap;
+            uniform vec2 displacementMapSize;
             uniform float mean;
             uniform float stdDev;
             uniform float stdDev_mult;
             uniform float rescaleY;
             uniform float sphereRadius;
+            uniform float dataYMin;
+            uniform float dataYMax;
 
             varying vec2 vUv;
             varying float vElevation;
@@ -449,19 +459,42 @@ export class DEMTileRenderer extends BaseRenderer {
             varying vec3 vNormal;
             varying vec3 vWorldPosition;
 
+            // Convert UV (with Y already flipped) to sphere direction
+            // tc.x: 0..1 → longitude 0..2π
+            // tc.y: 0..1 → colatitude 0..π (north pole to south pole)
+            vec3 uvToSphereDir(vec2 tc) {
+                float theta = tc.x * 2.0 * 3.14159265;  // longitude
+                float phi = tc.y * 3.14159265;            // colatitude
+                return vec3(
+                    sin(phi) * sin(theta),
+                    cos(phi),
+                    sin(phi) * cos(theta)
+                );
+            }
+
             void main() {
-                vUv = uv;
+                // Sphere UV: uv.y=0 at north pole, uv.y=1 at south pole
+                // Flip V for texture sampling (V=0 at south in data)
+                vec2 sphereUV = vec2(uv.x, 1.0 - uv.y);  // 0=south pole, 1=north pole on sphere
+                // Remap to valid data range in texture (equirectangular data may not fill full texture)
+                vec2 texCoord = vec2(sphereUV.x, dataYMin + sphereUV.y * (dataYMax - dataYMin));
+                vUv = texCoord;
 
                 // Sample elevation from displacement map
-                float elevation = texture2D(displacementMap, uv).r;
+                float elevation = texture2D(displacementMap, texCoord).r;
                 vRawElevation = elevation;
 
-                // Sample neighbors for elevation gradient (contour anti-aliasing)
-                float texelSize = 1.0 / 256.0;  // sphere tessellation is 256x128
-                float left = texture2D(displacementMap, uv - vec2(texelSize, 0.0)).r;
-                float right = texture2D(displacementMap, uv + vec2(texelSize, 0.0)).r;
-                float up = texture2D(displacementMap, uv - vec2(0.0, texelSize)).r;
-                float down = texture2D(displacementMap, uv + vec2(0.0, texelSize)).r;
+                // Texel size in texture space and corresponding sphere-UV step
+                vec2 texelSize = 1.0 / displacementMapSize;
+                // For neighbor sphere directions, we need the step in sphere-UV space
+                // sphereUV.y step = texelSize.y / (dataYMax - dataYMin)
+                float sphereTexelY = texelSize.y / (dataYMax - dataYMin);
+
+                // Sample neighbors for elevation gradient and normal calculation
+                float left  = texture2D(displacementMap, texCoord - vec2(texelSize.x, 0.0)).r;
+                float right = texture2D(displacementMap, texCoord + vec2(texelSize.x, 0.0)).r;
+                float up    = texture2D(displacementMap, texCoord - vec2(0.0, texelSize.y)).r;
+                float down  = texture2D(displacementMap, texCoord + vec2(0.0, texelSize.y)).r;
                 vElevGrad = abs(right - left) + abs(down - up);
 
                 // Clamp to statistical range
@@ -477,7 +510,28 @@ export class DEMTileRenderer extends BaseRenderer {
                 vec3 dir = normalize(position);
                 vec3 displacedPosition = position + dir * displacement;
 
-                vNormal = normalMatrix * dir;
+                // Recalculate normal from displaced neighbor positions
+                // Use original sphere UV (not remapped texture coords) for sphere directions
+                vec2 sphL = sphereUV - vec2(texelSize.x, 0.0);
+                vec2 sphR = sphereUV + vec2(texelSize.x, 0.0);
+                vec2 sphU = sphereUV - vec2(0.0, sphereTexelY);
+                vec2 sphD = sphereUV + vec2(0.0, sphereTexelY);
+
+                vec3 dirL = uvToSphereDir(sphL);
+                vec3 dirR = uvToSphereDir(sphR);
+                vec3 dirU = uvToSphereDir(sphU);
+                vec3 dirD = uvToSphereDir(sphD);
+
+                vec3 posL = dirL * (sphereRadius + clamp(left, minZ, maxZ) * rescaleY);
+                vec3 posR = dirR * (sphereRadius + clamp(right, minZ, maxZ) * rescaleY);
+                vec3 posU = dirU * (sphereRadius + clamp(up, minZ, maxZ) * rescaleY);
+                vec3 posD = dirD * (sphereRadius + clamp(down, minZ, maxZ) * rescaleY);
+
+                vec3 tangent = posR - posL;
+                vec3 bitangent = posD - posU;
+                vec3 displacedNormal = normalize(cross(tangent, bitangent));
+                vNormal = normalMatrix * displacedNormal;
+
                 vec4 worldPos = modelMatrix * vec4(displacedPosition, 1.0);
                 vWorldPosition = worldPos.xyz;
 
@@ -518,11 +572,11 @@ export class DEMTileRenderer extends BaseRenderer {
                 // Color from gradient ramp
                 vec4 color = texture2D(rampTexture, vec2(vElevation, 0.5));
 
-                // Lighting
-                vec3 lightDir = normalize(vec3(0.5, 1.0, 0.3));
-                float diffuse = max(dot(normalize(vNormal), lightDir), 0.0);
-                float ambient = 0.3;
-                float lighting = ambient + diffuse * 0.7;
+                // Diffuse Gouraud with strong ambient — fully visible globe, no dark side
+                vec3 n = normalize(vNormal);
+                vec3 lightDir = normalize(vec3(0.3, 1.0, 0.5));
+                float diffuse = max(dot(n, lightDir), 0.0);
+                float lighting = 0.82 + 0.18 * diffuse;
                 color.rgb *= lighting;
 
                 // Contour lines
@@ -787,6 +841,13 @@ export class DEMTileRenderer extends BaseRenderer {
             su.stdDev_mult.value = this.settings.stdDevMult;
             su.rescaleY.value = this.settings.sphericalRescaleY;
             su.opacity.value = this.settings.opacity;
+            // Sync displacement map size for correct texel calculations
+            if (this.displacementTexture && this.displacementTexture.image) {
+                su.displacementMapSize.value.set(
+                    this.displacementTexture.image.width,
+                    this.displacementTexture.image.height
+                );
+            }
         }
     }
 
@@ -794,13 +855,27 @@ export class DEMTileRenderer extends BaseRenderer {
      * Set projection mode (planar or spherical)
      * @param {string} mode - 'planar' or 'spherical'
      */
+    /**
+     * Set dataset visibility (from outliner eye toggle)
+     * @param {boolean} visible
+     */
+    setVisible(visible) {
+        this._datasetVisible = visible;
+        if (this.planeMesh) {
+            this.planeMesh.visible = visible && this.projection === 'planar';
+        }
+        if (this.sphereMesh) {
+            this.sphereMesh.visible = visible && this.projection === 'spherical';
+        }
+    }
+
     setProjection(mode) {
         this.projection = mode;
         if (this.planeMesh) {
-            this.planeMesh.visible = (mode === 'planar');
+            this.planeMesh.visible = this._datasetVisible && (mode === 'planar');
         }
         if (this.sphereMesh) {
-            this.sphereMesh.visible = (mode === 'spherical');
+            this.sphereMesh.visible = this._datasetVisible && (mode === 'spherical');
         }
 
         if (mode === 'spherical') {
@@ -832,16 +907,37 @@ export class DEMTileRenderer extends BaseRenderer {
         const savedZoom = this.zoom;
         const savedOffset = { ...this.offset };
 
-        // Use zoom level 3 for reasonable globe coverage (64 tiles)
-        const globeZoom = 3;
+        // Use zoom level where mosaic size = planeSize for exact full-world coverage
+        // At zoom 2: mosaic = tileSize * 2^2 = 256 * 4 = 1024 = planeSize
+        // With offset (0,0), snapshot pixels 0..1023 map to mosaic pixels 0..1023
+        const globeZoom = 2;
         this.zoom = globeZoom;
-        // Center on (0,0) for full globe
-        this.offset = { x: this.planeSize / 2, y: this.planeSize / 2 };
+        this.offset = { x: 0, y: 0 };
 
         try {
             await this._renderTilesInternal();
         } catch (err) {
             log.warn('Globe tile load error:', err);
+        }
+
+        // Calculate valid data Y range in texture for equirectangular mapping
+        // MUST be computed AFTER _renderTilesInternal() which may change planeSize
+        // GEBCO is 86400x43200 (2:1 aspect). At zoom 2, mosaic=1024 but data height=512.
+        // Data occupies rows offsetY..(offsetY+scaledH-1) in the mosaic.
+        // After _sampleToSnapshot Y-flip, data sits in texture rows (planeSize-offsetY-scaledH)..(planeSize-offsetY-1)
+        const mosaicSize = this.tileSize * Math.pow(2, globeZoom);
+        const scale = mosaicSize / this.metadata.width;
+        const scaledH = this.metadata.height * scale;
+        const offsetY = (mosaicSize - scaledH) / 2;
+        // In snapshot buffer (after Y-flip): valid rows are (planeSize - offsetY - scaledH) to (planeSize - offsetY - 1)
+        // As texture V coordinates (0=bottom row): same values / planeSize
+        const dataYMin = (this.planeSize - offsetY - scaledH) / this.planeSize;
+        const dataYMax = (this.planeSize - offsetY) / this.planeSize;
+
+        if (this.sphereMaterial) {
+            this.sphereMaterial.uniforms.dataYMin.value = dataYMin;
+            this.sphereMaterial.uniforms.dataYMax.value = dataYMax;
+            log.info(`Globe data Y range in texture: ${dataYMin.toFixed(4)} - ${dataYMax.toFixed(4)} (planeSize=${this.planeSize})`);
         }
 
         // Restore state
@@ -1452,6 +1548,8 @@ export class DEMTileRenderer extends BaseRenderer {
 
             this.displacementTexture.minFilter = filter;
             this.displacementTexture.magFilter = filter;
+            this.displacementTexture.wrapS = THREE.RepeatWrapping;
+            this.displacementTexture.wrapT = THREE.ClampToEdgeWrapping;
             this.displacementTexture.needsUpdate = true;
 
             this.planeMaterial.uniforms.displacementMap.value = this.displacementTexture;
