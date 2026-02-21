@@ -81,21 +81,32 @@ export class DEMTileRenderer extends BaseRenderer {
         // Worker pool for tile decompression
         this.workerPool = null;
 
-        // Tile cache
-        this.tileCache = new LRUCache(1000, {
+        // Tile cache (adaptive sizing based on device memory)
+        this._initialCacheSize = this._computeInitialCacheSize();
+        this.tileCache = new LRUCache(this._initialCacheSize, {
             onEvict: (key, tile) => {
                 if (tile && tile.floatData) {
                     tile.floatData = null;
                 }
             }
         });
+        this._cacheAutoScaleTimer = null;
 
-        // Geometries and materials
+        // Geometries and materials (planar)
         this.planeGeometry = null;
         this.planeMaterial = null;
         this.planeMesh = null;
         this.displacementTexture = null;
         this.gradientTexture = null;
+
+        // Spherical projection
+        this.sphereGeometry = null;
+        this.sphereMaterial = null;
+        this.sphereMesh = null;
+        this.projection = 'planar';
+        this.sphereRadius = 1.005;
+        this.camera = null;
+        this._loadingGlobe = false;
 
         // Raw data buffer
         this.snapshotRawData = null;
@@ -109,6 +120,10 @@ export class DEMTileRenderer extends BaseRenderer {
         // Manual alignment adjustment (in source pixels, positive = shift east/south)
         // Use for fine-tuning alignment with coastlines
         this.alignmentOffset = { x: 0, y: 0 };
+
+        // Dynamic snapshot resolution
+        this._maxTextureSize = 4096;
+        this._lastResolutionChangeTime = 0;
 
         // Mini-map canvas
         this.miniMapCanvas = null;
@@ -149,6 +164,14 @@ export class DEMTileRenderer extends BaseRenderer {
 
         this.addToScene(this.planeMesh);
 
+        // Create spherical geometry, material, and mesh
+        this._createSphericalGeometry();
+        this._createSphericalMaterial();
+        this.sphereMesh = new THREE.Mesh(this.sphereGeometry, this.sphereMaterial);
+        this.sphereMesh.name = 'dem-sphere';
+        this.sphereMesh.visible = false; // starts in planar mode
+        this.addToScene(this.sphereMesh);
+
         // Initialize worker pool
         this._initWorkerPool();
 
@@ -157,6 +180,9 @@ export class DEMTileRenderer extends BaseRenderer {
 
         // Create gradient texture
         this._updateGradientTexture();
+
+        // Start adaptive cache auto-scaling (every 30s)
+        this._cacheAutoScaleTimer = setInterval(() => this._autoscaleCache(), 30000);
 
         this.state = RendererState.READY;
         log.info('DEMTileRenderer initialized');
@@ -172,6 +198,134 @@ export class DEMTileRenderer extends BaseRenderer {
         const threadCount = Math.min(16, navigator.hardwareConcurrency || 4);
         this.workerPool = new WorkerPool(workerUrl, threadCount);
         log.info(`WorkerPool initialized with ${threadCount} workers`);
+    }
+
+    /**
+     * Compute initial cache size based on device memory
+     * @returns {number} Max tile count clamped to [200, 4000]
+     * @private
+     */
+    _computeInitialCacheSize() {
+        const deviceMemGB = navigator.deviceMemory || 4;
+        // Each tile is tileSize^2 * 4 bytes (Float32)
+        const bytesPerTile = this.tileSize * this.tileSize * 4;
+        const maxTiles = Math.floor(deviceMemGB * 0.25 * 1024 * 1024 * 1024 / bytesPerTile);
+        const clamped = Math.max(200, Math.min(4000, maxTiles));
+        log.info(`Adaptive cache: deviceMemory=${deviceMemGB}GB, maxTiles=${clamped}`);
+        return clamped;
+    }
+
+    /**
+     * Auto-scale cache based on JS heap pressure
+     * @private
+     */
+    _autoscaleCache() {
+        if (!performance.memory) return;
+
+        const used = performance.memory.usedJSHeapSize;
+        const limit = performance.memory.jsHeapSizeLimit;
+        const usage = used / limit;
+        const currentMax = this.tileCache.maxSize;
+
+        if (usage > 0.8) {
+            const newMax = Math.max(200, Math.floor(currentMax * 0.8));
+            if (newMax !== currentMax) {
+                this.tileCache.setMaxSize(newMax);
+                log.info(`Cache shrunk: heap ${(usage * 100).toFixed(0)}%, ${currentMax} -> ${newMax} tiles`);
+            }
+        } else if (usage < 0.5) {
+            const newMax = Math.min(this._initialCacheSize, Math.floor(currentMax * 1.1));
+            if (newMax !== currentMax) {
+                this.tileCache.setMaxSize(newMax);
+                log.info(`Cache grown: heap ${(usage * 100).toFixed(0)}%, ${currentMax} -> ${newMax} tiles`);
+            }
+        }
+    }
+
+    /**
+     * Store GL context for querying max texture size
+     * @param {WebGLRenderingContext} gl
+     */
+    setGLContext(gl) {
+        if (gl) {
+            this._maxTextureSize = gl.getParameter(gl.MAX_TEXTURE_SIZE);
+            log.info(`GL MAX_TEXTURE_SIZE: ${this._maxTextureSize}`);
+        }
+    }
+
+    /**
+     * Compute optimal snapshot resolution based on zoom level
+     * @returns {number} One of [512, 1024, 2048, 4096]
+     * @private
+     */
+    _computeOptimalSnapshotSize() {
+        // In spherical mode, keep fixed resolution
+        if (this.projection === 'spherical') return DEFAULT_PLANE_SIZE;
+
+        const candidates = [512, 1024, 2048, 4096];
+        let target;
+        if (this.zoom <= 2) target = 512;
+        else if (this.zoom <= 5) target = 1024;
+        else if (this.zoom <= 7) target = 2048;
+        else target = 4096;
+
+        // Clamp to GL max
+        while (target > this._maxTextureSize && target > 512) {
+            target = target / 2;
+        }
+        return target;
+    }
+
+    /**
+     * Update snapshot buffer resolution (with 500ms hysteresis)
+     * @param {number} newSize
+     * @private
+     */
+    _updateSnapshotResolution(newSize) {
+        const now = performance.now();
+        if (now - this._lastResolutionChangeTime < 500) return;
+        this._lastResolutionChangeTime = now;
+
+        const oldSize = this.planeSize;
+        this.planeSize = newSize;
+
+        // Recreate raw data buffer
+        this.snapshotRawData = new Float32Array(newSize * newSize);
+
+        // Recreate geometry
+        if (this.planeMesh) {
+            this.root.remove(this.planeMesh);
+            this.planeGeometry.dispose();
+        }
+
+        this._createPlaneGeometry();
+
+        this.planeMesh = new THREE.Mesh(this.planeGeometry, this.planeMaterial);
+        this.planeMesh.rotation.x = -Math.PI / 2;
+        this.planeMesh.name = 'dem-plane';
+
+        // Maintain constant world-space footprint by adjusting scale
+        if (this.coordinateScale !== 1.0) {
+            const scaleFactor = this.coordinateScale * (DEFAULT_PLANE_SIZE / newSize);
+            this.planeMesh.scale.set(scaleFactor, scaleFactor, scaleFactor);
+        }
+
+        this.planeMesh.frustumCulled = false;
+        this.addToScene(this.planeMesh);
+
+        // Force displacement texture recreation
+        if (this.displacementTexture) {
+            this.displacementTexture.dispose();
+            this.displacementTexture = null;
+        }
+
+        // Update material uniform
+        if (this.planeMaterial) {
+            this.planeMaterial.uniforms.planeSize.value = newSize;
+            this.planeMaterial.uniforms.displacementMapSize.value.set(newSize, newSize);
+        }
+
+        log.info(`Snapshot resolution changed: ${oldSize} -> ${newSize}`);
     }
 
     /**
@@ -211,7 +365,15 @@ export class DEMTileRenderer extends BaseRenderer {
                 // Viewport clipping bounds (in world coordinates)
                 viewportClipEnabled: { value: 0 },  // 0 = disabled, 1 = enabled
                 viewportClipMin: { value: new THREE.Vector2(-1, -1) },  // min X, min Z
-                viewportClipMax: { value: new THREE.Vector2(1, 1) }     // max X, max Z
+                viewportClipMax: { value: new THREE.Vector2(1, 1) },     // max X, max Z
+                // Contour line uniforms
+                contourEnabled: { value: 0 },
+                contourInterval: { value: 100.0 },
+                contourMajorInterval: { value: 500.0 },
+                contourColor: { value: new THREE.Vector3(0, 0, 0) },
+                contourOpacity: { value: 0.6 },
+                contourWidth: { value: 1.5 },
+                contourMajorWidth: { value: 2.5 }
             },
             vertexShader: this._getVertexShader(),
             fragmentShader: this._getFragmentShader(),
@@ -221,6 +383,156 @@ export class DEMTileRenderer extends BaseRenderer {
         });
 
         this.trackDisposable(this.planeMaterial);
+    }
+
+    /**
+     * Create spherical geometry (high tessellation for smooth displacement)
+     * @private
+     */
+    _createSphericalGeometry() {
+        this.sphereGeometry = new THREE.SphereGeometry(this.sphereRadius, 256, 128);
+        this.trackDisposable(this.sphereGeometry);
+    }
+
+    /**
+     * Create spherical shader material
+     * @private
+     */
+    _createSphericalMaterial() {
+        this.sphereMaterial = new THREE.ShaderMaterial({
+            uniforms: {
+                displacementMap: { value: null },
+                rampTexture: { value: null },
+                mean: { value: 0 },
+                stdDev: { value: 1 },
+                stdDev_mult: { value: this.settings.stdDevMult },
+                rescaleY: { value: 0.001 },  // Much smaller for sphere scale
+                opacity: { value: this.settings.opacity },
+                // cameraPosition is provided by Three.js automatically
+                sphereRadius: { value: this.sphereRadius },
+                // Contour line uniforms
+                contourEnabled: { value: 0 },
+                contourInterval: { value: 100.0 },
+                contourMajorInterval: { value: 500.0 },
+                contourColor: { value: new THREE.Vector3(0, 0, 0) },
+                contourOpacity: { value: 0.6 },
+                contourWidth: { value: 1.5 },
+                contourMajorWidth: { value: 2.5 }
+            },
+            vertexShader: this._getSphericalVertexShader(),
+            fragmentShader: this._getSphericalFragmentShader(),
+            side: THREE.DoubleSide,
+            transparent: true,
+            depthWrite: true
+        });
+        this.trackDisposable(this.sphereMaterial);
+    }
+
+    /**
+     * Spherical vertex shader - displaces along sphere normal
+     * @private
+     */
+    _getSphericalVertexShader() {
+        return `
+            uniform sampler2D displacementMap;
+            uniform float mean;
+            uniform float stdDev;
+            uniform float stdDev_mult;
+            uniform float rescaleY;
+            uniform float sphereRadius;
+
+            varying vec2 vUv;
+            varying float vElevation;
+            varying float vRawElevation;
+            varying vec3 vNormal;
+            varying vec3 vWorldPosition;
+
+            void main() {
+                vUv = uv;
+
+                // Sample elevation from displacement map
+                float elevation = texture2D(displacementMap, uv).r;
+                vRawElevation = elevation;
+
+                // Clamp to statistical range
+                float minZ = mean - (stdDev_mult * stdDev);
+                float maxZ = mean + (stdDev_mult * stdDev);
+                float clampedElevation = clamp(elevation, minZ, maxZ);
+
+                // Normalize for color mapping
+                vElevation = (clampedElevation - minZ) / (maxZ - minZ);
+
+                // Displace along sphere normal (radial direction)
+                float displacement = clampedElevation * rescaleY;
+                vec3 dir = normalize(position);
+                vec3 displacedPosition = position + dir * displacement;
+
+                vNormal = normalMatrix * dir;
+                vec4 worldPos = modelMatrix * vec4(displacedPosition, 1.0);
+                vWorldPosition = worldPos.xyz;
+
+                gl_Position = projectionMatrix * modelViewMatrix * vec4(displacedPosition, 1.0);
+            }
+        `;
+    }
+
+    /**
+     * Spherical fragment shader - colormap + view-dependent opacity + contours
+     * @private
+     */
+    _getSphericalFragmentShader() {
+        return `
+            uniform sampler2D rampTexture;
+            uniform float opacity;
+            // cameraPosition is provided by Three.js automatically
+
+            // Contour line uniforms
+            uniform float contourEnabled;
+            uniform float contourInterval;
+            uniform float contourMajorInterval;
+            uniform vec3 contourColor;
+            uniform float contourOpacity;
+            uniform float contourWidth;
+            uniform float contourMajorWidth;
+
+            varying vec2 vUv;
+            varying float vElevation;
+            varying float vRawElevation;
+            varying vec3 vNormal;
+            varying vec3 vWorldPosition;
+
+            void main() {
+                // Color from gradient ramp
+                vec4 color = texture2D(rampTexture, vec2(vElevation, 0.5));
+
+                // Lighting
+                vec3 lightDir = normalize(vec3(0.5, 1.0, 0.3));
+                float diffuse = max(dot(normalize(vNormal), lightDir), 0.0);
+                float ambient = 0.3;
+                float lighting = ambient + diffuse * 0.7;
+                color.rgb *= lighting;
+
+                // Contour lines
+                if (contourEnabled > 0.5) {
+                    float elev = vRawElevation;
+                    float dElev = fwidth(elev);
+                    float minorDist = abs(mod(elev + contourInterval * 0.5, contourInterval) - contourInterval * 0.5);
+                    float minorLine = 1.0 - smoothstep(0.0, dElev * contourWidth, minorDist);
+                    float majorDist = abs(mod(elev + contourMajorInterval * 0.5, contourMajorInterval) - contourMajorInterval * 0.5);
+                    float majorLine = 1.0 - smoothstep(0.0, dElev * contourMajorWidth, majorDist);
+                    float contourMask = max(minorLine * 0.5, majorLine);
+                    color.rgb = mix(color.rgb, contourColor, contourMask * contourOpacity);
+                }
+
+                // View-dependent opacity (back-face fading)
+                vec3 viewDir = normalize(cameraPosition - vWorldPosition);
+                vec3 normal = normalize(vNormal);
+                float facing = dot(normal, viewDir);
+                float viewOpacity = smoothstep(-0.1, 0.3, facing);
+
+                gl_FragColor = vec4(color.rgb, color.a * opacity * viewOpacity);
+            }
+        `;
     }
 
     /**
@@ -310,6 +622,15 @@ export class DEMTileRenderer extends BaseRenderer {
             uniform vec2 viewportClipMin;
             uniform vec2 viewportClipMax;
 
+            // Contour line uniforms
+            uniform float contourEnabled;
+            uniform float contourInterval;
+            uniform float contourMajorInterval;
+            uniform vec3 contourColor;
+            uniform float contourOpacity;
+            uniform float contourWidth;
+            uniform float contourMajorWidth;
+
             varying vec2 vUv;
             varying float vElevation;
             varying float vRawElevation;
@@ -352,7 +673,23 @@ export class DEMTileRenderer extends BaseRenderer {
                 float ambient = 0.3;
                 float lighting = ambient + diffuse * 0.7;
 
-                gl_FragColor = vec4(color.rgb * lighting, color.a * opacity);
+                color.rgb *= lighting;
+
+                // Contour lines (anti-aliased via fwidth)
+                if (contourEnabled > 0.5) {
+                    float elev = vRawElevation;
+                    float dElev = fwidth(elev);
+                    // Minor contours
+                    float minorDist = abs(mod(elev + contourInterval * 0.5, contourInterval) - contourInterval * 0.5);
+                    float minorLine = 1.0 - smoothstep(0.0, dElev * contourWidth, minorDist);
+                    // Major contours
+                    float majorDist = abs(mod(elev + contourMajorInterval * 0.5, contourMajorInterval) - contourMajorInterval * 0.5);
+                    float majorLine = 1.0 - smoothstep(0.0, dElev * contourMajorWidth, majorDist);
+                    float contourMask = max(minorLine * 0.5, majorLine);
+                    color.rgb = mix(color.rgb, contourColor, contourMask * contourOpacity);
+                }
+
+                gl_FragColor = vec4(color.rgb, color.a * opacity);
             }
         `;
     }
@@ -412,6 +749,75 @@ export class DEMTileRenderer extends BaseRenderer {
         uniforms.opacity.value = this.settings.opacity;
         uniforms.clipThreshold.value = this.settings.clipValue;
         uniforms.clipSide.value = this.settings.clipSide;
+
+        // Sync shared uniforms to spherical material
+        if (this.sphereMaterial) {
+            const su = this.sphereMaterial.uniforms;
+            su.mean.value = this.settings.mean || 0;
+            su.stdDev.value = this.settings.stdDev || 1;
+            su.stdDev_mult.value = this.settings.stdDevMult;
+            su.opacity.value = this.settings.opacity;
+        }
+    }
+
+    /**
+     * Set projection mode (planar or spherical)
+     * @param {string} mode - 'planar' or 'spherical'
+     */
+    setProjection(mode) {
+        this.projection = mode;
+        if (this.planeMesh) {
+            this.planeMesh.visible = (mode === 'planar');
+        }
+        if (this.sphereMesh) {
+            this.sphereMesh.visible = (mode === 'spherical');
+        }
+
+        if (mode === 'spherical') {
+            // Sync displacement and gradient textures to spherical material
+            if (this.sphereMaterial) {
+                if (this.displacementTexture) {
+                    this.sphereMaterial.uniforms.displacementMap.value = this.displacementTexture;
+                }
+                if (this.gradientTexture) {
+                    this.sphereMaterial.uniforms.rampTexture.value = this.gradientTexture;
+                }
+            }
+            // Load globe-covering tiles for full sphere
+            this._loadGlobeTiles();
+        }
+
+        log.info(`DEM projection set to: ${mode}`);
+    }
+
+    /**
+     * Load tiles covering the full globe for spherical mode
+     * @private
+     */
+    async _loadGlobeTiles() {
+        if (this._loadingGlobe || !this.metadata || !this.workerPool) return;
+        this._loadingGlobe = true;
+
+        // Save current state
+        const savedZoom = this.zoom;
+        const savedOffset = { ...this.offset };
+
+        // Use zoom level 3 for reasonable globe coverage (64 tiles)
+        const globeZoom = 3;
+        this.zoom = globeZoom;
+        // Center on (0,0) for full globe
+        this.offset = { x: this.planeSize / 2, y: this.planeSize / 2 };
+
+        try {
+            await this._renderTilesInternal();
+        } catch (err) {
+            log.warn('Globe tile load error:', err);
+        }
+
+        // Restore state
+        this.zoom = savedZoom;
+        this.offset = savedOffset;
+        this._loadingGlobe = false;
     }
 
     /**
@@ -502,6 +908,37 @@ export class DEMTileRenderer extends BaseRenderer {
     }
 
     /**
+     * Configure contour line rendering
+     * @param {Object} settings - Contour settings
+     * @param {boolean} [settings.enabled] - Enable/disable contour lines
+     * @param {number} [settings.interval] - Minor contour interval in meters
+     * @param {number} [settings.majorInterval] - Major contour interval in meters
+     * @param {string|THREE.Color} [settings.color] - Contour line color
+     * @param {number} [settings.opacity] - Contour line opacity (0-1)
+     * @param {number} [settings.width] - Minor contour line width
+     * @param {number} [settings.majorWidth] - Major contour line width
+     */
+    setContourSettings(settings) {
+        const materials = [this.planeMaterial, this.sphereMaterial].filter(Boolean);
+
+        for (const mat of materials) {
+            const u = mat.uniforms;
+            if (settings.enabled !== undefined) u.contourEnabled.value = settings.enabled ? 1 : 0;
+            if (settings.interval !== undefined) u.contourInterval.value = settings.interval;
+            if (settings.majorInterval !== undefined) u.contourMajorInterval.value = settings.majorInterval;
+            if (settings.color !== undefined) {
+                const c = new THREE.Color(settings.color);
+                u.contourColor.value.set(c.r, c.g, c.b);
+            }
+            if (settings.opacity !== undefined) u.contourOpacity.value = settings.opacity;
+            if (settings.width !== undefined) u.contourWidth.value = settings.width;
+            if (settings.majorWidth !== undefined) u.contourMajorWidth.value = settings.majorWidth;
+        }
+
+        log.info('Contour settings updated:', settings);
+    }
+
+    /**
      * Set viewport clipping bounds (in world coordinates)
      * @param {boolean} enabled - Whether viewport clipping is enabled
      * @param {number} minX - Minimum X bound (west)
@@ -555,6 +992,9 @@ export class DEMTileRenderer extends BaseRenderer {
 
         if (this.planeMaterial) {
             this.planeMaterial.uniforms.rampTexture.value = this.gradientTexture;
+        }
+        if (this.sphereMaterial) {
+            this.sphereMaterial.uniforms.rampTexture.value = this.gradientTexture;
         }
 
         this.trackDisposable(this.gradientTexture);
@@ -637,6 +1077,12 @@ export class DEMTileRenderer extends BaseRenderer {
             return;
         }
 
+        // Dynamic snapshot resolution based on zoom
+        const optimalSize = this._computeOptimalSnapshotSize();
+        if (optimalSize !== this.planeSize) {
+            this._updateSnapshotResolution(optimalSize);
+        }
+
         const { startX, endX, startY, endY, numTiles } = calculateVisibleTileRange(
             this.zoom, this.offset, this.planeSize, this.tileSize
         );
@@ -692,6 +1138,13 @@ export class DEMTileRenderer extends BaseRenderer {
                         localX,
                         localY
                     });
+
+                    // LOD fallback: use upsampled parent tile as placeholder
+                    const parentInfo = this._getParentTileData(tileX, tileY, this.zoom);
+                    if (parentInfo) {
+                        const upsampled = this._upsampleParentTile(parentInfo);
+                        this._copyTileToAssembled(upsampled, localX, localY);
+                    }
                 }
             }
         }
@@ -715,6 +1168,16 @@ export class DEMTileRenderer extends BaseRenderer {
             }
         }
 
+        // Schedule prefetching of border and parent tiles
+        const visibleRange = { startX, endX, startY, endY, numTiles };
+        const prefetchTiles = [
+            ...this._prefetchBorderTiles(visibleRange, validTxMin, validTxMax, validTyMin, validTyMax, dataExists),
+            ...this._prefetchParentTiles(visibleRange, validTxMin, validTxMax, validTyMin, validTyMax, dataExists)
+        ];
+        if (prefetchTiles.length > 0) {
+            this._schedulePrefetch(prefetchTiles);
+        }
+
         // Sample assembled data to snapshot buffer
         this._sampleToSnapshot();
 
@@ -736,6 +1199,159 @@ export class DEMTileRenderer extends BaseRenderer {
                 this.currentAssembledData[dstOffset + col] = floatData[srcOffset + col];
             }
         }
+    }
+
+    /**
+     * Compute border tiles (1-tile margin) around the visible range for prefetching
+     * @private
+     */
+    _prefetchBorderTiles(visibleRange, validTxMin, validTxMax, validTyMin, validTyMax, dataExists) {
+        const { startX, endX, startY, endY, numTiles } = visibleRange;
+        const tiles = [];
+        const folder = this.options.folder || 'dem';
+
+        for (let i = startX - 1; i <= endX + 1; i++) {
+            for (let j = startY - 1; j <= endY + 1; j++) {
+                // Skip tiles already in the visible range
+                if (i >= startX && i <= endX && j >= startY && j <= endY) continue;
+
+                const tileX = this._mod(i, numTiles);
+                const tileY = this._mod(j, numTiles);
+                const cacheKey = `${folder}/${this.zoom}/${tileX}/${tileY}`;
+
+                if (this.tileCache.has(cacheKey)) continue;
+
+                const tileShouldExist = dataExists &&
+                    tileX >= validTxMin && tileX <= validTxMax &&
+                    tileY >= validTyMin && tileY <= validTyMax;
+                if (!tileShouldExist) continue;
+
+                tiles.push({
+                    key: cacheKey,
+                    url: `${folder}/${this.zoom}/${tileX}/${tileY}.lz4`
+                });
+            }
+        }
+        return tiles;
+    }
+
+    /**
+     * Compute parent tiles (zoom-1) for visible range for prefetching
+     * @private
+     */
+    _prefetchParentTiles(visibleRange) {
+        if (this.zoom <= 0) return [];
+
+        const { startX, endX, startY, endY, numTiles } = visibleRange;
+        const parentZoom = this.zoom - 1;
+        const folder = this.options.folder || 'dem';
+        const seen = new Set();
+        const tiles = [];
+
+        for (let i = startX; i <= endX; i++) {
+            for (let j = startY; j <= endY; j++) {
+                const tileX = this._mod(i, numTiles);
+                const tileY = this._mod(j, numTiles);
+                const parentX = Math.floor(tileX / 2);
+                const parentY = Math.floor(tileY / 2);
+                const cacheKey = `${folder}/${parentZoom}/${parentX}/${parentY}`;
+
+                if (seen.has(cacheKey) || this.tileCache.has(cacheKey)) continue;
+                seen.add(cacheKey);
+
+                tiles.push({
+                    key: cacheKey,
+                    url: `${folder}/${parentZoom}/${parentX}/${parentY}.lz4`
+                });
+            }
+        }
+        return tiles;
+    }
+
+    /**
+     * Schedule prefetch of tiles during idle time
+     * @private
+     */
+    _schedulePrefetch(tilesToPrefetch) {
+        if (!tilesToPrefetch.length || !this.workerPool) return;
+        // Don't compete with visible tile fetches
+        if (this.workerPool.getPendingCount() > 0) return;
+
+        const schedule = typeof requestIdleCallback === 'function'
+            ? requestIdleCallback
+            : (fn) => setTimeout(fn, 100);
+
+        schedule(() => {
+            if (!this.workerPool || this.workerPool.getPendingCount() > 0) return;
+
+            this.workerPool.post({ batch: tilesToPrefetch }).then(result => {
+                const { decompressedTiles } = result;
+                for (const tileInfo of tilesToPrefetch) {
+                    const buffer = decompressedTiles[tileInfo.key];
+                    if (buffer && buffer.byteLength === this.tileSize * this.tileSize * 4) {
+                        this.tileCache.set(tileInfo.key, { floatData: new Float32Array(buffer) });
+                    }
+                }
+            }).catch(err => {
+                log.warn('Prefetch error:', err);
+            });
+        });
+    }
+
+    /**
+     * Walk up the zoom pyramid to find a cached parent tile
+     * @param {number} tileX - Tile X at current zoom
+     * @param {number} tileY - Tile Y at current zoom
+     * @param {number} zoom - Current zoom level
+     * @returns {Object|null} { floatData, subX, subY, scale } or null
+     * @private
+     */
+    _getParentTileData(tileX, tileY, zoom) {
+        const folder = this.options.folder || 'dem';
+        for (let z = zoom - 1; z >= 0; z--) {
+            const diff = zoom - z;
+            const scale = Math.pow(2, diff);
+            const parentX = Math.floor(tileX / scale);
+            const parentY = Math.floor(tileY / scale);
+            const cacheKey = `${folder}/${z}/${parentX}/${parentY}`;
+
+            if (this.tileCache.has(cacheKey)) {
+                const cached = this.tileCache.get(cacheKey);
+                if (cached && cached.floatData) {
+                    return {
+                        floatData: cached.floatData,
+                        subX: tileX % scale,
+                        subY: tileY % scale,
+                        scale
+                    };
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Upsample a sub-region of a parent tile to fill a child tile
+     * @param {Object} parentInfo - { floatData, subX, subY, scale }
+     * @returns {Float32Array} Upsampled tile data at this.tileSize^2
+     * @private
+     */
+    _upsampleParentTile(parentInfo) {
+        const { floatData, subX, subY, scale } = parentInfo;
+        const ts = this.tileSize;
+        const subSize = ts / scale;
+        const startX = subX * subSize;
+        const startY = subY * subSize;
+        const result = new Float32Array(ts * ts);
+
+        for (let row = 0; row < ts; row++) {
+            const srcRow = Math.min(Math.floor(row / scale) + startY, ts - 1);
+            for (let col = 0; col < ts; col++) {
+                const srcCol = Math.min(Math.floor(col / scale) + startX, ts - 1);
+                result[row * ts + col] = floatData[srcRow * ts + srcCol];
+            }
+        }
+        return result;
     }
 
     /**
@@ -815,6 +1431,11 @@ export class DEMTileRenderer extends BaseRenderer {
         } else {
             this.displacementTexture.image.data = this.snapshotRawData;
             this.displacementTexture.needsUpdate = true;
+        }
+
+        // Sync displacement texture to spherical material
+        if (this.sphereMaterial) {
+            this.sphereMaterial.uniforms.displacementMap.value = this.displacementTexture;
         }
 
         this._updateMaterialUniforms();
@@ -903,7 +1524,7 @@ export class DEMTileRenderer extends BaseRenderer {
      * Update on each frame
      */
     update(deltaTime, elapsedTime) {
-        // No per-frame updates needed unless animating
+        // cameraPosition is provided automatically by Three.js
     }
 
     /**
@@ -994,6 +1615,11 @@ export class DEMTileRenderer extends BaseRenderer {
      * Dispose of all resources
      */
     dispose() {
+        if (this._cacheAutoScaleTimer) {
+            clearInterval(this._cacheAutoScaleTimer);
+            this._cacheAutoScaleTimer = null;
+        }
+
         if (this.workerPool) {
             this.workerPool.dispose();
             this.workerPool = null;
@@ -1007,6 +1633,13 @@ export class DEMTileRenderer extends BaseRenderer {
 
         if (this.gradientTexture) {
             this.gradientTexture.dispose();
+        }
+
+        if (this.sphereGeometry) {
+            this.sphereGeometry.dispose();
+        }
+        if (this.sphereMaterial) {
+            this.sphereMaterial.dispose();
         }
 
         this.snapshotRawData = null;
