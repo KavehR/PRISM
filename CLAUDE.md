@@ -73,3 +73,50 @@ When implementing new features or fixing bugs in HTML5/JavaScript code:
 - Datasets are managed by ProjectManager singleton
 - EventBus is used for component communication
 - Volume shaders use raymarching for ISO-surface and MIP rendering
+- Site uses WordPress + Elementor — do NOT block wp-admin paths in security configs
+
+## DEM Renderer Files
+- `src/rendering/renderers/DEMTileRenderer.js` — All DEM shader and renderer logic
+- `prism-app.html` — Visibility wiring, planar scale fix, cache busters
+
+## DEM Session Status (2026-03-04)
+
+### Commits on master (chronological)
+1. `f50310344` — Fix coastline/GEBCO Y alignment, depth slider range, DEM positioning
+2. `2a670701e` — Make toggle labels clickable, finalize DEM alignment
+3. `b79cf8396` — Add coordinateScale to TrackingRenderer for alignment
+4. `42485163e` — Fix DEM shader compilation errors in WebGL2/ESSL3
+5. `e2c2b8fbb` — Fix DEM gradient colors, spherical rescaleY, connect grapick to DEM
+6. `1c87677a0` — Fix DEM spherical projection, planar scale, visibility, and lighting
+7. *(next commit)* — Fix globe rendering, projection switching, and GEBCO alignment
+
+### Fixes in latest commit
+- **Dark patches / sphere clipping**: Removed backface opacity fading, added `frustumCulled = false` to DEM + Volume sphere meshes, added `controls.minDistance = 1.2`
+- **Pole holes**: Clamped `sphereUV.y` to `[0.002, 0.998]` in vertex shader
+- **Latitude inversion**: Removed `1.0 - uv.y` flip — GEBCO north = low texture V = SphereGeometry uv.y=0
+- **Longitude misalignment**: Added `fract(uv.x + 0.25)` (90° east shift) to match coastline/volume convention
+- **Projection switch bug (FIXED)**: Root cause was `_loadGlobeTiles()` calling `_renderTilesInternal()` which destroyed the planar plane mesh (via `_updateSnapshotResolution` resizing from 4096→1024) and overwrote `planeMaterial` uniforms. Fix: complete state isolation — save ALL shared state before globe loading, render globe into temporary buffers, store result in `_globeDisplacementTexture`, then restore all planar state including material uniforms. Planar and spherical now use completely independent textures.
+
+### Known remaining issues
+1. **Firefox compatibility** — GEBCO reveal doesn't work in Firefox (works in Chrome). May be related to async tile loading or WebGL texture handling differences.
+2. **lz4Worker errors** — `Uncaught (in promise) the offset to copy is not contained in the decompressed buffer` appears during tile loading. Doesn't break rendering but indicates some tiles fail to decompress.
+3. **VGG spherical** — not separately tested
+4. **Pole convergence artifacts** — mostly fixed by UV clamping, minor residual streaks possible
+
+### Spherical UV Pipeline (current)
+```
+SphereGeometry UV (uv.x, uv.y)  where uv.y=0 north, uv.y=1 south
+  → Clamp Y: clamp(uv.y, 0.002, 0.998)  (avoid pole singularity)
+  → Shift longitude: fract(uv.x + 0.25)  (90° east to match coastlines)
+  → sphereUV = (shifted_x, clamped_y)
+  → Remap to data range: texCoord.y = dataYMin + sphereUV.y * (dataYMax - dataYMin)
+  → Sample displacement texture at (sphereUV.x, texCoord.y)
+  → uvToSphereDir() uses sphereUV (NOT texCoord) for normal computation
+```
+
+### Key architectural decisions
+- **Globe texture isolation**: `_loadGlobeTiles()` saves/restores ALL shared state around `_renderTilesInternal()`. Globe texture stored in `_globeDisplacementTexture`, never shared with planar pipeline.
+- **No per-mode caching**: Removed `_globeTexture`/`_planarTexture` caching approach — was fundamentally broken because `_updateSnapshotResolution` recreated the plane mesh geometry, creating size mismatches.
+- Globe uses planeSize=1024 (zoom 2), planar uses planeSize=4096 (zoom 8) — completely independent
+- `setProjection('planar')` triggers fresh `renderTiles()` if no planar data exists (handles reveal-in-spherical-first scenario)
+- Cache buster: DEMTileRenderer at `?v=18`, VolumeRenderer at `?v=14`

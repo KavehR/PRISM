@@ -239,6 +239,7 @@ export class VolumeRenderer extends BaseRenderer {
         this.meshSpherical = new THREE.Mesh(sphereGeometry, this.materialSpherical);
         this.meshSpherical.name = 'volume-spherical';
         this.meshSpherical.visible = this.projection === ProjectionMode.SPHERICAL;
+        this.meshSpherical.frustumCulled = false;
 
         // Add to scene
         this.addToScene(this.meshPlanar);

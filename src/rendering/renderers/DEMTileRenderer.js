@@ -109,6 +109,7 @@ export class DEMTileRenderer extends BaseRenderer {
         this.camera = null;
         this._loadingGlobe = false;
         this._datasetVisible = true;  // Track outliner visibility state
+        this._globeDisplacementTexture = null;  // Separate globe texture (never shared with planar)
 
         // Raw data buffer
         this.snapshotRawData = null;
@@ -172,6 +173,7 @@ export class DEMTileRenderer extends BaseRenderer {
         this.sphereMesh = new THREE.Mesh(this.sphereGeometry, this.sphereMaterial);
         this.sphereMesh.name = 'dem-sphere';
         this.sphereMesh.visible = false; // starts in planar mode
+        this.sphereMesh.frustumCulled = false;
         this.addToScene(this.sphereMesh);
 
         // Initialize worker pool
@@ -474,8 +476,10 @@ export class DEMTileRenderer extends BaseRenderer {
 
             void main() {
                 // Sphere UV: uv.y=0 at north pole, uv.y=1 at south pole
-                // Flip V for texture sampling (V=0 at south in data)
-                vec2 sphereUV = vec2(uv.x, 1.0 - uv.y);  // 0=south pole, 1=north pole on sphere
+                // Clamp away from exact 0/1 to avoid degenerate pole triangles (tiny holes)
+                float clampedY = clamp(uv.y, 0.002, 0.998);
+                // Shift longitude by 0.25 (90° east) to align GEBCO with coastlines/volume
+                vec2 sphereUV = vec2(fract(uv.x + 0.25), clampedY);
                 // Remap to valid data range in texture (equirectangular data may not fill full texture)
                 vec2 texCoord = vec2(sphereUV.x, dataYMin + sphereUV.y * (dataYMax - dataYMin));
                 vUv = texCoord;
@@ -591,13 +595,7 @@ export class DEMTileRenderer extends BaseRenderer {
                     color.rgb = mix(color.rgb, contourColor, contourMask * contourOpacity);
                 }
 
-                // View-dependent opacity (back-face fading)
-                vec3 viewDir = normalize(cameraPosition - vWorldPosition);
-                vec3 normal = normalize(vNormal);
-                float facing = dot(normal, viewDir);
-                float viewOpacity = smoothstep(-0.1, 0.3, facing);
-
-                gl_FragColor = vec4(color.rgb, color.a * opacity * viewOpacity);
+                gl_FragColor = vec4(color.rgb, color.a * opacity);
             }
         `;
     }
@@ -852,10 +850,6 @@ export class DEMTileRenderer extends BaseRenderer {
     }
 
     /**
-     * Set projection mode (planar or spherical)
-     * @param {string} mode - 'planar' or 'spherical'
-     */
-    /**
      * Set dataset visibility (from outliner eye toggle)
      * @param {boolean} visible
      */
@@ -867,10 +861,18 @@ export class DEMTileRenderer extends BaseRenderer {
         if (this.sphereMesh) {
             this.sphereMesh.visible = visible && this.projection === 'spherical';
         }
+        // If becoming visible in spherical mode, ensure globe texture is loaded
+        if (visible && this.projection === 'spherical' && !this._globeDisplacementTexture) {
+            this._loadGlobeTiles();
+        }
     }
 
     setProjection(mode) {
         this.projection = mode;
+
+        // Cancel any in-flight globe load
+        this._loadingGlobe = false;
+
         if (this.planeMesh) {
             this.planeMesh.visible = this._datasetVisible && (mode === 'planar');
         }
@@ -879,17 +881,24 @@ export class DEMTileRenderer extends BaseRenderer {
         }
 
         if (mode === 'spherical') {
-            // Sync displacement and gradient textures to spherical material
-            if (this.sphereMaterial) {
-                if (this.displacementTexture) {
-                    this.sphereMaterial.uniforms.displacementMap.value = this.displacementTexture;
-                }
-                if (this.gradientTexture) {
+            // Use cached globe texture if available, otherwise load
+            if (this._globeDisplacementTexture && this.sphereMaterial) {
+                this.sphereMaterial.uniforms.displacementMap.value = this._globeDisplacementTexture;
+                this.sphereMaterial.uniforms.displacementMapSize.value.set(DEFAULT_PLANE_SIZE, DEFAULT_PLANE_SIZE);
+                log.info('Using cached globe displacement texture');
+            } else {
+                // Sync gradient texture to sphere material
+                if (this.sphereMaterial && this.gradientTexture) {
                     this.sphereMaterial.uniforms.rampTexture.value = this.gradientTexture;
                 }
+                this._loadGlobeTiles();
             }
-            // Load globe-covering tiles for full sphere
-            this._loadGlobeTiles();
+        } else if (mode === 'planar') {
+            // If planar tiles were never loaded (e.g. GEBCO revealed in spherical only), load now
+            if (this._datasetVisible && !this.displacementTexture) {
+                this._lastResolutionChangeTime = 0;
+                this.renderTiles();
+            }
         }
 
         log.info(`DEM projection set to: ${mode}`);
@@ -903,16 +912,31 @@ export class DEMTileRenderer extends BaseRenderer {
         if (this._loadingGlobe || !this.metadata || !this.workerPool) return;
         this._loadingGlobe = true;
 
-        // Save current state
-        const savedZoom = this.zoom;
-        const savedOffset = { ...this.offset };
+        // ---- Save ALL shared state that _renderTilesInternal modifies ----
+        const saved = {
+            zoom: this.zoom,
+            offset: { ...this.offset },
+            planeSize: this.planeSize,
+            snapshotRawData: this.snapshotRawData,
+            displacementTexture: this.displacementTexture,
+            currentAssembledData: this.currentAssembledData,
+            currentAssembledSize: this.currentAssembledSize,
+            assemblyOriginX: this.assemblyOriginX,
+            assemblyOriginY: this.assemblyOriginY,
+            lastResolutionChangeTime: this._lastResolutionChangeTime,
+        };
 
-        // Use zoom level where mosaic size = planeSize for exact full-world coverage
-        // At zoom 2: mosaic = tileSize * 2^2 = 256 * 4 = 1024 = planeSize
-        // With offset (0,0), snapshot pixels 0..1023 map to mosaic pixels 0..1023
+        // ---- Set globe-specific parameters ----
         const globeZoom = 2;
+        const globePlaneSize = DEFAULT_PLANE_SIZE; // 1024
         this.zoom = globeZoom;
         this.offset = { x: 0, y: 0 };
+        this.planeSize = globePlaneSize;
+        this.snapshotRawData = new Float32Array(globePlaneSize * globePlaneSize);
+        this.displacementTexture = null; // force new texture creation
+        this.currentAssembledData = null;
+        this.currentAssembledSize = 0;
+        this._lastResolutionChangeTime = 0; // allow resolution change
 
         try {
             await this._renderTilesInternal();
@@ -920,30 +944,71 @@ export class DEMTileRenderer extends BaseRenderer {
             log.warn('Globe tile load error:', err);
         }
 
-        // Calculate valid data Y range in texture for equirectangular mapping
-        // MUST be computed AFTER _renderTilesInternal() which may change planeSize
-        // GEBCO is 86400x43200 (2:1 aspect). At zoom 2, mosaic=1024 but data height=512.
-        // Data occupies rows offsetY..(offsetY+scaledH-1) in the mosaic.
-        // After _sampleToSnapshot Y-flip, data sits in texture rows (planeSize-offsetY-scaledH)..(planeSize-offsetY-1)
+        // Bail out if projection changed while tiles were loading
+        if (!this._loadingGlobe || this.projection !== 'spherical') {
+            // Dispose the globe texture we just created (if any)
+            if (this.displacementTexture && this.displacementTexture !== saved.displacementTexture) {
+                this.displacementTexture.dispose();
+            }
+            // Restore all planar state
+            this.zoom = saved.zoom;
+            this.offset = saved.offset;
+            this.planeSize = saved.planeSize;
+            this.snapshotRawData = saved.snapshotRawData;
+            this.displacementTexture = saved.displacementTexture;
+            this.currentAssembledData = saved.currentAssembledData;
+            this.currentAssembledSize = saved.currentAssembledSize;
+            this.assemblyOriginX = saved.assemblyOriginX;
+            this.assemblyOriginY = saved.assemblyOriginY;
+            this._lastResolutionChangeTime = saved.lastResolutionChangeTime;
+            this._loadingGlobe = false;
+            log.info('Globe tile load aborted: projection changed');
+            return;
+        }
+
+        // ---- Capture globe displacement texture ----
+        this._globeDisplacementTexture = this.displacementTexture;
+
+        // Calculate valid data Y range for equirectangular mapping
         const mosaicSize = this.tileSize * Math.pow(2, globeZoom);
         const scale = mosaicSize / this.metadata.width;
         const scaledH = this.metadata.height * scale;
         const offsetY = (mosaicSize - scaledH) / 2;
-        // In snapshot buffer (after Y-flip): valid rows are (planeSize - offsetY - scaledH) to (planeSize - offsetY - 1)
-        // As texture V coordinates (0=bottom row): same values / planeSize
-        const dataYMin = (this.planeSize - offsetY - scaledH) / this.planeSize;
-        const dataYMax = (this.planeSize - offsetY) / this.planeSize;
+        const dataYMin = (globePlaneSize - offsetY - scaledH) / globePlaneSize;
+        const dataYMax = (globePlaneSize - offsetY) / globePlaneSize;
 
         if (this.sphereMaterial) {
             this.sphereMaterial.uniforms.dataYMin.value = dataYMin;
             this.sphereMaterial.uniforms.dataYMax.value = dataYMax;
-            log.info(`Globe data Y range in texture: ${dataYMin.toFixed(4)} - ${dataYMax.toFixed(4)} (planeSize=${this.planeSize})`);
+            this.sphereMaterial.uniforms.displacementMap.value = this._globeDisplacementTexture;
+            this.sphereMaterial.uniforms.displacementMapSize.value.set(globePlaneSize, globePlaneSize);
+            if (this.gradientTexture) {
+                this.sphereMaterial.uniforms.rampTexture.value = this.gradientTexture;
+            }
+            log.info(`Globe data Y range: ${dataYMin.toFixed(4)} - ${dataYMax.toFixed(4)} (planeSize=${globePlaneSize})`);
         }
 
-        // Restore state
-        this.zoom = savedZoom;
-        this.offset = savedOffset;
+        // ---- Restore ALL planar state ----
+        this.zoom = saved.zoom;
+        this.offset = saved.offset;
+        this.planeSize = saved.planeSize;
+        this.snapshotRawData = saved.snapshotRawData;
+        this.displacementTexture = saved.displacementTexture;
+        this.currentAssembledData = saved.currentAssembledData;
+        this.currentAssembledSize = saved.currentAssembledSize;
+        this.assemblyOriginX = saved.assemblyOriginX;
+        this.assemblyOriginY = saved.assemblyOriginY;
+        this._lastResolutionChangeTime = saved.lastResolutionChangeTime;
+
+        // Restore planar material uniforms (they were overwritten by _renderTilesInternal)
+        if (this.planeMaterial && saved.displacementTexture) {
+            this.planeMaterial.uniforms.displacementMap.value = saved.displacementTexture;
+            this.planeMaterial.uniforms.displacementMapSize.value.set(saved.planeSize, saved.planeSize);
+            this.planeMaterial.uniforms.planeSize.value = saved.planeSize;
+        }
+
         this._loadingGlobe = false;
+        log.info('Globe tiles loaded, planar state fully restored');
     }
 
     /**
