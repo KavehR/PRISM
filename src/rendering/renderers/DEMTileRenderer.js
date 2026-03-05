@@ -109,6 +109,7 @@ export class DEMTileRenderer extends BaseRenderer {
         this.sphereGeometry = null;
         this.sphereMaterial = null;
         this.sphereMesh = null;
+        this._sphereTessellation = 3; // default level (256×128)
         this.projection = 'planar';
         this.sphereRadius = 1.005;
         this.camera = null;
@@ -505,12 +506,50 @@ export class DEMTileRenderer extends BaseRenderer {
     }
 
     /**
-     * Create spherical geometry (high tessellation for smooth displacement)
+     * Tessellation level definitions: [widthSegments, heightSegments]
+     */
+    static TESSELLATION_LEVELS = {
+        1: [64, 32],
+        2: [128, 64],
+        3: [256, 128],
+        4: [512, 256],
+        5: [1024, 512],
+        6: [2048, 1024],
+        7: [4096, 2048],
+        8: [8192, 4096],
+        9: [16384, 8192],
+        10: [32768, 16384],
+    };
+
+    /**
+     * Create spherical geometry at the current tessellation level
      * @private
      */
     _createSphericalGeometry() {
-        this.sphereGeometry = new THREE.SphereGeometry(this.sphereRadius, 256, 128);
+        const [w, h] = DEMTileRenderer.TESSELLATION_LEVELS[this._sphereTessellation] || [256, 128];
+        this.sphereGeometry = new THREE.SphereGeometry(this.sphereRadius, w, h);
         this.trackDisposable(this.sphereGeometry);
+    }
+
+    /**
+     * Set sphere tessellation level and rebuild geometry
+     * @param {number} level - Tessellation level (1-5)
+     */
+    setSphereTessellation(level) {
+        level = Math.max(1, Math.min(10, level));
+        if (level === this._sphereTessellation) return;
+        this._sphereTessellation = level;
+
+        const [w, h] = DEMTileRenderer.TESSELLATION_LEVELS[level];
+        const oldGeometry = this.sphereGeometry;
+
+        this.sphereGeometry = new THREE.SphereGeometry(this.sphereRadius, w, h);
+        if (this.sphereMesh) {
+            this.sphereMesh.geometry = this.sphereGeometry;
+        }
+        if (oldGeometry) oldGeometry.dispose();
+
+        log.info(`Sphere tessellation set to level ${level} (${w}×${h} segments)`);
     }
 
     /**

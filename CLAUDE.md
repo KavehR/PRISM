@@ -178,9 +178,43 @@ First switch: _globeZoom null → uses getBestGlobeZoom() as default
 ### Globe rendering pipeline
 - **Texture**: `_computeGlobePlaneSize(zoom)` = `min(tileSize * 2^zoom, maxTextureSize)`
 - **Color**: Per-fragment sampling of displacement texture → full texture resolution
-- **Displacement**: Per-vertex (limited by SphereGeometry 256×128 tessellation)
+- **Displacement**: Per-vertex, tessellation user-selectable (levels 1–10, default 3 = 256×128)
 - **Normals/lighting**: Per-vertex displaced normals, per-fragment Gouraud
 - **Contours**: Per-fragment with texture neighbor gradient (sharp lines)
 - **NaN handling**: Fragment shader detects NaN (`x != x`), falls back to flat surface
 - **Seam-free**: No `fract()` on longitude; `RepeatWrapping` handles wrap per-fragment
-- **Cache buster**: DEMTileRenderer `?v=27`
+- **Cache buster**: DEMTileRenderer `?v=28`
+
+## Sphere Tessellation Control — DONE (session 2026-03-05)
+
+### What was added
+A "Sphere Detail" dropdown in the Projection folder of ControlPanel, allowing users to select sphere mesh tessellation levels 1–10. Higher levels produce smoother displacement at the cost of GPU memory and draw performance.
+
+### Tessellation levels
+| Level | Segments (W×H) | ~Vertices | Status |
+|-------|----------------|-----------|--------|
+| 1 | 64×32 | 2K | OK |
+| 2 | 128×64 | 8K | OK |
+| 3 | 256×128 | 33K | OK (default) |
+| 4 | 512×256 | 131K | OK |
+| 5 | 1024×512 | 524K | OK |
+| 6 | 2048×1024 | 2.1M | OK |
+| 7 | 4096×2048 | 8.4M | Firefox WebGL context lost |
+| 8 | 8192×4096 | 33.6M | Chrome WebGL context lost |
+| 9 | 16384×8192 | 134M | — |
+| 10 | 32768×16384 | 537M | — |
+
+### Files modified
+- **`DEMTileRenderer.js`**: Added `TESSELLATION_LEVELS` static map, `_sphereTessellation` field, `setSphereTessellation(level)` method. Modified `_createSphericalGeometry()` to use current level.
+- **`prism-app.html`**: Added "Sphere Detail" dropdown in Projection folder.
+
+### Key method
+- **`setSphereTessellation(level)`** — Clamps level 1–10, creates new `SphereGeometry`, swaps onto `sphereMesh`, disposes old geometry.
+
+### TODO: High-detail sphere strategies
+Current brute-force tessellation hits WebGL buffer limits at level 7 (Firefox) / level 8 (Chrome). To achieve higher displacement detail, investigate:
+- **LOD (Level of Detail)** — Subdivide sphere into tiles/patches, use higher tessellation only for visible/near patches
+- **Tessellation shaders** — WebGL 2.0 does not support hardware tessellation; consider WebGPU migration path
+- **Displacement in fragment shader** — Parallax occlusion mapping or relief mapping for visual detail without geometry
+- **Adaptive mesh refinement** — CDLOD or geometry clipmaps adapted to spherical geometry
+- **Chunked sphere** — Split sphere into quad-tree patches like planetary renderers (e.g., Cesium approach)

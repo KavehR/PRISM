@@ -216,7 +216,7 @@
         import { LassoTool } from './src/ui/tools/LassoTool.js?v=41';
 
         // Yelkouan Tracking Features
-        import { DEMTileRenderer } from './src/rendering/renderers/DEMTileRenderer.js?v=27';
+        import { DEMTileRenderer } from './src/rendering/renderers/DEMTileRenderer.js?v=28';
         import { TrackingRenderer } from './src/rendering/renderers/TrackingRenderer.js';
         import { TimelinePanel, TimelineEvents } from './src/ui/panels/TimelinePanel.js';
         import { TimelineAnimator, AnimatorEvents } from './src/rendering/controllers/TimelineAnimator.js';
@@ -1988,6 +1988,25 @@
                 // Recompute mesh scale/position for new zoom+planeSize
                 if (APP.updateDEMTrackingPosition) {
                     APP.updateDEMTrackingPosition();
+                }
+            });
+
+            // Sphere Tessellation dropdown (controls displacement mesh resolution)
+            const tessLevels = [
+                [64,32], [128,64], [256,128], [512,256], [1024,512],
+                [2048,1024], [4096,2048], [8192,4096], [16384,8192], [32768,16384]
+            ];
+            const tessOptions = tessLevels.map((seg, i) => ({
+                value: String(i + 1),
+                label: `Level ${i + 1} (${seg[0]}×${seg[1]})`
+            }));
+            projFolder.addDropdown('Sphere Detail', tessOptions, '3', (value) => {
+                const level = parseInt(value);
+                if (APP.demRendererGEBCO) {
+                    APP.demRendererGEBCO.setSphereTessellation(level);
+                }
+                if (APP.demRendererVGG) {
+                    APP.demRendererVGG.setSphereTessellation(level);
                 }
             });
 
