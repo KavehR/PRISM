@@ -216,7 +216,7 @@
         import { LassoTool } from './src/ui/tools/LassoTool.js?v=41';
 
         // Yelkouan Tracking Features
-        import { DEMTileRenderer } from './src/rendering/renderers/DEMTileRenderer.js?v=18';
+        import { DEMTileRenderer } from './src/rendering/renderers/DEMTileRenderer.js?v=27';
         import { TrackingRenderer } from './src/rendering/renderers/TrackingRenderer.js';
         import { TimelinePanel, TimelineEvents } from './src/ui/panels/TimelinePanel.js';
         import { TimelineAnimator, AnimatorEvents } from './src/rendering/controllers/TimelineAnimator.js';
@@ -1971,6 +1971,26 @@
                 log.info('Projection mode:', mode);
             });
 
+            // Data Resolution dropdown (controls tile pyramid zoom level for tiled map renderers)
+            const zoomOptions = [];
+            for (let z = 0; z <= 9; z++) {
+                const px = 256 * Math.pow(2, z);
+                zoomOptions.push({ value: String(z), label: `Level ${z} (${px}px)` });
+            }
+            projFolder.addDropdown('Data Resolution', zoomOptions, '8', (value) => {
+                const zoom = parseInt(value);
+                if (APP.demRendererGEBCO) {
+                    APP.demRendererGEBCO.setZoomForProjection(zoom);
+                }
+                if (APP.demRendererVGG) {
+                    APP.demRendererVGG.setZoomForProjection(zoom);
+                }
+                // Recompute mesh scale/position for new zoom+planeSize
+                if (APP.updateDEMTrackingPosition) {
+                    APP.updateDEMTrackingPosition();
+                }
+            });
+
             // Volume folder
             const volFolder = APP.controlPanel.addFolder('Volume', true);
             volFolder.addDropdown('Render Mode', ['ISO Surface', 'MIP'], 'ISO Surface', (value) => {
@@ -2536,6 +2556,7 @@
                 demRecentered: centerChanged
             });
         }
+        APP.updateDEMTrackingPosition = updateDEMTrackingPosition;
 
         async function initDEMRenderers() {
             // Coordinate scale to align DEM/Tracking with VolumeRenderer coordinates

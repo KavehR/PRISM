@@ -27,6 +27,11 @@ const log = createLogger('DEMTileRenderer');
 // Default tile size
 const DEFAULT_TILE_SIZE = 256;
 const DEFAULT_PLANE_SIZE = 1024;
+// Firefox caps drawElements at 30M indices (webgl.max-vert-ids-per-draw).
+// A 4095×4095 segment plane = ~100M indices, exceeding this limit.
+// When planeSize exceeds this, we tile the geometry into a grid of sub-planes
+// so each draw call stays under the limit while preserving full vertex density.
+const MAX_SEGMENTS_PER_TILE = 1024;
 
 /**
  * DEMTileRenderer - Streaming tiled DEM visualization
@@ -110,6 +115,9 @@ export class DEMTileRenderer extends BaseRenderer {
         this._loadingGlobe = false;
         this._datasetVisible = true;  // Track outliner visibility state
         this._globeDisplacementTexture = null;  // Separate globe texture (never shared with planar)
+        this._globePlaneSize = 0;  // Actual texture size of globe displacement texture
+        this._globeZoom = null;  // Globe zoom level (null = use max available)
+        this._pendingGlobeReload = false;  // Flag for queued globe reload
 
         // Raw data buffer
         this.snapshotRawData = null;
@@ -154,8 +162,8 @@ export class DEMTileRenderer extends BaseRenderer {
         // Create shader material
         this._createMaterial();
 
-        // Create mesh
-        this.planeMesh = new THREE.Mesh(this.planeGeometry, this.planeMaterial);
+        // Create mesh (single plane or tiled group for Firefox compat)
+        this.planeMesh = this._createPlaneMesh();
         this.planeMesh.rotation.x = -Math.PI / 2;
         this.planeMesh.name = 'dem-plane';
 
@@ -263,10 +271,11 @@ export class DEMTileRenderer extends BaseRenderer {
      * @private
      */
     _computeOptimalSnapshotSize() {
-        // In spherical mode, keep fixed resolution
-        if (this.projection === 'spherical') return DEFAULT_PLANE_SIZE;
+        // In spherical mode, use globe-specific sizing
+        if (this.projection === 'spherical') {
+            return this._computeGlobePlaneSize(this._globeZoom ?? this.getBestGlobeZoom());
+        }
 
-        const candidates = [512, 1024, 2048, 4096];
         let target;
         if (this.zoom <= 2) target = 512;
         else if (this.zoom <= 5) target = 1024;
@@ -296,27 +305,46 @@ export class DEMTileRenderer extends BaseRenderer {
         // Recreate raw data buffer
         this.snapshotRawData = new Float32Array(newSize * newSize);
 
-        // Recreate geometry
+        // Recreate geometry, preserving world-space transform
+        const savedTransform = this.planeMesh ? {
+            position: this.planeMesh.position.clone(),
+            scale: this.planeMesh.scale.clone(),
+            rotation: this.planeMesh.rotation.clone(),
+            visible: this.planeMesh.visible
+        } : null;
+
         if (this.planeMesh) {
             this.root.remove(this.planeMesh);
-            this.planeGeometry.dispose();
+            this._disposePlaneGeometry();
         }
 
         this._createPlaneGeometry();
 
-        this.planeMesh = new THREE.Mesh(this.planeGeometry, this.planeMaterial);
-        this.planeMesh.rotation.x = -Math.PI / 2;
+        this.planeMesh = this._createPlaneMesh();
         this.planeMesh.name = 'dem-plane';
 
-        // Maintain constant world-space footprint by adjusting scale
-        if (this.coordinateScale !== 1.0) {
-            const scaleFactor = this.coordinateScale * (DEFAULT_PLANE_SIZE / newSize);
-            this.planeMesh.scale.set(scaleFactor, scaleFactor, scaleFactor);
+        if (savedTransform) {
+            // Restore position and rotation from old mesh
+            this.planeMesh.position.copy(savedTransform.position);
+            this.planeMesh.rotation.copy(savedTransform.rotation);
+            this.planeMesh.visible = savedTransform.visible;
+            // Adjust scale: world_size = old_planeSize * old_scale = new_planeSize * new_scale
+            const ratio = oldSize / newSize;
+            this.planeMesh.scale.set(
+                savedTransform.scale.x * ratio,
+                savedTransform.scale.y * ratio,
+                savedTransform.scale.z * ratio
+            );
+        } else {
+            this.planeMesh.rotation.x = -Math.PI / 2;
+            if (this.coordinateScale !== 1.0) {
+                const scaleFactor = this.coordinateScale * (DEFAULT_PLANE_SIZE / newSize);
+                this.planeMesh.scale.set(scaleFactor, scaleFactor, scaleFactor);
+            }
+            this.planeMesh.visible = this._datasetVisible && this.projection === 'planar';
         }
 
         this.planeMesh.frustumCulled = false;
-        // Respect current visibility and projection state
-        this.planeMesh.visible = this._datasetVisible && this.projection === 'planar';
         this.addToScene(this.planeMesh);
 
         // Force displacement texture recreation
@@ -339,13 +367,98 @@ export class DEMTileRenderer extends BaseRenderer {
      * @private
      */
     _createPlaneGeometry() {
-        this.planeGeometry = new THREE.PlaneGeometry(
-            this.planeSize,
-            this.planeSize,
-            this.planeSize - 1,
-            this.planeSize - 1
-        );
-        this.trackDisposable(this.planeGeometry);
+        const totalSegments = this.planeSize - 1;
+
+        if (totalSegments <= MAX_SEGMENTS_PER_TILE) {
+            // Single plane — fits within Firefox's index limit
+            this.planeGeometry = new THREE.PlaneGeometry(
+                this.planeSize, this.planeSize, totalSegments, totalSegments
+            );
+            this.trackDisposable(this.planeGeometry);
+            this._planeGeometries = null;
+        } else {
+            // Tile into a grid of sub-planes for Firefox compatibility.
+            // Each sub-plane has MAX_SEGMENTS_PER_TILE segments, and its UVs/positions
+            // are remapped to cover its portion of the full plane.
+            const tilesPerSide = Math.ceil(totalSegments / MAX_SEGMENTS_PER_TILE);
+            const segsPerTile = Math.ceil(totalSegments / tilesPerSide);
+            this._planeGeometries = [];
+
+            // We'll use a merged BufferGeometry or a Group of meshes.
+            // Store sub-geometries; _createPlaneMesh() will build the Group.
+            for (let row = 0; row < tilesPerSide; row++) {
+                for (let col = 0; col < tilesPerSide; col++) {
+                    const tileWidth = this.planeSize / tilesPerSide;
+                    const tileHeight = this.planeSize / tilesPerSide;
+                    const subGeo = new THREE.PlaneGeometry(
+                        tileWidth, tileHeight, segsPerTile, segsPerTile
+                    );
+
+                    // Remap UVs from local [0,1] to the tile's portion of the full plane
+                    const uvAttr = subGeo.attributes.uv;
+                    const u0 = col / tilesPerSide, u1 = (col + 1) / tilesPerSide;
+                    const v0 = row / tilesPerSide, v1 = (row + 1) / tilesPerSide;
+                    for (let i = 0; i < uvAttr.count; i++) {
+                        uvAttr.setX(i, u0 + uvAttr.getX(i) * (u1 - u0));
+                        uvAttr.setY(i, v0 + uvAttr.getY(i) * (v1 - v0));
+                    }
+                    uvAttr.needsUpdate = true;
+
+                    // Offset positions so sub-planes tile seamlessly
+                    const posAttr = subGeo.attributes.position;
+                    const offsetX = (col + 0.5) * tileWidth - this.planeSize / 2;
+                    const offsetY = (row + 0.5) * tileHeight - this.planeSize / 2;
+                    for (let i = 0; i < posAttr.count; i++) {
+                        posAttr.setX(i, posAttr.getX(i) + offsetX);
+                        posAttr.setY(i, posAttr.getY(i) + offsetY);
+                    }
+                    posAttr.needsUpdate = true;
+
+                    this.trackDisposable(subGeo);
+                    this._planeGeometries.push(subGeo);
+                }
+            }
+            // Set planeGeometry to the first sub-geometry for compatibility with
+            // code that checks this.planeGeometry exists (but planeMesh is a Group)
+            this.planeGeometry = this._planeGeometries[0];
+            log.info(`Tiled plane geometry: ${tilesPerSide}x${tilesPerSide} tiles, ${segsPerTile} segments each`);
+        }
+    }
+
+    /**
+     * Build planeMesh from the current geometry (single or tiled).
+     * Returns a Mesh or Group that supports .visible, .scale, .rotation.
+     * @private
+     */
+    _createPlaneMesh() {
+        if (this._planeGeometries) {
+            // Tiled: wrap sub-meshes in a Group
+            const group = new THREE.Group();
+            group.name = 'dem-plane';
+            for (const subGeo of this._planeGeometries) {
+                const m = new THREE.Mesh(subGeo, this.planeMaterial);
+                m.frustumCulled = false;
+                group.add(m);
+            }
+            return group;
+        }
+        // Single plane
+        return new THREE.Mesh(this.planeGeometry, this.planeMaterial);
+    }
+
+    /**
+     * Dispose all sub-geometries from a tiled planeMesh Group
+     * @private
+     */
+    _disposePlaneGeometry() {
+        if (this._planeGeometries) {
+            for (const g of this._planeGeometries) g.dispose();
+            this._planeGeometries = null;
+        }
+        if (this.planeGeometry) {
+            this.planeGeometry.dispose();
+            this.planeGeometry = null;
+        }
     }
 
     /**
@@ -478,8 +591,11 @@ export class DEMTileRenderer extends BaseRenderer {
                 // Sphere UV: uv.y=0 at north pole, uv.y=1 at south pole
                 // Clamp away from exact 0/1 to avoid degenerate pole triangles (tiny holes)
                 float clampedY = clamp(uv.y, 0.002, 0.998);
-                // Shift longitude by 0.25 (90° east) to align GEBCO with coastlines/volume
-                vec2 sphereUV = vec2(fract(uv.x + 0.25), clampedY);
+                // Shift longitude by 0.25 (90° east) to align GEBCO with coastlines/volume.
+                // Do NOT use fract() — it creates a discontinuity at uv.x=0.75 where
+                // GPU interpolation sweeps vUv across the whole texture. Instead, let
+                // the texture's RepeatWrapping handle values > 1.0 seamlessly per-fragment.
+                vec2 sphereUV = vec2(uv.x + 0.25, clampedY);
                 // Remap to valid data range in texture (equirectangular data may not fill full texture)
                 vec2 texCoord = vec2(sphereUV.x, dataYMin + sphereUV.y * (dataYMax - dataYMin));
                 vUv = texCoord;
@@ -549,12 +665,17 @@ export class DEMTileRenderer extends BaseRenderer {
      * @private
      */
     _getSphericalFragmentShader() {
-        // Elevation gradient (vElevGrad) is computed in vertex shader,
-        // avoiding dFdx/dFdy/fwidth which cause ESSL3 extension errors
+        // Per-fragment texture sampling for pixel-resolution color mapping.
+        // Displacement is still per-vertex (geometry limited by tessellation),
+        // but COLOR uses full texture resolution for sharp visual detail.
         return `
+            uniform sampler2D displacementMap;
+            uniform vec2 displacementMapSize;
             uniform sampler2D rampTexture;
+            uniform float mean;
+            uniform float stdDev;
+            uniform float stdDev_mult;
             uniform float opacity;
-            // cameraPosition is provided by Three.js automatically
 
             // Contour line uniforms
             uniform float contourEnabled;
@@ -573,20 +694,39 @@ export class DEMTileRenderer extends BaseRenderer {
             varying vec3 vWorldPosition;
 
             void main() {
-                // Color from gradient ramp
-                vec4 color = texture2D(rampTexture, vec2(vElevation, 0.5));
+                // Per-fragment elevation sampling for high-res color
+                float fragElevation = texture2D(displacementMap, vUv).r;
+                float minZ = mean - (stdDev_mult * stdDev);
+                float maxZ = mean + (stdDev_mult * stdDev);
 
-                // Diffuse Gouraud with strong ambient — fully visible globe, no dark side
+                // Handle NaN (out-of-bounds tiles filled with NaN):
+                // NaN != NaN is true in GLSL, use this to detect and fallback
+                bool hasData = (fragElevation == fragElevation);
+                float safeElev = hasData ? fragElevation : 0.0;
+                float fragClamped = clamp(safeElev, minZ, maxZ);
+                float fragNorm = (fragClamped - minZ) / (maxZ - minZ);
+
+                // Color from gradient ramp at per-fragment resolution
+                vec4 color = texture2D(rampTexture, vec2(fragNorm, 0.5));
+
+                // Diffuse lighting using per-vertex normals (still tessellation-limited)
                 vec3 n = normalize(vNormal);
                 vec3 lightDir = normalize(vec3(0.3, 1.0, 0.5));
                 float diffuse = max(dot(n, lightDir), 0.0);
                 float lighting = 0.82 + 0.18 * diffuse;
                 color.rgb *= lighting;
 
-                // Contour lines
+                // Contour lines using per-fragment elevation
                 if (contourEnabled > 0.5) {
-                    float elev = vRawElevation;
-                    float dElev = vElevGrad;
+                    float elev = fragElevation;
+                    // Compute gradient from texture neighbors for sharp contours
+                    vec2 texelSize = 1.0 / displacementMapSize;
+                    float elevL = texture2D(displacementMap, vUv - vec2(texelSize.x, 0.0)).r;
+                    float elevR = texture2D(displacementMap, vUv + vec2(texelSize.x, 0.0)).r;
+                    float elevU = texture2D(displacementMap, vUv - vec2(0.0, texelSize.y)).r;
+                    float elevD = texture2D(displacementMap, vUv + vec2(0.0, texelSize.y)).r;
+                    float dElev = abs(elevR - elevL) + abs(elevD - elevU);
+
                     float minorDist = abs(mod(elev + contourInterval * 0.5, contourInterval) - contourInterval * 0.5);
                     float minorLine = 1.0 - smoothstep(0.0, dElev * contourWidth, minorDist);
                     float majorDist = abs(mod(elev + contourMajorInterval * 0.5, contourMajorInterval) - contourMajorInterval * 0.5);
@@ -883,9 +1023,10 @@ export class DEMTileRenderer extends BaseRenderer {
         if (mode === 'spherical') {
             // Use cached globe texture if available, otherwise load
             if (this._globeDisplacementTexture && this.sphereMaterial) {
+                const gps = this._globePlaneSize || DEFAULT_PLANE_SIZE;
                 this.sphereMaterial.uniforms.displacementMap.value = this._globeDisplacementTexture;
-                this.sphereMaterial.uniforms.displacementMapSize.value.set(DEFAULT_PLANE_SIZE, DEFAULT_PLANE_SIZE);
-                log.info('Using cached globe displacement texture');
+                this.sphereMaterial.uniforms.displacementMapSize.value.set(gps, gps);
+                log.info('Using cached globe displacement texture, size=' + gps);
             } else {
                 // Sync gradient texture to sphere material
                 if (this.sphereMaterial && this.gradientTexture) {
@@ -909,8 +1050,14 @@ export class DEMTileRenderer extends BaseRenderer {
      * @private
      */
     async _loadGlobeTiles() {
-        if (this._loadingGlobe || !this.metadata || !this.workerPool) return;
+        if (!this.metadata || !this.workerPool) return;
+        if (this._loadingGlobe) {
+            // A globe load is already in progress — queue a reload for when it finishes
+            this._pendingGlobeReload = true;
+            return;
+        }
         this._loadingGlobe = true;
+        this._pendingGlobeReload = false;
 
         // ---- Save ALL shared state that _renderTilesInternal modifies ----
         const saved = {
@@ -924,11 +1071,16 @@ export class DEMTileRenderer extends BaseRenderer {
             assemblyOriginX: this.assemblyOriginX,
             assemblyOriginY: this.assemblyOriginY,
             lastResolutionChangeTime: this._lastResolutionChangeTime,
+            // Save mesh/geometry in case _updateSnapshotResolution recreates them
+            planeMesh: this.planeMesh,
+            planeGeometry: this.planeGeometry,
+            _planeGeometries: this._planeGeometries,
         };
 
         // ---- Set globe-specific parameters ----
-        const globeZoom = 2;
-        const globePlaneSize = DEFAULT_PLANE_SIZE; // 1024
+        const globeZoom = this._globeZoom ?? this.getBestGlobeZoom();
+        const globePlaneSize = this._computeGlobePlaneSize(globeZoom);
+        log.info(`Globe loading: zoom=${globeZoom}, planeSize=${globePlaneSize}, maxTexSize=${this._maxTextureSize}, bestZoom=${this.getBestGlobeZoom()}`);
         this.zoom = globeZoom;
         this.offset = { x: 0, y: 0 };
         this.planeSize = globePlaneSize;
@@ -961,6 +1113,7 @@ export class DEMTileRenderer extends BaseRenderer {
             this.assemblyOriginX = saved.assemblyOriginX;
             this.assemblyOriginY = saved.assemblyOriginY;
             this._lastResolutionChangeTime = saved.lastResolutionChangeTime;
+            this._restorePlanarMesh(saved);
             this._loadingGlobe = false;
             log.info('Globe tile load aborted: projection changed');
             return;
@@ -968,6 +1121,7 @@ export class DEMTileRenderer extends BaseRenderer {
 
         // ---- Capture globe displacement texture ----
         this._globeDisplacementTexture = this.displacementTexture;
+        this._globePlaneSize = globePlaneSize;
 
         // Calculate valid data Y range for equirectangular mapping
         const mosaicSize = this.tileSize * Math.pow(2, globeZoom);
@@ -999,6 +1153,7 @@ export class DEMTileRenderer extends BaseRenderer {
         this.assemblyOriginX = saved.assemblyOriginX;
         this.assemblyOriginY = saved.assemblyOriginY;
         this._lastResolutionChangeTime = saved.lastResolutionChangeTime;
+        this._restorePlanarMesh(saved);
 
         // Restore planar material uniforms (they were overwritten by _renderTilesInternal)
         if (this.planeMaterial && saved.displacementTexture) {
@@ -1009,6 +1164,146 @@ export class DEMTileRenderer extends BaseRenderer {
 
         this._loadingGlobe = false;
         log.info('Globe tiles loaded, planar state fully restored');
+
+        // If a reload was requested while we were loading, start it now
+        if (this._pendingGlobeReload) {
+            this._pendingGlobeReload = false;
+            // Dispose the outdated globe texture we just created
+            if (this._globeDisplacementTexture) {
+                this._globeDisplacementTexture.dispose();
+                this._globeDisplacementTexture = null;
+            }
+            log.info('Starting queued globe reload');
+            this._loadGlobeTiles();
+        }
+    }
+
+    /**
+     * Restore planar mesh/geometry if _renderTilesInternal recreated them during globe loading
+     * @param {Object} saved - Saved state from _loadGlobeTiles
+     * @private
+     */
+    _restorePlanarMesh(saved) {
+        if (saved.planeMesh && this.planeMesh !== saved.planeMesh) {
+            // _updateSnapshotResolution created a new mesh during globe loading — discard it
+            if (this.planeMesh) {
+                this.root.remove(this.planeMesh);
+            }
+            // Dispose globe-created geometry (not the saved planar geometry)
+            if (this.planeGeometry && this.planeGeometry !== saved.planeGeometry) {
+                this.planeGeometry.dispose();
+            }
+            if (this._planeGeometries && this._planeGeometries !== saved._planeGeometries) {
+                this._planeGeometries.forEach(g => g.dispose());
+            }
+            // Restore saved mesh and geometry
+            this.planeMesh = saved.planeMesh;
+            this.planeGeometry = saved.planeGeometry;
+            this._planeGeometries = saved._planeGeometries;
+            this.addToScene(this.planeMesh);
+            log.info('Restored planar mesh after globe loading');
+        }
+    }
+
+    /**
+     * Compute globe plane size based on globe zoom level
+     * @param {number} globeZoom
+     * @returns {number}
+     * @private
+     */
+    _computeGlobePlaneSize(globeZoom) {
+        // Globe texture covers the full world. Use whichever is smaller:
+        // the mosaic size (to avoid oversampling) or GL max texture size.
+        const mosaicSize = this.tileSize * Math.pow(2, globeZoom);
+        return Math.min(mosaicSize, this._maxTextureSize);
+    }
+
+    /**
+     * Get the best globe zoom level for maximum quality.
+     * This is the highest zoom where the full mosaic fits in one texture.
+     * @returns {number}
+     */
+    getBestGlobeZoom() {
+        // Highest zoom where mosaicSize <= maxTextureSize (full-world coverage).
+        // No artificial cap — let the GPU decide the limit.
+        return Math.min(
+            Math.floor(Math.log2(this._maxTextureSize / this.tileSize)),
+            this.maxZoom
+        );
+    }
+
+    /**
+     * Get the current geographic center from zoom + offset state
+     * @returns {{lat: number, lon: number}|null}
+     * @private
+     */
+    _getCurrentCenter() {
+        if (!this.metadata) return null;
+
+        const mosaicSize = this.tileSize * Math.pow(2, this.zoom);
+        const scale = mosaicSize / this.metadata.width;
+        const scaledH = this.metadata.height * scale;
+        const offsetY = (mosaicSize - scaledH) / 2;
+
+        // No rounding — preserve exact floating-point center to avoid
+        // accumulated drift across multiple zoom level changes
+        const centerPx = -this.offset.x + this.planeSize / 2;
+        const centerPy = -this.offset.y + this.planeSize / 2;
+
+        const col = centerPx / scale;
+        const row = (centerPy - offsetY) / scale;
+        const lon = this.metadata.minX + col * this.metadata.resX;
+        const lat = this.metadata.maxY + row * this.metadata.resY;
+
+        return { lat, lon };
+    }
+
+    /**
+     * Set zoom level for the current projection mode.
+     * In planar mode, pre-applies the correct planeSize, then re-centers
+     * on the same geographic location at the new zoom.
+     * In spherical mode, reloads globe tiles at the new zoom.
+     * @param {number} level - Zoom level (0 to maxZoom)
+     */
+    setZoomForProjection(level) {
+        level = Math.max(0, Math.min(this.maxZoom, level));
+        if (this.projection === 'spherical') {
+            // Cap at max zoom that gives full-world coverage
+            const globeLevel = Math.min(level, this.getBestGlobeZoom());
+            if (this._globeDisplacementTexture && this._globeZoom === globeLevel) {
+                log.info(`Globe already at zoom ${globeLevel}, no reload needed`);
+                return;
+            }
+            this._globeZoom = globeLevel;
+            if (this._globeDisplacementTexture) {
+                this._globeDisplacementTexture.dispose();
+                this._globeDisplacementTexture = null;
+            }
+            this._loadGlobeTiles();
+            return;
+        }
+
+        // Get current geographic center before changing anything
+        const center = this._getCurrentCenter();
+        if (!center || !this.metadata) {
+            this.setZoom(level);
+            return;
+        }
+
+        // Pre-compute and apply the correct planeSize for the new zoom
+        // so that centerOnLatLon uses the right planeSize for offset calculation
+        const savedZoom = this.zoom;
+        this.zoom = level;
+        const optimalSize = this._computeOptimalSnapshotSize();
+        this.zoom = savedZoom; // restore temporarily
+
+        if (optimalSize !== this.planeSize) {
+            this._lastResolutionChangeTime = 0; // bypass hysteresis for explicit user action
+            this._updateSnapshotResolution(optimalSize);
+        }
+
+        // Now centerOnLatLon will use the correct (already-updated) planeSize
+        this.centerOnLatLon(center.lat, center.lon, level);
     }
 
     /**
@@ -1626,8 +1921,8 @@ export class DEMTileRenderer extends BaseRenderer {
             this.displacementTexture.needsUpdate = true;
         }
 
-        // Sync displacement texture to spherical material
-        if (this.sphereMaterial) {
+        // Sync displacement texture to spherical material ONLY if globe has no dedicated texture
+        if (this.sphereMaterial && !this._globeDisplacementTexture) {
             this.sphereMaterial.uniforms.displacementMap.value = this.displacementTexture;
         }
 
@@ -1657,12 +1952,12 @@ export class DEMTileRenderer extends BaseRenderer {
         // Recreate geometry
         if (this.planeMesh) {
             this.root.remove(this.planeMesh);
-            this.planeGeometry.dispose();
+            this._disposePlaneGeometry();
         }
 
         this._createPlaneGeometry();
 
-        this.planeMesh = new THREE.Mesh(this.planeGeometry, this.planeMaterial);
+        this.planeMesh = this._createPlaneMesh();
         this.planeMesh.rotation.x = -Math.PI / 2;
         this.planeMesh.name = 'dem-plane';
         this.addToScene(this.planeMesh);

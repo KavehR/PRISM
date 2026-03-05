@@ -102,6 +102,7 @@ When implementing new features or fixing bugs in HTML5/JavaScript code:
 2. **lz4Worker errors** — `Uncaught (in promise) the offset to copy is not contained in the decompressed buffer` appears during tile loading. Doesn't break rendering but indicates some tiles fail to decompress.
 3. **VGG spherical** — not separately tested
 4. **Pole convergence artifacts** — mostly fixed by UV clamping, minor residual streaks possible
+5. **Data Resolution dropdown (WIP)** — zoom level control partially working, still has issues after changing levels (see session 2026-03-04b below)
 
 ### Spherical UV Pipeline (current)
 ```
@@ -119,4 +120,67 @@ SphereGeometry UV (uv.x, uv.y)  where uv.y=0 north, uv.y=1 south
 - **No per-mode caching**: Removed `_globeTexture`/`_planarTexture` caching approach — was fundamentally broken because `_updateSnapshotResolution` recreated the plane mesh geometry, creating size mismatches.
 - Globe uses planeSize=1024 (zoom 2), planar uses planeSize=4096 (zoom 8) — completely independent
 - `setProjection('planar')` triggers fresh `renderTiles()` if no planar data exists (handles reveal-in-spherical-first scenario)
-- Cache buster: DEMTileRenderer at `?v=18`, VolumeRenderer at `?v=14`
+- Cache buster: DEMTileRenderer at `?v=22`, VolumeRenderer at `?v=14`
+
+## Data Resolution Control — DONE (sessions 2026-03-04b, 2026-03-05)
+
+### What was added
+A "Data Resolution" dropdown in the Projection folder of ControlPanel, allowing users to select tile pyramid zoom levels 0–9 for tiled map renderers (GEBCO, VGG). Labels show effective texture size: "Level N (Xpx)". Works in both planar and spherical projection modes.
+
+### Files modified
+- **`prism-app.html`** (~line 1974): Dropdown calling `setZoomForProjection(zoom)` on both renderers, then `APP.updateDEMTrackingPosition()` to recompute mesh scale.
+- **`DEMTileRenderer.js`**: Added `setZoomForProjection()`, `_getCurrentCenter()`, `_computeGlobePlaneSize()`, `getBestGlobeZoom()`, `_restorePlanarMesh()`. Modified `_loadGlobeTiles()`, `_computeOptimalSnapshotSize()`, `_updateDisplacementTexture()`, `_updateSnapshotResolution()`, `setProjection()`, sphere vertex/fragment shaders.
+
+### Key methods
+- **`setZoomForProjection(level)`** — Planar: preserves geographic center, pre-applies planeSize, re-centers. Spherical: caps at `getBestGlobeZoom()`, reloads globe tiles.
+- **`_getCurrentCenter()`** — Exact lat/lon from current state (no rounding to avoid drift).
+- **`_computeGlobePlaneSize(zoom)`** — `min(mosaicSize, maxTextureSize)` for full-world coverage.
+- **`getBestGlobeZoom()`** — Max zoom where mosaicSize ≤ maxTextureSize.
+- **`_restorePlanarMesh(saved)`** — Restores planeMesh/geometry after globe loading.
+
+### All bugs fixed
+1. **Dropdown initial value** — String vs number comparison. Fixed with `String(z)`.
+2. **Offset desync on zoom change** — Pre-apply planeSize before `centerOnLatLon`.
+3. **Mesh transform lost** — `_updateSnapshotResolution` preserves position/scale/rotation.
+4. **Planar latitude drift** — Removed `Math.round` in `_getCurrentCenter`.
+5. **Mesh scale not updated** — Exposed `APP.updateDEMTrackingPosition`, called from dropdown.
+6. **Globe always 1024 quality** — `_computeOptimalSnapshotSize` now uses `_computeGlobePlaneSize`.
+7. **Globe corrupted planeMesh** — Save/restore mesh+geometry in `_loadGlobeTiles`.
+8. **Globe zoom unbounded** — Capped at `getBestGlobeZoom()`, `_computeGlobePlaneSize` uses mosaic size.
+9. **Globe texture clobbered** — Only sync to sphereMaterial when `!_globeDisplacementTexture`.
+10. **Cached globe size wrong** — `setProjection` uses stored `_globePlaneSize`.
+11. **Per-vertex color bottleneck** — Sphere fragment shader now samples displacement texture per-fragment for pixel-resolution color mapping. Contours also computed per-fragment.
+12. **Texture seam at ±180°** — Removed `fract()` from vertex shader longitude shift; `RepeatWrapping` handles wrapping seamlessly per-fragment.
+13. **Globe zoom changes ignored** — `setZoomForProjection` now respects dropdown level (capped at best zoom). Pending-reload support prevents lost zoom changes during async loads.
+
+### Architecture: planar zoom change
+```
+Dropdown → setZoomForProjection(N)
+  → _getCurrentCenter() (exact, no drift)
+  → Pre-apply optimal planeSize via _updateSnapshotResolution
+  → centerOnLatLon(lat, lon, N) → renderTiles()
+  → APP.updateDEMTrackingPosition() recomputes mesh scale/position
+```
+
+### Architecture: spherical globe
+```
+Dropdown → setZoomForProjection(N)
+  → Cap N to getBestGlobeZoom() = floor(log2(maxTextureSize / tileSize))
+  → If already at this zoom, no-op; else dispose + _loadGlobeTiles()
+  → Saves all planar state (including planeMesh/geometry)
+  → Renders globe tiles at capped zoom into globePlaneSize texture
+  → Captures as _globeDisplacementTexture, restores planar state
+  → Pending-reload: if called during load, queues and retries after
+
+First switch: _globeZoom null → uses getBestGlobeZoom() as default
+```
+
+### Globe rendering pipeline
+- **Texture**: `_computeGlobePlaneSize(zoom)` = `min(tileSize * 2^zoom, maxTextureSize)`
+- **Color**: Per-fragment sampling of displacement texture → full texture resolution
+- **Displacement**: Per-vertex (limited by SphereGeometry 256×128 tessellation)
+- **Normals/lighting**: Per-vertex displaced normals, per-fragment Gouraud
+- **Contours**: Per-fragment with texture neighbor gradient (sharp lines)
+- **NaN handling**: Fragment shader detects NaN (`x != x`), falls back to flat surface
+- **Seam-free**: No `fract()` on longitude; `RepeatWrapping` handles wrap per-fragment
+- **Cache buster**: DEMTileRenderer `?v=27`
