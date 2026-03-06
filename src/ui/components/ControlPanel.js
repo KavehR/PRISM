@@ -167,6 +167,7 @@ export class ControlPanel {
             }
             .prism-folder-content.open {
                 max-height: 2000px;
+                overflow: visible;
             }
             .prism-control-row {
                 display: flex;
@@ -456,7 +457,7 @@ export class ControlPanel {
         this._updateDropdownOptions('Render Mode', aptitudes.renderModes.map(m => m.label));
 
         // Update projection dropdown options based on aptitudes
-        this._updateDropdownOptions('Mode', aptitudes.projections.map(p => p.label));
+        this._updateDropdownOptions('Projection', aptitudes.projections.map(p => p.label));
 
         // Sync current values
         if (viz.renderMode) {
@@ -466,7 +467,7 @@ export class ControlPanel {
 
         if (viz.projection) {
             const projLabel = viz.projection === 'planar' ? 'Planar' : 'Spherical';
-            this.setValue('Mode', projLabel);
+            this.setValue('Projection', projLabel);
         }
 
         if (viz.thresholdMin !== undefined) {
@@ -490,14 +491,8 @@ export class ControlPanel {
         }
 
         // Show/hide folders based on aptitudes
-        const clipFolder = this.getFolder('Geographic Clipping');
-        if (clipFolder) {
-            if (aptitudes.supportsClipping) {
-                clipFolder.element.style.display = '';
-            } else {
-                clipFolder.element.style.display = 'none';
-            }
-        }
+        // Geographic Clipping is always visible — it's a shared cross-layer feature
+        // with per-layer enable checkboxes
 
         const lassoFolder = this.getFolder('Lasso Tool');
         if (lassoFolder) {
@@ -605,6 +600,9 @@ class ControlFolder {
         this.headerElement.addEventListener('click', () => this.toggle());
         this.element.appendChild(this.headerElement);
 
+        this._headerCheckbox = null;
+        this._onHeaderCheckboxChange = null;
+
         // Content
         this.contentElement = document.createElement('div');
         this.contentElement.className = `prism-folder-content ${this.isOpen ? 'open' : ''}`;
@@ -628,6 +626,36 @@ class ControlFolder {
         this.isOpen = false;
         this.headerElement.classList.remove('open');
         this.contentElement.classList.remove('open');
+    }
+
+    /**
+     * Add an enable/disable checkbox to the folder header.
+     * @param {boolean} checked - Initial checked state
+     * @param {Function} onChange - Callback(checked)
+     */
+    setHeaderCheckbox(checked, onChange) {
+        if (this._headerCheckbox) return; // already added
+        const cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.checked = checked;
+        cb.style.cssText = 'margin-left: auto; margin-right: 4px; cursor: pointer; accent-color: #4af;';
+        cb.addEventListener('click', (e) => e.stopPropagation()); // don't toggle folder
+        cb.addEventListener('change', () => {
+            if (this._onHeaderCheckboxChange) this._onHeaderCheckboxChange(cb.checked);
+        });
+        this.headerElement.style.display = 'flex';
+        this.headerElement.style.alignItems = 'center';
+        this.headerElement.appendChild(cb);
+        this._headerCheckbox = cb;
+        this._onHeaderCheckboxChange = onChange;
+    }
+
+    /**
+     * Update the header checkbox state programmatically (e.g. when switching datasets).
+     * @param {boolean} checked
+     */
+    setHeaderCheckboxValue(checked) {
+        if (this._headerCheckbox) this._headerCheckbox.checked = checked;
     }
 
     /**

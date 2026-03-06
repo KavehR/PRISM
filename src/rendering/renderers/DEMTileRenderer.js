@@ -110,6 +110,7 @@ export class DEMTileRenderer extends BaseRenderer {
         this.sphereMaterial = null;
         this.sphereMesh = null;
         this._sphereTessellation = 3; // default level (256×128)
+        this._geoClippingEnabled = true; // geographic clipping enabled by default
         this.projection = 'planar';
         this.sphereRadius = 1.005;
         this.camera = null;
@@ -493,7 +494,9 @@ export class DEMTileRenderer extends BaseRenderer {
                 contourColor: { value: new THREE.Vector3(0, 0, 0) },
                 contourOpacity: { value: 0.6 },
                 contourWidth: { value: 1.5 },
-                contourMajorWidth: { value: 2.5 }
+                contourMajorWidth: { value: 2.5 },
+                // Geographic clipping (shared with volume renderer)
+                clippingValues: { value: [0.0, 0.0, 0.0, 1.0, 1.0, 1.0] }
             },
             vertexShader: this._getVertexShader(),
             fragmentShader: this._getFragmentShader(),
@@ -553,6 +556,64 @@ export class DEMTileRenderer extends BaseRenderer {
     }
 
     /**
+     * Set geographic clipping bounds.
+     * Converts geographic degrees to normalized UV for each material.
+     * @param {Object} geo - { west, east, south, north } in degrees
+     */
+    setGeoClippingEnabled(enabled) {
+        this._geoClippingEnabled = enabled;
+        if (!enabled) {
+            // Reset to no clipping
+            const noClip = [0, 0, 0, 1, 1, 1];
+            if (this.planeMaterial) this.planeMaterial.uniforms.clippingValues.value = noClip.slice();
+            if (this.sphereMaterial) this.sphereMaterial.uniforms.clippingValues.value = noClip.slice();
+        }
+    }
+
+    setGeoClipping(geo) {
+        if (!this._geoClippingEnabled) return;
+
+        // --- Planar clipping ---
+        // Planar UV: x=0 west edge, x=1 east edge, y=0 SOUTH, y=1 NORTH (Y-flipped texture)
+        if (this.planeMaterial && this.metadata) {
+            const mosaicSize = this.tileSize * Math.pow(2, this.zoom);
+            const scale = mosaicSize / this.metadata.width;
+            const scaledH = this.metadata.height * scale;
+            const offsetY = (mosaicSize - scaledH) / 2;
+
+            const mosaicLeft = Math.round(-this.offset.x);
+            const mosaicTop = Math.round(-this.offset.y);
+
+            // Convert geo bounds to mosaic pixel coordinates
+            const geoToMosaicX = (lon) => (lon - this.metadata.minX) / this.metadata.resX * scale;
+            const geoToMosaicY = (lat) => (lat - this.metadata.maxY) / this.metadata.resY * scale + offsetY;
+
+            // Normalize within the visible plane (mosaicLeft..mosaicLeft+planeSize)
+            const normX = (mx) => (mx - mosaicLeft) / this.planeSize;
+            // Y is flipped: UV.y=0 is south (mosaicBottom), UV.y=1 is north (mosaicTop)
+            const normY = (my) => 1.0 - (my - mosaicTop) / this.planeSize;
+
+            const vals = this.planeMaterial.uniforms.clippingValues.value;
+            // Clamp to 0-1: geo bounds outside the visible DEM area mean "no clipping" on that edge
+            vals[0] = Math.max(0, normX(geoToMosaicX(geo.west)));
+            vals[3] = Math.min(1, normX(geoToMosaicX(geo.east)));
+            vals[1] = Math.max(0, normY(geoToMosaicY(geo.south)));
+            vals[4] = Math.min(1, normY(geoToMosaicY(geo.north)));
+        }
+
+        // --- Spherical clipping ---
+        // Three.js SphereGeometry: uv.y=1 at north pole, uv.y=0 at south pole
+        // clipY = sphereUV.y = uv.y → (lat+90)/180 maps lat=-90→0, lat=90→1
+        if (this.sphereMaterial) {
+            const vals = this.sphereMaterial.uniforms.clippingValues.value;
+            vals[0] = Math.max(0, (geo.west + 180) / 360);
+            vals[3] = Math.min(1, (geo.east + 180) / 360);
+            vals[1] = Math.max(0, (geo.south + 90) / 180);
+            vals[4] = Math.min(1, (geo.north + 90) / 180);
+        }
+    }
+
+    /**
      * Create spherical shader material
      * @private
      */
@@ -579,7 +640,9 @@ export class DEMTileRenderer extends BaseRenderer {
                 contourColor: { value: new THREE.Vector3(0, 0, 0) },
                 contourOpacity: { value: 0.6 },
                 contourWidth: { value: 1.5 },
-                contourMajorWidth: { value: 2.5 }
+                contourMajorWidth: { value: 2.5 },
+                // Geographic clipping (shared with volume renderer)
+                clippingValues: { value: [0.0, 0.0, 0.0, 1.0, 1.0, 1.0] }
             },
             vertexShader: this._getSphericalVertexShader(),
             fragmentShader: this._getSphericalFragmentShader(),
@@ -724,6 +787,9 @@ export class DEMTileRenderer extends BaseRenderer {
             uniform float contourOpacity;
             uniform float contourWidth;
             uniform float contourMajorWidth;
+            uniform float clippingValues[6]; // minX, minY, minZ, maxX, maxY, maxZ (normalized 0-1)
+            uniform float dataYMin;
+            uniform float dataYMax;
 
             varying vec2 vUv;
             varying float vElevation;
@@ -733,6 +799,19 @@ export class DEMTileRenderer extends BaseRenderer {
             varying vec3 vWorldPosition;
 
             void main() {
+                // Geographic clipping (same normalized space as volume renderer)
+                // vUv.x = uv.x + 0.25, which equals (lon+180)/360 — already in clipping space
+                float clipX = fract(vUv.x);
+                // vUv.y is in texture space (dataYMin..dataYMax); map back to geographic 0-1
+                float clipY = (vUv.y - dataYMin) / (dataYMax - dataYMin);
+                // Handle wrap-around: if clipping crosses antimeridian (min > max), invert the test
+                if (clippingValues[0] <= clippingValues[3]) {
+                    if (clipX < clippingValues[0] || clipX > clippingValues[3]) discard;
+                } else {
+                    if (clipX > clippingValues[3] && clipX < clippingValues[0]) discard;
+                }
+                if (clipY < clippingValues[1] || clipY > clippingValues[4]) discard;
+
                 // Per-fragment elevation sampling for high-res color
                 float fragElevation = texture2D(displacementMap, vUv).r;
                 float minZ = mean - (stdDev_mult * stdDev);
@@ -881,6 +960,7 @@ export class DEMTileRenderer extends BaseRenderer {
             uniform float contourOpacity;
             uniform float contourWidth;
             uniform float contourMajorWidth;
+            uniform float clippingValues[6]; // minX, minY, minZ, maxX, maxY, maxZ (normalized 0-1)
 
             varying vec2 vUv;
             varying float vElevation;
@@ -891,6 +971,10 @@ export class DEMTileRenderer extends BaseRenderer {
             varying vec3 vWorldPosition;
 
             void main() {
+                // Geographic clipping (same normalized space as volume renderer)
+                if (vUv.x < clippingValues[0] || vUv.x > clippingValues[3] ||
+                    vUv.y < clippingValues[1] || vUv.y > clippingValues[4]) discard;
+
                 // Viewport clipping (in world coordinates)
                 if (viewportClipEnabled > 0.5) {
                     if (vWorldPosition.x < viewportClipMin.x || vWorldPosition.x > viewportClipMax.x) discard;

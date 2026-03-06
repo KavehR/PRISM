@@ -189,9 +189,10 @@ export class Dataset {
                         { value: 'wireframe', label: 'Wireframe' }
                     ],
                     projections: [
-                        { value: 'planar', label: 'Planar' }
+                        { value: 'planar', label: 'Planar' },
+                        { value: 'spherical', label: 'Spherical' }
                     ],
-                    supportsClipping: false,
+                    supportsClipping: true,
                     supportsLasso: false,
                     supportsTrilinear: false,
                     supportsLighting: true,

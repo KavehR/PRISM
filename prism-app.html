@@ -195,7 +195,7 @@
         // PRISM UI
         import { SplashScreen } from './src/ui/components/SplashScreen.js';
         import { MenuBar } from './src/ui/components/MenuBar.js';
-        import { ControlPanel } from './src/ui/components/ControlPanel.js';
+        import { ControlPanel } from './src/ui/components/ControlPanel.js?v=3';
         import { PerformanceMonitor } from './src/ui/components/PerformanceMonitor.js?v=4';
         import { HistoryPanel } from './src/ui/panels/HistoryPanel.js';
         import { OutlinerPanel } from './src/ui/panels/OutlinerPanel.js';
@@ -216,7 +216,7 @@
         import { LassoTool } from './src/ui/tools/LassoTool.js?v=41';
 
         // Yelkouan Tracking Features
-        import { DEMTileRenderer } from './src/rendering/renderers/DEMTileRenderer.js?v=28';
+        import { DEMTileRenderer } from './src/rendering/renderers/DEMTileRenderer.js?v=32';
         import { TrackingRenderer } from './src/rendering/renderers/TrackingRenderer.js';
         import { TimelinePanel, TimelineEvents } from './src/ui/panels/TimelinePanel.js';
         import { TimelineAnimator, AnimatorEvents } from './src/rendering/controllers/TimelineAnimator.js';
@@ -801,6 +801,10 @@
             APP.clipping.south = cache.clippingSouth;
             APP.clipping.topDepth = cache.clippingTopDepth;
             APP.clipping.bottomDepth = cache.clippingBottomDepth;
+            APP.clipping.userWest = cache.clippingWest;
+            APP.clipping.userEast = cache.clippingEast;
+            APP.clipping.userSouth = cache.clippingSouth;
+            APP.clipping.userNorth = cache.clippingNorth;
 
             // Convert to normalized values for shader
             if (projection === 'planar') {
@@ -849,13 +853,33 @@
          * Update clipping uniforms on volume renderer materials.
          */
         function updateClippingUniforms() {
-            if (!APP.volumeRenderer) return;
             const vals = APP.clipping.values;
-            [APP.volumeRenderer.materialPlanar, APP.volumeRenderer.materialSpherical].forEach(mat => {
-                if (mat && mat.uniforms.clippingValues) {
-                    mat.uniforms.clippingValues.value = vals;
-                }
-            });
+            const noClip = [0, 0, 0, 1, 1, 1];
+
+            // Volume renderer
+            if (APP.volumeRenderer) {
+                const vvals = APP.clipping.enableVolume ? vals : noClip;
+                [APP.volumeRenderer.materialPlanar, APP.volumeRenderer.materialSpherical].forEach(mat => {
+                    if (mat && mat.uniforms.clippingValues) {
+                        mat.uniforms.clippingValues.value = vvals;
+                    }
+                });
+            }
+
+            // DEM renderers — use absolute geographic bounds (not viewport-relative)
+            const geo = {
+                west: APP.clipping.userWest,
+                east: APP.clipping.userEast,
+                south: APP.clipping.userSouth,
+                north: APP.clipping.userNorth
+            };
+            if (APP.demRendererGEBCO) APP.demRendererGEBCO.setGeoClipping(geo);
+            if (APP.demRendererVGG) APP.demRendererVGG.setGeoClipping(geo);
+
+            // Coastline renderer
+            if (APP.coastlineRenderer && APP.coastlineRenderer.material) {
+                // Coastline clipping handled via visibility — no shader uniform yet
+            }
         }
 
         // ====================================================================
@@ -1235,7 +1259,7 @@
             APP.controls = new OrbitControls(APP.camera, APP.renderer.domElement);
             APP.controls.enableDamping = true;
             APP.controls.dampingFactor = 0.05;
-            APP.controls.minDistance = 1.2;  // Prevent camera entering the globe sphere
+            APP.controls.minDistance = 0;  // Allow camera inside volume/globe
 
             // Lighting
             APP.scene.add(new THREE.AmbientLight(0x404040));
@@ -1904,7 +1928,7 @@
 
             // Projection folder
             const projFolder = APP.controlPanel.addFolder('Projection', true);
-            projFolder.addDropdown('Mode', ['Planar', 'Spherical'], 'Planar', (value) => {
+            projFolder.addDropdown('Projection', ['Planar', 'Spherical'], 'Planar', (value) => {
                 const mode = value.toLowerCase();
                 const previousProjection = APP.currentProjection;
 
@@ -2087,7 +2111,16 @@
                 values: [0.0, 0.0, 0.0, 1.0, 1.0, 1.0], // minX, minY, minZ, maxX, maxY, maxZ (normalized 0-1)
                 west: -180, east: 180,
                 south: -90, north: 90,
-                topDepth: -5, bottomDepth: 2815
+                topDepth: -5, bottomDepth: 2815,
+                // User's intended geographic clipping (absolute, not viewport-relative).
+                // Used by DEM renderers which have their own UV-to-geo mapping.
+                userWest: -180, userEast: 180,
+                userSouth: -90, userNorth: 90,
+                // Per-layer enable flags (checked = clipping applied)
+                enableVolume: true,
+                enableGEBCO: true,
+                enableVGG: true,
+                enableCoastlines: false
             };
 
             // Helper to convert geographic values to normalized shader values
@@ -2119,22 +2152,26 @@
             // Longitude (X axis): West = min, East = max
             clipFolder.addSlider('West (°)', -180, 180, 0.1, -180, (value) => {
                 APP.clipping.west = value;
+                APP.clipping.userWest = value;
                 updateClippingFromGeo();
             }, (v) => v.toFixed(2) + '°');
 
             clipFolder.addSlider('East (°)', -180, 180, 0.1, 180, (value) => {
                 APP.clipping.east = value;
+                APP.clipping.userEast = value;
                 updateClippingFromGeo();
             }, (v) => v.toFixed(2) + '°');
 
             // Latitude (Y axis): South = min, North = max
             clipFolder.addSlider('South (°)', -90, 90, 0.1, -90, (value) => {
                 APP.clipping.south = value;
+                APP.clipping.userSouth = value;
                 updateClippingFromGeo();
             }, (v) => v.toFixed(2) + '°');
 
             clipFolder.addSlider('North (°)', -90, 90, 0.1, 90, (value) => {
                 APP.clipping.north = value;
+                APP.clipping.userNorth = value;
                 updateClippingFromGeo();
             }, (v) => v.toFixed(2) + '°');
 
@@ -2150,6 +2187,11 @@
             }, (v) => v.toFixed(0) + ' km');
 
             clipFolder.addButton('Reset Clipping', () => {
+                // Reset user geo clipping to full globe
+                APP.clipping.userWest = -180;
+                APP.clipping.userEast = 180;
+                APP.clipping.userSouth = -90;
+                APP.clipping.userNorth = 90;
                 // Reset to current viewport extents in planar mode, global in spherical
                 if (APP.currentProjection === 'planar') {
                     setPlanarClippingToViewport();
@@ -2170,6 +2212,24 @@
                     updateClippingUniforms();
                 }
                 log.info('Clipping reset');
+            });
+
+            // Header checkbox: enables/disables clipping for the currently selected layer.
+            // The checkbox state is synced when the active dataset changes.
+            clipFolder.setHeaderCheckbox(true, (checked) => {
+                const activeId = projectManager ? projectManager.activeDatasetId : null;
+                if (activeId === APP.volumeDatasetId) {
+                    APP.clipping.enableVolume = checked;
+                } else if (activeId === APP.gebcoDatasetId) {
+                    APP.clipping.enableGEBCO = checked;
+                    if (APP.demRendererGEBCO) APP.demRendererGEBCO.setGeoClippingEnabled(checked);
+                } else if (activeId === APP.vggDatasetId) {
+                    APP.clipping.enableVGG = checked;
+                    if (APP.demRendererVGG) APP.demRendererVGG.setGeoClippingEnabled(checked);
+                } else if (activeId === APP.coastlineDatasetId) {
+                    APP.clipping.enableCoastlines = checked;
+                }
+                updateClippingUniforms();
             });
 
             // Lasso folder
@@ -2902,6 +2962,17 @@
                     }
 
                     // History panel will auto-update via its own event listener
+                }
+
+                // Sync Geographic Clipping header checkbox to the newly selected layer
+                const clipFolder = APP.controlPanel ? APP.controlPanel.getFolder('Geographic Clipping') : null;
+                if (clipFolder) {
+                    let checked = true;
+                    if (datasetId === APP.volumeDatasetId) checked = APP.clipping.enableVolume;
+                    else if (datasetId === APP.gebcoDatasetId) checked = APP.clipping.enableGEBCO;
+                    else if (datasetId === APP.vggDatasetId) checked = APP.clipping.enableVGG;
+                    else if (datasetId === APP.coastlineDatasetId) checked = APP.clipping.enableCoastlines;
+                    clipFolder.setHeaderCheckboxValue(checked);
                 }
 
                 // Switch gradient editor between DEM elevation and volume temperature

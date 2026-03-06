@@ -91,10 +91,10 @@ When implementing new features or fixing bugs in HTML5/JavaScript code:
 7. *(next commit)* — Fix globe rendering, projection switching, and GEBCO alignment
 
 ### Fixes in latest commit
-- **Dark patches / sphere clipping**: Removed backface opacity fading, added `frustumCulled = false` to DEM + Volume sphere meshes, added `controls.minDistance = 1.2`
+- **Dark patches / sphere clipping**: Removed backface opacity fading, added `frustumCulled = false` to DEM + Volume sphere meshes
 - **Pole holes**: Clamped `sphereUV.y` to `[0.002, 0.998]` in vertex shader
-- **Latitude inversion**: Removed `1.0 - uv.y` flip — GEBCO north = low texture V = SphereGeometry uv.y=0
-- **Longitude misalignment**: Added `fract(uv.x + 0.25)` (90° east shift) to match coastline/volume convention
+- **Latitude inversion**: Removed `1.0 - uv.y` flip — GEBCO north = high texture V = SphereGeometry uv.y=1
+- **Longitude misalignment**: Added `uv.x + 0.25` (90° east shift, no fract) to match coastline/volume convention
 - **Projection switch bug (FIXED)**: Root cause was `_loadGlobeTiles()` calling `_renderTilesInternal()` which destroyed the planar plane mesh (via `_updateSnapshotResolution` resizing from 4096→1024) and overwrote `planeMaterial` uniforms. Fix: complete state isolation — save ALL shared state before globe loading, render globe into temporary buffers, store result in `_globeDisplacementTexture`, then restore all planar state including material uniforms. Planar and spherical now use completely independent textures.
 
 ### Known remaining issues
@@ -106,12 +106,15 @@ When implementing new features or fixing bugs in HTML5/JavaScript code:
 
 ### Spherical UV Pipeline (current)
 ```
-SphereGeometry UV (uv.x, uv.y)  where uv.y=0 north, uv.y=1 south
+SphereGeometry UV (uv.x, uv.y)  where uv.y=1 north, uv.y=0 south
   → Clamp Y: clamp(uv.y, 0.002, 0.998)  (avoid pole singularity)
-  → Shift longitude: fract(uv.x + 0.25)  (90° east to match coastlines)
+  → Shift longitude: uv.x + 0.25  (90° east, NO fract — RepeatWrapping handles wrap)
   → sphereUV = (shifted_x, clamped_y)
   → Remap to data range: texCoord.y = dataYMin + sphereUV.y * (dataYMax - dataYMin)
-  → Sample displacement texture at (sphereUV.x, texCoord.y)
+  → At north pole (uv.y≈1): texCoord.y ≈ dataYMax (top of texture = north) ✓
+  → At south pole (uv.y≈0): texCoord.y ≈ dataYMin (bottom of texture = south) ✓
+  → vUv = texCoord (passed to fragment shader)
+  → Sample displacement texture at vUv
   → uvToSphereDir() uses sphereUV (NOT texCoord) for normal computation
 ```
 
@@ -120,7 +123,7 @@ SphereGeometry UV (uv.x, uv.y)  where uv.y=0 north, uv.y=1 south
 - **No per-mode caching**: Removed `_globeTexture`/`_planarTexture` caching approach — was fundamentally broken because `_updateSnapshotResolution` recreated the plane mesh geometry, creating size mismatches.
 - Globe uses planeSize=1024 (zoom 2), planar uses planeSize=4096 (zoom 8) — completely independent
 - `setProjection('planar')` triggers fresh `renderTiles()` if no planar data exists (handles reveal-in-spherical-first scenario)
-- Cache buster: DEMTileRenderer at `?v=22`, VolumeRenderer at `?v=14`
+- Cache buster: DEMTileRenderer at `?v=32`, ControlPanel at `?v=3`, VolumeRenderer at `?v=14`
 
 ## Data Resolution Control — DONE (sessions 2026-03-04b, 2026-03-05)
 
@@ -183,7 +186,7 @@ First switch: _globeZoom null → uses getBestGlobeZoom() as default
 - **Contours**: Per-fragment with texture neighbor gradient (sharp lines)
 - **NaN handling**: Fragment shader detects NaN (`x != x`), falls back to flat surface
 - **Seam-free**: No `fract()` on longitude; `RepeatWrapping` handles wrap per-fragment
-- **Cache buster**: DEMTileRenderer `?v=28`
+- **Cache buster**: DEMTileRenderer `?v=32`, ControlPanel `?v=3`
 
 ## Sphere Tessellation Control — DONE (session 2026-03-05)
 
@@ -210,6 +213,43 @@ A "Sphere Detail" dropdown in the Projection folder of ControlPanel, allowing us
 
 ### Key method
 - **`setSphereTessellation(level)`** — Clamps level 1–10, creates new `SphereGeometry`, swaps onto `sphereMesh`, disposes old geometry.
+
+## Geographic Clipping — DONE (session 2026-03-06)
+
+### What was added
+Geographic clipping (East/West/South/North/Top/Bottom) extended from volume-only to all renderers. Shared UI folder visible for all layers with per-layer enable/disable checkbox.
+
+### Files modified
+- **`DEMTileRenderer.js`**: Added `setGeoClipping(geo)`, `setGeoClippingEnabled(enabled)`, `_geoClippingEnabled` field. Added `clippingValues[6]` uniform to both planar and spherical materials. Fragment shaders discard fragments outside clip bounds.
+- **`prism-app.html`**: Added `APP.clipping.userWest/East/South/North` (absolute geographic, decoupled from volume viewport). Header checkbox on Geographic Clipping folder. Per-layer enable flags (`enableVolume`, `enableGEBCO`, `enableVGG`, `enableCoastlines`). `ACTIVE_DATASET_CHANGED` syncs checkbox state.
+- **`ControlPanel.js`**: Added `setHeaderCheckbox(checked, onChange)` and `setHeaderCheckboxValue(checked)` to ControlFolder. Geographic Clipping folder always visible (not hidden by aptitudes). Fixed dropdown z-index (`overflow: visible` on open folders). Renamed projection dropdown from 'Mode' to 'Projection' (fixed name collision with Lasso Tool 'Mode').
+- **`Dataset.js`**: Added `Spherical` to `DEM_TILED` projections, set `supportsClipping: true`.
+
+### Key architecture
+- **Volume clipping**: Viewport-relative normalized values `APP.clipping.values[0..5]` — computed from geographic degrees relative to current planar viewport or global extents in spherical.
+- **DEM clipping**: Absolute geographic degrees via `setGeoClipping({west, east, south, north})` — each material converts to its own UV space internally.
+- **Planar DEM UV**: `y=0` south, `y=1` north (Y-flipped from mosaic). Conversion uses mosaic pixel coordinates → normalized within planeSize.
+- **Spherical DEM UV**: Three.js SphereGeometry `uv.y=1` north, `uv.y=0` south. Clipping maps lat to `(lat+90)/180`, lon to `(lon+180)/360`.
+- **Per-layer enable**: `APP.clipping.enableGEBCO` etc. Header checkbox syncs to active dataset. Unchecked → `setGeoClippingEnabled(false)` resets to `[0,0,0,1,1,1]` (no clip).
+
+### Bugs fixed
+1. **Lasso 'Mode' dropdown collision** — Both projection and lasso had dropdown named 'Mode'. Flat `controls` Map caused overwrites. Fixed by renaming to 'Projection'.
+2. **DEM N/S inverted, E/W misaligned** — Volume viewport-relative values don't work for DEM. Created `setGeoClipping()` with proper coordinate conversion.
+3. **GEBCO invisible after clipping** — `updateClippingUniforms` was passing volume viewport bounds to DEM. Fixed by tracking `userWest/East/South/North` separately (default full globe).
+4. **Spherical clipping at wrong latitude** — `setGeoClipping` used colatitude `(90-lat)/180` (north=0) but Three.js SphereGeometry has `uv.y=1` at north. Fixed to `(lat+90)/180`.
+5. **Spherical longitude offset** — Fragment shader had `fract(vUv.x - 0.25)` which incorrectly undid alignment. Fixed to `fract(vUv.x)`.
+6. **Geographic Clipping hidden for non-volume layers** — `updateForDataset` hid folder when `aptitudes.supportsClipping` was false. Removed; folder always visible.
+7. **Dropdown popups clipped by folder overflow** — `.prism-folder-content` had `overflow: hidden` even when open. Added `overflow: visible` to `.open` state.
+8. **Camera zoom locked** — `controls.minDistance = 1.2` prevented entering volume/globe. Reset to 0.
+9. **'Spherical' missing from GEBCO dropdown** — `DEM_TILED` aptitudes only listed 'Planar'. Added 'Spherical'.
+
+### Three.js SphereGeometry UV convention (IMPORTANT)
+```
+uv.x = ix / widthSegments                    (0→1 around sphere)
+uv.y = 1 - (iy / heightSegments)             (1 at NORTH pole, 0 at SOUTH pole)
+Vertex at uv.x=0: position = (-radius, 0, 0)  (−X axis at equator)
++0.25 shift: sphereUV.x = uv.x + 0.25 → (lon+180)/360 convention
+```
 
 ### TODO: High-detail sphere strategies
 Current brute-force tessellation hits WebGL buffer limits at level 7 (Firefox) / level 8 (Chrome). To achieve higher displacement detail, investigate:
