@@ -251,6 +251,78 @@ Vertex at uv.x=0: position = (-radius, 0, 0)  (−X axis at equator)
 +0.25 shift: sphereUV.x = uv.x + 0.25 → (lon+180)/360 convention
 ```
 
+### TODO: Lasso Tool for DEM meshes
+Extend the Lasso Tool (currently volume-only) to work with DEM meshes (GEBCO, VGG). Requires:
+- Set `supportsLasso: true` in `DEM_TILED` aptitudes
+- Adapt `LassoTool` to target DEM plane/sphere meshes (not just volume mesh)
+- Implement SDF clipping or equivalent for DEM shader materials
+- Handle both planar and spherical DEM projections
+
+## Mobile Compatibility Fix — DONE (session 2026-03-11)
+
+### Problem
+Volume renderer shader failed on mobile GPUs (Samsung S20) with "too many uniforms" error. Mobile GPUs typically support only 256 uniform vectors (1024 components), while `sdfClipVertices[256]` alone consumed 768 components.
+
+### Fix
+- Added mobile detection in `VolumeRenderer.createMaterials()`: `_sdfMaxVertices = isMobile ? 32 : 256`
+- SDF clip vertex array size is now dynamic: `sdfClipVertices[${this._sdfMaxVertices}]`
+- Vertex copy loop and count uniform capped to `_sdfMaxVertices`
+- Lasso tool still works on mobile with up to 32 vertices (sufficient for freehand selection)
+
+### Files modified
+- **`VolumeRenderer.js`**: Dynamic `_sdfMaxVertices` based on user agent, shader template uses interpolated size
+- **`prism-app.html`**: Added mobile console overlay (shows on mobile only, toggle button bottom-right)
+
+### Mobile debug console
+On mobile devices, a "Console" button appears bottom-right. Tapping it shows a scrollable overlay with all console.log/warn/error output plus unhandled exceptions. Only loads on mobile user agents.
+
+## PRISM Website — DONE (session 2026-03-11)
+
+### What was built
+Marketing/product website for CIESM PRISM at `C:\xampp\htdocs\prism_web\` using Astro 6.
+
+### Pages
+- **Home** (`/`) — Hero with Three.js wireframe globe, 6 feature cards, showcase stats, CTA
+- **About** (`/about`) — CIESM mission, PRISM rationale, open source, technical foundation
+- **Features** (`/features`) — 4 detailed feature sections with alternating layout
+- **Download** (`/download`) — Source code + online launch, system requirements table
+- **Learn** (`/learn`) — Documentation grid (13 topics in 4 categories)
+- **Tutorials** (`/tutorials`) — 9 tutorials across 3 difficulty levels
+- **Try Prism** (`/try`) — Full PRISM app embedded via iframe with slim nav bar
+
+### Tech stack
+- Astro 6 (static output)
+- Three.js for hero globe animation
+- Custom CSS (PRISM dark navy `#0c0c1d` + cyan `#4fc3f7` palette)
+- Vite proxy to XAMPP for `/prism/*` in dev mode
+- Play font, scroll-reveal animations, responsive with mobile hamburger
+
+### Dev server
+```bash
+cd C:\xampp\htdocs\prism_web
+npx astro dev --port 4321 --host  # LAN accessible
+```
+Requires XAMPP Apache running for the Try Prism iframe proxy.
+
+### Deployment target
+- Production: prism.ciesm.org (Rocky Linux 9, Node.js 22 installed)
+- Static build: `npx astro build` → `dist/`
+- Will need nginx reverse proxy or static file serving
+
+### TODO: Website
+- Add registration/auth layer (Astro SSR + Auth.js)
+- Replace placeholder visuals with actual PRISM screenshots
+- Write actual tutorial and documentation content
+- Deploy to prism.ciesm.org
+
+### TODO: Data Import Formats (suspended, planned)
+Priority order for future implementation:
+1. **NetCDF** (`.nc`) — `netcdfjs` library, lingua franca for ocean/climate data
+2. **NRRD** (`.nrrd`) — Simple header + raw array, ~200 lines to implement
+3. **Shapefile** (`.shp`) — `shapefile.js`, GIS vector overlays
+4. **GeoPackage** (`.gpkg`) — `@ngageoint/geopackage`, SQLite-based GIS container
+5. **Public APIs** — EMODNET (WMS/WCS), NOAA NCEI (ERDDAP), Copernicus Marine
+
 ### TODO: High-detail sphere strategies
 Current brute-force tessellation hits WebGL buffer limits at level 7 (Firefox) / level 8 (Chrome). To achieve higher displacement detail, investigate:
 - **LOD (Level of Detail)** — Subdivide sphere into tiles/patches, use higher tessellation only for visible/near patches

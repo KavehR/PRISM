@@ -261,8 +261,9 @@ export class VolumeRenderer extends BaseRenderer {
      * @private
      */
     createMaterials() {
-        // Note: In production, shaders would be loaded from .glsl files
-        // Here we use inline shaders for simplicity
+        // Detect mobile for reduced uniform limits (mobile GPUs typically have 256 vec4 max)
+        const isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+        this._sdfMaxVertices = isMobile ? 32 : 256;
 
         const commonUniforms = {
             map: { value: null },
@@ -283,7 +284,7 @@ export class VolumeRenderer extends BaseRenderer {
             // SDF clipping uniforms
             sdfClipEnabled: { value: false },
             sdfClipMode: { value: 0 }, // 0 = subtract, 1 = add (keep only inside)
-            sdfClipVertices: { value: Array(256).fill(null).map(() => new THREE.Vector3()) },
+            sdfClipVertices: { value: Array(this._sdfMaxVertices).fill(null).map(() => new THREE.Vector3()) },
             sdfClipCount: { value: 0 },
             sdfClipRealVertexCount: { value: 0 }, // Real vertex count (excludes virtual vertices)
             sdfClipPlaneNormal: { value: new THREE.Vector3() },
@@ -382,7 +383,7 @@ export class VolumeRenderer extends BaseRenderer {
             // ============================================================================
             uniform bool sdfClipEnabled;
             uniform int sdfClipMode; // 0 = subtract, 1 = add
-            uniform vec3 sdfClipVertices[256];
+            uniform vec3 sdfClipVertices[${this._sdfMaxVertices}];
             uniform int sdfClipCount;
             uniform int sdfClipRealVertexCount;
             uniform vec3 sdfClipPlaneNormal;
@@ -797,7 +798,7 @@ export class VolumeRenderer extends BaseRenderer {
             // ============================================================================
             uniform bool sdfClipEnabled;
             uniform int sdfClipMode; // 0 = subtract, 1 = add
-            uniform vec3 sdfClipVertices[256];
+            uniform vec3 sdfClipVertices[${this._sdfMaxVertices}];
             uniform int sdfClipCount;
             uniform int sdfClipRealVertexCount;
             uniform vec3 sdfClipPlaneNormal;
@@ -1521,7 +1522,7 @@ export class VolumeRenderer extends BaseRenderer {
             if (!mat || !mesh) return;
 
             mat.uniforms.sdfClipEnabled.value = this.sdfClip.enabled;
-            mat.uniforms.sdfClipCount.value = this.sdfClip.vertices.length;
+            mat.uniforms.sdfClipCount.value = Math.min(this.sdfClip.vertices.length, this._sdfMaxVertices);
             mat.uniforms.sdfClipDepthMax.value = depthMax;
             // CRITICAL: Set real vertex count for proper centroid calculation in shader
             mat.uniforms.sdfClipRealVertexCount.value = realVertexCount;
@@ -1537,7 +1538,7 @@ export class VolumeRenderer extends BaseRenderer {
 
                 // Copy vertices to uniform array (in world space)
                 const uniformVertices = mat.uniforms.sdfClipVertices.value;
-                for (let i = 0; i < Math.min(vertices.length, 256); i++) {
+                for (let i = 0; i < Math.min(vertices.length, this._sdfMaxVertices); i++) {
                     uniformVertices[i].copy(vertices[i]);
                 }
             }
