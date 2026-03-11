@@ -1016,10 +1016,11 @@
 
             APP.volumeRenderer.setVolumeTexture(APP.volumeTexture);
 
-            // Update mesh scale, corner labels, and coastlines
+            // Update mesh scale, corner labels, coastlines, and DEM tiles
             updateMeshScale();
             updateCornerLabels();
             updateCoastlines();
+            updateDEMTrackingPosition();
 
             log.info('Texture recreated:', APP.viewportSize);
         }
@@ -2568,23 +2569,23 @@
             const viewportCenterLon = (lonMin + lonMax) / 2;
             const viewportCenterLat = (latMin + latMax) / 2;
 
-            // Track last DEM center to avoid unnecessary re-centering
+            // Track last DEM center to detect changes
             if (!APP._lastDEMCenter) {
                 APP._lastDEMCenter = { lat: 0, lon: 0 };
             }
 
-            // Only re-center if viewport center moved by more than 0.1 degrees
-            const centerChanged = Math.abs(viewportCenterLat - APP._lastDEMCenter.lat) > 0.1 ||
-                                  Math.abs(viewportCenterLon - APP._lastDEMCenter.lon) > 0.1;
+            // Re-center DEM whenever viewport center changes
+            // (renderTiles() is debounced internally at 16ms, so rapid panning is safe)
+            const centerChanged = viewportCenterLat !== APP._lastDEMCenter.lat ||
+                                  viewportCenterLon !== APP._lastDEMCenter.lon;
 
             // Scale and position DEM renderers to match coastlines
             if (APP.demRendererGEBCO && APP.demRendererGEBCO.planeMesh && APP.demRendererGEBCO.metadata) {
                 const dem = APP.demRendererGEBCO;
 
-                // Re-center DEM tiles on current viewport center if center moved significantly
+                // Re-center DEM tiles on current viewport center
                 if (centerChanged) {
                     dem.centerOnLatLon(viewportCenterLat, viewportCenterLon);
-                    APP._lastDEMCenter = { lat: viewportCenterLat, lon: viewportCenterLon };
                 }
 
                 const zoom = dem.zoom;
@@ -2632,12 +2633,13 @@
                     dem.setViewportClipping(true, -halfVolX, halfVolX, -halfVolZ, halfVolZ);
                 }
 
-                log.info('GEBCO DEM scaled:', {
-                    zoom, demLonCoverage, demLatCoverage,
-                    viewportLonRange, viewportLatRange,
-                    scale: { x: demScaleX, z: demScaleZ },
-                    clipBounds: { x: halfVolX, z: halfVolZ }
-                });
+                if (centerChanged) {
+                    log.info('GEBCO DEM scaled:', {
+                        zoom, demLonCoverage, demLatCoverage,
+                        viewportLonRange, viewportLatRange,
+                        scale: { x: demScaleX, z: demScaleZ }
+                    });
+                }
             }
 
             if (APP.demRendererVGG && APP.demRendererVGG.planeMesh && APP.demRendererVGG.metadata) {
@@ -2677,18 +2679,24 @@
                 }
             }
 
+            // Update last DEM center after both GEBCO and VGG have been processed
+            if (centerChanged) {
+                APP._lastDEMCenter = { lat: viewportCenterLat, lon: viewportCenterLon };
+            }
+
             // Apply offset to tracking renderer root
             if (APP.trackingRenderer && APP.trackingRenderer.root) {
                 // For tracking, we might need similar scaling - for now just center it
                 APP.trackingRenderer.root.position.set(0, 0, 0);
             }
 
-            log.info('DEM/Tracking position updated for viewport:', {
-                viewport: { lonMin, lonMax, latMin, latMax },
-                viewportCenter: { lat: viewportCenterLat, lon: viewportCenterLon },
-                volumeScale: { x: volumeScaleX, z: volumeScaleZ },
-                demRecentered: centerChanged
-            });
+            if (centerChanged) {
+                log.info('DEM/Tracking position updated for viewport:', {
+                    viewport: { lonMin, lonMax, latMin, latMax },
+                    viewportCenter: { lat: viewportCenterLat, lon: viewportCenterLon },
+                    volumeScale: { x: volumeScaleX, z: volumeScaleZ }
+                });
+            }
         }
         APP.updateDEMTrackingPosition = updateDEMTrackingPosition;
 
