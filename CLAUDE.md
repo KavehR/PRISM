@@ -276,6 +276,23 @@ Volume renderer shader failed on mobile GPUs (Samsung S20) with "too many unifor
 ### Mobile debug console
 On mobile devices, a "Console" button appears bottom-right. Tapping it shows a scrollable overlay with all console.log/warn/error output plus unhandled exceptions. Only loads on mobile user agents.
 
+## DEM Viewport Navigation Sync — DONE (session 2026-03-11)
+
+### Problem
+DEM tiles (GEBCO/VGG) stayed static when navigating with arrow keys and +/- zoom in planar mode. Volume and coastlines moved together but DEM was left behind.
+
+### Root cause
+`recreateTexture()` (called on every arrow key / zoom) updated volume, coastlines, and mesh scale but never called `updateDEMTrackingPosition()`.
+
+### Fix
+- Added `updateDEMTrackingPosition()` call in `recreateTexture()`
+- Removed 0.1-degree re-center threshold — DEM re-centers on any viewport change (tile fetching already debounced at 16ms in `renderTiles()`)
+- Moved `_lastDEMCenter` update after both GEBCO and VGG blocks
+- Throttled log output to only fire on actual center changes
+
+### Files modified
+- **`prism-app.html`**: `recreateTexture()` now calls `updateDEMTrackingPosition()`, threshold removed, log spam reduced
+
 ## PRISM Website — DONE (session 2026-03-11)
 
 ### What was built
