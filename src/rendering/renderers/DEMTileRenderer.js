@@ -146,6 +146,16 @@ export class DEMTileRenderer extends BaseRenderer {
         this.minZ = 0;
         this.maxZ = 0;
 
+        // Track the offset at which tiles were last rendered (for smooth mesh positioning)
+        this._renderedOffset = null; // null = not yet initialized
+
+        // Track the viewport range at which tiles were last rendered (for smooth zoom)
+        this._renderedViewportRange = { lon: 0, lat: 0 };
+        this._currentViewportRange = null;
+
+        // Optional callback invoked after tiles are rendered (for resetting mesh position)
+        this.onTilesRendered = null;
+
         // Debounced render
         this._renderTilesDebounced = this._debounce(this._renderTilesInternal.bind(this), 16);
 
@@ -1495,6 +1505,39 @@ export class DEMTileRenderer extends BaseRenderer {
     }
 
     /**
+     * Get the pixel delta between the current requested offset and the last rendered offset.
+     * Used by the host to shift the mesh position for smooth navigation while tiles load async.
+     * @returns {{dx: number, dy: number}} delta in mosaic pixels
+     */
+    getOffsetDelta() {
+        if (!this._renderedOffset) {
+            return { dx: 0, dy: 0 };
+        }
+        return {
+            dx: this.offset.x - this._renderedOffset.x,
+            dy: this.offset.y - this._renderedOffset.y
+        };
+    }
+
+    /**
+     * Set the current viewport geographic range (called by host before each navigation step).
+     * Stored at render time so the host can compute scale compensation during async tile lag.
+     * @param {number} lonRange - Viewport longitude range in degrees
+     * @param {number} latRange - Viewport latitude range in degrees
+     */
+    setViewportRange(lonRange, latRange) {
+        this._currentViewportRange = { lon: lonRange, lat: latRange };
+    }
+
+    /**
+     * Get the viewport range at which tiles were last rendered.
+     * @returns {{lon: number, lat: number}}
+     */
+    getRenderedViewportRange() {
+        return this._renderedViewportRange;
+    }
+
+    /**
      * Set manual alignment offset for fine-tuning position
      * @param {number} x - X offset in source pixels (positive = shift east)
      * @param {number} y - Y offset in source pixels (positive = shift south)
@@ -1793,7 +1836,18 @@ export class DEMTileRenderer extends BaseRenderer {
         // Update displacement texture
         this._updateDisplacementTexture();
 
+        // Record the offset and viewport range at which this render was done
+        this._renderedOffset = { x: this.offset.x, y: this.offset.y };
+        if (this._currentViewportRange) {
+            this._renderedViewportRange = { ...this._currentViewportRange };
+        }
+
         this.needsUpdate = true;
+
+        // Notify host that tiles have been rendered (so mesh position can be reset)
+        if (this.onTilesRendered) {
+            this.onTilesRendered(this);
+        }
     }
 
     /**

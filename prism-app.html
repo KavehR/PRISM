@@ -271,7 +271,7 @@
         import { LassoTool } from './src/ui/tools/LassoTool.js?v=41';
 
         // Yelkouan Tracking Features
-        import { DEMTileRenderer } from './src/rendering/renderers/DEMTileRenderer.js?v=32';
+        import { DEMTileRenderer } from './src/rendering/renderers/DEMTileRenderer.js?v=33';
         import { TrackingRenderer } from './src/rendering/renderers/TrackingRenderer.js';
         import { TimelinePanel, TimelineEvents } from './src/ui/panels/TimelinePanel.js';
         import { TimelineAnimator, AnimatorEvents } from './src/rendering/controllers/TimelineAnimator.js';
@@ -2585,6 +2585,7 @@
 
                 // Re-center DEM tiles on current viewport center
                 if (centerChanged) {
+                    dem.setViewportRange(viewportLonRange, viewportLatRange);
                     dem.centerOnLatLon(viewportCenterLat, viewportCenterLon);
                 }
 
@@ -2593,38 +2594,29 @@
                 const tileSize = dem.tileSize;
 
                 // Calculate DEM geographic coverage at current zoom
-                // Mosaic size at zoom level = tileSize * 2^zoom
                 const mosaicSize = tileSize * Math.pow(2, zoom);
-                // DEM plane covers planeSize pixels of the mosaic
-                // Geographic coverage = (planeSize / mosaicSize) * 360 degrees longitude
                 const demLonCoverage = (planeSize / mosaicSize) * 360;
-                // For latitude, we must account for aspect ratio: the mosaic is square but
-                // data is 2:1 (360° lon x 180° lat). The scaled height in mosaic pixels is:
-                // scaledH = (metadata.height * mosaicSize) / metadata.width
-                // So latitude coverage = (planeSize / scaledH) * 180
-                // This simplifies to: (planeSize / mosaicSize) * 180 * (width/height)
-                const aspectRatio = dem.metadata.width / dem.metadata.height; // 2.0 for GEBCO
+                const aspectRatio = dem.metadata.width / dem.metadata.height;
                 const demLatCoverage = (planeSize / mosaicSize) * 180 * aspectRatio;
 
-                // Scale DEM to match viewport coverage
-                // DEM scale = volumeScale * (demCoverage / viewportCoverage)
                 const demScaleX = volumeScaleX * (demLonCoverage / viewportLonRange);
                 const demScaleZ = volumeScaleZ * (demLatCoverage / viewportLatRange);
 
-                // The geometry is planeSize x planeSize units (dynamic: 512/1024/2048/4096).
-                // We need: world_size = demScale, so mesh_scale = demScale / planeSize.
-                // Use 1/planeSize (not the fixed coordinateScale=1/1024) to account for
-                // dynamic snapshot resolution changes.
                 const effectiveScale = 1 / planeSize;
-                // After -90° X rotation: local Y becomes world Z, so we use demScaleZ for Y
                 dem.planeMesh.scale.set(
-                    demScaleX * effectiveScale,     // X scale
-                    demScaleZ * effectiveScale,     // Y (becomes Z after rotation)
-                    demScaleX * effectiveScale      // Z (not used for flat plane, but keep uniform)
+                    demScaleX * effectiveScale,
+                    demScaleZ * effectiveScale,
+                    demScaleX * effectiveScale
                 );
 
-                // Position DEM at origin (centered on viewport)
-                dem.planeMesh.position.set(0, gebcoY, 0);
+                // Compute mesh position offset to compensate for async tile rendering lag.
+                let posX = 0, posZ = 0;
+                if (typeof dem.getOffsetDelta === 'function') {
+                    const delta = dem.getOffsetDelta();
+                    posX = delta.dx * (demScaleX / planeSize);
+                    posZ = delta.dy * (demScaleZ / planeSize);
+                }
+                dem.planeMesh.position.set(posX, gebcoY, posZ);
 
                 // Enable viewport clipping to constrain DEM to viewport bounds
                 const halfVolZ = volumeScaleZ / 2;
@@ -2645,7 +2637,8 @@
             if (APP.demRendererVGG && APP.demRendererVGG.planeMesh && APP.demRendererVGG.metadata) {
                 const dem = APP.demRendererVGG;
 
-                // Re-center VGG DEM tiles on current viewport center if center moved significantly
+                dem.setViewportRange(viewportLonRange, viewportLatRange);
+
                 if (centerChanged) {
                     dem.centerOnLatLon(viewportCenterLat, viewportCenterLon);
                 }
@@ -2656,7 +2649,6 @@
 
                 const mosaicSize = tileSize * Math.pow(2, zoom);
                 const demLonCoverage = (planeSize / mosaicSize) * 360;
-                // Account for aspect ratio (same fix as GEBCO)
                 const aspectRatio = dem.metadata.width / dem.metadata.height;
                 const demLatCoverage = (planeSize / mosaicSize) * 180 * aspectRatio;
 
@@ -2665,13 +2657,19 @@
 
                 const effectiveScale_vgg = 1 / planeSize;
                 dem.planeMesh.scale.set(
-                    demScaleX * effectiveScale_vgg,     // X scale
-                    demScaleZ * effectiveScale_vgg,     // Y (becomes Z after rotation)
-                    demScaleX * effectiveScale_vgg      // Z (not used for flat plane)
+                    demScaleX * effectiveScale_vgg,
+                    demScaleZ * effectiveScale_vgg,
+                    demScaleX * effectiveScale_vgg
                 );
-                dem.planeMesh.position.set(0, vggY, 0);
 
-                // Enable viewport clipping to constrain to viewport bounds
+                let posX_vgg = 0, posZ_vgg = 0;
+                if (typeof dem.getOffsetDelta === 'function') {
+                    const delta = dem.getOffsetDelta();
+                    posX_vgg = delta.dx * (demScaleX / planeSize);
+                    posZ_vgg = delta.dy * (demScaleZ / planeSize);
+                }
+                dem.planeMesh.position.set(posX_vgg, vggY, posZ_vgg);
+
                 const halfVolZ_vgg = volumeScaleZ / 2;
                 const halfVolX_vgg = volumeScaleX / 2;
                 if (typeof dem.setViewportClipping === 'function') {
@@ -2699,6 +2697,16 @@
             }
         }
         APP.updateDEMTrackingPosition = updateDEMTrackingPosition;
+
+        /**
+         * Lightweight callback: zero out DEM mesh position offsets after tiles finish rendering.
+         * Called from DEMTileRenderer.onTilesRendered callback.
+         */
+        function onDEMTilesRendered(dem) {
+            if (!dem || !dem.planeMesh) return;
+            const y = dem.planeMesh.position.y; // preserve Y (gebcoY or vggY)
+            dem.planeMesh.position.set(0, y, 0);
+        }
 
         async function initDEMRenderers() {
             // Coordinate scale to align DEM/Tracking with VolumeRenderer coordinates
@@ -2737,6 +2745,9 @@
                 log.warn('Failed to load GEBCO_2024 metadata:', error.message);
             }
 
+            // Wire callback to reset mesh position after tiles finish rendering
+            APP.demRendererGEBCO.onTilesRendered = onDEMTilesRendered;
+
             // Initially hide GEBCO renderer (outliner eyes start closed) and disable frustum culling
             APP.demRendererGEBCO._datasetVisible = false;
             APP.demRendererGEBCO.setVisible(false);
@@ -2773,6 +2784,9 @@
             } catch (error) {
                 log.warn('Failed to load vgg_smooth_Oct16 metadata:', error.message);
             }
+
+            // Wire callback to reset mesh position after tiles finish rendering
+            APP.demRendererVGG.onTilesRendered = onDEMTilesRendered;
 
             // Initially hide VGG renderer (outliner eyes start closed) and disable frustum culling
             APP.demRendererVGG._datasetVisible = false;

@@ -123,7 +123,7 @@ SphereGeometry UV (uv.x, uv.y)  where uv.y=1 north, uv.y=0 south
 - **No per-mode caching**: Removed `_globeTexture`/`_planarTexture` caching approach — was fundamentally broken because `_updateSnapshotResolution` recreated the plane mesh geometry, creating size mismatches.
 - Globe uses planeSize=1024 (zoom 2), planar uses planeSize=4096 (zoom 8) — completely independent
 - `setProjection('planar')` triggers fresh `renderTiles()` if no planar data exists (handles reveal-in-spherical-first scenario)
-- Cache buster: DEMTileRenderer at `?v=32`, ControlPanel at `?v=3`, VolumeRenderer at `?v=14`
+- Cache buster: DEMTileRenderer at `?v=33`, ControlPanel at `?v=3`, VolumeRenderer at `?v=14`
 
 ## Data Resolution Control — DONE (sessions 2026-03-04b, 2026-03-05)
 
@@ -186,7 +186,7 @@ First switch: _globeZoom null → uses getBestGlobeZoom() as default
 - **Contours**: Per-fragment with texture neighbor gradient (sharp lines)
 - **NaN handling**: Fragment shader detects NaN (`x != x`), falls back to flat surface
 - **Seam-free**: No `fract()` on longitude; `RepeatWrapping` handles wrap per-fragment
-- **Cache buster**: DEMTileRenderer `?v=32`, ControlPanel `?v=3`
+- **Cache buster**: DEMTileRenderer `?v=33`, ControlPanel `?v=3`
 
 ## Sphere Tessellation Control — DONE (session 2026-03-05)
 
@@ -276,22 +276,51 @@ Volume renderer shader failed on mobile GPUs (Samsung S20) with "too many unifor
 ### Mobile debug console
 On mobile devices, a "Console" button appears bottom-right. Tapping it shows a scrollable overlay with all console.log/warn/error output plus unhandled exceptions. Only loads on mobile user agents.
 
-## DEM Viewport Navigation Sync — DONE (session 2026-03-11)
+## DEM Viewport Navigation Sync — DONE (sessions 2026-03-11, 2026-03-12)
 
 ### Problem
-DEM tiles (GEBCO/VGG) stayed static when navigating with arrow keys and +/- zoom in planar mode. Volume and coastlines moved together but DEM was left behind.
+DEM tiles (GEBCO/VGG) stayed static when navigating with arrow keys and +/- zoom in planar mode. Volume and coastlines moved together but DEM was left behind. After initial fix, DEM moved but was "one step late" — visually lagging behind coastlines during panning, snapping to correct position when navigation stopped.
 
-### Root cause
+### Root cause (initial)
 `recreateTexture()` (called on every arrow key / zoom) updated volume, coastlines, and mesh scale but never called `updateDEMTrackingPosition()`.
+
+### Root cause (lockstep lag)
+DEM tiles render asynchronously (debounced 16ms + async tile fetch/composite ~80ms), while volume and coastlines update synchronously. During the async gap, the DEM texture shows old data while coastlines already show new data.
 
 ### Fix
 - Added `updateDEMTrackingPosition()` call in `recreateTexture()`
-- Removed 0.1-degree re-center threshold — DEM re-centers on any viewport change (tile fetching already debounced at 16ms in `renderTiles()`)
-- Moved `_lastDEMCenter` update after both GEBCO and VGG blocks
-- Throttled log output to only fire on actual center changes
+- Removed 0.1-degree re-center threshold — DEM re-centers on any viewport change
+- **Offset delta compensation**: Track `_renderedOffset` (offset at last completed tile render) vs current offset. Shift mesh position by the pixel delta converted to world units during the async gap. `onTilesRendered` callback resets position to (0, y, 0) when tiles complete.
+- **VGG null-guard**: `_renderedOffset` initialized to `null` (not `{0,0}`). `getOffsetDelta()` returns `{0,0}` when null. Prevents VGG position flyaway when tiles fail (lz4 decompression error).
+- **Sign fix**: Position Z compensation uses `posZ = delta.dy * factor` (NO negation), matching X formula `posX = delta.dx * factor`. The negation was incorrect — the plane rotation is already accounted for by scale factors.
+
+### Position compensation formula
+```
+// In updateDEMTrackingPosition(), for each DEM renderer:
+delta = dem.getOffsetDelta()  // {dx, dy} in mosaic pixels
+posX = delta.dx * (demScaleX / planeSize)  // world units
+posZ = delta.dy * (demScaleZ / planeSize)  // world units (NO negation)
+mesh.position.set(posX, yOffset, posZ)
+
+// After tiles render (onTilesRendered callback):
+mesh.position.set(0, yOffset, 0)  // reset compensation
+```
 
 ### Files modified
-- **`prism-app.html`**: `recreateTexture()` now calls `updateDEMTrackingPosition()`, threshold removed, log spam reduced
+- **`prism-app.html`**: `recreateTexture()` calls `updateDEMTrackingPosition()`, position delta compensation in GEBCO+VGG blocks, `onDEMTilesRendered` callback, VGG rendered viewport range logic removed
+- **`DEMTileRenderer.js`**: Added `_renderedOffset` (null-initialized), `getOffsetDelta()`, `setViewportRange()`, `onTilesRendered` callback at end of `_renderTilesInternal()`
+
+### Bugs fixed in this feature
+1. **DEM static during navigation** — Added `updateDEMTrackingPosition()` in `recreateTexture()`
+2. **Left/right lockstep lag** — Offset delta position compensation
+3. **Up/down lockstep lag** — Removed incorrect sign negation on posZ
+4. **VGG position flyaway** — `_renderedOffset` null-guard (VGG tiles fail with lz4 error)
+5. **VGG scale mismatch on zoom** — Removed broken `renderedViewportRange` logic, use `viewportLonRange`/`viewportLatRange` directly
+6. **Cache buster**: DEMTileRenderer `?v=33`
+
+### Known remaining
+- **Zoom lockstep**: Minor lag when zooming in/out (+/- keys) — DEM scale updates immediately but tile content doesn't change until re-render. No position compensation for zoom (scale-only change). Acceptable since zoom doesn't shift the center.
+- **lz4Worker errors**: VGG tile decompression occasionally fails (`offset to copy not contained`). Doesn't break rendering but VGG tiles may be incomplete.
 
 ## PRISM Website — DONE (session 2026-03-11)
 
