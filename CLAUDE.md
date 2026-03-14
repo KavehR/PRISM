@@ -477,6 +477,47 @@ All panel headers must use identical styling for consistency:
 - `background: rgba(30, 30, 50, 0.8)`, `cursor: move`, `user-select: none`
 - Buttons: `font-size: 14px`, `line-height: 1`
 
+## Control Schema System — DONE (session 2026-03-14)
+
+### What was added
+`Dataset.getControlSchema()` returns an array of control definitions that describe all UI controls for a dataset type. This enables ControlPanel to auto-generate its UI from data-driven schemas instead of hard-coded controls.
+
+### Schema format
+Each control definition:
+```js
+{
+    id: string,       // unique key, e.g. 'threshold_min'
+    label: string,    // display label
+    type: string,     // 'slider' | 'checkbox' | 'dropdown' | 'colorRamp' | 'dateRange' | 'vec2Slider'
+    group: string,    // folder name in UI
+    valueKey: string, // dot-notation path into dataset (e.g. 'visualization.thresholdMin')
+    options: object,  // type-specific config (min/max/step/unit for slider, choices for dropdown)
+    lockable: boolean,// can be synced across datasets
+    default: any      // default value
+}
+```
+
+### DataSpec schemas implemented
+- **VOLUMETRIC_3D**: 12 controls — render mode, thresholds, opacity, lighting, ray steps, trilinear, color ramp, projection, geo clipping (lon/lat/depth)
+- **DEM_TILED**: 8 controls — render mode, opacity, elevation exaggeration, color ramp, projection, data resolution, geo clipping (lon/lat)
+- **TRACKING_DATA**: 4 controls — render mode, opacity, time range (dateRange), projection
+- **COASTLINES**: 2 controls — opacity, projection
+
+### Static inference method
+`Dataset.inferControlSchema(metadata)` takes arbitrary netCDF/ERDDAP metadata and returns a best-effort schema. Heuristics:
+- `degrees_north`/`degrees_east` units → vec2Slider in Geographic Clipping
+- `depth`/`elevation`/`m`/`km` → vec2Slider in Geographic Clipping
+- `seconds since`/time variables → dateRange in Timeline
+- 3D dimensions (depth/level) → adds projection dropdown
+- Other data variables → threshold slider with auto-inferred step
+
+### Files modified
+- **`Dataset.js`**: Added `getControlSchema()`, `static inferControlSchema(metadata)`, `static _inferStep(min, max)`
+- **`prism-app.html`**: Added `testControlSchema()` function called on startup — logs all schemas to browser console
+
+### TODO: ControlPanel auto-generation
+Wire `getControlSchema()` output into ControlPanel so it auto-generates folders, sliders, dropdowns, etc. from the schema. Replace hard-coded `initControlPanel()` with a schema-driven approach.
+
 ### TODO: High-detail sphere strategies
 Current brute-force tessellation hits WebGL buffer limits at level 7 (Firefox) / level 8 (Chrome). To achieve higher displacement detail, investigate:
 - **LOD (Level of Detail)** — Subdivide sphere into tiles/patches, use higher tessellation only for visible/near patches

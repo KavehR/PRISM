@@ -260,6 +260,455 @@ export class Dataset {
     }
 
     /**
+     * Get a control schema that describes all UI controls for this dataset type.
+     * Each entry defines a control the ControlPanel can auto-generate.
+     * @returns {Array<Object>} Array of control definition objects
+     */
+    getControlSchema() {
+        const apt = this.getVisualizationAptitudes();
+        const meta = this.dataMetadata;
+        const vr = meta.valueRange || { min: 0, max: 1 };
+        const bounds = meta.bounds || { lon: [-180, 180], lat: [-90, 90], depth: [0, 2815] };
+
+        switch (this.dataSpec) {
+            case DataSpec.VOLUMETRIC_3D:
+                return [
+                    // --- Rendering ---
+                    {
+                        id: 'render_mode',
+                        label: 'Render Mode',
+                        type: 'dropdown',
+                        group: 'Rendering',
+                        valueKey: 'visualization.renderMode',
+                        options: { choices: apt.renderModes },
+                        lockable: false,
+                        default: 'iso'
+                    },
+                    {
+                        id: 'threshold_min',
+                        label: 'Threshold Min',
+                        type: 'slider',
+                        group: 'Rendering',
+                        valueKey: 'visualization.thresholdMin',
+                        options: { min: vr.min, max: vr.max, step: 0.001, unit: meta.unit || '' },
+                        lockable: true,
+                        default: 0.1
+                    },
+                    {
+                        id: 'threshold_max',
+                        label: 'Threshold Max',
+                        type: 'slider',
+                        group: 'Rendering',
+                        valueKey: 'visualization.thresholdMax',
+                        options: { min: vr.min, max: vr.max, step: 0.001, unit: meta.unit || '' },
+                        lockable: true,
+                        default: 0.9
+                    },
+                    {
+                        id: 'opacity',
+                        label: 'Opacity',
+                        type: 'slider',
+                        group: 'Rendering',
+                        valueKey: 'visualization.opacity',
+                        options: { min: 0, max: 1, step: 0.01, unit: '' },
+                        lockable: true,
+                        default: 0.8
+                    },
+                    {
+                        id: 'ray_steps',
+                        label: 'Ray Steps',
+                        type: 'slider',
+                        group: 'Rendering',
+                        valueKey: 'visualization.raySteps',
+                        options: { min: 50, max: 1000, step: 10, unit: '' },
+                        lockable: false,
+                        default: 300
+                    },
+                    {
+                        id: 'lighting',
+                        label: 'Lighting',
+                        type: 'slider',
+                        group: 'Rendering',
+                        valueKey: 'visualization.lighting',
+                        options: { min: 0, max: 2, step: 0.01, unit: '' },
+                        lockable: true,
+                        default: 1.0
+                    },
+                    {
+                        id: 'trilinear',
+                        label: 'Trilinear Filtering',
+                        type: 'checkbox',
+                        group: 'Rendering',
+                        valueKey: 'visualization.trilinear',
+                        options: {},
+                        lockable: false,
+                        default: false
+                    },
+                    // --- Appearance ---
+                    {
+                        id: 'color_ramp',
+                        label: 'Color Ramp',
+                        type: 'colorRamp',
+                        group: 'Appearance',
+                        valueKey: 'visualization.gradientStops',
+                        options: {},
+                        lockable: true,
+                        default: []
+                    },
+                    // --- Projection ---
+                    {
+                        id: 'projection',
+                        label: 'Projection',
+                        type: 'dropdown',
+                        group: 'Projection',
+                        valueKey: 'visualization.projection',
+                        options: { choices: apt.projections },
+                        lockable: false,
+                        default: 'planar'
+                    },
+                    // --- Geographic Clipping ---
+                    {
+                        id: 'clip_lon',
+                        label: 'Longitude',
+                        type: 'vec2Slider',
+                        group: 'Geographic Clipping',
+                        valueKey: 'clipping.geo.west,clipping.geo.east',
+                        options: { min: -180, max: 180, step: 0.1, unit: '°' },
+                        lockable: true,
+                        default: [-180, 180]
+                    },
+                    {
+                        id: 'clip_lat',
+                        label: 'Latitude',
+                        type: 'vec2Slider',
+                        group: 'Geographic Clipping',
+                        valueKey: 'clipping.geo.south,clipping.geo.north',
+                        options: { min: -90, max: 90, step: 0.1, unit: '°' },
+                        lockable: true,
+                        default: [-90, 90]
+                    },
+                    {
+                        id: 'clip_depth',
+                        label: 'Depth',
+                        type: 'vec2Slider',
+                        group: 'Geographic Clipping',
+                        valueKey: 'clipping.depth.top,clipping.depth.bottom',
+                        options: { min: bounds.depth[0], max: bounds.depth[1], step: 1, unit: 'km' },
+                        lockable: true,
+                        default: [bounds.depth[0], bounds.depth[1]]
+                    }
+                ];
+
+            case DataSpec.DEM_TILED:
+                return [
+                    // --- Rendering ---
+                    {
+                        id: 'render_mode',
+                        label: 'Render Mode',
+                        type: 'dropdown',
+                        group: 'Rendering',
+                        valueKey: 'visualization.renderMode',
+                        options: { choices: apt.renderModes },
+                        lockable: false,
+                        default: 'surface'
+                    },
+                    {
+                        id: 'opacity',
+                        label: 'Opacity',
+                        type: 'slider',
+                        group: 'Rendering',
+                        valueKey: 'visualization.opacity',
+                        options: { min: 0, max: 1, step: 0.01, unit: '' },
+                        lockable: true,
+                        default: 1.0
+                    },
+                    {
+                        id: 'elevation_exaggeration',
+                        label: 'Exaggeration',
+                        type: 'slider',
+                        group: 'DEM Elevation',
+                        valueKey: 'tileMetadata.rescaleY',
+                        options: { min: 0.1, max: 50, step: 0.1, unit: 'x' },
+                        lockable: true,
+                        default: 1.0
+                    },
+                    // --- Appearance ---
+                    {
+                        id: 'color_ramp',
+                        label: 'Color Ramp',
+                        type: 'colorRamp',
+                        group: 'Appearance',
+                        valueKey: 'tileMetadata.gradientStops',
+                        options: {},
+                        lockable: true,
+                        default: []
+                    },
+                    // --- Projection ---
+                    {
+                        id: 'projection',
+                        label: 'Projection',
+                        type: 'dropdown',
+                        group: 'Projection',
+                        valueKey: 'visualization.projection',
+                        options: { choices: apt.projections },
+                        lockable: false,
+                        default: 'planar'
+                    },
+                    {
+                        id: 'data_resolution',
+                        label: 'Data Resolution',
+                        type: 'dropdown',
+                        group: 'Projection',
+                        valueKey: 'tileMetadata.maxZoom',
+                        options: {
+                            choices: Array.from({ length: 10 }, (_, i) => ({
+                                value: String(i),
+                                label: `Level ${i} (${256 * Math.pow(2, i)}px)`
+                            }))
+                        },
+                        lockable: false,
+                        default: '5'
+                    },
+                    // --- Geographic Clipping ---
+                    {
+                        id: 'clip_lon',
+                        label: 'Longitude',
+                        type: 'vec2Slider',
+                        group: 'Geographic Clipping',
+                        valueKey: 'clipping.geo.west,clipping.geo.east',
+                        options: { min: -180, max: 180, step: 0.1, unit: '°' },
+                        lockable: true,
+                        default: [-180, 180]
+                    },
+                    {
+                        id: 'clip_lat',
+                        label: 'Latitude',
+                        type: 'vec2Slider',
+                        group: 'Geographic Clipping',
+                        valueKey: 'clipping.geo.south,clipping.geo.north',
+                        options: { min: -90, max: 90, step: 0.1, unit: '°' },
+                        lockable: true,
+                        default: [-90, 90]
+                    }
+                ];
+
+            case DataSpec.TRACKING_DATA:
+                return [
+                    // --- Rendering ---
+                    {
+                        id: 'render_mode',
+                        label: 'Render Mode',
+                        type: 'dropdown',
+                        group: 'Rendering',
+                        valueKey: 'visualization.renderMode',
+                        options: { choices: apt.renderModes },
+                        lockable: false,
+                        default: 'lines'
+                    },
+                    {
+                        id: 'opacity',
+                        label: 'Opacity',
+                        type: 'slider',
+                        group: 'Rendering',
+                        valueKey: 'visualization.opacity',
+                        options: { min: 0, max: 1, step: 0.01, unit: '' },
+                        lockable: true,
+                        default: 1.0
+                    },
+                    // --- Timeline ---
+                    {
+                        id: 'time_range',
+                        label: 'Time Range',
+                        type: 'dateRange',
+                        group: 'Timeline',
+                        valueKey: 'trackingMetadata.timeRange.min,trackingMetadata.timeRange.max',
+                        options: {
+                            min: this.trackingMetadata.timeRange?.min || 0,
+                            max: this.trackingMetadata.timeRange?.max || Date.now()
+                        },
+                        lockable: false,
+                        default: [
+                            this.trackingMetadata.timeRange?.min || 0,
+                            this.trackingMetadata.timeRange?.max || Date.now()
+                        ]
+                    },
+                    // --- Projection ---
+                    {
+                        id: 'projection',
+                        label: 'Projection',
+                        type: 'dropdown',
+                        group: 'Projection',
+                        valueKey: 'visualization.projection',
+                        options: { choices: apt.projections },
+                        lockable: false,
+                        default: 'planar'
+                    }
+                ];
+
+            case DataSpec.COASTLINES:
+                return [
+                    {
+                        id: 'opacity',
+                        label: 'Opacity',
+                        type: 'slider',
+                        group: 'Rendering',
+                        valueKey: 'visualization.opacity',
+                        options: { min: 0, max: 1, step: 0.01, unit: '' },
+                        lockable: true,
+                        default: 1.0
+                    },
+                    {
+                        id: 'projection',
+                        label: 'Projection',
+                        type: 'dropdown',
+                        group: 'Projection',
+                        valueKey: 'visualization.projection',
+                        options: { choices: apt.projections },
+                        lockable: false,
+                        default: 'planar'
+                    }
+                ];
+
+            default:
+                return [];
+        }
+    }
+
+    /**
+     * Infer a best-effort control schema from arbitrary netCDF/ERDDAP metadata.
+     * Useful for auto-generating controls from streamed data sources.
+     *
+     * @param {Object} metadata - Data source metadata
+     * @param {Array<Object>} [metadata.variables] - Variable descriptors:
+     *   { name, longName, units, dataType, dimensions, range: [min, max] }
+     * @param {Object} [metadata.dimensions] - Dimension sizes: { x, y, z, time }
+     * @param {Object} [metadata.globalAttributes] - Global attributes (title, institution, etc.)
+     * @returns {Array<Object>} Inferred control schema array
+     */
+    static inferControlSchema(metadata) {
+        const schema = [];
+        const vars = metadata.variables || [];
+        const dims = metadata.dimensions || {};
+        const groupName = 'Inferred';
+
+        // Detect dimension variables vs data variables
+        const dimNames = new Set(Object.keys(dims));
+        const dataVars = vars.filter(v => !dimNames.has(v.name));
+
+        for (const v of dataVars) {
+            const range = v.range || [0, 1];
+            const unit = v.units || '';
+            const name = v.longName || v.name;
+
+            // Determine control type from units/name heuristics
+            const lowerName = (v.name + ' ' + (v.longName || '')).toLowerCase();
+            const lowerUnit = unit.toLowerCase();
+
+            if (lowerUnit.includes('degrees_north') || lowerUnit.includes('degrees_south') ||
+                lowerName.includes('latitude')) {
+                schema.push({
+                    id: `inferred_${v.name}`,
+                    label: name,
+                    type: 'vec2Slider',
+                    group: 'Geographic Clipping',
+                    valueKey: `inferred.${v.name}.min,inferred.${v.name}.max`,
+                    options: { min: Math.max(-90, range[0]), max: Math.min(90, range[1]), step: 0.1, unit: '°N' },
+                    lockable: false,
+                    default: [range[0], range[1]]
+                });
+            } else if (lowerUnit.includes('degrees_east') || lowerUnit.includes('degrees_west') ||
+                       lowerName.includes('longitude')) {
+                schema.push({
+                    id: `inferred_${v.name}`,
+                    label: name,
+                    type: 'vec2Slider',
+                    group: 'Geographic Clipping',
+                    valueKey: `inferred.${v.name}.min,inferred.${v.name}.max`,
+                    options: { min: Math.max(-180, range[0]), max: Math.min(180, range[1]), step: 0.1, unit: '°E' },
+                    lockable: false,
+                    default: [range[0], range[1]]
+                });
+            } else if (lowerName.includes('depth') || lowerName.includes('elevation') ||
+                       lowerName.includes('altitude') || lowerUnit === 'm' || lowerUnit === 'km') {
+                schema.push({
+                    id: `inferred_${v.name}`,
+                    label: name,
+                    type: 'vec2Slider',
+                    group: 'Geographic Clipping',
+                    valueKey: `inferred.${v.name}.min,inferred.${v.name}.max`,
+                    options: { min: range[0], max: range[1], step: 1, unit: unit },
+                    lockable: false,
+                    default: [range[0], range[1]]
+                });
+            } else if (lowerName.includes('time') || lowerUnit.includes('since') ||
+                       lowerUnit.includes('seconds since') || lowerUnit.includes('days since')) {
+                schema.push({
+                    id: `inferred_${v.name}`,
+                    label: name,
+                    type: 'dateRange',
+                    group: 'Timeline',
+                    valueKey: `inferred.${v.name}.min,inferred.${v.name}.max`,
+                    options: { min: range[0], max: range[1] },
+                    lockable: false,
+                    default: [range[0], range[1]]
+                });
+            } else {
+                // Default: scalar data variable → threshold slider
+                const step = Dataset._inferStep(range[0], range[1]);
+                schema.push({
+                    id: `inferred_${v.name}`,
+                    label: name,
+                    type: 'slider',
+                    group: groupName,
+                    valueKey: `inferred.${v.name}.value`,
+                    options: { min: range[0], max: range[1], step, unit },
+                    lockable: true,
+                    default: range[0]
+                });
+            }
+        }
+
+        // If there are 3D dimensions (x,y,z or lon,lat,depth), add a projection dropdown
+        const hasZ = dims.z || dims.depth || dims.level || dims.lev;
+        if (hasZ) {
+            schema.push({
+                id: 'inferred_projection',
+                label: 'Projection',
+                type: 'dropdown',
+                group: 'Projection',
+                valueKey: 'visualization.projection',
+                options: {
+                    choices: [
+                        { value: 'planar', label: 'Planar' },
+                        { value: 'spherical', label: 'Spherical' }
+                    ]
+                },
+                lockable: false,
+                default: 'planar'
+            });
+        }
+
+        return schema;
+    }
+
+    /**
+     * Infer a reasonable step size from a value range
+     * @param {number} min
+     * @param {number} max
+     * @returns {number}
+     * @private
+     */
+    static _inferStep(min, max) {
+        const span = Math.abs(max - min);
+        if (span === 0) return 1;
+        if (span <= 1) return 0.001;
+        if (span <= 10) return 0.01;
+        if (span <= 100) return 0.1;
+        if (span <= 1000) return 1;
+        return Math.pow(10, Math.floor(Math.log10(span)) - 3);
+    }
+
+    /**
      * Set the dataset name
      * @param {string} name - New name
      */

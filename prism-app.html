@@ -517,6 +517,9 @@
                 // Setup project event listeners
                 initProjectEventListeners();
 
+                // --- Control Schema test (verify in browser console) ---
+                testControlSchema();
+
                 // Pass WebGL context to performance monitor for GPU metrics
                 if (APP.perfMonitor && APP.renderer) {
                     APP.perfMonitor.setWebGLContext(APP.renderer.getContext());
@@ -3174,6 +3177,43 @@
         // ====================================================================
         // PROJECT EVENT LISTENERS
         // ====================================================================
+        // ====================================================================
+        // CONTROL SCHEMA TEST (temporary — remove after ControlPanel auto-gen)
+        // ====================================================================
+        function testControlSchema() {
+            const datasets = projectManager.getAllDatasets();
+            console.group('%c[ControlSchema Test]', 'color: #4fc3f7; font-weight: bold');
+            datasets.forEach(ds => {
+                const schema = ds.getControlSchema();
+                console.groupCollapsed(`${ds.name} (${ds.dataSpec}) — ${schema.length} controls`);
+                schema.forEach(c => {
+                    console.log(`  [${c.group}] ${c.id}: ${c.type}`, c);
+                });
+                console.groupEnd();
+            });
+
+            // Test inferControlSchema with mock netCDF metadata
+            const mockNetCDF = {
+                variables: [
+                    { name: 'thetao', longName: 'Sea Water Temperature', units: 'K', range: [270, 310] },
+                    { name: 'so', longName: 'Sea Water Salinity', units: 'PSU', range: [30, 40] },
+                    { name: 'latitude', longName: 'Latitude', units: 'degrees_north', range: [-80, 80] },
+                    { name: 'longitude', longName: 'Longitude', units: 'degrees_east', range: [-180, 180] },
+                    { name: 'depth', longName: 'Depth', units: 'm', range: [0, 5000] },
+                    { name: 'time', longName: 'Time', units: 'seconds since 1970-01-01', range: [0, 1700000000] }
+                ],
+                dimensions: { longitude: 360, latitude: 180, depth: 50, time: 12 },
+                globalAttributes: { title: 'Mock CMEMS Temperature/Salinity', institution: 'Copernicus' }
+            };
+            const inferred = Dataset.inferControlSchema(mockNetCDF);
+            console.groupCollapsed(`inferControlSchema (mock netCDF) — ${inferred.length} controls`);
+            inferred.forEach(c => {
+                console.log(`  [${c.group}] ${c.id}: ${c.type}`, c);
+            });
+            console.groupEnd();
+            console.groupEnd();
+        }
+
         function initProjectEventListeners() {
             // Set up ProjectManager callbacks for scene integration
             projectManager.setCallbacks({
