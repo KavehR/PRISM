@@ -15,8 +15,8 @@
             position: fixed;
             top: 28px;
             left: 0;
-            right: 300px;
-            bottom: 0;
+            right: 0;
+            bottom: 24px;
             overflow: hidden;
         }
         #status-bar {
@@ -70,27 +70,48 @@
             bottom: 40px;
             left: 50%;
             transform: translateX(-50%);
-            width: 45vw;
-            max-width: 800px;
-            min-width: 400px;
+            width: 60vw;
+            min-width: 300px;
+            min-height: 80px;
             padding: 15px;
             padding-bottom: 45px; /* Extra space for temperature labels */
             background: rgba(20, 20, 35, 0.95);
             border: 1px solid #333355;
             border-radius: 5px;
             z-index: 500;
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
         }
+
+        /* Edge resize handles (invisible hotspots) */
+        .ge-resize-handle {
+            position: absolute;
+            z-index: 501;
+        }
+        .ge-resize-n { top: -4px; left: 8px; right: 8px; height: 8px; cursor: n-resize; }
+        .ge-resize-s { bottom: -4px; left: 8px; right: 8px; height: 8px; cursor: s-resize; }
+        .ge-resize-w { left: -4px; top: 8px; bottom: 8px; width: 8px; cursor: w-resize; }
+        .ge-resize-e { right: -4px; top: 8px; bottom: 8px; width: 8px; cursor: e-resize; }
+        .ge-resize-nw { top: -4px; left: -4px; width: 12px; height: 12px; cursor: nw-resize; }
+        .ge-resize-ne { top: -4px; right: -4px; width: 12px; height: 12px; cursor: ne-resize; }
+        .ge-resize-sw { bottom: -4px; left: -4px; width: 12px; height: 12px; cursor: sw-resize; }
+        .ge-resize-se { bottom: -4px; right: -4px; width: 12px; height: 12px; cursor: se-resize; }
 
         #gradient-editor-title {
             color: #4fc3f7;
             margin-bottom: 10px;
             font-size: 12px;
             text-align: center;
+            cursor: move;
+            user-select: none;
+            -webkit-user-select: none;
         }
 
         #gradient-editor {
             width: 100%;
-            height: 30px;
+            flex: 1;
+            min-height: 30px;
             position: relative; /* Required for absolute positioning of temp-labels */
         }
 
@@ -98,11 +119,23 @@
             display: none !important;
         }
 
+        .grp-wrapper {
+            position: absolute !important;
+            top: 0 !important;
+            left: 0 !important;
+            right: 0 !important;
+            bottom: 0 !important;
+            height: auto !important;
+        }
+
         .grp-handler {
-            width: 14px !important;
-            height: 14px !important;
-            margin-left: -7px !important;
-            margin-top: 8px !important;
+            width: 16px !important;
+            height: 16px !important;
+            margin-left: -8px !important;
+            margin-top: 0 !important;
+            top: 50% !important;
+            transform: translateY(-50%) !important;
+            position: absolute !important;
             cursor: grab !important;
         }
 
@@ -112,6 +145,7 @@
 
         .temp-label {
             position: absolute;
+            bottom: -18px;
             font-size: 10px;
             color: #aaa;
             transform: translateX(-50%);
@@ -158,6 +192,14 @@
     </div>
 
     <div id="gradient-editor-container">
+        <div class="ge-resize-handle ge-resize-n" data-edge="n"></div>
+        <div class="ge-resize-handle ge-resize-s" data-edge="s"></div>
+        <div class="ge-resize-handle ge-resize-w" data-edge="w"></div>
+        <div class="ge-resize-handle ge-resize-e" data-edge="e"></div>
+        <div class="ge-resize-handle ge-resize-nw" data-edge="nw"></div>
+        <div class="ge-resize-handle ge-resize-ne" data-edge="ne"></div>
+        <div class="ge-resize-handle ge-resize-sw" data-edge="sw"></div>
+        <div class="ge-resize-handle ge-resize-se" data-edge="se"></div>
         <div id="gradient-editor-title">Temperature Anomaly Color Gradient (-400K to +400K)</div>
         <div id="gradient-editor"></div>
     </div>
@@ -254,6 +296,8 @@
         import { PerformanceMonitor } from './src/ui/components/PerformanceMonitor.js?v=4';
         import { HistoryPanel } from './src/ui/panels/HistoryPanel.js';
         import { OutlinerPanel } from './src/ui/panels/OutlinerPanel.js';
+        import { DockManager } from './src/ui/DockManager.js';
+        import { applyDockableBehavior } from './src/ui/mixins/DockablePanelMixin.js';
 
         // PRISM History (Undo/Redo)
         import { historyManager } from './src/history/HistoryManager.js';
@@ -271,7 +315,7 @@
         import { LassoTool } from './src/ui/tools/LassoTool.js?v=41';
 
         // Yelkouan Tracking Features
-        import { DEMTileRenderer } from './src/rendering/renderers/DEMTileRenderer.js?v=33';
+        import { DEMTileRenderer } from './src/rendering/renderers/DEMTileRenderer.js?v=34';
         import { TrackingRenderer } from './src/rendering/renderers/TrackingRenderer.js';
         import { TimelinePanel, TimelineEvents } from './src/ui/panels/TimelinePanel.js';
         import { TimelineAnimator, AnimatorEvents } from './src/rendering/controllers/TimelineAnimator.js';
@@ -309,6 +353,7 @@
             menuBar: null,
             historyPanel: null,
             outlinerPanel: null,
+            dockManager: null,
             perfMonitor: null,
             dataLoader: new VolumetricDataLoader(),
             volumeData: null,
@@ -448,6 +493,9 @@
 
                 // Initialize Outliner Panel (hidden by default)
                 initOutlinerPanel();
+
+                // Initialize Dock Manager
+                initDockManager();
 
                 // Initialize Yelkouan Tracking components
                 splash.setProgress(96, 'Loading DEM renderers...');
@@ -1511,6 +1559,86 @@
             grapickInstance.on('handler:add', updateGradient);
             grapickInstance.on('handler:remove', updateGradient);
             grapickInstance.on('handler:drag:end', updateGradient);
+
+            // Make gradient editor draggable by its title bar
+            initGradientEditorDrag();
+        }
+
+        function initGradientEditorDrag() {
+            const container = document.getElementById('gradient-editor-container');
+            const titleBar = document.getElementById('gradient-editor-title');
+            const MIN_W = 300, MIN_H = 80;
+            let mode = null; // 'drag' | edge string like 'n','se', etc.
+            let startX, startY, startRect;
+
+            function switchToAbsolute() {
+                if (container.style.bottom !== 'auto') {
+                    const rect = container.getBoundingClientRect();
+                    container.style.transform = 'none';
+                    container.style.left = rect.left + 'px';
+                    container.style.top = rect.top + 'px';
+                    container.style.bottom = 'auto';
+                    container.style.width = rect.width + 'px';
+                }
+            }
+
+            // Drag via title bar
+            titleBar.addEventListener('mousedown', (e) => {
+                if (e.target !== titleBar) return;
+                switchToAbsolute();
+                mode = 'drag';
+                startX = e.clientX;
+                startY = e.clientY;
+                startRect = container.getBoundingClientRect();
+                e.preventDefault();
+            });
+
+            // Resize via edge handles
+            container.querySelectorAll('.ge-resize-handle').forEach(handle => {
+                handle.addEventListener('mousedown', (e) => {
+                    switchToAbsolute();
+                    mode = handle.dataset.edge;
+                    startX = e.clientX;
+                    startY = e.clientY;
+                    startRect = container.getBoundingClientRect();
+                    e.preventDefault();
+                    e.stopPropagation();
+                });
+            });
+
+            document.addEventListener('mousemove', (e) => {
+                if (!mode) return;
+                const dx = e.clientX - startX;
+                const dy = e.clientY - startY;
+
+                if (mode === 'drag') {
+                    container.style.left = (startRect.left + dx) + 'px';
+                    container.style.top = (startRect.top + dy) + 'px';
+                    return;
+                }
+
+                // Resize edges
+                let newLeft = startRect.left, newTop = startRect.top;
+                let newW = startRect.width, newH = startRect.height;
+
+                if (mode.includes('w')) { newLeft += dx; newW -= dx; }
+                if (mode.includes('e')) { newW += dx; }
+                if (mode.includes('n')) { newTop += dy; newH -= dy; }
+                if (mode.includes('s')) { newH += dy; }
+
+                // Enforce minimums
+                if (newW < MIN_W) { if (mode.includes('w')) newLeft -= (MIN_W - newW); newW = MIN_W; }
+                if (newH < MIN_H) { if (mode.includes('n')) newTop -= (MIN_H - newH); newH = MIN_H; }
+
+                container.style.left = newLeft + 'px';
+                container.style.top = newTop + 'px';
+                container.style.width = newW + 'px';
+                container.style.height = newH + 'px';
+            });
+
+            document.addEventListener('mouseup', () => {
+                mode = null;
+            });
         }
 
         function createGradientTexture() {
@@ -1617,7 +1745,7 @@
                 label.className = 'temp-label';
                 label.textContent = `${tempK.toFixed(0)}K`;
                 label.style.left = `${position}%`;
-                label.style.top = '32px'; // 10px below the handler bottom (handlers end at ~22px)
+                label.style.top = '';
 
                 editorEl.appendChild(label);
             });
@@ -1680,7 +1808,7 @@
                 label.className = 'temp-label';
                 label.textContent = `${elevation.toFixed(0)}m`;
                 label.style.left = `${position}%`;
-                label.style.top = '32px';
+                label.style.top = '';
 
                 editorEl.appendChild(label);
             });
@@ -2060,9 +2188,11 @@
             projFolder.addDropdown('Data Resolution', zoomOptions, '8', (value) => {
                 const zoom = parseInt(value);
                 if (APP.demRendererGEBCO) {
+                    APP.demRendererGEBCO._userZoom = zoom;
                     APP.demRendererGEBCO.setZoomForProjection(zoom);
                 }
                 if (APP.demRendererVGG) {
+                    APP.demRendererVGG._userZoom = zoom;
                     APP.demRendererVGG.setZoomForProjection(zoom);
                 }
                 // Recompute mesh scale/position for new zoom+planeSize
@@ -2089,6 +2219,18 @@
                     APP.demRendererVGG.setSphereTessellation(level);
                 }
             });
+
+            // DEM Elevation folder (visible only when a DEM dataset is active)
+            const elevFolder = APP.controlPanel.addFolder('DEM Elevation', true);
+            elevFolder.element.style.display = 'none'; // hidden until DEM selected
+            elevFolder.addSlider('Exaggeration', 0.1, 50, 0.1, 1.0, (value) => {
+                const activeId = projectManager ? projectManager.activeDatasetId : null;
+                if (activeId === APP.gebcoDatasetId && APP.demRendererGEBCO) {
+                    APP.demRendererGEBCO.setElevationExaggeration(value);
+                } else if (activeId === APP.vggDatasetId && APP.demRendererVGG) {
+                    APP.demRendererVGG.setElevationExaggeration(value);
+                }
+            }, (v) => v.toFixed(1) + 'x', { skipHistory: true });
 
             // Volume folder
             const volFolder = APP.controlPanel.addFolder('Volume', true);
@@ -2528,6 +2670,26 @@
         }
 
         // ====================================================================
+        // DOCK MANAGER
+        // ====================================================================
+        function initDockManager() {
+            APP.dockManager = new DockManager('canvas-container', onWindowResize);
+
+            // Register and apply dockable behavior to ControlPanel
+            APP.dockManager.registerPanel(APP.controlPanel);
+            applyDockableBehavior(APP.controlPanel, APP.dockManager);
+            // Dock control panel to right by default
+            APP.dockManager.dockPanel(APP.controlPanel, 'right');
+
+            // Register and apply dockable behavior to OutlinerPanel
+            APP.dockManager.registerPanel(APP.outlinerPanel);
+            applyDockableBehavior(APP.outlinerPanel, APP.dockManager);
+            // Outliner starts floating (not docked)
+
+            log.info('DockManager initialized');
+        }
+
+        // ====================================================================
         // YELKOUAN TRACKING INITIALIZATION
         // ====================================================================
 
@@ -2579,9 +2741,27 @@
             const centerChanged = viewportCenterLat !== APP._lastDEMCenter.lat ||
                                   viewportCenterLon !== APP._lastDEMCenter.lon;
 
+            // Auto-adjust DEM zoom to ensure coverage of the viewport.
+            // When the user zooms out, the viewport lon range grows beyond what
+            // the current DEM zoom/planeSize can cover, so we lower the DEM zoom.
+            // When the user zooms back in, we restore the higher zoom.
+            function autoAdjustDEMZoom(dem, viewportLonRange) {
+                // Store user-requested zoom on first call
+                if (dem._userZoom === undefined) dem._userZoom = dem.zoom;
+                const maxZoom = dem.getMaxZoomForCoverage(viewportLonRange);
+                const effectiveZoom = Math.min(dem._userZoom, maxZoom);
+                if (effectiveZoom !== dem.zoom) {
+                    dem._lastResolutionChangeTime = 0; // bypass hysteresis
+                    dem.setZoomForProjection(effectiveZoom);
+                }
+            }
+
             // Scale and position DEM renderers to match coastlines
             if (APP.demRendererGEBCO && APP.demRendererGEBCO.planeMesh && APP.demRendererGEBCO.metadata) {
                 const dem = APP.demRendererGEBCO;
+
+                // Auto-adjust zoom for viewport coverage
+                autoAdjustDEMZoom(dem, viewportLonRange);
 
                 // Re-center DEM tiles on current viewport center
                 if (centerChanged) {
@@ -2636,6 +2816,9 @@
 
             if (APP.demRendererVGG && APP.demRendererVGG.planeMesh && APP.demRendererVGG.metadata) {
                 const dem = APP.demRendererVGG;
+
+                // Auto-adjust zoom for viewport coverage
+                autoAdjustDEMZoom(dem, viewportLonRange);
 
                 dem.setViewportRange(viewportLonRange, viewportLatRange);
 
@@ -2730,10 +2913,13 @@
                 APP.demRendererGEBCO.settings.rescaleY = 0.005;
                 APP.demRendererGEBCO.planeMaterial.uniforms.rescaleY.value = 0.005;
                 APP.demRendererGEBCO.settings.sphericalRescaleY = 0.000005;
+                APP.demRendererGEBCO._baseRescaleY = 0.005;
+                APP.demRendererGEBCO._baseSphericalRescaleY = 0.000005;
 
                 // Center on Cyprus area at zoom level 8 for better resolution
                 // Viewport is 29°E-37°E, 32°N-37°N, so center at (33°E, 34.5°N)
                 APP.demRendererGEBCO.centerOnLatLon(34.5, 33.0, 8);
+                APP.demRendererGEBCO._userZoom = 8;
 
                 // Apply alignment offset to correct for GEBCO pixel registration
                 // GEBCO uses pixel-area registration where pixel centers are at half-pixel positions
@@ -2772,9 +2958,12 @@
                 APP.demRendererVGG.settings.rescaleY = 0.005;
                 APP.demRendererVGG.planeMaterial.uniforms.rescaleY.value = 0.005;
                 APP.demRendererVGG.settings.sphericalRescaleY = 0.000005;
+                APP.demRendererVGG._baseRescaleY = 0.005;
+                APP.demRendererVGG._baseSphericalRescaleY = 0.000005;
 
                 // Center on Cyprus area at zoom level 8 for better resolution
                 APP.demRendererVGG.centerOnLatLon(34.5, 33.0, 8);
+                APP.demRendererVGG._userZoom = 8;
 
                 // Apply alignment offset for consistency with GEBCO
                 // Half-pixel compensation in both directions
@@ -3039,6 +3228,19 @@
                     }
 
                     // History panel will auto-update via its own event listener
+                }
+
+                // Show/hide DEM Elevation folder and sync slider to active DEM layer
+                const elevFolder = APP.controlPanel ? APP.controlPanel.getFolder('DEM Elevation') : null;
+                if (elevFolder) {
+                    const isDEM = (datasetId === APP.gebcoDatasetId || datasetId === APP.vggDatasetId);
+                    elevFolder.element.style.display = isDEM ? '' : 'none';
+                    if (isDEM) {
+                        const dem = (datasetId === APP.gebcoDatasetId) ? APP.demRendererGEBCO : APP.demRendererVGG;
+                        if (dem) {
+                            APP.controlPanel.setValue('Exaggeration', dem._elevationExaggeration);
+                        }
+                    }
                 }
 
                 // Sync Geographic Clipping header checkbox to the newly selected layer

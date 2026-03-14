@@ -66,7 +66,17 @@ export class ControlPanel {
         this.controls = new Map();
         this.values = {};
 
+        // Dockable panel interface
+        this.panelId = 'control-panel';
+        this.dockWidth = this.options.width;
+        this.dockHeight = 300;
+        this.minWidth = 220;
+        this.minHeight = 150;
+
         this._createElement();
+
+        // Expose interface
+        this.panelElement = this.element;
     }
 
     /**
@@ -81,9 +91,9 @@ export class ControlPanel {
             top: 28px;
             ${this.options.position}: 0;
             width: ${this.options.width}px;
-            height: calc(100vh - 28px);
+            height: calc(100vh - 52px);
             background: rgba(20, 20, 35, 0.95);
-            border-${this.options.position === 'right' ? 'left' : 'right'}: 1px solid #333355;
+            border-left: 1px solid #333355;
             overflow-y: auto;
             overflow-x: hidden;
             font-family: 'Play', sans-serif;
@@ -94,12 +104,16 @@ export class ControlPanel {
             will-change: transform;
             transform: translateZ(0);
             isolation: isolate;
+            box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
         `;
 
-        // Header
+        // Header (draggable title bar)
         const header = document.createElement('div');
         header.className = 'prism-panel-header';
         header.style.cssText = `
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
             padding: 12px 15px;
             background: rgba(30, 30, 50, 0.8);
             border-bottom: 1px solid #333355;
@@ -107,9 +121,13 @@ export class ControlPanel {
             font-weight: normal;
             color: #4fc3f7;
             letter-spacing: 1px;
+            line-height: 1;
+            cursor: move;
+            user-select: none;
         `;
-        header.textContent = this.options.title;
+        header.innerHTML = `<span>${this.options.title}</span>`;
         this.element.appendChild(header);
+        this.headerElement = header;
 
         // Content area
         this.contentElement = document.createElement('div');

@@ -75,6 +75,11 @@ export class DEMTileRenderer extends BaseRenderer {
             compareWith: null
         };
 
+        // Elevation exaggeration multiplier (1.0 = default, user-adjustable per layer)
+        this._elevationExaggeration = 1.0;
+        this._baseRescaleY = null;           // set after metadata load
+        this._baseSphericalRescaleY = null;  // set after metadata load
+
         // Gradient stops (default elevation colormap)
         this.gradientStops = [
             { position: 0, color: '#000080' },    // Deep ocean
@@ -1123,6 +1128,26 @@ export class DEMTileRenderer extends BaseRenderer {
     }
 
     /**
+     * Set elevation exaggeration multiplier.
+     * @param {number} mult - Multiplier (1.0 = default, 0.1 = flat, 50 = extreme)
+     */
+    setElevationExaggeration(mult) {
+        this._elevationExaggeration = mult;
+        if (this._baseRescaleY !== null) {
+            this.settings.rescaleY = this._baseRescaleY * mult;
+            if (this.planeMaterial) {
+                this.planeMaterial.uniforms.rescaleY.value = this.settings.rescaleY;
+            }
+        }
+        if (this._baseSphericalRescaleY !== null) {
+            this.settings.sphericalRescaleY = this._baseSphericalRescaleY * mult;
+            if (this.sphereMaterial) {
+                this.sphereMaterial.uniforms.rescaleY.value = this.settings.sphericalRescaleY;
+            }
+        }
+    }
+
+    /**
      * Set dataset visibility (from outliner eye toggle)
      * @param {boolean} visible
      */
@@ -1389,6 +1414,32 @@ export class DEMTileRenderer extends BaseRenderer {
         const lat = this.metadata.maxY + row * this.metadata.resY;
 
         return { lat, lon };
+    }
+
+    /**
+     * Compute the max zoom level where DEM plane covers the given geographic range.
+     * @param {number} lonRange - Viewport longitude range in degrees
+     * @returns {number} max zoom level (0 to maxZoom)
+     */
+    getMaxZoomForCoverage(lonRange) {
+        if (!this.metadata) return this.zoom;
+        // For each candidate zoom, compute what planeSize would be used,
+        // then check if coverage >= lonRange
+        for (let z = this.maxZoom; z >= 0; z--) {
+            // Replicate _computeOptimalSnapshotSize logic for this zoom
+            let ps;
+            if (z <= 2) ps = 512;
+            else if (z <= 5) ps = 1024;
+            else if (z <= 7) ps = 2048;
+            else ps = 4096;
+            if (this._maxTextureSize) {
+                while (ps > this._maxTextureSize && ps > 512) ps /= 2;
+            }
+            const mosaicSize = this.tileSize * Math.pow(2, z);
+            const coverage = (ps / mosaicSize) * 360;
+            if (coverage >= lonRange) return z;
+        }
+        return 0;
     }
 
     /**

@@ -31,9 +31,19 @@ export class OutlinerPanel {
         this.fancytree = null;
         this.searchTimeout = null;
 
+        // Dockable panel interface
+        this.panelId = 'outliner-panel';
+        this.dockWidth = 280;
+        this.dockHeight = 250;
+        this.minWidth = 200;
+        this.minHeight = 150;
+
         this._createPanel();
         this._injectStyles();
         this._bindEvents();
+
+        // Expose interface
+        this.panelElement = this.panel;
 
         log.info('OutlinerPanel created');
     }
@@ -72,25 +82,32 @@ export class OutlinerPanel {
             display: flex;
             justify-content: space-between;
             align-items: center;
-            padding: 10px 12px;
-            background: rgba(30, 30, 50, 0.9);
+            padding: 12px 15px;
+            background: rgba(30, 30, 50, 0.8);
             border-bottom: 1px solid #333355;
             border-radius: 4px 4px 0 0;
+            font-size: 14px;
+            font-weight: normal;
+            color: #4fc3f7;
+            letter-spacing: 1px;
+            line-height: 1;
             cursor: move;
+            user-select: none;
         `;
         header.innerHTML = `
-            <span style="color: #4fc3f7; font-weight: normal; letter-spacing: 1px;">Outliner</span>
+            <span>Outliner</span>
             <button class="outliner-close-btn" style="
                 background: none;
                 border: none;
                 color: #888;
                 cursor: pointer;
-                font-size: 16px;
+                font-size: 14px;
                 padding: 0 4px;
                 line-height: 1;
             ">&times;</button>
         `;
         this.panel.appendChild(header);
+        this.headerElement = header;
 
         // Close button handler
         header.querySelector('.outliner-close-btn').addEventListener('click', () => this.hide());
@@ -392,29 +409,7 @@ export class OutlinerPanel {
                 display: none;
             }
 
-            /* Resize handle styling */
-            .outliner-panel .ui-resizable-handle {
-                background: transparent;
-            }
-
-            .outliner-panel .ui-resizable-se {
-                width: 16px;
-                height: 16px;
-                right: 0;
-                bottom: 0;
-                cursor: se-resize;
-            }
-
-            .outliner-panel .ui-resizable-se::after {
-                content: '';
-                position: absolute;
-                right: 4px;
-                bottom: 4px;
-                width: 8px;
-                height: 8px;
-                border-right: 2px solid #444;
-                border-bottom: 2px solid #444;
-            }
+            /* Header button hover — handled by DockManager styles */
         `;
         document.head.appendChild(style);
     }
@@ -528,19 +523,7 @@ export class OutlinerPanel {
 
         this.fancytree = $.ui.fancytree.getTree(this.treeElement);
 
-        // Make panel draggable and resizable with jQuery UI
-        if ($.fn.draggable && $.fn.resizable) {
-            $(this.panel).draggable({
-                handle: '.outliner-panel-header',
-                containment: 'window'
-            }).resizable({
-                handles: 'se',
-                minWidth: 200,
-                minHeight: 150,
-                maxWidth: 500,
-                maxHeight: 600
-            });
-        }
+        // Resize is now handled by DockablePanelMixin
 
         log.info('Fancytree initialized');
     }
@@ -1015,6 +998,11 @@ export class OutlinerPanel {
             this._initFancytree();
         } else {
             this._refreshTree();
+        }
+
+        // Recalculate dock layout if docked
+        if (this._dockMixin && this._dockMixin.dockState !== 'floating') {
+            // DockManager will be set externally
         }
 
         log.info('OutlinerPanel shown');

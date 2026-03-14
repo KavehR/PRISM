@@ -123,7 +123,7 @@ SphereGeometry UV (uv.x, uv.y)  where uv.y=1 north, uv.y=0 south
 - **No per-mode caching**: Removed `_globeTexture`/`_planarTexture` caching approach — was fundamentally broken because `_updateSnapshotResolution` recreated the plane mesh geometry, creating size mismatches.
 - Globe uses planeSize=1024 (zoom 2), planar uses planeSize=4096 (zoom 8) — completely independent
 - `setProjection('planar')` triggers fresh `renderTiles()` if no planar data exists (handles reveal-in-spherical-first scenario)
-- Cache buster: DEMTileRenderer at `?v=33`, ControlPanel at `?v=3`, VolumeRenderer at `?v=14`
+- Cache buster: DEMTileRenderer at `?v=34`, ControlPanel at `?v=3`, VolumeRenderer at `?v=14`
 
 ## Data Resolution Control — DONE (sessions 2026-03-04b, 2026-03-05)
 
@@ -186,7 +186,7 @@ First switch: _globeZoom null → uses getBestGlobeZoom() as default
 - **Contours**: Per-fragment with texture neighbor gradient (sharp lines)
 - **NaN handling**: Fragment shader detects NaN (`x != x`), falls back to flat surface
 - **Seam-free**: No `fract()` on longitude; `RepeatWrapping` handles wrap per-fragment
-- **Cache buster**: DEMTileRenderer `?v=33`, ControlPanel `?v=3`
+- **Cache buster**: DEMTileRenderer `?v=34`, ControlPanel `?v=3`
 
 ## Sphere Tessellation Control — DONE (session 2026-03-05)
 
@@ -316,7 +316,7 @@ mesh.position.set(0, yOffset, 0)  // reset compensation
 3. **Up/down lockstep lag** — Removed incorrect sign negation on posZ
 4. **VGG position flyaway** — `_renderedOffset` null-guard (VGG tiles fail with lz4 error)
 5. **VGG scale mismatch on zoom** — Removed broken `renderedViewportRange` logic, use `viewportLonRange`/`viewportLatRange` directly
-6. **Cache buster**: DEMTileRenderer `?v=33`
+6. **Cache buster**: DEMTileRenderer `?v=34`
 
 ### Known remaining
 - **Zoom lockstep**: Minor lag when zooming in/out (+/- keys) — DEM scale updates immediately but tile content doesn't change until re-render. No position compensation for zoom (scale-only change). Acceptable since zoom doesn't shift the center.
@@ -368,6 +368,114 @@ Priority order for future implementation:
 3. **Shapefile** (`.shp`) — `shapefile.js`, GIS vector overlays
 4. **GeoPackage** (`.gpkg`) — `@ngageoint/geopackage`, SQLite-based GIS container
 5. **Public APIs** — EMODNET (WMS/WCS), NOAA NCEI (ERDDAP), Copernicus Marine
+
+## DEM Elevation Exaggeration — DONE (session 2026-03-14)
+
+### What was added
+Independent elevation exaggeration sliders for each DEM layer (GEBCO and VGG). A "DEM Elevation" folder in Visualization Controls shows an "Exaggeration" slider (0.1x–50x) that applies to the currently active DEM dataset.
+
+### Files modified
+- **`DEMTileRenderer.js`**: Added `_elevationExaggeration`, `_baseRescaleY`, `_baseSphericalRescaleY` fields. Added `setElevationExaggeration(mult)` method that multiplies base rescaleY values.
+- **`prism-app.html`**: Added "DEM Elevation" folder with slider. `ACTIVE_DATASET_CHANGED` handler shows/hides folder and syncs slider value per dataset. Base rescaleY values set after metadata load: GEBCO `_baseRescaleY=0.005`, `_baseSphericalRescaleY=0.000005`.
+
+### Key method
+- **`setElevationExaggeration(mult)`** — Stores multiplier, applies `_baseRescaleY * mult` to `settings.rescaleY` and updates `planeMaterial`/`sphereMaterial` uniforms.
+
+## DEM Auto-Zoom Coverage — DONE (session 2026-03-14)
+
+### What was added
+DEM tiles now auto-adjust zoom level when zooming out to ensure full viewport coverage. Previously, zooming out left a small DEM square not covering the full visible area.
+
+### Files modified
+- **`DEMTileRenderer.js`**: Added `getMaxZoomForCoverage(lonRange)` method that finds the highest zoom where planeSize/mosaicSize coverage ≥ viewport longitude range.
+- **`prism-app.html`**: Added `autoAdjustDEMZoom(dem, viewportLonRange)` helper called in `updateDEMTrackingPosition()`. Tracks `_userZoom` per renderer (set by Data Resolution dropdown). Auto-lowers zoom for coverage while preserving user's preferred zoom for restoration when zooming back in.
+
+### Architecture
+```
+updateDEMTrackingPosition() → autoAdjustDEMZoom(dem, viewportLonRange)
+  → dem.getMaxZoomForCoverage(lonRange) → finds max zoom where coverage ≥ lonRange
+  → effectiveZoom = min(_userZoom, maxZoomForCoverage)
+  → if different from current zoom → dem.setZoomForProjection(effectiveZoom)
+```
+
+## Gradient Editor Resize & Drag — DONE (session 2026-03-14)
+
+### What was added
+The grapick gradient color editor is now 2x wider (60vw), draggable by title bar, and resizable from all 4 edges and 4 corners. The gradient ramp stretches vertically when the container is resized, and color stop handles are perfectly vertically centered inside the ramp.
+
+### Files modified
+- **`prism-app.html`**: CSS and HTML changes for gradient editor.
+
+### CSS architecture
+- `#gradient-editor-container`: `display: flex; flex-direction: column` — title + editor stack vertically, editor grows with container
+- `#gradient-editor`: `flex: 1; min-height: 30px` — fills remaining height after title
+- `.grp-wrapper`: Absolutely positioned (`top/left/right/bottom: 0`) to fill the editor — overrides grapick's inline `height: 30px`
+- `.grp-handler`: `top: 50%; transform: translateY(-50%)` — perfectly centered regardless of ramp height
+- `.temp-label`: `bottom: -18px` instead of fixed `top: 32px` — labels stay below ramp at any height
+- 8 invisible resize hotspot `<div>`s for edges (n/s/e/w) and corners (nw/ne/sw/se)
+- `initGradientEditorDrag()` handles both drag (title bar mousedown) and resize (edge/corner mousedown) with unified mousemove/mouseup
+
+### Cache buster
+- DEMTileRenderer `?v=34` (bumped from 33)
+
+## Dockable Panel System — DONE (session 2026-03-14)
+
+### What was added
+A full docking panel system allowing any panel to be dragged, resized (8-direction), minimized, and docked to any of the 4 screen edges. When docked, the 3D renderer canvas auto-resizes. Multiple panels on the same edge stack naturally.
+
+### New files
+- **`src/ui/DockManager.js`** — Central coordinator: dock zone detection, panel registry, canvas-container inset recalculation, dock preview overlay
+- **`src/ui/mixins/DockablePanelMixin.js`** — Reusable mixin adding drag/resize/minimize/dock behavior to any panel via `applyDockableBehavior(panel, dockManager)`
+
+### Files modified
+- **`ControlPanel.js`** — Added dockable interface (`panelId`, `panelElement`, `headerElement`, `dockWidth`, etc.), made header a draggable title bar
+- **`OutlinerPanel.js`** — Replaced custom drag/minimize with dockable interface, removed jQuery UI resize dependency
+- **`prism-app.html`** — Removed hardcoded `right: 300px` on canvas-container, imports DockManager + mixin, `initDockManager()` wires both panels, ControlPanel docks right by default
+
+### Dockable panel interface
+Any panel can be made dockable by exposing:
+```js
+{
+    panelId: string,          // unique ID
+    panelElement: HTMLElement, // root panel div
+    headerElement: HTMLElement,// drag handle / title bar
+    dockWidth: number,        // preferred width when docked left/right
+    dockHeight: number,       // preferred height when docked top/bottom
+    minWidth: number,
+    minHeight: number
+}
+```
+Then call:
+```js
+dockManager.registerPanel(panel);
+applyDockableBehavior(panel, dockManager);
+dockManager.dockPanel(panel, 'right'); // optional: dock by default
+```
+
+### Dock behavior
+- **Drag** title bar near screen edge (40px proximity) → translucent blue preview → release to dock
+- **Undock** by dragging title bar away from docked position
+- **Double-click** title bar to toggle dock/float
+- **Minimize** via `−` button or when docked
+- **Resize** all 8 directions when floating; only outward edge when docked (canvas adjusts)
+- **Stacking**: left/right panels stack by width; top/bottom by height
+- **Canvas resize**: DockManager sets `top/left/right/bottom` CSS on `#canvas-container`, `onWindowResize()` reads dimensions automatically
+
+### Layout algorithm
+```
+recalculateLayout():
+  insets = { top: 28 (menu), left: 0, right: 0, bottom: 24 (status bar) }
+  for each edge: sum docked panel widths/heights → update insets
+  canvas-container.style = insets
+  onWindowResize()
+```
+
+### Panel header convention
+All panel headers must use identical styling for consistency:
+- `padding: 12px 15px`, `font-size: 14px`, `font-weight: normal`
+- `color: #4fc3f7`, `line-height: 1`, `letter-spacing: 1px`
+- `background: rgba(30, 30, 50, 0.8)`, `cursor: move`, `user-select: none`
+- Buttons: `font-size: 14px`, `line-height: 1`
 
 ### TODO: High-detail sphere strategies
 Current brute-force tessellation hits WebGL buffer limits at level 7 (Firefox) / level 8 (Chrome). To achieve higher displacement detail, investigate:

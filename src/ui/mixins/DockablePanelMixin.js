@@ -1,0 +1,355 @@
+/**
+ * DockablePanelMixin.js - Adds drag, resize, minimize, and dock behavior to any panel
+ *
+ * Usage:
+ *   applyDockableBehavior(panel, dockManager)
+ *
+ * Panel must expose:
+ *   - panelId: string
+ *   - panelElement: HTMLElement (root panel div)
+ *   - headerElement: HTMLElement (drag handle / title bar)
+ *   - dockWidth: number (preferred width when docked left/right)
+ *   - dockHeight: number (preferred height when docked top/bottom)
+ *   - minWidth: number
+ *   - minHeight: number
+ *   - onDockStateChanged(state): function (optional)
+ *
+ * @license MIT
+ */
+
+const RESIZE_HANDLE_SIZE = 6;
+
+/**
+ * Apply dockable panel behavior to a panel object
+ * @param {Object} panel - Panel implementing the dockable interface
+ * @param {import('../DockManager.js').DockManager} dockManager
+ */
+export function applyDockableBehavior(panel, dockManager) {
+    const el = panel.panelElement;
+    const header = panel.headerElement;
+    const minW = panel.minWidth || 200;
+    const minH = panel.minHeight || 100;
+
+    // State
+    let dockState = 'floating'; // 'floating' | 'docked-left' | 'docked-right' | 'docked-top' | 'docked-bottom'
+    let lastDockEdge = null;
+    let floatingRect = null; // saved position/size when docking
+
+    // ========================================================================
+    // MINIMIZE
+    // ========================================================================
+
+    let minimized = false;
+    let minimizeBtn = header.querySelector('.dock-minimize-btn');
+
+    // Add minimize + close buttons if not present
+    if (!header.querySelector('.dock-panel-buttons')) {
+        const btnContainer = document.createElement('div');
+        btnContainer.className = 'dock-panel-buttons';
+        btnContainer.style.cssText = 'display:flex;align-items:center;gap:2px;margin-left:auto;';
+
+        minimizeBtn = document.createElement('button');
+        minimizeBtn.className = 'dock-minimize-btn';
+        minimizeBtn.title = 'Minimize';
+        minimizeBtn.innerHTML = '&minus;';
+        minimizeBtn.style.cssText = 'background:none;border:none;color:#888;cursor:pointer;font-size:14px;padding:0 4px;line-height:1;';
+        minimizeBtn.addEventListener('click', (e) => { e.stopPropagation(); toggleMinimize(); });
+
+        btnContainer.appendChild(minimizeBtn);
+
+        // Move existing close button into container if present
+        const existingClose = header.querySelector('.outliner-close-btn');
+        if (existingClose) {
+            btnContainer.appendChild(existingClose);
+        }
+
+        // Remove the old button wrapper div if it exists (from OutlinerPanel)
+        const oldBtnDiv = header.querySelector('div[style*="display: flex"]');
+        if (oldBtnDiv && oldBtnDiv !== btnContainer) {
+            // Move children to new container
+            while (oldBtnDiv.firstChild) {
+                if (!oldBtnDiv.firstChild.classList?.contains('dock-minimize-btn')) {
+                    btnContainer.appendChild(oldBtnDiv.firstChild);
+                } else {
+                    oldBtnDiv.removeChild(oldBtnDiv.firstChild);
+                }
+            }
+            oldBtnDiv.remove();
+        }
+
+        header.appendChild(btnContainer);
+    }
+
+    function toggleMinimize() {
+        minimized = !minimized;
+
+        const children = Array.from(el.children);
+        children.forEach(child => {
+            if (child !== header) {
+                child.style.display = minimized ? 'none' : '';
+            }
+        });
+
+        if (minimized) {
+            el._savedMinHeight = el.style.minHeight;
+            el._savedMaxHeight = el.style.maxHeight;
+            el._savedHeight = el.style.height;
+            el.style.minHeight = 'auto';
+            el.style.maxHeight = 'none';
+            if (dockState === 'floating') {
+                el.style.height = 'auto';
+            }
+            minimizeBtn.innerHTML = '&#9723;';
+            minimizeBtn.title = 'Restore';
+        } else {
+            el.style.minHeight = el._savedMinHeight || '';
+            el.style.maxHeight = el._savedMaxHeight || '';
+            el.style.height = el._savedHeight || '';
+            minimizeBtn.innerHTML = '&minus;';
+            minimizeBtn.title = 'Minimize';
+            if (dockState !== 'floating') {
+                dockManager.recalculateLayout();
+            }
+        }
+    }
+
+    // Double-click header to toggle dock/undock
+    header.addEventListener('dblclick', () => {
+        if (dockState === 'floating') {
+            dockManager.dockPanel(panel, lastDockEdge || 'right');
+        } else {
+            _undockToFloating();
+        }
+    });
+
+    // ========================================================================
+    // DRAG (with dock zone detection)
+    // ========================================================================
+
+    let dragging = false;
+    let dragStartX, dragStartY, dragStartLeft, dragStartTop;
+    let currentDockZone = null;
+
+    header.style.cursor = 'move';
+
+    header.addEventListener('mousedown', (e) => {
+        // Don't drag on buttons
+        if (e.target.tagName === 'BUTTON' || e.target.tagName === 'INPUT') return;
+
+        // If docked, undock first
+        if (dockState !== 'floating') {
+            _undockToFloating(e.clientX, e.clientY);
+        }
+
+        dragging = true;
+        dragStartX = e.clientX;
+        dragStartY = e.clientY;
+        const rect = el.getBoundingClientRect();
+        dragStartLeft = rect.left;
+        dragStartTop = rect.top;
+        e.preventDefault();
+    });
+
+    document.addEventListener('mousemove', (e) => {
+        if (!dragging) return;
+
+        const dx = e.clientX - dragStartX;
+        const dy = e.clientY - dragStartY;
+        el.style.left = (dragStartLeft + dx) + 'px';
+        el.style.top = (dragStartTop + dy) + 'px';
+
+        // Check dock zones
+        const zone = dockManager.getDockZone(e.clientX, e.clientY);
+        if (zone !== currentDockZone) {
+            currentDockZone = zone;
+            if (zone) {
+                dockManager.showDockPreview(zone);
+            } else {
+                dockManager.hideDockPreview();
+            }
+        }
+    });
+
+    document.addEventListener('mouseup', (e) => {
+        if (!dragging) return;
+        dragging = false;
+        dockManager.hideDockPreview();
+
+        if (currentDockZone) {
+            // Save floating rect before docking
+            floatingRect = el.getBoundingClientRect();
+            lastDockEdge = currentDockZone;
+            dockManager.dockPanel(panel, currentDockZone);
+            currentDockZone = null;
+        }
+    });
+
+    // ========================================================================
+    // RESIZE (8-direction handles, floating only)
+    // ========================================================================
+
+    const edges = ['n', 's', 'e', 'w', 'nw', 'ne', 'sw', 'se'];
+    const cursors = {
+        n: 'ns-resize', s: 'ns-resize', e: 'ew-resize', w: 'ew-resize',
+        nw: 'nwse-resize', ne: 'nesw-resize', sw: 'nesw-resize', se: 'nwse-resize'
+    };
+
+    const resizeHandles = [];
+
+    edges.forEach(edge => {
+        const handle = document.createElement('div');
+        handle.className = 'dock-resize-handle';
+        handle.dataset.edge = edge;
+        handle.style.cssText = `position:absolute;z-index:10;`;
+        handle.style.cursor = cursors[edge];
+
+        const s = RESIZE_HANDLE_SIZE;
+        switch (edge) {
+            case 'n':  handle.style.cssText += `top:0;left:${s}px;right:${s}px;height:${s}px;`; break;
+            case 's':  handle.style.cssText += `bottom:0;left:${s}px;right:${s}px;height:${s}px;`; break;
+            case 'e':  handle.style.cssText += `right:0;top:${s}px;bottom:${s}px;width:${s}px;`; break;
+            case 'w':  handle.style.cssText += `left:0;top:${s}px;bottom:${s}px;width:${s}px;`; break;
+            case 'nw': handle.style.cssText += `top:0;left:0;width:${s}px;height:${s}px;`; break;
+            case 'ne': handle.style.cssText += `top:0;right:0;width:${s}px;height:${s}px;`; break;
+            case 'sw': handle.style.cssText += `bottom:0;left:0;width:${s}px;height:${s}px;`; break;
+            case 'se': handle.style.cssText += `bottom:0;right:0;width:${s}px;height:${s}px;`; break;
+        }
+
+        el.appendChild(handle);
+        resizeHandles.push(handle);
+    });
+
+    let resizing = false;
+    let resizeEdge = null;
+    let resizeStartX, resizeStartY, resizeStartRect;
+
+    el.addEventListener('mousedown', (e) => {
+        if (!e.target.classList.contains('dock-resize-handle')) return;
+        if (dockState !== 'floating') {
+            // When docked, only allow resizing the outward dimension
+            const edge = e.target.dataset.edge;
+            if (dockState === 'docked-right' && !edge.includes('w')) return;
+            if (dockState === 'docked-left' && !edge.includes('e')) return;
+            if (dockState === 'docked-top' && !edge.includes('s')) return;
+            if (dockState === 'docked-bottom' && !edge.includes('n')) return;
+        }
+        resizing = true;
+        resizeEdge = e.target.dataset.edge;
+        resizeStartX = e.clientX;
+        resizeStartY = e.clientY;
+        resizeStartRect = el.getBoundingClientRect();
+        e.preventDefault();
+        e.stopPropagation();
+    });
+
+    document.addEventListener('mousemove', (e) => {
+        if (!resizing) return;
+        const dx = e.clientX - resizeStartX;
+        const dy = e.clientY - resizeStartY;
+        const r = resizeStartRect;
+
+        let newLeft = r.left, newTop = r.top, newW = r.width, newH = r.height;
+
+        if (resizeEdge.includes('e')) newW = Math.max(minW, r.width + dx);
+        if (resizeEdge.includes('w')) { newW = Math.max(minW, r.width - dx); newLeft = r.left + (r.width - newW); }
+        if (resizeEdge.includes('s')) newH = Math.max(minH, r.height + dy);
+        if (resizeEdge.includes('n')) { newH = Math.max(minH, r.height - dy); newTop = r.top + (r.height - newH); }
+
+        if (dockState === 'floating') {
+            el.style.left = newLeft + 'px';
+            el.style.top = newTop + 'px';
+            el.style.width = newW + 'px';
+            el.style.height = newH + 'px';
+        } else {
+            // When docked, resizing the outward dimension changes dockWidth/dockHeight
+            if (dockState === 'docked-left' || dockState === 'docked-right') {
+                panel.dockWidth = newW;
+                el.style.width = newW + 'px';
+            } else {
+                panel.dockHeight = newH;
+                el.style.height = newH + 'px';
+            }
+            dockManager.recalculateLayout();
+        }
+    });
+
+    document.addEventListener('mouseup', () => {
+        resizing = false;
+        resizeEdge = null;
+    });
+
+    // ========================================================================
+    // DOCK STATE CHANGE HANDLER
+    // ========================================================================
+
+    const origOnDockStateChanged = panel.onDockStateChanged;
+    panel.onDockStateChanged = (state) => {
+        dockState = state;
+
+        if (state === 'floating') {
+            el.style.borderRadius = '4px';
+            el.style.boxShadow = '0 4px 16px rgba(0,0,0,0.4)';
+            el.style.height = '';
+            el.style.maxHeight = el._savedMaxHeight || '';
+            resizeHandles.forEach(h => h.style.display = '');
+        } else {
+            el.style.borderRadius = '0';
+            el.style.boxShadow = 'none';
+            el.style.maxHeight = 'none';
+            el.style.minHeight = '0';
+            // Hide resize handles that don't face outward
+            resizeHandles.forEach(h => {
+                const e = h.dataset.edge;
+                let show = false;
+                if (state === 'docked-left' && e.includes('e') && !e.includes('w')) show = true;
+                if (state === 'docked-right' && e.includes('w') && !e.includes('e')) show = true;
+                if (state === 'docked-top' && e.includes('s') && !e.includes('n')) show = true;
+                if (state === 'docked-bottom' && e.includes('n') && !e.includes('s')) show = true;
+                h.style.display = show ? '' : 'none';
+            });
+        }
+
+        if (origOnDockStateChanged) origOnDockStateChanged(state);
+    };
+
+    // ========================================================================
+    // UNDOCK HELPER
+    // ========================================================================
+
+    function _undockToFloating(mouseX, mouseY) {
+        // Save current rect before undocking
+        const rect = el.getBoundingClientRect();
+
+        dockManager.undockPanel(panel);
+
+        // Position at saved floating rect, or centered on mouse, or use current rect
+        if (floatingRect) {
+            el.style.left = floatingRect.left + 'px';
+            el.style.top = floatingRect.top + 'px';
+            el.style.width = floatingRect.width + 'px';
+            el.style.height = '';
+        } else if (mouseX !== undefined) {
+            el.style.left = (mouseX - 150) + 'px';
+            el.style.top = (mouseY - 15) + 'px';
+            el.style.width = (panel.dockWidth || 300) + 'px';
+            el.style.height = '';
+        } else {
+            el.style.left = rect.left + 'px';
+            el.style.top = rect.top + 'px';
+            el.style.width = rect.width + 'px';
+            el.style.height = '';
+        }
+
+        el.style.right = 'auto';
+        el.style.bottom = 'auto';
+    }
+
+    // Store reference for external access
+    panel._dockMixin = {
+        toggleMinimize,
+        get minimized() { return minimized; },
+        get dockState() { return dockState; }
+    };
+}
+
+export default applyDockableBehavior;
