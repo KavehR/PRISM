@@ -129,11 +129,17 @@ export class ControlPanel {
         this.element.appendChild(header);
         this.headerElement = header;
 
-        // Content area
+        // Content area — global (always visible) controls go here
         this.contentElement = document.createElement('div');
         this.contentElement.className = 'prism-panel-content';
         this.contentElement.style.cssText = `padding: 0;`;
         this.element.appendChild(this.contentElement);
+
+        // Dataset content area — schema-driven per-dataset controls go here
+        this.datasetContentElement = document.createElement('div');
+        this.datasetContentElement.className = 'prism-panel-dataset-content';
+        this.datasetContentElement.style.cssText = `padding: 0;`;
+        this.element.appendChild(this.datasetContentElement);
 
         // Add CSS for controls
         this._injectStyles();
@@ -341,6 +347,20 @@ export class ControlPanel {
     addFolder(title, open = true) {
         const folder = new ControlFolder(this, title, open);
         this.contentElement.appendChild(folder.element);
+        this.folders.set(title, folder);
+        return folder;
+    }
+
+    /**
+     * Add a folder to the dataset content zone (below global controls).
+     * Used by ControlFactory for schema-driven controls.
+     * @param {string} title - Folder title
+     * @param {boolean} [open=true] - Initially open
+     * @returns {ControlFolder}
+     */
+    addDatasetFolder(title, open = true) {
+        const folder = new ControlFolder(this, title, open);
+        this.datasetContentElement.appendChild(folder.element);
         this.folders.set(title, folder);
         return folder;
     }
@@ -1169,6 +1189,82 @@ class ControlFolder {
             element: input,
             update: (v) => { input.value = v; }
         });
+
+        return this;
+    }
+
+    /**
+     * Add a vec2 slider (two sliders for min/max or west/east etc.)
+     * @param {string} name - Control ID
+     * @param {string} label - Display label
+     * @param {number} min - Range minimum
+     * @param {number} max - Range maximum
+     * @param {number} step - Step increment
+     * @param {Array<number>} initialValues - [minVal, maxVal]
+     * @param {Function} onChange - Callback([minVal, maxVal])
+     * @param {Object} [opts] - { formatter, labels: [string, string] }
+     * @returns {ControlFolder} this
+     */
+    addVec2Slider(name, label, min, max, step, initialValues, onChange, opts = {}) {
+        const formatFn = opts.formatter || ((v) => this._formatValue(v, step));
+        const labels = opts.labels || ['Min', 'Max'];
+        const values = [...initialValues];
+
+        // Create a sub-label row
+        const headerRow = document.createElement('div');
+        headerRow.className = 'prism-control-row';
+        headerRow.style.paddingBottom = '2px';
+        const headerLabel = document.createElement('div');
+        headerLabel.className = 'prism-control-label';
+        headerLabel.textContent = label;
+        headerLabel.style.fontWeight = 'bold';
+        headerLabel.style.color = '#aaaaff';
+        headerLabel.style.fontSize = '10px';
+        headerRow.appendChild(headerLabel);
+        this.contentElement.appendChild(headerRow);
+
+        const createSliderRow = (subLabel, idx) => {
+            const row = this._createRow(subLabel);
+            const widget = row.querySelector('.prism-control-widget');
+
+            const slider = document.createElement('input');
+            slider.type = 'range';
+            slider.className = 'prism-slider';
+            slider.min = min;
+            slider.max = max;
+            slider.step = step;
+            slider.value = values[idx];
+
+            const valueDisplay = document.createElement('span');
+            valueDisplay.className = 'prism-slider-value';
+            valueDisplay.textContent = formatFn(values[idx]);
+
+            slider.addEventListener('input', () => {
+                values[idx] = parseFloat(slider.value);
+                valueDisplay.textContent = formatFn(values[idx]);
+                this.panel.values[`${name}_${idx}`] = values[idx];
+                if (onChange) onChange([...values]);
+            });
+
+            widget.appendChild(slider);
+            widget.appendChild(valueDisplay);
+            this.contentElement.appendChild(row);
+
+            // Register control for programmatic updates
+            this.panel.controls.set(`${name}_${idx}`, {
+                type: 'slider',
+                element: slider,
+                update: (v) => {
+                    slider.value = v;
+                    values[idx] = v;
+                    valueDisplay.textContent = formatFn(v);
+                }
+            });
+            this.panel.values[`${name}_${idx}`] = values[idx];
+        };
+
+        createSliderRow(labels[0], 0);
+        createSliderRow(labels[1], 1);
 
         return this;
     }

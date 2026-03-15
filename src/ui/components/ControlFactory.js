@@ -1,0 +1,277 @@
+/**
+ * ControlFactory.js - Schema-driven control generation
+ *
+ * Reads a control schema (from Dataset.getControlSchema()) and auto-generates
+ * ControlPanel folders/widgets. Bridges connect control value changes to
+ * app-specific logic (renderers, uniforms, etc.).
+ *
+ * @license MIT
+ */
+
+import { createLogger } from '../../utils/Logger.js';
+
+const log = createLogger('ControlFactory');
+
+/**
+ * Built-in formatter functions keyed by unit string
+ */
+const FORMATTERS = {
+    'K': (v) => {
+        const kelvin = -400 + (v * 800);
+        return `${kelvin >= 0 ? '+' : ''}${Math.round(kelvin)}K`;
+    },
+    '°': (v) => v.toFixed(2) + '°',
+    '°N': (v) => v.toFixed(2) + '°N',
+    '°E': (v) => v.toFixed(2) + '°E',
+    'x': (v) => v.toFixed(1) + 'x',
+    'km': (v) => v.toFixed(0) + ' km',
+    'm': (v) => v.toFixed(1) + ' m',
+    '%': (v) => (v * 100).toFixed(0) + '%'
+};
+
+export class ControlFactory {
+    /**
+     * @param {import('./ControlPanel.js').ControlPanel} panel
+     */
+    constructor(panel) {
+        this.panel = panel;
+        /** @type {Set<string>} Folder titles created by schema (for selective clearing) */
+        this._schemaFolders = new Set();
+        /** @type {Map<string, any>} controlId → widget reference */
+        this._schemaControls = new Map();
+    }
+
+    /**
+     * Build UI controls from a schema array.
+     * @param {Array<Object>} schema - From Dataset.getControlSchema()
+     * @param {Object} dataset - The Dataset instance (for reading initial values)
+     * @param {Object} bridge - { applyValue(controlId, value) }
+     * @returns {Map<string, any>} controlId → widget map
+     */
+    buildFromSchema(schema, dataset, bridge) {
+        if (!schema || schema.length === 0) return this._schemaControls;
+
+        // Group entries by group name
+        const groups = new Map();
+        for (const entry of schema) {
+            if (!groups.has(entry.group)) {
+                groups.set(entry.group, []);
+            }
+            groups.get(entry.group).push(entry);
+        }
+
+        // Build a DocumentFragment first to minimize reflows
+        const fragment = document.createDocumentFragment();
+
+        for (const [groupName, entries] of groups) {
+            // Create folder in the dataset content zone
+            const folder = this.panel.addDatasetFolder(groupName, true);
+            this._schemaFolders.add(groupName);
+
+            for (const entry of entries) {
+                this._buildControl(folder, entry, dataset, bridge);
+            }
+        }
+
+        log.info(`Built ${schema.length} controls in ${groups.size} folders from schema`);
+        return this._schemaControls;
+    }
+
+    /**
+     * Remove all schema-generated folders from the panel.
+     */
+    clearSchemaFolders() {
+        for (const title of this._schemaFolders) {
+            const folder = this.panel.getFolder(title);
+            if (folder && folder.element && folder.element.parentNode) {
+                folder.element.parentNode.removeChild(folder.element);
+                this.panel.folders.delete(title);
+            }
+        }
+        // Remove schema controls from panel's controls map (registered under label names)
+        for (const [controlId, info] of this._schemaControls) {
+            if (info.label) {
+                this.panel.controls.delete(info.label);
+                delete this.panel.values[info.label];
+            }
+            // Also remove vec2Slider sub-controls
+            if (info.type === 'vec2Slider' || info.type === 'dateRange') {
+                this.panel.controls.delete(`${controlId}_0`);
+                this.panel.controls.delete(`${controlId}_1`);
+                delete this.panel.values[`${controlId}_0`];
+                delete this.panel.values[`${controlId}_1`];
+            }
+        }
+        this._schemaFolders.clear();
+        this._schemaControls.clear();
+        log.info('Schema folders cleared');
+    }
+
+    /**
+     * Build a single control into a folder.
+     * @private
+     */
+    _buildControl(folder, entry, dataset, bridge) {
+        const { id, label, type, options = {} } = entry;
+
+        // Read initial value from dataset via valueKey dot-path
+        const initialValue = this._readValue(dataset, entry.valueKey, entry.default);
+
+        // Resolve formatter
+        const formatter = this._resolveFormatter(options.unit, options.step);
+
+        // onChange dispatches to bridge
+        const onChange = (value) => {
+            if (bridge && bridge.applyValue) {
+                bridge.applyValue(id, value);
+            }
+        };
+
+        switch (type) {
+            case 'slider':
+                this._buildSlider(folder, id, label, options, initialValue, onChange, formatter);
+                break;
+            case 'checkbox':
+                this._buildCheckbox(folder, id, label, initialValue, onChange);
+                break;
+            case 'dropdown':
+                this._buildDropdown(folder, id, label, options, initialValue, onChange);
+                break;
+            case 'colorRamp':
+                this._buildColorRamp(folder, id, label, onChange);
+                break;
+            case 'dateRange':
+                this._buildDateRange(folder, id, label, options, initialValue, onChange);
+                break;
+            case 'vec2Slider':
+                this._buildVec2Slider(folder, id, label, options, initialValue, onChange, formatter);
+                break;
+            default:
+                log.warn(`Unknown control type: ${type} for ${id}`);
+        }
+    }
+
+    /**
+     * @private
+     */
+    _buildSlider(folder, id, label, options, initialValue, onChange, formatter) {
+        const { min = 0, max = 1, step = 0.01 } = options;
+        // Use label for display, register under both label and id
+        folder.addSlider(label, min, max, step, initialValue, onChange, formatter, { skipHistory: true });
+        this._schemaControls.set(id, { type: 'slider', folderId: folder.title, label });
+    }
+
+    /**
+     * @private
+     */
+    _buildCheckbox(folder, id, label, initialValue, onChange) {
+        folder.addToggle(label, !!initialValue, onChange, { skipHistory: true });
+        this._schemaControls.set(id, { type: 'checkbox', folderId: folder.title, label });
+    }
+
+    /**
+     * @private
+     */
+    _buildDropdown(folder, id, label, options, initialValue, onChange) {
+        const choices = options.choices || [];
+        const dropdownOptions = choices.map(c =>
+            typeof c === 'object' ? c : { value: c, label: c }
+        );
+        folder.addDropdown(label, dropdownOptions, initialValue, onChange, { skipHistory: true });
+        this._schemaControls.set(id, { type: 'dropdown', folderId: folder.title, label });
+    }
+
+    /**
+     * @private
+     */
+    _buildColorRamp(folder, id, label, onChange) {
+        folder.addButton(label || 'Edit Color Ramp', () => {
+            onChange('open_editor');
+        });
+        this._schemaControls.set(id, { type: 'colorRamp', folderId: folder.title, label });
+    }
+
+    /**
+     * @private
+     */
+    _buildDateRange(folder, id, label, options, initialValue, onChange) {
+        const { min = 0, max = Date.now() } = options;
+        const vals = Array.isArray(initialValue) ? initialValue : [min, max];
+
+        const dateFormatter = (v) => {
+            const d = new Date(v);
+            return d.toISOString().slice(0, 10);
+        };
+
+        folder.addVec2Slider(id, label, min, max, 86400000, vals, (values) => {
+            onChange(values);
+        }, { formatter: dateFormatter, labels: ['Start', 'End'] });
+
+        this._schemaControls.set(id, { type: 'dateRange', folderId: folder.title, label });
+    }
+
+    /**
+     * @private
+     */
+    _buildVec2Slider(folder, id, label, options, initialValue, onChange, formatter) {
+        const { min = -180, max = 180, step = 0.1 } = options;
+        const vals = Array.isArray(initialValue) ? initialValue : [min, max];
+
+        folder.addVec2Slider(id, label, min, max, step, vals, (values) => {
+            onChange(values);
+        }, { formatter });
+
+        this._schemaControls.set(id, { type: 'vec2Slider', folderId: folder.title, label });
+    }
+
+    /**
+     * Read a value from dataset using a dot-path.
+     * Supports comma-separated paths for vec2 (returns array).
+     * @private
+     */
+    _readValue(dataset, valueKey, defaultValue) {
+        if (!valueKey || !dataset) return defaultValue;
+
+        // Handle comma-separated paths (vec2Slider, dateRange)
+        if (valueKey.includes(',')) {
+            const paths = valueKey.split(',');
+            const values = paths.map(p => this._resolveDotPath(dataset, p.trim()));
+            // If any value is undefined, use default
+            if (values.some(v => v === undefined)) return defaultValue;
+            return values;
+        }
+
+        const val = this._resolveDotPath(dataset, valueKey);
+        return val !== undefined ? val : defaultValue;
+    }
+
+    /**
+     * Resolve a dot-notation path on an object.
+     * @private
+     */
+    _resolveDotPath(obj, path) {
+        const parts = path.split('.');
+        let current = obj;
+        for (const part of parts) {
+            if (current == null) return undefined;
+            current = current[part];
+        }
+        return current;
+    }
+
+    /**
+     * Resolve a formatter from unit string.
+     * @private
+     */
+    _resolveFormatter(unit, step) {
+        if (!unit) return null;
+        if (FORMATTERS[unit]) return FORMATTERS[unit];
+        // For unknown units, append unit to default format
+        return (v) => {
+            const decimals = step ? (step.toString().split('.')[1]?.length || 0) : 2;
+            return v.toFixed(decimals) + ' ' + unit;
+        };
+    }
+}
+
+export default ControlFactory;

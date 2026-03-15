@@ -68,6 +68,7 @@ const DEFAULT_MENUS = {
             { id: 'save-as', label: 'Save As...', action: 'file:save-as', shortcut: 'Ctrl+Shift+S' },
             { type: 'separator' },
             { id: 'import', label: 'Import Data...', action: 'file:import', shortcut: 'Ctrl+I' },
+            { id: 'erddap', label: 'Connect to ERDDAP...', action: 'file:erddap' },
             { id: 'export', label: 'Export...', action: 'file:export', shortcut: 'Ctrl+E' },
             { type: 'separator' },
             { id: 'close', label: 'Close', action: 'file:close', shortcut: 'Ctrl+W' }

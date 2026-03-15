@@ -4,35 +4,82 @@
 PRISM (Platform for Real-time Interactive Scientific Multi-dimensional visualization) is a WebGL-based 3D volumetric data visualization application built with Three.js.
 
 ## Testing Protocol
-When implementing new features or fixing bugs in HTML5/JavaScript code:
 
-1. **Always test with Playwright MCP** after making changes:
-   - Navigate to `http://localhost/prism/prism-app.html`
-   - Wait for the application to fully load (splash screen to disappear)
-   - Check console messages for errors using `browser_console_messages`
-   - Take screenshots to verify visual changes when relevant
+### Automated Test Suite (`@playwright/test`)
+PRISM uses Playwright for automated UI/integration testing. **Always run tests after making changes.**
 
-2. **Console checking workflow**:
-   - After any code change that affects rendering or UI, use Playwright to reload the page
-   - Review console output for JavaScript errors, warnings, or failed resource loads
-   - Fix any errors found before asking the user to verify
+```bash
+npm test                  # Run all 40 tests (smoke + controls + panels)
+npm run test:smoke        # 5 smoke tests (app loads, globals exist)
+npm run test:controls     # 23 control tests (schema-driven UI per dataset type)
+npm run test:panels       # 12 panel tests (ERDDAP, docking system)
+npm run test:report       # Open HTML test report
+```
 
-3. **Common test scenarios**:
-   - New Project (File > New Project or Ctrl+N)
-   - Import Data (File > Import Data or Ctrl+I) with `data/sat_world.bin`
-   - Outliner panel (F5) for dataset management
-   - History panel (Ctrl+H) for undo/redo
-   - Projection switching (Planar/Spherical)
-   - Visibility toggles in Outliner
+**Prerequisites**: XAMPP Apache must be running (serves app at `http://localhost/prism/`). Chromium browser installed via `npx playwright install chromium`.
+
+### Test Directory Structure
+```
+tests/
+├── fixtures/
+│   └── prism-app.fixture.mjs   # Shared fixture: navigates, waits for init, collects errors
+├── helpers/
+│   ├── app-helpers.mjs          # Reusable evaluate helpers (activateDataset, getVisibleFolders, etc.)
+│   └── known-errors.mjs         # Known error patterns to filter (lz4, ResizeObserver, favicon)
+├── smoke/                       # App initialization tests
+├── controls/                    # Schema-driven control tests per dataset type
+│   ├── global-controls.spec.mjs
+│   ├── volume-controls.spec.mjs
+│   ├── dem-controls.spec.mjs
+│   ├── coastline-controls.spec.mjs
+│   ├── tracking-controls.spec.mjs
+│   └── rapid-switching.spec.mjs
+└── panels/                      # Dockable panel tests
+    ├── erddap-panel.spec.mjs
+    └── docking.spec.mjs
+```
+
+### Adding a New Test
+1. Create `tests/<category>/your-test.spec.mjs`
+2. Import the shared fixture: `import { test, expect } from '../fixtures/prism-app.fixture.mjs';`
+3. Use `prismPage` (not `page`) — it provides a fully-loaded PRISM page with console error collection
+4. Use helpers from `app-helpers.mjs` for common operations (dataset switching, folder inspection)
+5. Run `npm test` to verify
+
+### Shared Fixture (`prismPage`)
+- Navigates to `/prism/prism-app.html`
+- Waits for `APP.controlPanel`, `APP.volumeDatasetId`, `APP.trackingDatasetId`, `APP.gebcoDatasetId` to exist (30s timeout)
+- Collects console errors into `page._prismConsoleErrors`
+- After each test, logs unexpected errors (filtered through `known-errors.mjs`)
+
+### Visual / Rendering Testing
+Automated tests verify structural correctness (folders, controls, panels exist with right content). **Visual and rendering concerns require manual verification** by the user in a live browser — the test suite cannot assess look-and-feel, shader output, or interaction ergonomics.
+
+### Common Manual Test Scenarios
+- New Project (File > New Project or Ctrl+N)
+- Import Data (File > Import Data or Ctrl+I) with `data/sat_world.bin`
+- Outliner panel (F5) for dataset management
+- History panel (Ctrl+H) for undo/redo
+- Projection switching (Planar/Spherical)
+- Visibility toggles in Outliner
 
 ## Key Files
-- `prism-app.html` - Main application entry point
-- `src/project/` - Project/Dataset management system
+- `prism-app.html` - Main application entry point (bridge functions, init, event wiring)
+- `src/project/Dataset.js` - Dataset model with `getControlSchema()` and `inferControlSchema()`
+- `src/project/ProjectManager.js` - Dataset registry and active dataset management
 - `src/rendering/renderers/VolumeRenderer.js` - Volume rendering
 - `src/rendering/renderers/CoastlineRenderer.js` - Coastline overlay
+- `src/rendering/renderers/DEMTileRenderer.js` - DEM tiled renderer (GEBCO, VGG)
+- `src/ui/components/ControlPanel.js` - Visualization controls (global + dataset zones)
+- `src/ui/components/ControlFactory.js` - Schema-to-UI factory (per-dataset controls)
+- `src/ui/DockManager.js` - Dockable panel layout coordinator
+- `src/ui/mixins/DockablePanelMixin.js` - Drag/resize/dock mixin for panels
 - `src/ui/panels/OutlinerPanel.js` - Dataset browser panel
 - `src/ui/panels/HistoryPanel.js` - Undo/redo history panel
-- `src/ui/components/ControlPanel.js` - Visualization controls
+- `src/ui/panels/ERDDAPConnectorPanel.js` - ERDDAP server browser panel
+- `src/data/loaders/ERDDAPLoader.js` - ERDDAP API client
+- `playwright.config.mjs` - Test configuration
+- `tests/fixtures/prism-app.fixture.mjs` - Shared test fixture
 
 ## Shader Debugging with Spector.js
 **IMPORTANT**: When ANY rendering issue occurs (visual artifacts, incorrect output, black screen, missing geometry, wrong colors, shader errors), proactively use Spector.js to capture a frame and inspect the WebGL state before asking the user for more details.
@@ -497,11 +544,13 @@ Each control definition:
 }
 ```
 
-### DataSpec schemas implemented
-- **VOLUMETRIC_3D**: 12 controls — render mode, thresholds, opacity, lighting, ray steps, trilinear, color ramp, projection, geo clipping (lon/lat/depth)
-- **DEM_TILED**: 8 controls — render mode, opacity, elevation exaggeration, color ramp, projection, data resolution, geo clipping (lon/lat)
-- **TRACKING_DATA**: 4 controls — render mode, opacity, time range (dateRange), projection
-- **COASTLINES**: 2 controls — opacity, projection
+### DataSpec schemas (per-dataset only — global controls removed)
+- **VOLUMETRIC_3D**: 10 controls — render mode, interpolation, thresholds (min/max), threshold to material, opacity, lighting, ray steps, trilinear, color ramp
+- **DEM_TILED**: 4 controls — render mode, opacity, elevation exaggeration, color ramp
+- **TRACKING_DATA**: 3 controls — render mode, opacity, time range (dateRange)
+- **COASTLINES**: 1 control — opacity
+
+Global controls (projection, data resolution, sphere detail, geographic clipping, lasso tool) remain hard-coded in `initControlPanel()` and are always visible regardless of active dataset.
 
 ### Static inference method
 `Dataset.inferControlSchema(metadata)` takes arbitrary netCDF/ERDDAP metadata and returns a best-effort schema. Heuristics:
@@ -512,13 +561,72 @@ Each control definition:
 - Other data variables → threshold slider with auto-inferred step
 
 ### Files modified
-- **`Dataset.js`**: Added `getControlSchema()`, `static inferControlSchema(metadata)`, `static _inferStep(min, max)`
-- **`prism-app.html`**: Added `testControlSchema()` function called on startup — logs all schemas to browser console
+- **`Dataset.js`**: `getControlSchema()`, `static inferControlSchema(metadata)`, `static _inferStep(min, max)`
+- **`prism-app.html`**: `testControlSchema()` function, bridge functions, schema-driven `ACTIVE_DATASET_CHANGED` handler
 
-### TODO: ControlPanel auto-generation
-Wire `getControlSchema()` output into ControlPanel so it auto-generates folders, sliders, dropdowns, etc. from the schema. Replace hard-coded `initControlPanel()` with a schema-driven approach.
+## Schema-Driven Control Factory — DONE (session 2026-03-14)
 
-### TODO: High-detail sphere strategies
+### What was added
+`ControlFactory.js` reads `Dataset.getControlSchema()` and auto-generates ControlPanel folders/widgets for per-dataset controls. Bridges connect control value changes to app-specific logic.
+
+### Architecture: Global vs Per-Dataset Controls
+- **Global controls** (always visible, hard-coded in `initControlPanel()`):
+  - View: Camera preset, Orthographic toggle
+  - Projection: Projection dropdown, Data Resolution, Sphere Detail
+  - Display: Show Volume, Show Coastlines
+  - Geographic Clipping: Shared folder with per-layer enable checkboxes
+  - Lasso Tool
+- **Per-dataset controls** (schema-driven, rebuilt on dataset switch via ControlFactory):
+  - Rendering: render mode, interpolation, thresholds, opacity, lighting, ray steps, trilinear
+  - DEM Elevation: exaggeration
+  - Appearance: color ramp
+  - Timeline: date range (tracking data)
+
+### New files
+- **`src/ui/components/ControlFactory.js`** — Schema-to-UI factory with type handlers for slider, checkbox, dropdown, colorRamp, dateRange, vec2Slider
+- **`src/ui/panels/ERDDAPConnectorPanel.js`** — Dockable ERDDAP server browser (connect, browse, inspect variables, import)
+- **`src/data/loaders/ERDDAPLoader.js`** — ERDDAP API client (fetchCatalog, fetchDatasetInfo)
+
+### Files modified
+- **`ControlPanel.js`** (`?v=4`): Added `datasetContentElement` div, `addDatasetFolder()`, `addVec2Slider()` methods
+- **`Dataset.js`**: Schemas trimmed — removed projection, data_resolution, clip_lon, clip_lat, clip_depth (these are global controls). Added `interpolation` dropdown and `threshold_to_material` checkbox to VOLUMETRIC_3D.
+- **`MenuBar.js`**: Added "Connect to ERDDAP..." menu item under File
+- **`prism-app.html`**: Bridge functions (`createDEMBridge`, `createVolumeBridge`, `createTrackingBridge`, `createCoastlineBridge`, `createBridgeForDataset`), `syncGlobalControls()`, schema-driven `ACTIVE_DATASET_CHANGED` handler, ERDDAP panel init, removed hard-coded Volume folder and DEM Elevation folder
+
+### Bridge pattern
+```js
+function createBridgeForDataset(dataset) {
+    switch (dataset.dataSpec) {
+        case DataSpec.VOLUMETRIC_3D: return createVolumeBridge(dataset.id);
+        case DataSpec.DEM_TILED:     return createDEMBridge(dataset.id);
+        case DataSpec.TRACKING_DATA: return createTrackingBridge(dataset.id);
+        case DataSpec.COASTLINES:    return createCoastlineBridge(dataset.id);
+    }
+}
+// Bridge: { applyValue(controlId, value) { switch(controlId) { ... } } }
+```
+
+### ACTIVE_DATASET_CHANGED flow
+```
+Outliner selection → ACTIVE_DATASET_CHANGED event
+  → controlFactory.clearSchemaFolders()
+  → schema = dataset.getControlSchema()
+  → bridge = createBridgeForDataset(dataset)
+  → controlFactory.buildFromSchema(schema, dataset, bridge)
+  → syncGlobalControls(dataset) — projection dropdown, clipping checkbox, gradient editor
+```
+
+### ERDDAP Connector
+- Dockable panel: File → "Connect to ERDDAP..."
+- Server presets: NOAA CoastWatch, NOAA IOOS, EMODNET Physics, Copernicus Marine
+- Flow: Connect → Browse catalog → Select dataset → Inspect variables → Import
+- Import creates a Dataset with `inferControlSchema()`, adds to ProjectManager
+- Controls auto-generate via ControlFactory on dataset selection
+
+### Cache buster
+- ControlPanel `?v=4` (bumped from 3)
+
+### TODO (remaining): High-detail sphere strategies
 Current brute-force tessellation hits WebGL buffer limits at level 7 (Firefox) / level 8 (Chrome). To achieve higher displacement detail, investigate:
 - **LOD (Level of Detail)** — Subdivide sphere into tiles/patches, use higher tessellation only for visible/near patches
 - **Tessellation shaders** — WebGL 2.0 does not support hardware tessellation; consider WebGPU migration path

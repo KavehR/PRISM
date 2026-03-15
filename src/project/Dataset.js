@@ -285,12 +285,28 @@ export class Dataset {
                         default: 'iso'
                     },
                     {
+                        id: 'interpolation',
+                        label: 'Interpolation',
+                        type: 'dropdown',
+                        group: 'Rendering',
+                        valueKey: 'visualization.interpolation',
+                        options: {
+                            choices: [
+                                { value: 'nearest', label: 'Nearest' },
+                                { value: 'bilinear', label: 'Bilinear' },
+                                { value: 'trilinear', label: 'Trilinear' }
+                            ]
+                        },
+                        lockable: false,
+                        default: 'bilinear'
+                    },
+                    {
                         id: 'threshold_min',
                         label: 'Threshold Min',
                         type: 'slider',
                         group: 'Rendering',
                         valueKey: 'visualization.thresholdMin',
-                        options: { min: vr.min, max: vr.max, step: 0.001, unit: meta.unit || '' },
+                        options: { min: vr.min, max: vr.max, step: 0.001, unit: meta.unit || 'K' },
                         lockable: true,
                         default: 0.1
                     },
@@ -300,9 +316,19 @@ export class Dataset {
                         type: 'slider',
                         group: 'Rendering',
                         valueKey: 'visualization.thresholdMax',
-                        options: { min: vr.min, max: vr.max, step: 0.001, unit: meta.unit || '' },
+                        options: { min: vr.min, max: vr.max, step: 0.001, unit: meta.unit || 'K' },
                         lockable: true,
                         default: 0.9
+                    },
+                    {
+                        id: 'threshold_to_material',
+                        label: 'Threshold to Material',
+                        type: 'checkbox',
+                        group: 'Rendering',
+                        valueKey: 'visualization.thresholdToMaterial',
+                        options: {},
+                        lockable: false,
+                        default: false
                     },
                     {
                         id: 'opacity',
@@ -354,48 +380,6 @@ export class Dataset {
                         options: {},
                         lockable: true,
                         default: []
-                    },
-                    // --- Projection ---
-                    {
-                        id: 'projection',
-                        label: 'Projection',
-                        type: 'dropdown',
-                        group: 'Projection',
-                        valueKey: 'visualization.projection',
-                        options: { choices: apt.projections },
-                        lockable: false,
-                        default: 'planar'
-                    },
-                    // --- Geographic Clipping ---
-                    {
-                        id: 'clip_lon',
-                        label: 'Longitude',
-                        type: 'vec2Slider',
-                        group: 'Geographic Clipping',
-                        valueKey: 'clipping.geo.west,clipping.geo.east',
-                        options: { min: -180, max: 180, step: 0.1, unit: '°' },
-                        lockable: true,
-                        default: [-180, 180]
-                    },
-                    {
-                        id: 'clip_lat',
-                        label: 'Latitude',
-                        type: 'vec2Slider',
-                        group: 'Geographic Clipping',
-                        valueKey: 'clipping.geo.south,clipping.geo.north',
-                        options: { min: -90, max: 90, step: 0.1, unit: '°' },
-                        lockable: true,
-                        default: [-90, 90]
-                    },
-                    {
-                        id: 'clip_depth',
-                        label: 'Depth',
-                        type: 'vec2Slider',
-                        group: 'Geographic Clipping',
-                        valueKey: 'clipping.depth.top,clipping.depth.bottom',
-                        options: { min: bounds.depth[0], max: bounds.depth[1], step: 1, unit: 'km' },
-                        lockable: true,
-                        default: [bounds.depth[0], bounds.depth[1]]
                     }
                 ];
 
@@ -422,6 +406,7 @@ export class Dataset {
                         lockable: true,
                         default: 1.0
                     },
+                    // --- DEM Elevation ---
                     {
                         id: 'elevation_exaggeration',
                         label: 'Exaggeration',
@@ -442,53 +427,6 @@ export class Dataset {
                         options: {},
                         lockable: true,
                         default: []
-                    },
-                    // --- Projection ---
-                    {
-                        id: 'projection',
-                        label: 'Projection',
-                        type: 'dropdown',
-                        group: 'Projection',
-                        valueKey: 'visualization.projection',
-                        options: { choices: apt.projections },
-                        lockable: false,
-                        default: 'planar'
-                    },
-                    {
-                        id: 'data_resolution',
-                        label: 'Data Resolution',
-                        type: 'dropdown',
-                        group: 'Projection',
-                        valueKey: 'tileMetadata.maxZoom',
-                        options: {
-                            choices: Array.from({ length: 10 }, (_, i) => ({
-                                value: String(i),
-                                label: `Level ${i} (${256 * Math.pow(2, i)}px)`
-                            }))
-                        },
-                        lockable: false,
-                        default: '5'
-                    },
-                    // --- Geographic Clipping ---
-                    {
-                        id: 'clip_lon',
-                        label: 'Longitude',
-                        type: 'vec2Slider',
-                        group: 'Geographic Clipping',
-                        valueKey: 'clipping.geo.west,clipping.geo.east',
-                        options: { min: -180, max: 180, step: 0.1, unit: '°' },
-                        lockable: true,
-                        default: [-180, 180]
-                    },
-                    {
-                        id: 'clip_lat',
-                        label: 'Latitude',
-                        type: 'vec2Slider',
-                        group: 'Geographic Clipping',
-                        valueKey: 'clipping.geo.south,clipping.geo.north',
-                        options: { min: -90, max: 90, step: 0.1, unit: '°' },
-                        lockable: true,
-                        default: [-90, 90]
                     }
                 ];
 
@@ -531,17 +469,6 @@ export class Dataset {
                             this.trackingMetadata.timeRange?.min || 0,
                             this.trackingMetadata.timeRange?.max || Date.now()
                         ]
-                    },
-                    // --- Projection ---
-                    {
-                        id: 'projection',
-                        label: 'Projection',
-                        type: 'dropdown',
-                        group: 'Projection',
-                        valueKey: 'visualization.projection',
-                        options: { choices: apt.projections },
-                        lockable: false,
-                        default: 'planar'
                     }
                 ];
 
@@ -556,16 +483,6 @@ export class Dataset {
                         options: { min: 0, max: 1, step: 0.01, unit: '' },
                         lockable: true,
                         default: 1.0
-                    },
-                    {
-                        id: 'projection',
-                        label: 'Projection',
-                        type: 'dropdown',
-                        group: 'Projection',
-                        valueKey: 'visualization.projection',
-                        options: { choices: apt.projections },
-                        lockable: false,
-                        default: 'planar'
                     }
                 ];
 

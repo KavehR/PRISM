@@ -1,0 +1,41 @@
+import { defineConfig } from '@playwright/test';
+
+const isCI = !!process.env.CI;
+
+export default defineConfig({
+    testDir: './tests',
+    fullyParallel: true,
+    forbidOnly: isCI,
+    retries: isCI ? 1 : 0,
+    workers: isCI ? 2 : 3,
+    timeout: 60000,
+
+    reporter: [
+        ['list'],
+        ['html', { open: 'never', outputFolder: 'test-report' }]
+    ],
+
+    outputDir: './test-results',
+
+    use: {
+        baseURL: isCI ? 'http://localhost:8080' : 'http://localhost',
+        screenshot: 'only-on-failure',
+        trace: 'retain-on-failure',
+        viewport: { width: 1280, height: 720 },
+        headless: true,
+    },
+
+    projects: [
+        {
+            name: 'chromium',
+            use: { browserName: 'chromium' },
+        },
+    ],
+
+    // In CI, auto-start http-server to serve the app
+    webServer: isCI ? {
+        command: 'npx http-server . -p 8080 -c-1',
+        port: 8080,
+        reuseExistingServer: false,
+    } : undefined,
+});

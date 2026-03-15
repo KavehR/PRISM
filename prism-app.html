@@ -292,10 +292,12 @@
         // PRISM UI
         import { SplashScreen } from './src/ui/components/SplashScreen.js';
         import { MenuBar } from './src/ui/components/MenuBar.js';
-        import { ControlPanel } from './src/ui/components/ControlPanel.js?v=3';
+        import { ControlPanel } from './src/ui/components/ControlPanel.js?v=4';
+        import { ControlFactory } from './src/ui/components/ControlFactory.js';
         import { PerformanceMonitor } from './src/ui/components/PerformanceMonitor.js?v=4';
         import { HistoryPanel } from './src/ui/panels/HistoryPanel.js';
         import { OutlinerPanel } from './src/ui/panels/OutlinerPanel.js';
+        import { ERDDAPConnectorPanel, ERDDAPConnectorEvents } from './src/ui/panels/ERDDAPConnectorPanel.js';
         import { DockManager } from './src/ui/DockManager.js';
         import { applyDockableBehavior } from './src/ui/mixins/DockablePanelMixin.js';
 
@@ -329,6 +331,8 @@
         // Expose APP globally for debugging
         window.APP = window.APP || {};
         const APP = window.APP;
+        // Expose projectManager globally for testing/debugging
+        window.projectManager = projectManager;
         Object.assign(APP, {
             renderer: null,
             scene: null,
@@ -2223,70 +2227,8 @@
                 }
             });
 
-            // DEM Elevation folder (visible only when a DEM dataset is active)
-            const elevFolder = APP.controlPanel.addFolder('DEM Elevation', true);
-            elevFolder.element.style.display = 'none'; // hidden until DEM selected
-            elevFolder.addSlider('Exaggeration', 0.1, 50, 0.1, 1.0, (value) => {
-                const activeId = projectManager ? projectManager.activeDatasetId : null;
-                if (activeId === APP.gebcoDatasetId && APP.demRendererGEBCO) {
-                    APP.demRendererGEBCO.setElevationExaggeration(value);
-                } else if (activeId === APP.vggDatasetId && APP.demRendererVGG) {
-                    APP.demRendererVGG.setElevationExaggeration(value);
-                }
-            }, (v) => v.toFixed(1) + 'x', { skipHistory: true });
-
-            // Volume folder
-            const volFolder = APP.controlPanel.addFolder('Volume', true);
-            volFolder.addDropdown('Render Mode', ['ISO Surface', 'MIP'], 'ISO Surface', (value) => {
-                const mode = value === 'ISO Surface' ? 'iso' : 'mip';
-                if (APP.volumeRenderer) APP.volumeRenderer.setRenderMode(mode);
-            });
-            volFolder.addDropdown('Interpolation', ['Nearest', 'Bilinear', 'Trilinear'], 'Bilinear', (value) => {
-                const mode = value.toLowerCase();
-                if (APP.volumeRenderer) {
-                    // Update both planar and spherical textures
-                    APP.volumeRenderer.setInterpolation(mode, APP.volumeTexture);
-                    if (APP.sphericalTexture) {
-                        APP.volumeRenderer.setInterpolation(mode, APP.sphericalTexture);
-                    }
-                }
-                log.info('Interpolation mode:', mode);
-            });
-            // Kelvin formatter for threshold sliders: converts 0-1 to -400K to +400K
-            const kelvinFormatter = (v) => {
-                const kelvin = -400 + (v * 800);
-                return `${kelvin >= 0 ? '+' : ''}${Math.round(kelvin)}K`;
-            };
-            volFolder.addSlider('Threshold Min', 0, 1, 0.01, 0.1, (value) => {
-                APP.rangeMin = value;
-                if (APP.volumeRenderer) APP.volumeRenderer.setRangeMin(value);
-                updateTemperatureLabels();
-            }, kelvinFormatter);
-            volFolder.addSlider('Threshold Max', 0, 1, 0.01, 0.9, (value) => {
-                APP.rangeMax = value;
-                if (APP.volumeRenderer) APP.volumeRenderer.setRangeMax(value);
-                updateTemperatureLabels();
-            }, kelvinFormatter);
-            volFolder.addToggle('Threshold to Material', false, (value) => {
-                APP.thresholdToMaterial = value;
-                if (APP.volumeRenderer) APP.volumeRenderer.setThresholdToMaterial(value);
-                updateTemperatureLabels();
-            });
-            volFolder.addSlider('Opacity', 0, 1, 0.01, 0.8, (value) => {
-                if (APP.volumeRenderer && APP.volumeRenderer.materialPlanar) {
-                    APP.volumeRenderer.materialPlanar.uniforms.opacity.value = value;
-                }
-            });
-            volFolder.addSlider('Lighting', 0, 1, 0.01, 1.0, (value) => {
-                if (APP.volumeRenderer) {
-                    APP.volumeRenderer.setLightingIntensity(value);
-                }
-            });
-            volFolder.addSlider('Ray Steps', 50, 500, 1, 300, (value) => {
-                if (APP.volumeRenderer) {
-                    APP.volumeRenderer.setSteps(value);
-                }
-            });
+            // Initialize ControlFactory for schema-driven per-dataset controls
+            APP.controlFactory = new ControlFactory(APP.controlPanel);
 
             // Display folder
             const dispFolder = APP.controlPanel.addFolder('Display', true);
@@ -2482,6 +2424,207 @@
         }
 
         // ====================================================================
+        // SCHEMA-DRIVEN BRIDGE FUNCTIONS
+        // ====================================================================
+
+        /**
+         * Create a bridge for DEM_TILED datasets (GEBCO / VGG).
+         * Maps schema control IDs to renderer method calls.
+         */
+        function createDEMBridge(datasetId) {
+            return {
+                applyValue(controlId, value) {
+                    const dem = (datasetId === APP.gebcoDatasetId)
+                        ? APP.demRendererGEBCO : APP.demRendererVGG;
+                    if (!dem) return;
+
+                    switch (controlId) {
+                        case 'render_mode':
+                            // DEM render mode (surface/wireframe) — future
+                            log.info('DEM render mode:', value);
+                            break;
+                        case 'opacity':
+                            if (dem.setOpacity) dem.setOpacity(value);
+                            break;
+                        case 'elevation_exaggeration':
+                            dem.setElevationExaggeration(value);
+                            break;
+                        case 'color_ramp':
+                            // Open gradient editor for this DEM
+                            if (typeof loadGradientForDEM === 'function') {
+                                loadGradientForDEM(dem);
+                            }
+                            break;
+                    }
+                }
+            };
+        }
+
+        /**
+         * Create a bridge for VOLUMETRIC_3D datasets.
+         */
+        function createVolumeBridge(datasetId) {
+            return {
+                applyValue(controlId, value) {
+                    switch (controlId) {
+                        case 'render_mode': {
+                            const mode = value;
+                            if (APP.volumeRenderer) APP.volumeRenderer.setRenderMode(mode);
+                            break;
+                        }
+                        case 'interpolation': {
+                            const mode = value;
+                            if (APP.volumeRenderer) {
+                                APP.volumeRenderer.setInterpolation(mode, APP.volumeTexture);
+                                if (APP.sphericalTexture) {
+                                    APP.volumeRenderer.setInterpolation(mode, APP.sphericalTexture);
+                                }
+                            }
+                            log.info('Interpolation mode:', mode);
+                            break;
+                        }
+                        case 'threshold_min':
+                            APP.rangeMin = value;
+                            if (APP.volumeRenderer) APP.volumeRenderer.setRangeMin(value);
+                            if (typeof updateTemperatureLabels === 'function') updateTemperatureLabels();
+                            break;
+                        case 'threshold_max':
+                            APP.rangeMax = value;
+                            if (APP.volumeRenderer) APP.volumeRenderer.setRangeMax(value);
+                            if (typeof updateTemperatureLabels === 'function') updateTemperatureLabels();
+                            break;
+                        case 'threshold_to_material':
+                            APP.thresholdToMaterial = value;
+                            if (APP.volumeRenderer) APP.volumeRenderer.setThresholdToMaterial(value);
+                            if (typeof updateTemperatureLabels === 'function') updateTemperatureLabels();
+                            break;
+                        case 'opacity':
+                            if (APP.volumeRenderer && APP.volumeRenderer.materialPlanar) {
+                                APP.volumeRenderer.materialPlanar.uniforms.opacity.value = value;
+                            }
+                            break;
+                        case 'lighting':
+                            if (APP.volumeRenderer) APP.volumeRenderer.setLightingIntensity(value);
+                            break;
+                        case 'ray_steps':
+                            if (APP.volumeRenderer) APP.volumeRenderer.setSteps(value);
+                            break;
+                        case 'trilinear':
+                            if (APP.volumeRenderer) {
+                                // Trilinear is handled via interpolation mode
+                                log.info('Trilinear filtering:', value);
+                            }
+                            break;
+                        case 'color_ramp':
+                            // Open gradient editor for volume
+                            if (typeof restoreVolumeGradient === 'function') {
+                                restoreVolumeGradient();
+                            }
+                            break;
+                    }
+                }
+            };
+        }
+
+        /**
+         * Create a bridge for TRACKING_DATA datasets.
+         */
+        function createTrackingBridge(datasetId) {
+            return {
+                applyValue(controlId, value) {
+                    switch (controlId) {
+                        case 'render_mode':
+                            if (APP.trackingRenderer) {
+                                log.info('Tracking render mode:', value);
+                            }
+                            break;
+                        case 'opacity':
+                            if (APP.trackingRenderer) {
+                                log.info('Tracking opacity:', value);
+                            }
+                            break;
+                        case 'time_range':
+                            if (APP.timelinePanel && Array.isArray(value)) {
+                                log.info('Tracking time range:', value);
+                            }
+                            break;
+                    }
+                }
+            };
+        }
+
+        /**
+         * Create a bridge for COASTLINES datasets.
+         */
+        function createCoastlineBridge(datasetId) {
+            return {
+                applyValue(controlId, value) {
+                    switch (controlId) {
+                        case 'opacity':
+                            if (APP.coastlineRenderer) {
+                                // Coastline opacity — may need renderer method
+                                log.info('Coastline opacity:', value);
+                            }
+                            break;
+                    }
+                }
+            };
+        }
+
+        /**
+         * Dispatcher: create the appropriate bridge for a dataset.
+         */
+        function createBridgeForDataset(dataset) {
+            switch (dataset.dataSpec) {
+                case DataSpec.VOLUMETRIC_3D: return createVolumeBridge(dataset.id);
+                case DataSpec.DEM_TILED:     return createDEMBridge(dataset.id);
+                case DataSpec.TRACKING_DATA: return createTrackingBridge(dataset.id);
+                case DataSpec.COASTLINES:    return createCoastlineBridge(dataset.id);
+                default:                     return { applyValue() {} };
+            }
+        }
+
+        /**
+         * Sync global controls (projection, clipping, gradient editor) for the active dataset.
+         * Replaces the old updateForDataset() approach.
+         */
+        function syncGlobalControls(dataset) {
+            if (!dataset || !APP.controlPanel) return;
+
+            const aptitudes = dataset.getVisualizationAptitudes();
+
+            // Update projection dropdown options
+            APP.controlPanel._updateDropdownOptions('Projection', aptitudes.projections.map(p => p.label));
+
+            // Show/hide Lasso Tool based on aptitudes
+            const lassoFolder = APP.controlPanel.getFolder('Lasso Tool');
+            if (lassoFolder) {
+                lassoFolder.element.style.display = aptitudes.supportsLasso ? '' : 'none';
+            }
+
+            // Sync clipping header checkbox
+            const clipFolder = APP.controlPanel.getFolder('Geographic Clipping');
+            if (clipFolder) {
+                let checked = true;
+                const datasetId = dataset.id;
+                if (datasetId === APP.volumeDatasetId) checked = APP.clipping.enableVolume;
+                else if (datasetId === APP.gebcoDatasetId) checked = APP.clipping.enableGEBCO;
+                else if (datasetId === APP.vggDatasetId) checked = APP.clipping.enableVGG;
+                else if (datasetId === APP.coastlineDatasetId) checked = APP.clipping.enableCoastlines;
+                clipFolder.setHeaderCheckboxValue(checked);
+            }
+
+            // Switch gradient editor between DEM and volume
+            if (dataset.id === APP.gebcoDatasetId && APP.demRendererGEBCO) {
+                if (typeof loadGradientForDEM === 'function') loadGradientForDEM(APP.demRendererGEBCO);
+            } else if (dataset.id === APP.vggDatasetId && APP.demRendererVGG) {
+                if (typeof loadGradientForDEM === 'function') loadGradientForDEM(APP.demRendererVGG);
+            } else {
+                if (typeof restoreVolumeGradient === 'function') restoreVolumeGradient();
+            }
+        }
+
+        // ====================================================================
         // MENU BAR
         // ====================================================================
         function initMenuBar() {
@@ -2519,6 +2662,12 @@
 
                 case 'file:import':
                     openFileImport();
+                    break;
+
+                case 'file:erddap':
+                    if (APP.erddapPanel) {
+                        APP.erddapPanel.toggle();
+                    }
                     break;
 
                 case 'window:fullscreen':
@@ -2688,6 +2837,21 @@
             APP.dockManager.registerPanel(APP.outlinerPanel);
             applyDockableBehavior(APP.outlinerPanel, APP.dockManager);
             // Outliner starts floating (not docked)
+
+            // Initialize ERDDAP Connector Panel
+            APP.erddapPanel = new ERDDAPConnectorPanel(document.body, {
+                onImport: (dataset, schema) => {
+                    // Add imported dataset to project
+                    if (projectManager) {
+                        projectManager.addDataset(dataset);
+                        projectManager.setActiveDataset(dataset.id);
+                        log.info('ERDDAP dataset added to project:', dataset.name);
+                    }
+                }
+            });
+            APP.dockManager.registerPanel(APP.erddapPanel);
+            applyDockableBehavior(APP.erddapPanel, APP.dockManager);
+            // ERDDAP panel starts hidden (floating)
 
             log.info('DockManager initialized');
         }
@@ -3256,52 +3420,25 @@
                 }
             });
 
-            // Listen for active dataset change to update UI
+            // Listen for active dataset change to update UI (schema-driven)
             eventBus.on(ProjectEvents.ACTIVE_DATASET_CHANGED, ({ datasetId }) => {
                 log.info('Active dataset changed:', datasetId);
 
                 const dataset = projectManager.getDataset(datasetId);
-                if (dataset) {
-                    // Update control panel for the new dataset
-                    if (APP.controlPanel) {
-                        APP.controlPanel.updateForDataset(dataset);
-                    }
+                if (!dataset) return;
 
-                    // History panel will auto-update via its own event listener
+                // Schema-driven: rebuild per-dataset controls
+                if (APP.controlFactory) {
+                    const bridge = createBridgeForDataset(dataset);
+                    APP.controlFactory.clearSchemaFolders();
+
+                    // Use inferred schema if available (ERDDAP imports), otherwise standard schema
+                    const schema = dataset._inferredSchema || dataset.getControlSchema();
+                    APP.controlFactory.buildFromSchema(schema, dataset, bridge);
                 }
 
-                // Show/hide DEM Elevation folder and sync slider to active DEM layer
-                const elevFolder = APP.controlPanel ? APP.controlPanel.getFolder('DEM Elevation') : null;
-                if (elevFolder) {
-                    const isDEM = (datasetId === APP.gebcoDatasetId || datasetId === APP.vggDatasetId);
-                    elevFolder.element.style.display = isDEM ? '' : 'none';
-                    if (isDEM) {
-                        const dem = (datasetId === APP.gebcoDatasetId) ? APP.demRendererGEBCO : APP.demRendererVGG;
-                        if (dem) {
-                            APP.controlPanel.setValue('Exaggeration', dem._elevationExaggeration);
-                        }
-                    }
-                }
-
-                // Sync Geographic Clipping header checkbox to the newly selected layer
-                const clipFolder = APP.controlPanel ? APP.controlPanel.getFolder('Geographic Clipping') : null;
-                if (clipFolder) {
-                    let checked = true;
-                    if (datasetId === APP.volumeDatasetId) checked = APP.clipping.enableVolume;
-                    else if (datasetId === APP.gebcoDatasetId) checked = APP.clipping.enableGEBCO;
-                    else if (datasetId === APP.vggDatasetId) checked = APP.clipping.enableVGG;
-                    else if (datasetId === APP.coastlineDatasetId) checked = APP.clipping.enableCoastlines;
-                    clipFolder.setHeaderCheckboxValue(checked);
-                }
-
-                // Switch gradient editor between DEM elevation and volume temperature
-                if (datasetId === APP.gebcoDatasetId && APP.demRendererGEBCO) {
-                    loadGradientForDEM(APP.demRendererGEBCO);
-                } else if (datasetId === APP.vggDatasetId && APP.demRendererVGG) {
-                    loadGradientForDEM(APP.demRendererVGG);
-                } else {
-                    restoreVolumeGradient();
-                }
+                // Sync global controls (projection, clipping, gradient editor, lasso)
+                syncGlobalControls(dataset);
             });
 
             // Listen for dataset visibility changes

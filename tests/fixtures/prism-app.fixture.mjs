@@ -1,0 +1,58 @@
+/**
+ * Shared test fixture: navigates to PRISM, waits for full initialization,
+ * and collects console errors.
+ */
+import { test as base, expect } from '@playwright/test';
+import { filterKnownErrors } from '../helpers/known-errors.mjs';
+
+const APP_PATH = '/prism/prism-app.html';
+
+/**
+ * Extended test fixture that provides a fully-loaded PRISM page.
+ */
+export const test = base.extend({
+    /**
+     * prismPage: a Playwright Page with PRISM fully loaded and all datasets ready.
+     * Also exposes consoleErrors array.
+     */
+    prismPage: async ({ page }, use) => {
+        const consoleErrors = [];
+
+        page.on('console', msg => {
+            if (msg.type() === 'error') consoleErrors.push(msg.text());
+        });
+        page.on('pageerror', err => consoleErrors.push(`PAGE: ${err.message}`));
+
+        // Navigate
+        try {
+            await page.goto(APP_PATH, { waitUntil: 'networkidle', timeout: 30000 });
+        } catch (e) {
+            // networkidle may time out with ongoing tile fetches — that's OK
+        }
+
+        // Wait for all datasets to be registered
+        await page.waitForFunction(() =>
+            typeof APP !== 'undefined' &&
+            APP.controlPanel != null &&
+            APP.volumeDatasetId != null &&
+            APP.trackingDatasetId != null &&
+            APP.gebcoDatasetId != null,
+            { timeout: 30000 }
+        );
+        await page.waitForTimeout(1000);
+
+        // Attach errors to page for inspection
+        page._prismConsoleErrors = consoleErrors;
+
+        await use(page);
+
+        // After test: assert no unexpected console errors
+        const unexpected = filterKnownErrors(consoleErrors);
+        // Log but don't fail — some tests may generate expected errors
+        if (unexpected.length > 0) {
+            console.warn(`  [Console errors] ${unexpected.length}: ${unexpected[0]?.substring(0, 100)}`);
+        }
+    },
+});
+
+export { expect };

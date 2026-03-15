@@ -6,7 +6,11 @@
   "type": "module",
   "scripts": {
     "dev": "http-server -p 8080 -c-1",
-    "test": "echo \"Error: no test specified\" && exit 1",
+    "test": "npx playwright test",
+    "test:smoke": "npx playwright test tests/smoke/",
+    "test:controls": "npx playwright test tests/controls/",
+    "test:panels": "npx playwright test tests/panels/",
+    "test:report": "npx playwright show-report",
     "lint": "eslint src/**/*.js",
     "format": "prettier --write \"src/**/*.{js,json,md}\"",
     "build": "webpack --mode production",
@@ -38,6 +42,7 @@
   },
   "homepage": "https://github.com/YOUR-USERNAME/prism#readme",
   "devDependencies": {
+    "@playwright/test": "^1.58.2",
     "@rollup/plugin-commonjs": "^25.0.7",
     "@rollup/plugin-node-resolve": "^15.2.3",
     "@rollup/plugin-terser": "^0.4.4",
