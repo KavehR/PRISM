@@ -1,0 +1,10 @@
+libs/
+node_modules/
+three.js-master/
+test-results/
+test-report/
+dist/
+data/
+*.bin
+*.png
+*.jpg

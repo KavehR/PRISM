@@ -1,0 +1,31 @@
+{
+    "env": {
+        "browser": true,
+        "es2022": true
+    },
+    "parserOptions": {
+        "ecmaVersion": 2022,
+        "sourceType": "module"
+    },
+    "rules": {
+        "no-undef": "warn",
+        "no-unused-vars": ["warn", { "argsIgnorePattern": "^_" }],
+        "no-redeclare": "error",
+        "eqeqeq": ["warn", "smart"],
+        "no-eval": "error",
+        "no-implied-eval": "error"
+    },
+    "globals": {
+        "THREE": "readonly",
+        "APP": "readonly",
+        "projectManager": "readonly"
+    },
+    "ignorePatterns": [
+        "libs/",
+        "node_modules/",
+        "three.js-master/",
+        "test-results/",
+        "test-report/",
+        "dist/"
+    ]
+}
