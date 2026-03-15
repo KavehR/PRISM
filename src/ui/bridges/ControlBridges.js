@@ -151,7 +151,7 @@ export function createCoastlineBridge(app, datasetId) {
             switch (controlId) {
                 case 'opacity':
                     if (app.coastlineRenderer) {
-                        log.info('Coastline opacity:', value);
+                        app.coastlineRenderer.setOpacity(value);
                     }
                     break;
             }
