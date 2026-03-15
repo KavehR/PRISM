@@ -109,6 +109,19 @@ bridge.applyValue('opacity', 0.5);
 - **Global** (always visible): View, Projection, Geographic Clipping, Lasso Tool
 - **Per-dataset** (rebuilt on switch): Rendering, DEM Elevation, Appearance, Timeline
 
+### Keyboard Shortcuts
+
+Panel toggles use plain digit keys (1-4) with Ctrl+Shift fallback:
+
+| Key | Panel |
+|-----|-------|
+| 1 / Ctrl+Shift+1 | Outliner |
+| 2 / Ctrl+Shift+2 | History |
+| 3 / Ctrl+Shift+3 | Performance Monitor |
+| 4 / Ctrl+Shift+4 | ERDDAP Connector |
+
+Both alpha and numpad digits work (uses `e.code` for physical key detection). Plain digits are skipped when typing in input fields; Ctrl+Shift always fires. **Never use F-keys or Ctrl+letter shortcuts** — they conflict with browser defaults across Chrome/Firefox/Opera.
+
 ### Dockable Panels
 
 Any panel can be made dockable by exposing `{ panelId, panelElement, headerElement, dockWidth, dockHeight }` and calling:
