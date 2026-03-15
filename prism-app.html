@@ -4,18 +4,6 @@
     <title>PRISM - Scientific Visualization Platform</title>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, user-scalable=no, minimum-scale=1.0, maximum-scale=1.0">
-    <!-- Import Map: centralized cache-busting for ES modules -->
-    <script type="importmap">
-    {
-        "imports": {
-            "./src/ui/components/ControlPanel.js":       "./src/ui/components/ControlPanel.js?v=5",
-            "./src/ui/components/PerformanceMonitor.js":  "./src/ui/components/PerformanceMonitor.js?v=5",
-            "./src/rendering/renderers/VolumeRenderer.js":"./src/rendering/renderers/VolumeRenderer.js?v=15",
-            "./src/ui/tools/LassoTool.js":               "./src/ui/tools/LassoTool.js?v=42",
-            "./src/rendering/renderers/DEMTileRenderer.js":"./src/rendering/renderers/DEMTileRenderer.js?v=35"
-        }
-    }
-    </script>
     <link rel="stylesheet" href="src/ui/styles/main.css">
     <link rel="stylesheet" href="./libs/grapick-master/dist/grapick.min.css">
     <!-- jQuery UI CSS for draggable/resizable panels -->
@@ -280,11 +268,17 @@
     <script src="./libs/jquery/jquery-ui-1.12.1.custom/jquery-ui.min.js"></script>
     <script src="./libs/fancytree-master/dist/jquery.fancytree-all-deps.min.js"></script>
 
+    <!-- Single import map: Three.js resolution + cache-busting for PRISM modules -->
     <script type="importmap">
     {
         "imports": {
             "three": "./libs/three.js-master/build/three.module.min.js",
-            "three/addons/": "./libs/three.js-master/examples/jsm/"
+            "three/addons/": "./libs/three.js-master/examples/jsm/",
+            "./src/ui/components/ControlPanel.js":        "./src/ui/components/ControlPanel.js?v=5",
+            "./src/ui/components/PerformanceMonitor.js":  "./src/ui/components/PerformanceMonitor.js?v=5",
+            "./src/rendering/renderers/VolumeRenderer.js":"./src/rendering/renderers/VolumeRenderer.js?v=15",
+            "./src/ui/tools/LassoTool.js":                "./src/ui/tools/LassoTool.js?v=42",
+            "./src/rendering/renderers/DEMTileRenderer.js":"./src/rendering/renderers/DEMTileRenderer.js?v=35"
         }
     }
     </script>
