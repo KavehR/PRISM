@@ -170,7 +170,7 @@ SphereGeometry UV (uv.x, uv.y)  where uv.y=1 north, uv.y=0 south
 - **No per-mode caching**: Removed `_globeTexture`/`_planarTexture` caching approach — was fundamentally broken because `_updateSnapshotResolution` recreated the plane mesh geometry, creating size mismatches.
 - Globe uses planeSize=1024 (zoom 2), planar uses planeSize=4096 (zoom 8) — completely independent
 - `setProjection('planar')` triggers fresh `renderTiles()` if no planar data exists (handles reveal-in-spherical-first scenario)
-- Cache buster: DEMTileRenderer at `?v=34`, ControlPanel at `?v=3`, VolumeRenderer at `?v=14`
+- Cache busting: Centralized via `<script type="importmap">` in `<head>` of prism-app.html. Bump version numbers there (not in import statements).
 
 ## Data Resolution Control — DONE (sessions 2026-03-04b, 2026-03-05)
 
