@@ -2103,11 +2103,30 @@
         }
 
         function onKeyDown(e) {
-            // F4 toggles Performance Monitor
-            if (e.key === 'F4') {
-                e.preventDefault();
-                if (APP.perfMonitor) APP.perfMonitor.toggle();
-                return;
+            // Panel toggle shortcuts (1-4) — skip when typing in input fields
+            if (!e.ctrlKey && !e.altKey && !e.metaKey) {
+                const tag = e.target.tagName;
+                const isInput = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target.isContentEditable;
+                if (!isInput) {
+                    switch (e.key) {
+                        case '1':
+                            e.preventDefault();
+                            if (APP.outlinerPanel) APP.outlinerPanel.toggle();
+                            return;
+                        case '2':
+                            e.preventDefault();
+                            if (APP.historyPanel) APP.historyPanel.toggle();
+                            return;
+                        case '3':
+                            e.preventDefault();
+                            if (APP.perfMonitor) APP.perfMonitor.toggle();
+                            return;
+                        case '4':
+                            e.preventDefault();
+                            if (APP.erddapPanel) APP.erddapPanel.toggle();
+                            return;
+                    }
+                }
             }
 
             if (APP.lassoTool && APP.lassoTool.isActive()) {
@@ -2565,7 +2584,7 @@
             });
             APP.perfMonitor.mount(document.body);
             APP.perfMonitor.hide(); // Hidden by default
-            log.info('PerformanceMonitor initialized (press F4 or Windows > Performance Monitor to show)');
+            log.info('PerformanceMonitor initialized (press 3 or Windows > Performance Monitor to show)');
         }
 
         // ====================================================================
@@ -2573,15 +2592,7 @@
         // ====================================================================
         function initHistoryPanel() {
             APP.historyPanel = new HistoryPanel(document.body);
-            log.info('HistoryPanel initialized (press Ctrl+H or Windows > History to show)');
-
-            // Add keyboard shortcut Ctrl+H
-            document.addEventListener('keydown', (e) => {
-                if (e.ctrlKey && e.key === 'h') {
-                    e.preventDefault();
-                    APP.historyPanel.toggle();
-                }
-            });
+            log.info('HistoryPanel initialized (press 2 or Windows > History to show)');
         }
 
         // ====================================================================
@@ -2589,15 +2600,7 @@
         // ====================================================================
         function initOutlinerPanel() {
             APP.outlinerPanel = new OutlinerPanel(document.body);
-            log.info('OutlinerPanel initialized (press F5 or Windows > Outliner to show)');
-
-            // Add keyboard shortcut F5 for Outliner
-            document.addEventListener('keydown', (e) => {
-                if (e.key === 'F5') {
-                    e.preventDefault();
-                    APP.outlinerPanel.toggle();
-                }
-            });
+            log.info('OutlinerPanel initialized (press 1 or Windows > Outliner to show)');
 
             // Add keyboard shortcuts for project operations
             document.addEventListener('keydown', (e) => {

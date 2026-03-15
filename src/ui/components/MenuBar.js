@@ -36,7 +36,7 @@ const log = createLogger('MenuBar');
 export const MenuBarEvents = {
     ACTION: 'menubar:action',
     OPEN: 'menubar:open',
-    CLOSE: 'menubar:close'
+    CLOSE: 'menubar:close',
 };
 
 // ============================================================================
@@ -53,8 +53,8 @@ const DEFAULT_MENUS = {
             { id: 'preferences', label: 'Preferences...', action: 'preferences', shortcut: 'Ctrl+,' },
             { id: 'plugin-manager', label: 'Plugin Manager...', action: 'plugin-manager' },
             { type: 'separator' },
-            { id: 'check-updates', label: 'Check for Updates...', action: 'check-updates', disabled: true }
-        ]
+            { id: 'check-updates', label: 'Check for Updates...', action: 'check-updates', disabled: true },
+        ],
     },
     file: {
         id: 'file',
@@ -71,8 +71,8 @@ const DEFAULT_MENUS = {
             { id: 'erddap', label: 'Connect to ERDDAP...', action: 'file:erddap' },
             { id: 'export', label: 'Export...', action: 'file:export', shortcut: 'Ctrl+E' },
             { type: 'separator' },
-            { id: 'close', label: 'Close', action: 'file:close', shortcut: 'Ctrl+W' }
-        ]
+            { id: 'close', label: 'Close', action: 'file:close', shortcut: 'Ctrl+W' },
+        ],
     },
     edit: {
         id: 'edit',
@@ -86,8 +86,8 @@ const DEFAULT_MENUS = {
             { id: 'paste', label: 'Paste', action: 'edit:paste', shortcut: 'Ctrl+V' },
             { id: 'delete', label: 'Delete', action: 'edit:delete', shortcut: 'Del' },
             { type: 'separator' },
-            { id: 'select-all', label: 'Select All', action: 'edit:select-all', shortcut: 'Ctrl+A' }
-        ]
+            { id: 'select-all', label: 'Select All', action: 'edit:select-all', shortcut: 'Ctrl+A' },
+        ],
     },
     create: {
         id: 'create',
@@ -100,26 +100,27 @@ const DEFAULT_MENUS = {
             { id: 'create-annotation', label: 'Annotation', action: 'create:annotation' },
             { id: 'create-measurement', label: 'Measurement', action: 'create:measurement' },
             { type: 'separator' },
-            { id: 'create-animation', label: 'Animation Sequence', action: 'create:animation' }
-        ]
+            { id: 'create-animation', label: 'Animation Sequence', action: 'create:animation' },
+        ],
     },
     windows: {
         id: 'windows',
         label: 'Windows',
         items: [
-            { id: 'window-outliner', label: 'Outliner', action: 'window:outliner', shortcut: 'F5' },
-            { id: 'window-layers', label: 'Layers Panel', action: 'window:layers', shortcut: 'F1' },
-            { id: 'window-properties', label: 'Properties Panel', action: 'window:properties', shortcut: 'F2' },
-            { id: 'window-timeline', label: 'Timeline', action: 'window:timeline', shortcut: 'F3' },
-            { id: 'window-history', label: 'History', action: 'window:history', shortcut: 'Ctrl+H' },
-            { id: 'window-console', label: 'Console', action: 'window:console', shortcut: 'F12' },
+            { id: 'window-outliner', label: 'Outliner', action: 'window:outliner', shortcut: '1' },
+            { id: 'window-layers', label: 'Layers Panel', action: 'window:layers' },
+            { id: 'window-properties', label: 'Properties Panel', action: 'window:properties' },
+            { id: 'window-timeline', label: 'Timeline', action: 'window:timeline' },
+            { id: 'window-history', label: 'History', action: 'window:history', shortcut: '2' },
+            { id: 'window-console', label: 'Console', action: 'window:console' },
             { type: 'separator' },
-            { id: 'window-performance', label: 'Performance Monitor', action: 'window:performance', shortcut: 'F4' },
+            { id: 'window-performance', label: 'Performance Monitor', action: 'window:performance', shortcut: '3' },
+            { id: 'window-erddap', label: 'ERDDAP Connector', action: 'window:erddap', shortcut: '4' },
             { type: 'separator' },
             { id: 'window-fullscreen', label: 'Toggle Fullscreen', action: 'window:fullscreen', shortcut: 'F11' },
             { type: 'separator' },
-            { id: 'window-reset', label: 'Reset Layout', action: 'window:reset-layout' }
-        ]
+            { id: 'window-reset', label: 'Reset Layout', action: 'window:reset-layout' },
+        ],
     },
     about: {
         id: 'about',
@@ -132,9 +133,9 @@ const DEFAULT_MENUS = {
             { id: 'github', label: 'GitHub Repository', action: 'about:github' },
             { id: 'report-issue', label: 'Report Issue...', action: 'about:report-issue' },
             { type: 'separator' },
-            { id: 'about-dialog', label: 'About PRISM', action: 'about:dialog' }
-        ]
-    }
+            { id: 'about-dialog', label: 'About PRISM', action: 'about:dialog' },
+        ],
+    },
 };
 
 // ============================================================================
@@ -151,7 +152,7 @@ export class MenuBar {
     constructor(options = {}) {
         this.options = {
             logoUrl: options.logoUrl || 'logo/prism_logo_64x64.png',
-            menus: { ...DEFAULT_MENUS, ...options.menus }
+            menus: { ...DEFAULT_MENUS, ...options.menus },
         };
 
         /**
@@ -367,7 +368,7 @@ export class MenuBar {
      */
     _closeAllMenus() {
         const openItems = this.element.querySelectorAll('.prism-menu-item.open');
-        openItems.forEach(item => item.classList.remove('open'));
+        openItems.forEach((item) => item.classList.remove('open'));
 
         if (this.openMenuId !== null) {
             eventBus.emit(MenuBarEvents.CLOSE, { menuId: this.openMenuId });

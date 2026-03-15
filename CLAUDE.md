@@ -58,8 +58,9 @@ Automated tests verify structural correctness (folders, controls, panels exist w
 ### Common Manual Test Scenarios
 - New Project (File > New Project or Ctrl+N)
 - Import Data (File > Import Data or Ctrl+I) with `data/sat_world.bin`
-- Outliner panel (F5) for dataset management
-- History panel (Ctrl+H) for undo/redo
+- Outliner panel (1) for dataset management
+- History panel (2) for undo/redo
+- Performance Monitor (3), ERDDAP Connector (4)
 - Projection switching (Planar/Spherical)
 - Visibility toggles in Outliner
 
@@ -115,11 +116,14 @@ Automated tests verify structural correctness (folders, controls, panels exist w
    - `src/rendering/shaders/coastline.vert/.frag` - Coastline shaders
 
 ## Architecture Notes
+- **Dataset visibility** is controlled exclusively via the Outliner panel's eye toggle. There is no separate Display folder — the Outliner is the single authority for show/hide.
 - VolumeRenderer visibility is controlled via `setProjection()`, not `.visible`
 - CoastlineRenderer visibility is controlled via `setVisible()` method
 - Datasets are managed by ProjectManager singleton
 - EventBus is used for component communication
 - Volume shaders use raymarching for ISO-surface and MIP rendering
+- **Threshold sliders** use normalized 0-1 range (matching `VolumeRenderer.setRangeMin/Max`). The `'K'` formatter in ControlFactory converts 0-1 to display Kelvin. Never use physical value ranges (e.g., -400/400) for slider min/max.
+- **Init activation order**: Coastline dataset is auto-activated during `initCoastlineRenderer()` before the `ACTIVE_DATASET_CHANGED` handler is registered. Volume dataset is explicitly activated in `autoLoadTestData()` after the handler exists. `OutlinerPanel._onDatasetSelected()` always fires `setActiveDataset` (no skip-if-same-ID optimization) to ensure controls rebuild.
 - Site uses WordPress + Elementor — do NOT block wp-admin paths in security configs
 
 ## DEM Renderer Files

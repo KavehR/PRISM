@@ -106,7 +106,7 @@ bridge.applyValue('opacity', 0.5);
 
 ### Global vs Per-Dataset Controls
 
-- **Global** (always visible): View, Projection, Display, Geographic Clipping, Lasso Tool
+- **Global** (always visible): View, Projection, Geographic Clipping, Lasso Tool
 - **Per-dataset** (rebuilt on switch): Rendering, DEM Elevation, Appearance, Timeline
 
 ### Dockable Panels
