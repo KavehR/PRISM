@@ -481,7 +481,9 @@ export class OutlinerPanel {
                     // Add visibility toggle
                     const dataset = projectManager.getDataset(node.data.datasetId);
                     const isVisible = dataset ? dataset.visualization.visible : true;
-                    const $toggle = $(`<span class="outliner-visibility-toggle ${isVisible ? 'visible' : ''}" title="Toggle visibility">&#128065;</span>`);
+                    const $toggle = $(
+                        `<span class="outliner-visibility-toggle ${isVisible ? 'visible' : ''}" title="Toggle visibility">&#128065;</span>`
+                    );
 
                     $toggle.on('click', (e) => {
                         e.stopPropagation();
@@ -498,7 +500,7 @@ export class OutlinerPanel {
                 counter: false,
                 fuzzy: true,
                 highlight: true,
-                mode: 'hide'
+                mode: 'hide',
             },
             dnd5: {
                 autoExpandMS: 400,
@@ -517,8 +519,8 @@ export class OutlinerPanel {
                 dragDrop: (node, data) => {
                     // Handle reorder
                     self._onDatasetReorder(data.otherNode, node, data.hitMode);
-                }
-            }
+                },
+            },
         });
 
         this.fancytree = $.ui.fancytree.getTree(this.treeElement);
@@ -558,7 +560,7 @@ export class OutlinerPanel {
             emptyItem.textContent = 'No datasets loaded';
             list.appendChild(emptyItem);
         } else {
-            datasets.forEach(dataset => {
+            datasets.forEach((dataset) => {
                 const item = document.createElement('li');
                 const isActive = dataset.id === activeId;
                 item.style.cssText = `
@@ -586,10 +588,10 @@ export class OutlinerPanel {
                     iconChar = '\u25B2';
                 } else if (dataset.dataSpec === DataSpec.DEM_TILED) {
                     iconColor = '#00d4ff';
-                    iconChar = '\u2630';  // Trigram for heaven (grid pattern)
+                    iconChar = '\u2630'; // Trigram for heaven (grid pattern)
                 } else if (dataset.dataSpec === DataSpec.TRACKING_DATA) {
                     iconColor = '#ff9f43';
-                    iconChar = '\u2708';  // Airplane symbol
+                    iconChar = '\u2708'; // Airplane symbol
                 } else if (dataset.dataSpec === DataSpec.COASTLINES) {
                     iconColor = '#ffcc80';
                     iconChar = '\u2307';
@@ -679,10 +681,10 @@ export class OutlinerPanel {
             dems: { title: 'DEMs', datasets: [], key: 'cat-dems' },
             volumetric: { title: 'Volumetric', datasets: [], key: 'cat-volumetric' },
             tracking: { title: 'Tracking', datasets: [], key: 'cat-tracking' },
-            overlays: { title: 'Overlays', datasets: [], key: 'cat-overlays' }
+            overlays: { title: 'Overlays', datasets: [], key: 'cat-overlays' },
         };
 
-        datasets.forEach(dataset => {
+        datasets.forEach((dataset) => {
             switch (dataset.dataSpec) {
                 case DataSpec.DEM_3D:
                 case DataSpec.DEM_TILED:
@@ -709,7 +711,7 @@ export class OutlinerPanel {
         for (const [catKey, category] of Object.entries(categories)) {
             if (category.datasets.length === 0) continue;
 
-            const categoryChildren = category.datasets.map(dataset => {
+            const categoryChildren = category.datasets.map((dataset) => {
                 // Special handling for tracking datasets - show hierarchy
                 if (dataset.dataSpec === DataSpec.TRACKING_DATA && dataset.trackingMetadata.hierarchy) {
                     return this._buildTrackingHierarchy(dataset, activeId);
@@ -722,8 +724,8 @@ export class OutlinerPanel {
                     data: {
                         datasetId: dataset.id,
                         dataSpec: dataset.dataSpec,
-                        visible: dataset.visualization.visible
-                    }
+                        visible: dataset.visualization.visible,
+                    },
                 };
             });
 
@@ -733,18 +735,20 @@ export class OutlinerPanel {
                 expanded: true,
                 folder: true,
                 data: { isCategory: true, categoryKey: catKey },
-                children: categoryChildren
+                children: categoryChildren,
             });
         }
 
-        return [{
-            title: projectManager.getProjectName(),
-            key: 'project-root',
-            expanded: true,
-            folder: true,
-            data: { isRoot: true },
-            children: children
-        }];
+        return [
+            {
+                title: projectManager.getProjectName(),
+                key: 'project-root',
+                expanded: true,
+                folder: true,
+                data: { isRoot: true },
+                children: children,
+            },
+        ];
     }
 
     /**
@@ -762,7 +766,7 @@ export class OutlinerPanel {
 
         for (const country in hierarchy) {
             const individuals = hierarchy[country];
-            const individualNodes = individuals.map(ind => ({
+            const individualNodes = individuals.map((ind) => ({
                 title: `${ind.deviceId} (${ind.recordCount} pts)`,
                 key: `${dataset.id}_${ind.key}`,
                 data: {
@@ -770,8 +774,8 @@ export class OutlinerPanel {
                     individualKey: ind.key,
                     isIndividual: true,
                     color: ind.color || colors[ind.key],
-                    visible: true
-                }
+                    visible: true,
+                },
             }));
 
             countryNodes.push({
@@ -782,9 +786,9 @@ export class OutlinerPanel {
                 data: {
                     datasetId: dataset.id,
                     isCountry: true,
-                    country: country
+                    country: country,
                 },
-                children: individualNodes
+                children: individualNodes,
             });
         }
 
@@ -797,9 +801,9 @@ export class OutlinerPanel {
             data: {
                 datasetId: dataset.id,
                 dataSpec: dataset.dataSpec,
-                visible: dataset.visualization.visible
+                visible: dataset.visualization.visible,
             },
-            children: countryNodes
+            children: countryNodes,
         };
     }
 
@@ -859,7 +863,7 @@ export class OutlinerPanel {
         const items = this.treeElement.querySelectorAll('li[data-id]');
         const lowerQuery = query.toLowerCase();
 
-        items.forEach(item => {
+        items.forEach((item) => {
             const dataset = projectManager.getDataset(item.dataset.id);
             if (dataset) {
                 const matches = !query || dataset.name.toLowerCase().includes(lowerQuery);
@@ -874,10 +878,12 @@ export class OutlinerPanel {
      * @private
      */
     _onDatasetSelected(datasetId) {
-        if (projectManager.activeDatasetId !== datasetId) {
-            projectManager.setActiveDataset(datasetId);
-            log.info('Dataset selected:', datasetId);
-        }
+        // Always fire setActiveDataset — even if already active — so the
+        // ACTIVE_DATASET_CHANGED handler rebuilds per-dataset controls.
+        // This handles the case where a dataset was auto-activated during
+        // init (before the handler was registered) and never got controls.
+        projectManager.setActiveDataset(datasetId);
+        log.info('Dataset selected:', datasetId);
     }
 
     /**
@@ -918,7 +924,7 @@ export class OutlinerPanel {
         log.info('Dataset reorder:', {
             source: sourceNode.title,
             target: targetNode.title,
-            hitMode: hitMode
+            hitMode: hitMode,
         });
 
         // Move the node in the tree
@@ -963,7 +969,7 @@ export class OutlinerPanel {
                 const newData = this._buildTreeData()[0].children;
                 projectNode.removeChildren();
 
-                newData.forEach(childData => {
+                newData.forEach((childData) => {
                     projectNode.addChildren(childData);
                 });
 

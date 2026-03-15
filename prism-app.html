@@ -749,11 +749,11 @@
                         visible: true,
                         projection: APP.volumeRenderer?.projection || 'planar',
                         renderMode: APP.volumeRenderer?.currentMode || 'iso',
-                        thresholdMin: APP.volumeRenderer?.uniforms?.u_threshold_min?.value || 0.1,
-                        thresholdMax: APP.volumeRenderer?.uniforms?.u_threshold_max?.value || 0.9,
-                        opacity: APP.volumeRenderer?.uniforms?.u_opacity?.value || 0.8,
-                        lighting: APP.volumeRenderer?.uniforms?.u_lighting?.value || 1.0,
-                        raySteps: APP.volumeRenderer?.uniforms?.u_steps?.value || 300
+                        thresholdMin: APP.volumeRenderer?.params?.rangeMin ?? 0.0,
+                        thresholdMax: APP.volumeRenderer?.params?.rangeMax ?? 1.0,
+                        opacity: APP.volumeRenderer?.materialPlanar?.uniforms?.opacity?.value ?? 0.8,
+                        lighting: APP.volumeRenderer?.params?.lightingIntensity ?? 1.0,
+                        raySteps: APP.volumeRenderer?.params?.steps ?? 300
                     }
                 });
 
@@ -764,6 +764,11 @@
                 projectManager.addDataset(volumeDataset);
                 APP.volumeDatasetId = volumeDataset.id;
                 projectManager.setProjectName('UU-P07 Sample');
+
+                // Make volume the active dataset so controls are built on load.
+                // The event handler (registered in initProjectEventListeners, which
+                // runs before autoLoadTestData) will build schema controls.
+                projectManager.setActiveDataset(volumeDataset.id);
 
                 log.info('Volume Dataset created:', volumeDataset.name, 'id:', volumeDataset.id);
                 log.info('Test data loaded successfully');
@@ -2241,22 +2246,6 @@
 
             // Initialize ControlFactory for schema-driven per-dataset controls
             APP.controlFactory = new ControlFactory(APP.controlPanel);
-
-            // Display folder
-            const dispFolder = APP.controlPanel.addFolder('Display', true);
-            dispFolder.addToggle('Show Volume', true, (value) => {
-                if (APP.volumeRenderer) {
-                    if (APP.volumeRenderer.meshPlanar) {
-                        APP.volumeRenderer.meshPlanar.visible = value && APP.volumeRenderer.projection === 'planar';
-                    }
-                    if (APP.volumeRenderer.meshSpherical) {
-                        APP.volumeRenderer.meshSpherical.visible = value && APP.volumeRenderer.projection === 'spherical';
-                    }
-                }
-            });
-            dispFolder.addToggle('Show Coastlines', true, (value) => {
-                if (APP.coastlineRenderer) APP.coastlineRenderer.visible = value;
-            });
 
             // Geographic Clipping folder
             const clipFolder = APP.controlPanel.addFolder('Geographic Clipping', false);
