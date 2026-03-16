@@ -278,7 +278,9 @@
             "./src/ui/components/PerformanceMonitor.js":  "./src/ui/components/PerformanceMonitor.js?v=5",
             "./src/rendering/renderers/VolumeRenderer.js":"./src/rendering/renderers/VolumeRenderer.js?v=15",
             "./src/ui/tools/LassoTool.js":                "./src/ui/tools/LassoTool.js?v=42",
-            "./src/rendering/renderers/DEMTileRenderer.js":"./src/rendering/renderers/DEMTileRenderer.js?v=35"
+            "./src/rendering/renderers/DEMTileRenderer.js":"./src/rendering/renderers/DEMTileRenderer.js?v=35",
+            "./src/ui/panels/OutlinerPanel.js":             "./src/ui/panels/OutlinerPanel.js?v=2",
+            "./src/rendering/renderers/TrackingRenderer.js":"./src/rendering/renderers/TrackingRenderer.js?v=2"
         }
     }
     </script>
@@ -2854,10 +2856,11 @@
                 APP._lastDEMCenter = { lat: viewportCenterLat, lon: viewportCenterLon };
             }
 
-            // Apply offset to tracking renderer root
-            if (APP.trackingRenderer && APP.trackingRenderer.root) {
-                // For tracking, we might need similar scaling - for now just center it
-                APP.trackingRenderer.root.position.set(0, 0, 0);
+            // Sync tracking renderer with current viewport and scale (same as coastlines)
+            if (APP.trackingRenderer) {
+                APP.trackingRenderer.setViewport(lonMin, lonMax, latMin, latMax);
+                APP.trackingRenderer.setMeshScale(volumeScaleX, volumeScaleZ);
+                APP.trackingRenderer.updatePositions();
             }
 
             if (centerChanged) {
@@ -2992,16 +2995,9 @@
          * Initialize tracking renderer for Yelkouan data
          */
         async function initTrackingRenderer() {
-            // Coordinate scale to align with VolumeRenderer (same as DEM renderers)
-            const coordinateScale = 1 / 1024;
-
-            // Create TrackingRenderer with GEBCO metadata for coordinate transforms
+            // Create TrackingRenderer — uses viewport-relative coordinates like coastlines
             APP.trackingRenderer = new TrackingRenderer(APP.scene, {
-                demMetadata: APP.demRendererGEBCO?.metadata || null,
-                planeSize: 1024,
-                tileSize: 256,
-                zoom: 3,
-                coordinateScale: coordinateScale
+                yOffset: 0.252  // Just above GEBCO DEM (0.251) and coastlines
             });
             APP.trackingRenderer.init();
 

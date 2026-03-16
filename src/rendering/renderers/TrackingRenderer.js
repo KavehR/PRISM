@@ -16,7 +16,6 @@ import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { BaseRenderer, RendererState } from './BaseRenderer.js';
 import { TrackingDataLoader, TRACK_COLOR_PALETTE } from '../../data/loaders/TrackingDataLoader.js';
-import { latLonToTiledScene } from '../../utils/CoordinateTransforms.js';
 import { eventBus } from '../../utils/EventBus.js';
 import { createLogger } from '../../utils/Logger.js';
 
@@ -40,19 +39,14 @@ export class TrackingRenderer extends BaseRenderer {
         // Data loader
         this.dataLoader = new TrackingDataLoader(options.loaderOptions);
 
-        // Reference to DEM metadata for coordinate transforms
-        this.demMetadata = options.demMetadata || null;
+        // Viewport in geographic coordinates (synced from app)
+        this.viewport = options.viewport || { lonMin: -180, lonMax: 180, latMin: -90, latMax: 90 };
 
-        // View parameters (updated from DEM renderer)
-        this.zoom = options.zoom || 3;
-        this.offset = options.offset || { x: 0, y: 0 };
-        this.planeSize = options.planeSize || 1024;
-        this.tileSize = options.tileSize || 256;
-        this.rescaleY = options.rescaleY || 1;
+        // Scene mesh scale matching volume/coastline scale
+        this.meshScale = options.meshScale || { x: 0.5, z: 0.5 };
 
-        // Coordinate scale factor to align with VolumeRenderer
-        // Default 1.0 keeps original coordinates, 1/planeSize normalizes to [-0.5, 0.5]
-        this.coordinateScale = options.coordinateScale || 1.0;
+        // Y offset for tracking points (just above GEBCO DEM surface)
+        this.yOffset = options.yOffset || 0.252;
 
         // Animation state
         this.currentProgress = 0;
@@ -63,20 +57,20 @@ export class TrackingRenderer extends BaseRenderer {
         this.showAllCampaigns = true; // Sync mode vs chronological
 
         // Rendering options
-        this.useLine2 = false;        // Use fat lines
-        this.lineWidth = 2;           // Line width for Line2
-        this.showDots = true;         // Show position dots
-        this.dotSize = 6;             // Dot size
-        this.drawSmoothing = 5;       // Max points per frame during animation
+        this.useLine2 = false; // Use fat lines
+        this.lineWidth = 2; // Line width for Line2
+        this.showDots = true; // Show position dots
+        this.dotSize = 6; // Dot size
+        this.drawSmoothing = 5; // Max points per frame during animation
 
         // Skip smoothing flag for slider dragging
         this.skipSmoothing = false;
 
         // Render objects storage
-        this.trajectoryLines = {};    // THREE.Line objects
-        this.line2Objects = {};       // Line2 objects
-        this.positionDots = {};       // THREE.Points objects
-        this.markers = {};            // CSS2DObject markers
+        this.trajectoryLines = {}; // THREE.Line objects
+        this.line2Objects = {}; // Line2 objects
+        this.positionDots = {}; // THREE.Points objects
+        this.markers = {}; // CSS2DObject markers
 
         // Visible points cache for smooth animation
         this.visiblePointsCache = {};
@@ -106,7 +100,7 @@ export class TrackingRenderer extends BaseRenderer {
         if (columnMapping) {
             this.dataLoader.columnMapping = {
                 ...this.dataLoader.columnMapping,
-                ...columnMapping
+                ...columnMapping,
             };
         }
 
@@ -119,17 +113,6 @@ export class TrackingRenderer extends BaseRenderer {
         }
 
         return success;
-    }
-
-    /**
-     * Set DEM metadata for coordinate transforms
-     * @param {Object} metadata - DEM metadata
-     */
-    setDEMMetadata(metadata) {
-        this.demMetadata = metadata;
-        if (this.dataLoaded) {
-            this.updatePositions();
-        }
     }
 
     /**
@@ -169,7 +152,7 @@ export class TrackingRenderer extends BaseRenderer {
             transparent: true,
             opacity: 0.8,
             depthWrite: false,
-            depthTest: false
+            depthTest: false,
         });
 
         const line = new THREE.Line(geometry, material);
@@ -181,7 +164,7 @@ export class TrackingRenderer extends BaseRenderer {
             line,
             geometry,
             material,
-            positionAttribute: geometry.getAttribute('position')
+            positionAttribute: geometry.getAttribute('position'),
         };
 
         // Line2 (fat lines)
@@ -193,7 +176,7 @@ export class TrackingRenderer extends BaseRenderer {
             opacity: 0.8,
             depthWrite: false,
             depthTest: false,
-            worldUnits: false
+            worldUnits: false,
         });
         line2Material.resolution.set(window.innerWidth, window.innerHeight);
 
@@ -206,7 +189,7 @@ export class TrackingRenderer extends BaseRenderer {
         this.line2Objects[key] = {
             line: line2,
             geometry: line2Geometry,
-            material: line2Material
+            material: line2Material,
         };
 
         this.trackDisposable(geometry);
@@ -237,7 +220,7 @@ export class TrackingRenderer extends BaseRenderer {
             opacity: 0.9,
             depthWrite: false,
             depthTest: false,
-            sizeAttenuation: false
+            sizeAttenuation: false,
         });
 
         const points = new THREE.Points(geometry, material);
@@ -249,7 +232,7 @@ export class TrackingRenderer extends BaseRenderer {
             points,
             geometry,
             material,
-            positionAttribute: geometry.getAttribute('position')
+            positionAttribute: geometry.getAttribute('position'),
         };
 
         this.trackDisposable(geometry);
@@ -281,47 +264,60 @@ export class TrackingRenderer extends BaseRenderer {
         this.markers[key] = {
             marker,
             element: div,
-            individual
+            individual,
         };
     }
 
     /**
-     * Convert lat/lon to scene position
+     * Set viewport in geographic coordinates (synced from app on viewport change)
+     * @param {number} lonMin
+     * @param {number} lonMax
+     * @param {number} latMin
+     * @param {number} latMax
+     */
+    setViewport(lonMin, lonMax, latMin, latMax) {
+        this.viewport = { lonMin, lonMax, latMin, latMax };
+    }
+
+    /**
+     * Set mesh scale matching volume/coastline scale
+     * @param {number} x
+     * @param {number} z
+     */
+    setMeshScale(x, z) {
+        this.meshScale = { x, z };
+    }
+
+    /**
+     * Set Y offset for tracking points
+     * @param {number} y
+     */
+    setYOffset(y) {
+        this.yOffset = y;
+    }
+
+    /**
+     * Convert lat/lon to scene position using viewport-relative coordinates
+     * Same approach as CoastlineRenderer: normalize to [0,1] then map to scene scale
      * @param {number} lat
      * @param {number} lon
-     * @param {number} altitude
+     * @param {number} altitude - altitude in meters (unused for now, birds at DEM surface)
      * @returns {THREE.Vector3}
      * @private
      */
     _latLonToScene(lat, lon, altitude) {
-        let x, y, z;
+        const vp = this.viewport;
+        const lonRange = vp.lonMax - vp.lonMin;
+        const latRange = vp.latMax - vp.latMin;
 
-        if (!this.demMetadata) {
-            // Fallback: simple linear mapping
-            x = ((lon + 180) / 360) * this.planeSize - this.planeSize / 2;
-            z = ((90 - lat) / 180) * this.planeSize - this.planeSize / 2;
-            y = (altitude / 1000) * this.rescaleY;
-        } else {
-            const pos = latLonToTiledScene(
-                lat, lon, altitude,
-                this.demMetadata,
-                this.zoom,
-                this.offset,
-                this.planeSize,
-                this.tileSize,
-                this.rescaleY
-            );
-            x = pos.x;
-            y = pos.y;
-            z = pos.z;
-        }
+        // Normalize to [0,1] relative to viewport (same as coastline renderer)
+        const normX = (lon - vp.lonMin) / lonRange;
+        const normY = (vp.latMax - lat) / latRange; // Y flipped: north=0
 
-        // Apply coordinate scale to align with other renderers (e.g., VolumeRenderer)
-        if (this.coordinateScale !== 1.0) {
-            x *= this.coordinateScale;
-            y *= this.coordinateScale;
-            z *= this.coordinateScale;
-        }
+        // Map to scene coordinates matching volume/coastline mesh scale
+        const x = (normX - 0.5) * this.meshScale.x;
+        const z = (normY - 0.5) * this.meshScale.z;
+        const y = this.yOffset;
 
         return new THREE.Vector3(x, y, z);
     }
@@ -643,10 +639,7 @@ export class TrackingRenderer extends BaseRenderer {
      * Render method (called each frame)
      */
     render(data, options = {}) {
-        // Update parameters if provided
-        if (options.zoom !== undefined) this.zoom = options.zoom;
-        if (options.offset) this.offset = { ...options.offset };
-        if (options.demMetadata) this.demMetadata = options.demMetadata;
+        // No per-frame parameter updates needed — viewport/scale synced via setViewport/setMeshScale
     }
 
     /**
@@ -673,7 +666,7 @@ export class TrackingRenderer extends BaseRenderer {
      */
     play() {
         this.isPlaying = true;
-        this.animationStartTime = performance.now() - (this.currentProgress * this.animationDuration * 1000);
+        this.animationStartTime = performance.now() - this.currentProgress * this.animationDuration * 1000;
     }
 
     /**
