@@ -3122,22 +3122,7 @@
 
             // Create Yelkouan Tracking Dataset with hierarchy
             const hierarchy = APP.trackingRenderer?.dataLoader?.getHierarchy() || {};
-            const children = [];
-
-            // Build hierarchy for Outliner (country > individuals)
-            for (const country in hierarchy) {
-                const countryChildren = hierarchy[country].map(individual => ({
-                    key: individual.key,
-                    title: individual.deviceId || individual.key,
-                    recordCount: individual.recordCount,
-                    color: individual.color
-                }));
-                children.push({
-                    key: country,
-                    title: country,
-                    children: countryChildren
-                });
-            }
+            const individualColors = APP.trackingRenderer?.dataLoader?.individualColors || {};
 
             const trackingDataset = new Dataset({
                 name: 'Yelkouan Tracking',
@@ -3148,7 +3133,10 @@
                 },
                 dataMetadata: {
                     description: 'Yelkouan shearwater GPS tracking data',
-                    hierarchy: children
+                },
+                trackingMetadata: {
+                    hierarchy: hierarchy,
+                    individualColors: individualColors,
                 },
                 visualization: {
                     visible: false,

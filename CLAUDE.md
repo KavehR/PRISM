@@ -633,6 +633,36 @@ Outliner selection → ACTIVE_DATASET_CHANGED event
 ### Cache buster
 - ControlPanel `?v=4` (bumped from 3)
 
+## Outliner Sub-Dataset Visibility Toggles — DONE (session 2026-03-16)
+
+### What was added
+Eye toggle icons on **country** and **individual** nodes in the Outliner panel, enabling per-country or per-individual trajectory visibility control for tracking datasets.
+
+### Bugs fixed during implementation
+1. **Fancytree never initialized** — `DATASET_ADDED` events during app startup called `_refreshTree()` → `_createFallbackTree()`, populating `treeElement.children`. The `show()` guard `!this.treeElement.children.length` then skipped `_initFancytree()` permanently. Fix: always try init if `this.fancytree` is null, clear fallback content first.
+2. **`clickFolderMode: 4` (wrong)** — Mode 4 = "expand on double-click only." Changed to mode 3 = "activate and expand on single click."
+3. **Tracking hierarchy stored in wrong property** — `prism-app.html` stored hierarchy in `dataMetadata.hierarchy` but OutlinerPanel reads `trackingMetadata.hierarchy`. Moved to correct property with proper format (object keyed by country, not transformed array).
+4. **Expander/icon collapse in flex layout** — `.fancytree-expander` and `.fancytree-icon` lacked `flex-shrink: 0` and `min-width`, causing them to collapse to 0 size inside the `display: flex` node container.
+
+### Files modified
+- **`OutlinerPanel.js`**: Extended `renderNode` for country/individual eye toggles; added `_toggleCountryVisibility()` and `_toggleIndividualVisibility()` methods; fixed Fancytree init, clickFolderMode, CSS flex issues
+- **`prism-app.html`**: Fixed tracking dataset creation to store hierarchy in `trackingMetadata.hierarchy` (not `dataMetadata.hierarchy`) with raw `getHierarchy()` format
+
+### Architecture: sub-dataset visibility
+```
+Country eye click → _toggleCountryVisibility(datasetId, country)
+  → dataLoader.setCountryVisible(country, !anyVisible)
+  → trackingRenderer._updateVisualization()
+  → Update Fancytree node data + re-render country & children
+
+Individual eye click → _toggleIndividualVisibility(datasetId, individualKey)
+  → trackingRenderer.setIndividualVisible(key, !visible)
+  → Update Fancytree node data + re-render node
+```
+
+### Key: Fancytree initialization order
+The OutlinerPanel constructor registers event handlers (`DATASET_ADDED` → `_refreshTree()`). If datasets are added before `show()` is called, `_refreshTree()` creates fallback DOM content. `show()` must clear this and init Fancytree regardless of existing children.
+
 ### TODO (remaining): High-detail sphere strategies
 Current brute-force tessellation hits WebGL buffer limits at level 7 (Firefox) / level 8 (Chrome). To achieve higher displacement detail, investigate:
 - **LOD (Level of Detail)** — Subdivide sphere into tiles/patches, use higher tessellation only for visible/near patches

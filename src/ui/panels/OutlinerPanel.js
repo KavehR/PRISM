@@ -282,12 +282,18 @@ export class OutlinerPanel {
                 color: #666;
                 font-size: 10px;
                 width: 16px;
+                height: 16px;
+                min-width: 16px;
+                flex-shrink: 0;
                 text-align: center;
+                cursor: pointer;
             }
 
             #outliner-tree .fancytree-icon {
                 width: 16px;
                 height: 16px;
+                min-width: 16px;
+                flex-shrink: 0;
                 margin-right: 4px;
                 display: inline-flex;
                 align-items: center;
@@ -435,7 +441,7 @@ export class OutlinerPanel {
         $(this.treeElement).fancytree({
             source: treeData,
             selectMode: 1, // Single selection
-            clickFolderMode: 4, // Activate and expand on click
+            clickFolderMode: 3, // Activate and expand on single click
             icon: (event, data) => {
                 // Custom icon class based on data type
                 const node = data.node;
@@ -472,13 +478,19 @@ export class OutlinerPanel {
             renderNode: (event, data) => {
                 // Custom render for visibility toggle
                 const node = data.node;
-                if (!node.data.isRoot && node.data.datasetId) {
-                    const $span = $(node.span);
+                const $span = $(node.span);
 
-                    // Remove existing toggle if any
-                    $span.find('.outliner-visibility-toggle').remove();
+                // Remove existing toggle if any
+                $span.find('.outliner-visibility-toggle').remove();
 
-                    // Add visibility toggle
+                // Dataset-level toggle (existing behavior)
+                if (
+                    !node.data.isRoot &&
+                    !node.data.isCategory &&
+                    !node.data.isCountry &&
+                    !node.data.isIndividual &&
+                    node.data.datasetId
+                ) {
                     const dataset = projectManager.getDataset(node.data.datasetId);
                     const isVisible = dataset ? dataset.visualization.visible : true;
                     const $toggle = $(
@@ -491,6 +503,42 @@ export class OutlinerPanel {
                     });
 
                     $span.find('.fancytree-title').after($toggle);
+                }
+
+                // Country toggle — shows/hides all individuals in country
+                if (node.data.isCountry) {
+                    const isVisible = node.data.visible !== false;
+                    const $toggle = $(
+                        `<span class="outliner-visibility-toggle ${isVisible ? 'visible' : ''}" title="Toggle country visibility">&#128065;</span>`
+                    );
+
+                    $toggle.on('click', (e) => {
+                        e.stopPropagation();
+                        self._toggleCountryVisibility(node.data.datasetId, node.data.country);
+                    });
+
+                    $span.find('.fancytree-title').after($toggle);
+                }
+
+                // Individual toggle — shows/hides single trajectory
+                if (node.data.isIndividual) {
+                    const isVisible = node.data.visible !== false;
+                    const $toggle = $(
+                        `<span class="outliner-visibility-toggle ${isVisible ? 'visible' : ''}" title="Toggle individual visibility">&#128065;</span>`
+                    );
+
+                    $toggle.on('click', (e) => {
+                        e.stopPropagation();
+                        self._toggleIndividualVisibility(node.data.datasetId, node.data.individualKey);
+                    });
+
+                    $span.find('.fancytree-title').after($toggle);
+
+                    // Set icon color to match track color
+                    if (node.data.color) {
+                        const $icon = $span.find('.fancytree-icon');
+                        $icon.css('color', node.data.color);
+                    }
                 }
             },
             extensions: ['filter', 'dnd5'],
@@ -912,6 +960,76 @@ export class OutlinerPanel {
     }
 
     /**
+     * Toggle visibility for all individuals in a country
+     * @param {string} datasetId
+     * @param {string} country
+     * @private
+     */
+    _toggleCountryVisibility(datasetId, country) {
+        const trackingRenderer = window.APP && window.APP.trackingRenderer;
+        if (!trackingRenderer) return;
+
+        const dataLoader = trackingRenderer.getDataLoader();
+        if (!dataLoader) return;
+
+        // Determine current state: visible if ANY individual in country is visible
+        const individuals = dataLoader.dataByIndividual;
+        let anyVisible = false;
+        for (const key in individuals) {
+            if (key.startsWith(country + '_') && individuals[key].visible) {
+                anyVisible = true;
+                break;
+            }
+        }
+
+        const newVisible = !anyVisible;
+        dataLoader.setCountryVisible(country, newVisible);
+        trackingRenderer._updateVisualization();
+
+        // Update node data and re-render country + children
+        const countryNode = this.fancytree.getNodeByKey(`${datasetId}_country_${country}`);
+        if (countryNode) {
+            countryNode.data.visible = newVisible;
+            countryNode.visit((child) => {
+                child.data.visible = newVisible;
+            });
+            countryNode.render(true);
+            countryNode.visit((child) => child.render(true));
+        }
+
+        log.info(`Country visibility toggled: ${country} -> ${newVisible}`);
+    }
+
+    /**
+     * Toggle visibility for a single individual trajectory
+     * @param {string} datasetId
+     * @param {string} individualKey
+     * @private
+     */
+    _toggleIndividualVisibility(datasetId, individualKey) {
+        const trackingRenderer = window.APP && window.APP.trackingRenderer;
+        if (!trackingRenderer) return;
+
+        const dataLoader = trackingRenderer.getDataLoader();
+        if (!dataLoader) return;
+
+        const individual = dataLoader.dataByIndividual[individualKey];
+        if (!individual) return;
+
+        const newVisible = !individual.visible;
+        trackingRenderer.setIndividualVisible(individualKey, newVisible);
+
+        // Update node data and re-render
+        const node = this.fancytree.getNodeByKey(`${datasetId}_${individualKey}`);
+        if (node) {
+            node.data.visible = newVisible;
+            node.render(true);
+        }
+
+        log.info(`Individual visibility toggled: ${individualKey} -> ${newVisible}`);
+    }
+
+    /**
      * Handle dataset reorder via drag and drop
      * @param {Object} sourceNode - Dragged node
      * @param {Object} targetNode - Target node
@@ -1000,7 +1118,9 @@ export class OutlinerPanel {
         this.visible = true;
 
         // Initialize Fancytree on first show (after jQuery is loaded)
-        if (!this.fancytree && !this.treeElement.children.length) {
+        if (!this.fancytree) {
+            // Clear any fallback content from _refreshTree calls during init
+            this.treeElement.innerHTML = '';
             this._initFancytree();
         } else {
             this._refreshTree();
