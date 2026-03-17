@@ -178,6 +178,25 @@
     </style>
 </head>
 <body>
+    <!-- Tracking point hover tooltip -->
+    <div id="tracking-tooltip" style="
+        display: none;
+        position: fixed;
+        pointer-events: none;
+        z-index: 10000;
+        background: rgba(12, 12, 29, 0.94);
+        border: 1px solid #4fc3f7;
+        border-radius: 6px;
+        padding: 10px 14px;
+        color: #e0e0e0;
+        font-family: 'Play', monospace;
+        font-size: 12px;
+        line-height: 1.6;
+        max-width: 340px;
+        white-space: nowrap;
+        box-shadow: 0 4px 12px rgba(0,0,0,0.5);
+    "></div>
+
     <div id="canvas-container">
         <div class="no-data-message" id="no-data-message">
             <h2>Initializing...</h2>
@@ -517,6 +536,7 @@
 
                 splash.setProgress(97, 'Loading tracking data...');
                 await initTrackingRenderer();
+                initTrackingTooltip();
                 await sleep(100);
 
                 splash.setProgress(98, 'Setting up timeline...');
@@ -3024,6 +3044,127 @@
             updateDEMTrackingPosition();
 
             log.info('Tracking renderer initialized');
+        }
+
+        /**
+         * Initialize hover tooltip for tracking position dots.
+         * Raycasts against visible THREE.Points on mousemove, shows record data.
+         */
+        function initTrackingTooltip() {
+            const raycaster = new THREE.Raycaster();
+            raycaster.params.Points.threshold = 0.008;
+
+            const mouse = new THREE.Vector2();
+            const tooltipEl = document.getElementById('tracking-tooltip');
+            let lastHoveredKey = null;
+            let lastHoveredIndex = -1;
+            let throttleTimer = null;
+
+            function getVisibleTrackingPoints() {
+                const tr = APP.trackingRenderer;
+                if (!tr || !tr.dataLoaded || !tr.root || !tr.root.visible) return [];
+                const pts = [];
+                for (const key in tr.positionDots) {
+                    const d = tr.positionDots[key];
+                    if (d.points.visible && d.geometry.drawRange.count > 0) {
+                        d.points.userData.individualKey = key;
+                        pts.push(d.points);
+                    }
+                }
+                return pts;
+            }
+
+            function showTooltip(individualKey, pointIndex, cx, cy) {
+                const individual = APP.trackingRenderer.dataLoader.dataByIndividual[individualKey];
+                if (!individual || pointIndex >= individual.records.length) {
+                    hideTooltip();
+                    return;
+                }
+                const rec = individual.records[pointIndex];
+                const color = APP.trackingRenderer.dataLoader.individualColors[individualKey] || '#4fc3f7';
+
+                tooltipEl.innerHTML = `
+                    <div style="color:${color}; font-weight:bold; margin-bottom:4px; font-size:13px;">
+                        ${individual.dataset} &mdash; ${individual.deviceId}
+                    </div>
+                    <div><span style="color:#4fc3f7">Time:</span> ${rec.datetime}</div>
+                    <div><span style="color:#4fc3f7">Lat:</span> ${rec.lat.toFixed(5)}°</div>
+                    <div><span style="color:#4fc3f7">Lon:</span> ${rec.lon.toFixed(5)}°</div>
+                    <div><span style="color:#4fc3f7">Alt:</span> ${rec.alt.toFixed(1)} m</div>
+                    <div><span style="color:#4fc3f7">Speed:</span> ${rec.speed.toFixed(1)} km/h</div>
+                    <div><span style="color:#4fc3f7">Dir:</span> ${rec.direction.toFixed(1)}°</div>
+                `;
+                tooltipEl.style.display = 'block';
+                positionTooltip(cx, cy);
+            }
+
+            function positionTooltip(cx, cy) {
+                const off = 15;
+                let x = cx + off;
+                let y = cy + off;
+                // Keep within viewport
+                const w = tooltipEl.offsetWidth;
+                const h = tooltipEl.offsetHeight;
+                if (x + w > window.innerWidth) x = cx - w - off;
+                if (y + h > window.innerHeight) y = cy - h - off;
+                tooltipEl.style.left = x + 'px';
+                tooltipEl.style.top = y + 'px';
+            }
+
+            function hideTooltip() {
+                tooltipEl.style.display = 'none';
+                lastHoveredKey = null;
+                lastHoveredIndex = -1;
+            }
+
+            function onMouseMove(e) {
+                if (throttleTimer) return;
+                throttleTimer = setTimeout(() => { throttleTimer = null; }, 50);
+
+                // Skip during lasso or orbit drag
+                if (APP.lassoTool && APP.lassoTool.isActive && APP.lassoTool.isActive()) {
+                    hideTooltip();
+                    return;
+                }
+
+                const pointObjects = getVisibleTrackingPoints();
+                if (pointObjects.length === 0) {
+                    hideTooltip();
+                    return;
+                }
+
+                // Adaptive threshold based on camera distance
+                const camDist = APP.camera.position.length();
+                raycaster.params.Points.threshold = 0.004 * camDist;
+
+                const rect = APP.renderer.domElement.getBoundingClientRect();
+                mouse.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+                mouse.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+                raycaster.setFromCamera(mouse, APP.camera);
+
+                const intersects = raycaster.intersectObjects(pointObjects, false);
+
+                if (intersects.length > 0) {
+                    const hit = intersects[0];
+                    const key = hit.object.userData.individualKey;
+                    const idx = hit.index;
+
+                    if (key !== lastHoveredKey || idx !== lastHoveredIndex) {
+                        lastHoveredKey = key;
+                        lastHoveredIndex = idx;
+                        showTooltip(key, idx, e.clientX, e.clientY);
+                    } else {
+                        positionTooltip(e.clientX, e.clientY);
+                    }
+                } else {
+                    hideTooltip();
+                }
+            }
+
+            APP.renderer.domElement.addEventListener('mousemove', onMouseMove);
+            APP.renderer.domElement.addEventListener('mouseleave', hideTooltip);
+
+            log.info('Tracking tooltip initialized');
         }
 
         /**

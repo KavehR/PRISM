@@ -633,6 +633,78 @@ Outliner selection → ACTIVE_DATASET_CHANGED event
 ### Cache buster
 - ControlPanel `?v=4` (bumped from 3)
 
+## Outliner Redesign — Flat Root Folders — DONE (session 2026-03-17)
+
+### What changed
+Outliner tree restructured from nested category grouping (`DEMs > GEBCO`, `Volumetric > UU-P07`, etc.) to **flat root-level folders** — one per dataset. Each dataset is its own expandable folder at root level, with no project root or category wrappers.
+
+### Structure
+Each root folder shows: `[expand arrow] [signaletic icon] DatasetName [eye toggle]`
+- Expand reveals metadata children (Info, Source, Grid, Depth, Unit, Projection) as italic dimmer text
+- Tracking datasets additionally show country/individual hierarchy below metadata
+
+### Icons by dataset type
+| DataSpec | Icon | Color | CSS Class |
+|----------|------|-------|-----------|
+| COASTLINES | ⌇ | #ffcc80 (orange) | `dataspec-coastlines` |
+| DEM_TILED | ☰ | #00d4ff (cyan) | `dataspec-dem-tiled` |
+| TRACKING_DATA | ✈ | #ff9f43 (orange) | `dataspec-tracking` |
+| VOLUMETRIC_3D | ▦ | #81d4fa (blue) | `dataspec-volumetric` |
+
+### Sort order
+Coastlines (0), DEM (1), Tracking (2), Volumetric (3), Overlay (4), then alphabetical within type.
+
+### Key CSS fix
+Fancytree uses `fancytree-custom-icon` class (not `fancytree-icon`) when the `icon` callback returns a string. All `::before` CSS selectors updated to use bare class names (e.g., `#outliner-tree .dataspec-coastlines::before`).
+
+### Font sizes (session 2026-03-17b)
+Dataset titles: 14px, signaletic icons: 14px, expander arrows: 12px, metadata text: 12px (italic), visibility toggles: 12px.
+
+### Files modified
+- **`OutlinerPanel.js`** (`?v=5`): Rewrote `_buildTreeData()` (flat sorted list), added `_buildMetadataChildren()`, renamed `_buildTrackingHierarchy` → `_buildTrackingChildren`, updated `icon`/`activate`/`renderNode`/`dnd5` callbacks, fixed CSS selectors for `fancytree-custom-icon`, removed category/project-root logic, increased font sizes +2px
+- **`prism-app.html`**: Cache buster bump
+
+## Tracking Point Hover Tooltip — DONE (session 2026-03-17)
+
+### What was added
+Hovering over any tracking position dot displays a floating tooltip showing all CSV record fields for that specific GPS point. The tooltip follows the cursor, repositions to stay within the viewport, and disappears on mouseout or updates when hovering a different point.
+
+### Implementation
+- **Raycaster** on `mousemove` against visible `THREE.Points` objects, throttled at 50ms (20Hz)
+- **Adaptive threshold**: `raycaster.params.Points.threshold = 0.004 * cameraDistance` scales pick radius with zoom
+- **Index mapping**: `intersection.index` maps directly to `individual.records[index]` (sequential fill in `_updatePositionDots`)
+- **DOM tooltip**: `#tracking-tooltip` div with `position: fixed`, `pointer-events: none`, `z-index: 10000`
+- **Content**: Dataset name, device ID (in track color), datetime, lat, lon, alt, speed, direction
+- **Skip conditions**: lasso tool active, tracking not visible, no visible dots
+
+### Files modified
+- **`prism-app.html`**: Added `#tracking-tooltip` HTML element, `initTrackingTooltip()` function with raycaster/mousemove/tooltip logic, wired after `initTrackingRenderer()`
+
+### Architecture note
+The tooltip is a plain DOM element (not CSS2DObject) because it must follow the mouse cursor, not a 3D world position. The CSS2DRenderer already has `pointer-events: none` so it cannot interfere.
+
+## Tracking Animation Ghost Points Fix — DONE (session 2026-03-17)
+
+### Problem
+During tracking animation playback, a "cloud of points" appeared at the upper-left corner of the screen (screen origin 0,0). Points seemed to be "shot from a canon" before reaching their correct positions. The cloud was only visible during active playback, not when paused.
+
+### Root causes
+1. **CSS transition on markers** — `transition: transform 0.1s linear` caused animated slide from (0,0,0) to target position
+2. **Zero-initialized buffers** — `Float32Array` defaults to 0; `computeBoundingSphere()` includes all positions (not just drawRange), causing bounding sphere to extend to world origin
+3. **All 96 individuals started simultaneously** — at any progress > 0, every bird showed its first point immediately, creating a burst of 96 markers in one frame
+4. **CSS2DObject race condition** — TimelineAnimator runs in its own `requestAnimationFrame` loop; marker `visible=true` could be set between render frames, causing brief flash at previous DOM position (0,0) before CSS2DRenderer updates the transform
+
+### Fixes applied
+- **Removed CSS transition** from marker elements — instant positioning
+- **Pre-filled all position buffers** with first record's geographic coordinates at creation time — no zeros in buffer, `computeBoundingSphere()` always covers valid positions
+- **Pre-positioned CSS2D markers** at first record location on creation — even if race condition occurs, marker appears at correct geographic position
+- **Progress=0 shows nothing** — `targetPoints = 0` when `currentProgress <= 0`; markers/dots explicitly hidden via else branch
+- **Staggered individual reveal** — `newStartBudget = drawSmoothing` (5); only 5 new individuals can transition from 0→1 visible points per frame; others deferred to next frame
+- Cache buster: `TrackingRenderer.js?v=5`
+
+### Key architectural decision
+Buffer pre-fill uses `_latLonToScene()` with the first record's lat/lon at creation time. Since viewport may not be set yet, the initial positions use the default viewport (full world). When `updatePositions()` is called after viewport sync, all positions are recalculated correctly. The pre-fill only prevents (0,0,0) artifacts — actual rendering uses live viewport-relative positions.
+
 ## Outliner Sub-Dataset Visibility Toggles — DONE (session 2026-03-16)
 
 ### What was added
@@ -662,6 +734,44 @@ Individual eye click → _toggleIndividualVisibility(datasetId, individualKey)
 
 ### Key: Fancytree initialization order
 The OutlinerPanel constructor registers event handlers (`DATASET_ADDED` → `_refreshTree()`). If datasets are added before `show()` is called, `_refreshTree()` creates fallback DOM content. `show()` must clear this and init Fancytree regardless of existing children.
+
+## Tracking Trajectory Coordinate Fix — DONE (session 2026-03-16)
+
+### Problem
+TrackingRenderer used tile-pixel-based `latLonToTiledScene()` with a fixed `coordinateScale = 1/1024`, producing positions in a completely different coordinate space than the volume/coastlines/DEM. Trajectories were misaligned and incorrectly scaled.
+
+### Fix
+Replaced with **viewport-relative coordinates** — the same approach used by `CoastlineRenderer`:
+1. Normalize lat/lon to [0,1] relative to the current viewport bounds
+2. Map to scene coordinates: `x = (normX - 0.5) * meshScale.x`, `z = (normY - 0.5) * meshScale.z`
+3. Y fixed at `0.252` (just above GEBCO DEM surface at 0.251)
+
+### Files modified
+- **`TrackingRenderer.js`** (`?v=2`): Removed `latLonToTiledScene` import, tile-based params (`demMetadata`, `zoom`, `offset`, `planeSize`, `tileSize`, `rescaleY`, `coordinateScale`). Added `viewport`, `meshScale`, `yOffset` fields. Added `setViewport()`, `setMeshScale()`, `setYOffset()` methods. Rewrote `_latLonToScene()` for viewport-relative mapping.
+- **`prism-app.html`**: Simplified `initTrackingRenderer()`. Updated `updateDEMTrackingPosition()` to sync viewport/meshScale to tracking renderer and call `updatePositions()`. Added cache busters for `OutlinerPanel.js?v=2` and `TrackingRenderer.js?v=2`.
+
+### Architecture: tracking coordinate pipeline
+```
+updateDEMTrackingPosition() called (viewport change / pan / zoom)
+  → trackingRenderer.setViewport(lonMin, lonMax, latMin, latMax)
+  → trackingRenderer.setMeshScale(volumeScaleX, volumeScaleZ)
+  → trackingRenderer.updatePositions()
+    → _latLonToScene(lat, lon, alt):
+        normX = (lon - viewport.lonMin) / (viewport.lonMax - viewport.lonMin)
+        normY = (viewport.latMax - lat) / (viewport.latMax - viewport.latMin)
+        x = (normX - 0.5) * meshScale.x
+        z = (normY - 0.5) * meshScale.z
+        y = 0.252 (above GEBCO DEM)
+```
+
+### Key insight
+CoastlineRenderer and TrackingRenderer now use the **identical coordinate approach**: viewport-relative [0,1] → scene scale. This ensures perfect alignment between coastlines and tracking trajectories at any zoom/pan state.
+
+### Bug also fixed
+- **OutlinerPanel dock crash** — `applyDockableBehavior()` failed because browser cached stale `OutlinerPanel.js` without dockable interface properties (`panelElement`, `headerElement`). Fixed by adding `OutlinerPanel.js?v=2` cache buster to importmap.
+
+### Cache busters
+- `OutlinerPanel.js?v=2`, `TrackingRenderer.js?v=2`
 
 ### TODO (remaining): High-detail sphere strategies
 Current brute-force tessellation hits WebGL buffer limits at level 7 (Firefox) / level 8 (Chrome). To achieve higher displacement detail, investigate:
