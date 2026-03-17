@@ -19,7 +19,7 @@ import {
     calculateVisibleTileRange,
     calculateValidTileBounds,
     latLonToMosaicPixel,
-    mosaicPixelToLatLon
+    mosaicPixelToLatLon,
 } from '../../utils/CoordinateTransforms.js';
 
 const log = createLogger('DEMTileRenderer');
@@ -64,7 +64,7 @@ export class DEMTileRenderer extends BaseRenderer {
             wireframe: false,
             useGPU: true,
             rescaleY: 1.0,
-            sphericalRescaleY: 0.000005,  // Separate scale for unit sphere
+            sphericalRescaleY: 0.000005, // Separate scale for unit sphere
             stdDevMult: 3.0,
             filter: 'linear',
             topography: true,
@@ -72,21 +72,21 @@ export class DEMTileRenderer extends BaseRenderer {
             opacity: 1.0,
             clipValue: 0.5,
             clipSide: 0,
-            compareWith: null
+            compareWith: null,
         };
 
         // Elevation exaggeration multiplier (1.0 = default, user-adjustable per layer)
         this._elevationExaggeration = 1.0;
-        this._baseRescaleY = null;           // set after metadata load
-        this._baseSphericalRescaleY = null;  // set after metadata load
+        this._baseRescaleY = null; // set after metadata load
+        this._baseSphericalRescaleY = null; // set after metadata load
 
         // Gradient stops (default elevation colormap)
         this.gradientStops = [
-            { position: 0, color: '#000080' },    // Deep ocean
+            { position: 0, color: '#000080' }, // Deep ocean
             { position: 0.25, color: '#0066cc' }, // Shallow ocean
-            { position: 0.5, color: '#00cc66' },  // Land low
+            { position: 0.5, color: '#00cc66' }, // Land low
             { position: 0.75, color: '#ffcc00' }, // Land mid
-            { position: 1.0, color: '#ffffff' }   // Mountain peaks
+            { position: 1.0, color: '#ffffff' }, // Mountain peaks
         ];
 
         // Worker pool for tile decompression
@@ -99,7 +99,7 @@ export class DEMTileRenderer extends BaseRenderer {
                 if (tile && tile.floatData) {
                     tile.floatData = null;
                 }
-            }
+            },
         });
         this._cacheAutoScaleTimer = null;
 
@@ -120,11 +120,11 @@ export class DEMTileRenderer extends BaseRenderer {
         this.sphereRadius = 1.005;
         this.camera = null;
         this._loadingGlobe = false;
-        this._datasetVisible = true;  // Track outliner visibility state
-        this._globeDisplacementTexture = null;  // Separate globe texture (never shared with planar)
-        this._globePlaneSize = 0;  // Actual texture size of globe displacement texture
-        this._globeZoom = null;  // Globe zoom level (null = use max available)
-        this._pendingGlobeReload = false;  // Flag for queued globe reload
+        this._datasetVisible = true; // Track outliner visibility state
+        this._globeDisplacementTexture = null; // Separate globe texture (never shared with planar)
+        this._globePlaneSize = 0; // Actual texture size of globe displacement texture
+        this._globeZoom = null; // Globe zoom level (null = use max available)
+        this._pendingGlobeReload = false; // Flag for queued globe reload
 
         // Raw data buffer
         this.snapshotRawData = null;
@@ -238,7 +238,7 @@ export class DEMTileRenderer extends BaseRenderer {
         const deviceMemGB = navigator.deviceMemory || 4;
         // Each tile is tileSize^2 * 4 bytes (Float32)
         const bytesPerTile = this.tileSize * this.tileSize * 4;
-        const maxTiles = Math.floor(deviceMemGB * 0.25 * 1024 * 1024 * 1024 / bytesPerTile);
+        const maxTiles = Math.floor((deviceMemGB * 0.25 * 1024 * 1024 * 1024) / bytesPerTile);
         const clamped = Math.max(200, Math.min(4000, maxTiles));
         log.info(`Adaptive cache: deviceMemory=${deviceMemGB}GB, maxTiles=${clamped}`);
         return clamped;
@@ -323,12 +323,14 @@ export class DEMTileRenderer extends BaseRenderer {
         this.snapshotRawData = new Float32Array(newSize * newSize);
 
         // Recreate geometry, preserving world-space transform
-        const savedTransform = this.planeMesh ? {
-            position: this.planeMesh.position.clone(),
-            scale: this.planeMesh.scale.clone(),
-            rotation: this.planeMesh.rotation.clone(),
-            visible: this.planeMesh.visible
-        } : null;
+        const savedTransform = this.planeMesh
+            ? {
+                  position: this.planeMesh.position.clone(),
+                  scale: this.planeMesh.scale.clone(),
+                  rotation: this.planeMesh.rotation.clone(),
+                  visible: this.planeMesh.visible,
+              }
+            : null;
 
         if (this.planeMesh) {
             this.root.remove(this.planeMesh);
@@ -388,9 +390,7 @@ export class DEMTileRenderer extends BaseRenderer {
 
         if (totalSegments <= MAX_SEGMENTS_PER_TILE) {
             // Single plane — fits within Firefox's index limit
-            this.planeGeometry = new THREE.PlaneGeometry(
-                this.planeSize, this.planeSize, totalSegments, totalSegments
-            );
+            this.planeGeometry = new THREE.PlaneGeometry(this.planeSize, this.planeSize, totalSegments, totalSegments);
             this.trackDisposable(this.planeGeometry);
             this._planeGeometries = null;
         } else {
@@ -407,14 +407,14 @@ export class DEMTileRenderer extends BaseRenderer {
                 for (let col = 0; col < tilesPerSide; col++) {
                     const tileWidth = this.planeSize / tilesPerSide;
                     const tileHeight = this.planeSize / tilesPerSide;
-                    const subGeo = new THREE.PlaneGeometry(
-                        tileWidth, tileHeight, segsPerTile, segsPerTile
-                    );
+                    const subGeo = new THREE.PlaneGeometry(tileWidth, tileHeight, segsPerTile, segsPerTile);
 
                     // Remap UVs from local [0,1] to the tile's portion of the full plane
                     const uvAttr = subGeo.attributes.uv;
-                    const u0 = col / tilesPerSide, u1 = (col + 1) / tilesPerSide;
-                    const v0 = row / tilesPerSide, v1 = (row + 1) / tilesPerSide;
+                    const u0 = col / tilesPerSide,
+                        u1 = (col + 1) / tilesPerSide;
+                    const v0 = row / tilesPerSide,
+                        v1 = (row + 1) / tilesPerSide;
                     for (let i = 0; i < uvAttr.count; i++) {
                         uvAttr.setX(i, u0 + uvAttr.getX(i) * (u1 - u0));
                         uvAttr.setY(i, v0 + uvAttr.getY(i) * (v1 - v0));
@@ -497,11 +497,11 @@ export class DEMTileRenderer extends BaseRenderer {
                 opacity: { value: this.settings.opacity },
                 clipThreshold: { value: 0.5 },
                 clipSide: { value: 0 },
-                debugLandWater: { value: 0 },  // 1 = show land in red, water in blue
+                debugLandWater: { value: 0 }, // 1 = show land in red, water in blue
                 // Viewport clipping bounds (in world coordinates)
-                viewportClipEnabled: { value: 0 },  // 0 = disabled, 1 = enabled
-                viewportClipMin: { value: new THREE.Vector2(-1, -1) },  // min X, min Z
-                viewportClipMax: { value: new THREE.Vector2(1, 1) },     // max X, max Z
+                viewportClipEnabled: { value: 0 }, // 0 = disabled, 1 = enabled
+                viewportClipMin: { value: new THREE.Vector2(-1, -1) }, // min X, min Z
+                viewportClipMax: { value: new THREE.Vector2(1, 1) }, // max X, max Z
                 // Contour line uniforms
                 contourEnabled: { value: 0 },
                 contourInterval: { value: 100.0 },
@@ -511,13 +511,13 @@ export class DEMTileRenderer extends BaseRenderer {
                 contourWidth: { value: 1.5 },
                 contourMajorWidth: { value: 2.5 },
                 // Geographic clipping (shared with volume renderer)
-                clippingValues: { value: [0.0, 0.0, 0.0, 1.0, 1.0, 1.0] }
+                clippingValues: { value: [0.0, 0.0, 0.0, 1.0, 1.0, 1.0] },
             },
             vertexShader: this._getVertexShader(),
             fragmentShader: this._getFragmentShader(),
             side: THREE.DoubleSide,
             transparent: true,
-            depthWrite: true
+            depthWrite: true,
         });
 
         this.trackDisposable(this.planeMaterial);
@@ -600,8 +600,8 @@ export class DEMTileRenderer extends BaseRenderer {
             const mosaicTop = Math.round(-this.offset.y);
 
             // Convert geo bounds to mosaic pixel coordinates
-            const geoToMosaicX = (lon) => (lon - this.metadata.minX) / this.metadata.resX * scale;
-            const geoToMosaicY = (lat) => (lat - this.metadata.maxY) / this.metadata.resY * scale + offsetY;
+            const geoToMosaicX = (lon) => ((lon - this.metadata.minX) / this.metadata.resX) * scale;
+            const geoToMosaicY = (lat) => ((lat - this.metadata.maxY) / this.metadata.resY) * scale + offsetY;
 
             // Normalize within the visible plane (mosaicLeft..mosaicLeft+planeSize)
             const normX = (mx) => (mx - mosaicLeft) / this.planeSize;
@@ -657,13 +657,13 @@ export class DEMTileRenderer extends BaseRenderer {
                 contourWidth: { value: 1.5 },
                 contourMajorWidth: { value: 2.5 },
                 // Geographic clipping (shared with volume renderer)
-                clippingValues: { value: [0.0, 0.0, 0.0, 1.0, 1.0, 1.0] }
+                clippingValues: { value: [0.0, 0.0, 0.0, 1.0, 1.0, 1.0] },
             },
             vertexShader: this._getSphericalVertexShader(),
             fragmentShader: this._getSphericalFragmentShader(),
             side: THREE.DoubleSide,
             transparent: true,
-            depthWrite: true
+            depthWrite: true,
         });
         this.trackDisposable(this.sphereMaterial);
     }
@@ -1075,9 +1075,9 @@ export class DEMTileRenderer extends BaseRenderer {
                 this.settings.sphericalRescaleY = this.metadata.rescaleY * 0.000001;
             }
             if (this.metadata.stopColors) {
-                this.gradientStops = this.metadata.stopColors.map(s => ({
-                    position: s.position / 100,  // Normalize 0-100 → 0-1
-                    color: s.color
+                this.gradientStops = this.metadata.stopColors.map((s) => ({
+                    position: s.position / 100, // Normalize 0-100 → 0-1
+                    color: s.color,
                 }));
                 this._updateGradientTexture();
             }
@@ -1148,6 +1148,20 @@ export class DEMTileRenderer extends BaseRenderer {
     }
 
     /**
+     * Set opacity for both planar and spherical materials
+     * @param {number} value - Opacity 0-1
+     */
+    setOpacity(value) {
+        this.settings.opacity = value;
+        if (this.planeMaterial) {
+            this.planeMaterial.uniforms.opacity.value = value;
+        }
+        if (this.sphereMaterial) {
+            this.sphereMaterial.uniforms.opacity.value = value;
+        }
+    }
+
+    /**
      * Set dataset visibility (from outliner eye toggle)
      * @param {boolean} visible
      */
@@ -1172,10 +1186,10 @@ export class DEMTileRenderer extends BaseRenderer {
         this._loadingGlobe = false;
 
         if (this.planeMesh) {
-            this.planeMesh.visible = this._datasetVisible && (mode === 'planar');
+            this.planeMesh.visible = this._datasetVisible && mode === 'planar';
         }
         if (this.sphereMesh) {
-            this.sphereMesh.visible = this._datasetVisible && (mode === 'spherical');
+            this.sphereMesh.visible = this._datasetVisible && mode === 'spherical';
         }
 
         if (mode === 'spherical') {
@@ -1238,7 +1252,9 @@ export class DEMTileRenderer extends BaseRenderer {
         // ---- Set globe-specific parameters ----
         const globeZoom = this._globeZoom ?? this.getBestGlobeZoom();
         const globePlaneSize = this._computeGlobePlaneSize(globeZoom);
-        log.info(`Globe loading: zoom=${globeZoom}, planeSize=${globePlaneSize}, maxTexSize=${this._maxTextureSize}, bestZoom=${this.getBestGlobeZoom()}`);
+        log.info(
+            `Globe loading: zoom=${globeZoom}, planeSize=${globePlaneSize}, maxTexSize=${this._maxTextureSize}, bestZoom=${this.getBestGlobeZoom()}`
+        );
         this.zoom = globeZoom;
         this.offset = { x: 0, y: 0 };
         this.planeSize = globePlaneSize;
@@ -1297,7 +1313,9 @@ export class DEMTileRenderer extends BaseRenderer {
             if (this.gradientTexture) {
                 this.sphereMaterial.uniforms.rampTexture.value = this.gradientTexture;
             }
-            log.info(`Globe data Y range: ${dataYMin.toFixed(4)} - ${dataYMax.toFixed(4)} (planeSize=${globePlaneSize})`);
+            log.info(
+                `Globe data Y range: ${dataYMin.toFixed(4)} - ${dataYMax.toFixed(4)} (planeSize=${globePlaneSize})`
+            );
         }
 
         // ---- Restore ALL planar state ----
@@ -1352,7 +1370,7 @@ export class DEMTileRenderer extends BaseRenderer {
                 this.planeGeometry.dispose();
             }
             if (this._planeGeometries && this._planeGeometries !== saved._planeGeometries) {
-                this._planeGeometries.forEach(g => g.dispose());
+                this._planeGeometries.forEach((g) => g.dispose());
             }
             // Restore saved mesh and geometry
             this.planeMesh = saved.planeMesh;
@@ -1384,10 +1402,7 @@ export class DEMTileRenderer extends BaseRenderer {
     getBestGlobeZoom() {
         // Highest zoom where mosaicSize <= maxTextureSize (full-world coverage).
         // No artificial cap — let the GPU decide the limit.
-        return Math.min(
-            Math.floor(Math.log2(this._maxTextureSize / this.tileSize)),
-            this.maxZoom
-        );
+        return Math.min(Math.floor(Math.log2(this._maxTextureSize / this.tileSize)), this.maxZoom);
     }
 
     /**
@@ -1548,7 +1563,7 @@ export class DEMTileRenderer extends BaseRenderer {
         const halfPlane = this.planeSize / 2;
         this.offset = {
             x: halfPlane - pixelX,
-            y: halfPlane - pixelY
+            y: halfPlane - pixelY,
         };
 
         log.info(`Centered on lat=${lat}, lon=${lon}, zoom=${this.zoom}, offset=`, this.offset);
@@ -1566,7 +1581,7 @@ export class DEMTileRenderer extends BaseRenderer {
         }
         return {
             dx: this.offset.x - this._renderedOffset.x,
-            dy: this.offset.y - this._renderedOffset.y
+            dy: this.offset.y - this._renderedOffset.y,
         };
     }
 
@@ -1740,7 +1755,7 @@ export class DEMTileRenderer extends BaseRenderer {
         return {
             r: Math.round(c1.r + (c2.r - c1.r) * localT),
             g: Math.round(c1.g + (c2.g - c1.g) * localT),
-            b: Math.round(c1.b + (c2.b - c1.b) * localT)
+            b: Math.round(c1.b + (c2.b - c1.b) * localT),
         };
     }
 
@@ -1756,7 +1771,7 @@ export class DEMTileRenderer extends BaseRenderer {
             return {
                 r: parseInt(hex.substr(0, 2), 16),
                 g: parseInt(hex.substr(2, 2), 16),
-                b: parseInt(hex.substr(4, 2), 16)
+                b: parseInt(hex.substr(4, 2), 16),
             };
         }
         // Default fallback
@@ -1787,11 +1802,17 @@ export class DEMTileRenderer extends BaseRenderer {
         }
 
         const { startX, endX, startY, endY, numTiles } = calculateVisibleTileRange(
-            this.zoom, this.offset, this.planeSize, this.tileSize
+            this.zoom,
+            this.offset,
+            this.planeSize,
+            this.tileSize
         );
 
         const { validTxMin, validTxMax, validTyMin, validTyMax, dataExists } = calculateValidTileBounds(
-            this.metadata, this.zoom, this.maxZoom, this.tileSize
+            this.metadata,
+            this.zoom,
+            this.maxZoom,
+            this.tileSize
         );
 
         const tilesToFetch = [];
@@ -1818,9 +1839,12 @@ export class DEMTileRenderer extends BaseRenderer {
 
                 const cacheKey = `${this.options.folder || 'dem'}/${this.zoom}/${tileX}/${tileY}`;
 
-                const tileShouldExist = dataExists &&
-                    tileX >= validTxMin && tileX <= validTxMax &&
-                    tileY >= validTyMin && tileY <= validTyMax;
+                const tileShouldExist =
+                    dataExists &&
+                    tileX >= validTxMin &&
+                    tileX <= validTxMax &&
+                    tileY >= validTyMin &&
+                    tileY <= validTyMax;
 
                 if (!tileShouldExist) {
                     // Fill with NaN for blank tiles
@@ -1839,7 +1863,7 @@ export class DEMTileRenderer extends BaseRenderer {
                         key: cacheKey,
                         url: `${this.options.folder}/${this.zoom}/${tileX}/${tileY}.lz4`,
                         localX,
-                        localY
+                        localY,
                     });
 
                     // LOD fallback: use upsampled parent tile as placeholder
@@ -1875,7 +1899,7 @@ export class DEMTileRenderer extends BaseRenderer {
         const visibleRange = { startX, endX, startY, endY, numTiles };
         const prefetchTiles = [
             ...this._prefetchBorderTiles(visibleRange, validTxMin, validTxMax, validTyMin, validTyMax, dataExists),
-            ...this._prefetchParentTiles(visibleRange, validTxMin, validTxMax, validTyMin, validTyMax, dataExists)
+            ...this._prefetchParentTiles(visibleRange, validTxMin, validTxMax, validTyMin, validTyMax, dataExists),
         ];
         if (prefetchTiles.length > 0) {
             this._schedulePrefetch(prefetchTiles);
@@ -1935,14 +1959,17 @@ export class DEMTileRenderer extends BaseRenderer {
 
                 if (this.tileCache.has(cacheKey)) continue;
 
-                const tileShouldExist = dataExists &&
-                    tileX >= validTxMin && tileX <= validTxMax &&
-                    tileY >= validTyMin && tileY <= validTyMax;
+                const tileShouldExist =
+                    dataExists &&
+                    tileX >= validTxMin &&
+                    tileX <= validTxMax &&
+                    tileY >= validTyMin &&
+                    tileY <= validTyMax;
                 if (!tileShouldExist) continue;
 
                 tiles.push({
                     key: cacheKey,
-                    url: `${folder}/${this.zoom}/${tileX}/${tileY}.lz4`
+                    url: `${folder}/${this.zoom}/${tileX}/${tileY}.lz4`,
                 });
             }
         }
@@ -1975,7 +2002,7 @@ export class DEMTileRenderer extends BaseRenderer {
 
                 tiles.push({
                     key: cacheKey,
-                    url: `${folder}/${parentZoom}/${parentX}/${parentY}.lz4`
+                    url: `${folder}/${parentZoom}/${parentX}/${parentY}.lz4`,
                 });
             }
         }
@@ -1991,24 +2018,25 @@ export class DEMTileRenderer extends BaseRenderer {
         // Don't compete with visible tile fetches
         if (this.workerPool.getPendingCount() > 0) return;
 
-        const schedule = typeof requestIdleCallback === 'function'
-            ? requestIdleCallback
-            : (fn) => setTimeout(fn, 100);
+        const schedule = typeof requestIdleCallback === 'function' ? requestIdleCallback : (fn) => setTimeout(fn, 100);
 
         schedule(() => {
             if (!this.workerPool || this.workerPool.getPendingCount() > 0) return;
 
-            this.workerPool.post({ batch: tilesToPrefetch }).then(result => {
-                const { decompressedTiles } = result;
-                for (const tileInfo of tilesToPrefetch) {
-                    const buffer = decompressedTiles[tileInfo.key];
-                    if (buffer && buffer.byteLength === this.tileSize * this.tileSize * 4) {
-                        this.tileCache.set(tileInfo.key, { floatData: new Float32Array(buffer) });
+            this.workerPool
+                .post({ batch: tilesToPrefetch })
+                .then((result) => {
+                    const { decompressedTiles } = result;
+                    for (const tileInfo of tilesToPrefetch) {
+                        const buffer = decompressedTiles[tileInfo.key];
+                        if (buffer && buffer.byteLength === this.tileSize * this.tileSize * 4) {
+                            this.tileCache.set(tileInfo.key, { floatData: new Float32Array(buffer) });
+                        }
                     }
-                }
-            }).catch(err => {
-                log.warn('Prefetch error:', err);
-            });
+                })
+                .catch((err) => {
+                    log.warn('Prefetch error:', err);
+                });
         });
     }
 
@@ -2036,7 +2064,7 @@ export class DEMTileRenderer extends BaseRenderer {
                         floatData: cached.floatData,
                         subX: tileX % scale,
                         subY: tileY % scale,
-                        scale
+                        scale,
                     };
                 }
             }
@@ -2115,9 +2143,7 @@ export class DEMTileRenderer extends BaseRenderer {
      * @private
      */
     _updateDisplacementTexture() {
-        if (!this.displacementTexture ||
-            this.displacementTexture.image.width !== this.planeSize) {
-
+        if (!this.displacementTexture || this.displacementTexture.image.width !== this.planeSize) {
             if (this.displacementTexture) {
                 this.displacementTexture.dispose();
             }
@@ -2130,9 +2156,7 @@ export class DEMTileRenderer extends BaseRenderer {
                 THREE.FloatType
             );
 
-            const filter = this.settings.filter === 'nearest'
-                ? THREE.NearestFilter
-                : THREE.LinearFilter;
+            const filter = this.settings.filter === 'nearest' ? THREE.NearestFilter : THREE.LinearFilter;
 
             this.displacementTexture.minFilter = filter;
             this.displacementTexture.magFilter = filter;
@@ -2293,8 +2317,8 @@ export class DEMTileRenderer extends BaseRenderer {
             west: geoTopLeft.lon,
             east: geoBottomRight.lon,
             // Flip north/south because of the Y-flip in sampling
-            north: geoTopLeft.lat,  // mosaicTop row = north after sampling flip
-            south: geoBottomRight.lat   // mosaicBottom row = south after sampling flip
+            north: geoTopLeft.lat, // mosaicTop row = north after sampling flip
+            south: geoBottomRight.lat, // mosaicBottom row = south after sampling flip
         };
 
         return {
@@ -2311,19 +2335,19 @@ export class DEMTileRenderer extends BaseRenderer {
                 top: mosaicTop,
                 bottom: mosaicBottom,
                 centerX: mosaicCenterX,
-                centerY: mosaicCenterY
+                centerY: mosaicCenterY,
             },
             displayedGeo: {
                 center: geoCenter,
                 bounds: displayedBounds,
                 lonRange: displayedBounds.east - displayedBounds.west,
-                latRange: displayedBounds.north - displayedBounds.south
+                latRange: displayedBounds.north - displayedBounds.south,
             },
             assemblyOrigin: {
                 x: this.assemblyOriginX,
-                y: this.assemblyOriginY
+                y: this.assemblyOriginY,
             },
-            alignmentOffset: { ...this.alignmentOffset }
+            alignmentOffset: { ...this.alignmentOffset },
         };
     }
 

@@ -59,7 +59,7 @@ export const INNER_RADIUS = (EARTH_RADIUS_KM - MAX_DEPTH_KM) / EARTH_RADIUS_KM;
  */
 export const RenderMode = {
     ISO_SURFACE: 0,
-    MIP: 1
+    MIP: 1,
 };
 
 /**
@@ -68,7 +68,7 @@ export const RenderMode = {
  */
 export const ProjectionMode = {
     PLANAR: 'planar',
-    SPHERICAL: 'spherical'
+    SPHERICAL: 'spherical',
 };
 
 /**
@@ -77,7 +77,7 @@ export const ProjectionMode = {
  */
 export const ClipMode = {
     SUBTRACT: 0,
-    ADD: 1
+    ADD: 1,
 };
 
 // ============================================================================
@@ -92,7 +92,7 @@ export const VolumeRendererEvents = {
     PROJECTION_CHANGE: 'volume:projectionChange',
     RENDER_MODE_CHANGE: 'volume:renderModeChange',
     CLIPPING_UPDATE: 'volume:clippingUpdate',
-    TEXTURE_UPDATE: 'volume:textureUpdate'
+    TEXTURE_UPDATE: 'volume:textureUpdate',
 };
 
 // ============================================================================
@@ -171,7 +171,7 @@ export class VolumeRenderer extends BaseRenderer {
             renderMode: RenderMode.ISO_SURFACE,
             lightIntensity: 1.0,
             ambientLight: 0.3,
-            lightingIntensity: options.lightingIntensity !== undefined ? options.lightingIntensity : 1.0
+            lightingIntensity: options.lightingIntensity !== undefined ? options.lightingIntensity : 1.0,
         };
 
         /**
@@ -180,7 +180,7 @@ export class VolumeRenderer extends BaseRenderer {
          */
         this.clipping = {
             values: [0.0, 0.0, 0.0, 1.0, 1.0, 1.0], // minX, minY, minZ, maxX, maxY, maxZ
-            rotation: [0.0, 0.0, 0.0] // rotation around X, Y, Z
+            rotation: [0.0, 0.0, 0.0], // rotation around X, Y, Z
         };
 
         /**
@@ -194,7 +194,7 @@ export class VolumeRenderer extends BaseRenderer {
             planeNormal: null,
             planePoint: null,
             depthMin: 0.0,
-            depthMax: 1.0
+            depthMax: 1.0,
         };
 
         /**
@@ -284,7 +284,11 @@ export class VolumeRenderer extends BaseRenderer {
             // SDF clipping uniforms
             sdfClipEnabled: { value: false },
             sdfClipMode: { value: 0 }, // 0 = subtract, 1 = add (keep only inside)
-            sdfClipVertices: { value: Array(this._sdfMaxVertices).fill(null).map(() => new THREE.Vector3()) },
+            sdfClipVertices: {
+                value: Array(this._sdfMaxVertices)
+                    .fill(null)
+                    .map(() => new THREE.Vector3()),
+            },
             sdfClipCount: { value: 0 },
             sdfClipRealVertexCount: { value: 0 }, // Real vertex count (excludes virtual vertices)
             sdfClipPlaneNormal: { value: new THREE.Vector3() },
@@ -294,7 +298,7 @@ export class VolumeRenderer extends BaseRenderer {
             sdfCameraPosition: { value: new THREE.Vector3() },
             simpleClipEnabled: { value: false },
             simpleClipPlaneNormal: { value: new THREE.Vector3() },
-            simpleClipPlaneConstant: { value: 0.0 }
+            simpleClipPlaneConstant: { value: 0.0 },
         };
 
         // Planar material with additional uniforms
@@ -306,10 +310,10 @@ export class VolumeRenderer extends BaseRenderer {
                 ...commonUniforms,
                 threshold: { value: 0.5 },
                 opacity: { value: this.params.opacity },
-                Depth_Map: { value: false }
+                Depth_Map: { value: false },
             },
             vertexShader: this.getPlanarVertexShader(),
-            fragmentShader: this.getPlanarFragmentShader()
+            fragmentShader: this.getPlanarFragmentShader(),
         });
 
         // Spherical material with additional uniforms
@@ -319,13 +323,14 @@ export class VolumeRenderer extends BaseRenderer {
             transparent: true,
             uniforms: {
                 ...commonUniforms,
+                opacity: { value: this.params.opacity },
                 innerRadius: { value: INNER_RADIUS },
                 outerRadius: { value: 1.0 },
                 lightIntensity: { value: this.params.lightIntensity },
-                ambientLight: { value: this.params.ambientLight }
+                ambientLight: { value: this.params.ambientLight },
             },
             vertexShader: this.getSphericalVertexShader(),
-            fragmentShader: this.getSphericalFragmentShader()
+            fragmentShader: this.getSphericalFragmentShader(),
         });
     }
 
@@ -786,6 +791,7 @@ export class VolumeRenderer extends BaseRenderer {
             uniform float rangeMax;
             uniform bool thresholdToMaterial; // Remap gradient to threshold range
             uniform float steps;
+            uniform float opacity;
             uniform float innerRadius;
             uniform float outerRadius;
             uniform int raycastMode; // 0 = ISO-surface, 1 = MIP
@@ -1164,7 +1170,7 @@ export class VolumeRenderer extends BaseRenderer {
                             if (shouldRender) {
                                 vec4 samp = sampleShell(pos);
                                 if (samp.a > 0.0) {
-                                    color = vec4(samp.rgb, 1.0);
+                                    color = vec4(samp.rgb, opacity);
                                     return;
                                 }
                             }
@@ -1190,7 +1196,7 @@ export class VolumeRenderer extends BaseRenderer {
                             if (shouldRender) {
                                 vec4 samp = sampleShell(pos);
                                 if (samp.a > 0.0) {
-                                    color = vec4(samp.rgb, 1.0);
+                                    color = vec4(samp.rgb, opacity);
                                     return;
                                 }
                             }
@@ -1259,7 +1265,7 @@ export class VolumeRenderer extends BaseRenderer {
                     }
 
                     if (accColor.a < 0.01) discard;
-                    color = accColor;
+                    color = vec4(accColor.rgb, accColor.a * opacity);
                 }
             }
         `;
@@ -1297,7 +1303,7 @@ export class VolumeRenderer extends BaseRenderer {
         // Update both materials with their respective mesh's modelMatrix
         const meshMaterialPairs = [
             { mesh: this.meshPlanar, mat: this.materialPlanar },
-            { mesh: this.meshSpherical, mat: this.materialSpherical }
+            { mesh: this.meshSpherical, mat: this.materialSpherical },
         ];
 
         meshMaterialPairs.forEach(({ mesh, mat }) => {
@@ -1368,12 +1374,10 @@ export class VolumeRenderer extends BaseRenderer {
      * @param {RenderMode|string} mode - Render mode (0/'iso' or 1/'mip')
      */
     setRenderMode(mode) {
-        const modeValue = typeof mode === 'string'
-            ? (mode === 'iso' ? RenderMode.ISO_SURFACE : RenderMode.MIP)
-            : mode;
+        const modeValue = typeof mode === 'string' ? (mode === 'iso' ? RenderMode.ISO_SURFACE : RenderMode.MIP) : mode;
 
         this.params.renderMode = modeValue;
-        [this.materialPlanar, this.materialSpherical].forEach(mat => {
+        [this.materialPlanar, this.materialSpherical].forEach((mat) => {
             if (mat) mat.uniforms.raycastMode.value = modeValue;
         });
         eventBus.emit(VolumeRendererEvents.RENDER_MODE_CHANGE, { mode: modeValue });
@@ -1385,7 +1389,7 @@ export class VolumeRenderer extends BaseRenderer {
      */
     setRangeMin(value) {
         this.params.rangeMin = value;
-        [this.materialPlanar, this.materialSpherical].forEach(mat => {
+        [this.materialPlanar, this.materialSpherical].forEach((mat) => {
             if (mat) mat.uniforms.rangeMin.value = value;
         });
     }
@@ -1396,7 +1400,7 @@ export class VolumeRenderer extends BaseRenderer {
      */
     setRangeMax(value) {
         this.params.rangeMax = value;
-        [this.materialPlanar, this.materialSpherical].forEach(mat => {
+        [this.materialPlanar, this.materialSpherical].forEach((mat) => {
             if (mat) mat.uniforms.rangeMax.value = value;
         });
     }
@@ -1407,7 +1411,7 @@ export class VolumeRenderer extends BaseRenderer {
      */
     setSteps(steps) {
         this.params.steps = steps;
-        [this.materialPlanar, this.materialSpherical].forEach(mat => {
+        [this.materialPlanar, this.materialSpherical].forEach((mat) => {
             if (mat) mat.uniforms.steps.value = steps;
         });
     }
@@ -1418,7 +1422,7 @@ export class VolumeRenderer extends BaseRenderer {
      */
     setTrilinear(enabled) {
         this.params.trilinear = enabled;
-        [this.materialPlanar, this.materialSpherical].forEach(mat => {
+        [this.materialPlanar, this.materialSpherical].forEach((mat) => {
             if (mat) mat.uniforms.Trilinear.value = enabled;
         });
     }
@@ -1429,7 +1433,7 @@ export class VolumeRenderer extends BaseRenderer {
      */
     setLightingIntensity(intensity) {
         this.params.lightingIntensity = intensity;
-        [this.materialPlanar, this.materialSpherical].forEach(mat => {
+        [this.materialPlanar, this.materialSpherical].forEach((mat) => {
             if (mat) mat.uniforms.lightingIntensity.value = intensity;
         });
     }
@@ -1441,7 +1445,7 @@ export class VolumeRenderer extends BaseRenderer {
      */
     setThresholdToMaterial(enabled) {
         this.params.thresholdToMaterial = enabled;
-        [this.materialPlanar, this.materialSpherical].forEach(mat => {
+        [this.materialPlanar, this.materialSpherical].forEach((mat) => {
             if (mat) mat.uniforms.thresholdToMaterial.value = enabled;
         });
     }
@@ -1515,7 +1519,7 @@ export class VolumeRenderer extends BaseRenderer {
         // Get the meshes and their associated materials
         const meshMaterialPairs = [
             { mesh: this.meshPlanar, mat: this.materialPlanar },
-            { mesh: this.meshSpherical, mat: this.materialSpherical }
+            { mesh: this.meshSpherical, mat: this.materialSpherical },
         ];
 
         meshMaterialPairs.forEach(({ mesh, mat }) => {
@@ -1547,7 +1551,7 @@ export class VolumeRenderer extends BaseRenderer {
         eventBus.emit(VolumeRendererEvents.CLIPPING_UPDATE, {
             enabled: this.sdfClip.enabled,
             vertexCount: this.sdfClip.vertices.length,
-            realVertexCount: realVertexCount
+            realVertexCount: realVertexCount,
         });
     }
 
@@ -1557,7 +1561,7 @@ export class VolumeRenderer extends BaseRenderer {
      */
     setSDFClipMode(mode) {
         this.sdfClip.mode = mode;
-        [this.materialPlanar, this.materialSpherical].forEach(mat => {
+        [this.materialPlanar, this.materialSpherical].forEach((mat) => {
             if (mat) mat.uniforms.sdfClipMode.value = mode;
         });
     }
@@ -1567,7 +1571,7 @@ export class VolumeRenderer extends BaseRenderer {
      */
     clearSDFClipping() {
         this.sdfClip.enabled = false;
-        [this.materialPlanar, this.materialSpherical].forEach(mat => {
+        [this.materialPlanar, this.materialSpherical].forEach((mat) => {
             if (mat) mat.uniforms.sdfClipEnabled.value = false;
         });
         eventBus.emit(VolumeRendererEvents.CLIPPING_UPDATE, { enabled: false });
@@ -1587,7 +1591,7 @@ export class VolumeRenderer extends BaseRenderer {
             clipData.planeNormal,
             clipData.planePoint,
             clipData.depthMax,
-            clipData.realVertexCount || 0  // Pass real vertex count for centroid calculation
+            clipData.realVertexCount || 0 // Pass real vertex count for centroid calculation
         );
     }
 

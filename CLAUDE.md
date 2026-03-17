@@ -664,6 +664,23 @@ Dataset titles: 14px, signaletic icons: 14px, expander arrows: 12px, metadata te
 - **`OutlinerPanel.js`** (`?v=5`): Rewrote `_buildTreeData()` (flat sorted list), added `_buildMetadataChildren()`, renamed `_buildTrackingHierarchy` → `_buildTrackingChildren`, updated `icon`/`activate`/`renderNode`/`dnd5` callbacks, fixed CSS selectors for `fancytree-custom-icon`, removed category/project-root logic, increased font sizes +2px
 - **`prism-app.html`**: Cache buster bump
 
+## Tracking Spherical Projection — DONE (session 2026-03-17)
+
+### What was added
+TrackingRenderer now supports spherical projection. Bird trajectories are properly projected onto the globe surface instead of staying flat.
+
+### Implementation
+- Added `projection` property (`'planar'` / `'spherical'`) and `setProjection(mode)` method
+- `_latLonToScene()` branches on projection mode:
+  - **Planar**: viewport-relative [0,1] → scene scale (existing)
+  - **Spherical**: `x = R·cos(lat)·sin(lon)`, `y = R·sin(lat)`, `z = R·cos(lat)·cos(lon)` at `R = 1.015`
+- Radius 1.015 is slightly above coastlines (1.01) to avoid z-fighting
+- Projection dropdown in `prism-app.html` now calls `APP.trackingRenderer.setProjection(mode)`
+
+### Files modified
+- **`TrackingRenderer.js`** (`?v=6`): Added `SPHERICAL_TRACKING_RADIUS = 1.015`, `projection` field, `setProjection()`, spherical branch in `_latLonToScene()`
+- **`prism-app.html`**: Added tracking to projection dropdown handler
+
 ## Tracking Point Hover Tooltip — DONE (session 2026-03-17)
 
 ### What was added

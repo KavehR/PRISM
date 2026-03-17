@@ -84,8 +84,13 @@ export function createVolumeBridge(app, datasetId) {
                     if (typeof app.updateTemperatureLabels === 'function') app.updateTemperatureLabels();
                     break;
                 case 'opacity':
-                    if (app.volumeRenderer && app.volumeRenderer.materialPlanar) {
-                        app.volumeRenderer.materialPlanar.uniforms.opacity.value = value;
+                    if (app.volumeRenderer) {
+                        if (app.volumeRenderer.materialPlanar) {
+                            app.volumeRenderer.materialPlanar.uniforms.opacity.value = value;
+                        }
+                        if (app.volumeRenderer.materialSpherical) {
+                            app.volumeRenderer.materialSpherical.uniforms.opacity.value = value;
+                        }
                     }
                     break;
                 case 'lighting':
@@ -126,7 +131,7 @@ export function createTrackingBridge(app, datasetId) {
                     break;
                 case 'opacity':
                     if (app.trackingRenderer) {
-                        log.info('Tracking opacity:', value);
+                        app.trackingRenderer.setOpacity(value);
                     }
                     break;
                 case 'time_range':

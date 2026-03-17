@@ -658,6 +658,29 @@ export class TrackingRenderer extends BaseRenderer {
     }
 
     /**
+     * Set opacity for all tracking visuals (lines, dots, markers)
+     * @param {number} value - Opacity 0-1
+     */
+    setOpacity(value) {
+        for (const key in this.trajectoryLines) {
+            const d = this.trajectoryLines[key];
+            if (d.material) d.material.opacity = value;
+        }
+        for (const key in this.line2Objects) {
+            const d = this.line2Objects[key];
+            if (d.material) d.material.opacity = value;
+        }
+        for (const key in this.positionDots) {
+            const d = this.positionDots[key];
+            if (d.material) d.material.opacity = value;
+        }
+        for (const key in this.markers) {
+            const m = this.markers[key];
+            if (m.element) m.element.style.opacity = value;
+        }
+    }
+
+    /**
      * Set line width for Line2 rendering
      * @param {number} width
      */
