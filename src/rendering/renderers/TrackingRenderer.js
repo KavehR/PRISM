@@ -141,9 +141,18 @@ export class TrackingRenderer extends BaseRenderer {
         const individual = this.dataLoader.dataByIndividual[key];
         const maxPoints = Math.min(individual.records.length, MAX_TRAJECTORY_POINTS);
 
-        // Standard THREE.Line
+        // Standard THREE.Line — pre-fill with first record position to avoid (0,0,0) artifacts
         const geometry = new THREE.BufferGeometry();
         const positions = new Float32Array(maxPoints * 3);
+        if (individual.records.length > 0) {
+            const r = individual.records[0];
+            const p = this._latLonToScene(r.lat, r.lon, r.alt);
+            for (let i = 0; i < maxPoints; i++) {
+                positions[i * 3] = p.x;
+                positions[i * 3 + 1] = p.y;
+                positions[i * 3 + 2] = p.z;
+            }
+        }
         geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
         geometry.setDrawRange(0, 0);
 
@@ -208,8 +217,18 @@ export class TrackingRenderer extends BaseRenderer {
         const individual = this.dataLoader.dataByIndividual[key];
         const maxPoints = Math.min(individual.records.length, MAX_TRAJECTORY_POINTS);
 
+        // Pre-fill with first record position to avoid (0,0,0) artifacts
         const geometry = new THREE.BufferGeometry();
         const positions = new Float32Array(maxPoints * 3);
+        if (individual.records.length > 0) {
+            const r = individual.records[0];
+            const p = this._latLonToScene(r.lat, r.lon, r.alt);
+            for (let i = 0; i < maxPoints; i++) {
+                positions[i * 3] = p.x;
+                positions[i * 3 + 1] = p.y;
+                positions[i * 3 + 2] = p.z;
+            }
+        }
         geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
         geometry.setDrawRange(0, 0);
 
@@ -255,10 +274,16 @@ export class TrackingRenderer extends BaseRenderer {
                 <path fill="${color}" d="M23,11.5L19.95,10.37C19.69,9.22 19.04,8.56 19.04,8.56C17.4,6.92 14.82,6.92 13.17,8.56L12,9.73L10.83,8.56C9.18,6.92 6.6,6.92 4.96,8.56C4.96,8.56 4.31,9.22 4.05,10.37L1,11.5L4.05,12.63C4.31,13.78 4.96,14.44 4.96,14.44C6.6,16.08 9.18,16.08 10.83,14.44L12,13.27L13.17,14.44C14.82,16.08 17.4,16.08 19.04,14.44C19.04,14.44 19.69,13.78 19.95,12.63L23,11.5Z"/>
             </svg>
         `;
-        div.style.cssText = 'pointer-events: none; transition: transform 0.1s linear;';
+        div.style.cssText = 'pointer-events: none;';
 
         const marker = new CSS2DObject(div);
         marker.visible = false;
+        // Pre-position at first record to avoid flash at (0,0,0)
+        if (individual.records.length > 0) {
+            const r = individual.records[0];
+            const pos = this._latLonToScene(r.lat, r.lon, r.alt);
+            marker.position.copy(pos);
+        }
         this.addToScene(marker);
 
         this.markers[key] = {
@@ -358,6 +383,9 @@ export class TrackingRenderer extends BaseRenderer {
     _updateAllCampaignsSynced() {
         const individuals = this.dataLoader.dataByIndividual;
 
+        // Stagger budget: max new individuals that can start drawing per frame
+        let newStartBudget = this.skipSmoothing ? Infinity : this.drawSmoothing;
+
         for (const key in individuals) {
             const individual = individuals[key];
             const records = individual.records;
@@ -378,16 +406,27 @@ export class TrackingRenderer extends BaseRenderer {
                 continue;
             }
 
-            // Calculate target points based on progress
-            const targetPoints = Math.max(1, Math.floor(this.currentProgress * records.length));
+            // Calculate target points based on progress (0 at start = nothing visible)
+            const targetPoints =
+                this.currentProgress <= 0 ? 0 : Math.max(1, Math.floor(this.currentProgress * records.length));
 
             // Apply smoothing
             let numPoints;
+            const currentVisible = this.visiblePointsCache[key] || 0;
             if (this.skipSmoothing) {
                 numPoints = targetPoints;
             } else {
-                const currentVisible = this.visiblePointsCache[key] || 0;
-                numPoints = Math.min(targetPoints, currentVisible + this.drawSmoothing);
+                // Stagger: if this individual hasn't started yet, consume budget
+                if (currentVisible === 0 && targetPoints > 0) {
+                    if (newStartBudget <= 0) {
+                        numPoints = 0; // defer to next frame
+                    } else {
+                        numPoints = Math.min(targetPoints, this.drawSmoothing);
+                        newStartBudget--;
+                    }
+                } else {
+                    numPoints = Math.min(targetPoints, currentVisible + this.drawSmoothing);
+                }
             }
             this.visiblePointsCache[key] = numPoints;
 
@@ -413,6 +452,9 @@ export class TrackingRenderer extends BaseRenderer {
                 // Rotate marker based on direction
                 const rotation = -lastRecord.direction * (Math.PI / 180);
                 markerData.element.style.transform = `rotate(${rotation}rad)`;
+            } else {
+                markerData.marker.visible = false;
+                this._hidePositionDots(key);
             }
         }
     }
