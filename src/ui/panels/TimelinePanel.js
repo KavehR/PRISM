@@ -116,6 +116,13 @@ export class TimelinePanel {
         this.playIcon = this.playBtn.querySelector('.play-icon');
         this.panel.appendChild(this.playBtn);
 
+        // Slider container (for positioning the date label above the thumb)
+        this.sliderContainer = document.createElement('div');
+        this.sliderContainer.style.cssText = `
+            flex: 1;
+            position: relative;
+        `;
+
         // Progress slider
         this.slider = document.createElement('input');
         this.slider.type = 'range';
@@ -124,14 +131,37 @@ export class TimelinePanel {
         this.slider.value = '0';
         this.slider.className = 'timeline-slider';
         this.slider.style.cssText = `
-            flex: 1;
+            width: 100%;
             height: 8px;
             -webkit-appearance: none;
             background: #394867;
             border-radius: 4px;
             outline: none;
         `;
-        this.panel.appendChild(this.slider);
+        this.sliderContainer.appendChild(this.slider);
+
+        // Playhead date label (floating above thumb)
+        this.playheadLabel = document.createElement('div');
+        this.playheadLabel.className = 'timeline-playhead-label';
+        this.playheadLabel.style.cssText = `
+            position: absolute;
+            bottom: 100%;
+            margin-bottom: 6px;
+            background: rgba(12, 12, 29, 0.92);
+            border: 1px solid #4fc3f7;
+            border-radius: 4px;
+            padding: 3px 8px;
+            color: #4fc3f7;
+            font-size: 11px;
+            font-family: 'Play', monospace;
+            white-space: nowrap;
+            pointer-events: none;
+            transform: translateX(-50%);
+            display: none;
+        `;
+        this.sliderContainer.appendChild(this.playheadLabel);
+
+        this.panel.appendChild(this.sliderContainer);
 
         // Time display
         this.timeDisplay = document.createElement('span');
@@ -425,6 +455,38 @@ export class TimelinePanel {
                 this.timeDisplay.textContent = '--';
             }
         }
+
+        // Update playhead date label above slider thumb
+        this._updatePlayheadLabel();
+    }
+
+    /**
+     * Update the floating date label above the slider thumb
+     * @private
+     */
+    _updatePlayheadLabel() {
+        if (!this.playheadLabel || !this.timeRange || this.timeRange.max <= 0) {
+            if (this.playheadLabel) this.playheadLabel.style.display = 'none';
+            return;
+        }
+
+        const currentTime = this.timeRange.min + this.progress * (this.timeRange.max - this.timeRange.min);
+        if (currentTime <= 0 || this.progress <= 0) {
+            this.playheadLabel.style.display = 'none';
+            return;
+        }
+
+        const date = new Date(currentTime);
+        const dateStr = date.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+        const timeStr = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        this.playheadLabel.textContent = `${dateStr} ${timeStr}`;
+        this.playheadLabel.style.display = 'block';
+
+        // Position horizontally over the thumb
+        const sliderRect = this.slider.getBoundingClientRect();
+        const containerRect = this.sliderContainer.getBoundingClientRect();
+        const thumbX = this.progress * sliderRect.width;
+        this.playheadLabel.style.left = thumbX + 'px';
     }
 
     /**
