@@ -157,7 +157,7 @@ export class TrackingDataLoader {
                 timestamp,
                 lat,
                 lon,
-                alt: parseFloat(values[columnIndices.altitude]) || 0,
+                alt: this._clampAltitude(parseFloat(values[columnIndices.altitude])),
                 speed: parseFloat(values[columnIndices.speed]) || 0,
                 direction: parseFloat(values[columnIndices.direction]) || 0
             };
@@ -254,15 +254,10 @@ export class TrackingDataLoader {
     _parseTimestamp(datetime) {
         if (!datetime) return null;
 
-        // Try ISO format first
-        let timestamp = new Date(datetime).getTime();
+        let timestamp;
 
-        if (!isNaN(timestamp)) {
-            return timestamp;
-        }
-
-        // Try DD/MM/YYYY HH:MM format
-        const match = datetime.match(/(\d{2})\/(\d{2})\/(\d{4})\s+(\d{2}):(\d{2})/);
+        // Try DD/MM/YYYY HH:MM format FIRST (European format, avoids MM/DD ambiguity)
+        const match = datetime.match(/(\d{1,2})\/(\d{1,2})\/(\d{4})\s+(\d{1,2}):(\d{2})/);
         if (match) {
             const [, day, month, year, hour, minute] = match;
             timestamp = new Date(year, month - 1, day, hour, minute).getTime();
@@ -272,13 +267,19 @@ export class TrackingDataLoader {
         }
 
         // Try YYYY/MM/DD format
-        const match2 = datetime.match(/(\d{4})\/(\d{2})\/(\d{2})\s+(\d{2}):(\d{2})/);
+        const match2 = datetime.match(/(\d{4})\/(\d{1,2})\/(\d{1,2})\s+(\d{1,2}):(\d{2})/);
         if (match2) {
             const [, year, month, day, hour, minute] = match2;
             timestamp = new Date(year, month - 1, day, hour, minute).getTime();
             if (!isNaN(timestamp)) {
                 return timestamp;
             }
+        }
+
+        // Fallback: ISO format (YYYY-MM-DD or other Date-parseable strings)
+        timestamp = new Date(datetime).getTime();
+        if (!isNaN(timestamp)) {
+            return timestamp;
         }
 
         return null;
@@ -291,6 +292,17 @@ export class TrackingDataLoader {
      * @returns {boolean} True if point should be filtered out
      * @private
      */
+    /**
+     * Clamp bird altitude to valid range (0-30m for seabirds)
+     * @param {number} alt - Raw altitude in meters
+     * @returns {number} Clamped altitude
+     * @private
+     */
+    _clampAltitude(alt) {
+        if (isNaN(alt) || alt < 0 || alt > 30) return 0;
+        return alt;
+    }
+
     _defaultArtifactFilter(lat, lon) {
         // Filter points outside valid geographic range
         if (lat < -90 || lat > 90) return true;
@@ -298,6 +310,14 @@ export class TrackingDataLoader {
 
         // Filter obvious GPS artifacts (e.g., 0,0)
         if (lat === 0 && lon === 0) return true;
+
+        // Filter Crimea artifact clusters (erroneous GPS positions)
+        // Box 1: Central Crimea
+        if (lat >= 44.836 && lat <= 45.131 && lon >= 33.873 && lon <= 34.466) return true;
+        // Box 2: Northern Crimea
+        if (lat >= 46.562 && lat <= 46.965 && lon >= 33.917 && lon <= 34.626) return true;
+        // Box 3: Small Crimea cluster
+        if (lat >= 45.358 && lat <= 45.405 && lon >= 33.666 && lon <= 33.732) return true;
 
         return false;
     }
