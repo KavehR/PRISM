@@ -24,6 +24,9 @@ const log = createLogger('TrackingRenderer');
 // Maximum points per trajectory line
 const MAX_TRAJECTORY_POINTS = 10000;
 
+// Spherical surface radius — slightly above coastlines (1.01) to avoid z-fighting
+const SPHERICAL_TRACKING_RADIUS = 1.015;
+
 /**
  * TrackingRenderer - GPS tracking visualization
  */
@@ -47,6 +50,9 @@ export class TrackingRenderer extends BaseRenderer {
 
         // Y offset for tracking points (just above GEBCO DEM surface)
         this.yOffset = options.yOffset || 0.252;
+
+        // Projection mode: 'planar' or 'spherical'
+        this.projection = options.projection || 'planar';
 
         // Animation state
         this.currentProgress = 0;
@@ -322,24 +328,45 @@ export class TrackingRenderer extends BaseRenderer {
     }
 
     /**
-     * Convert lat/lon to scene position using viewport-relative coordinates
-     * Same approach as CoastlineRenderer: normalize to [0,1] then map to scene scale
+     * Set projection mode and recompute all positions
+     * @param {string} mode - 'planar' or 'spherical'
+     */
+    setProjection(mode) {
+        this.projection = mode;
+        if (this.dataLoaded) {
+            this.updatePositions();
+        }
+    }
+
+    /**
+     * Convert lat/lon to scene position.
+     * Planar: viewport-relative [0,1] → scene scale (same as CoastlineRenderer planar)
+     * Spherical: lat/lon → sphere surface (same as CoastlineRenderer spherical)
      * @param {number} lat
      * @param {number} lon
-     * @param {number} altitude - altitude in meters (unused for now, birds at DEM surface)
+     * @param {number} altitude - altitude in meters (unused for now, birds at surface)
      * @returns {THREE.Vector3}
      * @private
      */
     _latLonToScene(lat, lon, altitude) {
+        if (this.projection === 'spherical') {
+            const lonRad = (lon * Math.PI) / 180;
+            const latRad = (lat * Math.PI) / 180;
+            const R = SPHERICAL_TRACKING_RADIUS;
+            const x = R * Math.cos(latRad) * Math.sin(lonRad);
+            const y = R * Math.sin(latRad);
+            const z = R * Math.cos(latRad) * Math.cos(lonRad);
+            return new THREE.Vector3(x, y, z);
+        }
+
+        // Planar: viewport-relative mapping
         const vp = this.viewport;
         const lonRange = vp.lonMax - vp.lonMin;
         const latRange = vp.latMax - vp.latMin;
 
-        // Normalize to [0,1] relative to viewport (same as coastline renderer)
         const normX = (lon - vp.lonMin) / lonRange;
-        const normY = (vp.latMax - lat) / latRange; // Y flipped: north=0
+        const normY = (vp.latMax - lat) / latRange;
 
-        // Map to scene coordinates matching volume/coastline mesh scale
         const x = (normX - 0.5) * this.meshScale.x;
         const z = (normY - 0.5) * this.meshScale.z;
         const y = this.yOffset;
