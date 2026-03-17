@@ -24,7 +24,7 @@ export const TimelineEvents = {
     PROGRESS_CHANGE: 'timeline:progressChange',
     DURATION_CHANGE: 'timeline:durationChange',
     SPEED_CHANGE: 'timeline:speedChange',
-    MODE_CHANGE: 'timeline:modeChange'
+    MODE_CHANGE: 'timeline:modeChange',
 };
 
 /**
@@ -42,10 +42,10 @@ export class TimelinePanel {
 
         // State
         this.isPlaying = false;
-        this.progress = 0;  // 0-1
-        this.duration = options.duration || 45;  // seconds
+        this.progress = 0; // 0-1
+        this.duration = options.duration || 45; // seconds
         this.speed = options.speed || 1.0;
-        this.showAllCampaigns = true;  // Sync mode
+        this.showAllCampaigns = true; // Sync mode
 
         // Time range (set by tracking renderer)
         this.timeRange = { min: 0, max: 0 };
@@ -170,6 +170,24 @@ export class TimelinePanel {
         `;
         this.panel.appendChild(this.durationSelect);
 
+        // Custom duration button
+        this.customDurationBtn = document.createElement('button');
+        this.customDurationBtn.className = 'timeline-custom-duration-btn';
+        this.customDurationBtn.title = 'Set custom duration';
+        this.customDurationBtn.textContent = '⏱';
+        this.customDurationBtn.style.cssText = `
+            margin-left: 4px;
+            padding: 4px 7px;
+            border-radius: 4px;
+            border: 1px solid #4fc3f7;
+            background: transparent;
+            color: #4fc3f7;
+            cursor: pointer;
+            font-size: 12px;
+            line-height: 1;
+        `;
+        this.panel.appendChild(this.customDurationBtn);
+
         // Speed selector
         this.speedSelect = document.createElement('select');
         this.speedSelect.className = 'timeline-speed-select';
@@ -289,13 +307,35 @@ export class TimelinePanel {
 
             eventBus.emit(TimelineEvents.PROGRESS_CHANGE, {
                 progress: this.progress,
-                isManual: true
+                isManual: true,
             });
         });
 
         // Duration select
         this.durationSelect.addEventListener('change', (e) => {
             this.duration = parseInt(e.target.value);
+            eventBus.emit(TimelineEvents.DURATION_CHANGE, { duration: this.duration });
+        });
+
+        // Custom duration button
+        this.customDurationBtn.addEventListener('click', () => {
+            const input = prompt('Enter animation duration in seconds:', String(this.duration));
+            if (input === null) return;
+            const val = parseInt(input);
+            if (isNaN(val) || val < 1) return;
+            this.duration = val;
+            // Add as option if not already present, or select matching
+            const existing = this.durationSelect.querySelector(`option[value="${val}"]`);
+            if (existing) {
+                this.durationSelect.value = String(val);
+            } else {
+                const opt = document.createElement('option');
+                opt.value = String(val);
+                opt.textContent =
+                    val >= 60 ? `${Math.floor(val / 60)}m${val % 60 ? (val % 60) + 's' : ''}` : `${val} sec`;
+                opt.selected = true;
+                this.durationSelect.appendChild(opt);
+            }
             eventBus.emit(TimelineEvents.DURATION_CHANGE, { duration: this.duration });
         });
 
@@ -373,12 +413,13 @@ export class TimelinePanel {
         if (this.showAllCampaigns) {
             this.timeDisplay.textContent = `Progress: ${(this.progress * 100).toFixed(1)}%`;
         } else {
-            const currentTime = this.timeRange.min +
-                this.progress * (this.timeRange.max - this.timeRange.min);
+            const currentTime = this.timeRange.min + this.progress * (this.timeRange.max - this.timeRange.min);
 
             if (currentTime > 0) {
                 const date = new Date(currentTime);
-                this.timeDisplay.textContent = date.toLocaleDateString() + ' ' +
+                this.timeDisplay.textContent =
+                    date.toLocaleDateString() +
+                    ' ' +
                     date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
             } else {
                 this.timeDisplay.textContent = '--';
@@ -396,7 +437,7 @@ export class TimelinePanel {
             progress: this.progress,
             duration: this.duration,
             speed: this.speed,
-            showAllCampaigns: this.showAllCampaigns
+            showAllCampaigns: this.showAllCampaigns,
         };
     }
 

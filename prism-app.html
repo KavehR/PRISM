@@ -299,7 +299,9 @@
             "./src/ui/tools/LassoTool.js":                "./src/ui/tools/LassoTool.js?v=42",
             "./src/rendering/renderers/DEMTileRenderer.js":"./src/rendering/renderers/DEMTileRenderer.js?v=36",
             "./src/ui/bridges/ControlBridges.js":           "./src/ui/bridges/ControlBridges.js?v=2",
-            "./src/ui/panels/OutlinerPanel.js":             "./src/ui/panels/OutlinerPanel.js?v=5",
+            "./src/data/loaders/TrackingDataLoader.js":     "./src/data/loaders/TrackingDataLoader.js?v=2",
+            "./src/ui/mixins/DockablePanelMixin.js":        "./src/ui/mixins/DockablePanelMixin.js?v=2",
+            "./src/ui/panels/OutlinerPanel.js":             "./src/ui/panels/OutlinerPanel.js?v=6",
             "./src/rendering/renderers/TrackingRenderer.js":"./src/rendering/renderers/TrackingRenderer.js?v=7"
         }
     }
@@ -3025,7 +3027,7 @@
 
             // Load CSV tracking data
             try {
-                const loaded = await APP.trackingRenderer.loadData('data/all-datasets-yelkouans.csv');
+                const loaded = await APP.trackingRenderer.loadData('data/all-datasets-yelkouans_latest.csv');
                 if (loaded) {
                     log.info('Yelkouan tracking data loaded');
                     // Set initial progress to 0
@@ -3085,7 +3087,7 @@
                 const rec = individual.records[pointIndex];
                 const color = APP.trackingRenderer.dataLoader.individualColors[individualKey] || '#4fc3f7';
 
-                tooltipEl.innerHTML = `
+                let html = `
                     <div style="color:${color}; font-weight:bold; margin-bottom:4px; font-size:13px;">
                         ${individual.dataset} &mdash; ${individual.deviceId}
                     </div>
@@ -3096,6 +3098,13 @@
                     <div><span style="color:#4fc3f7">Speed:</span> ${rec.speed.toFixed(1)} km/h</div>
                     <div><span style="color:#4fc3f7">Dir:</span> ${rec.direction.toFixed(1)}°</div>
                 `;
+                // Append extra fields from CSV
+                if (rec.extra) {
+                    for (const [key, val] of Object.entries(rec.extra)) {
+                        html += `<div><span style="color:#666">${key}:</span> ${val}</div>`;
+                    }
+                }
+                tooltipEl.innerHTML = html;
                 tooltipEl.style.display = 'block';
                 positionTooltip(cx, cy);
             }
@@ -3268,7 +3277,7 @@
                 dataSpec: DataSpec.TRACKING_DATA,
                 dataSource: {
                     type: 'csv',
-                    path: 'data/all-datasets-yelkouans.csv'
+                    path: 'data/all-datasets-yelkouans_latest.csv'
                 },
                 dataMetadata: {
                     description: 'Yelkouan shearwater GPS tracking data',

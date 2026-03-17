@@ -62,7 +62,7 @@ export class OutlinerPanel {
             top: 40px;
             width: 280px;
             min-height: 200px;
-            max-height: 500px;
+            max-height: 80vh;
             background: rgba(20, 20, 35, 0.95);
             border: 1px solid #333355;
             border-radius: 4px;
@@ -750,7 +750,7 @@ export class OutlinerPanel {
                         dataSpec: dataset.dataSpec,
                         visible: dataset.visualization.visible,
                     },
-                    children: [...metaChildren, ...trackingChildren],
+                    children: [...trackingChildren, ...metaChildren],
                 };
             }
 

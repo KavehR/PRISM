@@ -52,8 +52,12 @@ export function applyDockableBehavior(panel, dockManager) {
         minimizeBtn.className = 'dock-minimize-btn';
         minimizeBtn.title = 'Minimize';
         minimizeBtn.innerHTML = '&minus;';
-        minimizeBtn.style.cssText = 'background:none;border:none;color:#888;cursor:pointer;font-size:14px;padding:0 4px;line-height:1;';
-        minimizeBtn.addEventListener('click', (e) => { e.stopPropagation(); toggleMinimize(); });
+        minimizeBtn.style.cssText =
+            'background:none;border:none;color:#888;cursor:pointer;font-size:14px;padding:0 4px;line-height:1;';
+        minimizeBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            toggleMinimize();
+        });
 
         btnContainer.appendChild(minimizeBtn);
 
@@ -84,7 +88,7 @@ export function applyDockableBehavior(panel, dockManager) {
         minimized = !minimized;
 
         const children = Array.from(el.children);
-        children.forEach(child => {
+        children.forEach((child) => {
             if (child !== header) {
                 child.style.display = minimized ? 'none' : '';
             }
@@ -155,8 +159,8 @@ export function applyDockableBehavior(panel, dockManager) {
 
         const dx = e.clientX - dragStartX;
         const dy = e.clientY - dragStartY;
-        el.style.left = (dragStartLeft + dx) + 'px';
-        el.style.top = (dragStartTop + dy) + 'px';
+        el.style.left = dragStartLeft + dx + 'px';
+        el.style.top = dragStartTop + dy + 'px';
 
         // Check dock zones
         const zone = dockManager.getDockZone(e.clientX, e.clientY);
@@ -190,13 +194,19 @@ export function applyDockableBehavior(panel, dockManager) {
 
     const edges = ['n', 's', 'e', 'w', 'nw', 'ne', 'sw', 'se'];
     const cursors = {
-        n: 'ns-resize', s: 'ns-resize', e: 'ew-resize', w: 'ew-resize',
-        nw: 'nwse-resize', ne: 'nesw-resize', sw: 'nesw-resize', se: 'nwse-resize'
+        n: 'ns-resize',
+        s: 'ns-resize',
+        e: 'ew-resize',
+        w: 'ew-resize',
+        nw: 'nwse-resize',
+        ne: 'nesw-resize',
+        sw: 'nesw-resize',
+        se: 'nwse-resize',
     };
 
     const resizeHandles = [];
 
-    edges.forEach(edge => {
+    edges.forEach((edge) => {
         const handle = document.createElement('div');
         handle.className = 'dock-resize-handle';
         handle.dataset.edge = edge;
@@ -205,14 +215,30 @@ export function applyDockableBehavior(panel, dockManager) {
 
         const s = RESIZE_HANDLE_SIZE;
         switch (edge) {
-            case 'n':  handle.style.cssText += `top:0;left:${s}px;right:${s}px;height:${s}px;`; break;
-            case 's':  handle.style.cssText += `bottom:0;left:${s}px;right:${s}px;height:${s}px;`; break;
-            case 'e':  handle.style.cssText += `right:0;top:${s}px;bottom:${s}px;width:${s}px;`; break;
-            case 'w':  handle.style.cssText += `left:0;top:${s}px;bottom:${s}px;width:${s}px;`; break;
-            case 'nw': handle.style.cssText += `top:0;left:0;width:${s}px;height:${s}px;`; break;
-            case 'ne': handle.style.cssText += `top:0;right:0;width:${s}px;height:${s}px;`; break;
-            case 'sw': handle.style.cssText += `bottom:0;left:0;width:${s}px;height:${s}px;`; break;
-            case 'se': handle.style.cssText += `bottom:0;right:0;width:${s}px;height:${s}px;`; break;
+            case 'n':
+                handle.style.cssText += `top:0;left:${s}px;right:${s}px;height:${s}px;`;
+                break;
+            case 's':
+                handle.style.cssText += `bottom:0;left:${s}px;right:${s}px;height:${s}px;`;
+                break;
+            case 'e':
+                handle.style.cssText += `right:0;top:${s}px;bottom:${s}px;width:${s}px;`;
+                break;
+            case 'w':
+                handle.style.cssText += `left:0;top:${s}px;bottom:${s}px;width:${s}px;`;
+                break;
+            case 'nw':
+                handle.style.cssText += `top:0;left:0;width:${s}px;height:${s}px;`;
+                break;
+            case 'ne':
+                handle.style.cssText += `top:0;right:0;width:${s}px;height:${s}px;`;
+                break;
+            case 'sw':
+                handle.style.cssText += `bottom:0;left:0;width:${s}px;height:${s}px;`;
+                break;
+            case 'se':
+                handle.style.cssText += `bottom:0;right:0;width:${s}px;height:${s}px;`;
+                break;
         }
 
         el.appendChild(handle);
@@ -248,18 +274,28 @@ export function applyDockableBehavior(panel, dockManager) {
         const dy = e.clientY - resizeStartY;
         const r = resizeStartRect;
 
-        let newLeft = r.left, newTop = r.top, newW = r.width, newH = r.height;
+        let newLeft = r.left,
+            newTop = r.top,
+            newW = r.width,
+            newH = r.height;
 
         if (resizeEdge.includes('e')) newW = Math.max(minW, r.width + dx);
-        if (resizeEdge.includes('w')) { newW = Math.max(minW, r.width - dx); newLeft = r.left + (r.width - newW); }
+        if (resizeEdge.includes('w')) {
+            newW = Math.max(minW, r.width - dx);
+            newLeft = r.left + (r.width - newW);
+        }
         if (resizeEdge.includes('s')) newH = Math.max(minH, r.height + dy);
-        if (resizeEdge.includes('n')) { newH = Math.max(minH, r.height - dy); newTop = r.top + (r.height - newH); }
+        if (resizeEdge.includes('n')) {
+            newH = Math.max(minH, r.height - dy);
+            newTop = r.top + (r.height - newH);
+        }
 
         if (dockState === 'floating') {
             el.style.left = newLeft + 'px';
             el.style.top = newTop + 'px';
             el.style.width = newW + 'px';
             el.style.height = newH + 'px';
+            el.style.maxHeight = 'none'; // Allow free vertical resize
         } else {
             // When docked, resizing the outward dimension changes dockWidth/dockHeight
             if (dockState === 'docked-left' || dockState === 'docked-right') {
@@ -291,14 +327,14 @@ export function applyDockableBehavior(panel, dockManager) {
             el.style.boxShadow = '0 4px 16px rgba(0,0,0,0.4)';
             el.style.height = '';
             el.style.maxHeight = el._savedMaxHeight || '';
-            resizeHandles.forEach(h => h.style.display = '');
+            resizeHandles.forEach((h) => (h.style.display = ''));
         } else {
             el.style.borderRadius = '0';
             el.style.boxShadow = 'none';
             el.style.maxHeight = 'none';
             el.style.minHeight = '0';
             // Hide resize handles that don't face outward
-            resizeHandles.forEach(h => {
+            resizeHandles.forEach((h) => {
                 const e = h.dataset.edge;
                 let show = false;
                 if (state === 'docked-left' && e.includes('e') && !e.includes('w')) show = true;
@@ -329,8 +365,8 @@ export function applyDockableBehavior(panel, dockManager) {
             el.style.width = floatingRect.width + 'px';
             el.style.height = '';
         } else if (mouseX !== undefined) {
-            el.style.left = (mouseX - 150) + 'px';
-            el.style.top = (mouseY - 15) + 'px';
+            el.style.left = mouseX - 150 + 'px';
+            el.style.top = mouseY - 15 + 'px';
             el.style.width = (panel.dockWidth || 300) + 'px';
             el.style.height = '';
         } else {
@@ -347,8 +383,12 @@ export function applyDockableBehavior(panel, dockManager) {
     // Store reference for external access
     panel._dockMixin = {
         toggleMinimize,
-        get minimized() { return minimized; },
-        get dockState() { return dockState; }
+        get minimized() {
+            return minimized;
+        },
+        get dockState() {
+            return dockState;
+        },
     };
 }
 

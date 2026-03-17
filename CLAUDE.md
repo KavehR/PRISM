@@ -664,6 +664,25 @@ Dataset titles: 14px, signaletic icons: 14px, expander arrows: 12px, metadata te
 - **`OutlinerPanel.js`** (`?v=5`): Rewrote `_buildTreeData()` (flat sorted list), added `_buildMetadataChildren()`, renamed `_buildTrackingHierarchy` → `_buildTrackingChildren`, updated `icon`/`activate`/`renderNode`/`dnd5` callbacks, fixed CSS selectors for `fancytree-custom-icon`, removed category/project-root logic, increased font sizes +2px
 - **`prism-app.html`**: Cache buster bump
 
+## Opacity Sliders Fix — DONE (session 2026-03-17)
+
+### Problem
+Opacity sliders had no effect for DEM, Tracking, and Volume (spherical mode) datasets.
+
+### Root causes & fixes
+| Renderer | Issue | Fix |
+|----------|-------|-----|
+| DEM (GEBCO/VGG) | No `setOpacity()` method existed | Added `setOpacity(value)` updating `settings.opacity` + both `planeMaterial`/`sphereMaterial` uniforms |
+| Tracking | Bridge just logged, no action | Added `setOpacity(value)` setting opacity on all line/dot materials + marker element CSS opacity |
+| Volume spherical | No `opacity` uniform in spherical material/shader | Added uniform to material, `uniform float opacity` to shader, applied to ISO (`vec4(samp.rgb, opacity)`) and MIP (`accColor.a * opacity`) outputs |
+| Coastlines | Already worked | No change needed |
+
+### Files modified
+- **`DEMTileRenderer.js`** (`?v=36`): Added `setOpacity()` method
+- **`TrackingRenderer.js`** (`?v=7`): Added `setOpacity()` method
+- **`VolumeRenderer.js`** (`?v=16`): Added `opacity` uniform to spherical material, declared in shader, applied to both ISO/MIP output paths
+- **`ControlBridges.js`** (`?v=2`): Connected DEM/tracking opacity to new methods, volume bridge now sets both planar and spherical materials
+
 ## Tracking Spherical Projection — DONE (session 2026-03-17)
 
 ### What was added

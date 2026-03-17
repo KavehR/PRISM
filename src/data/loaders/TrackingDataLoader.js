@@ -114,14 +114,19 @@ export class TrackingDataLoader {
             return false;
         }
 
+        // Auto-detect delimiter (semicolon or comma)
+        const firstLine = lines[0];
+        this._delimiter = firstLine.includes(';') ? ';' : ',';
+
         // Parse headers
-        const headers = lines[0].split(',').map(h => h.replace(/"/g, '').trim());
+        const headers = firstLine.split(this._delimiter).map(h => h.replace(/"/g, '').trim());
+        this._headers = headers;
         const columnIndices = this._getColumnIndices(headers);
 
         // Parse data rows
         for (let i = 1; i < lines.length; i++) {
             const values = this._parseCsvLine(lines[i]);
-            if (values.length < headers.length) continue;
+            if (values.length < 3) continue;
 
             this.totalRecords++;
 
@@ -156,6 +161,18 @@ export class TrackingDataLoader {
                 speed: parseFloat(values[columnIndices.speed]) || 0,
                 direction: parseFloat(values[columnIndices.direction]) || 0
             };
+
+            // Store all extra columns as record.extra for tooltip display
+            const extra = {};
+            for (let c = 0; c < headers.length; c++) {
+                const h = headers[c];
+                if (!['dataset', 'device_id', 'UTC_datetime', 'Latitude', 'Longitude',
+                       'Altitude_m', 'speed_km_h', 'direction_deg'].includes(h)) {
+                    const v = values[c];
+                    if (v !== undefined && v !== '') extra[h] = v;
+                }
+            }
+            if (Object.keys(extra).length > 0) record.extra = extra;
 
             this.allData.push(record);
 
@@ -225,7 +242,7 @@ export class TrackingDataLoader {
      * @private
      */
     _parseCsvLine(line) {
-        return line.split(',').map(v => v.replace(/"/g, '').trim());
+        return line.split(this._delimiter || ',').map(v => v.replace(/"/g, '').trim());
     }
 
     /**
