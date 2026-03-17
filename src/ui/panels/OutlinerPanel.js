@@ -267,7 +267,7 @@ export class OutlinerPanel {
 
             #outliner-tree .fancytree-title {
                 color: #b0b0c0;
-                font-size: 12px;
+                font-size: 14px;
                 margin-left: 6px;
                 overflow: hidden;
                 text-overflow: ellipsis;
@@ -280,7 +280,7 @@ export class OutlinerPanel {
 
             #outliner-tree .fancytree-expander {
                 color: #666;
-                font-size: 10px;
+                font-size: 12px;
                 width: 16px;
                 height: 16px;
                 min-width: 16px;
@@ -299,7 +299,7 @@ export class OutlinerPanel {
                 display: inline-flex;
                 align-items: center;
                 justify-content: center;
-                font-size: 12px;
+                font-size: 14px;
             }
 
             /* Custom icons for data types (both .fancytree-icon and .fancytree-custom-icon) */
@@ -352,7 +352,7 @@ export class OutlinerPanel {
             #outliner-tree .fancytree-node[data-is-metadata="true"] .fancytree-title,
             #outliner-tree .outliner-metadata-node .fancytree-title {
                 color: #666;
-                font-size: 10px;
+                font-size: 12px;
                 font-style: italic;
                 cursor: default;
             }
@@ -364,7 +364,7 @@ export class OutlinerPanel {
                 margin-left: auto;
                 cursor: pointer;
                 color: #666;
-                font-size: 10px;
+                font-size: 12px;
                 opacity: 0.7;
                 transition: opacity 0.15s;
             }
