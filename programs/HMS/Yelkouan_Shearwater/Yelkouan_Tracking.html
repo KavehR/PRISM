@@ -1235,9 +1235,9 @@
             dem.planeMesh.position.set(0, y, 0);
 
             // Reveal mesh on first render (was hidden to prevent Firefox position jump)
-            if (!dem.planeMesh.visible && dem._datasetVisible) {
+            // Only reveal if in planar mode — in spherical, planeMesh must stay hidden
+            if (!dem.planeMesh.visible && dem._datasetVisible && dem.projection === 'planar') {
                 dem.planeMesh.visible = true;
-                // Re-sync position now that tiles are at correct viewport
                 updateDEMTrackingPosition();
             }
 
@@ -1570,7 +1570,11 @@
         function updateCornerLabels() {
             if (APP.cornerLabels.length === 0) return;
 
-            // Show labels in planar mode
+            // Only show labels in planar mode
+            if (APP.currentProjection === 'spherical') {
+                APP.cornerLabels.forEach(label => label.visible = false);
+                return;
+            }
             APP.cornerLabels.forEach(label => label.visible = true);
 
             const viewportLonMin = xToLon(APP.sourceRegion.offsetX);
@@ -1787,6 +1791,11 @@
                 if (APP.trackingRenderer) APP.trackingRenderer.setProjection(mode);
 
                 APP.currentProjection = mode;
+
+                // Hide/show corner labels based on projection
+                APP.cornerLabels.forEach(label => {
+                    label.visible = mode === 'planar';
+                });
 
                 if (mode === 'planar') {
                     setPlanarClippingToViewport();
