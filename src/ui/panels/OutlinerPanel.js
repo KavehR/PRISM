@@ -357,11 +357,28 @@ export class OutlinerPanel {
                 cursor: default;
             }
 
+            /* Delete button */
+            .outliner-delete-btn {
+                width: 16px;
+                height: 16px;
+                margin-left: auto;
+                cursor: pointer;
+                color: #555;
+                font-size: 11px;
+                opacity: 0.5;
+                transition: opacity 0.15s, color 0.15s;
+            }
+
+            .outliner-delete-btn:hover {
+                opacity: 1;
+                color: #ff4444;
+            }
+
             /* Visibility toggle */
             .outliner-visibility-toggle {
                 width: 16px;
                 height: 16px;
-                margin-left: auto;
+                margin-left: 4px;
                 cursor: pointer;
                 color: #666;
                 font-size: 12px;
@@ -485,20 +502,28 @@ export class OutlinerPanel {
                     return; // no toggle for metadata
                 }
 
-                // Dataset-level toggle (root dataset folders)
+                // Dataset-level controls (root dataset folders): delete + visibility
                 if (!node.data.isMetadata && !node.data.isCountry && !node.data.isIndividual && node.data.datasetId) {
                     const dataset = projectManager.getDataset(node.data.datasetId);
                     const isVisible = dataset ? dataset.visualization.visible : true;
+
+                    // Delete button (trash icon)
+                    const $delete = $(`<span class="outliner-delete-btn" title="Remove dataset">&#128465;</span>`);
+                    $delete.on('click', (e) => {
+                        e.stopPropagation();
+                        self._removeDataset(node.data.datasetId);
+                    });
+
+                    // Visibility toggle (eye icon)
                     const $toggle = $(
                         `<span class="outliner-visibility-toggle ${isVisible ? 'visible' : ''}" title="Toggle visibility">&#128065;</span>`
                     );
-
                     $toggle.on('click', (e) => {
                         e.stopPropagation();
                         self._toggleDatasetVisibility(node.data.datasetId);
                     });
 
-                    $span.find('.fancytree-title').after($toggle);
+                    $span.find('.fancytree-title').after($toggle).after($delete);
                 }
 
                 // Country toggle — shows/hides all individuals in country
@@ -679,6 +704,25 @@ export class OutlinerPanel {
                     e.stopPropagation();
                     this._toggleDatasetVisibility(dataset.id);
                 });
+
+                // Delete button (fallback tree)
+                const deleteBtn = document.createElement('span');
+                deleteBtn.className = 'outliner-delete-btn';
+                deleteBtn.style.cssText = `
+                    cursor: pointer;
+                    color: #555;
+                    margin-left: auto;
+                    font-size: 11px;
+                    opacity: 0.5;
+                `;
+                deleteBtn.innerHTML = '&#128465;';
+                deleteBtn.title = 'Remove dataset';
+                deleteBtn.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    this._removeDataset(dataset.id);
+                });
+
+                item.appendChild(deleteBtn);
                 item.appendChild(toggle);
 
                 // Click to select
@@ -966,6 +1010,27 @@ export class OutlinerPanel {
 
             log.info(`Dataset visibility toggled: ${dataset.name} -> ${newVisible}`);
         }
+    }
+
+    /**
+     * Remove a dataset from the project after confirmation
+     * @param {string} datasetId
+     * @private
+     */
+    _removeDataset(datasetId) {
+        const dataset = projectManager.getDataset(datasetId);
+        if (!dataset) return;
+
+        const confirmed = confirm(`Remove dataset "${dataset.name}" from the project?`);
+        if (!confirmed) return;
+
+        // Hide the dataset first
+        dataset.setVisible(false);
+
+        // Remove from ProjectManager
+        projectManager.removeDataset(datasetId);
+
+        log.info(`Dataset removed: ${dataset.name} (${datasetId})`);
     }
 
     /**
