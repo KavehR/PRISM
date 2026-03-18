@@ -1357,13 +1357,28 @@ export class VolumeRenderer extends BaseRenderer {
      * Set projection mode
      * @param {ProjectionMode} mode - Projection mode
      */
-    setProjection(mode) {
-        this.projection = mode;
+    /**
+     * Set dataset visibility flag (called from app visibility handler)
+     * @param {boolean} visible
+     */
+    setDatasetVisible(visible) {
+        this._datasetVisible = visible;
         if (this.meshPlanar) {
-            this.meshPlanar.visible = mode === ProjectionMode.PLANAR;
+            this.meshPlanar.visible = visible && this.projection === ProjectionMode.PLANAR;
         }
         if (this.meshSpherical) {
-            this.meshSpherical.visible = mode === ProjectionMode.SPHERICAL;
+            this.meshSpherical.visible = visible && this.projection === ProjectionMode.SPHERICAL;
+        }
+    }
+
+    setProjection(mode) {
+        this.projection = mode;
+        const vis = this._datasetVisible !== false; // default true if not set
+        if (this.meshPlanar) {
+            this.meshPlanar.visible = vis && mode === ProjectionMode.PLANAR;
+        }
+        if (this.meshSpherical) {
+            this.meshSpherical.visible = vis && mode === ProjectionMode.SPHERICAL;
         }
         eventBus.emit(VolumeRendererEvents.PROJECTION_CHANGE, { mode });
         log.info('Projection changed', { mode });

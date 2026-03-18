@@ -346,7 +346,8 @@ export class DEMTileRenderer extends BaseRenderer {
             // Restore position and rotation from old mesh
             this.planeMesh.position.copy(savedTransform.position);
             this.planeMesh.rotation.copy(savedTransform.rotation);
-            this.planeMesh.visible = savedTransform.visible;
+            // Respect current projection — don't restore stale visibility from planar mode
+            this.planeMesh.visible = this._datasetVisible && this.projection === 'planar';
             // Adjust scale: world_size = old_planeSize * old_scale = new_planeSize * new_scale
             const ratio = oldSize / newSize;
             this.planeMesh.scale.set(
@@ -1376,6 +1377,8 @@ export class DEMTileRenderer extends BaseRenderer {
             this.planeMesh = saved.planeMesh;
             this.planeGeometry = saved.planeGeometry;
             this._planeGeometries = saved._planeGeometries;
+            // Respect current projection — planar mesh must stay hidden in spherical mode
+            this.planeMesh.visible = this._datasetVisible && this.projection === 'planar';
             this.addToScene(this.planeMesh);
             log.info('Restored planar mesh after globe loading');
         }

@@ -295,9 +295,9 @@
             "three/addons/": "./libs/three.js-master/examples/jsm/",
             "./src/ui/components/ControlPanel.js":        "./src/ui/components/ControlPanel.js?v=5",
             "./src/ui/components/PerformanceMonitor.js":  "./src/ui/components/PerformanceMonitor.js?v=5",
-            "./src/rendering/renderers/VolumeRenderer.js":"./src/rendering/renderers/VolumeRenderer.js?v=16",
+            "./src/rendering/renderers/VolumeRenderer.js":"./src/rendering/renderers/VolumeRenderer.js?v=17",
             "./src/ui/tools/LassoTool.js":                "./src/ui/tools/LassoTool.js?v=42",
-            "./src/rendering/renderers/DEMTileRenderer.js":"./src/rendering/renderers/DEMTileRenderer.js?v=36",
+            "./src/rendering/renderers/DEMTileRenderer.js":"./src/rendering/renderers/DEMTileRenderer.js?v=37",
             "./src/ui/bridges/ControlBridges.js":           "./src/ui/bridges/ControlBridges.js?v=2",
             "./src/data/loaders/TrackingDataLoader.js":     "./src/data/loaders/TrackingDataLoader.js?v=4",
             "./src/ui/mixins/DockablePanelMixin.js":        "./src/ui/mixins/DockablePanelMixin.js?v=2",
@@ -2229,12 +2229,14 @@
                     }
 
                     APP.volumeRenderer.setProjection(mode);
-                    // Also explicitly set mesh visibility
+                    // Set mesh visibility respecting the dataset's current visibility state
+                    const volDataset = projectManager.getDataset(APP.volumeDatasetId);
+                    const volVisible = volDataset ? volDataset.visualization.visible : true;
                     if (APP.volumeRenderer.meshPlanar) {
-                        APP.volumeRenderer.meshPlanar.visible = mode === 'planar';
+                        APP.volumeRenderer.meshPlanar.visible = volVisible && mode === 'planar';
                     }
                     if (APP.volumeRenderer.meshSpherical) {
-                        APP.volumeRenderer.meshSpherical.visible = mode === 'spherical';
+                        APP.volumeRenderer.meshSpherical.visible = volVisible && mode === 'spherical';
                     }
                 }
                 if (APP.coastlineRenderer) APP.coastlineRenderer.setProjection(mode);
@@ -2909,7 +2911,8 @@
 
             // Reveal mesh on first render (hidden at init to prevent Firefox
             // async tile race condition causing a visible position jump)
-            if (!dem.planeMesh.visible && dem._datasetVisible) {
+            // Only reveal if we're in planar mode — in spherical, planeMesh must stay hidden
+            if (!dem.planeMesh.visible && dem._datasetVisible && dem.projection === 'planar') {
                 dem.planeMesh.visible = true;
                 updateDEMTrackingPosition();
             }
@@ -3415,13 +3418,7 @@
             eventBus.on(DatasetEvents.VISIBILITY_CHANGED, ({ datasetId, visible }) => {
                 // Handle UU-P07 Volume visibility
                 if (datasetId === APP.volumeDatasetId && APP.volumeRenderer) {
-                    const projection = APP.volumeRenderer.projection || 'planar';
-                    if (APP.volumeRenderer.meshPlanar) {
-                        APP.volumeRenderer.meshPlanar.visible = visible && projection === 'planar';
-                    }
-                    if (APP.volumeRenderer.meshSpherical) {
-                        APP.volumeRenderer.meshSpherical.visible = visible && projection === 'spherical';
-                    }
+                    APP.volumeRenderer.setDatasetVisible(visible);
                     log.info('UU-P07 Volume visibility changed:', visible);
                 }
 
