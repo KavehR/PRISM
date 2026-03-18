@@ -9,57 +9,6 @@
     <link rel="stylesheet" href="../../../libs/jquery/jquery-ui-1.12.1.custom/jquery-ui.min.css">
     <link rel="stylesheet" href="../../../libs/fancytree-master/dist/skin-win8/ui.fancytree.min.css">
     <style>
-        * { margin: 0; padding: 0; box-sizing: border-box; }
-        body {
-            background: #0a0a15;
-            color: #ccc;
-            font-family: 'Play', 'Segoe UI', sans-serif;
-            overflow: hidden;
-        }
-
-        /* ── Menu Bar ────────────────────────────────── */
-        #menu-bar {
-            position: fixed;
-            top: 0; left: 0; right: 0;
-            height: 28px;
-            background: rgba(20, 20, 35, 0.95);
-            border-bottom: 1px solid #333355;
-            display: flex;
-            align-items: center;
-            padding: 0 8px;
-            z-index: 2000;
-            font-size: 13px;
-            user-select: none;
-        }
-        .menu-item {
-            position: relative;
-            padding: 4px 12px;
-            cursor: pointer;
-            color: #aaa;
-        }
-        .menu-item:hover { color: #4fc3f7; background: rgba(79,195,247,0.08); }
-        .menu-dropdown {
-            display: none;
-            position: absolute;
-            top: 100%;
-            left: 0;
-            background: rgba(25, 25, 45, 0.98);
-            border: 1px solid #333355;
-            border-radius: 0 0 4px 4px;
-            min-width: 200px;
-            z-index: 2100;
-            box-shadow: 0 4px 12px rgba(0,0,0,0.5);
-        }
-        .menu-item:hover .menu-dropdown { display: block; }
-        .menu-dropdown-item {
-            padding: 6px 16px;
-            cursor: pointer;
-            color: #ccc;
-            white-space: nowrap;
-        }
-        .menu-dropdown-item:hover { background: rgba(79,195,247,0.12); color: #4fc3f7; }
-        .menu-separator { height: 1px; background: #333355; margin: 2px 0; }
-
         /* ── Canvas Container ────────────────────────── */
         #canvas-container {
             position: fixed;
@@ -134,6 +83,7 @@
             text-align: center;
             cursor: move;
             user-select: none;
+            -webkit-user-select: none;
         }
         #gradient-editor {
             width: 100%;
@@ -166,63 +116,48 @@
             white-space: nowrap;
         }
 
-        /* ── Outliner Panel ──────────────────────────── */
-        #outliner-panel {
+        /* ── Menu Bar ────────────────────────────────── */
+        #menu-bar {
             position: fixed;
-            top: 32px;
-            left: 8px;
-            width: 260px;
-            background: rgba(20, 20, 35, 0.92);
-            border: 1px solid #333355;
-            border-radius: 5px;
-            z-index: 600;
+            top: 0; left: 0; right: 0;
+            height: 28px;
+            background: rgba(20, 20, 35, 0.95);
+            border-bottom: 1px solid #333355;
+            display: flex;
+            align-items: center;
+            padding: 0 8px;
+            z-index: 2000;
+            font-size: 13px;
             user-select: none;
-            font-size: 13px;
         }
-        #outliner-header {
-            padding: 8px 12px;
-            color: #4fc3f7;
-            font-size: 13px;
-            letter-spacing: 1px;
-            background: rgba(30, 30, 50, 0.8);
-            border-radius: 5px 5px 0 0;
-            cursor: move;
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-        }
-        #outliner-header .min-btn {
-            cursor: pointer; font-size: 14px; color: #888;
-            padding: 0 4px;
-        }
-        #outliner-header .min-btn:hover { color: #4fc3f7; }
-        #outliner-content { padding: 6px 0; }
-        .outliner-row {
-            display: flex;
-            align-items: center;
-            padding: 5px 12px;
+        .menu-item {
+            position: relative;
+            padding: 4px 12px;
             cursor: pointer;
-            color: #bbb;
+            color: #aaa;
         }
-        .outliner-row:hover { background: rgba(79,195,247,0.06); }
-        .outliner-row.selected { background: rgba(79,195,247,0.12); color: #fff; }
-        .outliner-row .eye-icon {
-            width: 22px;
-            text-align: center;
-            font-size: 14px;
-            color: #666;
-            margin-right: 6px;
+        .menu-item:hover { color: #4fc3f7; background: rgba(79,195,247,0.08); }
+        .menu-dropdown {
+            display: none;
+            position: absolute;
+            top: 100%;
+            left: 0;
+            background: rgba(25, 25, 45, 0.98);
+            border: 1px solid #333355;
+            border-radius: 0 0 4px 4px;
+            min-width: 200px;
+            z-index: 2100;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.5);
+        }
+        .menu-item:hover .menu-dropdown { display: block; }
+        .menu-dropdown-item {
+            padding: 6px 16px;
             cursor: pointer;
+            color: #ccc;
+            white-space: nowrap;
         }
-        .outliner-row .eye-icon.visible { color: #4fc3f7; }
-        .outliner-row .row-icon {
-            width: 20px;
-            text-align: center;
-            font-size: 13px;
-            margin-right: 6px;
-            color: #777;
-        }
-        .outliner-row .row-label { flex: 1; }
+        .menu-dropdown-item:hover { background: rgba(79,195,247,0.12); color: #4fc3f7; }
+        .menu-separator { height: 1px; background: #333355; margin: 2px 0; }
 
         /* ── About Modal ─────────────────────────────── */
         #about-overlay {
@@ -263,36 +198,6 @@
         }
         #about-close:hover { background: rgba(79,195,247,0.12); }
 
-        /* ── Tracking Tooltip ────────────────────────── */
-        #tracking-tooltip {
-            display: none;
-            position: fixed;
-            pointer-events: none;
-            z-index: 10000;
-            background: rgba(12, 12, 29, 0.94);
-            border: 1px solid #4fc3f7;
-            border-radius: 6px;
-            padding: 10px 14px;
-            color: #e0e0e0;
-            font-family: 'Play', monospace;
-            font-size: 12px;
-            line-height: 1.6;
-            max-width: 340px;
-            white-space: nowrap;
-            box-shadow: 0 4px 12px rgba(0,0,0,0.5);
-        }
-
-        /* ── Nav info ────────────────────────────────── */
-        #nav-info {
-            position: fixed;
-            bottom: 30px;
-            left: 10px;
-            color: #666;
-            font-size: 10px;
-            font-family: monospace;
-            z-index: 100;
-        }
-
         /* ── Corner labels ───────────────────────────── */
         .corner-label {
             color: #fff;
@@ -304,12 +209,39 @@
             white-space: nowrap;
             pointer-events: none;
         }
+
+        /* ── Navigation info overlay ─────────────────── */
+        #nav-info {
+            position: fixed;
+            bottom: 30px;
+            left: 10px;
+            color: #666;
+            font-size: 10px;
+            font-family: monospace;
+            z-index: 100;
+        }
     </style>
 </head>
 <body>
 
-    <!-- ── Tracking Tooltip ─────────────────────────── -->
-    <div id="tracking-tooltip"></div>
+    <!-- Tracking point hover tooltip -->
+    <div id="tracking-tooltip" style="
+        display: none;
+        position: fixed;
+        pointer-events: none;
+        z-index: 10000;
+        background: rgba(12, 12, 29, 0.94);
+        border: 1px solid #4fc3f7;
+        border-radius: 6px;
+        padding: 10px 14px;
+        color: #e0e0e0;
+        font-family: 'Play', monospace;
+        font-size: 12px;
+        line-height: 1.6;
+        max-width: 340px;
+        white-space: nowrap;
+        box-shadow: 0 4px 12px rgba(0,0,0,0.5);
+    "></div>
 
     <!-- ── Menu Bar ─────────────────────────────────── -->
     <div id="menu-bar">
@@ -358,26 +290,6 @@
         <div id="gradient-editor"></div>
     </div>
 
-    <!-- ── Outliner Panel ───────────────────────────── -->
-    <div id="outliner-panel">
-        <div id="outliner-header">
-            <span>Outliner</span>
-            <span class="min-btn" id="outliner-minimize">&#8722;</span>
-        </div>
-        <div id="outliner-content">
-            <div class="outliner-row selected" data-id="gebco">
-                <span class="eye-icon visible" data-id="gebco">&#128065;</span>
-                <span class="row-icon">&#127758;</span>
-                <span class="row-label">GEBCO 2024</span>
-            </div>
-            <div class="outliner-row" data-id="tracking">
-                <span class="eye-icon visible" data-id="tracking">&#128065;</span>
-                <span class="row-icon">&#128038;</span>
-                <span class="row-label">Yelkouan Tracking</span>
-            </div>
-        </div>
-    </div>
-
     <!-- ── About Modal ──────────────────────────────── -->
     <div id="about-overlay">
         <div id="about-dialog">
@@ -385,6 +297,7 @@
             <p><strong>Datasets:</strong></p>
             <ul>
                 <li>GEBCO 2024 (globe)</li>
+                <li>Coastlines (world)</li>
                 <li>Yelkouan Shearwater (Seabirds 2021-2026)</li>
             </ul>
             <div class="credits">
@@ -401,6 +314,61 @@
     <!-- ── Hidden file input for XLSX ────────────────── -->
     <input type="file" id="xlsx-file-input" accept=".xlsx,.xls" style="display:none">
 
+    <!-- ── Mobile debug console overlay ──────────────── -->
+    <script>
+    (function() {
+        var isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+        if (!isMobile) return;
+
+        var overlay = document.createElement('div');
+        overlay.id = 'mobile-console';
+        overlay.style.cssText = 'position:fixed;bottom:0;left:0;right:0;height:40vh;background:rgba(0,0,0,0.92);color:#0f0;font:11px/1.4 monospace;z-index:99999;overflow-y:auto;padding:8px;border-top:2px solid #4fc3f7;display:none;';
+
+        var toggleBtn = document.createElement('div');
+        toggleBtn.textContent = 'Console';
+        toggleBtn.style.cssText = 'position:fixed;bottom:8px;right:8px;z-index:100000;background:#4fc3f7;color:#000;padding:6px 12px;border-radius:4px;font:bold 12px sans-serif;cursor:pointer;';
+        toggleBtn.onclick = function() {
+            overlay.style.display = overlay.style.display === 'none' ? 'block' : 'none';
+        };
+
+        document.addEventListener('DOMContentLoaded', function() {
+            document.body.appendChild(overlay);
+            document.body.appendChild(toggleBtn);
+        });
+
+        var maxLines = 200;
+        function addLine(level, args) {
+            var line = document.createElement('div');
+            var colors = {log:'#aaa', warn:'#ff0', error:'#f44', info:'#4fc3f7'};
+            line.style.cssText = 'color:' + (colors[level]||'#aaa') + ';border-bottom:1px solid #222;padding:2px 0;word-break:break-all;';
+            var text = Array.from(args).map(function(a) {
+                if (a instanceof Error) return a.message + '\n' + (a.stack||'');
+                if (typeof a === 'object') try { return JSON.stringify(a, null, 1); } catch(e) { return String(a); }
+                return String(a);
+            }).join(' ');
+            line.textContent = '[' + level.toUpperCase() + '] ' + text;
+            overlay.appendChild(line);
+            if (overlay.childNodes.length > maxLines) overlay.removeChild(overlay.firstChild);
+            overlay.scrollTop = overlay.scrollHeight;
+        }
+
+        ['log','warn','error','info'].forEach(function(level) {
+            var orig = console[level];
+            console[level] = function() {
+                orig.apply(console, arguments);
+                addLine(level, arguments);
+            };
+        });
+
+        window.addEventListener('error', function(e) {
+            addLine('error', [e.message, '\nat ' + e.filename + ':' + e.lineno + ':' + e.colno]);
+        });
+        window.addEventListener('unhandledrejection', function(e) {
+            addLine('error', ['Unhandled Promise:', e.reason]);
+        });
+    })();
+    </script>
+
     <!-- ── Libraries ─────────────────────────────────── -->
     <script src="../../../libs/grapick-master/dist/grapick.min.js"></script>
     <script src="../../../libs/jquery/jquery-3.6.0.min.js"></script>
@@ -414,41 +382,65 @@
         "imports": {
             "three": "../../../libs/three.js-master/build/three.module.min.js",
             "three/addons/": "../../../libs/three.js-master/examples/jsm/",
+            "../../../src/ui/components/ControlPanel.js":        "../../../src/ui/components/ControlPanel.js?v=5",
             "../../../src/rendering/renderers/DEMTileRenderer.js": "../../../src/rendering/renderers/DEMTileRenderer.js?v=36",
             "../../../src/rendering/renderers/TrackingRenderer.js": "../../../src/rendering/renderers/TrackingRenderer.js?v=7",
-            "../../../src/data/loaders/TrackingDataLoader.js": "../../../src/data/loaders/TrackingDataLoader.js?v=4",
-            "../../../src/ui/panels/TimelinePanel.js": "../../../src/ui/panels/TimelinePanel.js?v=2"
+            "../../../src/data/loaders/TrackingDataLoader.js":     "../../../src/data/loaders/TrackingDataLoader.js?v=4",
+            "../../../src/ui/panels/TimelinePanel.js":             "../../../src/ui/panels/TimelinePanel.js?v=2",
+            "../../../src/ui/panels/OutlinerPanel.js":             "../../../src/ui/panels/OutlinerPanel.js?v=6",
+            "../../../src/ui/mixins/DockablePanelMixin.js":        "../../../src/ui/mixins/DockablePanelMixin.js?v=2",
+            "../../../src/ui/bridges/ControlBridges.js":           "../../../src/ui/bridges/ControlBridges.js?v=2"
         }
     }
     </script>
 
     <!-- ── Main Application ──────────────────────────── -->
     <script type="module">
-        // ================================================================
+        // ====================================================================
         // IMPORTS
-        // ================================================================
+        // ====================================================================
         import * as THREE from 'three';
         import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
         import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 
-        // PRISM modules
+        // PRISM Core
         import { createLogger, setLogLevel, LogLevel } from '../../../src/utils/Logger.js';
         import { eventBus } from '../../../src/utils/EventBus.js';
+
+        // PRISM UI
+        import { ControlPanel } from '../../../src/ui/components/ControlPanel.js';
+        import { ControlFactory } from '../../../src/ui/components/ControlFactory.js';
+        import { OutlinerPanel } from '../../../src/ui/panels/OutlinerPanel.js';
+        import { DockManager } from '../../../src/ui/DockManager.js';
+        import { applyDockableBehavior } from '../../../src/ui/mixins/DockablePanelMixin.js';
+        import { createBridgeForDataset, syncGlobalControls } from '../../../src/ui/bridges/ControlBridges.js';
+
+        // PRISM Project System
+        import { projectManager, ProjectEvents } from '../../../src/project/ProjectManager.js';
+        import { Dataset, DataSpec, DatasetEvents } from '../../../src/project/Dataset.js';
+
+        // PRISM Rendering
+        import { CoastlineRenderer } from '../../../src/rendering/renderers/CoastlineRenderer.js';
         import { DEMTileRenderer } from '../../../src/rendering/renderers/DEMTileRenderer.js';
         import { TrackingRenderer } from '../../../src/rendering/renderers/TrackingRenderer.js';
+        import { TrackingDataLoader, TRACK_COLOR_PALETTE } from '../../../src/data/loaders/TrackingDataLoader.js';
+
+        // PRISM Timeline
         import { TimelinePanel, TimelineEvents } from '../../../src/ui/panels/TimelinePanel.js';
         import { TimelineAnimator, AnimatorEvents } from '../../../src/rendering/controllers/TimelineAnimator.js';
-        import { TrackingDataLoader, TRACK_COLOR_PALETTE } from '../../../src/data/loaders/TrackingDataLoader.js';
 
         setLogLevel(LogLevel.DEBUG);
         const log = createLogger('YelkouanApp');
 
-        // ================================================================
+        // Base path to prism root — use absolute path for tile fetches
+        const BASE = '/prism/';
+
+        // ====================================================================
         // APPLICATION STATE
-        // ================================================================
-        const BASE = '../../../';
+        // ====================================================================
         window.APP = window.APP || {};
         const APP = window.APP;
+        window.projectManager = projectManager;
 
         Object.assign(APP, {
             renderer: null,
@@ -458,10 +450,22 @@
             labelRenderer: null,
 
             // Renderers
+            coastlineRenderer: null,
             demRendererGEBCO: null,
             trackingRenderer: null,
             timelinePanel: null,
             timelineAnimator: null,
+
+            // Dataset IDs in ProjectManager
+            coastlineDatasetId: null,
+            gebcoDatasetId: null,
+            trackingDatasetId: null,
+
+            // UI components
+            controlPanel: null,
+            controlFactory: null,
+            outlinerPanel: null,
+            dockManager: null,
 
             // Gradient
             gradientTexture: null,
@@ -473,21 +477,14 @@
             frameCount: 0,
             lastFpsUpdate: 0,
 
-            // Active dataset: 'gebco' or 'tracking'
-            activeDataset: 'gebco',
-
-            // Visibility
-            gebcoVisible: true,
-            trackingVisible: true,
-
             // Corner labels
             cornerLabels: [],
 
-            // Viewport defaults (Mediterranean focus)
+            // Viewport defaults
             VOLUME_SCALE: { x: 1.0, y: 0.5, z: 0.5 },
-            sourceRegion: { offsetX: 0, offsetY: 0, sizeX: 720, sizeY: 360 },
-            viewportSize: { x: 720, y: 360 },
-            WORLD_SIZE: { x: 720, y: 360 },
+            sourceRegion: { offsetX: 0, offsetY: 0, offsetZ: 0, sizeX: 720, sizeY: 360, sizeZ: 1 },
+            viewportSize: { x: 720, y: 360, z: 1 },
+            WORLD_SIZE: { x: 720, y: 360, z: 1 },
             DATA_EXTENTS: {
                 lonMin: -179.75, lonMax: 179.75,
                 latMin: -89.75, latMax: 89.75
@@ -499,57 +496,237 @@
             fractionalOffsetX: 0.0,
             fractionalOffsetY: 0.0,
 
+            // View and projection state
+            currentView: 'persp',
+            currentProjection: 'planar',
+
             // DEM tracking position state
             _lastDEMCenter: null,
 
+            // Clipping state
+            clipping: null, // Initialized in initControlPanel
+
             // Additional tracking datasets from XLSX import
-            additionalTracking: []  // { renderer, name }
+            additionalTracking: []
         });
 
-        // ================================================================
-        // COORDINATE HELPERS
-        // ================================================================
-        function xToLon(x) {
-            return APP.DATA_EXTENTS.lonMin + (x / APP.WORLD_SIZE.x) *
-                   (APP.DATA_EXTENTS.lonMax - APP.DATA_EXTENTS.lonMin);
-        }
-        function yToLat(y) {
-            return APP.DATA_EXTENTS.latMax - (y / APP.WORLD_SIZE.y) *
-                   (APP.DATA_EXTENTS.latMax - APP.DATA_EXTENTS.latMin);
+        // ====================================================================
+        // COORDINATE CONVERSION HELPERS
+        // ====================================================================
+        const lonToX = (lonDeg) => {
+            const lonRange = APP.DATA_EXTENTS.lonMax - APP.DATA_EXTENTS.lonMin;
+            const x = Math.floor(((lonDeg - APP.DATA_EXTENTS.lonMin) / lonRange) * APP.WORLD_SIZE.x);
+            return Math.max(0, Math.min(APP.WORLD_SIZE.x - 1, x));
+        };
+
+        const latToY = (latDeg) => {
+            const latRange = APP.DATA_EXTENTS.latMax - APP.DATA_EXTENTS.latMin;
+            const y = Math.floor(((APP.DATA_EXTENTS.latMax - latDeg) / latRange) * APP.WORLD_SIZE.y);
+            return Math.max(0, Math.min(APP.WORLD_SIZE.y - 1, y));
+        };
+
+        const xToLon = (x) => {
+            const lonRange = APP.DATA_EXTENTS.lonMax - APP.DATA_EXTENTS.lonMin;
+            return APP.DATA_EXTENTS.lonMin + (x + 0.5) * (lonRange / APP.WORLD_SIZE.x);
+        };
+
+        const yToLat = (y) => {
+            const latRange = APP.DATA_EXTENTS.latMax - APP.DATA_EXTENTS.latMin;
+            return APP.DATA_EXTENTS.latMax - (y + 0.5) * (latRange / APP.WORLD_SIZE.y);
+        };
+
+        // ====================================================================
+        // CLIPPING SYNC FUNCTIONS
+        // ====================================================================
+        function setPlanarClippingToViewport() {
+            if (!APP.controlPanel || APP.currentProjection !== 'planar') return;
+
+            const lonMin = xToLon(APP.sourceRegion.offsetX);
+            const lonMax = xToLon(APP.sourceRegion.offsetX + APP.sourceRegion.sizeX - 1);
+            const latMax = yToLat(APP.sourceRegion.offsetY);
+            const latMin = yToLat(APP.sourceRegion.offsetY + APP.sourceRegion.sizeY - 1);
+
+            APP.controlPanel.setSliderRange('West (\u00B0)', lonMin, lonMax, lonMin);
+            APP.controlPanel.setSliderRange('East (\u00B0)', lonMin, lonMax, lonMax);
+            APP.controlPanel.setSliderRange('South (\u00B0)', latMin, latMax, latMin);
+            APP.controlPanel.setSliderRange('North (\u00B0)', latMin, latMax, latMax);
+
+            if (APP.clipping) {
+                APP.clipping.west = lonMin;
+                APP.clipping.east = lonMax;
+                APP.clipping.north = latMax;
+                APP.clipping.south = latMin;
+                APP.clipping.values[0] = 0.0;
+                APP.clipping.values[3] = 1.0;
+                APP.clipping.values[1] = 0.0;
+                APP.clipping.values[4] = 1.0;
+                updateClippingUniforms();
+            }
         }
 
-        // ================================================================
+        function setSphericalClippingToGlobal() {
+            if (!APP.controlPanel) return;
+            APP.controlPanel.setSliderRange('West (\u00B0)', -180, 180);
+            APP.controlPanel.setSliderRange('East (\u00B0)', -180, 180);
+            APP.controlPanel.setSliderRange('South (\u00B0)', -90, 90);
+            APP.controlPanel.setSliderRange('North (\u00B0)', -90, 90);
+        }
+
+        function updateClippingUniforms() {
+            if (!APP.clipping) return;
+            const geo = {
+                west: APP.clipping.userWest,
+                east: APP.clipping.userEast,
+                south: APP.clipping.userSouth,
+                north: APP.clipping.userNorth
+            };
+            if (APP.demRendererGEBCO) APP.demRendererGEBCO.setGeoClipping(geo);
+        }
+
+        // ====================================================================
+        // VIEWPORT FUNCTIONS
+        // ====================================================================
+        function setViewportFromGeo(lonMin, lonMax, latMin, latMax) {
+            APP.fractionalOffsetX = 0.0;
+            APP.fractionalOffsetY = 0.0;
+
+            const x0 = lonToX(lonMin);
+            const x1 = lonToX(lonMax);
+            const yTop = latToY(latMax);
+            const yBottom = latToY(latMin);
+            const xMin = Math.min(x0, x1);
+            const xMax = Math.max(x0, x1);
+            const yMin = Math.min(yTop, yBottom);
+            const yMax = Math.max(yTop, yBottom);
+
+            APP.sourceRegion.offsetX = xMin;
+            APP.sourceRegion.offsetY = yMin;
+            APP.sourceRegion.offsetZ = 0;
+            APP.sourceRegion.sizeX = Math.max(1, xMax - xMin);
+            APP.sourceRegion.sizeY = Math.max(1, yMax - yMin);
+            APP.sourceRegion.sizeZ = APP.WORLD_SIZE.z;
+
+            APP.viewportSize.x = APP.sourceRegion.sizeX;
+            APP.viewportSize.y = APP.sourceRegion.sizeY;
+            APP.viewportSize.z = APP.sourceRegion.sizeZ;
+
+            log.info('Viewport set:', {
+                lon: [lonMin, lonMax],
+                lat: [latMin, latMax],
+                offset: [APP.sourceRegion.offsetX, APP.sourceRegion.offsetY],
+                size: [APP.viewportSize.x, APP.viewportSize.y]
+            });
+        }
+
+        function recreateTexture() {
+            // No volume data in this spin-off; just update coastlines, DEM, tracking
+            updateCoastlines();
+            updateDEMTrackingPosition();
+            updateCornerLabels();
+        }
+
+        // ====================================================================
         // INITIALIZATION
-        // ================================================================
+        // ====================================================================
         async function initialize() {
             try {
                 log.info('Initializing Yelkouan Shearwater Tracking app...');
 
                 initRenderer();
                 initScene();
+
+                // Initialize gradient editor
                 initGrapickEditor();
                 initGradientEditorDrag();
 
-                await initDEMRenderer();
+                // Initialize coastline renderer
+                await initCoastlineRenderer();
+
+                // Initialize control panel (before DEM so controls are ready)
+                initControlPanel();
+
+                // Initialize DEM renderer (GEBCO only)
+                await initDEMRenderers();
+
+                // Initialize tracking renderer
                 await initTrackingRenderer();
                 initTrackingTooltip();
                 initTimelineComponents();
 
-                initOutliner();
+                // Create datasets in ProjectManager
+                createYelkouanDatasets();
+
+                // Initialize Outliner and Dock Manager
+                initOutlinerPanel();
+                initDockManager();
+
+                // Set up project event listeners
+                initProjectEventListeners();
+
+                // Initialize menu handlers
                 initMenuHandlers();
-                setupKeyboardControls();
 
                 document.getElementById('no-data-message').style.display = 'none';
-                document.getElementById('data-value').textContent = 'GEBCO + Yelkouan';
+                document.getElementById('data-value').textContent = 'GEBCO + Coastlines + Yelkouan';
 
                 startRenderLoop();
 
                 // Set initial viewport to Mediterranean (0-40E, 25-50N)
                 setViewportFromGeo(0, 40, 25, 50);
-                updateDEMTrackingPosition();
 
-                // Initial selection: GEBCO
-                selectDataset('gebco');
+                // Create corner labels and keyboard controls
+                createCornerLabels();
+                setupKeyboardControls();
+
+                // Update all positions
+                updateCoastlines();
+                updateDEMTrackingPosition();
+                updateCornerLabels();
+                setPlanarClippingToViewport();
+
+                // Start GEBCO tile rendering — mesh stays hidden until first
+                // onDEMTilesRendered callback fires (prevents Firefox position jump)
+                if (APP.demRendererGEBCO) {
+                    APP.demRendererGEBCO._datasetVisible = true;
+                    // Don't call setVisible yet — let onDEMTilesRendered reveal it
+                    APP.demRendererGEBCO.centerOnLatLon(
+                        (yToLat(APP.sourceRegion.offsetY) + yToLat(APP.sourceRegion.offsetY + APP.sourceRegion.sizeY - 1)) / 2,
+                        (xToLon(APP.sourceRegion.offsetX) + xToLon(APP.sourceRegion.offsetX + APP.sourceRegion.sizeX - 1)) / 2,
+                        6
+                    );
+                }
+
+                // Make coastlines visible by default
+                if (APP.coastlineRenderer) {
+                    APP.coastlineRenderer.setVisible(true);
+                    const coastlineDataset = projectManager.getDataset(APP.coastlineDatasetId);
+                    if (coastlineDataset) coastlineDataset.visualization.visible = true;
+                }
+
+                // Make tracking visible by default
+                if (APP.trackingRenderer && APP.trackingRenderer.root) {
+                    APP.trackingRenderer.root.visible = true;
+                }
+                if (APP.timelinePanel) APP.timelinePanel.show();
+
+                // Sync dataset visibility flags
+                const gebcoDs = projectManager.getDataset(APP.gebcoDatasetId);
+                if (gebcoDs) gebcoDs.visualization.visible = true;
+                const trackingDs = projectManager.getDataset(APP.trackingDatasetId);
+                if (trackingDs) trackingDs.visualization.visible = true;
+
+                // Set GEBCO as active dataset so controls are built
+                projectManager.setActiveDataset(APP.gebcoDatasetId);
+
+                // Show Outliner by default
+                if (APP.outlinerPanel) APP.outlinerPanel.show();
+
+                // Deferred sync to ensure DEM/coastlines are aligned after
+                // all async tile loads settle
+                setTimeout(() => {
+                    updateCoastlines();
+                    updateDEMTrackingPosition();
+                }, 500);
 
                 log.info('Yelkouan Tracking app initialized');
             } catch (error) {
@@ -559,9 +736,13 @@
             }
         }
 
-        // ================================================================
-        // RENDERER
-        // ================================================================
+        function sleep(ms) {
+            return new Promise(resolve => setTimeout(resolve, ms));
+        }
+
+        // ====================================================================
+        // RENDERER & SCENE
+        // ====================================================================
         function initRenderer() {
             const container = document.getElementById('canvas-container');
 
@@ -584,8 +765,8 @@
         }
 
         function getContainerAspect() {
-            const c = document.getElementById('canvas-container');
-            return c.clientWidth / c.clientHeight;
+            const container = document.getElementById('canvas-container');
+            return container.clientWidth / container.clientHeight;
         }
 
         function onWindowResize() {
@@ -601,9 +782,6 @@
             }
         }
 
-        // ================================================================
-        // SCENE
-        // ================================================================
         function initScene() {
             APP.scene = new THREE.Scene();
             APP.scene.background = new THREE.Color(0x0a0a15);
@@ -627,16 +805,66 @@
             APP.scene.add(grid);
         }
 
-        // ================================================================
+        // ====================================================================
+        // CAMERA VIEW SWITCHING
+        // ====================================================================
+        function switchCameraView(view) {
+            log.info(`Switching camera view to: ${view}`);
+            APP.currentView = view;
+
+            switch(view) {
+                case 'persp':
+                    APP.camera.position.set(2, 1.5, 2);
+                    APP.camera.up.set(0, 1, 0);
+                    break;
+                case 'top':
+                    APP.camera.position.set(0, 2, 0);
+                    APP.camera.up.set(0, 0, -1);
+                    break;
+                case 'bottom':
+                    APP.camera.position.set(0, -2, 0);
+                    APP.camera.up.set(0, 0, 1);
+                    break;
+                case 'front':
+                    APP.camera.position.set(0, 0, 2);
+                    APP.camera.up.set(0, 1, 0);
+                    break;
+                case 'rear':
+                    APP.camera.position.set(0, 0, -2);
+                    APP.camera.up.set(0, 1, 0);
+                    break;
+                case 'left':
+                    APP.camera.position.set(-2, 0, 0);
+                    APP.camera.up.set(0, 1, 0);
+                    break;
+                case 'right':
+                    APP.camera.position.set(2, 0, 0);
+                    APP.camera.up.set(0, 1, 0);
+                    break;
+            }
+
+            APP.camera.lookAt(0, 0, 0);
+            APP.controls.target.set(0, 0, 0);
+
+            if (view !== 'persp') {
+                APP.controls.enableRotate = false;
+            } else {
+                APP.controls.enableRotate = true;
+            }
+
+            APP.controls.update();
+        }
+
+        // ====================================================================
         // GRAPICK GRADIENT EDITOR
-        // ================================================================
+        // ====================================================================
         let grapickInstance = null;
 
         function initGrapickEditor() {
             grapickInstance = new Grapick({ el: '#gradient-editor' });
 
             // Default DEM elevation gradient
-            grapickInstance.setValue('linear-gradient(90deg, rgb(0,0,128) 0%, rgb(0,102,204) 25%, rgb(0,204,102) 50%, rgb(255,204,0) 75%, rgb(255,255,255) 100%)');
+            grapickInstance.setValue('linear-gradient(90deg, rgb(0,0,179) 0%, rgb(128,102,255) 14%, rgb(102,204,230) 29%, rgb(179,255,230) 43%, rgb(255,242,153) 57%, rgb(255,153,77) 71%, rgb(255,26,0) 100%)');
 
             APP.gradientTexture = createGradientTexture();
             APP.activeGradientMode = 'dem';
@@ -648,6 +876,77 @@
             grapickInstance.on('handler:drag:end', updateGradient);
 
             updateElevationLabels();
+        }
+
+        function initGradientEditorDrag() {
+            const container = document.getElementById('gradient-editor-container');
+            const titleBar = document.getElementById('gradient-editor-title');
+            const MIN_W = 300, MIN_H = 80;
+            let mode = null;
+            let startX, startY, startRect;
+
+            function switchToAbsolute() {
+                if (container.style.bottom !== 'auto') {
+                    const rect = container.getBoundingClientRect();
+                    container.style.transform = 'none';
+                    container.style.left = rect.left + 'px';
+                    container.style.top = rect.top + 'px';
+                    container.style.bottom = 'auto';
+                    container.style.width = rect.width + 'px';
+                }
+            }
+
+            titleBar.addEventListener('mousedown', (e) => {
+                if (e.target !== titleBar) return;
+                switchToAbsolute();
+                mode = 'drag';
+                startX = e.clientX;
+                startY = e.clientY;
+                startRect = container.getBoundingClientRect();
+                e.preventDefault();
+            });
+
+            container.querySelectorAll('.ge-resize-handle').forEach(handle => {
+                handle.addEventListener('mousedown', (e) => {
+                    switchToAbsolute();
+                    mode = handle.dataset.edge;
+                    startX = e.clientX;
+                    startY = e.clientY;
+                    startRect = container.getBoundingClientRect();
+                    e.preventDefault();
+                    e.stopPropagation();
+                });
+            });
+
+            document.addEventListener('mousemove', (e) => {
+                if (!mode) return;
+                const dx = e.clientX - startX;
+                const dy = e.clientY - startY;
+
+                if (mode === 'drag') {
+                    container.style.left = (startRect.left + dx) + 'px';
+                    container.style.top = (startRect.top + dy) + 'px';
+                    return;
+                }
+
+                let newLeft = startRect.left, newTop = startRect.top;
+                let newW = startRect.width, newH = startRect.height;
+
+                if (mode.includes('w')) { newLeft += dx; newW -= dx; }
+                if (mode.includes('e')) { newW += dx; }
+                if (mode.includes('n')) { newTop += dy; newH -= dy; }
+                if (mode.includes('s')) { newH += dy; }
+
+                if (newW < MIN_W) { if (mode.includes('w')) newLeft -= (MIN_W - newW); newW = MIN_W; }
+                if (newH < MIN_H) { if (mode.includes('n')) newTop -= (MIN_H - newH); newH = MIN_H; }
+
+                container.style.left = newLeft + 'px';
+                container.style.top = newTop + 'px';
+                container.style.width = newW + 'px';
+                container.style.height = newH + 'px';
+            });
+
+            document.addEventListener('mouseup', () => { mode = null; });
         }
 
         function createGradientTexture() {
@@ -707,15 +1006,43 @@
             return APP.gradientTexture;
         }
 
-        function updateElevationLabels() {
+        /**
+         * Load DEM gradient stops into grapick editor
+         */
+        function loadGradientForDEM(demRenderer) {
+            if (!demRenderer || !grapickInstance) return;
+
+            APP.activeGradientMode = 'dem';
+            APP.activeDEMRenderer = demRenderer;
+
+            const stops = demRenderer.gradientStops;
+            if (stops && stops.length > 0) {
+                const cssStops = stops.map(s => {
+                    const hex = s.color;
+                    const r = parseInt(hex.slice(1, 3), 16);
+                    const g = parseInt(hex.slice(3, 5), 16);
+                    const b = parseInt(hex.slice(5, 7), 16);
+                    return `rgb(${r},${g},${b}) ${(s.position * 100).toFixed(1)}%`;
+                }).join(', ');
+                grapickInstance.setValue(`linear-gradient(90deg, ${cssStops})`);
+            }
+
+            updateElevationLabels(demRenderer);
+        }
+
+        /**
+         * Update labels to show elevation in meters
+         */
+        function updateElevationLabels(demRenderer) {
             document.querySelectorAll('.temp-label').forEach(el => el.remove());
+
             if (!grapickInstance) return;
 
+            const dem = demRenderer || APP.demRendererGEBCO;
             const handlers = grapickInstance.getHandlers();
             const editorEl = document.getElementById('gradient-editor');
             const titleEl = document.getElementById('gradient-editor-title');
 
-            const dem = APP.demRendererGEBCO;
             const mean = dem ? (dem.settings.mean || 0) : 0;
             const stdDev = dem ? (dem.settings.stdDev || 1) : 1;
             const stdDevMult = dem ? (dem.settings.stdDevMult || 3.0) : 3.0;
@@ -736,12 +1063,22 @@
         }
 
         function updateGradient() {
-            updateElevationLabels();
+            if (APP.activeGradientMode === 'dem' && APP.activeDEMRenderer) {
+                updateElevationLabels(APP.activeDEMRenderer);
 
-            // Update gradient texture
+                const handlers = grapickInstance.getHandlers();
+                const stops = handlers.map(h => ({
+                    position: h.getPosition() / 100,
+                    color: '#' + new THREE.Color(h.getColor()).getHexString()
+                }));
+                APP.activeDEMRenderer.setGradientStops(stops);
+                return;
+            }
+
+            // Default: DEM mode with GEBCO
+            updateElevationLabels();
             createGradientTexture();
 
-            // Apply to GEBCO DEM
             if (APP.demRendererGEBCO) {
                 const handlers = grapickInstance.getHandlers();
                 const stops = handlers.map(h => ({
@@ -752,84 +1089,80 @@
             }
         }
 
-        function initGradientEditorDrag() {
-            const container = document.getElementById('gradient-editor-container');
-            const titleBar = document.getElementById('gradient-editor-title');
-            const MIN_W = 300, MIN_H = 80;
-            let mode = null;
-            let startX, startY, startRect;
+        // Expose gradient/label functions for bridge modules
+        APP.loadGradientForDEM = loadGradientForDEM;
+        APP.restoreVolumeGradient = function() {
+            // No volume in this spin-off; switch to DEM gradient
+            if (APP.demRendererGEBCO) {
+                loadGradientForDEM(APP.demRendererGEBCO);
+            }
+        };
+        APP.updateTemperatureLabels = function() {
+            updateElevationLabels();
+        };
 
-            function switchToAbsolute() {
-                if (container.style.bottom !== 'auto') {
-                    const rect = container.getBoundingClientRect();
-                    container.style.transform = 'none';
-                    container.style.left = rect.left + 'px';
-                    container.style.top = rect.top + 'px';
-                    container.style.bottom = 'auto';
-                    container.style.width = rect.width + 'px';
+        // ====================================================================
+        // COASTLINE RENDERER
+        // ====================================================================
+        async function initCoastlineRenderer() {
+            APP.coastlineRenderer = new CoastlineRenderer(APP.scene, {
+                color: 0xffffff,
+                opacity: 0.8,
+                projection: 'planar'
+            });
+
+            let coastlinesLoaded = false;
+            try {
+                const loaded = await APP.coastlineRenderer.loadData(BASE + 'data/coastlines.json');
+                if (loaded) {
+                    log.info('Coastlines loaded successfully');
+                    coastlinesLoaded = true;
+                } else {
+                    log.warn('Failed to load coastlines, using empty data');
                 }
+            } catch (error) {
+                log.warn('Could not load coastlines:', error.message);
             }
 
-            titleBar.addEventListener('mousedown', (e) => {
-                if (e.target !== titleBar) return;
-                switchToAbsolute();
-                mode = 'drag';
-                startX = e.clientX;
-                startY = e.clientY;
-                startRect = container.getBoundingClientRect();
-                e.preventDefault();
-            });
+            APP.coastlineRenderer.init(APP.camera);
+            APP.coastlineRenderer.setMeshScale(APP.VOLUME_SCALE.x, APP.VOLUME_SCALE.z);
+            APP.coastlineRenderer.setPlanarYOffset(0.251);
+            APP.coastlineRenderer.visible = false;
 
-            container.querySelectorAll('.ge-resize-handle').forEach(handle => {
-                handle.addEventListener('mousedown', (e) => {
-                    switchToAbsolute();
-                    mode = handle.dataset.edge;
-                    startX = e.clientX;
-                    startY = e.clientY;
-                    startRect = container.getBoundingClientRect();
-                    e.preventDefault();
-                    e.stopPropagation();
-                });
-            });
-
-            document.addEventListener('mousemove', (e) => {
-                if (!mode) return;
-                const dx = e.clientX - startX;
-                const dy = e.clientY - startY;
-
-                if (mode === 'drag') {
-                    container.style.left = (startRect.left + dx) + 'px';
-                    container.style.top = (startRect.top + dy) + 'px';
-                    return;
-                }
-
-                let newLeft = startRect.left;
-                let newTop = startRect.top;
-                let newW = startRect.width;
-                let newH = startRect.height;
-
-                if (mode.includes('w')) { newLeft += dx; newW -= dx; }
-                if (mode.includes('e')) { newW += dx; }
-                if (mode.includes('n')) { newTop += dy; newH -= dy; }
-                if (mode.includes('s')) { newH += dy; }
-
-                if (newW >= MIN_W) {
-                    container.style.left = newLeft + 'px';
-                    container.style.width = newW + 'px';
-                }
-                if (newH >= MIN_H) {
-                    container.style.top = newTop + 'px';
-                    container.style.height = newH + 'px';
-                }
-            });
-
-            document.addEventListener('mouseup', () => { mode = null; });
+            log.info('Coastline renderer initialized');
         }
 
-        // ================================================================
-        // DEM RENDERER (GEBCO)
-        // ================================================================
-        async function initDEMRenderer() {
+        function updateCoastlines() {
+            if (!APP.coastlineRenderer) return;
+
+            const viewportLonMin = xToLon(APP.sourceRegion.offsetX);
+            const viewportLonMax = xToLon(APP.sourceRegion.offsetX + APP.sourceRegion.sizeX - 1);
+            const viewportLatMax = yToLat(APP.sourceRegion.offsetY);
+            const viewportLatMin = yToLat(APP.sourceRegion.offsetY + APP.sourceRegion.sizeY - 1);
+
+            APP.coastlineRenderer.setViewport(viewportLonMin, viewportLonMax, viewportLatMin, viewportLatMax);
+
+            const lonRangeDeg = viewportLonMax - viewportLonMin;
+            const latRangeDeg = viewportLatMax - viewportLatMin;
+            const geoAspectRatio = lonRangeDeg / latRangeDeg;
+            const baseAspectRatio = APP.VOLUME_SCALE.x / APP.VOLUME_SCALE.z;
+
+            let scaleX, scaleZ;
+            if (geoAspectRatio > baseAspectRatio) {
+                scaleX = APP.VOLUME_SCALE.x;
+                scaleZ = scaleX / geoAspectRatio;
+            } else {
+                scaleZ = APP.VOLUME_SCALE.z;
+                scaleX = scaleZ * geoAspectRatio;
+            }
+
+            APP.coastlineRenderer.setMeshScale(scaleX, scaleZ);
+        }
+
+        // ====================================================================
+        // DEM RENDERER (GEBCO only)
+        // ====================================================================
+        async function initDEMRenderers() {
             const coordinateScale = 1 / 1024;
 
             APP.demRendererGEBCO = new DEMTileRenderer(APP.scene, {
@@ -849,27 +1182,36 @@
                 APP.demRendererGEBCO._baseRescaleY = 0.005;
                 APP.demRendererGEBCO._baseSphericalRescaleY = 0.000005;
 
-                // Center on Mediterranean
-                APP.demRendererGEBCO.centerOnLatLon(37.5, 20.0, 8);
-                APP.demRendererGEBCO._userZoom = 8;
+                // Set zoom but DON'T render tiles yet — the viewport isn't set up.
+                // centerOnLatLon triggers renderTiles() which causes a position jump
+                // in Firefox when tiles render before the viewport sync completes.
+                // Instead, just set the zoom; the first updateDEMTrackingPosition()
+                // after the render loop starts will center and render correctly.
+                APP.demRendererGEBCO.zoom = 6;
+                APP.demRendererGEBCO._userZoom = 6;
+                // Hide mesh until first viewport sync to prevent showing wrong-position tiles
+                if (APP.demRendererGEBCO.planeMesh) {
+                    APP.demRendererGEBCO.planeMesh.visible = false;
+                }
 
                 APP.demRendererGEBCO.setAlignmentOffset(-1, -1);
 
-                log.info('GEBCO_2024 DEM loaded');
+                log.info('GEBCO_2024 DEM metadata loaded');
             } catch (error) {
-                log.warn('Failed to load GEBCO metadata:', error.message);
+                log.warn('Failed to load GEBCO_2024 metadata:', error.message);
             }
 
+            // Wire callback to reset mesh position after tiles finish rendering
             APP.demRendererGEBCO.onTilesRendered = onDEMTilesRendered;
 
-            // Make visible by default
-            APP.demRendererGEBCO._datasetVisible = true;
-            APP.demRendererGEBCO.setVisible(true);
+            // Start hidden (will be made visible in initialize after all setup)
+            APP.demRendererGEBCO._datasetVisible = false;
+            APP.demRendererGEBCO.setVisible(false);
             if (APP.demRendererGEBCO.planeMesh) {
                 APP.demRendererGEBCO.planeMesh.frustumCulled = false;
             }
 
-            // Pass GL context
+            // Pass GL context for dynamic snapshot resolution
             const glCtx = APP.renderer.getContext();
             APP.demRendererGEBCO.setGLContext(glCtx);
             APP.demRendererGEBCO.camera = APP.camera;
@@ -891,11 +1233,139 @@
             if (!dem || !dem.planeMesh) return;
             const y = dem.planeMesh.position.y;
             dem.planeMesh.position.set(0, y, 0);
+
+            // Reveal mesh on first render (was hidden to prevent Firefox position jump)
+            if (!dem.planeMesh.visible && dem._datasetVisible) {
+                dem.planeMesh.visible = true;
+                // Re-sync position now that tiles are at correct viewport
+                updateDEMTrackingPosition();
+            }
+
+            // Apply gradient to the DEM material now that tiles have rendered
+            if (grapickInstance && dem.planeMaterial) {
+                const handlers = grapickInstance.getHandlers();
+                const stops = handlers.map(h => ({
+                    position: h.getPosition() / 100,
+                    color: '#' + new THREE.Color(h.getColor()).getHexString()
+                }));
+                dem.setGradientStops(stops);
+            }
         }
 
-        // ================================================================
+        // ====================================================================
+        // DEM/TRACKING POSITION UPDATE
+        // ====================================================================
+        function updateDEMTrackingPosition() {
+            const lonMin = xToLon(APP.sourceRegion.offsetX);
+            const lonMax = xToLon(APP.sourceRegion.offsetX + APP.sourceRegion.sizeX - 1);
+            const latMax = yToLat(APP.sourceRegion.offsetY);
+            const latMin = yToLat(APP.sourceRegion.offsetY + APP.sourceRegion.sizeY - 1);
+
+            const viewportLonRange = lonMax - lonMin;
+            const viewportLatRange = latMax - latMin;
+
+            const geoAspectRatio = viewportLonRange / viewportLatRange;
+            const baseAspectRatio = APP.VOLUME_SCALE.x / APP.VOLUME_SCALE.z;
+            let volumeScaleX, volumeScaleZ;
+            if (geoAspectRatio > baseAspectRatio) {
+                volumeScaleX = APP.VOLUME_SCALE.x;
+                volumeScaleZ = volumeScaleX / geoAspectRatio;
+            } else {
+                volumeScaleZ = APP.VOLUME_SCALE.z;
+                volumeScaleX = volumeScaleZ * geoAspectRatio;
+            }
+
+            const gebcoY = 0.251;
+            const viewportCenterLon = (lonMin + lonMax) / 2;
+            const viewportCenterLat = (latMin + latMax) / 2;
+
+            if (!APP._lastDEMCenter) {
+                APP._lastDEMCenter = { lat: 0, lon: 0 };
+            }
+
+            const centerChanged = viewportCenterLat !== APP._lastDEMCenter.lat ||
+                                  viewportCenterLon !== APP._lastDEMCenter.lon;
+
+            function autoAdjustDEMZoom(dem, lonRange) {
+                if (dem._userZoom === undefined) dem._userZoom = dem.zoom;
+                const maxZoom = dem.getMaxZoomForCoverage(lonRange);
+                const effectiveZoom = Math.min(dem._userZoom, maxZoom);
+                if (effectiveZoom !== dem.zoom) {
+                    dem._lastResolutionChangeTime = 0;
+                    dem.setZoomForProjection(effectiveZoom);
+                }
+            }
+
+            // GEBCO positioning
+            if (APP.demRendererGEBCO && APP.demRendererGEBCO.planeMesh && APP.demRendererGEBCO.metadata) {
+                const dem = APP.demRendererGEBCO;
+
+                autoAdjustDEMZoom(dem, viewportLonRange);
+
+                if (centerChanged) {
+                    dem.setViewportRange(viewportLonRange, viewportLatRange);
+                    dem.centerOnLatLon(viewportCenterLat, viewportCenterLon);
+                }
+
+                const zoom = dem.zoom;
+                const planeSize = dem.planeSize;
+                const tileSize = dem.tileSize;
+
+                const mosaicSize = tileSize * Math.pow(2, zoom);
+                const demLonCoverage = (planeSize / mosaicSize) * 360;
+                const aspectRatio = dem.metadata.width / dem.metadata.height;
+                const demLatCoverage = (planeSize / mosaicSize) * 180 * aspectRatio;
+
+                const demScaleX = volumeScaleX * (demLonCoverage / viewportLonRange);
+                const demScaleZ = volumeScaleZ * (demLatCoverage / viewportLatRange);
+
+                const effectiveScale = 1 / planeSize;
+                dem.planeMesh.scale.set(
+                    demScaleX * effectiveScale,
+                    demScaleZ * effectiveScale,
+                    demScaleX * effectiveScale
+                );
+
+                let posX = 0, posZ = 0;
+                if (typeof dem.getOffsetDelta === 'function') {
+                    const delta = dem.getOffsetDelta();
+                    posX = delta.dx * (demScaleX / planeSize);
+                    posZ = delta.dy * (demScaleZ / planeSize);
+                }
+                dem.planeMesh.position.set(posX, gebcoY, posZ);
+
+                const halfVolZ = volumeScaleZ / 2;
+                const halfVolX = volumeScaleX / 2;
+                if (typeof dem.setViewportClipping === 'function') {
+                    dem.setViewportClipping(true, -halfVolX, halfVolX, -halfVolZ, halfVolZ);
+                }
+            }
+
+            // Tracking renderer positioning
+            if (APP.trackingRenderer) {
+                APP.trackingRenderer.setViewport(lonMin, lonMax, latMin, latMax);
+                APP.trackingRenderer.setMeshScale(volumeScaleX, volumeScaleZ);
+                APP.trackingRenderer.updatePositions();
+            }
+
+            // Update additional imported tracking renderers
+            for (const extra of APP.additionalTracking) {
+                if (extra.renderer) {
+                    extra.renderer.setViewport(lonMin, lonMax, latMin, latMax);
+                    extra.renderer.setMeshScale(volumeScaleX, volumeScaleZ);
+                    extra.renderer.updatePositions();
+                }
+            }
+
+            if (centerChanged) {
+                APP._lastDEMCenter = { lat: viewportCenterLat, lon: viewportCenterLon };
+            }
+        }
+        APP.updateDEMTrackingPosition = updateDEMTrackingPosition;
+
+        // ====================================================================
         // TRACKING RENDERER
-        // ================================================================
+        // ====================================================================
         async function initTrackingRenderer() {
             APP.trackingRenderer = new TrackingRenderer(APP.scene, {
                 yOffset: 0.252
@@ -916,17 +1386,17 @@
                 log.warn('Error loading tracking data:', error.message);
             }
 
-            // Make visible by default
+            // Start hidden (will be made visible in initialize)
             if (APP.trackingRenderer.root) {
-                APP.trackingRenderer.root.visible = true;
+                APP.trackingRenderer.root.visible = false;
             }
 
             log.info('Tracking renderer initialized');
         }
 
-        // ================================================================
+        // ====================================================================
         // TRACKING TOOLTIP
-        // ================================================================
+        // ====================================================================
         function initTrackingTooltip() {
             const raycaster = new THREE.Raycaster();
             raycaster.params.Points.threshold = 0.008;
@@ -1032,11 +1502,13 @@
 
             APP.renderer.domElement.addEventListener('mousemove', onMouseMove);
             APP.renderer.domElement.addEventListener('mouseleave', hideTooltip);
+
+            log.info('Tracking tooltip initialized');
         }
 
-        // ================================================================
+        // ====================================================================
         // TIMELINE
-        // ================================================================
+        // ====================================================================
         function initTimelineComponents() {
             APP.timelinePanel = new TimelinePanel(document.body, {
                 duration: 45,
@@ -1055,8 +1527,8 @@
                 }
             }
 
-            // Timeline starts visible (tracking is visible by default)
-            APP.timelinePanel.show();
+            // Initially hide (will be shown in initialize)
+            APP.timelinePanel.hide();
 
             APP.timelineAnimator = new TimelineAnimator({
                 duration: 45,
@@ -1073,238 +1545,611 @@
             log.info('Timeline components initialized');
         }
 
-        // ================================================================
-        // VIEWPORT & POSITIONING
-        // ================================================================
-        function setViewportFromGeo(lonMin, lonMax, latMin, latMax) {
-            const extents = APP.DATA_EXTENTS;
-            const worldW = APP.WORLD_SIZE.x;
-            const worldH = APP.WORLD_SIZE.y;
+        // ====================================================================
+        // CORNER LABELS
+        // ====================================================================
+        function createCornerLabels() {
+            APP.cornerLabels.forEach(label => APP.scene.remove(label));
+            APP.cornerLabels = [];
 
-            const x0 = Math.round(((lonMin - extents.lonMin) / (extents.lonMax - extents.lonMin)) * worldW);
-            const x1 = Math.round(((lonMax - extents.lonMin) / (extents.lonMax - extents.lonMin)) * worldW);
-            const y0 = Math.round(((extents.latMax - latMax) / (extents.latMax - extents.latMin)) * worldH);
-            const y1 = Math.round(((extents.latMax - latMin) / (extents.latMax - extents.latMin)) * worldH);
+            const corners = ['TL', 'TR', 'BL', 'BR'];
+            corners.forEach(name => {
+                const div = document.createElement('div');
+                div.className = 'corner-label';
+                div.textContent = 'Loading...';
 
-            APP.sourceRegion.offsetX = Math.max(0, x0);
-            APP.sourceRegion.offsetY = Math.max(0, y0);
-            APP.sourceRegion.sizeX = Math.min(worldW, x1 - x0);
-            APP.sourceRegion.sizeY = Math.min(worldH, y1 - y0);
-            APP.viewportSize.x = APP.sourceRegion.sizeX;
-            APP.viewportSize.y = APP.sourceRegion.sizeY;
+                const label = new CSS2DObject(div);
+                label.userData.corner = name;
+                APP.cornerLabels.push(label);
+                APP.scene.add(label);
+            });
+
+            updateCornerLabels();
         }
 
-        function updateDEMTrackingPosition() {
-            const lonMin = xToLon(APP.sourceRegion.offsetX);
-            const lonMax = xToLon(APP.sourceRegion.offsetX + APP.sourceRegion.sizeX - 1);
-            const latMax = yToLat(APP.sourceRegion.offsetY);
-            const latMin = yToLat(APP.sourceRegion.offsetY + APP.sourceRegion.sizeY - 1);
+        function updateCornerLabels() {
+            if (APP.cornerLabels.length === 0) return;
 
-            const viewportLonRange = lonMax - lonMin;
-            const viewportLatRange = latMax - latMin;
+            // Show labels in planar mode
+            APP.cornerLabels.forEach(label => label.visible = true);
 
-            const geoAspectRatio = viewportLonRange / viewportLatRange;
-            const baseAspectRatio = APP.VOLUME_SCALE.x / APP.VOLUME_SCALE.z;
-            let volumeScaleX, volumeScaleZ;
-            if (geoAspectRatio > baseAspectRatio) {
-                volumeScaleX = APP.VOLUME_SCALE.x;
-                volumeScaleZ = volumeScaleX / geoAspectRatio;
+            const viewportLonMin = xToLon(APP.sourceRegion.offsetX);
+            const viewportLonMax = xToLon(APP.sourceRegion.offsetX + APP.sourceRegion.sizeX - 1);
+            const viewportLatMax = yToLat(APP.sourceRegion.offsetY);
+            const viewportLatMin = yToLat(APP.sourceRegion.offsetY + APP.sourceRegion.sizeY - 1);
+
+            const lonRangeDeg = viewportLonMax - viewportLonMin;
+            const latRangeDeg = viewportLatMax - viewportLatMin;
+            const pixelSizeLon = lonRangeDeg / APP.sourceRegion.sizeX;
+            const pixelSizeLat = latRangeDeg / APP.sourceRegion.sizeY;
+
+            const displayedLonMin = viewportLonMin + APP.fractionalOffsetX * pixelSizeLon;
+            const displayedLonMax = viewportLonMax + APP.fractionalOffsetX * pixelSizeLon;
+            const displayedLatMin = viewportLatMin + APP.fractionalOffsetY * pixelSizeLat;
+            const displayedLatMax = viewportLatMax + APP.fractionalOffsetY * pixelSizeLat;
+
+            const geoAspectRatio = lonRangeDeg / latRangeDeg;
+            const meshAspectRatio = APP.VOLUME_SCALE.x / APP.VOLUME_SCALE.z;
+
+            let scaleX, scaleZ;
+            if (geoAspectRatio > meshAspectRatio) {
+                scaleX = APP.VOLUME_SCALE.x;
+                scaleZ = scaleX / geoAspectRatio;
             } else {
-                volumeScaleZ = APP.VOLUME_SCALE.z;
-                volumeScaleX = volumeScaleZ * geoAspectRatio;
+                scaleZ = APP.VOLUME_SCALE.z;
+                scaleX = scaleZ * geoAspectRatio;
             }
 
-            const gebcoY = 0.251;
-            const viewportCenterLon = (lonMin + lonMax) / 2;
-            const viewportCenterLat = (latMin + latMax) / 2;
+            const topY = APP.VOLUME_SCALE.y / 2;
 
-            if (!APP._lastDEMCenter) {
-                APP._lastDEMCenter = { lat: 0, lon: 0 };
-            }
+            APP.cornerLabels.forEach(label => {
+                const corner = label.userData.corner;
+                let lon, lat, x, z;
 
-            const centerChanged = viewportCenterLat !== APP._lastDEMCenter.lat ||
-                                  viewportCenterLon !== APP._lastDEMCenter.lon;
-
-            function autoAdjustDEMZoom(dem, lonRange) {
-                if (dem._userZoom === undefined) dem._userZoom = dem.zoom;
-                const maxZoom = dem.getMaxZoomForCoverage(lonRange);
-                const effectiveZoom = Math.min(dem._userZoom, maxZoom);
-                if (effectiveZoom !== dem.zoom) {
-                    dem._lastResolutionChangeTime = 0;
-                    dem.setZoomForProjection(effectiveZoom);
-                }
-            }
-
-            // GEBCO positioning
-            if (APP.demRendererGEBCO && APP.demRendererGEBCO.planeMesh && APP.demRendererGEBCO.metadata) {
-                const dem = APP.demRendererGEBCO;
-                autoAdjustDEMZoom(dem, viewportLonRange);
-
-                if (centerChanged) {
-                    dem.setViewportRange(viewportLonRange, viewportLatRange);
-                    dem.centerOnLatLon(viewportCenterLat, viewportCenterLon);
+                if (corner === 'TL') {
+                    lon = displayedLonMin; lat = displayedLatMax;
+                    x = -scaleX / 2; z = -scaleZ / 2;
+                } else if (corner === 'TR') {
+                    lon = displayedLonMax; lat = displayedLatMax;
+                    x = scaleX / 2; z = -scaleZ / 2;
+                } else if (corner === 'BL') {
+                    lon = displayedLonMin; lat = displayedLatMin;
+                    x = -scaleX / 2; z = scaleZ / 2;
+                } else if (corner === 'BR') {
+                    lon = displayedLonMax; lat = displayedLatMin;
+                    x = scaleX / 2; z = scaleZ / 2;
                 }
 
-                const zoom = dem.zoom;
-                const planeSize = dem.planeSize;
-                const tileSize = dem.tileSize;
+                label.position.set(x, topY, z);
 
-                const mosaicSize = tileSize * Math.pow(2, zoom);
-                const demLonCoverage = (planeSize / mosaicSize) * 360;
-                const aspectRatio = dem.metadata.width / dem.metadata.height;
-                const demLatCoverage = (planeSize / mosaicSize) * 180 * aspectRatio;
-
-                const demScaleX = volumeScaleX * (demLonCoverage / viewportLonRange);
-                const demScaleZ = volumeScaleZ * (demLatCoverage / viewportLatRange);
-
-                const effectiveScale = 1 / planeSize;
-                dem.planeMesh.scale.set(
-                    demScaleX * effectiveScale,
-                    demScaleZ * effectiveScale,
-                    demScaleX * effectiveScale
-                );
-
-                let posX = 0, posZ = 0;
-                if (typeof dem.getOffsetDelta === 'function') {
-                    const delta = dem.getOffsetDelta();
-                    posX = delta.dx * (demScaleX / planeSize);
-                    posZ = delta.dy * (demScaleZ / planeSize);
-                }
-                dem.planeMesh.position.set(posX, gebcoY, posZ);
-
-                const halfVolZ = volumeScaleZ / 2;
-                const halfVolX = volumeScaleX / 2;
-                if (typeof dem.setViewportClipping === 'function') {
-                    dem.setViewportClipping(true, -halfVolX, halfVolX, -halfVolZ, halfVolZ);
-                }
-            }
-
-            // Tracking renderer positioning
-            if (APP.trackingRenderer) {
-                APP.trackingRenderer.setViewport(lonMin, lonMax, latMin, latMax);
-                APP.trackingRenderer.setMeshScale(volumeScaleX, volumeScaleZ);
-                APP.trackingRenderer.updatePositions();
-            }
-
-            // Update any additional imported tracking renderers
-            for (const extra of APP.additionalTracking) {
-                if (extra.renderer) {
-                    extra.renderer.setViewport(lonMin, lonMax, latMin, latMax);
-                    extra.renderer.setMeshScale(volumeScaleX, volumeScaleZ);
-                    extra.renderer.updatePositions();
-                }
-            }
-
-            if (centerChanged) {
-                APP._lastDEMCenter = { lat: viewportCenterLat, lon: viewportCenterLon };
-            }
-        }
-
-        // ================================================================
-        // OUTLINER
-        // ================================================================
-        function initOutliner() {
-            const panel = document.getElementById('outliner-panel');
-            const header = document.getElementById('outliner-header');
-            const content = document.getElementById('outliner-content');
-            const minBtn = document.getElementById('outliner-minimize');
-            let minimized = false;
-
-            // Make draggable
-            let dragging = false, dragX, dragY, panelRect;
-            header.addEventListener('mousedown', (e) => {
-                if (e.target === minBtn) return;
-                dragging = true;
-                dragX = e.clientX;
-                dragY = e.clientY;
-                panelRect = panel.getBoundingClientRect();
-                e.preventDefault();
-            });
-            document.addEventListener('mousemove', (e) => {
-                if (!dragging) return;
-                panel.style.left = (panelRect.left + e.clientX - dragX) + 'px';
-                panel.style.top = (panelRect.top + e.clientY - dragY) + 'px';
-            });
-            document.addEventListener('mouseup', () => { dragging = false; });
-
-            // Minimize
-            minBtn.addEventListener('click', () => {
-                minimized = !minimized;
-                content.style.display = minimized ? 'none' : '';
-                minBtn.textContent = minimized ? '+' : '\u2212';
-            });
-
-            // Row clicks
-            content.querySelectorAll('.outliner-row').forEach(row => {
-                row.addEventListener('click', (e) => {
-                    if (e.target.classList.contains('eye-icon')) return;
-                    selectDataset(row.dataset.id);
-                });
-            });
-
-            // Eye toggles
-            content.querySelectorAll('.eye-icon').forEach(eye => {
-                eye.addEventListener('click', (e) => {
-                    e.stopPropagation();
-                    toggleVisibility(eye.dataset.id);
-                });
+                const lonStr = lon >= 0 ? `${lon.toFixed(2)}\u00B0E` : `${Math.abs(lon).toFixed(2)}\u00B0W`;
+                const latStr = lat >= 0 ? `${lat.toFixed(2)}\u00B0N` : `${Math.abs(lat).toFixed(2)}\u00B0S`;
+                label.element.textContent = `${latStr}, ${lonStr}`;
             });
         }
 
-        function selectDataset(id) {
-            APP.activeDataset = id;
+        // ====================================================================
+        // KEYBOARD NAVIGATION
+        // ====================================================================
+        function setupKeyboardControls() {
+            document.addEventListener('keydown', (e) => {
+                APP.keys[e.key] = true;
 
-            // Update outliner selection
-            document.querySelectorAll('.outliner-row').forEach(row => {
-                row.classList.toggle('selected', row.dataset.id === id);
-            });
+                // Panel shortcuts (1-4) — skip when typing in input fields
+                const tag = e.target.tagName;
+                if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
 
-            // Toggle gradient editor vs timeline
-            const gradientContainer = document.getElementById('gradient-editor-container');
-            if (id === 'gebco') {
-                gradientContainer.style.display = 'flex';
-                if (APP.timelinePanel) APP.timelinePanel.hide();
-            } else {
-                gradientContainer.style.display = 'none';
-                if (APP.timelinePanel && APP.trackingVisible) APP.timelinePanel.show();
-            }
-
-            log.info('Active dataset:', id);
-        }
-
-        function toggleVisibility(id) {
-            const eyeEl = document.querySelector(`.eye-icon[data-id="${id}"]`);
-
-            if (id === 'gebco') {
-                APP.gebcoVisible = !APP.gebcoVisible;
-                if (APP.demRendererGEBCO) {
-                    APP.demRendererGEBCO._datasetVisible = APP.gebcoVisible;
-                    APP.demRendererGEBCO.setVisible(APP.gebcoVisible);
-                    if (APP.gebcoVisible) APP.demRendererGEBCO.renderTiles();
+                const code = e.code;
+                // 1 or Numpad1 = Outliner
+                if (code === 'Digit1' || code === 'Numpad1') {
+                    e.preventDefault();
+                    if (APP.outlinerPanel) APP.outlinerPanel.toggle();
                 }
-                eyeEl.classList.toggle('visible', APP.gebcoVisible);
-            } else if (id === 'tracking') {
-                APP.trackingVisible = !APP.trackingVisible;
-                if (APP.trackingRenderer && APP.trackingRenderer.root) {
-                    APP.trackingRenderer.root.visible = APP.trackingVisible;
+                // 2 or Numpad2 = toggle gradient editor
+                if (code === 'Digit2' || code === 'Numpad2') {
+                    e.preventDefault();
+                    const gc = document.getElementById('gradient-editor-container');
+                    if (gc) gc.style.display = gc.style.display === 'none' ? 'flex' : 'none';
                 }
-                // Show/hide timeline with tracking visibility
-                if (APP.timelinePanel) {
-                    if (APP.trackingVisible && APP.activeDataset === 'tracking') {
-                        APP.timelinePanel.show();
-                    } else if (!APP.trackingVisible) {
-                        APP.timelinePanel.hide();
+                // 3 or Numpad3 = toggle timeline
+                if (code === 'Digit3' || code === 'Numpad3') {
+                    e.preventDefault();
+                    if (APP.timelinePanel) {
+                        if (APP.timelinePanel.visible) APP.timelinePanel.hide();
+                        else APP.timelinePanel.show();
                     }
                 }
-                eyeEl.classList.toggle('visible', APP.trackingVisible);
-            }
-
-            log.info(`Visibility ${id}:`, id === 'gebco' ? APP.gebcoVisible : APP.trackingVisible);
+                // 4 or Numpad4 = toggle visualization controls
+                if (code === 'Digit4' || code === 'Numpad4') {
+                    e.preventDefault();
+                    if (APP.controlPanel?.panelElement) {
+                        const el = APP.controlPanel.panelElement;
+                        el.style.display = el.style.display === 'none' ? '' : 'none';
+                    }
+                }
+            });
+            document.addEventListener('keyup', (e) => {
+                APP.keys[e.key] = false;
+            });
         }
 
-        // ================================================================
+        function processKeyboardInput() {
+            let needsUpdate = false;
+
+            if (APP.keys['ArrowRight']) {
+                APP.fractionalOffsetX += APP.moveSpeed;
+                APP.keys['ArrowRight'] = false;
+            }
+            if (APP.keys['ArrowLeft']) {
+                APP.fractionalOffsetX -= APP.moveSpeed;
+                APP.keys['ArrowLeft'] = false;
+            }
+            if (APP.keys['ArrowUp']) {
+                APP.fractionalOffsetY += APP.moveSpeed;
+                APP.keys['ArrowUp'] = false;
+            }
+            if (APP.keys['ArrowDown']) {
+                APP.fractionalOffsetY -= APP.moveSpeed;
+                APP.keys['ArrowDown'] = false;
+            }
+
+            if (Math.abs(APP.fractionalOffsetX) >= 1.0) {
+                const integerOffset = Math.floor(Math.abs(APP.fractionalOffsetX)) * Math.sign(APP.fractionalOffsetX);
+                const newOffsetX = APP.sourceRegion.offsetX + integerOffset;
+                APP.sourceRegion.offsetX = Math.max(0, Math.min(APP.WORLD_SIZE.x - APP.sourceRegion.sizeX, newOffsetX));
+                APP.fractionalOffsetX -= integerOffset;
+                needsUpdate = true;
+            }
+
+            if (Math.abs(APP.fractionalOffsetY) >= 1.0) {
+                const integerOffset = Math.floor(Math.abs(APP.fractionalOffsetY)) * Math.sign(APP.fractionalOffsetY);
+                const newOffsetY = APP.sourceRegion.offsetY + integerOffset;
+                APP.sourceRegion.offsetY = Math.max(0, Math.min(APP.WORLD_SIZE.y - APP.sourceRegion.sizeY, newOffsetY));
+                APP.fractionalOffsetY -= integerOffset;
+                needsUpdate = true;
+            }
+
+            // Zoom with + and -
+            if (APP.keys['+'] || APP.keys['='] || APP.keys['NumpadAdd']) {
+                zoomViewport(0.8);
+                APP.keys['+'] = APP.keys['='] = APP.keys['NumpadAdd'] = false;
+                needsUpdate = true;
+            }
+            if (APP.keys['-'] || APP.keys['_'] || APP.keys['NumpadSubtract']) {
+                zoomViewport(1.25);
+                APP.keys['-'] = APP.keys['_'] = APP.keys['NumpadSubtract'] = false;
+                needsUpdate = true;
+            }
+
+            if (needsUpdate) {
+                recreateTexture();
+                setPlanarClippingToViewport();
+            }
+
+            updateCornerLabels();
+        }
+
+        function zoomViewport(factor) {
+            const centerX = APP.sourceRegion.offsetX + APP.sourceRegion.sizeX / 2;
+            const centerY = APP.sourceRegion.offsetY + APP.sourceRegion.sizeY / 2;
+
+            let newSizeX = Math.round(APP.sourceRegion.sizeX * factor);
+            let newSizeY = Math.round(APP.sourceRegion.sizeY * factor);
+
+            newSizeX = Math.max(8, Math.min(APP.WORLD_SIZE.x, newSizeX));
+            newSizeY = Math.max(8, Math.min(APP.WORLD_SIZE.y, newSizeY));
+
+            let newOffsetX = Math.round(centerX - newSizeX / 2);
+            let newOffsetY = Math.round(centerY - newSizeY / 2);
+
+            newOffsetX = Math.max(0, Math.min(APP.WORLD_SIZE.x - newSizeX, newOffsetX));
+            newOffsetY = Math.max(0, Math.min(APP.WORLD_SIZE.y - newSizeY, newOffsetY));
+
+            APP.sourceRegion.offsetX = newOffsetX;
+            APP.sourceRegion.offsetY = newOffsetY;
+            APP.sourceRegion.sizeX = newSizeX;
+            APP.sourceRegion.sizeY = newSizeY;
+            APP.viewportSize.x = newSizeX;
+            APP.viewportSize.y = newSizeY;
+
+            APP.fractionalOffsetX = 0;
+            APP.fractionalOffsetY = 0;
+        }
+
+        // ====================================================================
+        // CONTROL PANEL (schema-driven, exact same pattern as prism-app.html)
+        // ====================================================================
+        function initControlPanel() {
+            APP.controlPanel = new ControlPanel({
+                title: 'Visualization Controls',
+                width: 300,
+                position: 'right'
+            });
+
+            // View folder (camera presets)
+            const viewFolder = APP.controlPanel.addFolder('View', true);
+            viewFolder.addDropdown('Camera', ['persp', 'top', 'bottom', 'front', 'rear', 'left', 'right'], 'persp', (value) => {
+                switchCameraView(value);
+            });
+
+            // Projection folder
+            const projFolder = APP.controlPanel.addFolder('Projection', true);
+            projFolder.addDropdown('Projection', ['Planar', 'Spherical'], 'Planar', (value) => {
+                const mode = value.toLowerCase();
+
+                if (mode === 'spherical' && APP.currentView !== 'persp') {
+                    switchCameraView('persp');
+                    APP.controlPanel.setValue('Camera', 'persp');
+                }
+
+                if (APP.coastlineRenderer) APP.coastlineRenderer.setProjection(mode);
+                if (APP.demRendererGEBCO) APP.demRendererGEBCO.setProjection(mode);
+                if (APP.trackingRenderer) APP.trackingRenderer.setProjection(mode);
+
+                APP.currentProjection = mode;
+
+                if (mode === 'planar') {
+                    setPlanarClippingToViewport();
+                } else {
+                    setSphericalClippingToGlobal();
+                }
+
+                document.getElementById('mode-value').textContent = value;
+                log.info('Projection mode:', mode);
+            });
+
+            // Data Resolution dropdown
+            const zoomOptions = [];
+            for (let z = 0; z <= 9; z++) {
+                const px = 256 * Math.pow(2, z);
+                zoomOptions.push({ value: String(z), label: `Level ${z} (${px}px)` });
+            }
+            projFolder.addDropdown('Data Resolution', zoomOptions, '8', (value) => {
+                const zoom = parseInt(value);
+                if (APP.demRendererGEBCO) {
+                    APP.demRendererGEBCO._userZoom = zoom;
+                    APP.demRendererGEBCO.setZoomForProjection(zoom);
+                }
+                if (APP.updateDEMTrackingPosition) {
+                    APP.updateDEMTrackingPosition();
+                }
+            });
+
+            // Sphere Tessellation dropdown
+            const tessLevels = [
+                [64,32], [128,64], [256,128], [512,256], [1024,512],
+                [2048,1024], [4096,2048], [8192,4096], [16384,8192], [32768,16384]
+            ];
+            const tessOptions = tessLevels.map((seg, i) => ({
+                value: String(i + 1),
+                label: `Level ${i + 1} (${seg[0]}\u00D7${seg[1]})`
+            }));
+            projFolder.addDropdown('Sphere Detail', tessOptions, '3', (value) => {
+                const level = parseInt(value);
+                if (APP.demRendererGEBCO) {
+                    APP.demRendererGEBCO.setSphereTessellation(level);
+                }
+            });
+
+            // Initialize ControlFactory for schema-driven per-dataset controls
+            APP.controlFactory = new ControlFactory(APP.controlPanel);
+
+            // Geographic Clipping folder
+            const clipFolder = APP.controlPanel.addFolder('Geographic Clipping', false);
+
+            APP.clipping = {
+                values: [0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                west: -180, east: 180,
+                south: -90, north: 90,
+                topDepth: 0, bottomDepth: 0,
+                userWest: -180, userEast: 180,
+                userSouth: -90, userNorth: 90,
+                enableGEBCO: true,
+                enableCoastlines: false
+            };
+
+            const updateClippingFromGeo = () => {
+                if (APP.currentProjection === 'planar') {
+                    const lonMin = xToLon(APP.sourceRegion.offsetX);
+                    const lonMax = xToLon(APP.sourceRegion.offsetX + APP.sourceRegion.sizeX - 1);
+                    const latMax = yToLat(APP.sourceRegion.offsetY);
+                    const latMin = yToLat(APP.sourceRegion.offsetY + APP.sourceRegion.sizeY - 1);
+
+                    APP.clipping.values[0] = Math.max(0, Math.min(1, (APP.clipping.west - lonMin) / (lonMax - lonMin)));
+                    APP.clipping.values[3] = Math.max(0, Math.min(1, (APP.clipping.east - lonMin) / (lonMax - lonMin)));
+                    APP.clipping.values[1] = Math.max(0, Math.min(1, (latMax - APP.clipping.north) / (latMax - latMin)));
+                    APP.clipping.values[4] = Math.max(0, Math.min(1, (latMax - APP.clipping.south) / (latMax - latMin)));
+                } else {
+                    APP.clipping.values[0] = (APP.clipping.west + 180) / 360;
+                    APP.clipping.values[3] = (APP.clipping.east + 180) / 360;
+                    APP.clipping.values[1] = (90 - APP.clipping.north) / 180;
+                    APP.clipping.values[4] = (90 - APP.clipping.south) / 180;
+                }
+                updateClippingUniforms();
+            };
+
+            clipFolder.addSlider('West (\u00B0)', -180, 180, 0.1, -180, (value) => {
+                APP.clipping.west = value;
+                APP.clipping.userWest = value;
+                updateClippingFromGeo();
+            }, (v) => v.toFixed(2) + '\u00B0');
+
+            clipFolder.addSlider('East (\u00B0)', -180, 180, 0.1, 180, (value) => {
+                APP.clipping.east = value;
+                APP.clipping.userEast = value;
+                updateClippingFromGeo();
+            }, (v) => v.toFixed(2) + '\u00B0');
+
+            clipFolder.addSlider('South (\u00B0)', -90, 90, 0.1, -90, (value) => {
+                APP.clipping.south = value;
+                APP.clipping.userSouth = value;
+                updateClippingFromGeo();
+            }, (v) => v.toFixed(2) + '\u00B0');
+
+            clipFolder.addSlider('North (\u00B0)', -90, 90, 0.1, 90, (value) => {
+                APP.clipping.north = value;
+                APP.clipping.userNorth = value;
+                updateClippingFromGeo();
+            }, (v) => v.toFixed(2) + '\u00B0');
+
+            clipFolder.addButton('Reset Clipping', () => {
+                APP.clipping.userWest = -180;
+                APP.clipping.userEast = 180;
+                APP.clipping.userSouth = -90;
+                APP.clipping.userNorth = 90;
+                if (APP.currentProjection === 'planar') {
+                    setPlanarClippingToViewport();
+                } else {
+                    APP.clipping.west = -180;
+                    APP.clipping.east = 180;
+                    APP.clipping.south = -90;
+                    APP.clipping.north = 90;
+                    APP.clipping.values = [0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+                    APP.controlPanel.setValue('West (\u00B0)', -180);
+                    APP.controlPanel.setValue('East (\u00B0)', 180);
+                    APP.controlPanel.setValue('South (\u00B0)', -90);
+                    APP.controlPanel.setValue('North (\u00B0)', 90);
+                    updateClippingUniforms();
+                }
+                log.info('Clipping reset');
+            });
+
+            clipFolder.setHeaderCheckbox(true, (checked) => {
+                const activeId = projectManager ? projectManager.activeDatasetId : null;
+                if (activeId === APP.gebcoDatasetId) {
+                    APP.clipping.enableGEBCO = checked;
+                    if (APP.demRendererGEBCO) APP.demRendererGEBCO.setGeoClippingEnabled(checked);
+                } else if (activeId === APP.coastlineDatasetId) {
+                    APP.clipping.enableCoastlines = checked;
+                }
+                updateClippingUniforms();
+            });
+
+            // Data info folder
+            const dataFolder = APP.controlPanel.addFolder('Data Info', false);
+            dataFolder.addLabel('Yelkouan Shearwater Tracking');
+
+            APP.controlPanel.mount(document.body);
+        }
+
+        // ====================================================================
+        // OUTLINER PANEL (real Fancytree-based component)
+        // ====================================================================
+        function initOutlinerPanel() {
+            APP.outlinerPanel = new OutlinerPanel(document.body);
+            log.info('OutlinerPanel initialized');
+        }
+
+        // ====================================================================
+        // DOCK MANAGER
+        // ====================================================================
+        function initDockManager() {
+            APP.dockManager = new DockManager('canvas-container', onWindowResize);
+
+            // Register and dock ControlPanel to right
+            APP.dockManager.registerPanel(APP.controlPanel);
+            applyDockableBehavior(APP.controlPanel, APP.dockManager);
+            APP.dockManager.dockPanel(APP.controlPanel, 'right');
+
+            // Register OutlinerPanel (starts floating)
+            APP.dockManager.registerPanel(APP.outlinerPanel);
+            applyDockableBehavior(APP.outlinerPanel, APP.dockManager);
+
+            log.info('DockManager initialized');
+        }
+
+        // ====================================================================
+        // DATASET CREATION
+        // ====================================================================
+        function createYelkouanDatasets() {
+            // Create Coastlines Dataset
+            if (APP.coastlineRenderer) {
+                const coastlineDataset = new Dataset({
+                    name: 'Coastlines',
+                    dataSpec: DataSpec.COASTLINES,
+                    dataSource: {
+                        type: 'file',
+                        path: 'data/coastlines.json',
+                        format: 'json'
+                    },
+                    dataMetadata: {
+                        description: 'World coastlines overlay'
+                    },
+                    visualization: {
+                        visible: true,
+                        projection: 'planar',
+                        renderMode: 'lines',
+                        opacity: 0.8
+                    }
+                });
+                projectManager.addDataset(coastlineDataset);
+                APP.coastlineDatasetId = coastlineDataset.id;
+                log.info('Coastlines Dataset created:', coastlineDataset.id);
+            }
+
+            // Create GEBCO_2024 Dataset
+            const gebcoDataset = new Dataset({
+                name: 'GEBCO_2024',
+                dataSpec: DataSpec.DEM_TILED,
+                dataSource: {
+                    type: 'tiled',
+                    metadataPath: 'data/GEBCO_2024_metadata.json',
+                    tileFolder: 'data/GEBCO_2024_tile_lz4'
+                },
+                dataMetadata: {
+                    description: 'GEBCO 2024 bathymetry and elevation data'
+                },
+                visualization: {
+                    visible: true,
+                    projection: 'planar'
+                }
+            });
+            projectManager.addDataset(gebcoDataset);
+            APP.gebcoDatasetId = gebcoDataset.id;
+            log.info('GEBCO_2024 Dataset created:', gebcoDataset.id);
+
+            // Create Yelkouan Tracking Dataset with hierarchy
+            const hierarchy = APP.trackingRenderer?.dataLoader?.getHierarchy() || {};
+            const individualColors = APP.trackingRenderer?.dataLoader?.individualColors || {};
+
+            const trackingDataset = new Dataset({
+                name: 'Yelkouan Tracking',
+                dataSpec: DataSpec.TRACKING_DATA,
+                dataSource: {
+                    type: 'csv',
+                    path: 'data/all-datasets-yelkouans_latest.csv'
+                },
+                dataMetadata: {
+                    description: 'Yelkouan shearwater GPS tracking data'
+                },
+                trackingMetadata: {
+                    hierarchy: hierarchy,
+                    individualColors: individualColors
+                },
+                visualization: {
+                    visible: true,
+                    projection: 'planar'
+                }
+            });
+            projectManager.addDataset(trackingDataset);
+            APP.trackingDatasetId = trackingDataset.id;
+            log.info('Yelkouan Tracking Dataset created:', trackingDataset.id);
+
+            projectManager.setProjectName('Yelkouan Shearwater Tracking');
+        }
+
+        // ====================================================================
+        // PROJECT EVENT LISTENERS
+        // ====================================================================
+        function initProjectEventListeners() {
+            projectManager.setCallbacks({
+                onClearScene: () => {
+                    if (APP.coastlineRenderer) APP.coastlineRenderer.setVisible(false);
+                    if (APP.demRendererGEBCO) {
+                        if (APP.demRendererGEBCO.planeMesh) APP.demRendererGEBCO.planeMesh.visible = false;
+                        if (APP.demRendererGEBCO.sphereMesh) APP.demRendererGEBCO.sphereMesh.visible = false;
+                    }
+                    if (APP.trackingRenderer && APP.trackingRenderer.root) {
+                        APP.trackingRenderer.root.visible = false;
+                    }
+                    if (APP.timelinePanel) APP.timelinePanel.hide();
+                    for (const extra of APP.additionalTracking) {
+                        if (extra.renderer && extra.renderer.root) {
+                            extra.renderer.root.visible = false;
+                        }
+                    }
+                },
+                onLoadDataset: async (dataset) => {
+                    log.info('Loading dataset:', dataset.name, dataset.dataSource);
+                }
+            });
+
+            // Listen for active dataset change (schema-driven controls)
+            eventBus.on(ProjectEvents.ACTIVE_DATASET_CHANGED, ({ datasetId }) => {
+                log.info('Active dataset changed:', datasetId);
+
+                const dataset = projectManager.getDataset(datasetId);
+                if (!dataset) return;
+
+                // Schema-driven: rebuild per-dataset controls
+                if (APP.controlFactory) {
+                    const bridge = createBridgeForDataset(APP, dataset);
+                    APP.controlFactory.clearSchemaFolders();
+
+                    const schema = dataset._inferredSchema || dataset.getControlSchema();
+                    APP.controlFactory.buildFromSchema(schema, dataset, bridge);
+                }
+
+                // Sync global controls (projection, clipping, gradient editor)
+                syncGlobalControls(APP, dataset);
+
+                // Switch gradient editor for DEM datasets
+                if (dataset.id === APP.gebcoDatasetId && APP.demRendererGEBCO) {
+                    loadGradientForDEM(APP.demRendererGEBCO);
+                    document.getElementById('gradient-editor-container').style.display = 'flex';
+                    if (APP.timelinePanel) APP.timelinePanel.hide();
+                } else if (dataset.id === APP.trackingDatasetId) {
+                    document.getElementById('gradient-editor-container').style.display = 'none';
+                    if (APP.timelinePanel) APP.timelinePanel.show();
+                } else {
+                    // For coastlines or other datasets, show gradient if DEM is visible
+                    document.getElementById('gradient-editor-container').style.display = 'flex';
+                }
+            });
+
+            // Listen for dataset visibility changes
+            eventBus.on(DatasetEvents.VISIBILITY_CHANGED, ({ datasetId, visible }) => {
+                // Handle Coastlines visibility
+                if (datasetId === APP.coastlineDatasetId && APP.coastlineRenderer) {
+                    APP.coastlineRenderer.setVisible(visible);
+                    log.info('Coastlines visibility changed:', visible);
+                }
+
+                // Handle GEBCO_2024 DEM visibility
+                if (datasetId === APP.gebcoDatasetId && APP.demRendererGEBCO) {
+                    APP.demRendererGEBCO.setVisible(visible);
+                    if (visible && APP.currentProjection !== 'spherical') APP.demRendererGEBCO.renderTiles();
+                    log.info('GEBCO_2024 visibility changed:', visible);
+                }
+
+                // Handle Yelkouan Tracking visibility
+                if (datasetId === APP.trackingDatasetId && APP.trackingRenderer) {
+                    if (APP.trackingRenderer.root) {
+                        APP.trackingRenderer.root.visible = visible;
+                    }
+                    if (APP.timelinePanel) {
+                        if (visible) {
+                            APP.timelinePanel.show();
+                        } else {
+                            APP.timelinePanel.hide();
+                        }
+                    }
+                    log.info('Yelkouan Tracking visibility changed:', visible);
+                }
+            });
+
+            // Listen for new project
+            eventBus.on(ProjectEvents.NEW_PROJECT, () => {
+                log.info('New project created');
+
+                const noDataMsg = document.getElementById('no-data-message');
+                noDataMsg.innerHTML = `
+                    <h2>No Data Loaded</h2>
+                    <p>Use <strong>File > Import XLSX...</strong> to load tracking data</p>
+                `;
+                noDataMsg.style.display = '';
+                document.getElementById('data-value').textContent = 'No data loaded';
+
+                // Re-create datasets (renderers are still available)
+                createYelkouanDatasets();
+            });
+
+            log.info('Project event listeners initialized');
+        }
+
+        // ====================================================================
         // MENU HANDLERS
-        // ================================================================
+        // ====================================================================
         function initMenuHandlers() {
             // About
             document.getElementById('menu-about').addEventListener('click', () => {
@@ -1322,7 +2167,7 @@
             // New Project
             document.getElementById('menu-new-project').addEventListener('click', () => {
                 if (!confirm('Create new project? This will clear all data.')) return;
-                // Hide everything
+                if (APP.coastlineRenderer) APP.coastlineRenderer.setVisible(false);
                 if (APP.demRendererGEBCO) APP.demRendererGEBCO.setVisible(false);
                 if (APP.trackingRenderer && APP.trackingRenderer.root) {
                     APP.trackingRenderer.root.visible = false;
@@ -1346,9 +2191,9 @@
             fileInput.addEventListener('change', handleXLSXImport);
         }
 
-        // ================================================================
+        // ====================================================================
         // XLSX IMPORT
-        // ================================================================
+        // ====================================================================
         async function handleXLSXImport(event) {
             const file = event.target.files[0];
             if (!file) return;
@@ -1359,7 +2204,6 @@
                 const data = await file.arrayBuffer();
                 const workbook = XLSX.read(data, { type: 'array' });
 
-                // Use first sheet
                 const sheetName = workbook.SheetNames[0];
                 const sheet = workbook.Sheets[sheetName];
                 const rows = XLSX.utils.sheet_to_json(sheet);
@@ -1371,7 +2215,6 @@
 
                 log.info(`Parsed ${rows.length} rows from sheet "${sheetName}"`);
 
-                // Map columns - try standard names, fallback to case-insensitive search
                 const colMap = findColumnMapping(rows[0]);
                 if (!colMap) {
                     alert('Could not find required columns (Latitude, Longitude). Available columns: ' +
@@ -1424,8 +2267,30 @@
 
                     APP.additionalTracking.push({ renderer: newRenderer, name: datasetName });
 
-                    // Add to outliner
-                    addOutlinerRow(datasetName, APP.additionalTracking.length - 1);
+                    // Create Dataset and add to ProjectManager (Outliner refreshes via events)
+                    const hierarchy = newRenderer.dataLoader?.getHierarchy() || {};
+                    const individualColors = newRenderer.dataLoader?.individualColors || {};
+
+                    const importedDataset = new Dataset({
+                        name: datasetName,
+                        dataSpec: DataSpec.TRACKING_DATA,
+                        dataSource: {
+                            type: 'xlsx',
+                            path: file.name
+                        },
+                        dataMetadata: {
+                            description: `Imported from ${file.name}`
+                        },
+                        trackingMetadata: {
+                            hierarchy: hierarchy,
+                            individualColors: individualColors
+                        },
+                        visualization: {
+                            visible: true,
+                            projection: 'planar'
+                        }
+                    });
+                    projectManager.addDataset(importedDataset);
 
                     // Sync position
                     updateDEMTrackingPosition();
@@ -1442,7 +2307,6 @@
                 alert('XLSX import failed: ' + error.message);
             }
 
-            // Reset file input for re-import
             event.target.value = '';
         }
 
@@ -1472,128 +2336,9 @@
             };
         }
 
-        function addOutlinerRow(name, idx) {
-            const content = document.getElementById('outliner-content');
-            const row = document.createElement('div');
-            row.className = 'outliner-row';
-            row.dataset.id = 'extra_' + idx;
-            row.innerHTML = `
-                <span class="eye-icon visible" data-id="extra_${idx}">&#128065;</span>
-                <span class="row-icon">&#128038;</span>
-                <span class="row-label">${name}</span>
-            `;
-
-            // Row click for selection
-            row.addEventListener('click', (e) => {
-                if (e.target.classList.contains('eye-icon')) return;
-                selectDataset('extra_' + idx);
-            });
-
-            // Eye toggle
-            row.querySelector('.eye-icon').addEventListener('click', (e) => {
-                e.stopPropagation();
-                const extra = APP.additionalTracking[idx];
-                if (extra && extra.renderer && extra.renderer.root) {
-                    const vis = !extra.renderer.root.visible;
-                    extra.renderer.root.visible = vis;
-                    e.target.classList.toggle('visible', vis);
-                }
-            });
-
-            content.appendChild(row);
-        }
-
-        // ================================================================
-        // KEYBOARD CONTROLS
-        // ================================================================
-        function setupKeyboardControls() {
-            document.addEventListener('keydown', (e) => { APP.keys[e.code] = true; });
-            document.addEventListener('keyup', (e) => { APP.keys[e.code] = false; });
-        }
-
-        function processKeyboardInput() {
-            const step = APP.moveSpeed;
-            let moved = false;
-
-            if (APP.keys['ArrowLeft'] || APP.keys['KeyA']) {
-                APP.fractionalOffsetX -= step;
-                moved = true;
-            }
-            if (APP.keys['ArrowRight'] || APP.keys['KeyD']) {
-                APP.fractionalOffsetX += step;
-                moved = true;
-            }
-            if (APP.keys['ArrowUp'] || APP.keys['KeyW']) {
-                APP.fractionalOffsetY -= step;
-                moved = true;
-            }
-            if (APP.keys['ArrowDown'] || APP.keys['KeyS']) {
-                APP.fractionalOffsetY += step;
-                moved = true;
-            }
-
-            // Zoom
-            if (APP.keys['Equal'] || APP.keys['NumpadAdd']) {
-                zoomViewport(0.95);
-                moved = true;
-                APP.keys['Equal'] = false;
-                APP.keys['NumpadAdd'] = false;
-            }
-            if (APP.keys['Minus'] || APP.keys['NumpadSubtract']) {
-                zoomViewport(1.05);
-                moved = true;
-                APP.keys['Minus'] = false;
-                APP.keys['NumpadSubtract'] = false;
-            }
-
-            if (moved) {
-                // Apply fractional offset
-                const intDx = Math.trunc(APP.fractionalOffsetX);
-                const intDy = Math.trunc(APP.fractionalOffsetY);
-                if (intDx !== 0 || intDy !== 0) {
-                    APP.sourceRegion.offsetX = Math.max(0, Math.min(
-                        APP.WORLD_SIZE.x - APP.sourceRegion.sizeX,
-                        APP.sourceRegion.offsetX + intDx
-                    ));
-                    APP.sourceRegion.offsetY = Math.max(0, Math.min(
-                        APP.WORLD_SIZE.y - APP.sourceRegion.sizeY,
-                        APP.sourceRegion.offsetY + intDy
-                    ));
-                    APP.fractionalOffsetX -= intDx;
-                    APP.fractionalOffsetY -= intDy;
-                }
-                updateDEMTrackingPosition();
-            }
-        }
-
-        function zoomViewport(factor) {
-            const cx = APP.sourceRegion.offsetX + APP.sourceRegion.sizeX / 2;
-            const cy = APP.sourceRegion.offsetY + APP.sourceRegion.sizeY / 2;
-
-            let newSizeX = Math.round(APP.sourceRegion.sizeX * factor);
-            let newSizeY = Math.round(APP.sourceRegion.sizeY * factor);
-
-            // Clamp
-            newSizeX = Math.max(10, Math.min(APP.WORLD_SIZE.x, newSizeX));
-            newSizeY = Math.max(10, Math.min(APP.WORLD_SIZE.y, newSizeY));
-
-            APP.sourceRegion.sizeX = newSizeX;
-            APP.sourceRegion.sizeY = newSizeY;
-            APP.sourceRegion.offsetX = Math.max(0, Math.min(
-                APP.WORLD_SIZE.x - newSizeX,
-                Math.round(cx - newSizeX / 2)
-            ));
-            APP.sourceRegion.offsetY = Math.max(0, Math.min(
-                APP.WORLD_SIZE.y - newSizeY,
-                Math.round(cy - newSizeY / 2)
-            ));
-            APP.viewportSize.x = newSizeX;
-            APP.viewportSize.y = newSizeY;
-        }
-
-        // ================================================================
+        // ====================================================================
         // RENDER LOOP
-        // ================================================================
+        // ====================================================================
         function startRenderLoop() {
             APP.running = true;
             APP.lastFpsUpdate = performance.now();
@@ -1626,9 +2371,9 @@
             }
         }
 
-        // ================================================================
-        // START
-        // ================================================================
+        // ====================================================================
+        // START APPLICATION
+        // ====================================================================
         initialize();
 
     </script>
