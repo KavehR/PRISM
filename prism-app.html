@@ -2906,6 +2906,13 @@
             if (!dem || !dem.planeMesh) return;
             const y = dem.planeMesh.position.y; // preserve Y (gebcoY or vggY)
             dem.planeMesh.position.set(0, y, 0);
+
+            // Reveal mesh on first render (hidden at init to prevent Firefox
+            // async tile race condition causing a visible position jump)
+            if (!dem.planeMesh.visible && dem._datasetVisible) {
+                dem.planeMesh.visible = true;
+                updateDEMTrackingPosition();
+            }
         }
 
         async function initDEMRenderers() {
@@ -2937,6 +2944,8 @@
                 // Viewport is 29°E-37°E, 32°N-37°N, so center at (33°E, 34.5°N)
                 APP.demRendererGEBCO.centerOnLatLon(34.5, 33.0, 8);
                 APP.demRendererGEBCO._userZoom = 8;
+                // Hide mesh until first onDEMTilesRendered (prevents Firefox position jump)
+                if (APP.demRendererGEBCO.planeMesh) APP.demRendererGEBCO.planeMesh.visible = false;
 
                 // Apply alignment offset to correct for GEBCO pixel registration
                 // GEBCO uses pixel-area registration where pixel centers are at half-pixel positions
@@ -2981,6 +2990,8 @@
                 // Center on Cyprus area at zoom level 8 for better resolution
                 APP.demRendererVGG.centerOnLatLon(34.5, 33.0, 8);
                 APP.demRendererVGG._userZoom = 8;
+                // Hide mesh until first onDEMTilesRendered (prevents Firefox position jump)
+                if (APP.demRendererVGG.planeMesh) APP.demRendererVGG.planeMesh.visible = false;
 
                 // Apply alignment offset for consistency with GEBCO
                 // Half-pixel compensation in both directions
