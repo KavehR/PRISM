@@ -457,6 +457,15 @@ export class SpinoffPanel {
         const headerRow = document.createElement('div');
         headerRow.className = 'spinoff-dataset-row';
 
+        // Expand arrow (first, left-justified)
+        const arrow = document.createElement('span');
+        arrow.className = 'spinoff-expand-arrow';
+        arrow.textContent = '\u25B6';
+        arrow.style.cssText =
+            'color: #666; font-size: 10px; cursor: pointer; transition: transform 0.2s; margin-right: 4px;';
+        headerRow.appendChild(arrow);
+
+        // Include checkbox
         const checkbox = document.createElement('input');
         checkbox.type = 'checkbox';
         checkbox.checked = sel.included;
@@ -468,7 +477,6 @@ export class SpinoffPanel {
                 cb.checked = checkbox.checked;
                 cb.disabled = !checkbox.checked;
             });
-            // Grey out all controls when dataset excluded
             controlsDiv.style.opacity = checkbox.checked ? '1' : '0.4';
             controlsDiv.style.pointerEvents = checkbox.checked ? 'auto' : 'none';
         });
@@ -493,17 +501,10 @@ export class SpinoffPanel {
         badge.style.cssText = `
             font-size: 9px; color: ${iconInfo.color}; opacity: 0.7;
             padding: 1px 5px; border: 1px solid ${iconInfo.color}40;
-            border-radius: 3px; margin-right: 6px;
+            border-radius: 3px;
         `;
         badge.textContent = iconInfo.label;
         headerRow.appendChild(badge);
-
-        // Expand arrow
-        const arrow = document.createElement('span');
-        arrow.className = 'spinoff-expand-arrow';
-        arrow.textContent = '\u25B6';
-        arrow.style.cssText = 'color: #666; font-size: 10px; cursor: pointer; transition: transform 0.2s;';
-        headerRow.appendChild(arrow);
 
         wrapper.appendChild(headerRow);
 
@@ -867,6 +868,12 @@ export class SpinoffPanel {
 
         const isVolume = dataset.dataSpec === DataSpec.VOLUMETRIC_3D;
 
+        // Use current viewport bounds for the slider range (not fixed -180/180)
+        const vpWest = clip.userWest ?? clip.west ?? -180;
+        const vpEast = clip.userEast ?? clip.east ?? 180;
+        const vpSouth = clip.userSouth ?? clip.south ?? -90;
+        const vpNorth = clip.userNorth ?? clip.north ?? 90;
+
         // Define clipping sliders
         const sliders = [
             {
@@ -990,6 +997,8 @@ export class SpinoffPanel {
                     this._syncClipToControlPanel('Bottom Depth (km)', v);
                 }
 
+                // Recompute normalized clipping values for volume renderer
+                this._recomputeClippingValues(app);
                 if (typeof app.updateClippingUniforms === 'function') app.updateClippingUniforms();
             });
             slider.addEventListener('pointerup', () => {
@@ -1013,6 +1022,41 @@ export class SpinoffPanel {
                 decimals: s.step >= 1 ? 0 : 1,
             });
         }
+    }
+
+    /**
+     * Recompute APP.clipping.values[] from geographic degrees (same logic as updateClippingFromGeo in prism-app.html).
+     */
+    _recomputeClippingValues(app) {
+        if (!app?.clipping) return;
+        const clip = app.clipping;
+        const vals = clip.values;
+
+        if (app.currentProjection === 'planar' && app.sourceRegion) {
+            // Import coordinate functions from app scope
+            const xToLon = app.xToLon || ((x) => -179.75 + (x + 0.5) * 0.5);
+            const yToLat = app.yToLat || ((y) => 89.75 - (y + 0.5) * 0.5);
+
+            const lonMin = xToLon(app.sourceRegion.offsetX);
+            const lonMax = xToLon(app.sourceRegion.offsetX + app.sourceRegion.sizeX - 1);
+            const latMax = yToLat(app.sourceRegion.offsetY);
+            const latMin = yToLat(app.sourceRegion.offsetY + app.sourceRegion.sizeY - 1);
+
+            vals[0] = Math.max(0, Math.min(1, ((clip.userWest ?? -180) - lonMin) / (lonMax - lonMin)));
+            vals[3] = Math.max(0, Math.min(1, ((clip.userEast ?? 180) - lonMin) / (lonMax - lonMin)));
+            vals[1] = Math.max(0, Math.min(1, (latMax - (clip.userNorth ?? 90)) / (latMax - latMin)));
+            vals[4] = Math.max(0, Math.min(1, (latMax - (clip.userSouth ?? -90)) / (latMax - latMin)));
+        } else {
+            // Spherical: normalize to global extents
+            vals[0] = ((clip.userWest ?? -180) + 180) / 360;
+            vals[3] = ((clip.userEast ?? 180) + 180) / 360;
+            vals[1] = (90 - (clip.userNorth ?? 90)) / 180;
+            vals[4] = (90 - (clip.userSouth ?? -90)) / 180;
+        }
+
+        // Depth
+        vals[2] = ((clip.topDepth ?? -5) + 5) / 2820;
+        vals[5] = ((clip.bottomDepth ?? 2815) + 5) / 2820;
     }
 
     _syncClipToControlPanel(label, value) {
