@@ -1120,13 +1120,15 @@ export class SpinoffPanel {
         select.value = app?.currentProjection || 'planar';
 
         select.addEventListener('change', () => {
-            // Fire projection change through the same mechanism as ControlPanel
+            // Fire projection change by dispatching a native change event on the
+            // ControlPanel's Projection dropdown — this triggers its onChange callback
+            // which contains the full projection switch logic in prism-app.html
             if (app?.controlPanel) {
-                app.controlPanel.setValue('Projection', select.value === 'planar' ? 'Planar' : 'Spherical');
-                // Also trigger the onChange that the projection dropdown normally fires
                 const projControl = app.controlPanel.controls.get('Projection');
-                if (projControl && projControl.onChange) {
-                    projControl.onChange(select.value === 'planar' ? 'Planar' : 'Spherical');
+                if (projControl && projControl.element) {
+                    const cpSelect = projControl.element;
+                    cpSelect.value = select.value === 'planar' ? 'Planar' : 'Spherical';
+                    cpSelect.dispatchEvent(new Event('change'));
                 }
             }
         });
