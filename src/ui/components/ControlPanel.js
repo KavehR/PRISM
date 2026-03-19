@@ -38,7 +38,7 @@ const log = createLogger('ControlPanel');
 
 export const ControlPanelEvents = {
     VALUE_CHANGE: 'controlpanel:valueChange',
-    FOLDER_TOGGLE: 'controlpanel:folderToggle'
+    FOLDER_TOGGLE: 'controlpanel:folderToggle',
 };
 
 // ============================================================================
@@ -57,7 +57,7 @@ export class ControlPanel {
         this.options = {
             title: options.title || 'Controls',
             width: options.width || 300,
-            position: options.position || 'right'
+            position: options.position || 'right',
         };
 
         this.element = null;
@@ -96,6 +96,7 @@ export class ControlPanel {
             border-left: 1px solid #333355;
             overflow-y: auto;
             overflow-x: hidden;
+            padding-right: 20px;
             font-family: 'Play', sans-serif;
             font-size: 12px;
             color: #e0e0e0;
@@ -492,10 +493,16 @@ export class ControlPanel {
         const viz = dataset.visualization;
 
         // Update render mode dropdown options based on aptitudes
-        this._updateDropdownOptions('Render Mode', aptitudes.renderModes.map(m => m.label));
+        this._updateDropdownOptions(
+            'Render Mode',
+            aptitudes.renderModes.map((m) => m.label)
+        );
 
         // Update projection dropdown options based on aptitudes
-        this._updateDropdownOptions('Projection', aptitudes.projections.map(p => p.label));
+        this._updateDropdownOptions(
+            'Projection',
+            aptitudes.projections.map((p) => p.label)
+        );
 
         // Sync current values
         if (viz.renderMode) {
@@ -576,7 +583,7 @@ export class ControlPanel {
         select.innerHTML = '';
 
         // Add new options
-        options.forEach(opt => {
+        options.forEach((opt) => {
             const option = document.createElement('option');
             option.value = opt;
             option.textContent = opt;
@@ -717,6 +724,48 @@ class ControlFolder {
         const valueDisplay = document.createElement('span');
         valueDisplay.className = 'prism-slider-value';
         valueDisplay.textContent = formatFn(initialValue);
+        valueDisplay.title = 'Click to edit value';
+        valueDisplay.style.cursor = 'pointer';
+
+        // Click-to-edit: replace span with input on click
+        valueDisplay.addEventListener('dblclick', () => {
+            const input = document.createElement('input');
+            input.type = 'number';
+            input.value = parseFloat(slider.value);
+            input.min = min;
+            input.max = max;
+            input.step = step;
+            input.style.cssText = `
+                width: 60px; padding: 1px 4px; font-size: 11px;
+                background: #252540; border: 1px solid #4fc3f7; border-radius: 2px;
+                color: #4fc3f7; font-family: 'Play', monospace; outline: none;
+            `;
+            valueDisplay.style.display = 'none';
+            valueDisplay.parentNode.insertBefore(input, valueDisplay.nextSibling);
+            input.focus();
+            input.select();
+
+            const applyEdit = () => {
+                let v = parseFloat(input.value);
+                if (isNaN(v)) v = parseFloat(slider.value);
+                v = Math.max(min, Math.min(max, v));
+                slider.value = v;
+                valueDisplay.textContent = formatFn(v);
+                valueDisplay.style.display = '';
+                if (input.parentNode) input.parentNode.removeChild(input);
+                this.panel.values[name] = v;
+                if (onChange) onChange(v);
+            };
+
+            input.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter') applyEdit();
+                if (e.key === 'Escape') {
+                    valueDisplay.style.display = '';
+                    if (input.parentNode) input.parentNode.removeChild(input);
+                }
+            });
+            input.addEventListener('blur', applyEdit);
+        });
 
         // History tracking state
         let previousValue = initialValue;
@@ -795,8 +844,8 @@ class ControlFolder {
             update: (v) => {
                 slider.value = v;
                 valueDisplay.textContent = formatFn(v);
-                previousValue = v;  // Update tracking
-            }
+                previousValue = v; // Update tracking
+            },
         });
 
         return this;
@@ -819,7 +868,7 @@ class ControlFolder {
     addEditableSlider(name, min, max, step, initialValue, onChange, options = {}) {
         const row = this._createRow(name);
         const widget = row.querySelector('.prism-control-widget');
-        widget.style.gap = '4px';  // Reduce gap for editable slider
+        widget.style.gap = '4px'; // Reduce gap for editable slider
 
         const slider = document.createElement('input');
         slider.type = 'range';
@@ -836,7 +885,8 @@ class ControlFolder {
         numberInput.max = max;
         numberInput.step = step;
         numberInput.value = initialValue;
-        numberInput.style.cssText = 'width: 32px; text-align: center; padding: 1px 2px; flex-shrink: 0; font-size: 10px;';
+        numberInput.style.cssText =
+            'width: 32px; text-align: center; padding: 1px 2px; flex-shrink: 0; font-size: 10px;';
 
         // History tracking state
         let previousValue = initialValue;
@@ -870,17 +920,12 @@ class ControlFolder {
             if (!skipHistory && isDragging && value !== previousValue) {
                 const oldVal = previousValue;
                 const newVal = value;
-                const cmd = new SliderCommand(
-                    `${name}: ${oldVal} -> ${newVal}`,
-                    oldVal,
-                    newVal,
-                    (v) => {
-                        slider.value = v;
-                        numberInput.value = v;
-                        this.panel.values[name] = v;
-                        if (onChange) onChange(v);
-                    }
-                );
+                const cmd = new SliderCommand(`${name}: ${oldVal} -> ${newVal}`, oldVal, newVal, (v) => {
+                    slider.value = v;
+                    numberInput.value = v;
+                    this.panel.values[name] = v;
+                    if (onChange) onChange(v);
+                });
                 historyManager.execute(cmd);
             } else {
                 if (onChange) onChange(value);
@@ -916,17 +961,12 @@ class ControlFolder {
             const value = Math.max(min, Math.min(max, parseFloat(numberInput.value) || min));
             if (!skipHistory && value !== previousValue) {
                 const oldVal = previousValue;
-                const cmd = new SliderCommand(
-                    `${name}: ${oldVal} -> ${value}`,
-                    oldVal,
-                    value,
-                    (v) => {
-                        slider.value = v;
-                        numberInput.value = v;
-                        this.panel.values[name] = v;
-                        if (onChange) onChange(v);
-                    }
-                );
+                const cmd = new SliderCommand(`${name}: ${oldVal} -> ${value}`, oldVal, value, (v) => {
+                    slider.value = v;
+                    numberInput.value = v;
+                    this.panel.values[name] = v;
+                    if (onChange) onChange(v);
+                });
                 historyManager.execute(cmd);
                 previousValue = value;
             } else {
@@ -954,7 +994,7 @@ class ControlFolder {
                 slider.value = v;
                 numberInput.value = v;
                 previousValue = v;
-            }
+            },
         });
 
         return this;
@@ -976,7 +1016,7 @@ class ControlFolder {
         const select = document.createElement('select');
         select.className = 'prism-dropdown';
 
-        options.forEach(opt => {
+        options.forEach((opt) => {
             const option = document.createElement('option');
             if (typeof opt === 'object') {
                 option.value = opt.value;
@@ -1001,16 +1041,11 @@ class ControlFolder {
 
             if (!skipHistory && value !== previousValue) {
                 const oldVal = previousValue;
-                const cmd = new DropdownCommand(
-                    `${name}: ${oldVal} -> ${value}`,
-                    oldVal,
-                    value,
-                    (v) => {
-                        select.value = v;
-                        this.panel.values[name] = v;
-                        if (onChange) onChange(v);
-                    }
-                );
+                const cmd = new DropdownCommand(`${name}: ${oldVal} -> ${value}`, oldVal, value, (v) => {
+                    select.value = v;
+                    this.panel.values[name] = v;
+                    if (onChange) onChange(v);
+                });
                 historyManager.execute(cmd);
             } else {
                 if (onChange) onChange(value);
@@ -1030,7 +1065,7 @@ class ControlFolder {
             update: (v) => {
                 select.value = v;
                 previousValue = v;
-            }
+            },
         });
 
         return this;
@@ -1062,16 +1097,11 @@ class ControlFolder {
 
             if (!skipHistory) {
                 const oldVal = previousValue;
-                const cmd = new ToggleCommand(
-                    `${name}: ${active ? 'ON' : 'OFF'}`,
-                    oldVal,
-                    active,
-                    (v) => {
-                        toggle.classList.toggle('active', v);
-                        this.panel.values[name] = v;
-                        if (onChange) onChange(v);
-                    }
-                );
+                const cmd = new ToggleCommand(`${name}: ${active ? 'ON' : 'OFF'}`, oldVal, active, (v) => {
+                    toggle.classList.toggle('active', v);
+                    this.panel.values[name] = v;
+                    if (onChange) onChange(v);
+                });
                 historyManager.execute(cmd);
             } else {
                 if (onChange) onChange(active);
@@ -1099,7 +1129,7 @@ class ControlFolder {
             update: (v) => {
                 toggle.classList.toggle('active', v);
                 previousValue = v;
-            }
+            },
         });
 
         return this;
@@ -1150,7 +1180,9 @@ class ControlFolder {
         this.panel.controls.set(name, {
             type: 'color',
             element: input,
-            update: (v) => { input.value = v; }
+            update: (v) => {
+                input.value = v;
+            },
         });
 
         return this;
@@ -1187,7 +1219,9 @@ class ControlFolder {
         this.panel.controls.set(name, {
             type: 'number',
             element: input,
-            update: (v) => { input.value = v; }
+            update: (v) => {
+                input.value = v;
+            },
         });
 
         return this;
@@ -1258,7 +1292,7 @@ class ControlFolder {
                     slider.value = v;
                     values[idx] = v;
                     valueDisplay.textContent = formatFn(v);
-                }
+                },
             });
             this.panel.values[`${name}_${idx}`] = values[idx];
         };
@@ -1284,7 +1318,8 @@ class ControlFolder {
      */
     addLabel(text) {
         const label = document.createElement('div');
-        label.style.cssText = 'padding: 8px 15px; color: #888; font-size: 10px; text-transform: uppercase; letter-spacing: 1px;';
+        label.style.cssText =
+            'padding: 8px 15px; color: #888; font-size: 10px; text-transform: uppercase; letter-spacing: 1px;';
         label.textContent = text;
         this.contentElement.appendChild(label);
         return this;

@@ -207,7 +207,7 @@ export class SpinoffPanel {
         this.contentArea.style.cssText = `
             flex: 1;
             overflow-y: auto;
-            padding: 10px 12px;
+            padding: 10px 22px 10px 12px;
         `;
         this.panel.appendChild(this.contentArea);
 

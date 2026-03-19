@@ -293,7 +293,7 @@
         "imports": {
             "three": "./libs/three.js-master/build/three.module.min.js",
             "three/addons/": "./libs/three.js-master/examples/jsm/",
-            "./src/ui/components/ControlPanel.js":        "./src/ui/components/ControlPanel.js?v=5",
+            "./src/ui/components/ControlPanel.js":        "./src/ui/components/ControlPanel.js?v=6",
             "./src/ui/components/PerformanceMonitor.js":  "./src/ui/components/PerformanceMonitor.js?v=5",
             "./src/rendering/renderers/VolumeRenderer.js":"./src/rendering/renderers/VolumeRenderer.js?v=17",
             "./src/ui/tools/LassoTool.js":                "./src/ui/tools/LassoTool.js?v=42",
@@ -855,11 +855,11 @@
             const latMax = yToLat(APP.sourceRegion.offsetY);
             const latMin = yToLat(APP.sourceRegion.offsetY + APP.sourceRegion.sizeY - 1);
 
-            // Update slider ranges to match viewport
-            APP.controlPanel.setSliderRange('West (°)', lonMin, lonMax, lonMin);
-            APP.controlPanel.setSliderRange('East (°)', lonMin, lonMax, lonMax);
-            APP.controlPanel.setSliderRange('South (°)', latMin, latMax, latMin);
-            APP.controlPanel.setSliderRange('North (°)', latMin, latMax, latMax);
+            // Set clipping values to viewport bounds (keep full -180/180 range)
+            APP.controlPanel.setValue('West (°)', lonMin);
+            APP.controlPanel.setValue('East (°)', lonMax);
+            APP.controlPanel.setValue('South (°)', latMin);
+            APP.controlPanel.setValue('North (°)', latMax);
 
             // Update clipping values to full viewport (no clipping)
             if (APP.clipping) {
