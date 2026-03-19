@@ -329,6 +329,7 @@
         import { HistoryPanel } from './src/ui/panels/HistoryPanel.js';
         import { OutlinerPanel } from './src/ui/panels/OutlinerPanel.js';
         import { ERDDAPConnectorPanel, ERDDAPConnectorEvents } from './src/ui/panels/ERDDAPConnectorPanel.js';
+        import { SpinoffPanel } from './src/ui/panels/SpinoffPanel.js';
         import { DockManager } from './src/ui/DockManager.js';
         import { applyDockableBehavior } from './src/ui/mixins/DockablePanelMixin.js';
         import { createBridgeForDataset, syncGlobalControls } from './src/ui/bridges/ControlBridges.js';
@@ -2537,6 +2538,12 @@
                     }
                     break;
 
+                case 'create:spinoff':
+                    if (APP.spinoffPanel) {
+                        APP.spinoffPanel.show();
+                    }
+                    break;
+
                 case 'window:fullscreen':
                     toggleFullscreen();
                     break;
@@ -2703,6 +2710,14 @@
             APP.dockManager.registerPanel(APP.erddapPanel);
             applyDockableBehavior(APP.erddapPanel, APP.dockManager);
             // ERDDAP panel starts hidden (floating)
+
+            // Initialize Spin-off Panel
+            APP.spinoffPanel = new SpinoffPanel(document.body, {
+                appRef: APP
+            });
+            APP.dockManager.registerPanel(APP.spinoffPanel);
+            applyDockableBehavior(APP.spinoffPanel, APP.dockManager);
+            // Spin-off panel starts hidden (floating)
 
             log.info('DockManager initialized');
         }

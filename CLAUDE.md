@@ -664,6 +664,45 @@ Dataset titles: 14px, signaletic icons: 14px, expander arrows: 12px, metadata te
 - **`OutlinerPanel.js`** (`?v=5`): Rewrote `_buildTreeData()` (flat sorted list), added `_buildMetadataChildren()`, renamed `_buildTrackingHierarchy` → `_buildTrackingChildren`, updated `icon`/`activate`/`renderNode`/`dnd5` callbacks, fixed CSS selectors for `fancytree-custom-icon`, removed category/project-root logic, increased font sizes +2px
 - **`prism-app.html`**: Cache buster bump
 
+## TODO: Create → Spin-off Pipeline (planned)
+
+### Concept
+The "Create → Spin-off" function generates a standalone HTML copy of the current PRISM project state, with user-selected features included/excluded.
+
+### Architecture
+1. **Dialog panel** (Create → Spin-off menu item) exposes ALL current scene settings as a live-editable control panel:
+   - Every dataset with its current visibility, opacity, color ramp, thresholds, projection settings
+   - Every active control (sliders, dropdowns, checkboxes) mirrored from the current Visualization Controls
+   - Camera position, lighting, geographic clipping bounds
+   - Timeline settings (duration, speed, current progress)
+   - All loaded datasets with their sources, metadata, hierarchies
+
+2. **Checkbox per setting**: Each control/setting has a checkbox. Unchecked = greyed out = excluded from the spin-off output. The user can fine-tune exactly which features to include.
+
+3. **Live preview**: Settings in the spin-off dialog are **mirrored with the actual scene** in real-time. Adjusting a slider in the dialog immediately updates the 3D view, letting the user visually verify the spin-off configuration before generating.
+
+4. **Output**: Generates a standalone HTML file (like `Yelkouan_Tracking.html`) that:
+   - Uses PRISM modules via relative import paths
+   - Contains only the checked datasets, renderers, and controls
+   - Preserves exact state (colors, thresholds, camera position, etc.)
+   - Includes simplified menu (File + About) with customizable About text
+   - Supports XLSX import for tracking datasets
+
+5. **History stack as tutorial**: Optionally include the undo/redo history stack in the spin-off, which could serve as an interactive PRISM tutorial — replaying the sequence of user actions that built the current visualization.
+
+### Implementation approach
+- Proof-of-concept: the manual `Yelkouan_Tracking.html` spin-off serves as the template
+- The generator would serialize the current `APP` state + selected controls into an HTML template
+- Use the existing `Dataset.getControlSchema()` to enumerate all controls per dataset
+- Use `ProjectManager.getAllDatasets()` + `getVisualizationAptitudes()` for feature discovery
+- The spin-off dialog could reuse `ControlFactory` to render the settings panel
+
+### First manual spin-off (reference implementation)
+- Location: `programs/HMS/Yelkouan_Shearwater/Yelkouan_Tracking.html`
+- 2307 lines, standalone, reuses all PRISM modules
+- GEBCO DEM + Coastlines + Yelkouan Tracking, gradient editor, timeline, XLSX import
+- Created for Dr. Loriane Mendez (Head of CIESM HMS Program)
+
 ## Opacity Sliders Fix — DONE (session 2026-03-17)
 
 ### Problem

@@ -101,6 +101,8 @@ const DEFAULT_MENUS = {
             { id: 'create-measurement', label: 'Measurement', action: 'create:measurement' },
             { type: 'separator' },
             { id: 'create-animation', label: 'Animation Sequence', action: 'create:animation' },
+            { type: 'separator' },
+            { id: 'create-spinoff', label: 'Spin-off...', action: 'create:spinoff' },
         ],
     },
     windows: {
