@@ -204,7 +204,10 @@ export class ControlPanel {
                 border-bottom: none;
             }
             .prism-control-label {
-                flex: 0 0 35%;
+                flex: 0 0 auto;
+                min-width: 80px;
+                max-width: 120px;
+                margin-right: 8px;
                 color: #b0b0c0;
                 font-size: 11px;
             }
