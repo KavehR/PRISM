@@ -1,11 +1,12 @@
 /**
  * SpinoffPanel.js - Create Spin-off dialog panel
  *
- * Presents all current project datasets, controls, and global settings
- * with checkboxes to include/exclude from a standalone spin-off HTML export.
+ * Presents all current project datasets with LIVE synced controls,
+ * global settings, and checkboxes to include/exclude from a standalone
+ * spin-off HTML export.
  *
- * Phase 1: UI enumeration of project state
- * Phase 2: Live editing + scene mirroring
+ * Phase 1: UI enumeration of project state (DONE)
+ * Phase 2: Live editing + scene mirroring (THIS FILE)
  * Phase 3: HTML generation engine
  *
  * @license MIT
@@ -13,6 +14,7 @@
 
 import { projectManager, ProjectEvents } from '../../project/ProjectManager.js';
 import { DataSpec } from '../../project/Dataset.js';
+import { createBridgeForDataset } from '../bridges/ControlBridges.js';
 import { eventBus } from '../../utils/EventBus.js';
 import { createLogger } from '../../utils/Logger.js';
 
@@ -28,8 +30,59 @@ const DATASET_ICONS = {
     [DataSpec.OVERLAY_2D]: { char: '\u25A1', color: '#ce93d8', label: 'Overlay' },
 };
 
+/** Built-in formatter functions keyed by unit string (same as ControlFactory) */
+const FORMATTERS = {
+    K: (v) => {
+        const kelvin = -400 + v * 800;
+        return `${kelvin >= 0 ? '+' : ''}${Math.round(kelvin)}K`;
+    },
+    '\u00b0': (v) => v.toFixed(2) + '\u00b0',
+    '\u00b0N': (v) => v.toFixed(2) + '\u00b0N',
+    '\u00b0E': (v) => v.toFixed(2) + '\u00b0E',
+    x: (v) => v.toFixed(1) + 'x',
+    km: (v) => v.toFixed(0) + ' km',
+    m: (v) => v.toFixed(1) + ' m',
+    '%': (v) => (v * 100).toFixed(0) + '%',
+};
+
 /**
- * SpinoffPanel - Create Spin-off configuration dialog
+ * Resolve a formatter from unit string.
+ */
+function resolveFormatter(unit, step) {
+    if (!unit) return null;
+    if (FORMATTERS[unit]) return FORMATTERS[unit];
+    return (v) => {
+        const decimals = step ? step.toString().split('.')[1]?.length || 0 : 2;
+        return v.toFixed(decimals) + ' ' + unit;
+    };
+}
+
+/**
+ * Resolve a dot-notation path on an object.
+ */
+function resolveDotPath(obj, path) {
+    if (!path || !obj) return undefined;
+    return path.split('.').reduce((o, key) => (o && o[key] !== undefined ? o[key] : undefined), obj);
+}
+
+/**
+ * Read a value from dataset using a dot-path.
+ * Supports comma-separated paths for vec2 (returns array).
+ */
+function readValue(dataset, valueKey, defaultValue) {
+    if (!valueKey || !dataset) return defaultValue;
+    if (valueKey.includes(',')) {
+        const paths = valueKey.split(',');
+        const values = paths.map((p) => resolveDotPath(dataset, p.trim()));
+        if (values.some((v) => v === undefined)) return defaultValue;
+        return values;
+    }
+    const val = resolveDotPath(dataset, valueKey);
+    return val !== undefined ? val : defaultValue;
+}
+
+/**
+ * SpinoffPanel - Create Spin-off configuration dialog with live synced controls
  */
 export class SpinoffPanel {
     /**
@@ -51,7 +104,7 @@ export class SpinoffPanel {
 
         // State: track checkbox selections
         this._selections = {
-            datasets: {}, // datasetId → { included, controls: { controlId → included } }
+            datasets: {}, // datasetId -> { included, controls: { controlId -> included } }
             global: {
                 projection: true,
                 clipping: true,
@@ -62,6 +115,16 @@ export class SpinoffPanel {
                 credits: '',
             },
         };
+
+        // Per-dataset bridges (created on refresh)
+        this._bridges = new Map(); // datasetId -> bridge
+
+        // DOM references for live controls (for sync loop)
+        this._liveControls = new Map(); // "datasetId:controlId" -> { element, type, entry }
+        this._globalControls = new Map(); // key -> { element, type }
+
+        // Sync loop state
+        this._syncRAF = null;
 
         this._createPanel();
         this._injectStyles();
@@ -170,7 +233,7 @@ export class SpinoffPanel {
         previewBtn.textContent = 'Preview';
         previewBtn.className = 'spinoff-btn spinoff-btn-secondary';
         previewBtn.addEventListener('click', () => {
-            alert('Preview coming in Phase 2');
+            alert('Preview coming in Phase 3');
         });
         footer.appendChild(previewBtn);
 
@@ -189,6 +252,154 @@ export class SpinoffPanel {
     }
 
     // ========================================================================
+    // EXPANDABLE SECTION HELPERS
+    // ========================================================================
+
+    /**
+     * Create a collapsible section with arrow toggle.
+     * @param {string} title - Section header text
+     * @param {boolean} [startExpanded=true] - Whether to start expanded
+     * @returns {{ header: HTMLElement, body: HTMLElement, section: HTMLElement }}
+     */
+    _createExpandableSection(title, startExpanded = true) {
+        const section = document.createElement('div');
+        section.className = 'spinoff-expandable-section';
+        section.style.cssText = 'margin-bottom: 8px;';
+
+        const header = document.createElement('div');
+        header.className = 'spinoff-section-header';
+        header.style.cssText = `
+            display: flex;
+            align-items: center;
+            cursor: pointer;
+            user-select: none;
+            padding: 8px 4px;
+            border-bottom: 1px solid rgba(79, 195, 247, 0.15);
+            margin-bottom: 2px;
+        `;
+
+        const arrow = document.createElement('span');
+        arrow.className = 'spinoff-section-arrow';
+        arrow.textContent = '\u25B6';
+        arrow.style.cssText = `
+            color: #4fc3f7;
+            font-size: 9px;
+            margin-right: 8px;
+            display: inline-block;
+            transition: transform 0.2s;
+            transform: ${startExpanded ? 'rotate(90deg)' : 'rotate(0deg)'};
+        `;
+        header.appendChild(arrow);
+
+        const label = document.createElement('span');
+        label.className = 'spinoff-section-label';
+        label.style.cssText = `
+            text-transform: uppercase;
+            color: #aaaaff;
+            font-size: 10px;
+            letter-spacing: 1px;
+        `;
+        label.textContent = title;
+        header.appendChild(label);
+
+        section.appendChild(header);
+
+        const body = document.createElement('div');
+        body.className = 'spinoff-section-body';
+        body.style.cssText = `
+            overflow: hidden;
+            transition: max-height 0.3s ease;
+            max-height: ${startExpanded ? '2000px' : '0px'};
+        `;
+        section.appendChild(body);
+
+        header.addEventListener('click', () => {
+            const expanded = body.style.maxHeight !== '0px';
+            if (expanded) {
+                body.style.maxHeight = '0px';
+                arrow.style.transform = 'rotate(0deg)';
+            } else {
+                body.style.maxHeight = body.scrollHeight + 'px';
+                arrow.style.transform = 'rotate(90deg)';
+            }
+        });
+
+        this.contentArea.appendChild(section);
+        return { header, body, section };
+    }
+
+    /**
+     * Create a collapsible sub-group inside a parent container.
+     * @param {HTMLElement} parent - Parent element to append to
+     * @param {string} title - Group header text
+     * @param {boolean} [startExpanded=true]
+     * @returns {HTMLElement} The body element to add controls into
+     */
+    _createExpandableGroup(parent, title, startExpanded = true) {
+        const wrapper = document.createElement('div');
+        wrapper.style.cssText = 'margin-left: 12px;';
+
+        const header = document.createElement('div');
+        header.style.cssText = `
+            display: flex;
+            align-items: center;
+            cursor: pointer;
+            user-select: none;
+            padding: 4px 0;
+        `;
+
+        const arrow = document.createElement('span');
+        arrow.textContent = '\u25B6';
+        arrow.style.cssText = `
+            color: #666;
+            font-size: 8px;
+            margin-right: 6px;
+            display: inline-block;
+            transition: transform 0.2s;
+            transform: ${startExpanded ? 'rotate(90deg)' : 'rotate(0deg)'};
+        `;
+        header.appendChild(arrow);
+
+        const label = document.createElement('span');
+        label.style.cssText = 'color: #888; font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px;';
+        label.textContent = title;
+        header.appendChild(label);
+
+        wrapper.appendChild(header);
+
+        const body = document.createElement('div');
+        body.style.cssText = `
+            overflow: hidden;
+            transition: max-height 0.3s ease;
+            max-height: ${startExpanded ? 'none' : '0px'};
+            margin-left: 8px;
+        `;
+        wrapper.appendChild(body);
+
+        header.addEventListener('click', () => {
+            const isCollapsed = body.style.maxHeight === '0px';
+            if (isCollapsed) {
+                // Expand: first set to scrollHeight for animation, then switch to none
+                body.style.maxHeight = body.scrollHeight + 'px';
+                arrow.style.transform = 'rotate(90deg)';
+                setTimeout(() => {
+                    body.style.maxHeight = 'none';
+                }, 310);
+            } else {
+                // Collapse: set explicit height first for animation, then 0
+                body.style.maxHeight = body.scrollHeight + 'px';
+                requestAnimationFrame(() => {
+                    body.style.maxHeight = '0px';
+                    arrow.style.transform = 'rotate(0deg)';
+                });
+            }
+        });
+
+        parent.appendChild(wrapper);
+        return body;
+    }
+
+    // ========================================================================
     // CONTENT BUILDING
     // ========================================================================
 
@@ -197,26 +408,34 @@ export class SpinoffPanel {
      */
     refresh() {
         this.contentArea.innerHTML = '';
+        this._liveControls.clear();
+        this._globalControls.clear();
+        this._bridges.clear();
+
         this._buildDatasetsSection();
         this._buildGlobalSettingsSection();
         this._buildAboutSection();
     }
 
+    // ========================================================================
+    // DATASETS SECTION
+    // ========================================================================
+
     _buildDatasetsSection() {
-        const section = this._createSection('DATASETS');
+        const { body } = this._createExpandableSection('DATASETS', true);
         const datasets = projectManager.getAllDatasets();
 
         if (datasets.length === 0) {
             const empty = document.createElement('div');
             empty.style.cssText = 'color: #666; font-style: italic; padding: 10px 0;';
             empty.textContent = 'No datasets loaded';
-            section.appendChild(empty);
+            body.appendChild(empty);
             return;
         }
 
         datasets.forEach((dataset) => {
             const row = this._createDatasetRow(dataset);
-            section.appendChild(row);
+            body.appendChild(row);
         });
     }
 
@@ -230,7 +449,11 @@ export class SpinoffPanel {
         }
         const sel = this._selections.datasets[dataset.id];
 
-        // Header row: [checkbox] [icon] name [expand arrow]
+        // Create bridge for this dataset
+        const bridge = createBridgeForDataset(this.appRef, dataset);
+        this._bridges.set(dataset.id, bridge);
+
+        // Header row: [checkbox] [icon] name [badge] [expand arrow]
         const headerRow = document.createElement('div');
         headerRow.className = 'spinoff-dataset-row';
 
@@ -241,12 +464,13 @@ export class SpinoffPanel {
         checkbox.title = 'Include in spin-off';
         checkbox.addEventListener('change', () => {
             sel.included = checkbox.checked;
-            // Toggle all child checkboxes
             controlsDiv.querySelectorAll('.spinoff-checkbox').forEach((cb) => {
                 cb.checked = checkbox.checked;
                 cb.disabled = !checkbox.checked;
             });
+            // Grey out all controls when dataset excluded
             controlsDiv.style.opacity = checkbox.checked ? '1' : '0.4';
+            controlsDiv.style.pointerEvents = checkbox.checked ? 'auto' : 'none';
         });
         headerRow.appendChild(checkbox);
 
@@ -288,19 +512,35 @@ export class SpinoffPanel {
         controlsDiv.className = 'spinoff-dataset-controls';
         controlsDiv.style.cssText = 'max-height: 0; overflow: hidden; transition: max-height 0.3s ease;';
 
-        // Populate controls from schema
+        // Populate controls from schema, grouped
         const schema = dataset.getControlSchema();
         if (schema && schema.length > 0) {
-            schema.forEach((control) => {
-                if (!sel.controls[control.id]) {
-                    sel.controls[control.id] = true;
+            // Group by schema group name
+            const groups = new Map();
+            for (const entry of schema) {
+                if (!groups.has(entry.group)) groups.set(entry.group, []);
+                groups.get(entry.group).push(entry);
+            }
+
+            for (const [groupName, entries] of groups) {
+                const groupBody = this._createExpandableGroup(controlsDiv, groupName, true);
+                for (const entry of entries) {
+                    if (sel.controls[entry.id] === undefined) {
+                        sel.controls[entry.id] = true;
+                    }
+                    const controlRow = this._createLiveControlRow(dataset, entry, sel, bridge);
+                    groupBody.appendChild(controlRow);
                 }
-                const controlRow = this._createControlRow(dataset, control, sel);
-                controlsDiv.appendChild(controlRow);
-            });
+            }
         }
 
-        // Add metadata info
+        // Per-dataset Geographic Clipping (if dataset supports it)
+        const aptitudes = dataset.getVisualizationAptitudes();
+        if (aptitudes.supportsClipping) {
+            this._buildDatasetClipping(controlsDiv, dataset, sel);
+        }
+
+        // Metadata info
         const metaRow = document.createElement('div');
         metaRow.style.cssText = 'padding: 4px 0 6px 24px; color: #555; font-size: 10px; font-style: italic;';
         const src = dataset.dataSource?.path || dataset.dataSource?.metadataPath || 'N/A';
@@ -311,138 +551,697 @@ export class SpinoffPanel {
 
         // Toggle expand/collapse
         headerRow.addEventListener('click', (e) => {
-            if (e.target === checkbox) return; // don't toggle on checkbox click
-            const expanded = controlsDiv.style.maxHeight !== '0px';
-            if (expanded) {
-                controlsDiv.style.maxHeight = '0px';
-                arrow.style.transform = 'rotate(0deg)';
-            } else {
+            if (e.target === checkbox) return;
+            const isCollapsed = controlsDiv.style.maxHeight === '0px';
+            if (isCollapsed) {
                 controlsDiv.style.maxHeight = controlsDiv.scrollHeight + 'px';
                 arrow.style.transform = 'rotate(90deg)';
+                setTimeout(() => {
+                    controlsDiv.style.maxHeight = 'none';
+                }, 310);
+            } else {
+                controlsDiv.style.maxHeight = controlsDiv.scrollHeight + 'px';
+                requestAnimationFrame(() => {
+                    controlsDiv.style.maxHeight = '0px';
+                    arrow.style.transform = 'rotate(0deg)';
+                });
             }
         });
 
         return wrapper;
     }
 
-    _createControlRow(dataset, control, sel) {
+    // ========================================================================
+    // LIVE CONTROL CREATION (per-dataset)
+    // ========================================================================
+
+    /**
+     * Create a single live control row with checkbox, label, and interactive control.
+     */
+    _createLiveControlRow(dataset, entry, sel, bridge) {
+        const row = document.createElement('div');
+        row.className = 'spinoff-control-row';
+
+        // Include checkbox
+        const cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.checked = sel.controls[entry.id] !== false;
+        cb.className = 'spinoff-checkbox';
+        cb.addEventListener('change', () => {
+            sel.controls[entry.id] = cb.checked;
+            controlWrap.style.opacity = cb.checked ? '1' : '0.4';
+            controlWrap.style.pointerEvents = cb.checked ? 'auto' : 'none';
+        });
+        row.appendChild(cb);
+
+        // Label
+        const label = document.createElement('span');
+        label.className = 'spinoff-control-label';
+        label.style.cssText = 'color: #aaa; min-width: 100px; font-size: 11px;';
+        label.textContent = entry.label;
+        row.appendChild(label);
+
+        // Control wrapper (for greying out)
+        const controlWrap = document.createElement('span');
+        controlWrap.style.cssText = 'flex: 1; display: flex; align-items: center; justify-content: flex-end; gap: 4px;';
+
+        const initialValue = readValue(dataset, entry.valueKey, entry.default);
+        const controlKey = `${dataset.id}:${entry.id}`;
+
+        switch (entry.type) {
+            case 'slider':
+                this._buildLiveSlider(controlWrap, controlKey, entry, initialValue, dataset, bridge);
+                break;
+            case 'dropdown':
+                this._buildLiveDropdown(controlWrap, controlKey, entry, initialValue, dataset, bridge);
+                break;
+            case 'checkbox':
+                this._buildLiveCheckbox(controlWrap, controlKey, entry, initialValue, dataset, bridge);
+                break;
+            case 'colorRamp':
+                this._buildLiveColorRamp(controlWrap, controlKey, entry, dataset, bridge);
+                break;
+            case 'dateRange':
+                this._buildLiveDateRange(controlWrap, controlKey, entry, initialValue, dataset);
+                break;
+            default:
+                controlWrap.textContent = String(initialValue ?? '\u2014');
+                controlWrap.style.color = '#4fc3f7';
+                controlWrap.style.fontSize = '11px';
+        }
+
+        row.appendChild(controlWrap);
+        return row;
+    }
+
+    /**
+     * Build a live range slider.
+     */
+    _buildLiveSlider(container, controlKey, entry, initialValue, dataset, bridge) {
+        const { min = 0, max = 1, step = 0.01, unit } = entry.options || {};
+        const formatter = resolveFormatter(unit, step);
+
+        const slider = document.createElement('input');
+        slider.type = 'range';
+        slider.className = 'spinoff-slider';
+        slider.min = min;
+        slider.max = max;
+        slider.step = step;
+        slider.value = initialValue ?? entry.default ?? min;
+        slider.style.cssText = 'flex: 1; max-width: 120px; accent-color: #4fc3f7; cursor: pointer;';
+
+        const valueSpan = document.createElement('span');
+        valueSpan.className = 'spinoff-slider-value';
+        valueSpan.style.cssText = 'color: #4fc3f7; font-size: 10px; min-width: 50px; text-align: right;';
+        const displayVal = parseFloat(slider.value);
+        valueSpan.textContent = formatter ? formatter(displayVal) : displayVal.toFixed(2);
+
+        slider.addEventListener('input', () => {
+            const v = parseFloat(slider.value);
+            valueSpan.textContent = formatter ? formatter(v) : v.toFixed(2);
+            this._interactingControl = slider; // prevent sync loop overwrite
+            // Apply via bridge
+            if (bridge && bridge.applyValue) {
+                bridge.applyValue(entry.id, v);
+            }
+            // Sync to ControlPanel
+            this._syncToControlPanel(entry.label, v);
+        });
+        slider.addEventListener('pointerup', () => {
+            this._interactingControl = null;
+        });
+        slider.addEventListener('mouseleave', () => {
+            this._interactingControl = null;
+        });
+
+        container.appendChild(slider);
+        container.appendChild(valueSpan);
+
+        this._liveControls.set(controlKey, {
+            element: slider,
+            valueSpan,
+            type: 'slider',
+            entry,
+            dataset,
+            formatter,
+        });
+    }
+
+    /**
+     * Build a live dropdown (select).
+     */
+    _buildLiveDropdown(container, controlKey, entry, initialValue, dataset, bridge) {
+        const choices = entry.options?.choices || [];
+        const select = document.createElement('select');
+        select.className = 'spinoff-select';
+        select.style.cssText = `
+            background: #252540;
+            border: 1px solid #444;
+            color: #ccc;
+            font-family: 'Play', sans-serif;
+            font-size: 11px;
+            padding: 2px 4px;
+            border-radius: 3px;
+            cursor: pointer;
+            max-width: 140px;
+        `;
+
+        for (const c of choices) {
+            const opt = document.createElement('option');
+            if (typeof c === 'object') {
+                opt.value = c.value;
+                opt.textContent = c.label;
+            } else {
+                opt.value = c;
+                opt.textContent = c;
+            }
+            select.appendChild(opt);
+        }
+        select.value = initialValue ?? entry.default ?? '';
+
+        select.addEventListener('change', () => {
+            if (bridge && bridge.applyValue) {
+                bridge.applyValue(entry.id, select.value);
+            }
+            this._syncToControlPanel(entry.label, select.value);
+        });
+
+        container.appendChild(select);
+
+        this._liveControls.set(controlKey, {
+            element: select,
+            type: 'dropdown',
+            entry,
+            dataset,
+        });
+    }
+
+    /**
+     * Build a live checkbox toggle.
+     */
+    _buildLiveCheckbox(container, controlKey, entry, initialValue, dataset, bridge) {
+        const toggle = document.createElement('input');
+        toggle.type = 'checkbox';
+        toggle.checked = !!initialValue;
+        toggle.className = 'spinoff-checkbox';
+        toggle.style.cssText = 'accent-color: #4fc3f7; cursor: pointer;';
+
+        const statusSpan = document.createElement('span');
+        statusSpan.style.cssText = 'color: #4fc3f7; font-size: 10px; margin-left: 4px;';
+        statusSpan.textContent = toggle.checked ? 'On' : 'Off';
+
+        toggle.addEventListener('change', () => {
+            statusSpan.textContent = toggle.checked ? 'On' : 'Off';
+            if (bridge && bridge.applyValue) {
+                bridge.applyValue(entry.id, toggle.checked);
+            }
+            this._syncToControlPanel(entry.label, toggle.checked);
+        });
+
+        container.appendChild(toggle);
+        container.appendChild(statusSpan);
+
+        this._liveControls.set(controlKey, {
+            element: toggle,
+            type: 'checkbox',
+            entry,
+            dataset,
+        });
+    }
+
+    /**
+     * Build a color ramp button (opens gradient editor).
+     */
+    _buildLiveColorRamp(container, controlKey, entry, dataset, bridge) {
+        const btn = document.createElement('button');
+        btn.className = 'spinoff-btn spinoff-btn-secondary';
+        btn.textContent = 'Color Ramp';
+        btn.style.cssText = `
+            padding: 3px 10px;
+            font-size: 10px;
+            border-radius: 3px;
+            cursor: pointer;
+            background: #333355;
+            border: 1px solid #444;
+            color: #ccc;
+            font-family: 'Play', sans-serif;
+        `;
+        btn.addEventListener('click', () => {
+            if (bridge && bridge.applyValue) {
+                bridge.applyValue(entry.id, 'open_editor');
+            }
+        });
+        container.appendChild(btn);
+
+        this._liveControls.set(controlKey, {
+            element: btn,
+            type: 'colorRamp',
+            entry,
+            dataset,
+        });
+    }
+
+    /**
+     * Build a date range display (read-only for now).
+     */
+    _buildLiveDateRange(container, controlKey, entry, initialValue, dataset) {
+        const span = document.createElement('span');
+        span.style.cssText = 'color: #4fc3f7; font-size: 10px;';
+
+        const formatDate = (v) => {
+            if (!v) return '\u2014';
+            const d = new Date(v);
+            return d.toISOString().slice(0, 10);
+        };
+
+        if (Array.isArray(initialValue)) {
+            span.textContent = `${formatDate(initialValue[0])} \u2013 ${formatDate(initialValue[1])}`;
+        } else {
+            span.textContent = '\u2014';
+        }
+
+        container.appendChild(span);
+
+        this._liveControls.set(controlKey, {
+            element: span,
+            type: 'dateRange',
+            entry,
+            dataset,
+            formatDate,
+        });
+    }
+
+    // ========================================================================
+    // GLOBAL SETTINGS SECTION
+    // ========================================================================
+
+    /**
+     * Build per-dataset Geographic Clipping controls (W/E/S/N + optional depth).
+     */
+    _buildDatasetClipping(parent, dataset, sel) {
+        const app = this.appRef;
+        const clip = app?.clipping;
+        if (!clip) return;
+
+        const groupBody = this._createExpandableGroup(parent, 'Geographic Clipping', false);
+
+        // Sync checkbox — when checked, clipping values are shared across all clipping-enabled datasets
+        const syncRow = document.createElement('div');
+        syncRow.className = 'spinoff-control-row';
+        syncRow.style.cssText +=
+            'padding-bottom: 4px; border-bottom: 1px solid rgba(79,195,247,0.1); margin-bottom: 4px;';
+        const syncCb = document.createElement('input');
+        syncCb.type = 'checkbox';
+        syncCb.className = 'spinoff-checkbox';
+        if (sel.controls[`${dataset.id}_clip_sync`] === undefined) sel.controls[`${dataset.id}_clip_sync`] = true;
+        syncCb.checked = sel.controls[`${dataset.id}_clip_sync`] !== false;
+        syncCb.addEventListener('change', () => {
+            sel.controls[`${dataset.id}_clip_sync`] = syncCb.checked;
+        });
+        const syncLabel = document.createElement('span');
+        syncLabel.style.cssText = 'color: #4fc3f7; font-size: 10px; font-style: italic;';
+        syncLabel.textContent = 'Sync clipping across datasets';
+        syncRow.appendChild(syncCb);
+        syncRow.appendChild(syncLabel);
+        groupBody.appendChild(syncRow);
+
+        const isVolume = dataset.dataSpec === DataSpec.VOLUMETRIC_3D;
+
+        // Define clipping sliders
+        const sliders = [
+            {
+                key: `${dataset.id}_clip_west`,
+                label: 'West',
+                min: -180,
+                max: 180,
+                step: 0.1,
+                getValue: () => clip.userWest ?? -180,
+                unit: '°',
+            },
+            {
+                key: `${dataset.id}_clip_east`,
+                label: 'East',
+                min: -180,
+                max: 180,
+                step: 0.1,
+                getValue: () => clip.userEast ?? 180,
+                unit: '°',
+            },
+            {
+                key: `${dataset.id}_clip_south`,
+                label: 'South',
+                min: -90,
+                max: 90,
+                step: 0.1,
+                getValue: () => clip.userSouth ?? -90,
+                unit: '°',
+            },
+            {
+                key: `${dataset.id}_clip_north`,
+                label: 'North',
+                min: -90,
+                max: 90,
+                step: 0.1,
+                getValue: () => clip.userNorth ?? 90,
+                unit: '°',
+            },
+        ];
+
+        // Add depth sliders for volumetric datasets
+        if (isVolume) {
+            sliders.push(
+                {
+                    key: `${dataset.id}_clip_top`,
+                    label: 'Top Depth',
+                    min: -5,
+                    max: 2815,
+                    step: 1,
+                    getValue: () => clip.topDepth ?? -5,
+                    unit: ' km',
+                },
+                {
+                    key: `${dataset.id}_clip_bottom`,
+                    label: 'Bottom Depth',
+                    min: -5,
+                    max: 2815,
+                    step: 1,
+                    getValue: () => clip.bottomDepth ?? 2815,
+                    unit: ' km',
+                }
+            );
+        }
+
+        for (const s of sliders) {
+            if (sel.controls[s.key] === undefined) sel.controls[s.key] = true;
+
+            const row = document.createElement('div');
+            row.className = 'spinoff-control-row';
+
+            const cb = document.createElement('input');
+            cb.type = 'checkbox';
+            cb.checked = sel.controls[s.key] !== false;
+            cb.className = 'spinoff-checkbox';
+            cb.addEventListener('change', () => {
+                sel.controls[s.key] = cb.checked;
+            });
+            row.appendChild(cb);
+
+            const label = document.createElement('span');
+            label.style.cssText = 'color: #aaa; min-width: 80px; font-size: 11px;';
+            label.textContent = s.label;
+            row.appendChild(label);
+
+            const slider = document.createElement('input');
+            slider.type = 'range';
+            slider.min = s.min;
+            slider.max = s.max;
+            slider.step = s.step;
+            slider.value = s.getValue();
+            slider.className = 'spinoff-slider';
+            slider.style.cssText = 'flex: 1; height: 4px; accent-color: #4fc3f7; cursor: pointer;';
+
+            const valSpan = document.createElement('span');
+            valSpan.style.cssText = 'color: #4fc3f7; font-size: 10px; min-width: 55px; text-align: right;';
+            valSpan.textContent = parseFloat(slider.value).toFixed(s.step >= 1 ? 0 : 1) + s.unit;
+
+            slider.addEventListener('input', () => {
+                const v = parseFloat(slider.value);
+                valSpan.textContent = v.toFixed(s.step >= 1 ? 0 : 1) + s.unit;
+                this._interactingControl = slider;
+
+                // Apply to APP.clipping
+                if (s.label === 'West') {
+                    clip.userWest = v;
+                    this._syncClipToControlPanel('West (°)', v);
+                } else if (s.label === 'East') {
+                    clip.userEast = v;
+                    this._syncClipToControlPanel('East (°)', v);
+                } else if (s.label === 'South') {
+                    clip.userSouth = v;
+                    this._syncClipToControlPanel('South (°)', v);
+                } else if (s.label === 'North') {
+                    clip.userNorth = v;
+                    this._syncClipToControlPanel('North (°)', v);
+                } else if (s.label === 'Top Depth') {
+                    clip.topDepth = v;
+                    this._syncClipToControlPanel('Top Depth (km)', v);
+                } else if (s.label === 'Bottom Depth') {
+                    clip.bottomDepth = v;
+                    this._syncClipToControlPanel('Bottom Depth (km)', v);
+                }
+
+                if (typeof app.updateClippingUniforms === 'function') app.updateClippingUniforms();
+            });
+            slider.addEventListener('pointerup', () => {
+                this._interactingControl = null;
+            });
+            slider.addEventListener('mouseleave', () => {
+                this._interactingControl = null;
+            });
+
+            row.appendChild(slider);
+            row.appendChild(valSpan);
+            groupBody.appendChild(row);
+
+            // Register for sync
+            this._globalControls.set(s.key, {
+                element: slider,
+                valueSpan: valSpan,
+                type: 'slider',
+                getAppValue: s.getValue,
+                unit: s.unit,
+                decimals: s.step >= 1 ? 0 : 1,
+            });
+        }
+    }
+
+    _syncClipToControlPanel(label, value) {
+        const app = this.appRef;
+        if (app?.controlPanel) {
+            app.controlPanel.setValue(label, value);
+        }
+    }
+
+    _buildGlobalSettingsSection() {
+        const { body } = this._createExpandableSection('GLOBAL SETTINGS', true);
+        const app = this.appRef;
+
+        // Projection dropdown
+        this._buildGlobalProjection(body, app);
+
+        // Geographic Clipping (sub-group with 4 sliders)
+        // Geographic Clipping is now per-dataset (in _buildDatasetClipping)
+        // this._buildGlobalClipping(body, app);
+
+        // Camera (read-only)
+        this._buildGlobalCamera(body, app);
+    }
+
+    _buildGlobalProjection(parent, app) {
         const row = document.createElement('div');
         row.className = 'spinoff-control-row';
 
         const cb = document.createElement('input');
         cb.type = 'checkbox';
-        cb.checked = sel.controls[control.id] !== false;
+        cb.checked = this._selections.global.projection;
         cb.className = 'spinoff-checkbox';
         cb.addEventListener('change', () => {
-            sel.controls[control.id] = cb.checked;
+            this._selections.global.projection = cb.checked;
+            selectWrap.style.opacity = cb.checked ? '1' : '0.4';
+            selectWrap.style.pointerEvents = cb.checked ? 'auto' : 'none';
         });
         row.appendChild(cb);
 
         const label = document.createElement('span');
-        label.style.cssText = 'color: #aaa; min-width: 100px;';
-        label.textContent = control.label;
+        label.style.cssText = 'color: #aaa; min-width: 100px; font-size: 11px;';
+        label.textContent = 'Projection';
         row.appendChild(label);
 
-        // Current value display
-        const valueSpan = document.createElement('span');
-        valueSpan.style.cssText = 'color: #4fc3f7; font-size: 11px; margin-left: auto;';
-        valueSpan.textContent = this._formatControlValue(dataset, control);
-        row.appendChild(valueSpan);
+        const selectWrap = document.createElement('span');
+        selectWrap.style.cssText = 'flex: 1; display: flex; justify-content: flex-end;';
 
-        return row;
-    }
+        const select = document.createElement('select');
+        select.className = 'spinoff-select';
+        select.style.cssText = `
+            background: #252540; border: 1px solid #444; color: #ccc;
+            font-family: 'Play', sans-serif; font-size: 11px;
+            padding: 2px 4px; border-radius: 3px; cursor: pointer;
+        `;
+        ['Planar', 'Spherical'].forEach((p) => {
+            const opt = document.createElement('option');
+            opt.value = p.toLowerCase();
+            opt.textContent = p;
+            select.appendChild(opt);
+        });
+        select.value = app?.currentProjection || 'planar';
 
-    _formatControlValue(dataset, control) {
-        const value = this._resolveDotPath(dataset, control.valueKey);
-        if (value === undefined || value === null) return '—';
-
-        switch (control.type) {
-            case 'slider':
-                if (control.options?.formatter === 'K') {
-                    return (value * 800 - 400).toFixed(0) + 'K';
+        select.addEventListener('change', () => {
+            // Fire projection change through the same mechanism as ControlPanel
+            if (app?.controlPanel) {
+                app.controlPanel.setValue('Projection', select.value === 'planar' ? 'Planar' : 'Spherical');
+                // Also trigger the onChange that the projection dropdown normally fires
+                const projControl = app.controlPanel.controls.get('Projection');
+                if (projControl && projControl.onChange) {
+                    projControl.onChange(select.value === 'planar' ? 'Planar' : 'Spherical');
                 }
-                return typeof value === 'number' ? value.toFixed(2) : String(value);
-            case 'dropdown':
-                return String(value);
-            case 'checkbox':
-                return value ? 'On' : 'Off';
-            case 'colorRamp':
-                return 'Custom ramp';
-            case 'dateRange':
-                if (Array.isArray(value)) {
-                    return `${new Date(value[0]).toLocaleDateString()} – ${new Date(value[1]).toLocaleDateString()}`;
-                }
-                return '—';
-            default:
-                return String(value);
-        }
+            }
+        });
+
+        selectWrap.appendChild(select);
+        row.appendChild(selectWrap);
+        parent.appendChild(row);
+
+        this._globalControls.set('projection', { element: select, type: 'dropdown' });
     }
 
-    _resolveDotPath(obj, path) {
-        if (!path || !obj) return undefined;
-        return path.split('.').reduce((o, key) => (o && o[key] !== undefined ? o[key] : undefined), obj);
-    }
+    _buildGlobalClipping(parent, app) {
+        const clipGroup = this._createExpandableGroup(parent, 'Geographic Clipping', true);
 
-    _buildGlobalSettingsSection() {
-        const section = this._createSection('GLOBAL SETTINGS');
-        const app = this.appRef;
-
-        // Projection
-        this._addGlobalRow(section, 'projection', 'Projection', app?.currentProjection || 'planar');
-
-        // Geographic Clipping
         const clip = app?.clipping;
-        if (clip) {
-            const clipStr = `W:${(clip.userWest || -180).toFixed(1)}° E:${(clip.userEast || 180).toFixed(1)}° S:${(clip.userSouth || -90).toFixed(1)}° N:${(clip.userNorth || 90).toFixed(1)}°`;
-            this._addGlobalRow(section, 'clipping', 'Geographic Clipping', clipStr);
-        }
+        const sliders = [
+            { key: 'west', label: 'West', min: -180, max: 180, value: clip?.userWest ?? -180, unit: '\u00b0' },
+            { key: 'east', label: 'East', min: -180, max: 180, value: clip?.userEast ?? 180, unit: '\u00b0' },
+            { key: 'south', label: 'South', min: -90, max: 90, value: clip?.userSouth ?? -90, unit: '\u00b0' },
+            { key: 'north', label: 'North', min: -90, max: 90, value: clip?.userNorth ?? 90, unit: '\u00b0' },
+        ];
 
-        // Camera
-        if (app?.camera) {
-            const p = app.camera.position;
-            this._addGlobalRow(
-                section,
-                'camera',
-                'Camera Position',
-                `x:${p.x.toFixed(2)} y:${p.y.toFixed(2)} z:${p.z.toFixed(2)}`
-            );
+        for (const s of sliders) {
+            const row = document.createElement('div');
+            row.className = 'spinoff-control-row';
+
+            const cb = document.createElement('input');
+            cb.type = 'checkbox';
+            cb.checked = this._selections.global.clipping;
+            cb.className = 'spinoff-checkbox';
+            row.appendChild(cb);
+
+            const label = document.createElement('span');
+            label.style.cssText = 'color: #aaa; min-width: 50px; font-size: 11px;';
+            label.textContent = s.label;
+            row.appendChild(label);
+
+            const sliderEl = document.createElement('input');
+            sliderEl.type = 'range';
+            sliderEl.className = 'spinoff-slider';
+            sliderEl.min = s.min;
+            sliderEl.max = s.max;
+            sliderEl.step = 0.1;
+            sliderEl.value = s.value;
+            sliderEl.style.cssText = 'flex: 1; max-width: 120px; accent-color: #4fc3f7; cursor: pointer;';
+
+            const valSpan = document.createElement('span');
+            valSpan.style.cssText = 'color: #4fc3f7; font-size: 10px; min-width: 55px; text-align: right;';
+            valSpan.textContent = parseFloat(sliderEl.value).toFixed(1) + '\u00b0';
+
+            sliderEl.addEventListener('input', () => {
+                const v = parseFloat(sliderEl.value);
+                valSpan.textContent = v.toFixed(1) + '\u00b0';
+                this._interactingControl = sliderEl;
+                this._applyClippingValue(s.key, v);
+            });
+            sliderEl.addEventListener('pointerup', () => {
+                this._interactingControl = null;
+            });
+            sliderEl.addEventListener('mouseleave', () => {
+                this._interactingControl = null;
+            });
+
+            row.appendChild(sliderEl);
+            row.appendChild(valSpan);
+            clipGroup.appendChild(row);
+
+            this._globalControls.set(`clip_${s.key}`, {
+                element: sliderEl,
+                valueSpan: valSpan,
+                type: 'slider',
+                clipKey: s.key,
+            });
         }
     }
 
-    _addGlobalRow(container, key, label, value) {
+    /**
+     * Apply a clipping value change to APP.clipping and update uniforms.
+     */
+    _applyClippingValue(key, value) {
+        const app = this.appRef;
+        if (!app?.clipping) return;
+
+        switch (key) {
+            case 'west':
+                app.clipping.userWest = value;
+                break;
+            case 'east':
+                app.clipping.userEast = value;
+                break;
+            case 'south':
+                app.clipping.userSouth = value;
+                break;
+            case 'north':
+                app.clipping.userNorth = value;
+                break;
+        }
+
+        // Sync to ControlPanel sliders
+        const cpLabels = {
+            west: 'West (\u00b0)',
+            east: 'East (\u00b0)',
+            south: 'South (\u00b0)',
+            north: 'North (\u00b0)',
+        };
+        if (app.controlPanel && cpLabels[key]) {
+            app.controlPanel.setValue(cpLabels[key], value);
+        }
+
+        // Update clipping uniforms if the function exists
+        if (typeof app.updateClippingUniforms === 'function') {
+            app.updateClippingUniforms();
+        }
+    }
+
+    _buildGlobalCamera(parent, app) {
         const row = document.createElement('div');
         row.className = 'spinoff-control-row';
 
         const cb = document.createElement('input');
         cb.type = 'checkbox';
-        cb.checked = this._selections.global[key] !== false;
+        cb.checked = this._selections.global.camera;
         cb.className = 'spinoff-checkbox';
         cb.addEventListener('change', () => {
-            this._selections.global[key] = cb.checked;
+            this._selections.global.camera = cb.checked;
         });
         row.appendChild(cb);
 
-        const labelEl = document.createElement('span');
-        labelEl.style.cssText = 'color: #aaa; min-width: 120px;';
-        labelEl.textContent = label;
-        row.appendChild(labelEl);
+        const label = document.createElement('span');
+        label.style.cssText = 'color: #aaa; min-width: 100px; font-size: 11px;';
+        label.textContent = 'Camera';
+        row.appendChild(label);
 
-        const valueEl = document.createElement('span');
-        valueEl.style.cssText = 'color: #4fc3f7; font-size: 11px; margin-left: auto;';
-        valueEl.textContent = value;
-        row.appendChild(valueEl);
+        const valSpan = document.createElement('span');
+        valSpan.style.cssText = 'color: #4fc3f7; font-size: 10px; margin-left: auto;';
+        if (app?.camera) {
+            const p = app.camera.position;
+            valSpan.textContent = `x:${p.x.toFixed(2)} y:${p.y.toFixed(2)} z:${p.z.toFixed(2)}`;
+        } else {
+            valSpan.textContent = '\u2014';
+        }
+        row.appendChild(valSpan);
+        parent.appendChild(row);
 
-        container.appendChild(row);
+        this._globalControls.set('camera', { element: valSpan, type: 'camera' });
     }
 
+    // ========================================================================
+    // ABOUT SECTION
+    // ========================================================================
+
     _buildAboutSection() {
-        const section = this._createSection('ABOUT');
+        const { body } = this._createExpandableSection('ABOUT', false);
 
         // Title input
         const titleLabel = document.createElement('div');
-        titleLabel.style.cssText = 'color: #888; font-size: 11px; margin-bottom: 4px;';
+        titleLabel.style.cssText = 'color: #888; font-size: 11px; margin-bottom: 4px; padding: 0 4px;';
         titleLabel.textContent = 'Spin-off Title';
-        section.appendChild(titleLabel);
+        body.appendChild(titleLabel);
 
         const titleInput = document.createElement('input');
         titleInput.type = 'text';
@@ -452,13 +1251,13 @@ export class SpinoffPanel {
         titleInput.addEventListener('input', () => {
             this._selections.about.title = titleInput.value;
         });
-        section.appendChild(titleInput);
+        body.appendChild(titleInput);
 
         // Credits textarea
         const creditsLabel = document.createElement('div');
-        creditsLabel.style.cssText = 'color: #888; font-size: 11px; margin: 8px 0 4px;';
+        creditsLabel.style.cssText = 'color: #888; font-size: 11px; margin: 8px 0 4px; padding: 0 4px;';
         creditsLabel.textContent = 'Credits / About Text';
-        section.appendChild(creditsLabel);
+        body.appendChild(creditsLabel);
 
         const creditsArea = document.createElement('textarea');
         creditsArea.className = 'spinoff-textarea';
@@ -468,20 +1267,164 @@ export class SpinoffPanel {
         creditsArea.addEventListener('input', () => {
             this._selections.about.credits = creditsArea.value;
         });
-        section.appendChild(creditsArea);
+        body.appendChild(creditsArea);
     }
 
-    _createSection(title) {
-        const section = document.createElement('div');
-        section.style.cssText = 'margin-bottom: 12px;';
+    // ========================================================================
+    // BIDIRECTIONAL SYNC LOOP
+    // ========================================================================
 
-        const label = document.createElement('div');
-        label.className = 'spinoff-section-label';
-        label.textContent = title;
-        section.appendChild(label);
+    /**
+     * Start the rAF sync loop that reads back values from datasets and APP
+     * and updates SpinoffPanel controls when they differ from DOM state.
+     */
+    _startSyncLoop() {
+        if (this._syncRAF) return; // already running
 
-        this.contentArea.appendChild(section);
-        return section;
+        const tick = () => {
+            if (!this.visible) {
+                this._syncRAF = null;
+                return;
+            }
+
+            this._syncFromDatasets();
+            this._syncFromGlobals();
+
+            this._syncRAF = requestAnimationFrame(tick);
+        };
+
+        this._syncRAF = requestAnimationFrame(tick);
+    }
+
+    /**
+     * Stop the sync loop.
+     */
+    _stopSyncLoop() {
+        if (this._syncRAF) {
+            cancelAnimationFrame(this._syncRAF);
+            this._syncRAF = null;
+        }
+    }
+
+    /**
+     * Read current values from each dataset's visualization and update DOM controls.
+     */
+    _syncFromDatasets() {
+        const focused = document.activeElement;
+
+        for (const [controlKey, ctrl] of this._liveControls) {
+            const { element, type, entry, dataset, formatter, valueSpan, formatDate } = ctrl;
+            if (!dataset || !entry) continue;
+
+            // Skip syncing if the user is actively interacting with this control
+            if (element === focused || element === this._interactingControl) continue;
+
+            const currentValue = readValue(dataset, entry.valueKey, entry.default);
+
+            switch (type) {
+                case 'slider': {
+                    const dsVal = typeof currentValue === 'number' ? currentValue : parseFloat(currentValue);
+                    if (isNaN(dsVal)) break;
+                    element.value = dsVal;
+                    if (valueSpan && formatter) {
+                        valueSpan.textContent = formatter(dsVal);
+                    } else if (valueSpan) {
+                        valueSpan.textContent = dsVal.toFixed(2);
+                    }
+                    break;
+                }
+                case 'dropdown': {
+                    if (element.value !== String(currentValue)) {
+                        element.value = String(currentValue);
+                    }
+                    break;
+                }
+                case 'checkbox': {
+                    const expected = !!currentValue;
+                    if (element.checked !== expected) {
+                        element.checked = expected;
+                        // Update the status span sibling
+                        const statusSpan = element.nextElementSibling;
+                        if (statusSpan) statusSpan.textContent = expected ? 'On' : 'Off';
+                    }
+                    break;
+                }
+                case 'dateRange': {
+                    if (Array.isArray(currentValue) && formatDate) {
+                        const text = `${formatDate(currentValue[0])} \u2013 ${formatDate(currentValue[1])}`;
+                        if (element.textContent !== text) {
+                            element.textContent = text;
+                        }
+                    }
+                    break;
+                }
+                // colorRamp: nothing to sync (button only)
+            }
+        }
+    }
+
+    /**
+     * Read current global state (projection, clipping, camera) and update DOM.
+     */
+    _syncFromGlobals() {
+        const app = this.appRef;
+        if (!app) return;
+        const focused = document.activeElement;
+
+        // Projection
+        const projCtrl = this._globalControls.get('projection');
+        if (projCtrl && projCtrl.element && projCtrl.element !== focused) {
+            const current = app.currentProjection || 'planar';
+            if (projCtrl.element.value !== current) {
+                projCtrl.element.value = current;
+            }
+        }
+
+        // Clipping sliders
+        const clipMap = {
+            clip_west: app.clipping?.userWest,
+            clip_east: app.clipping?.userEast,
+            clip_south: app.clipping?.userSouth,
+            clip_north: app.clipping?.userNorth,
+        };
+        for (const [key, value] of Object.entries(clipMap)) {
+            const ctrl = this._globalControls.get(key);
+            if (!ctrl || value === undefined) continue;
+            // Skip if user is interacting with this slider
+            if (ctrl.element === focused || ctrl.element === this._interactingControl) continue;
+            ctrl.element.value = value;
+            if (ctrl.valueSpan) {
+                ctrl.valueSpan.textContent = value.toFixed(1) + '\u00b0';
+            }
+        }
+
+        // Per-dataset clipping sliders (those with getAppValue function)
+        for (const [key, ctrl] of this._globalControls) {
+            if (!ctrl.getAppValue) continue;
+            if (ctrl.element === focused || ctrl.element === this._interactingControl) continue;
+            const value = ctrl.getAppValue();
+            if (value === undefined) continue;
+            ctrl.element.value = value;
+            if (ctrl.valueSpan) {
+                ctrl.valueSpan.textContent = value.toFixed(ctrl.decimals ?? 1) + (ctrl.unit || '');
+            }
+        }
+
+        // Camera position (read-only)
+        const camCtrl = this._globalControls.get('camera');
+        if (camCtrl && app.camera) {
+            const p = app.camera.position;
+            camCtrl.element.textContent = `x:${p.x.toFixed(2)} y:${p.y.toFixed(2)} z:${p.z.toFixed(2)}`;
+        }
+    }
+
+    /**
+     * Push a value change from SpinoffPanel into the ControlPanel's matching control.
+     */
+    _syncToControlPanel(labelName, value) {
+        const app = this.appRef;
+        if (!app?.controlPanel) return;
+        app.controlPanel.setValue(labelName, value);
     }
 
     // ========================================================================
@@ -490,7 +1433,7 @@ export class SpinoffPanel {
 
     /**
      * Get the current spin-off configuration
-     * @returns {Object} Structured config for Phase 2/3 generation
+     * @returns {Object} Structured config for Phase 3 generation
      */
     getSpinoffConfig() {
         const datasets = projectManager.getAllDatasets().map((ds) => {
@@ -506,7 +1449,7 @@ export class SpinoffPanel {
                     label: c.label,
                     type: c.type,
                     included: sel.controls[c.id] !== false,
-                    value: this._resolveDotPath(ds, c.valueKey),
+                    value: readValue(ds, c.valueKey, c.default),
                 })),
                 dataSource: ds.dataSource,
             };
@@ -514,7 +1457,23 @@ export class SpinoffPanel {
 
         return {
             datasets,
-            globalSettings: { ...this._selections.global },
+            globalSettings: {
+                ...this._selections.global,
+                projection: this.appRef?.currentProjection || 'planar',
+                clipping: {
+                    west: this.appRef?.clipping?.userWest ?? -180,
+                    east: this.appRef?.clipping?.userEast ?? 180,
+                    south: this.appRef?.clipping?.userSouth ?? -90,
+                    north: this.appRef?.clipping?.userNorth ?? 90,
+                },
+                camera: this.appRef?.camera
+                    ? {
+                          x: this.appRef.camera.position.x,
+                          y: this.appRef.camera.position.y,
+                          z: this.appRef.camera.position.z,
+                      }
+                    : null,
+            },
             about: { ...this._selections.about },
         };
     }
@@ -529,14 +1488,9 @@ export class SpinoffPanel {
         const style = document.createElement('style');
         style.id = 'spinoff-panel-styles';
         style.textContent = `
-            .spinoff-section-label {
-                text-transform: uppercase;
-                color: #aaaaff;
-                font-size: 10px;
-                letter-spacing: 1px;
-                padding: 8px 0 6px;
-                border-bottom: 1px solid rgba(79, 195, 247, 0.15);
-                margin-bottom: 6px;
+            .spinoff-section-header:hover {
+                background: rgba(79, 195, 247, 0.05);
+                border-radius: 3px;
             }
 
             .spinoff-dataset-row {
@@ -572,15 +1526,31 @@ export class SpinoffPanel {
                 accent-color: #4fc3f7;
                 cursor: pointer;
                 margin: 0;
+                flex-shrink: 0;
             }
 
             .spinoff-expand-arrow {
                 transition: transform 0.2s;
             }
 
+            .spinoff-slider {
+                -webkit-appearance: auto;
+                height: 4px;
+            }
+
+            .spinoff-slider::-webkit-slider-thumb {
+                cursor: pointer;
+            }
+
+            .spinoff-select:focus {
+                outline: none;
+                border-color: #4fc3f7;
+            }
+
             .spinoff-input, .spinoff-textarea {
-                width: 100%;
+                width: calc(100% - 8px);
                 padding: 6px 10px;
+                margin: 0 4px;
                 background: #252540;
                 border: 1px solid #333355;
                 border-radius: 3px;
@@ -628,6 +1598,12 @@ export class SpinoffPanel {
             .spinoff-btn-secondary:hover {
                 background: #444466;
             }
+
+            .spinoff-control-label {
+                white-space: nowrap;
+                overflow: hidden;
+                text-overflow: ellipsis;
+            }
         `;
         document.head.appendChild(style);
     }
@@ -640,12 +1616,14 @@ export class SpinoffPanel {
         this.refresh();
         this.panel.style.display = 'flex';
         this.visible = true;
+        this._startSyncLoop();
         log.info('SpinoffPanel shown');
     }
 
     hide() {
         this.panel.style.display = 'none';
         this.visible = false;
+        this._stopSyncLoop();
         log.info('SpinoffPanel hidden');
     }
 
@@ -660,6 +1638,10 @@ export class SpinoffPanel {
     }
 
     dispose() {
+        this._stopSyncLoop();
+        this._liveControls.clear();
+        this._globalControls.clear();
+        this._bridges.clear();
         if (this.panel && this.panel.parentNode) {
             this.panel.parentNode.removeChild(this.panel);
         }
