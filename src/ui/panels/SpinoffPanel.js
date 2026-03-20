@@ -6,7 +6,8 @@
  * spin-off HTML export.
  *
  * Phase 1: UI enumeration of project state (DONE)
- * Phase 2: Live editing + scene mirroring (THIS FILE)
+ * Phase 2: Live editing + scene mirroring (DONE)
+ * Phase 2.5: Live preview — uncheck hides controls from Viz Controls (THIS FILE)
  * Phase 3: HTML generation engine
  *
  * @license MIT
@@ -126,6 +127,12 @@ export class SpinoffPanel {
         // Sync loop state
         this._syncRAF = null;
 
+        // Phase 2.5: Live preview state
+        this._previewActive = false;
+        this._hiddenElements = new Set(); // tracks DOM elements we hid, for bulk restore
+        this._savedVisibility = new Map(); // datasetId -> was-visible-before-preview
+        this._greyedOutlinerNodes = new Set(); // Outliner DOM nodes we greyed out
+
         this._createPanel();
         this._injectStyles();
 
@@ -138,6 +145,13 @@ export class SpinoffPanel {
         });
         eventBus.on(ProjectEvents.DATASET_REMOVED, () => {
             if (this.visible) this.refresh();
+        });
+
+        // Re-apply preview visibility after dataset switch rebuilds ControlFactory
+        eventBus.on(ProjectEvents.ACTIVE_DATASET_CHANGED, () => {
+            if (this._previewActive) {
+                requestAnimationFrame(() => this._applyPreviewVisibility());
+            }
         });
 
         log.info('SpinoffPanel created');
@@ -189,17 +203,38 @@ export class SpinoffPanel {
             cursor: move;
             user-select: none;
         `;
-        header.innerHTML = `
-            <span>Create Spin-off</span>
-            <button class="spinoff-close-btn" style="
-                background: none; border: none; color: #888;
-                cursor: pointer; font-size: 14px; padding: 0 4px; line-height: 1;
-            ">&times;</button>
+        const titleSpan = document.createElement('span');
+        titleSpan.textContent = 'Create Spin-off';
+        header.appendChild(titleSpan);
+
+        // Live mode indicator in title bar
+        this._liveModeLabel = document.createElement('span');
+        this._liveModeLabel.style.cssText = `
+            font-size: 10px;
+            margin-left: 8px;
+            letter-spacing: 0.5px;
+            font-weight: bold;
         `;
+        this._updateLiveModeLabel();
+        header.appendChild(this._liveModeLabel);
+
+        // Spacer
+        const spacer = document.createElement('span');
+        spacer.style.flex = '1';
+        header.appendChild(spacer);
+
+        const closeBtn = document.createElement('button');
+        closeBtn.className = 'spinoff-close-btn';
+        closeBtn.style.cssText = `
+            background: none; border: none; color: #888;
+            cursor: pointer; font-size: 14px; padding: 0 4px; line-height: 1;
+        `;
+        closeBtn.innerHTML = '&times;';
+        closeBtn.addEventListener('click', () => this.hide());
+        header.appendChild(closeBtn);
+
         this.panel.appendChild(header);
         this.headerElement = header;
-
-        header.querySelector('.spinoff-close-btn').addEventListener('click', () => this.hide());
 
         // Scrollable content area
         this.contentArea = document.createElement('div');
@@ -228,14 +263,6 @@ export class SpinoffPanel {
             background: rgba(25, 25, 40, 0.5);
             border-radius: 0 0 4px 4px;
         `;
-
-        const previewBtn = document.createElement('button');
-        previewBtn.textContent = 'Preview';
-        previewBtn.className = 'spinoff-btn spinoff-btn-secondary';
-        previewBtn.addEventListener('click', () => {
-            alert('Preview coming in Phase 3');
-        });
-        footer.appendChild(previewBtn);
 
         const generateBtn = document.createElement('button');
         generateBtn.textContent = 'Generate Spin-off';
@@ -412,9 +439,206 @@ export class SpinoffPanel {
         this._globalControls.clear();
         this._bridges.clear();
 
+        this._buildLivePreviewToggle();
+        this._buildMenusSection();
         this._buildDatasetsSection();
         this._buildGlobalSettingsSection();
         this._buildAboutSection();
+    }
+
+    // ========================================================================
+    // LIVE PREVIEW TOGGLE (top of content)
+    // ========================================================================
+
+    _buildLivePreviewToggle() {
+        const row = document.createElement('div');
+        row.style.cssText = `
+            display: flex; align-items: center; gap: 8px;
+            padding: 10px 4px 10px 4px;
+            border-bottom: 1px solid rgba(79, 195, 247, 0.15);
+            margin-bottom: 6px;
+        `;
+
+        const cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.checked = this._previewActive;
+        cb.style.cssText = 'accent-color: #4fc3f7; cursor: pointer; margin: 0; transform: scale(1.15);';
+        cb.addEventListener('change', () => {
+            this._previewActive = cb.checked;
+            this._updateLiveModeLabel();
+            if (this._previewActive) {
+                this._applyPreviewVisibility();
+            } else {
+                this._restoreAllHidden();
+                this._restoreDatasetVisibility();
+                this._restoreOutlinerGreying();
+            }
+        });
+        this._previewCheckbox = cb;
+        row.appendChild(cb);
+
+        const label = document.createElement('span');
+        label.style.cssText = 'color: #ccc; font-size: 12px; cursor: pointer;';
+        label.textContent = 'Live Preview';
+        label.addEventListener('click', () => {
+            cb.checked = !cb.checked;
+            cb.dispatchEvent(new Event('change'));
+        });
+        row.appendChild(label);
+
+        const hint = document.createElement('span');
+        hint.style.cssText = 'color: #666; font-size: 10px; font-style: italic; margin-left: auto;';
+        hint.textContent = 'Preview changes in real-time';
+        row.appendChild(hint);
+
+        this.contentArea.appendChild(row);
+    }
+
+    // ========================================================================
+    // MENUS SECTION
+    // ========================================================================
+
+    _buildMenusSection() {
+        const { body } = this._createExpandableSection('MENUS', false);
+        const menuBar = this.appRef?.menuBar;
+        if (!menuBar?.element) return;
+
+        // Initialize menu selections if needed
+        if (!this._selections.menus) {
+            this._selections.menus = {};
+        }
+
+        // Enumerate top-level menus (skip logo)
+        const menuIds = ['file', 'edit', 'create', 'windows', 'about'];
+        for (const menuId of menuIds) {
+            const menuEl = menuBar.element.querySelector(`[data-menu-id="${menuId}"]`);
+            if (!menuEl) continue;
+
+            const trigger = menuEl.querySelector('.prism-menu-trigger');
+            const menuLabel = trigger ? trigger.textContent.trim() : menuId;
+
+            // Initialize selection for this menu
+            if (!this._selections.menus[menuId]) {
+                this._selections.menus[menuId] = { included: true, items: {} };
+            }
+            const menuSel = this._selections.menus[menuId];
+
+            // Top-level menu row with checkbox
+            const menuRow = document.createElement('div');
+            menuRow.className = 'spinoff-dataset-row';
+            menuRow.style.cssText += 'padding: 6px 4px;';
+
+            // Expand arrow
+            const arrow = document.createElement('span');
+            arrow.className = 'spinoff-expand-arrow';
+            arrow.textContent = '\u25B6';
+            arrow.style.cssText =
+                'color: #666; font-size: 10px; cursor: pointer; transition: transform 0.2s; margin-right: 4px;';
+            menuRow.appendChild(arrow);
+
+            // Checkbox for entire menu
+            const menuCb = document.createElement('input');
+            menuCb.type = 'checkbox';
+            menuCb.checked = menuSel.included;
+            menuCb.className = 'spinoff-checkbox';
+            menuCb.title = `Include "${menuLabel}" menu in spin-off`;
+            menuRow.appendChild(menuCb);
+
+            // Menu icon
+            const icon = document.createElement('span');
+            icon.style.cssText = 'color: #4fc3f7; margin: 0 6px; font-size: 13px;';
+            icon.textContent = '\u2630';
+            menuRow.appendChild(icon);
+
+            // Menu name
+            const nameSpan = document.createElement('span');
+            nameSpan.style.cssText = 'color: #ccc; flex: 1; font-size: 13px;';
+            nameSpan.textContent = menuLabel;
+            menuRow.appendChild(nameSpan);
+
+            body.appendChild(menuRow);
+
+            // Expandable items
+            const itemsDiv = document.createElement('div');
+            itemsDiv.style.cssText =
+                'max-height: 0; overflow: hidden; transition: max-height 0.3s ease; margin-left: 24px;';
+
+            // Get menu items from dropdown
+            const dropdown = menuEl.querySelector('.prism-menu-dropdown');
+            if (dropdown) {
+                const items = dropdown.querySelectorAll('.prism-menu-dropdown-item');
+                items.forEach((itemEl) => {
+                    const action = itemEl.dataset.action;
+                    if (!action) return;
+                    const itemLabel = itemEl.querySelector('span')?.textContent || action;
+
+                    if (menuSel.items[action] === undefined) {
+                        menuSel.items[action] = true;
+                    }
+
+                    const itemRow = document.createElement('div');
+                    itemRow.className = 'spinoff-control-row';
+                    itemRow.style.cssText += 'padding-left: 8px;';
+
+                    const itemCb = document.createElement('input');
+                    itemCb.type = 'checkbox';
+                    itemCb.checked = menuSel.items[action] !== false;
+                    itemCb.className = 'spinoff-checkbox';
+                    itemCb.disabled = !menuSel.included;
+                    itemCb.addEventListener('change', () => {
+                        menuSel.items[action] = itemCb.checked;
+                        this._applyPreviewVisibility();
+                    });
+                    itemRow.appendChild(itemCb);
+
+                    const itemLabelSpan = document.createElement('span');
+                    itemLabelSpan.style.cssText = 'color: #aaa; font-size: 11px;';
+                    itemLabelSpan.textContent = itemLabel;
+                    itemRow.appendChild(itemLabelSpan);
+
+                    itemsDiv.appendChild(itemRow);
+                });
+            }
+
+            body.appendChild(itemsDiv);
+
+            // Checkbox for entire menu — toggles children
+            menuCb.addEventListener('change', () => {
+                menuSel.included = menuCb.checked;
+                // Enable/disable + check/uncheck child items
+                itemsDiv.querySelectorAll('.spinoff-checkbox').forEach((cb) => {
+                    cb.checked = menuCb.checked;
+                    cb.disabled = !menuCb.checked;
+                    const action = cb.closest('.spinoff-control-row')?.querySelector('span')?.textContent;
+                    // Update item selection
+                    for (const [a, _] of Object.entries(menuSel.items)) {
+                        menuSel.items[a] = menuCb.checked;
+                    }
+                });
+                itemsDiv.style.opacity = menuCb.checked ? '1' : '0.4';
+                itemsDiv.style.pointerEvents = menuCb.checked ? 'auto' : 'none';
+                this._applyPreviewVisibility();
+            });
+
+            // Expand/collapse
+            menuRow.addEventListener('click', (e) => {
+                if (e.target === menuCb) return;
+                const isCollapsed = itemsDiv.style.maxHeight === '0px';
+                if (isCollapsed) {
+                    itemsDiv.style.maxHeight = itemsDiv.scrollHeight + 'px';
+                    arrow.style.transform = 'rotate(90deg)';
+                    setTimeout(() => {
+                        itemsDiv.style.maxHeight = 'none';
+                    }, 310);
+                } else {
+                    itemsDiv.style.maxHeight = itemsDiv.scrollHeight + 'px';
+                    requestAnimationFrame(() => {
+                        itemsDiv.style.maxHeight = '0px';
+                        arrow.style.transform = 'rotate(0deg)';
+                    });
+                }
+            });
+        }
     }
 
     // ========================================================================
@@ -479,6 +703,7 @@ export class SpinoffPanel {
             });
             controlsDiv.style.opacity = checkbox.checked ? '1' : '0.4';
             controlsDiv.style.pointerEvents = checkbox.checked ? 'auto' : 'none';
+            this._applyPreviewVisibility();
         });
         headerRow.appendChild(checkbox);
 
@@ -592,6 +817,7 @@ export class SpinoffPanel {
             sel.controls[entry.id] = cb.checked;
             controlWrap.style.opacity = cb.checked ? '1' : '0.4';
             controlWrap.style.pointerEvents = cb.checked ? 'auto' : 'none';
+            this._applyPreviewVisibility();
         });
         row.appendChild(cb);
 
@@ -1093,6 +1319,7 @@ export class SpinoffPanel {
             this._selections.global.projection = cb.checked;
             selectWrap.style.opacity = cb.checked ? '1' : '0.4';
             selectWrap.style.pointerEvents = cb.checked ? 'auto' : 'none';
+            this._applyPreviewVisibility();
         });
         row.appendChild(cb);
 
@@ -1254,6 +1481,7 @@ export class SpinoffPanel {
         cb.className = 'spinoff-checkbox';
         cb.addEventListener('change', () => {
             this._selections.global.camera = cb.checked;
+            this._applyPreviewVisibility();
         });
         row.appendChild(cb);
 
@@ -1655,6 +1883,289 @@ export class SpinoffPanel {
     }
 
     // ========================================================================
+    // PHASE 2.5: LIVE PREVIEW — HIDE/SHOW CONTROLPANEL ELEMENTS
+    // ========================================================================
+
+    /**
+     * Update the [Live Mode on/off] label in the title bar.
+     */
+    _updateLiveModeLabel() {
+        if (!this._liveModeLabel) return;
+        if (this._previewActive) {
+            this._liveModeLabel.textContent = '[Live Mode on]';
+            this._liveModeLabel.style.color = '#ff4444';
+        } else {
+            this._liveModeLabel.textContent = '[Live Mode off]';
+            this._liveModeLabel.style.color = 'rgba(150, 150, 150, 0.4)';
+        }
+    }
+
+    /**
+     * Grey out excluded datasets in the Outliner panel.
+     * Datasets remain visible but dimmed to show they won't be in the spin-off.
+     */
+    _applyOutlinerGreying() {
+        // Access Fancytree via the OutlinerPanel
+        const fancytree = this.appRef?.outlinerPanel?.fancytree;
+        if (!fancytree) return;
+
+        const allDatasets = projectManager.getAllDatasets();
+        for (const dataset of allDatasets) {
+            const sel = this._selections.datasets[dataset.id];
+            const excluded = sel && !sel.included;
+
+            // Fancytree node key matches dataset.id
+            const node = fancytree.getNodeByKey(dataset.id);
+            if (!node || !node.li) continue;
+
+            const el = node.li;
+            if (excluded) {
+                el.style.opacity = '0.3';
+                el.style.filter = 'grayscale(80%)';
+                if (!el._spinoffGreyed) {
+                    el._spinoffGreyed = true;
+                    this._greyedOutlinerNodes.add(el);
+                }
+            } else if (el._spinoffGreyed) {
+                el.style.opacity = '';
+                el.style.filter = '';
+                delete el._spinoffGreyed;
+                this._greyedOutlinerNodes.delete(el);
+            }
+        }
+    }
+
+    /**
+     * Restore all greyed-out Outliner nodes to normal appearance.
+     */
+    _restoreOutlinerGreying() {
+        for (const el of this._greyedOutlinerNodes) {
+            el.style.opacity = '';
+            el.style.filter = '';
+            delete el._spinoffGreyed;
+        }
+        this._greyedOutlinerNodes.clear();
+    }
+
+    /**
+     * Hide/show top menu bar items based on menu checkbox state.
+     */
+    _applyMenuVisibility() {
+        const menuBar = this.appRef?.menuBar;
+        if (!menuBar?.element || !this._selections.menus) return;
+
+        for (const [menuId, menuSel] of Object.entries(this._selections.menus)) {
+            const menuEl = menuBar.element.querySelector(`[data-menu-id="${menuId}"]`);
+            if (!menuEl) continue;
+
+            if (!menuSel.included) {
+                // Hide entire top-level menu
+                this._hideElement(menuEl);
+            } else {
+                // Check individual items
+                const dropdown = menuEl.querySelector('.prism-menu-dropdown');
+                if (!dropdown) continue;
+
+                for (const [action, included] of Object.entries(menuSel.items)) {
+                    if (included) continue;
+                    const itemEl = dropdown.querySelector(`[data-action="${action}"]`);
+                    if (itemEl) {
+                        this._hideElement(itemEl);
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Apply preview visibility: hide unchecked controls/folders from Visualization Controls.
+     * Called whenever a checkbox changes or the active dataset switches.
+     */
+    _applyPreviewVisibility() {
+        if (!this._previewActive) return;
+        const cp = this.appRef?.controlPanel;
+        if (!cp) return;
+
+        // Restore all previously hidden DOM elements (clean slate for re-evaluation)
+        this._restoreAllHidden();
+
+        // 1. Dataset renderer visibility in 3D scene + Outliner greying
+        this._applyDatasetRendererVisibility();
+        this._applyOutlinerGreying();
+
+        // 2. Menu bar items
+        this._applyMenuVisibility();
+
+        // 3. Global folders
+        if (!this._selections.global.projection) {
+            this._hideCPFolder(cp, 'Projection');
+        }
+        if (!this._selections.global.camera) {
+            this._hideCPFolder(cp, 'View');
+        }
+        // Note: Geographic Clipping is per-dataset (not a global toggle here)
+
+        // 3. Per-dataset controls — only applies to the currently active dataset
+        const activeId = projectManager.activeDatasetId;
+        if (!activeId) return;
+
+        const sel = this._selections.datasets[activeId];
+        if (!sel) return;
+
+        if (!sel.included) {
+            // Entire dataset unchecked: hide all schema-driven folders
+            if (cp.datasetContentElement) {
+                this._hideElement(cp.datasetContentElement);
+            }
+            // Also hide gradient editor if open
+            this._hideGradientEditor();
+            return;
+        }
+
+        // Individual controls unchecked: hide their rows in ControlPanel
+        const factory = this.appRef?.controlFactory;
+        if (!factory) return;
+
+        for (const [controlId, included] of Object.entries(sel.controls)) {
+            if (included) continue;
+
+            // Find the control's label from ControlFactory schema tracking
+            const schemaInfo = factory._schemaControls?.get(controlId);
+            if (!schemaInfo?.label) continue;
+
+            this._hideCPControlRow(cp, schemaInfo.label);
+
+            // If hiding color_ramp, also hide gradient editor
+            if (controlId === 'color_ramp') {
+                this._hideGradientEditor();
+            }
+        }
+
+        // Check if any schema folder is now empty (all its controls hidden)
+        // If so, hide the entire folder
+        this._hideEmptySchemaFolders(cp, factory);
+    }
+
+    /**
+     * Toggle 3D renderer visibility based on dataset checkbox state.
+     * Saves pre-preview visibility so it can be restored on panel close.
+     */
+    _applyDatasetRendererVisibility() {
+        const allDatasets = projectManager.getAllDatasets();
+        for (const dataset of allDatasets) {
+            const sel = this._selections.datasets[dataset.id];
+            if (!sel) continue;
+
+            // Save original visibility on first encounter
+            if (!this._savedVisibility.has(dataset.id)) {
+                this._savedVisibility.set(dataset.id, dataset.visualization.visible);
+            }
+
+            const wasVisible = this._savedVisibility.get(dataset.id);
+
+            if (!sel.included) {
+                // Excluded from spin-off: hide it
+                if (dataset.visualization.visible) {
+                    dataset.setVisible(false);
+                }
+            } else {
+                // Included: restore to pre-preview state (don't force-show if user had it hidden)
+                if (dataset.visualization.visible !== wasVisible) {
+                    dataset.setVisible(wasVisible);
+                }
+            }
+        }
+    }
+
+    /**
+     * Restore all dataset renderers to their pre-preview visibility state.
+     */
+    _restoreDatasetVisibility() {
+        for (const [datasetId, wasVisible] of this._savedVisibility) {
+            const dataset = projectManager.getDataset(datasetId);
+            if (dataset && dataset.visualization.visible !== wasVisible) {
+                dataset.setVisible(wasVisible);
+            }
+        }
+        this._savedVisibility.clear();
+    }
+
+    /**
+     * Hide a ControlPanel folder by title.
+     */
+    _hideCPFolder(cp, folderTitle) {
+        const folder = cp.getFolder(folderTitle);
+        if (folder?.element) {
+            this._hideElement(folder.element);
+        }
+    }
+
+    /**
+     * Hide a single control row in ControlPanel by control label name.
+     */
+    _hideCPControlRow(cp, labelName) {
+        const control = cp.controls.get(labelName);
+        if (!control?.element) return;
+
+        // Walk up to the .prism-control-row ancestor
+        const row = control.element.closest('.prism-control-row');
+        if (row) {
+            this._hideElement(row);
+        }
+    }
+
+    /**
+     * Check schema folders and hide any whose visible controls are all hidden.
+     */
+    _hideEmptySchemaFolders(cp, factory) {
+        if (!factory._schemaFolders) return;
+
+        for (const folderTitle of factory._schemaFolders) {
+            const folder = cp.getFolder(folderTitle);
+            if (!folder?.contentElement) continue;
+
+            // Count visible control rows
+            const rows = folder.contentElement.querySelectorAll('.prism-control-row');
+            const visibleRows = Array.from(rows).filter((r) => r.style.display !== 'none');
+
+            if (visibleRows.length === 0) {
+                this._hideElement(folder.element);
+            }
+        }
+    }
+
+    /**
+     * Hide the gradient editor container if it exists.
+     */
+    _hideGradientEditor() {
+        const editor = document.getElementById('gradient-editor-container');
+        if (editor && editor.style.display !== 'none') {
+            this._hideElement(editor);
+        }
+    }
+
+    /**
+     * Hide a DOM element, tracking it for later restoration.
+     */
+    _hideElement(el) {
+        if (!el || this._hiddenElements.has(el)) return;
+        el._prevDisplay = el.style.display;
+        el.style.display = 'none';
+        this._hiddenElements.add(el);
+    }
+
+    /**
+     * Restore all previously hidden elements to their original display state.
+     */
+    _restoreAllHidden() {
+        for (const el of this._hiddenElements) {
+            el.style.display = el._prevDisplay || '';
+            delete el._prevDisplay;
+        }
+        this._hiddenElements.clear();
+    }
+
+    // ========================================================================
     // SHOW / HIDE
     // ========================================================================
 
@@ -1662,15 +2173,24 @@ export class SpinoffPanel {
         this.refresh();
         this.panel.style.display = 'flex';
         this.visible = true;
+        // Preview OFF by default — user opts in via checkbox
+        this._previewActive = false;
+        if (this._previewCheckbox) this._previewCheckbox.checked = false;
+        this._updateLiveModeLabel();
         this._startSyncLoop();
-        log.info('SpinoffPanel shown');
+        log.info('SpinoffPanel shown (live preview off by default)');
     }
 
     hide() {
+        this._restoreAllHidden();
+        this._restoreDatasetVisibility();
+        this._restoreOutlinerGreying();
+        this._previewActive = false;
+        this._updateLiveModeLabel();
         this.panel.style.display = 'none';
         this.visible = false;
         this._stopSyncLoop();
-        log.info('SpinoffPanel hidden');
+        log.info('SpinoffPanel hidden (preview restored)');
     }
 
     toggle() {
@@ -1684,6 +2204,10 @@ export class SpinoffPanel {
     }
 
     dispose() {
+        this._restoreAllHidden();
+        this._restoreDatasetVisibility();
+        this._restoreOutlinerGreying();
+        this._previewActive = false;
         this._stopSyncLoop();
         this._liveControls.clear();
         this._globalControls.clear();

@@ -39,7 +39,7 @@ test.describe('Projection Switching', () => {
         await page.waitForTimeout(800);
 
         const folders = await getVisibleFolders(page);
-        for (const g of ['View', 'Projection', 'Display', 'Geographic Clipping']) {
+        for (const g of ['View', 'Projection', 'Geographic Clipping']) {
             expect(folders).toContain(g);
         }
     });

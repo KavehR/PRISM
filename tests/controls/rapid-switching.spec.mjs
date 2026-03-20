@@ -10,9 +10,16 @@ test.describe('Rapid Switching', () => {
         const errorsBefore = page._prismConsoleErrors.length;
 
         const datasets = [
-            'volumeDatasetId', 'gebcoDatasetId', 'vggDatasetId', 'coastlineDatasetId',
-            'trackingDatasetId', 'volumeDatasetId', 'gebcoDatasetId', 'coastlineDatasetId',
-            'trackingDatasetId', 'vggDatasetId'
+            'volumeDatasetId',
+            'gebcoDatasetId',
+            'vggDatasetId',
+            'coastlineDatasetId',
+            'trackingDatasetId',
+            'volumeDatasetId',
+            'gebcoDatasetId',
+            'coastlineDatasetId',
+            'trackingDatasetId',
+            'vggDatasetId',
         ];
 
         for (const id of datasets) {
@@ -26,7 +33,13 @@ test.describe('Rapid Switching', () => {
     });
 
     test('global controls intact after rapid switching', async ({ prismPage: page }) => {
-        const datasets = ['volumeDatasetId', 'gebcoDatasetId', 'coastlineDatasetId', 'trackingDatasetId', 'vggDatasetId'];
+        const datasets = [
+            'volumeDatasetId',
+            'gebcoDatasetId',
+            'coastlineDatasetId',
+            'trackingDatasetId',
+            'vggDatasetId',
+        ];
         for (const id of datasets) {
             await activateDataset(page, id);
             await page.waitForTimeout(100);
@@ -34,7 +47,7 @@ test.describe('Rapid Switching', () => {
         await page.waitForTimeout(300);
 
         const folders = await getVisibleFolders(page);
-        for (const g of ['View', 'Projection', 'Display', 'Geographic Clipping']) {
+        for (const g of ['View', 'Projection', 'Geographic Clipping']) {
             expect(folders).toContain(g);
         }
     });

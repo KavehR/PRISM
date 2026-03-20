@@ -7,7 +7,7 @@ import { getVisibleFolders, getControlLabelsInFolder } from '../helpers/app-help
 test.describe('Global Controls', () => {
     test('all global folders present on load', async ({ prismPage: page }) => {
         const folders = await getVisibleFolders(page);
-        for (const f of ['View', 'Projection', 'Display', 'Geographic Clipping', 'Lasso Tool', 'Data Info']) {
+        for (const f of ['View', 'Projection', 'Geographic Clipping', 'Lasso Tool', 'Data Info']) {
             expect(folders, `folder "${f}" should be visible`).toContain(f);
         }
     });
@@ -31,9 +31,8 @@ test.describe('Global Controls', () => {
         expect(ctrls).toContain('Sphere Detail');
     });
 
-    test('Display folder has Show Volume and Show Coastlines', async ({ prismPage: page }) => {
-        const ctrls = await getControlLabelsInFolder(page, 'Display');
-        expect(ctrls).toContain('Show Volume');
-        expect(ctrls).toContain('Show Coastlines');
+    test('Display folder removed — visibility controlled via Outliner', async ({ prismPage: page }) => {
+        const folders = await getVisibleFolders(page);
+        expect(folders).not.toContain('Display');
     });
 });

@@ -19,8 +19,15 @@ test.describe('Volume Controls', () => {
     test('all 9 volume rendering controls present', async ({ prismPage: page }) => {
         const ctrls = await getControlLabelsInFolder(page, 'Rendering');
         const expected = [
-            'Render Mode', 'Interpolation', 'Threshold Min', 'Threshold Max',
-            'Threshold to Material', 'Opacity', 'Ray Steps', 'Lighting', 'Trilinear Filtering'
+            'Render Mode',
+            'Interpolation',
+            'Threshold Min',
+            'Threshold Max',
+            'Threshold to Material',
+            'Opacity',
+            'Ray Steps',
+            'Lighting',
+            'Trilinear Filtering',
         ];
         for (const e of expected) {
             expect(ctrls, `missing control: ${e}`).toContain(e);
@@ -35,7 +42,7 @@ test.describe('Volume Controls', () => {
 
     test('global folders remain intact', async ({ prismPage: page }) => {
         const folders = await getVisibleFolders(page);
-        for (const g of ['View', 'Projection', 'Display', 'Geographic Clipping']) {
+        for (const g of ['View', 'Projection', 'Geographic Clipping']) {
             expect(folders).toContain(g);
         }
     });
