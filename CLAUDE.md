@@ -131,5 +131,10 @@ Automated tests verify structural correctness (folders, controls, panels exist w
 - See memory file `history_dem.md` for detailed session history and UV pipeline documentation
 
 ## Spin-off Pipeline
-- Phase 1 (panel): DONE. Phase 2 (live synced controls): DONE. Phase 2.5 (live preview): TODO. Phase 3 (HTML generator): TODO.
+- Phase 1 (panel): DONE. Phase 2 (live synced controls): DONE. Phase 2.5 (live preview): DONE. Phase 3 (HTML generator): TODO.
 - See memory file `history_spinoff.md` for details and Yelkouan reference implementation
+
+## Panel Font Sizes
+- Global +2px bump via CSS rules in prism-app.html `<style>` block (targets `.prism-panel`, `.spinoff-panel`, etc.)
+- Panel headers: 16px, folder titles/labels: 13px, base content: 14px
+- Top menu bar excluded from bump
