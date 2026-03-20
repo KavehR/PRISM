@@ -18,6 +18,7 @@ import { DataSpec } from '../../project/Dataset.js';
 import { createBridgeForDataset } from '../bridges/ControlBridges.js';
 import { eventBus } from '../../utils/EventBus.js';
 import { createLogger } from '../../utils/Logger.js';
+import { SpinoffGenerator } from '../generators/SpinoffGenerator.js';
 
 const log = createLogger('SpinoffPanel');
 
@@ -267,11 +268,50 @@ export class SpinoffPanel {
         const generateBtn = document.createElement('button');
         generateBtn.textContent = 'Generate Spin-off';
         generateBtn.className = 'spinoff-btn spinoff-btn-primary';
-        generateBtn.addEventListener('click', () => {
+        generateBtn.addEventListener('click', async () => {
             const config = this.getSpinoffConfig();
             const included = config.datasets.filter((d) => d.included).length;
-            alert(`Spin-off generation coming in Phase 3.\n\n${included} dataset(s) selected for export.`);
-            log.info('Spin-off config:', config);
+            if (included === 0) {
+                alert('No datasets selected for export. Check at least one dataset.');
+                return;
+            }
+
+            const publishPath = config.about?.publishPath;
+            if (!publishPath || !publishPath.startsWith('programs/') || !publishPath.endsWith('.html')) {
+                alert('Publish path must start with "programs/" and end with ".html"');
+                return;
+            }
+
+            generateBtn.disabled = true;
+            generateBtn.textContent = 'Publishing...';
+
+            try {
+                const generator = new SpinoffGenerator();
+                const html = generator.generate(config);
+
+                // Publish to server
+                const resp = await fetch('/prism/api/publish-spinoff.php', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ path: publishPath, html }),
+                });
+                const result = await resp.json();
+
+                if (!result.ok) {
+                    throw new Error(result.error || 'Server error');
+                }
+
+                log.info(`Spin-off published: ${result.url} (${included} datasets)`);
+
+                // Open in new tab
+                window.open(result.url, '_blank');
+            } catch (e) {
+                log.error('Spin-off publish failed:', e);
+                alert('Publish failed: ' + e.message);
+            } finally {
+                generateBtn.disabled = false;
+                generateBtn.textContent = 'Generate Spin-off';
+            }
         });
         footer.appendChild(generateBtn);
 
@@ -620,22 +660,18 @@ export class SpinoffPanel {
                 this._applyPreviewVisibility();
             });
 
-            // Expand/collapse
+            // Expand/collapse — use direct toggle for reliability
             menuRow.addEventListener('click', (e) => {
                 if (e.target === menuCb) return;
-                const isCollapsed = itemsDiv.style.maxHeight === '0px';
+                const isCollapsed = itemsDiv.style.maxHeight === '0px' || itemsDiv.style.maxHeight === '0';
                 if (isCollapsed) {
-                    itemsDiv.style.maxHeight = itemsDiv.scrollHeight + 'px';
+                    itemsDiv.style.maxHeight = 'none';
+                    itemsDiv.style.overflow = 'visible';
                     arrow.style.transform = 'rotate(90deg)';
-                    setTimeout(() => {
-                        itemsDiv.style.maxHeight = 'none';
-                    }, 310);
                 } else {
-                    itemsDiv.style.maxHeight = itemsDiv.scrollHeight + 'px';
-                    requestAnimationFrame(() => {
-                        itemsDiv.style.maxHeight = '0px';
-                        arrow.style.transform = 'rotate(0deg)';
-                    });
+                    itemsDiv.style.maxHeight = '0px';
+                    itemsDiv.style.overflow = 'hidden';
+                    arrow.style.transform = 'rotate(0deg)';
                 }
             });
         }
@@ -730,6 +766,26 @@ export class SpinoffPanel {
         `;
         badge.textContent = iconInfo.label;
         headerRow.appendChild(badge);
+
+        // Eye toggle (synced with Outliner)
+        const eyeBtn = document.createElement('span');
+        eyeBtn.style.cssText = 'cursor: pointer; margin-left: 6px; font-size: 12px; opacity: 0.7;';
+        eyeBtn.textContent = dataset.visualization.visible ? '\uD83D\uDC41' : '\uD83D\uDC41\u200D\uD83D\uDDE8';
+        eyeBtn.title = 'Toggle visibility';
+        eyeBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const newVisible = !dataset.visualization.visible;
+            dataset.setVisible(newVisible);
+            eyeBtn.style.opacity = newVisible ? '0.7' : '0.3';
+        });
+        // Keep in sync: listen for visibility changes from Outliner
+        eventBus.on('dataset:visibility:changed', ({ datasetId, visible }) => {
+            if (datasetId === dataset.id) {
+                eyeBtn.style.opacity = visible ? '0.7' : '0.3';
+            }
+        });
+        eyeBtn.style.opacity = dataset.visualization.visible ? '0.7' : '0.3';
+        headerRow.appendChild(eyeBtn);
 
         wrapper.appendChild(headerRow);
 
@@ -1542,6 +1598,35 @@ export class SpinoffPanel {
             this._selections.about.credits = creditsArea.value;
         });
         body.appendChild(creditsArea);
+
+        // Publish path
+        const pathLabel = document.createElement('div');
+        pathLabel.style.cssText = 'color: #888; font-size: 11px; margin: 8px 0 4px; padding: 0 4px;';
+        pathLabel.textContent = 'Publish Path (under /prism/)';
+        body.appendChild(pathLabel);
+
+        if (!this._selections.about.publishPath) {
+            const safeName = (this._selections.about.title || 'Spinoff')
+                .replace(/[^a-zA-Z0-9_\- ]/g, '')
+                .replace(/\s+/g, '_')
+                .substring(0, 60);
+            this._selections.about.publishPath = `programs/HMS/${safeName}.html`;
+        }
+
+        const pathInput = document.createElement('input');
+        pathInput.type = 'text';
+        pathInput.className = 'spinoff-input';
+        pathInput.value = this._selections.about.publishPath;
+        pathInput.placeholder = 'programs/HMS/My_Spinoff.html';
+        pathInput.addEventListener('input', () => {
+            this._selections.about.publishPath = pathInput.value;
+        });
+        body.appendChild(pathInput);
+
+        const pathHint = document.createElement('div');
+        pathHint.style.cssText = 'color: #555; font-size: 10px; padding: 2px 4px; font-style: italic;';
+        pathHint.textContent = 'File will be published at /prism/{path} and opened in a new tab';
+        body.appendChild(pathHint);
     }
 
     // ========================================================================
@@ -1749,7 +1834,54 @@ export class SpinoffPanel {
                     : null,
             },
             about: { ...this._selections.about },
+            menus: this._selections.menus || {},
+            viewport: {
+                offsetX: this.appRef?.sourceRegion?.offsetX || 0,
+                offsetY: this.appRef?.sourceRegion?.offsetY || 0,
+                sizeX: this.appRef?.viewportSize?.x || 720,
+                sizeY: this.appRef?.viewportSize?.y || 360,
+                lonMin: this.appRef?.xToLon ? this.appRef.xToLon(this.appRef.sourceRegion?.offsetX || 0) : -180,
+                lonMax: this.appRef?.xToLon
+                    ? this.appRef.xToLon(
+                          (this.appRef.sourceRegion?.offsetX || 0) + (this.appRef.viewportSize?.x || 720) - 1
+                      )
+                    : 180,
+                latMin: this.appRef?.yToLat
+                    ? this.appRef.yToLat(
+                          (this.appRef.sourceRegion?.offsetY || 0) + (this.appRef.viewportSize?.y || 360) - 1
+                      )
+                    : -90,
+                latMax: this.appRef?.yToLat ? this.appRef.yToLat(this.appRef.sourceRegion?.offsetY || 0) : 90,
+            },
+            gradientStops: this._getGradientStops(),
+            timeline: {
+                duration: this.appRef?.timelineAnimator?.duration || 45,
+            },
         };
+    }
+
+    /**
+     * Read current grapick gradient stops as a CSS gradient string.
+     */
+    _getGradientStops() {
+        const grapick = this.appRef?.grapick;
+        if (!grapick) return null;
+        try {
+            return grapick.getValue() || null;
+        } catch {
+            return null;
+        }
+    }
+
+    /**
+     * Sanitize the config title into a safe filename.
+     */
+    _sanitizeFilename(config) {
+        const title = config.about?.title || 'PRISM_Spinoff';
+        return title
+            .replace(/[^a-zA-Z0-9_\- ]/g, '')
+            .replace(/\s+/g, '_')
+            .substring(0, 60);
     }
 
     // ========================================================================

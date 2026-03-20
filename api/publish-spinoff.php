@@ -1,0 +1,80 @@
+<?php
+/**
+ * publish-spinoff.php — Save a spin-off HTML file to the server
+ *
+ * POST /prism/api/publish-spinoff.php
+ * Body: JSON { path: "programs/HMS/My_Spinoff.html", html: "<html>..." }
+ * Returns: JSON { ok: true, url: "/prism/programs/HMS/My_Spinoff.html" }
+ *
+ * Security:
+ * - Only allows writing under PRISM_ROOT/programs/
+ * - Sanitizes path to prevent directory traversal
+ * - Only .html extension allowed
+ * - Creates subdirectories as needed
+ */
+
+header('Content-Type: application/json');
+
+if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+    http_response_code(405);
+    echo json_encode(['ok' => false, 'error' => 'POST only']);
+    exit;
+}
+
+$input = json_decode(file_get_contents('php://input'), true);
+if (!$input || empty($input['path']) || empty($input['html'])) {
+    http_response_code(400);
+    echo json_encode(['ok' => false, 'error' => 'Missing path or html']);
+    exit;
+}
+
+$requestedPath = $input['path'];
+
+// Security: normalize and validate path
+$requestedPath = str_replace('\\', '/', $requestedPath);
+$requestedPath = preg_replace('#/+#', '/', $requestedPath);
+
+// Must start with programs/
+if (strpos($requestedPath, 'programs/') !== 0) {
+    http_response_code(403);
+    echo json_encode(['ok' => false, 'error' => 'Path must start with programs/']);
+    exit;
+}
+
+// No directory traversal
+if (strpos($requestedPath, '..') !== false) {
+    http_response_code(403);
+    echo json_encode(['ok' => false, 'error' => 'Invalid path']);
+    exit;
+}
+
+// Must end with .html
+if (substr($requestedPath, -5) !== '.html') {
+    http_response_code(400);
+    echo json_encode(['ok' => false, 'error' => 'Path must end with .html']);
+    exit;
+}
+
+// Resolve to filesystem
+$prismRoot = realpath(__DIR__ . '/..');
+$fullPath = $prismRoot . '/' . $requestedPath;
+
+// Create parent directory if needed
+$dir = dirname($fullPath);
+if (!is_dir($dir)) {
+    if (!mkdir($dir, 0755, true)) {
+        http_response_code(500);
+        echo json_encode(['ok' => false, 'error' => 'Cannot create directory']);
+        exit;
+    }
+}
+
+// Write the file
+if (file_put_contents($fullPath, $input['html']) === false) {
+    http_response_code(500);
+    echo json_encode(['ok' => false, 'error' => 'Cannot write file']);
+    exit;
+}
+
+$url = '/prism/' . $requestedPath;
+echo json_encode(['ok' => true, 'url' => $url, 'path' => $requestedPath]);
