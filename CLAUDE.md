@@ -131,8 +131,12 @@ Automated tests verify structural correctness (folders, controls, panels exist w
 - See memory file `history_dem.md` for detailed session history and UV pipeline documentation
 
 ## Spin-off Pipeline
-- Phase 1 (panel): DONE. Phase 2 (live synced controls): DONE. Phase 2.5 (live preview): DONE. Phase 3 (HTML generator): TODO.
-- See memory file `history_spinoff.md` for details and Yelkouan reference implementation
+- Phase 1 (panel): DONE. Phase 2 (live synced controls): DONE. Phase 2.5 (live preview): DONE. Phase 3 (HTML generator): DONE (functional, needs polish).
+- Generator: `src/ui/generators/SpinoffGenerator.js` — assembles standalone HTML from config
+- Publish endpoint: `api/publish-spinoff.php` — saves to `programs/` directory, returns URL
+- Flow: Generate → POST to PHP → file saved → new tab opens at published URL
+- Supports: Coastlines, DEM (GEBCO with proper mosaic scaling), Tracking (timeline/tooltip), Volume (binary data + 3D texture)
+- See memory file `history_spinoff.md` for details
 
 ## Panel Font Sizes
 - Global +2px bump via CSS rules in prism-app.html `<style>` block (targets `.prism-panel`, `.spinoff-panel`, etc.)
