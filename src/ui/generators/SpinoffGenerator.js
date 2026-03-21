@@ -410,6 +410,7 @@ ${this._aboutModalCSS()}
             [`${P}app/ViewportManager.js`, `${P}app/ViewportManager.js?v=1`],
             [`${P}app/SceneFactory.js`, `${P}app/SceneFactory.js?v=1`],
             [`${P}app/ClippingManager.js`, `${P}app/ClippingManager.js?v=1`],
+            [`${P}app/GradientManager.js`, `${P}app/GradientManager.js?v=1`],
             [`${P}ui/components/ControlPanel.js`, `${P}ui/components/ControlPanel.js?v=6`],
             [`${P}ui/panels/OutlinerPanel.js`, `${P}ui/panels/OutlinerPanel.js?v=7`],
             [`${P}ui/mixins/DockablePanelMixin.js`, `${P}ui/mixins/DockablePanelMixin.js?v=2`],
@@ -498,6 +499,7 @@ ${this._aboutModalCSS()}
         import { ViewportManager } from '${P}app/ViewportManager.js';
         import { createScene } from '${P}app/SceneFactory.js';
         import { ClippingManager } from '${P}app/ClippingManager.js';
+        import { GradientManager } from '${P}app/GradientManager.js';
 
         import { projectManager, ProjectEvents } from '${P}project/ProjectManager.js';
         import { Dataset, DataSpec, DatasetEvents } from '${P}project/Dataset.js';
@@ -982,139 +984,17 @@ ${hasTracking ? '            additionalTracking: []\n' : ''}        });
         const hasDEM = this._has(config, DataSpec.DEM_TILED);
         const hasVolume = this._has(config, DataSpec.VOLUMETRIC_3D);
         if (!hasDEM && !hasVolume) return '';
-        const defaultVolumeStops =
-            'linear-gradient(90deg, rgb(0,0,179) 0%, rgb(128,102,255) 14%, rgb(102,204,230) 29%, rgb(179,255,230) 43%, rgb(255,242,153) 57%, rgb(255,153,77) 71%, rgb(255,26,0) 100%)';
-        const stops =
-            config.gradientStops ||
-            config.volumeGradient ||
-            (hasDEM
-                ? 'rgb(0,0,80) 0%, rgb(0,100,200) 25%, rgb(0,200,100) 50%, rgb(200,200,0) 75%, rgb(200,50,0) 100%'
-                : defaultVolumeStops);
+
+        const stops = config.gradientStops || config.volumeGradient || null;
 
         return `
         // ====================================================================
-        // GRADIENT EDITOR
+        // GRADIENT EDITOR (shared GradientManager)
         // ====================================================================
+        const gradientManager = new GradientManager(APP);
+
         function initGradientEditor() {
-            const container = document.getElementById('gradient-editor-container');
-            if (!container || typeof Grapick === 'undefined') return;
-
-            const grapick = new Grapick({ el: '#gradient-editor' });
-            APP.grapick = grapick;
-
-            // Set default gradient
-            const defaultStops = '${this._escapeJS(stops)}';
-            grapick.setValue(defaultStops);
-
-            function applyGradient() {
-                // Match prism-app: use THREE.Color.lerpColors for linear RGB interpolation
-                const width = 256;
-                const data = new Uint8Array(width * 4);
-                const handlers = grapick.getHandlers();
-                if (!handlers || handlers.length === 0) return;
-                const sorted = handlers.slice().sort((a, b) => a.getPosition() - b.getPosition());
-
-                for (let i = 0; i < width; i++) {
-                    const pos = (i / (width - 1)) * 100;
-                    let color;
-                    if (pos <= sorted[0].getPosition()) {
-                        color = sorted[0].getColor();
-                    } else if (pos >= sorted[sorted.length - 1].getPosition()) {
-                        color = sorted[sorted.length - 1].getColor();
-                    } else {
-                        for (let j = 0; j < sorted.length - 1; j++) {
-                            const p1 = sorted[j].getPosition(), p2 = sorted[j+1].getPosition();
-                            if (pos >= p1 && pos <= p2) {
-                                const t = (pos - p1) / (p2 - p1);
-                                const c1 = new THREE.Color(sorted[j].getColor());
-                                const c2 = new THREE.Color(sorted[j+1].getColor());
-                                color = '#' + new THREE.Color().lerpColors(c1, c2, t).getHexString();
-                                break;
-                            }
-                        }
-                    }
-                    const c = new THREE.Color(color);
-                    data[i*4] = Math.floor(c.r * 255);
-                    data[i*4+1] = Math.floor(c.g * 255);
-                    data[i*4+2] = Math.floor(c.b * 255);
-                    data[i*4+3] = 255;
-                }
-
-                if (!APP.gradientTexture) {
-                    APP.gradientTexture = new THREE.DataTexture(data, width, 1, THREE.RGBAFormat);
-                    APP.gradientTexture.minFilter = THREE.LinearFilter;
-                    APP.gradientTexture.magFilter = THREE.LinearFilter;
-                    APP.gradientTexture.wrapS = THREE.ClampToEdgeWrapping;
-                    APP.gradientTexture.wrapT = THREE.ClampToEdgeWrapping;
-                } else {
-                    const existing = APP.gradientTexture.image.data;
-                    for (let i = 0; i < data.length; i++) existing[i] = data[i];
-                }
-                APP.gradientTexture.needsUpdate = true;
-                if (APP.demRendererGEBCO) APP.demRendererGEBCO.setGradientTexture(APP.gradientTexture);
-                if (APP.volumeRenderer) APP.volumeRenderer.setGradientTexture(APP.gradientTexture);
-            }
-
-            function updateGradientLabels() {
-                document.querySelectorAll('.temp-label').forEach(el => el.remove());
-                const editorEl = document.getElementById('gradient-editor');
-                const titleEl = document.getElementById('gradient-editor-title');
-                if (!editorEl || !titleEl) return;
-                titleEl.textContent = 'Gradient Color Editor';
-                grapick.getHandlers().forEach(h => {
-                    const pos = h.getPosition();
-                    const label = document.createElement('div');
-                    label.className = 'temp-label';
-                    label.textContent = pos.toFixed(0) + '%';
-                    label.style.left = pos + '%';
-                    editorEl.appendChild(label);
-                });
-            }
-
-            grapick.on('change', () => { applyGradient(); updateGradientLabels(); });
-            grapick.on('handler:add', updateGradientLabels);
-            grapick.on('handler:remove', updateGradientLabels);
-            applyGradient();
-            updateGradientLabels();
-
-            // Show/hide toggle
-            container.style.display = 'none';
-            APP._gradientEditorVisible = false;
-
-            // Toggle functions called by ControlBridges color_ramp handler
-            APP.loadGradientForDEM = function(dem) {
-                container.style.display = APP._gradientEditorVisible ? 'none' : 'flex';
-                APP._gradientEditorVisible = !APP._gradientEditorVisible;
-            };
-            APP.restoreVolumeGradient = function() {
-                container.style.display = APP._gradientEditorVisible ? 'none' : 'flex';
-                APP._gradientEditorVisible = !APP._gradientEditorVisible;
-            };
-
-            // Drag/resize
-            initGradientEditorDrag();
-        }
-
-        function initGradientEditorDrag() {
-            const container = document.getElementById('gradient-editor-container');
-            const title = document.getElementById('gradient-editor-title');
-            if (!container || !title) return;
-
-            let isDragging = false, startX, startY, startLeft, startTop;
-            title.addEventListener('mousedown', (e) => {
-                isDragging = true;
-                const rect = container.getBoundingClientRect();
-                startX = e.clientX; startY = e.clientY;
-                startLeft = rect.left; startTop = rect.top;
-                e.preventDefault();
-            });
-            document.addEventListener('mousemove', (e) => {
-                if (!isDragging) return;
-                container.style.left = (startLeft + e.clientX - startX) + 'px';
-                container.style.top = (startTop + e.clientY - startY) + 'px';
-                container.style.transform = 'none';
-            });
-            document.addEventListener('mouseup', () => { isDragging = false; });
+            gradientManager.init(${stops ? `'${this._escapeJS(stops)}'` : 'undefined'});
         }
 `;
     }

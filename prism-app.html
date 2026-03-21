@@ -329,7 +329,8 @@
             "./src/ui/panels/SpinoffPanel.js":              "./src/ui/panels/SpinoffPanel.js?v=11",
             "./src/app/ViewportManager.js":                 "./src/app/ViewportManager.js?v=1",
             "./src/app/SceneFactory.js":                    "./src/app/SceneFactory.js?v=1",
-            "./src/app/ClippingManager.js":                 "./src/app/ClippingManager.js?v=1"
+            "./src/app/ClippingManager.js":                 "./src/app/ClippingManager.js?v=1",
+            "./src/app/GradientManager.js":                 "./src/app/GradientManager.js?v=1"
         }
     }
     </script>
@@ -362,6 +363,7 @@
         import { ViewportManager } from './src/app/ViewportManager.js';
         import { createScene } from './src/app/SceneFactory.js';
         import { ClippingManager } from './src/app/ClippingManager.js';
+        import { GradientManager } from './src/app/GradientManager.js';
 
         // PRISM History (Undo/Redo)
         import { historyManager } from './src/history/HistoryManager.js';
@@ -846,6 +848,7 @@
         // ====================================================================
         const viewportManager = new ViewportManager(APP);
         const clippingManager = new ClippingManager(APP, viewportManager);
+        const gradientManager = new GradientManager(APP);
 
         // Local aliases so all existing call sites keep working unchanged
         const lonToX = (v) => viewportManager.lonToX(v);
@@ -1192,344 +1195,12 @@
         }
 
         // ====================================================================
-        // TEXTURES & GRAPICK GRADIENT EDITOR
+        // TEXTURES & GRADIENT EDITOR (shared GradientManager)
         // ====================================================================
-        let grapickInstance = null;
-
         function initTextures() {
-            // Initialize Grapick gradient editor
-            initGrapickEditor();
+            gradientManager.init();
             log.info('Gradient editor initialized');
         }
-
-        function initGrapickEditor() {
-            // Create Grapick instance
-            grapickInstance = new Grapick({ el: '#gradient-editor' });
-            APP.grapick = grapickInstance;
-
-            // Set default gradient stops (temperature color scale: blue -> white -> red)
-            grapickInstance.setValue('linear-gradient(90deg, rgb(0,0,179) 0%, rgb(128,102,255) 14%, rgb(102,204,230) 29%, rgb(179,255,230) 43%, rgb(255,242,153) 57%, rgb(255,153,77) 71%, rgb(255,26,0) 100%)');
-
-            // Create initial gradient texture
-            APP.gradientTexture = createGradientTexture();
-
-            // Update temperature labels
-            updateTemperatureLabels();
-
-            // Save default volume gradient for later restoration
-            APP.defaultVolumeGradient = grapickInstance.getValue();
-            APP.activeGradientMode = 'volume';  // 'volume' | 'dem'
-            APP.activeDEMRenderer = null;
-
-            // Bind Grapick events for real-time updates
-            grapickInstance.on('change', updateGradient);
-            grapickInstance.on('handler:add', updateGradient);
-            grapickInstance.on('handler:remove', updateGradient);
-            grapickInstance.on('handler:drag:end', updateGradient);
-
-            // Make gradient editor draggable by its title bar
-            initGradientEditorDrag();
-        }
-
-        function initGradientEditorDrag() {
-            const container = document.getElementById('gradient-editor-container');
-            const titleBar = document.getElementById('gradient-editor-title');
-            const MIN_W = 300, MIN_H = 80;
-            let mode = null; // 'drag' | edge string like 'n','se', etc.
-            let startX, startY, startRect;
-
-            function switchToAbsolute() {
-                if (container.style.bottom !== 'auto') {
-                    const rect = container.getBoundingClientRect();
-                    container.style.transform = 'none';
-                    container.style.left = rect.left + 'px';
-                    container.style.top = rect.top + 'px';
-                    container.style.bottom = 'auto';
-                    container.style.width = rect.width + 'px';
-                }
-            }
-
-            // Drag via title bar
-            titleBar.addEventListener('mousedown', (e) => {
-                if (e.target !== titleBar) return;
-                switchToAbsolute();
-                mode = 'drag';
-                startX = e.clientX;
-                startY = e.clientY;
-                startRect = container.getBoundingClientRect();
-                e.preventDefault();
-            });
-
-            // Resize via edge handles
-            container.querySelectorAll('.ge-resize-handle').forEach(handle => {
-                handle.addEventListener('mousedown', (e) => {
-                    switchToAbsolute();
-                    mode = handle.dataset.edge;
-                    startX = e.clientX;
-                    startY = e.clientY;
-                    startRect = container.getBoundingClientRect();
-                    e.preventDefault();
-                    e.stopPropagation();
-                });
-            });
-
-            document.addEventListener('mousemove', (e) => {
-                if (!mode) return;
-                const dx = e.clientX - startX;
-                const dy = e.clientY - startY;
-
-                if (mode === 'drag') {
-                    container.style.left = (startRect.left + dx) + 'px';
-                    container.style.top = (startRect.top + dy) + 'px';
-                    return;
-                }
-
-                // Resize edges
-                let newLeft = startRect.left, newTop = startRect.top;
-                let newW = startRect.width, newH = startRect.height;
-
-                if (mode.includes('w')) { newLeft += dx; newW -= dx; }
-                if (mode.includes('e')) { newW += dx; }
-                if (mode.includes('n')) { newTop += dy; newH -= dy; }
-                if (mode.includes('s')) { newH += dy; }
-
-                // Enforce minimums
-                if (newW < MIN_W) { if (mode.includes('w')) newLeft -= (MIN_W - newW); newW = MIN_W; }
-                if (newH < MIN_H) { if (mode.includes('n')) newTop -= (MIN_H - newH); newH = MIN_H; }
-
-                container.style.left = newLeft + 'px';
-                container.style.top = newTop + 'px';
-                container.style.width = newW + 'px';
-                container.style.height = newH + 'px';
-            });
-
-            document.addEventListener('mouseup', () => {
-                mode = null;
-            });
-        }
-
-        function createGradientTexture() {
-            // Create a 1D gradient texture (256 pixels wide)
-            const width = 256;
-            const data = new Uint8Array(width * 4); // RGBA
-
-            // Get handlers from Grapick
-            const handlers = grapickInstance.getHandlers();
-            if (handlers.length === 0) return APP.gradientTexture;
-
-            // Sort handlers by position
-            const sortedHandlers = handlers.slice().sort((a, b) => a.getPosition() - b.getPosition());
-
-            // Fill the gradient data
-            for (let i = 0; i < width; i++) {
-                const t = i / (width - 1); // 0 to 1
-                const position = t * 100; // 0 to 100 (Grapick uses percentage)
-
-                // Find the two nearest color stops
-                let color;
-                if (position <= sortedHandlers[0].getPosition()) {
-                    color = sortedHandlers[0].getColor();
-                } else if (position >= sortedHandlers[sortedHandlers.length - 1].getPosition()) {
-                    color = sortedHandlers[sortedHandlers.length - 1].getColor();
-                } else {
-                    // Interpolate between two stops
-                    for (let j = 0; j < sortedHandlers.length - 1; j++) {
-                        const h1 = sortedHandlers[j];
-                        const h2 = sortedHandlers[j + 1];
-                        if (position >= h1.getPosition() && position <= h2.getPosition()) {
-                            const t2 = (position - h1.getPosition()) / (h2.getPosition() - h1.getPosition());
-                            const c1 = new THREE.Color(h1.getColor());
-                            const c2 = new THREE.Color(h2.getColor());
-                            color = '#' + new THREE.Color().lerpColors(c1, c2, t2).getHexString();
-                            break;
-                        }
-                    }
-                }
-
-                // Parse the color
-                const threeColor = new THREE.Color(color);
-                const idx = i * 4;
-                data[idx] = Math.floor(threeColor.r * 255);
-                data[idx + 1] = Math.floor(threeColor.g * 255);
-                data[idx + 2] = Math.floor(threeColor.b * 255);
-                data[idx + 3] = 255;
-            }
-
-            // Create or update texture - REUSE existing texture to avoid GPU memory leaks
-            if (!APP.gradientTexture) {
-                // First time: create new texture
-                APP.gradientTexture = new THREE.DataTexture(data, width, 1, THREE.RGBAFormat);
-                APP.gradientTexture.minFilter = THREE.LinearFilter;
-                APP.gradientTexture.magFilter = THREE.LinearFilter;
-                APP.gradientTexture.wrapS = THREE.ClampToEdgeWrapping;
-                APP.gradientTexture.wrapT = THREE.ClampToEdgeWrapping;
-                log.info('Created new gradient texture');
-            } else {
-                // Update existing texture data in place - much more efficient!
-                const existingData = APP.gradientTexture.image.data;
-                for (let i = 0; i < data.length; i++) {
-                    existingData[i] = data[i];
-                }
-            }
-
-            APP.gradientTexture.needsUpdate = true;
-            return APP.gradientTexture;
-        }
-
-        function updateTemperatureLabels() {
-            // Remove existing labels
-            document.querySelectorAll('.temp-label').forEach(el => el.remove());
-
-            // Add labels for each handler
-            const handlers = grapickInstance.getHandlers();
-            const editorEl = document.getElementById('gradient-editor');
-            const titleEl = document.getElementById('gradient-editor-title');
-
-            // Data range in Kelvin (full range is -400K to +400K)
-            const FULL_MIN_K = -400;
-            const FULL_MAX_K = 400;
-            const FULL_RANGE_K = FULL_MAX_K - FULL_MIN_K; // 800K
-
-            // Calculate display range based on threshold to material mode
-            let displayMinK, displayMaxK;
-            if (APP.thresholdToMaterial) {
-                displayMinK = FULL_MIN_K + APP.rangeMin * FULL_RANGE_K;
-                displayMaxK = FULL_MIN_K + APP.rangeMax * FULL_RANGE_K;
-            } else {
-                displayMinK = FULL_MIN_K;
-                displayMaxK = FULL_MAX_K;
-            }
-
-            // Update title to show current range
-            titleEl.textContent = `Temperature Anomaly Color Gradient (${displayMinK.toFixed(0)}K to ${displayMaxK.toFixed(0)}K)`;
-
-            handlers.forEach(handler => {
-                const position = handler.getPosition(); // 0-100%
-                const rangeK = displayMaxK - displayMinK;
-                const tempK = displayMinK + (position / 100) * rangeK;
-
-                const label = document.createElement('div');
-                label.className = 'temp-label';
-                label.textContent = `${tempK.toFixed(0)}K`;
-                label.style.left = `${position}%`;
-                label.style.top = '';
-
-                editorEl.appendChild(label);
-            });
-        }
-
-        /**
-         * Load DEM gradient stops into grapick editor
-         */
-        function loadGradientForDEM(demRenderer) {
-            if (!demRenderer || !grapickInstance) return;
-
-            // Set mode BEFORE setValue to avoid feedback loop in updateGradient
-            APP.activeGradientMode = 'dem';
-            APP.activeDEMRenderer = demRenderer;
-
-            // Convert DEM gradientStops (position 0-1, hex colors) to CSS gradient string
-            const stops = demRenderer.gradientStops;
-            if (stops && stops.length > 0) {
-                const cssStops = stops.map(s => {
-                    // Convert hex to rgb for grapick
-                    const hex = s.color;
-                    const r = parseInt(hex.slice(1, 3), 16);
-                    const g = parseInt(hex.slice(3, 5), 16);
-                    const b = parseInt(hex.slice(5, 7), 16);
-                    return `rgb(${r},${g},${b}) ${(s.position * 100).toFixed(1)}%`;
-                }).join(', ');
-                grapickInstance.setValue(`linear-gradient(90deg, ${cssStops})`);
-            }
-
-            updateElevationLabels(demRenderer);
-        }
-
-        /**
-         * Update labels to show elevation in meters
-         */
-        function updateElevationLabels(demRenderer) {
-            // Remove existing labels
-            document.querySelectorAll('.temp-label').forEach(el => el.remove());
-
-            if (!demRenderer || !grapickInstance) return;
-
-            const handlers = grapickInstance.getHandlers();
-            const editorEl = document.getElementById('gradient-editor');
-            const titleEl = document.getElementById('gradient-editor-title');
-
-            // Compute elevation range from DEM stats
-            const mean = demRenderer.settings.mean || 0;
-            const stdDev = demRenderer.settings.stdDev || 1;
-            const stdDevMult = demRenderer.settings.stdDevMult || 3.0;
-            const minZ = mean - stdDevMult * stdDev;
-            const maxZ = mean + stdDevMult * stdDev;
-
-            titleEl.textContent = `Elevation Color Gradient (${minZ.toFixed(0)}m to ${maxZ.toFixed(0)}m)`;
-
-            handlers.forEach(handler => {
-                const position = handler.getPosition(); // 0-100%
-                const elevation = minZ + (position / 100) * (maxZ - minZ);
-
-                const label = document.createElement('div');
-                label.className = 'temp-label';
-                label.textContent = `${elevation.toFixed(0)}m`;
-                label.style.left = `${position}%`;
-                label.style.top = '';
-
-                editorEl.appendChild(label);
-            });
-        }
-
-        /**
-         * Restore the default volume gradient in grapick
-         */
-        function restoreVolumeGradient() {
-            if (!grapickInstance || !APP.defaultVolumeGradient) return;
-
-            APP.activeGradientMode = 'volume';
-            APP.activeDEMRenderer = null;
-
-            grapickInstance.setValue(APP.defaultVolumeGradient);
-            updateTemperatureLabels();
-        }
-
-        function updateGradient() {
-            if (APP.activeGradientMode === 'dem' && APP.activeDEMRenderer) {
-                // Route gradient changes to the active DEM renderer
-                updateElevationLabels(APP.activeDEMRenderer);
-
-                // Convert grapick handlers to DEM stops (position 0-1)
-                const handlers = grapickInstance.getHandlers();
-                const stops = handlers.map(h => ({
-                    position: h.getPosition() / 100,
-                    color: '#' + new THREE.Color(h.getColor()).getHexString()
-                }));
-                APP.activeDEMRenderer.setGradientStops(stops);
-                return;
-            }
-
-            // Default: volume mode
-            updateTemperatureLabels();
-
-            // Update gradient texture
-            const updatedTexture = createGradientTexture();
-
-            // Apply to volume renderer materials
-            if (APP.volumeRenderer) {
-                if (APP.volumeRenderer.materialPlanar) {
-                    APP.volumeRenderer.materialPlanar.uniforms.gradientMap.value = updatedTexture;
-                }
-                if (APP.volumeRenderer.materialSpherical) {
-                    APP.volumeRenderer.materialSpherical.uniforms.gradientMap.value = updatedTexture;
-                }
-            }
-        }
-
-        // Expose gradient/label functions for bridge modules
-        APP.loadGradientForDEM = loadGradientForDEM;
-        APP.restoreVolumeGradient = restoreVolumeGradient;
-        APP.updateTemperatureLabels = updateTemperatureLabels;
 
         // ====================================================================
         // VOLUME RENDERER
