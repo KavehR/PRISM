@@ -1,0 +1,122 @@
+/**
+ * CornerLabels.js — Shared 3D CSS2DObject corner labels that show
+ * geographic coordinates at the four corners of the volume box.
+ *
+ * Used by both prism-app.html and spin-off generated HTML.
+ *
+ * @license MIT
+ */
+
+import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
+
+export class CornerLabels {
+    /**
+     * @param {Object} APP - Global APP state
+     * @param {Object} viewportManager - ViewportManager instance
+     */
+    constructor(APP, viewportManager) {
+        this.APP = APP;
+        this.vm = viewportManager;
+    }
+
+    /**
+     * Create 4 corner labels and add them to the scene.
+     */
+    create() {
+        const APP = this.APP;
+        APP.cornerLabels.forEach((label) => APP.scene.remove(label));
+        APP.cornerLabels = [];
+
+        ['TL', 'TR', 'BL', 'BR'].forEach((name) => {
+            const div = document.createElement('div');
+            div.className = 'corner-label';
+            div.textContent = 'Loading...';
+            const label = new CSS2DObject(div);
+            label.userData.corner = name;
+            APP.cornerLabels.push(label);
+            APP.scene.add(label);
+        });
+
+        this.update();
+    }
+
+    /**
+     * Update corner label positions and text based on current viewport.
+     * Hides labels in spherical mode.
+     */
+    update() {
+        const APP = this.APP;
+        if (APP.cornerLabels.length === 0) return;
+
+        // Hide in spherical mode
+        if (APP.volumeRenderer && APP.volumeRenderer.projection === 'spherical') {
+            APP.cornerLabels.forEach((l) => (l.visible = false));
+            return;
+        }
+        APP.cornerLabels.forEach((l) => (l.visible = true));
+
+        // Viewport geographic bounds
+        const viewportLonMin = this.vm.xToLon(APP.sourceRegion.offsetX);
+        const viewportLonMax = this.vm.xToLon(APP.sourceRegion.offsetX + APP.sourceRegion.sizeX - 1);
+        const viewportLatMax = this.vm.yToLat(APP.sourceRegion.offsetY);
+        const viewportLatMin = this.vm.yToLat(APP.sourceRegion.offsetY + APP.sourceRegion.sizeY - 1);
+
+        const lonRangeDeg = viewportLonMax - viewportLonMin;
+        const latRangeDeg = viewportLatMax - viewportLatMin;
+        const pixelSizeLon = lonRangeDeg / APP.sourceRegion.sizeX;
+        const pixelSizeLat = latRangeDeg / APP.sourceRegion.sizeY;
+
+        const displayedLonMin = viewportLonMin + APP.fractionalOffsetX * pixelSizeLon;
+        const displayedLonMax = viewportLonMax + APP.fractionalOffsetX * pixelSizeLon;
+        const displayedLatMin = viewportLatMin + APP.fractionalOffsetY * pixelSizeLat;
+        const displayedLatMax = viewportLatMax + APP.fractionalOffsetY * pixelSizeLat;
+
+        // Mesh scaling
+        const geoAR = lonRangeDeg / latRangeDeg;
+        const meshAR = APP.VOLUME_SCALE.x / APP.VOLUME_SCALE.z;
+        let scaleX, scaleZ;
+        if (geoAR > meshAR) {
+            scaleX = APP.VOLUME_SCALE.x;
+            scaleZ = scaleX / geoAR;
+        } else {
+            scaleZ = APP.VOLUME_SCALE.z;
+            scaleX = scaleZ * geoAR;
+        }
+
+        const topY = APP.VOLUME_SCALE.y / 2;
+
+        APP.cornerLabels.forEach((label) => {
+            const c = label.userData.corner;
+            let lon, lat, x, z;
+            if (c === 'TL') {
+                lon = displayedLonMin;
+                lat = displayedLatMax;
+                x = -scaleX / 2;
+                z = -scaleZ / 2;
+            } else if (c === 'TR') {
+                lon = displayedLonMax;
+                lat = displayedLatMax;
+                x = scaleX / 2;
+                z = -scaleZ / 2;
+            } else if (c === 'BL') {
+                lon = displayedLonMin;
+                lat = displayedLatMin;
+                x = -scaleX / 2;
+                z = scaleZ / 2;
+            } else {
+                lon = displayedLonMax;
+                lat = displayedLatMin;
+                x = scaleX / 2;
+                z = scaleZ / 2;
+            }
+
+            label.position.set(x, topY, z);
+            const lonStr = lon >= 0 ? `${lon.toFixed(2)}\u00B0E` : `${Math.abs(lon).toFixed(2)}\u00B0W`;
+            const latStr = lat >= 0 ? `${lat.toFixed(2)}\u00B0N` : `${Math.abs(lat).toFixed(2)}\u00B0S`;
+            label.element.textContent = `${latStr}, ${lonStr}`;
+        });
+
+        // Return displayed bounds for app-specific use (e.g., LassoTool)
+        return { displayedLonMin, displayedLonMax, displayedLatMin, displayedLatMax };
+    }
+}

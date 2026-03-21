@@ -330,7 +330,8 @@
             "./src/app/ViewportManager.js":                 "./src/app/ViewportManager.js?v=1",
             "./src/app/SceneFactory.js":                    "./src/app/SceneFactory.js?v=1",
             "./src/app/ClippingManager.js":                 "./src/app/ClippingManager.js?v=1",
-            "./src/app/GradientManager.js":                 "./src/app/GradientManager.js?v=1"
+            "./src/app/GradientManager.js":                 "./src/app/GradientManager.js?v=1",
+            "./src/app/CornerLabels.js":                    "./src/app/CornerLabels.js?v=1"
         }
     }
     </script>
@@ -364,6 +365,7 @@
         import { createScene } from './src/app/SceneFactory.js';
         import { ClippingManager } from './src/app/ClippingManager.js';
         import { GradientManager } from './src/app/GradientManager.js';
+        import { CornerLabels } from './src/app/CornerLabels.js';
 
         // PRISM History (Undo/Redo)
         import { historyManager } from './src/history/HistoryManager.js';
@@ -849,6 +851,7 @@
         const viewportManager = new ViewportManager(APP);
         const clippingManager = new ClippingManager(APP, viewportManager);
         const gradientManager = new GradientManager(APP);
+        const cornerLabels = new CornerLabels(APP, viewportManager);
 
         // Local aliases so all existing call sites keep working unchanged
         const lonToX = (v) => viewportManager.lonToX(v);
@@ -889,118 +892,13 @@
         // ====================================================================
         // initLabelRenderer — now handled by SceneFactory.createScene()
 
-        function createCornerLabels() {
-            // Remove existing labels
-            APP.cornerLabels.forEach(label => APP.scene.remove(label));
-            APP.cornerLabels = [];
-
-            // Create 4 corner labels (TL, TR, BL, BR)
-            // Positions will be set in updateCornerLabels based on viewport aspect ratio
-            const corners = ['TL', 'TR', 'BL', 'BR'];
-
-            corners.forEach(name => {
-                const div = document.createElement('div');
-                div.className = 'corner-label';
-                div.textContent = 'Loading...';
-
-                const label = new CSS2DObject(div);
-                label.userData.corner = name;
-                APP.cornerLabels.push(label);
-                APP.scene.add(label);
-            });
-
-            updateCornerLabels();
-        }
-
+        // Corner labels — delegated to shared CornerLabels module
+        const createCornerLabels = () => cornerLabels.create();
         function updateCornerLabels() {
-            if (APP.cornerLabels.length === 0) return;
-
-            // Hide labels in spherical mode
-            if (APP.volumeRenderer && APP.volumeRenderer.projection === 'spherical') {
-                APP.cornerLabels.forEach(label => label.visible = false);
-                return;
-            }
-
-            // Show labels in planar mode
-            APP.cornerLabels.forEach(label => label.visible = true);
-
-            // Get viewport bounds in geographic coordinates
-            const viewportLonMin = xToLon(APP.sourceRegion.offsetX);
-            const viewportLonMax = xToLon(APP.sourceRegion.offsetX + APP.sourceRegion.sizeX - 1);
-            const viewportLatMax = yToLat(APP.sourceRegion.offsetY);
-            const viewportLatMin = yToLat(APP.sourceRegion.offsetY + APP.sourceRegion.sizeY - 1);
-
-            // Calculate displayed bounds with fractional offsets
-            const lonRangeDeg = viewportLonMax - viewportLonMin;
-            const latRangeDeg = viewportLatMax - viewportLatMin;
-            const pixelSizeLon = lonRangeDeg / APP.sourceRegion.sizeX;
-            const pixelSizeLat = latRangeDeg / APP.sourceRegion.sizeY;
-
-            const displayedLonMin = viewportLonMin + APP.fractionalOffsetX * pixelSizeLon;
-            const displayedLonMax = viewportLonMax + APP.fractionalOffsetX * pixelSizeLon;
-            const displayedLatMin = viewportLatMin + APP.fractionalOffsetY * pixelSizeLat;
-            const displayedLatMax = viewportLatMax + APP.fractionalOffsetY * pixelSizeLat;
-
-            // Calculate geographic aspect ratio and mesh scaling
-            const geoAspectRatio = lonRangeDeg / latRangeDeg;
-            const meshAspectRatio = APP.VOLUME_SCALE.x / APP.VOLUME_SCALE.z;
-
-            let scaleX, scaleZ;
-            if (geoAspectRatio > meshAspectRatio) {
-                scaleX = APP.VOLUME_SCALE.x;
-                scaleZ = scaleX / geoAspectRatio;
-            } else {
-                scaleZ = APP.VOLUME_SCALE.z;
-                scaleX = scaleZ * geoAspectRatio;
-            }
-
-            // Position labels at TOP of volume (y = VOLUME_SCALE.y / 2)
-            // The mesh is scaled to (1.0, 0.5, 0.5), so after rotation the top is at Y = 0.25
-            const topY = APP.VOLUME_SCALE.y / 2;
-
-            APP.cornerLabels.forEach(label => {
-                const corner = label.userData.corner;
-                let lon, lat, x, z;
-
-                if (corner === 'TL') {
-                    lon = displayedLonMin;
-                    lat = displayedLatMax;
-                    x = -scaleX / 2;
-                    z = -scaleZ / 2;
-                } else if (corner === 'TR') {
-                    lon = displayedLonMax;
-                    lat = displayedLatMax;
-                    x = scaleX / 2;
-                    z = -scaleZ / 2;
-                } else if (corner === 'BL') {
-                    lon = displayedLonMin;
-                    lat = displayedLatMin;
-                    x = -scaleX / 2;
-                    z = scaleZ / 2;
-                } else if (corner === 'BR') {
-                    lon = displayedLonMax;
-                    lat = displayedLatMin;
-                    x = scaleX / 2;
-                    z = scaleZ / 2;
-                }
-
-                // Set position at corner (on top of volume)
-                label.position.set(x, topY, z);
-
-                // Format coordinates
-                const lonStr = lon >= 0 ? `${lon.toFixed(2)}°E` : `${Math.abs(lon).toFixed(2)}°W`;
-                const latStr = lat >= 0 ? `${lat.toFixed(2)}°N` : `${Math.abs(lat).toFixed(2)}°S`;
-                label.element.textContent = `${latStr}, ${lonStr}`;
-            });
-
-            // Update LassoTool geographic bounds so vertex coordinates display in lat/lon format
-            if (APP.lassoTool) {
-                APP.lassoTool.setGeoBounds({
-                    lonMin: displayedLonMin,
-                    lonMax: displayedLonMax,
-                    latMin: displayedLatMin,
-                    latMax: displayedLatMax
-                });
+            const bounds = cornerLabels.update();
+            // App-specific: update LassoTool geographic bounds
+            if (bounds && APP.lassoTool) {
+                APP.lassoTool.setGeoBounds(bounds);
             }
         }
 

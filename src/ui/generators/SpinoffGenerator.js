@@ -411,6 +411,7 @@ ${this._aboutModalCSS()}
             [`${P}app/SceneFactory.js`, `${P}app/SceneFactory.js?v=1`],
             [`${P}app/ClippingManager.js`, `${P}app/ClippingManager.js?v=1`],
             [`${P}app/GradientManager.js`, `${P}app/GradientManager.js?v=1`],
+            [`${P}app/CornerLabels.js`, `${P}app/CornerLabels.js?v=1`],
             [`${P}ui/components/ControlPanel.js`, `${P}ui/components/ControlPanel.js?v=6`],
             [`${P}ui/panels/OutlinerPanel.js`, `${P}ui/panels/OutlinerPanel.js?v=7`],
             [`${P}ui/mixins/DockablePanelMixin.js`, `${P}ui/mixins/DockablePanelMixin.js?v=2`],
@@ -485,7 +486,6 @@ ${this._aboutModalCSS()}
 
         let code = `
         import * as THREE from 'three';
-        import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 
         import { createLogger, setLogLevel, LogLevel } from '${P}utils/Logger.js';
         import { eventBus } from '${P}utils/EventBus.js';
@@ -500,6 +500,7 @@ ${this._aboutModalCSS()}
         import { createScene } from '${P}app/SceneFactory.js';
         import { ClippingManager } from '${P}app/ClippingManager.js';
         import { GradientManager } from '${P}app/GradientManager.js';
+        import { CornerLabels } from '${P}app/CornerLabels.js';
 
         import { projectManager, ProjectEvents } from '${P}project/ProjectManager.js';
         import { Dataset, DataSpec, DatasetEvents } from '${P}project/Dataset.js';
@@ -1118,58 +1119,11 @@ ${
     _cornerLabels() {
         return `
         // ====================================================================
-        // CORNER LABELS (3D CSS2DObjects that follow the grid corners)
+        // CORNER LABELS (shared CornerLabels module)
         // ====================================================================
-        function createCornerLabels() {
-            APP.cornerLabels.forEach(label => APP.scene.remove(label));
-            APP.cornerLabels = [];
-            ['TL', 'TR', 'BL', 'BR'].forEach(name => {
-                const div = document.createElement('div');
-                div.className = 'corner-label';
-                div.textContent = 'Loading...';
-                const label = new CSS2DObject(div);
-                label.userData.corner = name;
-                APP.cornerLabels.push(label);
-                APP.scene.add(label);
-            });
-            updateCornerLabels();
-        }
-
-        function updateCornerLabels() {
-            if (APP.cornerLabels.length === 0) return;
-            if (APP.currentProjection === 'spherical') {
-                APP.cornerLabels.forEach(l => l.visible = false);
-                return;
-            }
-            APP.cornerLabels.forEach(l => l.visible = true);
-
-            const lonMin = xToLon(APP.sourceRegion.offsetX);
-            const lonMax = xToLon(APP.sourceRegion.offsetX + APP.sourceRegion.sizeX - 1);
-            const latMax = yToLat(APP.sourceRegion.offsetY);
-            const latMin = yToLat(APP.sourceRegion.offsetY + APP.sourceRegion.sizeY - 1);
-
-            const lonRange = lonMax - lonMin;
-            const latRange = latMax - latMin;
-            const geoAR = lonRange / latRange;
-            const meshAR = APP.VOLUME_SCALE.x / APP.VOLUME_SCALE.z;
-            let scaleX, scaleZ;
-            if (geoAR > meshAR) { scaleX = APP.VOLUME_SCALE.x; scaleZ = scaleX / geoAR; }
-            else { scaleZ = APP.VOLUME_SCALE.z; scaleX = scaleZ * geoAR; }
-            const topY = APP.VOLUME_SCALE.y / 2;
-
-            APP.cornerLabels.forEach(label => {
-                const c = label.userData.corner;
-                let lon, lat, x, z;
-                if (c === 'TL') { lon = lonMin; lat = latMax; x = -scaleX/2; z = -scaleZ/2; }
-                else if (c === 'TR') { lon = lonMax; lat = latMax; x = scaleX/2; z = -scaleZ/2; }
-                else if (c === 'BL') { lon = lonMin; lat = latMin; x = -scaleX/2; z = scaleZ/2; }
-                else { lon = lonMax; lat = latMin; x = scaleX/2; z = scaleZ/2; }
-                label.position.set(x, topY, z);
-                const lonStr = lon >= 0 ? lon.toFixed(2) + '\\u00B0E' : Math.abs(lon).toFixed(2) + '\\u00B0W';
-                const latStr = lat >= 0 ? lat.toFixed(2) + '\\u00B0N' : Math.abs(lat).toFixed(2) + '\\u00B0S';
-                label.element.textContent = latStr + ', ' + lonStr;
-            });
-        }
+        const cornerLabelsManager = new CornerLabels(APP, viewportManager);
+        const createCornerLabels = () => cornerLabelsManager.create();
+        const updateCornerLabels = () => cornerLabelsManager.update();
 `;
     }
 
