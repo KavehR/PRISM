@@ -131,12 +131,21 @@ Automated tests verify structural correctness (folders, controls, panels exist w
 - See memory file `history_dem.md` for detailed session history and UV pipeline documentation
 
 ## Spin-off Pipeline
-- Phase 1 (panel): DONE. Phase 2 (live synced controls): DONE. Phase 2.5 (live preview): DONE. Phase 3 (HTML generator): DONE (functional, needs polish).
+- Phase 1-3: DONE. Phase 4 (architecture refactor): DONE.
 - Generator: `src/ui/generators/SpinoffGenerator.js` — assembles standalone HTML from config
 - Publish endpoint: `api/publish-spinoff.php` — saves to `programs/` directory, returns URL
 - Flow: Generate → POST to PHP → file saved → new tab opens at published URL
 - Supports: Coastlines, DEM (GEBCO with proper mosaic scaling), Tracking (timeline/tooltip), Volume (binary data + 3D texture)
 - See memory file `history_spinoff.md` for details
+
+## Shared App Modules (`src/app/`)
+Both prism-app.html and spin-offs import the same shared modules — zero code duplication:
+- `ViewportManager.js` — viewport state, coordinate helpers, texture creation, mesh scaling, keyboard nav, zoom
+- `SceneFactory.js` — Three.js scene/cameras/renderer/controls/lighting/grid/resize
+- `ClippingManager.js` — clipping state, geographic↔normalized conversion, uniform propagation, projection cache, UI folder
+- `GradientManager.js` — grapick editor, gradient texture (THREE.Color.lerpColors), labels, mode switching, drag/resize
+- `CornerLabels.js` — 4 CSS2DObject corner labels with geographic coordinates
+- `LayerSync.js` — coastline/DEM/tracking viewport sync, DEM positioning/zoom/clipping
 
 ## Panel Font Sizes
 - Global +2px bump via CSS rules in prism-app.html `<style>` block (targets `.prism-panel`, `.spinoff-panel`, etc.)
