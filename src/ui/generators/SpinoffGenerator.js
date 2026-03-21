@@ -408,6 +408,8 @@ ${this._aboutModalCSS()}
         // Always needed
         const modules = [
             [`${P}app/ViewportManager.js`, `${P}app/ViewportManager.js?v=1`],
+            [`${P}app/SceneFactory.js`, `${P}app/SceneFactory.js?v=1`],
+            [`${P}app/ClippingManager.js`, `${P}app/ClippingManager.js?v=1`],
             [`${P}ui/components/ControlPanel.js`, `${P}ui/components/ControlPanel.js?v=6`],
             [`${P}ui/panels/OutlinerPanel.js`, `${P}ui/panels/OutlinerPanel.js?v=7`],
             [`${P}ui/mixins/DockablePanelMixin.js`, `${P}ui/mixins/DockablePanelMixin.js?v=2`],
@@ -482,8 +484,7 @@ ${this._aboutModalCSS()}
 
         let code = `
         import * as THREE from 'three';
-        import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-        import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
+        import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 
         import { createLogger, setLogLevel, LogLevel } from '${P}utils/Logger.js';
         import { eventBus } from '${P}utils/EventBus.js';
@@ -495,6 +496,8 @@ ${this._aboutModalCSS()}
         import { applyDockableBehavior } from '${P}ui/mixins/DockablePanelMixin.js';
         import { createBridgeForDataset, syncGlobalControls } from '${P}ui/bridges/ControlBridges.js';
         import { ViewportManager } from '${P}app/ViewportManager.js';
+        import { createScene } from '${P}app/SceneFactory.js';
+        import { ClippingManager } from '${P}app/ClippingManager.js';
 
         import { projectManager, ProjectEvents } from '${P}project/ProjectManager.js';
         import { Dataset, DataSpec, DatasetEvents } from '${P}project/Dataset.js';
@@ -575,7 +578,7 @@ ${hasTracking ? '            additionalTracking: []\n' : ''}        });
     }
 
     // ========================================================================
-    // CLIPPING FUNCTIONS (minimal)
+    // CLIPPING (shared ClippingManager module)
     // ========================================================================
     _clippingFunctions(config) {
         const clip = config.globalSettings?.clipping || {};
@@ -585,98 +588,32 @@ ${hasTracking ? '            additionalTracking: []\n' : ''}        });
         const cn = clip.north ?? 90;
         return `
         // ====================================================================
-        // CLIPPING
+        // CLIPPING (shared ClippingManager)
         // ====================================================================
-        function initClipping() {
-            APP.clipping = {
-                values: [0, 0, 0, 1, 1, 1],
-                userWest: ${cw}, userEast: ${ce}, userSouth: ${cs}, userNorth: ${cn},
-                topDepth: -5, bottomDepth: 2815,
-                enableVolume: true, enableGEBCO: true, enableVGG: true, enableCoastlines: true
-            };
-        }
-        APP.updateClippingUniforms = function() {
-            const vals = APP.clipping.values;
-            const noClip = [0, 0, 0, 1, 1, 1];
-
-            // Volume renderer
-            if (APP.volumeRenderer) {
-                const vvals = APP.clipping.enableVolume ? vals : noClip;
-                [APP.volumeRenderer.materialPlanar, APP.volumeRenderer.materialSpherical].forEach(mat => {
-                    if (mat && mat.uniforms.clippingValues) mat.uniforms.clippingValues.value = vvals;
-                });
-            }
-
-            // DEM renderers — use absolute geographic bounds
-            const geo = {
-                west: APP.clipping.userWest,
-                east: APP.clipping.userEast,
-                south: APP.clipping.userSouth,
-                north: APP.clipping.userNorth
-            };
-            if (APP.demRendererGEBCO) APP.demRendererGEBCO.setGeoClipping(geo);
-        };
+        const clippingManager = new ClippingManager(APP, viewportManager);
+        // Apply config clipping values
+        APP.clipping.west = ${cw}; APP.clipping.east = ${ce};
+        APP.clipping.south = ${cs}; APP.clipping.north = ${cn};
+        APP.clipping.userWest = ${cw}; APP.clipping.userEast = ${ce};
+        APP.clipping.userSouth = ${cs}; APP.clipping.userNorth = ${cn};
 `;
     }
 
     // ========================================================================
-    // SCENE SETUP (Three.js boilerplate)
+    // SCENE SETUP (shared SceneFactory module)
     // ========================================================================
     _sceneSetup(config) {
         const cam = config.globalSettings?.camera;
-        const cx = cam?.x ?? 0;
-        const cy = cam?.y ?? 0.6;
-        const cz = cam?.z ?? 1.2;
+        const cx = cam?.x ?? 2;
+        const cy = cam?.y ?? 1.5;
+        const cz = cam?.z ?? 2;
         return `
         // ====================================================================
-        // THREE.JS SCENE SETUP
+        // THREE.JS SCENE SETUP (shared SceneFactory)
         // ====================================================================
-        function initScene() {
-            APP.scene = new THREE.Scene();
-            APP.scene.background = new THREE.Color(0x0c0c1d);
-
-            APP.camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.01, 100);
-            APP.camera.position.set(${cx}, ${cy}, ${cz});
-
-            APP.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-            APP.renderer.setPixelRatio(window.devicePixelRatio);
-            const container = document.getElementById('canvas-container');
-            APP.renderer.setSize(container.clientWidth, container.clientHeight);
-            container.appendChild(APP.renderer.domElement);
-
-            APP.labelRenderer = new CSS2DRenderer();
-            APP.labelRenderer.setSize(container.clientWidth, container.clientHeight);
-            APP.labelRenderer.domElement.style.cssText = 'position: absolute; top: 0; left: 0; pointer-events: none;';
-            container.appendChild(APP.labelRenderer.domElement);
-
-            APP.controls = new OrbitControls(APP.camera, APP.renderer.domElement);
-            APP.controls.enableDamping = true;
-            APP.controls.dampingFactor = 0.05;
-            APP.controls.minDistance = 0;
-            APP.controls.maxDistance = 10;
-
-            // Lighting
-            const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
-            APP.scene.add(ambientLight);
-            const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
-            dirLight.position.set(5, 10, 7);
-            APP.scene.add(dirLight);
-
-            // Grid helper
-            const grid = new THREE.GridHelper(2, 10, 0x333355, 0x222244);
-            APP.scene.add(grid);
-
-            window.addEventListener('resize', onWindowResize);
-        }
-
-        function onWindowResize() {
-            const container = document.getElementById('canvas-container');
-            const w = container.clientWidth, h = container.clientHeight;
-            APP.camera.aspect = w / h;
-            APP.camera.updateProjectionMatrix();
-            APP.renderer.setSize(w, h);
-            APP.labelRenderer.setSize(w, h);
-        }
+        const { onWindowResize } = createScene(APP, 'canvas-container', {
+            cameraPosition: [${cx}, ${cy}, ${cz}]
+        });
 `;
     }
 
@@ -979,7 +916,7 @@ ${hasTracking ? '            additionalTracking: []\n' : ''}        });
         // CONTROL PANEL
         // ====================================================================
         function initControlPanel() {
-            initClipping();
+            // Clipping already initialized by ClippingManager at module scope
 
             APP.controlPanel = new ControlPanel({ title: 'Visualization Controls' });
             APP.controlPanel.mount(document.body);
@@ -1012,54 +949,16 @@ ${hasTracking ? '            additionalTracking: []\n' : ''}        });
                 if (APP.demRendererGEBCO) APP.demRendererGEBCO.setProjection(mode);
                 if (APP.trackingRenderer) APP.trackingRenderer.setProjection(mode);
                 // Recalculate clipping for new projection mode
-                updateClippingFromGeo();
+                clippingManager.updateFromGeo();
                 log.info('Projection changed to:', mode);
             });
 
-            // Geographic Clipping folder with sync checkbox
-            const clipFolder = APP.controlPanel.addFolder('Geographic Clipping', false);
-            clipFolder.setHeaderCheckbox(true, (checked) => {
-                // Checkbox enables sync of clipping values across all datasets
-                APP.clipping.enableVolume = checked;
-                APP.clipping.enableGEBCO = checked;
-                APP.clipping.enableVGG = checked;
-                APP.clipping.enableCoastlines = checked;
-                updateClippingFromGeo();
-            });
-            const updateClippingFromGeo = () => {
-                const lonMin = xToLon(APP.sourceRegion.offsetX);
-                const lonMax = xToLon(APP.sourceRegion.offsetX + APP.sourceRegion.sizeX - 1);
-                const latMax = yToLat(APP.sourceRegion.offsetY);
-                const latMin = yToLat(APP.sourceRegion.offsetY + APP.sourceRegion.sizeY - 1);
-                if (APP.currentProjection === 'planar') {
-                    APP.clipping.values[0] = Math.max(0, Math.min(1, (APP.clipping.userWest - lonMin) / (lonMax - lonMin)));
-                    APP.clipping.values[3] = Math.max(0, Math.min(1, (APP.clipping.userEast - lonMin) / (lonMax - lonMin)));
-                    APP.clipping.values[1] = Math.max(0, Math.min(1, (latMax - APP.clipping.userNorth) / (latMax - latMin)));
-                    APP.clipping.values[4] = Math.max(0, Math.min(1, (latMax - APP.clipping.userSouth) / (latMax - latMin)));
-                } else {
-                    APP.clipping.values[0] = (APP.clipping.userWest + 180) / 360;
-                    APP.clipping.values[3] = (APP.clipping.userEast + 180) / 360;
-                    APP.clipping.values[1] = (90 - APP.clipping.userNorth) / 180;
-                    APP.clipping.values[4] = (90 - APP.clipping.userSouth) / 180;
-                }
-                APP.clipping.values[2] = (APP.clipping.topDepth + 5) / 2820;
-                APP.clipping.values[5] = (APP.clipping.bottomDepth + 5) / 2820;
-                APP.updateClippingUniforms();
-            };
-            const cw = APP.clipping.userWest, ce = APP.clipping.userEast;
-            const cs = APP.clipping.userSouth, cn = APP.clipping.userNorth;
-            clipFolder.addSlider('West (°)', -180, 180, 0.1, cw, (v) => { APP.clipping.userWest = v; updateClippingFromGeo(); }, (v) => v.toFixed(2) + '°');
-            clipFolder.addSlider('East (°)', -180, 180, 0.1, ce, (v) => { APP.clipping.userEast = v; updateClippingFromGeo(); }, (v) => v.toFixed(2) + '°');
-            clipFolder.addSlider('South (°)', -90, 90, 0.1, cs, (v) => { APP.clipping.userSouth = v; updateClippingFromGeo(); }, (v) => v.toFixed(2) + '°');
-            clipFolder.addSlider('North (°)', -90, 90, 0.1, cn, (v) => { APP.clipping.userNorth = v; updateClippingFromGeo(); }, (v) => v.toFixed(2) + '°');
-            clipFolder.addSlider('Top Depth (km)', -5, 2815, 10, -5, (v) => { APP.clipping.topDepth = v; updateClippingFromGeo(); }, (v) => v.toFixed(0) + ' km');
-            clipFolder.addSlider('Bottom Depth (km)', -5, 2815, 10, 2815, (v) => { APP.clipping.bottomDepth = v; updateClippingFromGeo(); }, (v) => v.toFixed(0) + ' km');
-            clipFolder.addButton('Reset Clipping', () => {
-                APP.clipping.userWest = -180; APP.clipping.userEast = 180;
-                APP.clipping.userSouth = -90; APP.clipping.userNorth = 90;
-                APP.clipping.topDepth = -5; APP.clipping.bottomDepth = 2815;
-                APP.clipping.values = [0, 0, 0, 1, 1, 1];
-                APP.updateClippingUniforms();
+            // Geographic Clipping folder — shared ClippingManager
+            clippingManager.createFolder(APP.controlPanel, {
+                initialWest: APP.clipping.west,
+                initialEast: APP.clipping.east,
+                initialSouth: APP.clipping.south,
+                initialNorth: APP.clipping.north,
             });
 
             // Outliner
@@ -1602,7 +1501,7 @@ ${hasVolume ? '            if (APP.volumeRenderer) APP.volumeRenderer.update(0);
         // ====================================================================
         async function initialize() {
             log.info('Initializing spin-off...');
-            initScene();
+            // Scene already created by createScene() at module scope
             initControlPanel();
 ${hasDEM || hasVolume ? '            initGradientEditor();\n' : ''}
 ${hasVolume ? '            initVolumeRenderer();\n' : ''}${hasCoast ? '            await initCoastlineRenderer();\n' : ''}${hasDEM ? '            await initDEMRenderers();\n' : ''}${

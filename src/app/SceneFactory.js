@@ -1,0 +1,125 @@
+/**
+ * SceneFactory.js — Shared Three.js scene, cameras, renderer, lighting, and resize.
+ *
+ * Used by both prism-app.html and spin-off generated HTML so that scene
+ * setup is never duplicated.
+ *
+ * @license MIT
+ */
+
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js';
+import { createLogger } from '../utils/Logger.js';
+
+const log = createLogger('SceneFactory');
+
+/**
+ * Default scene configuration.
+ */
+const DEFAULTS = {
+    background: 0x0a0a15,
+    fov: 60,
+    near: 0.1,
+    far: 100,
+    cameraPosition: [2, 1.5, 2],
+    frustumSize: 2,
+    ambientColor: 0x404040,
+    dirLightColor: 0xffffff,
+    dirLightIntensity: 0.8,
+    dirLightPosition: [1, 1, 1],
+    gridSize: 2,
+    gridDivisions: 10,
+    gridColor1: 0x333355,
+    gridColor2: 0x222244,
+    dampingFactor: 0.05,
+};
+
+/**
+ * Create the full Three.js scene, cameras, renderer, controls, lighting, and grid.
+ *
+ * @param {Object} APP - The global APP state object
+ * @param {string} containerId - DOM id of the canvas container (default 'canvas-container')
+ * @param {Object} [opts] - Override any DEFAULTS key
+ * @returns {{ onWindowResize: Function }} Handles returned for external wiring
+ */
+export function createScene(APP, containerId = 'canvas-container', opts = {}) {
+    const cfg = { ...DEFAULTS, ...opts };
+    const container = document.getElementById(containerId);
+
+    // ── Scene ────────────────────────────────────────────────────────
+    APP.scene = new THREE.Scene();
+    APP.scene.background = new THREE.Color(cfg.background);
+
+    // ── Cameras ──────────────────────────────────────────────────────
+    const aspect = container.clientWidth / container.clientHeight;
+
+    APP.perspCamera = new THREE.PerspectiveCamera(cfg.fov, aspect, cfg.near, cfg.far);
+    APP.perspCamera.position.set(...cfg.cameraPosition);
+
+    const fs = cfg.frustumSize;
+    APP.orthoCamera = new THREE.OrthographicCamera(
+        (-fs * aspect) / 2,
+        (fs * aspect) / 2,
+        fs / 2,
+        -fs / 2,
+        cfg.near,
+        cfg.far
+    );
+    APP.orthoCamera.position.set(...cfg.cameraPosition);
+
+    APP.camera = APP.perspCamera;
+
+    // ── WebGL Renderer ───────────────────────────────────────────────
+    APP.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    APP.renderer.setPixelRatio(window.devicePixelRatio);
+    APP.renderer.setSize(container.clientWidth, container.clientHeight);
+    APP.renderer.localClippingEnabled = true;
+    container.appendChild(APP.renderer.domElement);
+
+    // ── CSS2D Label Renderer ─────────────────────────────────────────
+    APP.labelRenderer = new CSS2DRenderer();
+    APP.labelRenderer.setSize(container.clientWidth, container.clientHeight);
+    APP.labelRenderer.domElement.style.cssText = 'position: absolute; top: 0; left: 0; pointer-events: none;';
+    container.appendChild(APP.labelRenderer.domElement);
+
+    // ── OrbitControls ────────────────────────────────────────────────
+    APP.controls = new OrbitControls(APP.camera, APP.renderer.domElement);
+    APP.controls.enableDamping = true;
+    APP.controls.dampingFactor = cfg.dampingFactor;
+    APP.controls.minDistance = 0;
+
+    // ── Lighting ─────────────────────────────────────────────────────
+    APP.scene.add(new THREE.AmbientLight(cfg.ambientColor));
+    const dirLight = new THREE.DirectionalLight(cfg.dirLightColor, cfg.dirLightIntensity);
+    dirLight.position.set(...cfg.dirLightPosition);
+    APP.scene.add(dirLight);
+
+    // ── Grid ─────────────────────────────────────────────────────────
+    const grid = new THREE.GridHelper(cfg.gridSize, cfg.gridDivisions, cfg.gridColor1, cfg.gridColor2);
+    APP.scene.add(grid);
+
+    // ── Resize handler ───────────────────────────────────────────────
+    function onWindowResize() {
+        const w = container.clientWidth;
+        const h = container.clientHeight;
+        const a = w / h;
+
+        APP.perspCamera.aspect = a;
+        APP.perspCamera.updateProjectionMatrix();
+
+        APP.orthoCamera.left = (-fs * a) / 2;
+        APP.orthoCamera.right = (fs * a) / 2;
+        APP.orthoCamera.top = fs / 2;
+        APP.orthoCamera.bottom = -fs / 2;
+        APP.orthoCamera.updateProjectionMatrix();
+
+        APP.renderer.setSize(w, h);
+        APP.labelRenderer.setSize(w, h);
+    }
+
+    window.addEventListener('resize', onWindowResize);
+
+    log.info('Scene created');
+    return { onWindowResize };
+}

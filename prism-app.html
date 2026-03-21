@@ -327,7 +327,9 @@
             "./src/ui/panels/OutlinerPanel.js":             "./src/ui/panels/OutlinerPanel.js?v=7",
             "./src/rendering/renderers/TrackingRenderer.js":"./src/rendering/renderers/TrackingRenderer.js?v=7",
             "./src/ui/panels/SpinoffPanel.js":              "./src/ui/panels/SpinoffPanel.js?v=11",
-            "./src/app/ViewportManager.js":                 "./src/app/ViewportManager.js?v=1"
+            "./src/app/ViewportManager.js":                 "./src/app/ViewportManager.js?v=1",
+            "./src/app/SceneFactory.js":                    "./src/app/SceneFactory.js?v=1",
+            "./src/app/ClippingManager.js":                 "./src/app/ClippingManager.js?v=1"
         }
     }
     </script>
@@ -358,6 +360,8 @@
         import { applyDockableBehavior } from './src/ui/mixins/DockablePanelMixin.js';
         import { createBridgeForDataset, syncGlobalControls } from './src/ui/bridges/ControlBridges.js';
         import { ViewportManager } from './src/app/ViewportManager.js';
+        import { createScene } from './src/app/SceneFactory.js';
+        import { ClippingManager } from './src/app/ClippingManager.js';
 
         // PRISM History (Undo/Redo)
         import { historyManager } from './src/history/HistoryManager.js';
@@ -516,11 +520,10 @@
                 await sleep(200);
 
                 splash.setProgress(20, 'Creating renderer...');
-                initRenderer();
+                // Scene, cameras, renderer, controls, lighting handled by SceneFactory (module scope)
                 await sleep(100);
 
                 splash.setProgress(35, 'Setting up scene...');
-                initScene();
                 await sleep(100);
 
                 splash.setProgress(50, 'Creating gradient textures...');
@@ -842,6 +845,7 @@
         // VIEWPORT MANAGER (shared module — used by prism-app and spin-offs)
         // ====================================================================
         const viewportManager = new ViewportManager(APP);
+        const clippingManager = new ClippingManager(APP, viewportManager);
 
         // Local aliases so all existing call sites keep working unchanged
         const lonToX = (v) => viewportManager.lonToX(v);
@@ -853,194 +857,15 @@
         // CLIPPING SYNC FUNCTIONS
         // ====================================================================
 
-        /**
-         * Set planar clipping slider ranges to match current viewport extents.
-         * Called when viewport changes (zoom, navigation) or when switching to planar mode.
-         */
-        function setPlanarClippingToViewport() {
-            if (!APP.controlPanel || APP.currentProjection !== 'planar') return;
+        // ── Clipping functions — delegated to shared ClippingManager ──────
+        const setPlanarClippingToViewport = () => clippingManager.setPlanarClippingToViewport();
+        const setSphericalClippingToGlobal = () => clippingManager.setSphericalClippingToGlobal();
+        const syncSphericalClippingFromPlanarViewport = () => clippingManager.syncSphericalFromPlanarViewport();
+        const restoreClippingFromCache = (p) => clippingManager.restoreFromCache(p);
+        const saveClippingToCache = (p) => clippingManager.saveToCache(p);
 
-            // Get current viewport bounds in geographic coordinates
-            const lonMin = xToLon(APP.sourceRegion.offsetX);
-            const lonMax = xToLon(APP.sourceRegion.offsetX + APP.sourceRegion.sizeX - 1);
-            const latMax = yToLat(APP.sourceRegion.offsetY);
-            const latMin = yToLat(APP.sourceRegion.offsetY + APP.sourceRegion.sizeY - 1);
-
-            // Set clipping values to viewport bounds (keep full -180/180 range)
-            APP.controlPanel.setValue('West (°)', lonMin);
-            APP.controlPanel.setValue('East (°)', lonMax);
-            APP.controlPanel.setValue('South (°)', latMin);
-            APP.controlPanel.setValue('North (°)', latMax);
-
-            // Update clipping values to full viewport (no clipping)
-            if (APP.clipping) {
-                APP.clipping.west = lonMin;
-                APP.clipping.east = lonMax;
-                APP.clipping.north = latMax;
-                APP.clipping.south = latMin;
-                // Convert to normalized 0-1 for shader
-                APP.clipping.values[0] = 0.0;  // minX (west)
-                APP.clipping.values[3] = 1.0;  // maxX (east)
-                APP.clipping.values[1] = 0.0;  // minY (north in texture coords)
-                APP.clipping.values[4] = 1.0;  // maxY (south in texture coords)
-                updateClippingUniforms();
-            }
-
-            // Update planar cache
-            APP.projectionCache.planar.clippingWest = lonMin;
-            APP.projectionCache.planar.clippingEast = lonMax;
-            APP.projectionCache.planar.clippingNorth = latMax;
-            APP.projectionCache.planar.clippingSouth = latMin;
-
-            log.info('Planar clipping set to viewport:', {
-                lon: `${lonMin.toFixed(2)}° to ${lonMax.toFixed(2)}°`,
-                lat: `${latMin.toFixed(2)}° to ${latMax.toFixed(2)}°`
-            });
-        }
-
-        /**
-         * Set spherical clipping slider ranges to global extents.
-         * Called when switching to spherical mode.
-         */
-        function setSphericalClippingToGlobal() {
-            if (!APP.controlPanel) return;
-
-            // Restore global slider ranges
-            APP.controlPanel.setSliderRange('West (°)', -180, 180);
-            APP.controlPanel.setSliderRange('East (°)', -180, 180);
-            APP.controlPanel.setSliderRange('South (°)', -90, 90);
-            APP.controlPanel.setSliderRange('North (°)', -90, 90);
-
-            log.info('Spherical clipping ranges set to global');
-        }
-
-        /**
-         * Sync spherical clipping bounds to match the current planar viewport.
-         * Called when switching from planar to spherical mode.
-         */
-        function syncSphericalClippingFromPlanarViewport() {
-            // Get current viewport bounds in geographic coordinates
-            const lonMin = xToLon(APP.sourceRegion.offsetX);
-            const lonMax = xToLon(APP.sourceRegion.offsetX + APP.sourceRegion.sizeX - 1);
-            const latMax = yToLat(APP.sourceRegion.offsetY);
-            const latMin = yToLat(APP.sourceRegion.offsetY + APP.sourceRegion.sizeY - 1);
-
-            // Update spherical cache to match planar viewport
-            APP.projectionCache.spherical.clippingWest = Math.max(-180.0, Math.min(180.0, lonMin));
-            APP.projectionCache.spherical.clippingEast = Math.max(-180.0, Math.min(180.0, lonMax));
-            APP.projectionCache.spherical.clippingNorth = Math.max(-90.0, Math.min(90.0, latMax));
-            APP.projectionCache.spherical.clippingSouth = Math.max(-90.0, Math.min(90.0, latMin));
-
-            log.info('Synced spherical clipping from planar viewport:', {
-                lon: `${lonMin.toFixed(2)}° to ${lonMax.toFixed(2)}°`,
-                lat: `${latMin.toFixed(2)}° to ${latMax.toFixed(2)}°`
-            });
-        }
-
-        /**
-         * Restore clipping values from projection cache and update UI.
-         * Called when switching projection modes.
-         */
-        function restoreClippingFromCache(projection) {
-            if (!APP.controlPanel || !APP.clipping) return;
-
-            const cache = APP.projectionCache[projection];
-
-            // Update UI sliders
-            APP.controlPanel.setValue('West (°)', cache.clippingWest);
-            APP.controlPanel.setValue('East (°)', cache.clippingEast);
-            APP.controlPanel.setValue('South (°)', cache.clippingSouth);
-            APP.controlPanel.setValue('North (°)', cache.clippingNorth);
-            APP.controlPanel.setValue('Top Depth (km)', cache.clippingTopDepth);
-            APP.controlPanel.setValue('Bottom Depth (km)', cache.clippingBottomDepth);
-
-            // Update clipping state
-            APP.clipping.west = cache.clippingWest;
-            APP.clipping.east = cache.clippingEast;
-            APP.clipping.north = cache.clippingNorth;
-            APP.clipping.south = cache.clippingSouth;
-            APP.clipping.topDepth = cache.clippingTopDepth;
-            APP.clipping.bottomDepth = cache.clippingBottomDepth;
-            APP.clipping.userWest = cache.clippingWest;
-            APP.clipping.userEast = cache.clippingEast;
-            APP.clipping.userSouth = cache.clippingSouth;
-            APP.clipping.userNorth = cache.clippingNorth;
-
-            // Convert to normalized values for shader
-            if (projection === 'planar') {
-                // In planar mode, normalize relative to viewport
-                const lonMin = xToLon(APP.sourceRegion.offsetX);
-                const lonMax = xToLon(APP.sourceRegion.offsetX + APP.sourceRegion.sizeX - 1);
-                const latMax = yToLat(APP.sourceRegion.offsetY);
-                const latMin = yToLat(APP.sourceRegion.offsetY + APP.sourceRegion.sizeY - 1);
-
-                APP.clipping.values[0] = (cache.clippingWest - lonMin) / (lonMax - lonMin);
-                APP.clipping.values[3] = (cache.clippingEast - lonMin) / (lonMax - lonMin);
-                APP.clipping.values[1] = (latMax - cache.clippingNorth) / (latMax - latMin);
-                APP.clipping.values[4] = (latMax - cache.clippingSouth) / (latMax - latMin);
-            } else {
-                // In spherical mode, normalize relative to global extents
-                APP.clipping.values[0] = (cache.clippingWest + 180) / 360;
-                APP.clipping.values[3] = (cache.clippingEast + 180) / 360;
-                APP.clipping.values[1] = (90 - cache.clippingNorth) / 180;
-                APP.clipping.values[4] = (90 - cache.clippingSouth) / 180;
-            }
-
-            APP.clipping.values[2] = cache.clippingTopDepth / 2815.5;
-            APP.clipping.values[5] = cache.clippingBottomDepth / 2815.5;
-
-            updateClippingUniforms();
-
-            log.debug('Restored clipping from cache:', { projection, cache });
-        }
-
-        /**
-         * Save current clipping values to projection cache.
-         */
-        function saveClippingToCache(projection) {
-            if (!APP.clipping) return;
-
-            const cache = APP.projectionCache[projection];
-            cache.clippingWest = APP.clipping.west;
-            cache.clippingEast = APP.clipping.east;
-            cache.clippingNorth = APP.clipping.north;
-            cache.clippingSouth = APP.clipping.south;
-            cache.clippingTopDepth = APP.clipping.topDepth;
-            cache.clippingBottomDepth = APP.clipping.bottomDepth;
-        }
-
-        /**
-         * Update clipping uniforms on volume renderer materials.
-         */
-        function updateClippingUniforms() {
-            const vals = APP.clipping.values;
-            const noClip = [0, 0, 0, 1, 1, 1];
-
-            // Volume renderer
-            if (APP.volumeRenderer) {
-                const vvals = APP.clipping.enableVolume ? vals : noClip;
-                [APP.volumeRenderer.materialPlanar, APP.volumeRenderer.materialSpherical].forEach(mat => {
-                    if (mat && mat.uniforms.clippingValues) {
-                        mat.uniforms.clippingValues.value = vvals;
-                    }
-                });
-            }
-
-            // DEM renderers — use absolute geographic bounds (not viewport-relative)
-            const geo = {
-                west: APP.clipping.userWest,
-                east: APP.clipping.userEast,
-                south: APP.clipping.userSouth,
-                north: APP.clipping.userNorth
-            };
-            if (APP.demRendererGEBCO) APP.demRendererGEBCO.setGeoClipping(geo);
-            if (APP.demRendererVGG) APP.demRendererVGG.setGeoClipping(geo);
-
-            // Coastline renderer
-            if (APP.coastlineRenderer && APP.coastlineRenderer.material) {
-                // Coastline clipping handled via visibility — no shader uniform yet
-            }
-        }
+        // updateClippingUniforms — delegated to ClippingManager (set on APP by constructor)
+        const updateClippingUniforms = () => clippingManager.updateUniforms();
 
         // ====================================================================
         // VIEWPORT FUNCTIONS (delegated to ViewportManager)
@@ -1059,16 +884,7 @@
         // ====================================================================
         // CORNER LABELS
         // ====================================================================
-        function initLabelRenderer() {
-            const container = document.getElementById('canvas-container');
-            APP.labelRenderer = new CSS2DRenderer();
-            APP.labelRenderer.setSize(container.clientWidth, container.clientHeight);
-            APP.labelRenderer.domElement.style.position = 'absolute';
-            APP.labelRenderer.domElement.style.top = '0';
-            APP.labelRenderer.domElement.style.left = '0';
-            APP.labelRenderer.domElement.style.pointerEvents = 'none';
-            container.appendChild(APP.labelRenderer.domElement);
-        }
+        // initLabelRenderer — now handled by SceneFactory.createScene()
 
         function createCornerLabels() {
             // Remove existing labels
@@ -1239,86 +1055,13 @@
         // ====================================================================
         // RENDERER & SCENE
         // ====================================================================
-        function initRenderer() {
-            const container = document.getElementById('canvas-container');
-
-            APP.renderer = new THREE.WebGLRenderer({ antialias: true });
-            APP.renderer.setPixelRatio(window.devicePixelRatio);
-            APP.renderer.setSize(container.clientWidth, container.clientHeight);
-            APP.renderer.localClippingEnabled = true;  // Enable local clipping for DEM viewport bounds
-            container.appendChild(APP.renderer.domElement);
-
-            // Initialize CSS2D renderer for labels
-            initLabelRenderer();
-
-            window.addEventListener('resize', onWindowResize);
-        }
-
-        function initScene() {
-            APP.scene = new THREE.Scene();
-            APP.scene.background = new THREE.Color(0x0a0a15);
-
-            // Create perspective camera (default)
-            APP.perspCamera = new THREE.PerspectiveCamera(
-                60,
-                getContainerAspect(),
-                0.1,
-                100
-            );
-            APP.perspCamera.position.set(2, 1.5, 2);
-
-            // Create orthographic camera
-            const aspect = getContainerAspect();
-            const frustumSize = 2;
-            APP.orthoCamera = new THREE.OrthographicCamera(
-                -frustumSize * aspect / 2,
-                frustumSize * aspect / 2,
-                frustumSize / 2,
-                -frustumSize / 2,
-                0.1,
-                100
-            );
-            APP.orthoCamera.position.set(2, 1.5, 2);
-
-            // Set active camera to perspective by default
-            APP.camera = APP.perspCamera;
-
-            APP.controls = new OrbitControls(APP.camera, APP.renderer.domElement);
-            APP.controls.enableDamping = true;
-            APP.controls.dampingFactor = 0.05;
-            APP.controls.minDistance = 0;  // Allow camera inside volume/globe
-
-            // Lighting
-            APP.scene.add(new THREE.AmbientLight(0x404040));
-            const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
-            dirLight.position.set(1, 1, 1);
-            APP.scene.add(dirLight);
-
-            // Grid helper
-            const grid = new THREE.GridHelper(2, 10, 0x333355, 0x222244);
-            APP.scene.add(grid);
-        }
+        // ── Scene, cameras, renderer, controls, lighting, grid ──────────
+        // All handled by shared SceneFactory.createScene()
+        const { onWindowResize } = createScene(APP);
 
         function getContainerAspect() {
             const container = document.getElementById('canvas-container');
             return container.clientWidth / container.clientHeight;
-        }
-
-        function onWindowResize() {
-            const container = document.getElementById('canvas-container');
-            const aspect = container.clientWidth / container.clientHeight;
-
-            // Update perspective camera
-            APP.perspCamera.aspect = aspect;
-            APP.perspCamera.updateProjectionMatrix();
-
-            // Update orthographic camera
-            updateOrthoCameraFrustum();
-
-            APP.renderer.setSize(container.clientWidth, container.clientHeight);
-            if (APP.labelRenderer) {
-                APP.labelRenderer.setSize(container.clientWidth, container.clientHeight);
-            }
         }
 
         // ====================================================================
@@ -2124,134 +1867,9 @@
             // Initialize ControlFactory for schema-driven per-dataset controls
             APP.controlFactory = new ControlFactory(APP.controlPanel);
 
-            // Geographic Clipping folder
-            const clipFolder = APP.controlPanel.addFolder('Geographic Clipping', false);
-
-            // Initialize clipping state with both geographic values and normalized shader values
-            APP.clipping = {
-                values: [0.0, 0.0, 0.0, 1.0, 1.0, 1.0], // minX, minY, minZ, maxX, maxY, maxZ (normalized 0-1)
-                west: -180, east: 180,
-                south: -90, north: 90,
-                topDepth: -5, bottomDepth: 2815,
-                // User's intended geographic clipping (absolute, not viewport-relative).
-                // Used by DEM renderers which have their own UV-to-geo mapping.
-                userWest: -180, userEast: 180,
-                userSouth: -90, userNorth: 90,
-                // Per-layer enable flags (checked = clipping applied)
-                enableVolume: true,
-                enableGEBCO: true,
-                enableVGG: true,
-                enableCoastlines: false
-            };
-
-            // Helper to convert geographic values to normalized shader values
-            const updateClippingFromGeo = () => {
-                if (APP.currentProjection === 'planar') {
-                    // In planar mode, normalize relative to current viewport
-                    const lonMin = xToLon(APP.sourceRegion.offsetX);
-                    const lonMax = xToLon(APP.sourceRegion.offsetX + APP.sourceRegion.sizeX - 1);
-                    const latMax = yToLat(APP.sourceRegion.offsetY);
-                    const latMin = yToLat(APP.sourceRegion.offsetY + APP.sourceRegion.sizeY - 1);
-
-                    APP.clipping.values[0] = Math.max(0, Math.min(1, (APP.clipping.west - lonMin) / (lonMax - lonMin)));
-                    APP.clipping.values[3] = Math.max(0, Math.min(1, (APP.clipping.east - lonMin) / (lonMax - lonMin)));
-                    APP.clipping.values[1] = Math.max(0, Math.min(1, (latMax - APP.clipping.north) / (latMax - latMin)));
-                    APP.clipping.values[4] = Math.max(0, Math.min(1, (latMax - APP.clipping.south) / (latMax - latMin)));
-                } else {
-                    // In spherical mode, normalize relative to global extents
-                    APP.clipping.values[0] = (APP.clipping.west + 180) / 360;
-                    APP.clipping.values[3] = (APP.clipping.east + 180) / 360;
-                    APP.clipping.values[1] = (90 - APP.clipping.north) / 180;
-                    APP.clipping.values[4] = (90 - APP.clipping.south) / 180;
-                }
-                APP.clipping.values[2] = (APP.clipping.topDepth + 5) / 2820;
-                APP.clipping.values[5] = (APP.clipping.bottomDepth + 5) / 2820;
-
-                updateClippingUniforms();
-            };
-
-            // Longitude (X axis): West = min, East = max
-            clipFolder.addSlider('West (°)', -180, 180, 0.1, -180, (value) => {
-                APP.clipping.west = value;
-                APP.clipping.userWest = value;
-                updateClippingFromGeo();
-            }, (v) => v.toFixed(2) + '°');
-
-            clipFolder.addSlider('East (°)', -180, 180, 0.1, 180, (value) => {
-                APP.clipping.east = value;
-                APP.clipping.userEast = value;
-                updateClippingFromGeo();
-            }, (v) => v.toFixed(2) + '°');
-
-            // Latitude (Y axis): South = min, North = max
-            clipFolder.addSlider('South (°)', -90, 90, 0.1, -90, (value) => {
-                APP.clipping.south = value;
-                APP.clipping.userSouth = value;
-                updateClippingFromGeo();
-            }, (v) => v.toFixed(2) + '°');
-
-            clipFolder.addSlider('North (°)', -90, 90, 0.1, 90, (value) => {
-                APP.clipping.north = value;
-                APP.clipping.userNorth = value;
-                updateClippingFromGeo();
-            }, (v) => v.toFixed(2) + '°');
-
-            // Depth (Z axis): Top = min depth, Bottom = max depth
-            clipFolder.addSlider('Top Depth (km)', -5, 2815, 10, -5, (value) => {
-                APP.clipping.topDepth = value;
-                updateClippingFromGeo();
-            }, (v) => v.toFixed(0) + ' km');
-
-            clipFolder.addSlider('Bottom Depth (km)', -5, 2815, 10, 2815, (value) => {
-                APP.clipping.bottomDepth = value;
-                updateClippingFromGeo();
-            }, (v) => v.toFixed(0) + ' km');
-
-            clipFolder.addButton('Reset Clipping', () => {
-                // Reset user geo clipping to full globe
-                APP.clipping.userWest = -180;
-                APP.clipping.userEast = 180;
-                APP.clipping.userSouth = -90;
-                APP.clipping.userNorth = 90;
-                // Reset to current viewport extents in planar mode, global in spherical
-                if (APP.currentProjection === 'planar') {
-                    setPlanarClippingToViewport();
-                } else {
-                    APP.clipping.west = -180;
-                    APP.clipping.east = 180;
-                    APP.clipping.south = -90;
-                    APP.clipping.north = 90;
-                    APP.clipping.topDepth = -5;
-                    APP.clipping.bottomDepth = 2815;
-                    APP.clipping.values = [0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
-                    APP.controlPanel.setValue('West (°)', -180);
-                    APP.controlPanel.setValue('East (°)', 180);
-                    APP.controlPanel.setValue('South (°)', -90);
-                    APP.controlPanel.setValue('North (°)', 90);
-                    APP.controlPanel.setValue('Top Depth (km)', -5);
-                    APP.controlPanel.setValue('Bottom Depth (km)', 2815);
-                    updateClippingUniforms();
-                }
-                log.info('Clipping reset');
-            });
-
-            // Header checkbox: enables/disables clipping for the currently selected layer.
-            // The checkbox state is synced when the active dataset changes.
-            clipFolder.setHeaderCheckbox(true, (checked) => {
-                const activeId = projectManager ? projectManager.activeDatasetId : null;
-                if (activeId === APP.volumeDatasetId) {
-                    APP.clipping.enableVolume = checked;
-                } else if (activeId === APP.gebcoDatasetId) {
-                    APP.clipping.enableGEBCO = checked;
-                    if (APP.demRendererGEBCO) APP.demRendererGEBCO.setGeoClippingEnabled(checked);
-                } else if (activeId === APP.vggDatasetId) {
-                    APP.clipping.enableVGG = checked;
-                    if (APP.demRendererVGG) APP.demRendererVGG.setGeoClippingEnabled(checked);
-                } else if (activeId === APP.coastlineDatasetId) {
-                    APP.clipping.enableCoastlines = checked;
-                }
-                updateClippingUniforms();
-            });
+            // Geographic Clipping folder — shared ClippingManager handles state, UI, and uniforms
+            // (APP.clipping already initialized by ClippingManager constructor at module scope)
+            const clipFolder = clippingManager.createFolder(APP.controlPanel);
 
             // Lasso folder
             const lassoFolder = APP.controlPanel.addFolder('Lasso Tool', true);
