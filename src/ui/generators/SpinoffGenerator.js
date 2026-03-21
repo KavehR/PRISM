@@ -412,6 +412,7 @@ ${this._aboutModalCSS()}
             [`${P}app/ClippingManager.js`, `${P}app/ClippingManager.js?v=1`],
             [`${P}app/GradientManager.js`, `${P}app/GradientManager.js?v=1`],
             [`${P}app/CornerLabels.js`, `${P}app/CornerLabels.js?v=1`],
+            [`${P}app/LayerSync.js`, `${P}app/LayerSync.js?v=1`],
             [`${P}ui/components/ControlPanel.js`, `${P}ui/components/ControlPanel.js?v=6`],
             [`${P}ui/panels/OutlinerPanel.js`, `${P}ui/panels/OutlinerPanel.js?v=7`],
             [`${P}ui/mixins/DockablePanelMixin.js`, `${P}ui/mixins/DockablePanelMixin.js?v=2`],
@@ -501,6 +502,7 @@ ${this._aboutModalCSS()}
         import { ClippingManager } from '${P}app/ClippingManager.js';
         import { GradientManager } from '${P}app/GradientManager.js';
         import { CornerLabels } from '${P}app/CornerLabels.js';
+        import { LayerSync } from '${P}app/LayerSync.js';
 
         import { projectManager, ProjectEvents } from '${P}project/ProjectManager.js';
         import { Dataset, DataSpec, DatasetEvents } from '${P}project/Dataset.js';
@@ -653,23 +655,7 @@ ${hasTracking ? '            additionalTracking: []\n' : ''}        });
             APP.coastlineRenderer.setVisible(true);
         }
 
-        function updateCoastlines() {
-            if (!APP.coastlineRenderer) return;
-            const lonMin = xToLon(APP.sourceRegion.offsetX);
-            const lonMax = xToLon(APP.sourceRegion.offsetX + APP.sourceRegion.sizeX - 1);
-            const latMax = yToLat(APP.sourceRegion.offsetY);
-            const latMin = yToLat(APP.sourceRegion.offsetY + APP.sourceRegion.sizeY - 1);
-            APP.coastlineRenderer.setViewport(lonMin, lonMax, latMin, latMax);
-
-            const lonRange = lonMax - lonMin;
-            const latRange = latMax - latMin;
-            const geoAR = lonRange / latRange;
-            const meshAR = APP.VOLUME_SCALE.x / APP.VOLUME_SCALE.z;
-            let scaleX, scaleZ;
-            if (geoAR > meshAR) { scaleX = APP.VOLUME_SCALE.x; scaleZ = scaleX / geoAR; }
-            else { scaleZ = APP.VOLUME_SCALE.z; scaleX = scaleZ * geoAR; }
-            APP.coastlineRenderer.setMeshScale(scaleX, scaleZ);
-        }
+        // updateCoastlines provided by LayerSync (see _updateDEMTrackingPosition)
 `;
     }
 
@@ -1020,95 +1006,11 @@ ${hasTracking ? '            additionalTracking: []\n' : ''}        });
 
         return `
         // ====================================================================
-        // DEM / TRACKING POSITION UPDATE
+        // DEM / TRACKING / COASTLINE SYNC (shared LayerSync module)
         // ====================================================================
-        function updateDEMTrackingPosition() {
-            const lonMin = xToLon(APP.sourceRegion.offsetX);
-            const lonMax = xToLon(APP.sourceRegion.offsetX + APP.sourceRegion.sizeX - 1);
-            const latMax = yToLat(APP.sourceRegion.offsetY);
-            const latMin = yToLat(APP.sourceRegion.offsetY + APP.sourceRegion.sizeY - 1);
-
-            const viewportLonRange = lonMax - lonMin;
-            const viewportLatRange = latMax - latMin;
-
-            const geoAspectRatio = viewportLonRange / viewportLatRange;
-            const baseAspectRatio = APP.VOLUME_SCALE.x / APP.VOLUME_SCALE.z;
-            let volumeScaleX, volumeScaleZ;
-            if (geoAspectRatio > baseAspectRatio) {
-                volumeScaleX = APP.VOLUME_SCALE.x;
-                volumeScaleZ = volumeScaleX / geoAspectRatio;
-            } else {
-                volumeScaleZ = APP.VOLUME_SCALE.z;
-                volumeScaleX = volumeScaleZ * geoAspectRatio;
-            }
-
-            const gebcoY = 0.251;
-            const viewportCenterLon = (lonMin + lonMax) / 2;
-            const viewportCenterLat = (latMin + latMax) / 2;
-
-            if (!APP._lastDEMCenter) APP._lastDEMCenter = { lat: 0, lon: 0 };
-            const centerChanged = viewportCenterLat !== APP._lastDEMCenter.lat ||
-                                  viewportCenterLon !== APP._lastDEMCenter.lon;
-
-            function autoAdjustDEMZoom(dem, lonRange) {
-                if (dem._userZoom === undefined) dem._userZoom = dem.zoom;
-                const maxZoom = dem.getMaxZoomForCoverage(lonRange);
-                const effectiveZoom = Math.min(dem._userZoom, maxZoom);
-                if (effectiveZoom !== dem.zoom) {
-                    dem._lastResolutionChangeTime = 0;
-                    dem.setZoomForProjection(effectiveZoom);
-                }
-            }
-${
-    hasDEM
-        ? `
-            if (APP.demRendererGEBCO && APP.demRendererGEBCO.planeMesh && APP.demRendererGEBCO.metadata) {
-                const dem = APP.demRendererGEBCO;
-                autoAdjustDEMZoom(dem, viewportLonRange);
-
-                if (centerChanged) {
-                    dem.setViewportRange(viewportLonRange, viewportLatRange);
-                    dem.centerOnLatLon(viewportCenterLat, viewportCenterLon);
-                }
-
-                const zoom = dem.zoom, planeSize = dem.planeSize, tileSize = dem.tileSize;
-                const mosaicSize = tileSize * Math.pow(2, zoom);
-                const demLonCoverage = (planeSize / mosaicSize) * 360;
-                const aspectRatio = dem.metadata.width / dem.metadata.height;
-                const demLatCoverage = (planeSize / mosaicSize) * 180 * aspectRatio;
-                const demScaleX = volumeScaleX * (demLonCoverage / viewportLonRange);
-                const demScaleZ = volumeScaleZ * (demLatCoverage / viewportLatRange);
-                const effectiveScale = 1 / planeSize;
-
-                dem.planeMesh.scale.set(demScaleX * effectiveScale, demScaleZ * effectiveScale, demScaleX * effectiveScale);
-
-                let posX = 0, posZ = 0;
-                if (typeof dem.getOffsetDelta === 'function') {
-                    const delta = dem.getOffsetDelta();
-                    posX = delta.dx * (demScaleX / planeSize);
-                    posZ = delta.dy * (demScaleZ / planeSize);
-                }
-                dem.planeMesh.position.set(posX, gebcoY, posZ);
-
-                if (typeof dem.setViewportClipping === 'function') {
-                    dem.setViewportClipping(true, -volumeScaleX/2, volumeScaleX/2, -volumeScaleZ/2, volumeScaleZ/2);
-                }
-            }`
-        : ''
-}
-${
-    hasTracking
-        ? `
-            if (APP.trackingRenderer) {
-                APP.trackingRenderer.setViewport(lonMin, lonMax, latMin, latMax);
-                APP.trackingRenderer.setMeshScale(volumeScaleX, volumeScaleZ);
-                APP.trackingRenderer.updatePositions();
-            }`
-        : ''
-}
-
-            if (centerChanged) APP._lastDEMCenter = { lat: viewportCenterLat, lon: viewportCenterLon };
-        }
+        const layerSync = new LayerSync(APP, viewportManager);
+        const updateCoastlines = () => layerSync.updateCoastlines();
+        const updateDEMTrackingPosition = () => layerSync.updateDEMTrackingPosition();
         APP.updateDEMTrackingPosition = updateDEMTrackingPosition;
 `;
     }

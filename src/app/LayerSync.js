@@ -1,0 +1,171 @@
+/**
+ * LayerSync.js — Shared layer synchronization: coastline viewport/scale,
+ * DEM positioning/zoom/clipping, tracking viewport/scale.
+ *
+ * Used by both prism-app.html and spin-off generated HTML.
+ *
+ * @license MIT
+ */
+
+import { createLogger } from '../utils/Logger.js';
+
+const log = createLogger('LayerSync');
+
+/** Y positions for DEM layers */
+const GEBCO_Y = 0.251;
+const VGG_Y = -0.26;
+
+export class LayerSync {
+    /**
+     * @param {Object} APP - Global APP state
+     * @param {Object} viewportManager - ViewportManager instance
+     */
+    constructor(APP, viewportManager) {
+        this.APP = APP;
+        this.vm = viewportManager;
+    }
+
+    /**
+     * Compute volume mesh scale from current viewport aspect ratio.
+     * Returns { scaleX, scaleZ, lonMin, lonMax, latMin, latMax, lonRange, latRange }.
+     */
+    _computeViewportScale() {
+        const APP = this.APP;
+        const lonMin = this.vm.xToLon(APP.sourceRegion.offsetX);
+        const lonMax = this.vm.xToLon(APP.sourceRegion.offsetX + APP.sourceRegion.sizeX - 1);
+        const latMax = this.vm.yToLat(APP.sourceRegion.offsetY);
+        const latMin = this.vm.yToLat(APP.sourceRegion.offsetY + APP.sourceRegion.sizeY - 1);
+        const lonRange = lonMax - lonMin;
+        const latRange = latMax - latMin;
+        const geoAR = lonRange / latRange;
+        const meshAR = APP.VOLUME_SCALE.x / APP.VOLUME_SCALE.z;
+        let scaleX, scaleZ;
+        if (geoAR > meshAR) {
+            scaleX = APP.VOLUME_SCALE.x;
+            scaleZ = scaleX / geoAR;
+        } else {
+            scaleZ = APP.VOLUME_SCALE.z;
+            scaleX = scaleZ * geoAR;
+        }
+        return { scaleX, scaleZ, lonMin, lonMax, latMin, latMax, lonRange, latRange };
+    }
+
+    // ====================================================================
+    // COASTLINES
+    // ====================================================================
+
+    updateCoastlines() {
+        const APP = this.APP;
+        if (!APP.coastlineRenderer) return;
+        const { scaleX, scaleZ, lonMin, lonMax, latMin, latMax } = this._computeViewportScale();
+        APP.coastlineRenderer.setViewport(lonMin, lonMax, latMin, latMax);
+        APP.coastlineRenderer.setMeshScale(scaleX, scaleZ);
+    }
+
+    // ====================================================================
+    // DEM + TRACKING POSITION
+    // ====================================================================
+
+    updateDEMTrackingPosition() {
+        const APP = this.APP;
+        const { scaleX, scaleZ, lonMin, lonMax, latMin, latMax, lonRange, latRange } = this._computeViewportScale();
+
+        const viewportCenterLon = (lonMin + lonMax) / 2;
+        const viewportCenterLat = (latMin + latMax) / 2;
+
+        if (!APP._lastDEMCenter) APP._lastDEMCenter = { lat: 0, lon: 0 };
+        const centerChanged =
+            viewportCenterLat !== APP._lastDEMCenter.lat || viewportCenterLon !== APP._lastDEMCenter.lon;
+
+        // Process each DEM renderer
+        this._syncDEM(
+            APP.demRendererGEBCO,
+            scaleX,
+            scaleZ,
+            lonRange,
+            latRange,
+            viewportCenterLat,
+            viewportCenterLon,
+            centerChanged,
+            GEBCO_Y
+        );
+        this._syncDEM(
+            APP.demRendererVGG,
+            scaleX,
+            scaleZ,
+            lonRange,
+            latRange,
+            viewportCenterLat,
+            viewportCenterLon,
+            centerChanged,
+            VGG_Y
+        );
+
+        if (centerChanged) {
+            APP._lastDEMCenter = { lat: viewportCenterLat, lon: viewportCenterLon };
+        }
+
+        // Tracking renderer
+        if (APP.trackingRenderer) {
+            APP.trackingRenderer.setViewport(lonMin, lonMax, latMin, latMax);
+            APP.trackingRenderer.setMeshScale(scaleX, scaleZ);
+            APP.trackingRenderer.updatePositions();
+        }
+    }
+
+    _syncDEM(
+        dem,
+        volumeScaleX,
+        volumeScaleZ,
+        viewportLonRange,
+        viewportLatRange,
+        centerLat,
+        centerLon,
+        centerChanged,
+        yPos
+    ) {
+        if (!dem?.planeMesh || !dem.metadata) return;
+
+        // Auto-adjust zoom
+        if (dem._userZoom === undefined) dem._userZoom = dem.zoom;
+        const maxZoom = dem.getMaxZoomForCoverage(viewportLonRange);
+        const effectiveZoom = Math.min(dem._userZoom, maxZoom);
+        if (effectiveZoom !== dem.zoom) {
+            dem._lastResolutionChangeTime = 0;
+            dem.setZoomForProjection(effectiveZoom);
+        }
+
+        // Re-center
+        if (centerChanged) {
+            dem.setViewportRange(viewportLonRange, viewportLatRange);
+            dem.centerOnLatLon(centerLat, centerLon);
+        }
+
+        // Scale
+        const { zoom, planeSize, tileSize } = dem;
+        const mosaicSize = tileSize * Math.pow(2, zoom);
+        const demLonCoverage = (planeSize / mosaicSize) * 360;
+        const aspectRatio = dem.metadata.width / dem.metadata.height;
+        const demLatCoverage = (planeSize / mosaicSize) * 180 * aspectRatio;
+        const demScaleX = volumeScaleX * (demLonCoverage / viewportLonRange);
+        const demScaleZ = volumeScaleZ * (demLatCoverage / viewportLatRange);
+        const effectiveScale = 1 / planeSize;
+
+        dem.planeMesh.scale.set(demScaleX * effectiveScale, demScaleZ * effectiveScale, demScaleX * effectiveScale);
+
+        // Position offset
+        let posX = 0;
+        let posZ = 0;
+        if (typeof dem.getOffsetDelta === 'function') {
+            const delta = dem.getOffsetDelta();
+            posX = delta.dx * (demScaleX / planeSize);
+            posZ = delta.dy * (demScaleZ / planeSize);
+        }
+        dem.planeMesh.position.set(posX, yPos, posZ);
+
+        // Viewport clipping
+        if (typeof dem.setViewportClipping === 'function') {
+            dem.setViewportClipping(true, -volumeScaleX / 2, volumeScaleX / 2, -volumeScaleZ / 2, volumeScaleZ / 2);
+        }
+    }
+}

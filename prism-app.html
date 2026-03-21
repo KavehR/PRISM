@@ -331,7 +331,8 @@
             "./src/app/SceneFactory.js":                    "./src/app/SceneFactory.js?v=1",
             "./src/app/ClippingManager.js":                 "./src/app/ClippingManager.js?v=1",
             "./src/app/GradientManager.js":                 "./src/app/GradientManager.js?v=1",
-            "./src/app/CornerLabels.js":                    "./src/app/CornerLabels.js?v=1"
+            "./src/app/CornerLabels.js":                    "./src/app/CornerLabels.js?v=1",
+            "./src/app/LayerSync.js":                       "./src/app/LayerSync.js?v=1"
         }
     }
     </script>
@@ -366,6 +367,7 @@
         import { ClippingManager } from './src/app/ClippingManager.js';
         import { GradientManager } from './src/app/GradientManager.js';
         import { CornerLabels } from './src/app/CornerLabels.js';
+        import { LayerSync } from './src/app/LayerSync.js';
 
         // PRISM History (Undo/Redo)
         import { historyManager } from './src/history/HistoryManager.js';
@@ -852,6 +854,7 @@
         const clippingManager = new ClippingManager(APP, viewportManager);
         const gradientManager = new GradientManager(APP);
         const cornerLabels = new CornerLabels(APP, viewportManager);
+        const layerSync = new LayerSync(APP, viewportManager);
 
         // Local aliases so all existing call sites keep working unchanged
         const lonToX = (v) => viewportManager.lonToX(v);
@@ -1170,35 +1173,8 @@
             }
         }
 
-        function updateCoastlines() {
-            if (!APP.coastlineRenderer) return;
-
-            // Get current viewport in geographic coordinates
-            const viewportLonMin = xToLon(APP.sourceRegion.offsetX);
-            const viewportLonMax = xToLon(APP.sourceRegion.offsetX + APP.sourceRegion.sizeX - 1);
-            const viewportLatMax = yToLat(APP.sourceRegion.offsetY);
-            const viewportLatMin = yToLat(APP.sourceRegion.offsetY + APP.sourceRegion.sizeY - 1);
-
-            // Update coastline viewport
-            APP.coastlineRenderer.setViewport(viewportLonMin, viewportLonMax, viewportLatMin, viewportLatMax);
-
-            // Get current mesh scale from updateMeshScale calculation
-            const lonRangeDeg = viewportLonMax - viewportLonMin;
-            const latRangeDeg = viewportLatMax - viewportLatMin;
-            const geoAspectRatio = lonRangeDeg / latRangeDeg;
-            const baseAspectRatio = APP.VOLUME_SCALE.x / APP.VOLUME_SCALE.z;
-
-            let scaleX, scaleZ;
-            if (geoAspectRatio > baseAspectRatio) {
-                scaleX = APP.VOLUME_SCALE.x;
-                scaleZ = scaleX / geoAspectRatio;
-            } else {
-                scaleZ = APP.VOLUME_SCALE.z;
-                scaleX = scaleZ * geoAspectRatio;
-            }
-
-            APP.coastlineRenderer.setMeshScale(scaleX, scaleZ);
-        }
+        // Coastline + DEM + Tracking sync — delegated to shared LayerSync
+        const updateCoastlines = () => layerSync.updateCoastlines();
 
         // Update mesh scale — delegated to ViewportManager
         const updateMeshScale = () => viewportManager.updateMeshScale();
@@ -1732,186 +1708,7 @@
          * Calculate and apply position offset for DEM/Tracking renderers
          * to align with the current volume viewport
          */
-        function updateDEMTrackingPosition() {
-            // Get current viewport bounds in geographic coordinates
-            const lonMin = xToLon(APP.sourceRegion.offsetX);
-            const lonMax = xToLon(APP.sourceRegion.offsetX + APP.sourceRegion.sizeX - 1);
-            const latMax = yToLat(APP.sourceRegion.offsetY);
-            const latMin = yToLat(APP.sourceRegion.offsetY + APP.sourceRegion.sizeY - 1);
-
-            // Viewport geographic extent
-            const viewportLonRange = lonMax - lonMin;
-            const viewportLatRange = latMax - latMin;
-
-            // Get volume mesh scale (same calculation as updateMeshScale)
-            const geoAspectRatio = viewportLonRange / viewportLatRange;
-            const baseAspectRatio = APP.VOLUME_SCALE.x / APP.VOLUME_SCALE.z;
-            let volumeScaleX, volumeScaleZ;
-            if (geoAspectRatio > baseAspectRatio) {
-                volumeScaleX = APP.VOLUME_SCALE.x;
-                volumeScaleZ = volumeScaleX / geoAspectRatio;
-            } else {
-                volumeScaleZ = APP.VOLUME_SCALE.z;
-                volumeScaleX = volumeScaleZ * geoAspectRatio;
-            }
-
-            // Position GEBCO so -5km depth aligns with top of UU-P07 volume (y=+0.25)
-            const gebcoY = 0.251;  // Just above volume top (Y=0.25), minimal gap to prevent z-fighting
-            const vggY = -0.26;
-
-            // Calculate viewport center for DEM positioning
-            const viewportCenterLon = (lonMin + lonMax) / 2;
-            const viewportCenterLat = (latMin + latMax) / 2;
-
-            // Track last DEM center to detect changes
-            if (!APP._lastDEMCenter) {
-                APP._lastDEMCenter = { lat: 0, lon: 0 };
-            }
-
-            // Re-center DEM whenever viewport center changes
-            // (renderTiles() is debounced internally at 16ms, so rapid panning is safe)
-            const centerChanged = viewportCenterLat !== APP._lastDEMCenter.lat ||
-                                  viewportCenterLon !== APP._lastDEMCenter.lon;
-
-            // Auto-adjust DEM zoom to ensure coverage of the viewport.
-            // When the user zooms out, the viewport lon range grows beyond what
-            // the current DEM zoom/planeSize can cover, so we lower the DEM zoom.
-            // When the user zooms back in, we restore the higher zoom.
-            function autoAdjustDEMZoom(dem, viewportLonRange) {
-                // Store user-requested zoom on first call
-                if (dem._userZoom === undefined) dem._userZoom = dem.zoom;
-                const maxZoom = dem.getMaxZoomForCoverage(viewportLonRange);
-                const effectiveZoom = Math.min(dem._userZoom, maxZoom);
-                if (effectiveZoom !== dem.zoom) {
-                    dem._lastResolutionChangeTime = 0; // bypass hysteresis
-                    dem.setZoomForProjection(effectiveZoom);
-                }
-            }
-
-            // Scale and position DEM renderers to match coastlines
-            if (APP.demRendererGEBCO && APP.demRendererGEBCO.planeMesh && APP.demRendererGEBCO.metadata) {
-                const dem = APP.demRendererGEBCO;
-
-                // Auto-adjust zoom for viewport coverage
-                autoAdjustDEMZoom(dem, viewportLonRange);
-
-                // Re-center DEM tiles on current viewport center
-                if (centerChanged) {
-                    dem.setViewportRange(viewportLonRange, viewportLatRange);
-                    dem.centerOnLatLon(viewportCenterLat, viewportCenterLon);
-                }
-
-                const zoom = dem.zoom;
-                const planeSize = dem.planeSize;
-                const tileSize = dem.tileSize;
-
-                // Calculate DEM geographic coverage at current zoom
-                const mosaicSize = tileSize * Math.pow(2, zoom);
-                const demLonCoverage = (planeSize / mosaicSize) * 360;
-                const aspectRatio = dem.metadata.width / dem.metadata.height;
-                const demLatCoverage = (planeSize / mosaicSize) * 180 * aspectRatio;
-
-                const demScaleX = volumeScaleX * (demLonCoverage / viewportLonRange);
-                const demScaleZ = volumeScaleZ * (demLatCoverage / viewportLatRange);
-
-                const effectiveScale = 1 / planeSize;
-                dem.planeMesh.scale.set(
-                    demScaleX * effectiveScale,
-                    demScaleZ * effectiveScale,
-                    demScaleX * effectiveScale
-                );
-
-                // Compute mesh position offset to compensate for async tile rendering lag.
-                let posX = 0, posZ = 0;
-                if (typeof dem.getOffsetDelta === 'function') {
-                    const delta = dem.getOffsetDelta();
-                    posX = delta.dx * (demScaleX / planeSize);
-                    posZ = delta.dy * (demScaleZ / planeSize);
-                }
-                dem.planeMesh.position.set(posX, gebcoY, posZ);
-
-                // Enable viewport clipping to constrain DEM to viewport bounds
-                const halfVolZ = volumeScaleZ / 2;
-                const halfVolX = volumeScaleX / 2;
-                if (typeof dem.setViewportClipping === 'function') {
-                    dem.setViewportClipping(true, -halfVolX, halfVolX, -halfVolZ, halfVolZ);
-                }
-
-                if (centerChanged) {
-                    log.info('GEBCO DEM scaled:', {
-                        zoom, demLonCoverage, demLatCoverage,
-                        viewportLonRange, viewportLatRange,
-                        scale: { x: demScaleX, z: demScaleZ }
-                    });
-                }
-            }
-
-            if (APP.demRendererVGG && APP.demRendererVGG.planeMesh && APP.demRendererVGG.metadata) {
-                const dem = APP.demRendererVGG;
-
-                // Auto-adjust zoom for viewport coverage
-                autoAdjustDEMZoom(dem, viewportLonRange);
-
-                dem.setViewportRange(viewportLonRange, viewportLatRange);
-
-                if (centerChanged) {
-                    dem.centerOnLatLon(viewportCenterLat, viewportCenterLon);
-                }
-
-                const zoom = dem.zoom;
-                const planeSize = dem.planeSize;
-                const tileSize = dem.tileSize;
-
-                const mosaicSize = tileSize * Math.pow(2, zoom);
-                const demLonCoverage = (planeSize / mosaicSize) * 360;
-                const aspectRatio = dem.metadata.width / dem.metadata.height;
-                const demLatCoverage = (planeSize / mosaicSize) * 180 * aspectRatio;
-
-                const demScaleX = volumeScaleX * (demLonCoverage / viewportLonRange);
-                const demScaleZ = volumeScaleZ * (demLatCoverage / viewportLatRange);
-
-                const effectiveScale_vgg = 1 / planeSize;
-                dem.planeMesh.scale.set(
-                    demScaleX * effectiveScale_vgg,
-                    demScaleZ * effectiveScale_vgg,
-                    demScaleX * effectiveScale_vgg
-                );
-
-                let posX_vgg = 0, posZ_vgg = 0;
-                if (typeof dem.getOffsetDelta === 'function') {
-                    const delta = dem.getOffsetDelta();
-                    posX_vgg = delta.dx * (demScaleX / planeSize);
-                    posZ_vgg = delta.dy * (demScaleZ / planeSize);
-                }
-                dem.planeMesh.position.set(posX_vgg, vggY, posZ_vgg);
-
-                const halfVolZ_vgg = volumeScaleZ / 2;
-                const halfVolX_vgg = volumeScaleX / 2;
-                if (typeof dem.setViewportClipping === 'function') {
-                    dem.setViewportClipping(true, -halfVolX_vgg, halfVolX_vgg, -halfVolZ_vgg, halfVolZ_vgg);
-                }
-            }
-
-            // Update last DEM center after both GEBCO and VGG have been processed
-            if (centerChanged) {
-                APP._lastDEMCenter = { lat: viewportCenterLat, lon: viewportCenterLon };
-            }
-
-            // Sync tracking renderer with current viewport and scale (same as coastlines)
-            if (APP.trackingRenderer) {
-                APP.trackingRenderer.setViewport(lonMin, lonMax, latMin, latMax);
-                APP.trackingRenderer.setMeshScale(volumeScaleX, volumeScaleZ);
-                APP.trackingRenderer.updatePositions();
-            }
-
-            if (centerChanged) {
-                log.info('DEM/Tracking position updated for viewport:', {
-                    viewport: { lonMin, lonMax, latMin, latMax },
-                    viewportCenter: { lat: viewportCenterLat, lon: viewportCenterLon },
-                    volumeScale: { x: volumeScaleX, z: volumeScaleZ }
-                });
-            }
-        }
+        const updateDEMTrackingPosition = () => layerSync.updateDEMTrackingPosition();
         APP.updateDEMTrackingPosition = updateDEMTrackingPosition;
         APP.updateClippingUniforms = updateClippingUniforms;
         // APP.xToLon and APP.yToLat are set by ViewportManager constructor
