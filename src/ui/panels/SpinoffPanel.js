@@ -1150,13 +1150,13 @@ export class SpinoffPanel {
 
         const isVolume = dataset.dataSpec === DataSpec.VOLUMETRIC_3D;
 
-        // Use current viewport bounds for the slider range (not fixed -180/180)
-        const vpWest = clip.userWest ?? clip.west ?? -180;
-        const vpEast = clip.userEast ?? clip.east ?? 180;
-        const vpSouth = clip.userSouth ?? clip.south ?? -90;
-        const vpNorth = clip.userNorth ?? clip.north ?? 90;
+        // Use current viewport-synced bounds (clip.west), fallback to userWest
+        const vpWest = clip.west ?? clip.userWest ?? -180;
+        const vpEast = clip.east ?? clip.userEast ?? 180;
+        const vpSouth = clip.south ?? clip.userSouth ?? -90;
+        const vpNorth = clip.north ?? clip.userNorth ?? 90;
 
-        // Define clipping sliders
+        // Define clipping sliders — read viewport-synced values
         const sliders = [
             {
                 key: `${dataset.id}_clip_west`,
@@ -1164,7 +1164,7 @@ export class SpinoffPanel {
                 min: -180,
                 max: 180,
                 step: 0.1,
-                getValue: () => clip.userWest ?? -180,
+                getValue: () => clip.west ?? clip.userWest ?? -180,
                 unit: '°',
             },
             {
@@ -1173,7 +1173,7 @@ export class SpinoffPanel {
                 min: -180,
                 max: 180,
                 step: 0.1,
-                getValue: () => clip.userEast ?? 180,
+                getValue: () => clip.east ?? clip.userEast ?? 180,
                 unit: '°',
             },
             {
@@ -1182,7 +1182,7 @@ export class SpinoffPanel {
                 min: -90,
                 max: 90,
                 step: 0.1,
-                getValue: () => clip.userSouth ?? -90,
+                getValue: () => clip.south ?? clip.userSouth ?? -90,
                 unit: '°',
             },
             {
@@ -1191,7 +1191,7 @@ export class SpinoffPanel {
                 min: -90,
                 max: 90,
                 step: 0.1,
-                getValue: () => clip.userNorth ?? 90,
+                getValue: () => clip.north ?? clip.userNorth ?? 90,
                 unit: '°',
             },
         ];
@@ -1428,10 +1428,38 @@ export class SpinoffPanel {
 
         const clip = app?.clipping;
         const sliders = [
-            { key: 'west', label: 'West', min: -180, max: 180, value: clip?.userWest ?? -180, unit: '\u00b0' },
-            { key: 'east', label: 'East', min: -180, max: 180, value: clip?.userEast ?? 180, unit: '\u00b0' },
-            { key: 'south', label: 'South', min: -90, max: 90, value: clip?.userSouth ?? -90, unit: '\u00b0' },
-            { key: 'north', label: 'North', min: -90, max: 90, value: clip?.userNorth ?? 90, unit: '\u00b0' },
+            {
+                key: 'west',
+                label: 'West',
+                min: -180,
+                max: 180,
+                value: clip?.west ?? clip?.userWest ?? -180,
+                unit: '\u00b0',
+            },
+            {
+                key: 'east',
+                label: 'East',
+                min: -180,
+                max: 180,
+                value: clip?.east ?? clip?.userEast ?? 180,
+                unit: '\u00b0',
+            },
+            {
+                key: 'south',
+                label: 'South',
+                min: -90,
+                max: 90,
+                value: clip?.south ?? clip?.userSouth ?? -90,
+                unit: '\u00b0',
+            },
+            {
+                key: 'north',
+                label: 'North',
+                min: -90,
+                max: 90,
+                value: clip?.north ?? clip?.userNorth ?? 90,
+                unit: '\u00b0',
+            },
         ];
 
         for (const s of sliders) {
@@ -1820,10 +1848,10 @@ export class SpinoffPanel {
                 ...this._selections.global,
                 projection: this.appRef?.currentProjection || 'planar',
                 clipping: {
-                    west: this.appRef?.clipping?.userWest ?? -180,
-                    east: this.appRef?.clipping?.userEast ?? 180,
-                    south: this.appRef?.clipping?.userSouth ?? -90,
-                    north: this.appRef?.clipping?.userNorth ?? 90,
+                    west: this.appRef?.clipping?.west ?? this.appRef?.clipping?.userWest ?? -180,
+                    east: this.appRef?.clipping?.east ?? this.appRef?.clipping?.userEast ?? 180,
+                    south: this.appRef?.clipping?.south ?? this.appRef?.clipping?.userSouth ?? -90,
+                    north: this.appRef?.clipping?.north ?? this.appRef?.clipping?.userNorth ?? 90,
                 },
                 camera: this.appRef?.camera
                     ? {
@@ -1840,6 +1868,8 @@ export class SpinoffPanel {
                 offsetY: this.appRef?.sourceRegion?.offsetY || 0,
                 sizeX: this.appRef?.viewportSize?.x || 720,
                 sizeY: this.appRef?.viewportSize?.y || 360,
+                sizeZ: this.appRef?.viewportSize?.z || this.appRef?.WORLD_SIZE?.z || 1,
+                worldZ: this.appRef?.WORLD_SIZE?.z || 1,
                 lonMin: this.appRef?.xToLon ? this.appRef.xToLon(this.appRef.sourceRegion?.offsetX || 0) : -180,
                 lonMax: this.appRef?.xToLon
                     ? this.appRef.xToLon(
@@ -1854,6 +1884,7 @@ export class SpinoffPanel {
                 latMax: this.appRef?.yToLat ? this.appRef.yToLat(this.appRef.sourceRegion?.offsetY || 0) : 90,
             },
             gradientStops: this._getGradientStops(),
+            volumeGradient: this.appRef?.defaultVolumeGradient || null,
             timeline: {
                 duration: this.appRef?.timelineAnimator?.duration || 45,
             },

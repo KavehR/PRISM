@@ -326,7 +326,8 @@
             "./src/ui/panels/TimelinePanel.js":             "./src/ui/panels/TimelinePanel.js?v=2",
             "./src/ui/panels/OutlinerPanel.js":             "./src/ui/panels/OutlinerPanel.js?v=7",
             "./src/rendering/renderers/TrackingRenderer.js":"./src/rendering/renderers/TrackingRenderer.js?v=7",
-            "./src/ui/panels/SpinoffPanel.js":              "./src/ui/panels/SpinoffPanel.js?v=9"
+            "./src/ui/panels/SpinoffPanel.js":              "./src/ui/panels/SpinoffPanel.js?v=11",
+            "./src/app/ViewportManager.js":                 "./src/app/ViewportManager.js?v=1"
         }
     }
     </script>
@@ -356,6 +357,7 @@
         import { DockManager } from './src/ui/DockManager.js';
         import { applyDockableBehavior } from './src/ui/mixins/DockablePanelMixin.js';
         import { createBridgeForDataset, syncGlobalControls } from './src/ui/bridges/ControlBridges.js';
+        import { ViewportManager } from './src/app/ViewportManager.js';
 
         // PRISM History (Undo/Redo)
         import { historyManager } from './src/history/HistoryManager.js';
@@ -837,29 +839,15 @@
         }
 
         // ====================================================================
-        // COORDINATE CONVERSION HELPERS
+        // VIEWPORT MANAGER (shared module — used by prism-app and spin-offs)
         // ====================================================================
-        const lonToX = (lonDeg) => {
-            const lonRange = APP.DATA_EXTENTS.lonMax - APP.DATA_EXTENTS.lonMin;
-            const x = Math.floor(((lonDeg - APP.DATA_EXTENTS.lonMin) / lonRange) * APP.WORLD_SIZE.x);
-            return Math.max(0, Math.min(APP.WORLD_SIZE.x - 1, x));
-        };
+        const viewportManager = new ViewportManager(APP);
 
-        const latToY = (latDeg) => {
-            const latRange = APP.DATA_EXTENTS.latMax - APP.DATA_EXTENTS.latMin;
-            const y = Math.floor(((APP.DATA_EXTENTS.latMax - latDeg) / latRange) * APP.WORLD_SIZE.y);
-            return Math.max(0, Math.min(APP.WORLD_SIZE.y - 1, y));
-        };
-
-        const xToLon = (x) => {
-            const lonRange = APP.DATA_EXTENTS.lonMax - APP.DATA_EXTENTS.lonMin;
-            return APP.DATA_EXTENTS.lonMin + (x + 0.5) * (lonRange / APP.WORLD_SIZE.x);
-        };
-
-        const yToLat = (y) => {
-            const latRange = APP.DATA_EXTENTS.latMax - APP.DATA_EXTENTS.latMin;
-            return APP.DATA_EXTENTS.latMax - (y + 0.5) * (latRange / APP.WORLD_SIZE.y);
-        };
+        // Local aliases so all existing call sites keep working unchanged
+        const lonToX = (v) => viewportManager.lonToX(v);
+        const latToY = (v) => viewportManager.latToY(v);
+        const xToLon = (v) => viewportManager.xToLon(v);
+        const yToLat = (v) => viewportManager.yToLat(v);
 
         // ====================================================================
         // CLIPPING SYNC FUNCTIONS
@@ -1055,92 +1043,18 @@
         }
 
         // ====================================================================
-        // VIEWPORT FUNCTIONS
+        // VIEWPORT FUNCTIONS (delegated to ViewportManager)
         // ====================================================================
-        function setViewportFromGeo(lonMin, lonMax, latMin, latMax) {
-            APP.fractionalOffsetX = 0.0;
-            APP.fractionalOffsetY = 0.0;
+        const setViewportFromGeo = (...args) => viewportManager.setViewportFromGeo(...args);
+        const extractViewportData = () => viewportManager.extractViewportData();
+        const recreateTexture = () => viewportManager.recreateTexture();
 
-            const x0 = lonToX(lonMin);
-            const x1 = lonToX(lonMax);
-            const yTop = latToY(latMax);
-            const yBottom = latToY(latMin);
-            const xMin = Math.min(x0, x1);
-            const xMax = Math.max(x0, x1);
-            const yMin = Math.min(yTop, yBottom);
-            const yMax = Math.max(yTop, yBottom);
-
-            APP.sourceRegion.offsetX = xMin;
-            APP.sourceRegion.offsetY = yMin;
-            APP.sourceRegion.offsetZ = 0;
-            APP.sourceRegion.sizeX = Math.max(1, xMax - xMin);
-            APP.sourceRegion.sizeY = Math.max(1, yMax - yMin);
-            APP.sourceRegion.sizeZ = APP.WORLD_SIZE.z;
-
-            APP.viewportSize.x = APP.sourceRegion.sizeX;
-            APP.viewportSize.y = APP.sourceRegion.sizeY;
-            APP.viewportSize.z = APP.sourceRegion.sizeZ;
-
-            log.info('Viewport set:', {
-                lon: [lonMin, lonMax],
-                lat: [latMin, latMax],
-                offset: [APP.sourceRegion.offsetX, APP.sourceRegion.offsetY],
-                size: [APP.viewportSize.x, APP.viewportSize.y, APP.viewportSize.z]
-            });
-        }
-
-        function extractViewportData() {
-            if (!APP.worldData) return null;
-
-            const { offsetX, offsetY, offsetZ, sizeX, sizeY, sizeZ } = APP.sourceRegion;
-            const data = new Float32Array(sizeX * sizeY * sizeZ);
-
-            for (let z = 0; z < sizeZ; z++) {
-                for (let y = 0; y < sizeY; y++) {
-                    for (let x = 0; x < sizeX; x++) {
-                        const srcX = offsetX + x;
-                        const srcY = offsetY + y;
-                        const srcZ = offsetZ + z;
-                        const srcIdx = srcZ * APP.WORLD_SIZE.x * APP.WORLD_SIZE.y + srcY * APP.WORLD_SIZE.x + srcX;
-                        const dstIdx = z * sizeX * sizeY + y * sizeX + x;
-                        data[dstIdx] = APP.worldData[srcIdx] || 0;
-                    }
-                }
-            }
-
-            return data;
-        }
-
-        function recreateTexture() {
-            if (!APP.worldData || !APP.volumeRenderer) return;
-
-            const viewportData = extractViewportData();
-            if (!viewportData) return;
-
-            // Create new 3D texture with viewport data
-            APP.volumeTexture = new THREE.Data3DTexture(
-                viewportData,
-                APP.viewportSize.x,
-                APP.viewportSize.y,
-                APP.viewportSize.z
-            );
-            APP.volumeTexture.format = THREE.RedFormat;
-            APP.volumeTexture.type = THREE.FloatType;
-            APP.volumeTexture.minFilter = THREE.LinearFilter;
-            APP.volumeTexture.magFilter = THREE.LinearFilter;
-            APP.volumeTexture.unpackAlignment = 1;
-            APP.volumeTexture.needsUpdate = true;
-
-            APP.volumeRenderer.setVolumeTexture(APP.volumeTexture);
-
-            // Update mesh scale, corner labels, coastlines, and DEM tiles
-            updateMeshScale();
+        // Wire the post-viewport-change sync callback
+        viewportManager.onViewportChanged = () => {
             updateCornerLabels();
             updateCoastlines();
             updateDEMTrackingPosition();
-
-            log.info('Texture recreated:', APP.viewportSize);
-        }
+        };
 
         // ====================================================================
         // CORNER LABELS
@@ -1272,23 +1186,13 @@
         }
 
         // ====================================================================
-        // KEYBOARD NAVIGATION
+        // KEYBOARD NAVIGATION (ViewportManager + app-specific panel shortcuts)
         // ====================================================================
         function setupKeyboardControls() {
-            document.addEventListener('keydown', (e) => {
-                APP.keys[e.key] = true;
-            });
-            document.addEventListener('keyup', (e) => {
-                APP.keys[e.key] = false;
-            });
+            // Arrow/zoom key tracking delegated to ViewportManager
+            viewportManager.setupKeyboardControls();
 
-            // ── Panel toggle shortcuts ──────────────────────────────────
-            // Two paths to the same action for maximum cross-browser safety:
-            //   Plain digit keys  (1-4)           — convenient, works when not typing
-            //   Ctrl+Shift+digit  (Ctrl+Shift+1-4) — guaranteed conflict-free everywhere
-            // Both suppress Firefox Quick Find via preventDefault+stopPropagation.
-            // Uses e.code (physical key) so numpad and alpha digits both work,
-            // and non-US layouts map correctly.
+            // ── Panel toggle shortcuts (prism-app-specific) ─────────────
             const panelShortcuts = {
                 'Digit1': () => APP.outlinerPanel && APP.outlinerPanel.toggle(),
                 'Digit2': () => APP.historyPanel && APP.historyPanel.toggle(),
@@ -1304,7 +1208,6 @@
                 const action = panelShortcuts[e.code];
                 if (!action) return;
 
-                // Path 1: Ctrl+Shift+digit — always fire (even in inputs)
                 const isMac = navigator.platform.indexOf('Mac') !== -1;
                 const ctrlOrCmd = isMac ? e.metaKey : e.ctrlKey;
                 if (ctrlOrCmd && e.shiftKey) {
@@ -1314,7 +1217,6 @@
                     return;
                 }
 
-                // Path 2: Plain digit — skip when typing in form fields
                 if (!e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey) {
                     const tag = e.target.tagName;
                     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target.isContentEditable) return;
@@ -1326,103 +1228,13 @@
         }
 
         function processKeyboardInput() {
-            let needsUpdate = false;
-
-            // Arrow key navigation
-            if (APP.keys['ArrowRight']) {
-                APP.fractionalOffsetX += APP.moveSpeed;
-                APP.keys['ArrowRight'] = false;
-            }
-            if (APP.keys['ArrowLeft']) {
-                APP.fractionalOffsetX -= APP.moveSpeed;
-                APP.keys['ArrowLeft'] = false;
-            }
-            if (APP.keys['ArrowUp']) {
-                APP.fractionalOffsetY += APP.moveSpeed;
-                APP.keys['ArrowUp'] = false;
-            }
-            if (APP.keys['ArrowDown']) {
-                APP.fractionalOffsetY -= APP.moveSpeed;
-                APP.keys['ArrowDown'] = false;
-            }
-
-            // When fractional offset reaches ±1.0, update sourceRegion
-            if (Math.abs(APP.fractionalOffsetX) >= 1.0) {
-                const integerOffset = Math.floor(Math.abs(APP.fractionalOffsetX)) * Math.sign(APP.fractionalOffsetX);
-                const newOffsetX = APP.sourceRegion.offsetX + integerOffset;
-                APP.sourceRegion.offsetX = Math.max(0, Math.min(APP.WORLD_SIZE.x - APP.sourceRegion.sizeX, newOffsetX));
-                APP.fractionalOffsetX -= integerOffset;
-                needsUpdate = true;
-            }
-
-            if (Math.abs(APP.fractionalOffsetY) >= 1.0) {
-                const integerOffset = Math.floor(Math.abs(APP.fractionalOffsetY)) * Math.sign(APP.fractionalOffsetY);
-                const newOffsetY = APP.sourceRegion.offsetY + integerOffset;
-                APP.sourceRegion.offsetY = Math.max(0, Math.min(APP.WORLD_SIZE.y - APP.sourceRegion.sizeY, newOffsetY));
-                APP.fractionalOffsetY -= integerOffset;
-                needsUpdate = true;
-            }
-
-            // Zoom with + and -
-            if (APP.keys['+'] || APP.keys['='] || APP.keys['NumpadAdd']) {
-                zoomViewport(0.8); // Zoom in (smaller viewport)
-                APP.keys['+'] = APP.keys['='] = APP.keys['NumpadAdd'] = false;
-                needsUpdate = true;
-            }
-            if (APP.keys['-'] || APP.keys['_'] || APP.keys['NumpadSubtract']) {
-                zoomViewport(1.25); // Zoom out (larger viewport)
-                APP.keys['-'] = APP.keys['_'] = APP.keys['NumpadSubtract'] = false;
-                needsUpdate = true;
-            }
-
-            if (needsUpdate) {
-                recreateTexture();
-                // Update clipping slider ranges to match new viewport
+            viewportManager.processKeyboardInput(() => {
                 setPlanarClippingToViewport();
-            }
-
-            // Always update corner labels for smooth navigation display
+            });
             updateCornerLabels();
         }
 
-        function zoomViewport(factor) {
-            // Calculate center of current viewport
-            const centerX = APP.sourceRegion.offsetX + APP.sourceRegion.sizeX / 2;
-            const centerY = APP.sourceRegion.offsetY + APP.sourceRegion.sizeY / 2;
-
-            // Calculate new size
-            let newSizeX = Math.round(APP.sourceRegion.sizeX * factor);
-            let newSizeY = Math.round(APP.sourceRegion.sizeY * factor);
-
-            // Clamp to valid range (min 8, max WORLD_SIZE)
-            newSizeX = Math.max(8, Math.min(APP.WORLD_SIZE.x, newSizeX));
-            newSizeY = Math.max(8, Math.min(APP.WORLD_SIZE.y, newSizeY));
-
-            // Calculate new offset to keep center
-            let newOffsetX = Math.round(centerX - newSizeX / 2);
-            let newOffsetY = Math.round(centerY - newSizeY / 2);
-
-            // Clamp offsets
-            newOffsetX = Math.max(0, Math.min(APP.WORLD_SIZE.x - newSizeX, newOffsetX));
-            newOffsetY = Math.max(0, Math.min(APP.WORLD_SIZE.y - newSizeY, newOffsetY));
-
-            // Apply changes
-            APP.sourceRegion.offsetX = newOffsetX;
-            APP.sourceRegion.offsetY = newOffsetY;
-            APP.sourceRegion.sizeX = newSizeX;
-            APP.sourceRegion.sizeY = newSizeY;
-            APP.viewportSize.x = newSizeX;
-            APP.viewportSize.y = newSizeY;
-
-            // Reset fractional offsets
-            APP.fractionalOffsetX = 0;
-            APP.fractionalOffsetY = 0;
-
-            // Update clipping slider ranges to match new viewport
-            setPlanarClippingToViewport();
-
-            log.info('Zoom applied:', { factor, size: [newSizeX, newSizeY] });
-        }
+        const zoomViewport = (factor) => viewportManager.zoomViewport(factor);
 
         // ====================================================================
         // RENDERER & SCENE
@@ -1650,6 +1462,7 @@
         function initGrapickEditor() {
             // Create Grapick instance
             grapickInstance = new Grapick({ el: '#gradient-editor' });
+            APP.grapick = grapickInstance;
 
             // Set default gradient stops (temperature color scale: blue -> white -> red)
             grapickInstance.setValue('linear-gradient(90deg, rgb(0,0,179) 0%, rgb(128,102,255) 14%, rgb(102,204,230) 29%, rgb(179,255,230) 43%, rgb(255,242,153) 57%, rgb(255,153,77) 71%, rgb(255,26,0) 100%)');
@@ -2075,32 +1888,8 @@
             APP.coastlineRenderer.setMeshScale(scaleX, scaleZ);
         }
 
-        // Update mesh scale dynamically based on viewport aspect ratio (like world_temp_v7.html)
-        function updateMeshScale() {
-            if (!APP.volumeRenderer || !APP.volumeRenderer.meshPlanar) return;
-
-            const currentLonMin = xToLon(APP.sourceRegion.offsetX);
-            const currentLonMax = xToLon(APP.sourceRegion.offsetX + APP.sourceRegion.sizeX - 1);
-            const currentLatMax = yToLat(APP.sourceRegion.offsetY);
-            const currentLatMin = yToLat(APP.sourceRegion.offsetY + APP.sourceRegion.sizeY - 1);
-            const lonRangeDeg = currentLonMax - currentLonMin;
-            const latRangeDeg = currentLatMax - currentLatMin;
-            const geoAspectRatio = lonRangeDeg / latRangeDeg;
-            const baseAspectRatio = APP.VOLUME_SCALE.x / APP.VOLUME_SCALE.z;
-
-            let scaleX, scaleZ;
-            if (geoAspectRatio > baseAspectRatio) {
-                scaleX = APP.VOLUME_SCALE.x;
-                scaleZ = scaleX / geoAspectRatio;
-            } else {
-                scaleZ = APP.VOLUME_SCALE.z;
-                scaleX = scaleZ * geoAspectRatio;
-            }
-
-            // In world_temp_v7.html: meshPlanar.scale.set(scaleX, scaleZ, VOLUME_SCALE.y)
-            // After rotation (X-axis 90°), this maps correctly
-            APP.volumeRenderer.meshPlanar.scale.set(scaleX, scaleZ, APP.VOLUME_SCALE.y);
-        }
+        // Update mesh scale — delegated to ViewportManager
+        const updateMeshScale = () => viewportManager.updateMeshScale();
 
         // ====================================================================
         // LASSO TOOL
@@ -2938,8 +2727,7 @@
         }
         APP.updateDEMTrackingPosition = updateDEMTrackingPosition;
         APP.updateClippingUniforms = updateClippingUniforms;
-        APP.xToLon = xToLon;
-        APP.yToLat = yToLat;
+        // APP.xToLon and APP.yToLat are set by ViewportManager constructor
 
         /**
          * Lightweight callback: zero out DEM mesh position offsets after tiles finish rendering.

@@ -71,7 +71,9 @@ export class SpinoffGenerator {
     _head(config) {
         const title = this._escape(config.about?.title || 'PRISM Spin-off');
         const hasDEM = this._has(config, DataSpec.DEM_TILED);
+        const hasVolume = this._has(config, DataSpec.VOLUMETRIC_3D);
         const hasTracking = this._has(config, DataSpec.TRACKING_DATA);
+        const needsGradient = hasDEM || hasVolume;
 
         return `<head>
     <title>${title}</title>
@@ -98,7 +100,7 @@ export class SpinoffGenerator {
             text-align: center; color: #666;
         }
         .no-data-message h2 { color: #4fc3f7; margin-bottom: 15px; font-weight: normal; }
-${hasDEM ? this._gradientCSS() : ''}
+${needsGradient ? this._gradientCSS() : ''}
 ${this._menuCSS()}
 ${this._aboutModalCSS()}
         .corner-label {
@@ -203,6 +205,8 @@ ${this._aboutModalCSS()}
     _bodyOpen(config) {
         const hasTracking = this._has(config, DataSpec.TRACKING_DATA);
         const hasDEM = this._has(config, DataSpec.DEM_TILED);
+        const hasVolume = this._has(config, DataSpec.VOLUMETRIC_3D);
+        const needsGradient = hasDEM || hasVolume;
         const title = this._escape(config.about?.title || 'PRISM Spin-off');
         const credits = config.about?.credits || '';
         const loadingMsg = config.about?.title || 'Spin-off';
@@ -238,7 +242,7 @@ ${this._aboutModalCSS()}
     </div>\n`;
 
         // Gradient editor
-        if (hasDEM) {
+        if (needsGradient) {
             html += `    <div id="gradient-editor-container" style="display: none;">
         <div class="ge-resize-handle ge-resize-n"></div>
         <div class="ge-resize-handle ge-resize-s"></div>
@@ -403,6 +407,7 @@ ${this._aboutModalCSS()}
 
         // Always needed
         const modules = [
+            [`${P}app/ViewportManager.js`, `${P}app/ViewportManager.js?v=1`],
             [`${P}ui/components/ControlPanel.js`, `${P}ui/components/ControlPanel.js?v=6`],
             [`${P}ui/panels/OutlinerPanel.js`, `${P}ui/panels/OutlinerPanel.js?v=7`],
             [`${P}ui/mixins/DockablePanelMixin.js`, `${P}ui/mixins/DockablePanelMixin.js?v=2`],
@@ -448,16 +453,18 @@ ${this._aboutModalCSS()}
         parts.push(this._appState(config));
         parts.push(this._coordHelpers());
         parts.push(this._clippingFunctions(config));
-        parts.push(this._sceneSetup());
+        parts.push(this._sceneSetup(config));
         parts.push(this._initFunctions(config));
         parts.push(this._controlPanelSetup(config));
         parts.push(this._gradientEditorSetup(config));
+        parts.push(this._updateMeshScale(config));
         parts.push(this._updateDEMTrackingPosition(config));
         parts.push(this._cornerLabels());
         parts.push(this._datasetCreation(config));
         parts.push(this._eventListeners(config));
         parts.push(this._menuHandlers(config));
-        parts.push(this._renderLoop());
+        parts.push(this._keyboardNavigation(config));
+        parts.push(this._renderLoop(config));
         parts.push(this._initialize(config));
         parts.push('    <\/script>');
         return parts.join('\n');
@@ -487,6 +494,7 @@ ${this._aboutModalCSS()}
         import { DockManager } from '${P}ui/DockManager.js';
         import { applyDockableBehavior } from '${P}ui/mixins/DockablePanelMixin.js';
         import { createBridgeForDataset, syncGlobalControls } from '${P}ui/bridges/ControlBridges.js';
+        import { ViewportManager } from '${P}app/ViewportManager.js';
 
         import { projectManager, ProjectEvents } from '${P}project/ProjectManager.js';
         import { Dataset, DataSpec, DatasetEvents } from '${P}project/Dataset.js';
@@ -538,9 +546,9 @@ ${hasCoast ? '            coastlineDatasetId: null,\n' : ''}${hasDEM ? '        
             running: false, frameCount: 0, lastFpsUpdate: 0,
             cornerLabels: [],
             VOLUME_SCALE: { x: 1.0, y: 0.5, z: 0.5 },
-            sourceRegion: { offsetX: ${vp.offsetX || 0}, offsetY: ${vp.offsetY || 0}, offsetZ: 0, sizeX: ${vp.sizeX || 720}, sizeY: ${vp.sizeY || 360}, sizeZ: 1 },
-            viewportSize: { x: ${vp.sizeX || 720}, y: ${vp.sizeY || 360}, z: 1 },
-            WORLD_SIZE: { x: 720, y: 360, z: 1 },
+            sourceRegion: { offsetX: ${vp.offsetX || 0}, offsetY: ${vp.offsetY || 0}, offsetZ: 0, sizeX: ${vp.sizeX || 720}, sizeY: ${vp.sizeY || 360}, sizeZ: ${vp.sizeZ || vp.worldZ || 1} },
+            viewportSize: { x: ${vp.sizeX || 720}, y: ${vp.sizeY || 360}, z: ${vp.sizeZ || vp.worldZ || 1} },
+            WORLD_SIZE: { x: 720, y: 360, z: ${vp.worldZ || 1} },
             DATA_EXTENTS: { lonMin: -179.75, lonMax: 179.75, latMin: -89.75, latMax: 89.75 },
             keys: {}, moveSpeed: 0.5, fractionalOffsetX: 0.0, fractionalOffsetY: 0.0,
             currentView: 'persp', currentProjection: '${config.globalSettings?.projection || 'planar'}',
@@ -551,27 +559,18 @@ ${hasTracking ? '            additionalTracking: []\n' : ''}        });
     }
 
     // ========================================================================
-    // COORDINATE HELPERS
+    // VIEWPORT MANAGER + COORDINATE HELPERS
     // ========================================================================
     _coordHelpers() {
         return `
         // ====================================================================
-        // COORDINATE CONVERSION HELPERS
+        // VIEWPORT MANAGER (shared module — same code as prism-app)
         // ====================================================================
-        const lonToX = (lonDeg) => {
-            const lonRange = APP.DATA_EXTENTS.lonMax - APP.DATA_EXTENTS.lonMin;
-            return Math.max(0, Math.min(APP.WORLD_SIZE.x - 1,
-                Math.floor(((lonDeg - APP.DATA_EXTENTS.lonMin) / lonRange) * APP.WORLD_SIZE.x)));
-        };
-        const latToY = (latDeg) => {
-            const latRange = APP.DATA_EXTENTS.latMax - APP.DATA_EXTENTS.latMin;
-            return Math.max(0, Math.min(APP.WORLD_SIZE.y - 1,
-                Math.floor(((APP.DATA_EXTENTS.latMax - latDeg) / latRange) * APP.WORLD_SIZE.y)));
-        };
-        const xToLon = (x) => APP.DATA_EXTENTS.lonMin + (x + 0.5) * ((APP.DATA_EXTENTS.lonMax - APP.DATA_EXTENTS.lonMin) / APP.WORLD_SIZE.x);
-        const yToLat = (y) => APP.DATA_EXTENTS.latMax - (y + 0.5) * ((APP.DATA_EXTENTS.latMax - APP.DATA_EXTENTS.latMin) / APP.WORLD_SIZE.y);
-        APP.xToLon = xToLon;
-        APP.yToLat = yToLat;
+        const viewportManager = new ViewportManager(APP);
+        const lonToX = (v) => viewportManager.lonToX(v);
+        const latToY = (v) => viewportManager.latToY(v);
+        const xToLon = (v) => viewportManager.xToLon(v);
+        const yToLat = (v) => viewportManager.yToLat(v);
 `;
     }
 
@@ -579,6 +578,11 @@ ${hasTracking ? '            additionalTracking: []\n' : ''}        });
     // CLIPPING FUNCTIONS (minimal)
     // ========================================================================
     _clippingFunctions(config) {
+        const clip = config.globalSettings?.clipping || {};
+        const cw = clip.west ?? -180;
+        const ce = clip.east ?? 180;
+        const cs = clip.south ?? -90;
+        const cn = clip.north ?? 90;
         return `
         // ====================================================================
         // CLIPPING
@@ -586,20 +590,43 @@ ${hasTracking ? '            additionalTracking: []\n' : ''}        });
         function initClipping() {
             APP.clipping = {
                 values: [0, 0, 0, 1, 1, 1],
-                userWest: -180, userEast: 180, userSouth: -90, userNorth: 90,
+                userWest: ${cw}, userEast: ${ce}, userSouth: ${cs}, userNorth: ${cn},
                 topDepth: -5, bottomDepth: 2815,
                 enableVolume: true, enableGEBCO: true, enableVGG: true, enableCoastlines: true
             };
         }
-        APP.updateClippingUniforms = function() {};
+        APP.updateClippingUniforms = function() {
+            const vals = APP.clipping.values;
+            const noClip = [0, 0, 0, 1, 1, 1];
+
+            // Volume renderer
+            if (APP.volumeRenderer) {
+                const vvals = APP.clipping.enableVolume ? vals : noClip;
+                [APP.volumeRenderer.materialPlanar, APP.volumeRenderer.materialSpherical].forEach(mat => {
+                    if (mat && mat.uniforms.clippingValues) mat.uniforms.clippingValues.value = vvals;
+                });
+            }
+
+            // DEM renderers — use absolute geographic bounds
+            const geo = {
+                west: APP.clipping.userWest,
+                east: APP.clipping.userEast,
+                south: APP.clipping.userSouth,
+                north: APP.clipping.userNorth
+            };
+            if (APP.demRendererGEBCO) APP.demRendererGEBCO.setGeoClipping(geo);
+        };
 `;
     }
 
     // ========================================================================
     // SCENE SETUP (Three.js boilerplate)
     // ========================================================================
-    _sceneSetup() {
-        const cam = `{ x: 0, y: 0.6, z: 1.2 }`;
+    _sceneSetup(config) {
+        const cam = config.globalSettings?.camera;
+        const cx = cam?.x ?? 0;
+        const cy = cam?.y ?? 0.6;
+        const cz = cam?.z ?? 1.2;
         return `
         // ====================================================================
         // THREE.JS SCENE SETUP
@@ -609,7 +636,7 @@ ${hasTracking ? '            additionalTracking: []\n' : ''}        });
             APP.scene.background = new THREE.Color(0x0c0c1d);
 
             APP.camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.01, 100);
-            APP.camera.position.set(0, 0.6, 1.2);
+            APP.camera.position.set(${cx}, ${cy}, ${cz});
 
             APP.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
             APP.renderer.setPixelRatio(window.devicePixelRatio);
@@ -711,6 +738,10 @@ ${hasTracking ? '            additionalTracking: []\n' : ''}        });
         const gebco = demDatasets.find((d) => d.name.toLowerCase().includes('gebco'));
         if (!gebco) return '';
 
+        const vp = config.viewport || {};
+        const centerLat = vp.latMin != null && vp.latMax != null ? (vp.latMin + vp.latMax) / 2 : 34.5;
+        const centerLon = vp.lonMin != null && vp.lonMax != null ? (vp.lonMin + vp.lonMax) / 2 : 33.0;
+
         return `
         // ====================================================================
         // DEM RENDERER (GEBCO)
@@ -732,15 +763,31 @@ ${hasTracking ? '            additionalTracking: []\n' : ''}        });
                 APP.demRendererGEBCO._baseRescaleY = 0.005;
                 APP.demRendererGEBCO._baseSphericalRescaleY = 0.000005;
 
-                APP.demRendererGEBCO.zoom = 6;
-                APP.demRendererGEBCO._userZoom = 6;
+                // Center on viewport region from config
+                APP.demRendererGEBCO.centerOnLatLon(${centerLat}, ${centerLon}, 8);
+                APP.demRendererGEBCO._userZoom = 8;
+
+                // Alignment offset for GEBCO pixel registration
+                if (typeof APP.demRendererGEBCO.setAlignmentOffset === 'function') {
+                    APP.demRendererGEBCO.setAlignmentOffset(-1, -1);
+                }
+
                 // Hide mesh until first viewport sync (Firefox fix)
                 if (APP.demRendererGEBCO.planeMesh) {
                     APP.demRendererGEBCO.planeMesh.visible = false;
+                    APP.demRendererGEBCO.planeMesh.frustumCulled = false;
                 }
+                APP.demRendererGEBCO._datasetVisible = true;
+
+                // Reveal after first tile render, reset position, re-sync
                 APP.demRendererGEBCO.onTilesRendered = () => {
-                    if (APP.currentProjection === 'planar' && APP.demRendererGEBCO._datasetVisible !== false) {
-                        APP.demRendererGEBCO.planeMesh.visible = true;
+                    const dem = APP.demRendererGEBCO;
+                    if (!dem || !dem.planeMesh) return;
+                    const y = dem.planeMesh.position.y;
+                    dem.planeMesh.position.set(0, y, 0);
+                    if (!dem.planeMesh.visible && dem._datasetVisible && APP.currentProjection === 'planar') {
+                        dem.planeMesh.visible = true;
+                        if (typeof updateDEMTrackingPosition === 'function') updateDEMTrackingPosition();
                     }
                 };
 
@@ -855,31 +902,6 @@ ${hasTracking ? '            additionalTracking: []\n' : ''}        });
             log.info('VolumeRenderer initialized');
         }
 
-        function setViewportFromGeo(lonMin, lonMax, latMin, latMax) {
-            const x0 = lonToX(lonMin), x1 = lonToX(lonMax);
-            const y0 = latToY(latMax), y1 = latToY(latMin);
-            const sizeX = Math.max(1, x1 - x0 + 1);
-            const sizeY = Math.max(1, y1 - y0 + 1);
-            APP.sourceRegion = { offsetX: x0, offsetY: y0, offsetZ: 0, sizeX, sizeY, sizeZ: APP.WORLD_SIZE.z };
-            APP.viewportSize = { x: sizeX, y: sizeY, z: APP.WORLD_SIZE.z };
-        }
-
-        function extractViewportData() {
-            if (!APP.worldData) return null;
-            const src = APP.sourceRegion, vs = APP.viewportSize;
-            const result = new Float32Array(vs.x * vs.y * vs.z);
-            for (let z = 0; z < vs.z; z++) {
-                for (let y = 0; y < vs.y; y++) {
-                    for (let x = 0; x < vs.x; x++) {
-                        const srcIdx = ((src.offsetZ + z) * APP.WORLD_SIZE.y + (src.offsetY + y)) * APP.WORLD_SIZE.x + (src.offsetX + x);
-                        const dstIdx = (z * vs.y + y) * vs.x + x;
-                        result[dstIdx] = APP.worldData[srcIdx] || 0;
-                    }
-                }
-            }
-            return result;
-        }
-
         async function loadVolumeData() {
             try {
                 const response = await fetch(BASE + '${this._escapeJS(path)}');
@@ -903,9 +925,9 @@ ${hasTracking ? '            additionalTracking: []\n' : ''}        });
                     APP.worldData.set(data);
                 }
 
-                // Set viewport
-                setViewportFromGeo(${config.viewport?.lonMin ?? 29}, ${config.viewport?.lonMax ?? 37}, ${config.viewport?.latMin ?? 32}, ${config.viewport?.latMax ?? 37});
-                const vpData = extractViewportData();
+                // Set viewport via shared ViewportManager
+                viewportManager.setViewportFromGeo(${config.viewport?.lonMin ?? 29}, ${config.viewport?.lonMax ?? 37}, ${config.viewport?.latMin ?? 32}, ${config.viewport?.latMax ?? 37});
+                const vpData = viewportManager.extractViewportData();
                 const dims = APP.viewportSize;
 
                 APP.volumeTexture = new THREE.Data3DTexture(vpData, dims.x, dims.y, dims.z);
@@ -924,7 +946,22 @@ ${hasTracking ? '            additionalTracking: []\n' : ''}        });
                 }
                 APP.volumeRenderer.setRangeMin(0.0);
                 APP.volumeRenderer.setRangeMax(1.0);
+                if (APP.gradientTexture) APP.volumeRenderer.setGradientTexture(APP.gradientTexture);
                 APP.volumeRenderer.setProjection('planar');
+
+                // Create full-world spherical texture (for projection switching)
+                APP.sphericalTexture = new THREE.Data3DTexture(
+                    APP.worldData, APP.WORLD_SIZE.x, APP.WORLD_SIZE.y, APP.WORLD_SIZE.z
+                );
+                APP.sphericalTexture.format = THREE.RedFormat;
+                APP.sphericalTexture.type = THREE.FloatType;
+                APP.sphericalTexture.minFilter = THREE.LinearFilter;
+                APP.sphericalTexture.magFilter = THREE.LinearFilter;
+                APP.sphericalTexture.unpackAlignment = 1;
+                APP.sphericalTexture.needsUpdate = true;
+
+                // Post-load alignment via shared ViewportManager
+                viewportManager.updateMeshScale();
                 log.info('Volume data loaded:', dims);
             } catch (e) {
                 log.error('Failed to load volume data:', e);
@@ -945,6 +982,7 @@ ${hasTracking ? '            additionalTracking: []\n' : ''}        });
             initClipping();
 
             APP.controlPanel = new ControlPanel({ title: 'Visualization Controls' });
+            APP.controlPanel.mount(document.body);
             APP.controlFactory = new ControlFactory(APP.controlPanel);
 
             // View folder
@@ -960,8 +998,68 @@ ${hasTracking ? '            additionalTracking: []\n' : ''}        });
             // Projection folder
             const projFolder = APP.controlPanel.addFolder('Projection');
             projFolder.addDropdown('Projection', ['Planar', 'Spherical'], 'Planar', (val) => {
-                APP.currentProjection = val.toLowerCase();
-                log.info('Projection changed to:', APP.currentProjection);
+                const mode = val.toLowerCase();
+                APP.currentProjection = mode;
+                if (APP.volumeRenderer) {
+                    if (mode === 'spherical' && APP.sphericalTexture) {
+                        APP.volumeRenderer.setVolumeTexture(APP.sphericalTexture);
+                    } else if (mode === 'planar' && APP.volumeTexture) {
+                        APP.volumeRenderer.setVolumeTexture(APP.volumeTexture);
+                    }
+                    APP.volumeRenderer.setProjection(mode);
+                }
+                if (APP.coastlineRenderer) APP.coastlineRenderer.setProjection(mode);
+                if (APP.demRendererGEBCO) APP.demRendererGEBCO.setProjection(mode);
+                if (APP.trackingRenderer) APP.trackingRenderer.setProjection(mode);
+                // Recalculate clipping for new projection mode
+                updateClippingFromGeo();
+                log.info('Projection changed to:', mode);
+            });
+
+            // Geographic Clipping folder with sync checkbox
+            const clipFolder = APP.controlPanel.addFolder('Geographic Clipping', false);
+            clipFolder.setHeaderCheckbox(true, (checked) => {
+                // Checkbox enables sync of clipping values across all datasets
+                APP.clipping.enableVolume = checked;
+                APP.clipping.enableGEBCO = checked;
+                APP.clipping.enableVGG = checked;
+                APP.clipping.enableCoastlines = checked;
+                updateClippingFromGeo();
+            });
+            const updateClippingFromGeo = () => {
+                const lonMin = xToLon(APP.sourceRegion.offsetX);
+                const lonMax = xToLon(APP.sourceRegion.offsetX + APP.sourceRegion.sizeX - 1);
+                const latMax = yToLat(APP.sourceRegion.offsetY);
+                const latMin = yToLat(APP.sourceRegion.offsetY + APP.sourceRegion.sizeY - 1);
+                if (APP.currentProjection === 'planar') {
+                    APP.clipping.values[0] = Math.max(0, Math.min(1, (APP.clipping.userWest - lonMin) / (lonMax - lonMin)));
+                    APP.clipping.values[3] = Math.max(0, Math.min(1, (APP.clipping.userEast - lonMin) / (lonMax - lonMin)));
+                    APP.clipping.values[1] = Math.max(0, Math.min(1, (latMax - APP.clipping.userNorth) / (latMax - latMin)));
+                    APP.clipping.values[4] = Math.max(0, Math.min(1, (latMax - APP.clipping.userSouth) / (latMax - latMin)));
+                } else {
+                    APP.clipping.values[0] = (APP.clipping.userWest + 180) / 360;
+                    APP.clipping.values[3] = (APP.clipping.userEast + 180) / 360;
+                    APP.clipping.values[1] = (90 - APP.clipping.userNorth) / 180;
+                    APP.clipping.values[4] = (90 - APP.clipping.userSouth) / 180;
+                }
+                APP.clipping.values[2] = (APP.clipping.topDepth + 5) / 2820;
+                APP.clipping.values[5] = (APP.clipping.bottomDepth + 5) / 2820;
+                APP.updateClippingUniforms();
+            };
+            const cw = APP.clipping.userWest, ce = APP.clipping.userEast;
+            const cs = APP.clipping.userSouth, cn = APP.clipping.userNorth;
+            clipFolder.addSlider('West (°)', -180, 180, 0.1, cw, (v) => { APP.clipping.userWest = v; updateClippingFromGeo(); }, (v) => v.toFixed(2) + '°');
+            clipFolder.addSlider('East (°)', -180, 180, 0.1, ce, (v) => { APP.clipping.userEast = v; updateClippingFromGeo(); }, (v) => v.toFixed(2) + '°');
+            clipFolder.addSlider('South (°)', -90, 90, 0.1, cs, (v) => { APP.clipping.userSouth = v; updateClippingFromGeo(); }, (v) => v.toFixed(2) + '°');
+            clipFolder.addSlider('North (°)', -90, 90, 0.1, cn, (v) => { APP.clipping.userNorth = v; updateClippingFromGeo(); }, (v) => v.toFixed(2) + '°');
+            clipFolder.addSlider('Top Depth (km)', -5, 2815, 10, -5, (v) => { APP.clipping.topDepth = v; updateClippingFromGeo(); }, (v) => v.toFixed(0) + ' km');
+            clipFolder.addSlider('Bottom Depth (km)', -5, 2815, 10, 2815, (v) => { APP.clipping.bottomDepth = v; updateClippingFromGeo(); }, (v) => v.toFixed(0) + ' km');
+            clipFolder.addButton('Reset Clipping', () => {
+                APP.clipping.userWest = -180; APP.clipping.userEast = 180;
+                APP.clipping.userSouth = -90; APP.clipping.userNorth = 90;
+                APP.clipping.topDepth = -5; APP.clipping.bottomDepth = 2815;
+                APP.clipping.values = [0, 0, 0, 1, 1, 1];
+                APP.updateClippingUniforms();
             });
 
             // Outliner
@@ -982,10 +1080,17 @@ ${hasTracking ? '            additionalTracking: []\n' : ''}        });
     // GRADIENT EDITOR SETUP
     // ========================================================================
     _gradientEditorSetup(config) {
-        if (!this._has(config, DataSpec.DEM_TILED)) return '';
+        const hasDEM = this._has(config, DataSpec.DEM_TILED);
+        const hasVolume = this._has(config, DataSpec.VOLUMETRIC_3D);
+        if (!hasDEM && !hasVolume) return '';
+        const defaultVolumeStops =
+            'linear-gradient(90deg, rgb(0,0,179) 0%, rgb(128,102,255) 14%, rgb(102,204,230) 29%, rgb(179,255,230) 43%, rgb(255,242,153) 57%, rgb(255,153,77) 71%, rgb(255,26,0) 100%)';
         const stops =
             config.gradientStops ||
-            'rgb(0,0,80) 0%, rgb(0,100,200) 25%, rgb(0,200,100) 50%, rgb(200,200,0) 75%, rgb(200,50,0) 100%';
+            config.volumeGradient ||
+            (hasDEM
+                ? 'rgb(0,0,80) 0%, rgb(0,100,200) 25%, rgb(0,200,100) 50%, rgb(200,200,0) 75%, rgb(200,50,0) 100%'
+                : defaultVolumeStops);
 
         return `
         // ====================================================================
@@ -1003,31 +1108,89 @@ ${hasTracking ? '            additionalTracking: []\n' : ''}        });
             grapick.setValue(defaultStops);
 
             function applyGradient() {
-                const canvas = document.createElement('canvas');
-                canvas.width = 256; canvas.height = 1;
-                const ctx = canvas.getContext('2d');
-                const grad = ctx.createLinearGradient(0, 0, 256, 0);
+                // Match prism-app: use THREE.Color.lerpColors for linear RGB interpolation
+                const width = 256;
+                const data = new Uint8Array(width * 4);
                 const handlers = grapick.getHandlers();
                 if (!handlers || handlers.length === 0) return;
-                for (const h of handlers) {
-                    const pos = h.getPosition() / 100;
-                    if (!isFinite(pos)) continue;
-                    grad.addColorStop(Math.max(0, Math.min(1, pos)), h.getColor());
+                const sorted = handlers.slice().sort((a, b) => a.getPosition() - b.getPosition());
+
+                for (let i = 0; i < width; i++) {
+                    const pos = (i / (width - 1)) * 100;
+                    let color;
+                    if (pos <= sorted[0].getPosition()) {
+                        color = sorted[0].getColor();
+                    } else if (pos >= sorted[sorted.length - 1].getPosition()) {
+                        color = sorted[sorted.length - 1].getColor();
+                    } else {
+                        for (let j = 0; j < sorted.length - 1; j++) {
+                            const p1 = sorted[j].getPosition(), p2 = sorted[j+1].getPosition();
+                            if (pos >= p1 && pos <= p2) {
+                                const t = (pos - p1) / (p2 - p1);
+                                const c1 = new THREE.Color(sorted[j].getColor());
+                                const c2 = new THREE.Color(sorted[j+1].getColor());
+                                color = '#' + new THREE.Color().lerpColors(c1, c2, t).getHexString();
+                                break;
+                            }
+                        }
+                    }
+                    const c = new THREE.Color(color);
+                    data[i*4] = Math.floor(c.r * 255);
+                    data[i*4+1] = Math.floor(c.g * 255);
+                    data[i*4+2] = Math.floor(c.b * 255);
+                    data[i*4+3] = 255;
                 }
-                ctx.fillStyle = grad;
-                ctx.fillRect(0, 0, 256, 1);
-                const tex = new THREE.CanvasTexture(canvas);
-                tex.needsUpdate = true;
-                APP.gradientTexture = tex;
-                if (APP.demRendererGEBCO) APP.demRendererGEBCO.setGradientTexture(tex);
+
+                if (!APP.gradientTexture) {
+                    APP.gradientTexture = new THREE.DataTexture(data, width, 1, THREE.RGBAFormat);
+                    APP.gradientTexture.minFilter = THREE.LinearFilter;
+                    APP.gradientTexture.magFilter = THREE.LinearFilter;
+                    APP.gradientTexture.wrapS = THREE.ClampToEdgeWrapping;
+                    APP.gradientTexture.wrapT = THREE.ClampToEdgeWrapping;
+                } else {
+                    const existing = APP.gradientTexture.image.data;
+                    for (let i = 0; i < data.length; i++) existing[i] = data[i];
+                }
+                APP.gradientTexture.needsUpdate = true;
+                if (APP.demRendererGEBCO) APP.demRendererGEBCO.setGradientTexture(APP.gradientTexture);
+                if (APP.volumeRenderer) APP.volumeRenderer.setGradientTexture(APP.gradientTexture);
             }
 
-            grapick.on('change', applyGradient);
+            function updateGradientLabels() {
+                document.querySelectorAll('.temp-label').forEach(el => el.remove());
+                const editorEl = document.getElementById('gradient-editor');
+                const titleEl = document.getElementById('gradient-editor-title');
+                if (!editorEl || !titleEl) return;
+                titleEl.textContent = 'Gradient Color Editor';
+                grapick.getHandlers().forEach(h => {
+                    const pos = h.getPosition();
+                    const label = document.createElement('div');
+                    label.className = 'temp-label';
+                    label.textContent = pos.toFixed(0) + '%';
+                    label.style.left = pos + '%';
+                    editorEl.appendChild(label);
+                });
+            }
+
+            grapick.on('change', () => { applyGradient(); updateGradientLabels(); });
+            grapick.on('handler:add', updateGradientLabels);
+            grapick.on('handler:remove', updateGradientLabels);
             applyGradient();
+            updateGradientLabels();
 
             // Show/hide toggle
             container.style.display = 'none';
             APP._gradientEditorVisible = false;
+
+            // Toggle functions called by ControlBridges color_ramp handler
+            APP.loadGradientForDEM = function(dem) {
+                container.style.display = APP._gradientEditorVisible ? 'none' : 'flex';
+                APP._gradientEditorVisible = !APP._gradientEditorVisible;
+            };
+            APP.restoreVolumeGradient = function() {
+                container.style.display = APP._gradientEditorVisible ? 'none' : 'flex';
+                APP._gradientEditorVisible = !APP._gradientEditorVisible;
+            };
 
             // Drag/resize
             initGradientEditorDrag();
@@ -1054,6 +1217,16 @@ ${hasTracking ? '            additionalTracking: []\n' : ''}        });
             });
             document.addEventListener('mouseup', () => { isDragging = false; });
         }
+`;
+    }
+
+    // ========================================================================
+    // UPDATE MESH SCALE (delegated to ViewportManager)
+    // ========================================================================
+    _updateMeshScale(config) {
+        if (!this._has(config, DataSpec.VOLUMETRIC_3D)) return '';
+        return `
+        const updateMeshScale = () => viewportManager.updateMeshScale();
 `;
     }
 
@@ -1358,17 +1531,47 @@ ${hasVolume ? '                if (datasetId === APP.volumeDatasetId && APP.volu
     }
 
     // ========================================================================
+    // KEYBOARD NAVIGATION
+    // ========================================================================
+    _keyboardNavigation(config) {
+        const hasVolume = this._has(config, DataSpec.VOLUMETRIC_3D);
+        if (!hasVolume) return '';
+
+        return `
+        // ====================================================================
+        // KEYBOARD NAVIGATION (delegated to shared ViewportManager)
+        // ====================================================================
+        // Wire the post-viewport-change sync callback
+        viewportManager.onViewportChanged = () => {
+            updateCornerLabels();
+            if (typeof updateCoastlines === 'function') updateCoastlines();
+            if (typeof updateDEMTrackingPosition === 'function') updateDEMTrackingPosition();
+        };
+
+        function setupKeyboardControls() {
+            viewportManager.setupKeyboardControls();
+        }
+
+        function processKeyboardInput() {
+            viewportManager.processKeyboardInput();
+            updateCornerLabels();
+        }
+`;
+    }
+
+    // ========================================================================
     // RENDER LOOP
     // ========================================================================
-    _renderLoop() {
+    _renderLoop(config) {
+        const hasVolume = this._has(config, DataSpec.VOLUMETRIC_3D);
         return `
         // ====================================================================
         // RENDER LOOP
         // ====================================================================
         function animate() {
             requestAnimationFrame(animate);
-            APP.controls.update();
-            APP.renderer.render(APP.scene, APP.camera);
+${hasVolume ? '            processKeyboardInput();\n' : ''}            APP.controls.update();
+${hasVolume ? '            if (APP.volumeRenderer) APP.volumeRenderer.update(0);\n' : ''}            APP.renderer.render(APP.scene, APP.camera);
             APP.labelRenderer.render(APP.scene, APP.camera);
 
             APP.frameCount++;
@@ -1401,7 +1604,7 @@ ${hasVolume ? '                if (datasetId === APP.volumeDatasetId && APP.volu
             log.info('Initializing spin-off...');
             initScene();
             initControlPanel();
-${hasDEM ? '            initGradientEditor();\n' : ''}
+${hasDEM || hasVolume ? '            initGradientEditor();\n' : ''}
 ${hasVolume ? '            initVolumeRenderer();\n' : ''}${hasCoast ? '            await initCoastlineRenderer();\n' : ''}${hasDEM ? '            await initDEMRenderers();\n' : ''}${
             hasTracking
                 ? `            await initTrackingRenderer();
@@ -1413,6 +1616,7 @@ ${hasVolume ? '            initVolumeRenderer();\n' : ''}${hasCoast ? '         
             initEventListeners();
             initMenuHandlers();
             createCornerLabels();
+${hasVolume ? '            setupKeyboardControls();\n' : ''}
 
             // Initial viewport sync (DEM/tracking positions)
 ${hasDEM || hasTracking ? '            updateDEMTrackingPosition();\n' : ''}
