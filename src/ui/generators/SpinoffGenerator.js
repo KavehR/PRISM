@@ -698,22 +698,24 @@ ${hasTracking ? '            additionalTracking: []\n' : ''}        });
                     APP.demRendererGEBCO.setAlignmentOffset(-1, -1);
                 }
 
-                // Hide mesh until first viewport sync (Firefox fix)
+                // Hide mesh AND mark dataset invisible until first tiles load (Firefox fix)
                 if (APP.demRendererGEBCO.planeMesh) {
                     APP.demRendererGEBCO.planeMesh.visible = false;
                     APP.demRendererGEBCO.planeMesh.frustumCulled = false;
                 }
-                APP.demRendererGEBCO._datasetVisible = true;
+                APP.demRendererGEBCO._datasetVisible = false; // Prevent setProjection/setVisible from revealing before tiles load
 
-                // Reveal after first tile render, reset position, re-sync
+                // Reveal after first tile render — sync position BEFORE reveal
                 APP.demRendererGEBCO.onTilesRendered = () => {
                     const dem = APP.demRendererGEBCO;
                     if (!dem || !dem.planeMesh) return;
                     const y = dem.planeMesh.position.y;
                     dem.planeMesh.position.set(0, y, 0);
-                    if (!dem.planeMesh.visible && dem._datasetVisible && APP.currentProjection === 'planar') {
-                        dem.planeMesh.visible = true;
+                    // On first render, mark dataset visible and reveal
+                    if (!dem._datasetVisible) {
+                        dem._datasetVisible = true;
                         if (typeof updateDEMTrackingPosition === 'function') updateDEMTrackingPosition();
+                        if (APP.currentProjection === 'planar') dem.planeMesh.visible = true;
                     }
                 };
 
@@ -1122,7 +1124,7 @@ ${hasTracking ? '            additionalTracking: []\n' : ''}        });
 
             // Visibility changed
             eventBus.on(DatasetEvents.VISIBILITY_CHANGED, ({ datasetId, visible }) => {
-${hasVolume ? '                if (datasetId === APP.volumeDatasetId && APP.volumeRenderer) APP.volumeRenderer.setDatasetVisible(visible);\n' : ''}${hasCoast ? '                if (datasetId === APP.coastlineDatasetId && APP.coastlineRenderer) APP.coastlineRenderer.setVisible(visible);\n' : ''}${hasDEM ? '                if (datasetId === APP.gebcoDatasetId && APP.demRendererGEBCO) { APP.demRendererGEBCO.setVisible(visible); if (visible) APP.demRendererGEBCO.renderTiles(); }\n' : ''}${hasTracking ? '                if (datasetId === APP.trackingDatasetId && APP.trackingRenderer?.root) { APP.trackingRenderer.root.visible = visible; if (APP.timelinePanel) { if (visible) APP.timelinePanel.show(); else APP.timelinePanel.hide(); } }\n' : ''}            });
+${hasVolume ? '                if (datasetId === APP.volumeDatasetId && APP.volumeRenderer) APP.volumeRenderer.setDatasetVisible(visible);\n' : ''}${hasCoast ? '                if (datasetId === APP.coastlineDatasetId && APP.coastlineRenderer) APP.coastlineRenderer.setVisible(visible);\n' : ''}${hasDEM ? '                if (datasetId === APP.gebcoDatasetId && APP.demRendererGEBCO) { APP.demRendererGEBCO._datasetVisible = visible; if (!visible) { if (APP.demRendererGEBCO.planeMesh) APP.demRendererGEBCO.planeMesh.visible = false; } else if (APP.demRendererGEBCO._renderedOffset) { APP.demRendererGEBCO.setVisible(visible); APP.demRendererGEBCO.renderTiles(); } }\n' : ''}${hasTracking ? '                if (datasetId === APP.trackingDatasetId && APP.trackingRenderer?.root) { APP.trackingRenderer.root.visible = visible; if (APP.timelinePanel) { if (visible) APP.timelinePanel.show(); else APP.timelinePanel.hide(); } }\n' : ''}            });
         }
 `;
     }

@@ -1726,8 +1726,9 @@
             // async tile race condition causing a visible position jump)
             // Only reveal if we're in planar mode — in spherical, planeMesh must stay hidden
             if (!dem.planeMesh.visible && dem._datasetVisible && dem.projection === 'planar') {
-                dem.planeMesh.visible = true;
+                // Position/scale must be correct BEFORE mesh becomes visible (Firefox fix)
                 updateDEMTrackingPosition();
+                dem.planeMesh.visible = true;
             }
         }
 

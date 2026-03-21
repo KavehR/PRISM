@@ -8,7 +8,7 @@
     "firefox": {
       "type": "stdio",
       "command": "npx",
-      "args": ["firefox-mcp-server"]
+      "args": ["-y", "@playwright/mcp@latest", "--browser", "firefox"]
     }
   }
 }
