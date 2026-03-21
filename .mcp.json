@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "playwright": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "@playwright/mcp@latest"]
+    },
+    "firefox": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["firefox-mcp-server"]
+    }
+  }
+}
