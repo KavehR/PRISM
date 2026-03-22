@@ -321,6 +321,7 @@ export class SpinoffGenerator {
             [`${P}app/GradientManager.js`, `${P}app/GradientManager.js?v=1`],
             [`${P}app/CornerLabels.js`, `${P}app/CornerLabels.js?v=1`],
             [`${P}app/LayerSync.js`, `${P}app/LayerSync.js?v=1`],
+            [`${P}app/AppInitializer.js`, `${P}app/AppInitializer.js?v=1`],
             [`${P}ui/components/ControlPanel.js`, `${P}ui/components/ControlPanel.js?v=6`],
             [`${P}ui/panels/OutlinerPanel.js`, `${P}ui/panels/OutlinerPanel.js?v=7`],
             [`${P}ui/mixins/DockablePanelMixin.js`, `${P}ui/mixins/DockablePanelMixin.js?v=2`],
@@ -360,33 +361,105 @@ export class SpinoffGenerator {
     // MODULE SCRIPT: the main <script type="module"> block
     // ========================================================================
     _moduleScript(config) {
-        const parts = [];
-        parts.push('    <script type="module">');
-        parts.push(this._imports(config));
-        parts.push(this._appState(config));
-        parts.push(this._coordHelpers());
-        parts.push(this._clippingFunctions(config));
-        parts.push(this._sceneSetup(config));
-        parts.push(this._initFunctions(config));
-        parts.push(this._controlPanelSetup(config));
-        parts.push(this._gradientEditorSetup(config));
-        parts.push(this._updateMeshScale(config));
-        parts.push(this._updateDEMTrackingPosition(config));
-        parts.push(this._cornerLabels());
-        parts.push(this._datasetCreation(config));
-        parts.push(this._eventListeners(config));
-        parts.push(this._menuHandlers(config));
-        parts.push(this._keyboardNavigation(config));
-        parts.push(this._renderLoop(config));
-        parts.push(this._initialize(config));
-        parts.push('    <\/script>');
-        return parts.join('\n');
+        const P = `${BASE}src/`;
+        const vp = config.viewport || {};
+        const clip = config.globalSettings?.clipping || {};
+        const cam = config.globalSettings?.camera;
+        const cx = cam?.x ?? 2;
+        const cy = cam?.y ?? 1.5;
+        const cz = cam?.z ?? 2;
+        const cw = clip.west ?? -180;
+        const ce = clip.east ?? 180;
+        const cs = clip.south ?? -90;
+        const cn = clip.north ?? 90;
+        const gradientStops = config.gradientStops || config.volumeGradient || 'null';
+
+        return `    <script type="module">
+        import { setLogLevel, LogLevel } from '${P}utils/Logger.js';
+        import { ViewportManager } from '${P}app/ViewportManager.js';
+        import { createScene } from '${P}app/SceneFactory.js';
+        import { ClippingManager } from '${P}app/ClippingManager.js';
+        import { GradientManager } from '${P}app/GradientManager.js';
+        import { CornerLabels } from '${P}app/CornerLabels.js';
+        import { LayerSync } from '${P}app/LayerSync.js';
+        import { AppInitializer } from '${P}app/AppInitializer.js';
+
+        setLogLevel(LogLevel.DEBUG);
+        const BASE = '${BASE}';
+
+        // ================================================================
+        // APP STATE (metadata only)
+        // ================================================================
+        window.APP = window.APP || {};
+        const APP = window.APP;
+        window.projectManager = (await import('${P}project/ProjectManager.js')).projectManager;
+
+        Object.assign(APP, {
+            renderer: null, scene: null, camera: null, controls: null, labelRenderer: null,
+            coastlineRenderer: null, demRendererGEBCO: null, trackingRenderer: null,
+            volumeRenderer: null, timelinePanel: null, timelineAnimator: null,
+            coastlineDatasetId: null, gebcoDatasetId: null, trackingDatasetId: null, volumeDatasetId: null,
+            controlPanel: null, controlFactory: null, outlinerPanel: null, dockManager: null,
+            gradientTexture: null, activeGradientMode: 'dem', activeDEMRenderer: null,
+            running: false, frameCount: 0, lastFpsUpdate: 0,
+            cornerLabels: [],
+            VOLUME_SCALE: { x: 1.0, y: 0.5, z: 0.5 },
+            sourceRegion: { offsetX: ${vp.offsetX || 0}, offsetY: ${vp.offsetY || 0}, offsetZ: 0, sizeX: ${vp.sizeX || 720}, sizeY: ${vp.sizeY || 360}, sizeZ: ${vp.sizeZ || vp.worldZ || 1} },
+            viewportSize: { x: ${vp.sizeX || 720}, y: ${vp.sizeY || 360}, z: ${vp.sizeZ || vp.worldZ || 1} },
+            WORLD_SIZE: { x: 720, y: 360, z: ${vp.worldZ || 1} },
+            DATA_EXTENTS: { lonMin: -179.75, lonMax: 179.75, latMin: -89.75, latMax: 89.75 },
+            keys: {}, moveSpeed: 0.5, fractionalOffsetX: 0.0, fractionalOffsetY: 0.0,
+            currentView: 'persp', currentProjection: '${config.globalSettings?.projection || 'planar'}',
+            _lastDEMCenter: null, clipping: null,
+        });
+
+        // ================================================================
+        // SHARED MODULES (same code as prism-app)
+        // ================================================================
+        const { onWindowResize } = createScene(APP, 'canvas-container', {
+            cameraPosition: [${cx}, ${cy}, ${cz}]
+        });
+        const viewportManager = new ViewportManager(APP);
+        const clippingManager = new ClippingManager(APP, viewportManager);
+        APP.clipping.west = ${cw}; APP.clipping.east = ${ce};
+        APP.clipping.south = ${cs}; APP.clipping.north = ${cn};
+        APP.clipping.userWest = ${cw}; APP.clipping.userEast = ${ce};
+        APP.clipping.userSouth = ${cs}; APP.clipping.userNorth = ${cn};
+        const gradientManager = new GradientManager(APP);
+        const cornerLabels = new CornerLabels(APP, viewportManager);
+        const layerSync = new LayerSync(APP, viewportManager);
+
+        // ================================================================
+        // SPIN-OFF CONFIG (scene metadata)
+        // ================================================================
+        const config = ${JSON.stringify({
+            _basePath: BASE,
+            datasets: config.datasets,
+            viewport: config.viewport,
+            globalSettings: config.globalSettings,
+            about: config.about,
+            menus: config.menus,
+            gradientStops: config.gradientStops,
+            volumeGradient: config.volumeGradient,
+            timeline: config.timeline,
+        })};
+
+        // ================================================================
+        // INITIALIZE (one call — all logic in shared AppInitializer)
+        // ================================================================
+        const appInit = new AppInitializer(APP, config, {
+            viewportManager, clippingManager, gradientManager, cornerLabels, layerSync
+        });
+        appInit.initialize().catch(e => console.error('Init failed:', e));
+    <\/script>`;
     }
 
     // ========================================================================
-    // IMPORTS
+    // LEGACY METHODS REMOVED — all init logic now in shared AppInitializer.js
     // ========================================================================
-    _imports(config) {
+
+    // Keep _imports only for backward compat — it's now unused
+    _UNUSED_imports(config) {
         const P = `${BASE}src/`;
         const hasCoast = this._has(config, DataSpec.COASTLINES);
         const hasDEM = this._has(config, DataSpec.DEM_TILED);
