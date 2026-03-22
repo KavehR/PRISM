@@ -134,7 +134,8 @@ ${this._aboutModalCSS()}
             text-align: center; cursor: move; user-select: none;
         }
         #gradient-editor {
-            width: 100%; flex: 1; min-height: 30px; position: relative;
+            width: calc(100% - 40px); margin: 0 20px; flex: 1; min-height: 30px;
+            padding-bottom: 22px; position: relative; overflow-x: hidden; overflow-y: visible;
         }
         .grp-handler-close { display: none !important; }
         .grp-wrapper {
@@ -147,8 +148,8 @@ ${this._aboutModalCSS()}
         }
         .temp-label {
             position: absolute; bottom: -18px; font-size: 9px;
-            color: rgba(255,255,255,0.6); pointer-events: none; white-space: nowrap;
-            transform: translateX(-50%);
+            color: rgba(255,255,255,0.6); pointer-events: auto; cursor: pointer;
+            white-space: nowrap; transform: translateX(-50%);
         }`;
     }
 

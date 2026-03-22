@@ -96,17 +96,89 @@ export class GradientManager {
     }
 
     // ====================================================================
-    // LABELS
+    // LABELS (double-click to edit stop position)
     // ====================================================================
+
+    /**
+     * Compute translateX shift for a label at the given position (0-100).
+     * Centered (50%) when far from edges, shifts to 0% or 100% near edges
+     * so the label stays fully visible inside the overflow-hidden container.
+     * @param {number} position - Handler position 0-100
+     * @returns {number} translateX percentage (0=left-aligned, 50=centered, 100=right-aligned)
+     */
+    _edgeShift(position) {
+        const edgeZone = 8; // percentage from edge where shifting begins
+        if (position <= edgeZone) return (position / edgeZone) * 50;
+        if (position >= 100 - edgeZone) return 50 + ((position - (100 - edgeZone)) / edgeZone) * 50;
+        return 50; // centered
+    }
+
+    /**
+     * Make a label editable on click.
+     * Shows an inline input with the displayed value; on commit, converts
+     * the edited value back to a grapick position (0-100) and moves the handler.
+     * @param {HTMLElement} label - The .temp-label div
+     * @param {Object} handler - The grapick handler
+     * @param {string} displayText - Current display text (e.g. "56K", "-200m", "50%")
+     * @param {Function} valueToPosition - Converts edited number → position 0-100
+     * @private
+     */
+    _makeEditableLabel(label, handler, displayText, valueToPosition) {
+        label.style.cursor = 'pointer';
+        label.title = 'Click to edit position';
+        label.addEventListener('click', (e) => {
+            e.stopPropagation();
+            if (label.querySelector('input')) return; // already editing
+            const currentText = label.textContent;
+            const numericValue = parseFloat(currentText);
+
+            const input = document.createElement('input');
+            input.type = 'text';
+            input.value = isNaN(numericValue) ? '' : numericValue;
+            input.style.cssText =
+                'width: 50px; font-size: 9px; background: rgba(20,20,35,0.95); color: #4fc3f7; ' +
+                'border: 1px solid #4fc3f7; border-radius: 3px; text-align: center; padding: 1px 2px; ' +
+                'outline: none; position: relative; z-index: 10;';
+
+            let committed = false;
+            const commit = () => {
+                if (committed) return;
+                committed = true;
+                const val = parseFloat(input.value);
+                if (!isNaN(val)) {
+                    const newPos = Math.max(0.001, Math.min(99.999, valueToPosition(val)));
+                    handler.setPosition(newPos);
+                }
+            };
+
+            input.addEventListener('keydown', (ev) => {
+                if (ev.key === 'Enter') {
+                    ev.preventDefault();
+                    commit();
+                }
+                if (ev.key === 'Escape') {
+                    ev.preventDefault();
+                    committed = true;
+                    label.textContent = currentText;
+                }
+                ev.stopPropagation();
+            });
+            input.addEventListener('blur', commit);
+
+            label.textContent = '';
+            label.appendChild(input);
+            input.focus();
+            input.select();
+        });
+    }
 
     updateTemperatureLabels() {
         document.querySelectorAll('.temp-label').forEach((el) => el.remove());
         if (!this.grapick) return;
 
         const handlers = this.grapick.getHandlers();
-        const editorEl = document.getElementById('gradient-editor');
         const titleEl = document.getElementById('gradient-editor-title');
-        if (!editorEl || !titleEl) return;
+        if (!titleEl) return;
 
         const APP = this.APP;
         const FULL_MIN_K = -400;
@@ -122,9 +194,12 @@ export class GradientManager {
             displayMaxK = FULL_MAX_K;
         }
 
-        titleEl.textContent = `Temperature Anomaly Color Gradient (${displayMinK.toFixed(0)}K to ${displayMaxK.toFixed(0)}K)`;
+        const titleText = document.getElementById('gradient-editor-title-text') || titleEl;
+        titleText.textContent = `Temperature Anomaly Color Gradient (${displayMinK.toFixed(0)}K to ${displayMaxK.toFixed(0)}K)`;
 
         handlers.forEach((handler) => {
+            const handlerEl = handler.getEl();
+            if (!handlerEl) return;
             const position = handler.getPosition();
             const rangeK = displayMaxK - displayMinK;
             const tempK = displayMinK + (position / 100) * rangeK;
@@ -132,8 +207,12 @@ export class GradientManager {
             const label = document.createElement('div');
             label.className = 'temp-label';
             label.textContent = `${tempK.toFixed(0)}K`;
-            label.style.left = `${position}%`;
-            editorEl.appendChild(label);
+            label.style.transform = `translateX(-${this._edgeShift(position)}%)`;
+            handlerEl.appendChild(label);
+
+            this._makeEditableLabel(label, handler, label.textContent, (kelvin) => {
+                return ((kelvin - displayMinK) / rangeK) * 100;
+            });
         });
     }
 
@@ -142,27 +221,34 @@ export class GradientManager {
         if (!demRenderer || !this.grapick) return;
 
         const handlers = this.grapick.getHandlers();
-        const editorEl = document.getElementById('gradient-editor');
         const titleEl = document.getElementById('gradient-editor-title');
-        if (!editorEl || !titleEl) return;
+        if (!titleEl) return;
 
         const mean = demRenderer.settings?.mean || 0;
         const stdDev = demRenderer.settings?.stdDev || 1;
         const stdDevMult = demRenderer.settings?.stdDevMult || 3.0;
         const minZ = mean - stdDevMult * stdDev;
         const maxZ = mean + stdDevMult * stdDev;
+        const rangeZ = maxZ - minZ;
 
-        titleEl.textContent = `Elevation Color Gradient (${minZ.toFixed(0)}m to ${maxZ.toFixed(0)}m)`;
+        const titleText = document.getElementById('gradient-editor-title-text') || titleEl;
+        titleText.textContent = `Elevation Color Gradient (${minZ.toFixed(0)}m to ${maxZ.toFixed(0)}m)`;
 
         handlers.forEach((handler) => {
+            const handlerEl = handler.getEl();
+            if (!handlerEl) return;
             const position = handler.getPosition();
-            const elevation = minZ + (position / 100) * (maxZ - minZ);
+            const elevation = minZ + (position / 100) * rangeZ;
 
             const label = document.createElement('div');
             label.className = 'temp-label';
             label.textContent = `${elevation.toFixed(0)}m`;
-            label.style.left = `${position}%`;
-            editorEl.appendChild(label);
+            label.style.transform = `translateX(-${this._edgeShift(position)}%)`;
+            handlerEl.appendChild(label);
+
+            this._makeEditableLabel(label, handler, label.textContent, (elev) => {
+                return ((elev - minZ) / rangeZ) * 100;
+            });
         });
     }
 
@@ -249,7 +335,10 @@ export class GradientManager {
         const container = document.getElementById('gradient-editor-container');
         if (!container || typeof Grapick === 'undefined') return;
 
-        this.grapick = new Grapick({ el: '#gradient-editor' });
+        this.grapick = new Grapick({
+            el: '#gradient-editor',
+            onValuePos: (val) => val, // Full float precision (default parseInt truncates to integers)
+        });
         APP.grapick = this.grapick;
 
         const stops = initialStops || DEFAULT_VOLUME_GRADIENT;
@@ -266,6 +355,11 @@ export class GradientManager {
         this.grapick.on('handler:drag:end', onUpdate);
 
         this.updateTemperatureLabels();
+
+        // Zoom state
+        this._zoom = 1;
+        this._panOffset = 0; // 0-100 center position
+        this._initZoomControls(container);
 
         // Visibility toggle
         container.style.display = 'none';
@@ -288,6 +382,135 @@ export class GradientManager {
         this._initDrag(container);
 
         log.info('GradientManager initialized');
+    }
+
+    // ====================================================================
+    // ZOOM CONTROLS
+    // ====================================================================
+
+    _initZoomControls(container) {
+        const titleEl = document.getElementById('gradient-editor-title');
+        if (!titleEl) return;
+
+        // Wrap existing title text in a span so zoom buttons survive textContent updates
+        const titleTextSpan = document.createElement('span');
+        titleTextSpan.id = 'gradient-editor-title-text';
+        titleTextSpan.textContent = titleEl.textContent;
+        titleEl.textContent = '';
+        titleEl.appendChild(titleTextSpan);
+
+        const btnStyle =
+            'background: none; border: 1px solid #4fc3f7; color: #4fc3f7; ' +
+            'border-radius: 3px; cursor: pointer; font-size: 12px; padding: 0 5px; ' +
+            'margin-left: 4px; line-height: 16px; font-family: monospace;';
+
+        const controls = document.createElement('span');
+        controls.style.cssText = 'float: right; user-select: none;';
+
+        const btnZoomIn = document.createElement('button');
+        btnZoomIn.textContent = '+';
+        btnZoomIn.title = 'Zoom in';
+        btnZoomIn.style.cssText = btnStyle;
+        btnZoomIn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            this._setZoom(this._zoom * 1.5);
+        });
+
+        const btnZoomOut = document.createElement('button');
+        btnZoomOut.textContent = '\u2212'; // minus sign
+        btnZoomOut.title = 'Zoom out';
+        btnZoomOut.style.cssText = btnStyle;
+        btnZoomOut.addEventListener('click', (e) => {
+            e.stopPropagation();
+            this._setZoom(this._zoom / 1.5);
+        });
+
+        const btnReset = document.createElement('button');
+        btnReset.textContent = '\u21BA'; // reset arrow
+        btnReset.title = 'Reset zoom';
+        btnReset.style.cssText = btnStyle;
+        btnReset.addEventListener('click', (e) => {
+            e.stopPropagation();
+            this._setZoom(1);
+        });
+
+        controls.appendChild(btnZoomOut);
+        controls.appendChild(btnReset);
+        controls.appendChild(btnZoomIn);
+        titleEl.appendChild(controls);
+
+        // Mouse wheel zoom — only when hovering over the gradient ramp
+        const editorEl = document.getElementById('gradient-editor');
+        if (editorEl) {
+            let hoveringRamp = false;
+            editorEl.addEventListener('mouseenter', () => {
+                hoveringRamp = true;
+            });
+            editorEl.addEventListener('mouseleave', () => {
+                hoveringRamp = false;
+            });
+            editorEl.addEventListener(
+                'wheel',
+                (e) => {
+                    if (!hoveringRamp) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    const rect = editorEl.getBoundingClientRect();
+                    const mouseFrac = (e.clientX - rect.left) / rect.width; // 0-1 within editor
+                    const factor = e.deltaY < 0 ? 1.3 : 1 / 1.3;
+                    const oldZoom = this._zoom;
+                    const newZoom = Math.max(1, Math.min(10, oldZoom * factor));
+
+                    // Convert mouse position to "world" percentage (0-100 in gradient space)
+                    // visible range: [panOffset, panOffset + 100/zoom]
+                    const oldVisibleStart = this._panOffset;
+                    const worldPct = oldVisibleStart + mouseFrac * (100 / oldZoom);
+
+                    // After zoom, adjust panOffset so worldPct stays under the mouse
+                    const newPanOffset = worldPct - mouseFrac * (100 / newZoom);
+
+                    this._zoom = newZoom;
+                    this._panOffset = newZoom <= 1 ? 0 : newPanOffset;
+                    this._applyZoom();
+                },
+                { passive: false }
+            );
+        }
+    }
+
+    _setZoom(level) {
+        const oldZoom = this._zoom;
+        const newZoom = Math.max(1, Math.min(10, level));
+        // Zoom centered on the middle of the current visible range
+        const visibleStart = this._panOffset;
+        const centerPct = visibleStart + 50 / oldZoom;
+        this._zoom = newZoom;
+        this._panOffset = newZoom <= 1 ? 0 : centerPct - 50 / newZoom;
+        this._applyZoom();
+    }
+
+    _applyZoom() {
+        const wrapper = document.querySelector('.grp-wrapper');
+        const editorEl = document.getElementById('gradient-editor');
+        if (!wrapper || !editorEl) return;
+
+        // Clamp panOffset so visible range stays within 0-100
+        const visibleRange = 100 / this._zoom;
+        this._panOffset = Math.max(0, Math.min(100 - visibleRange, this._panOffset));
+
+        if (this._zoom <= 1) {
+            // Reset — use setProperty to override !important CSS rules
+            wrapper.style.setProperty('width', '100%', 'important');
+            wrapper.style.setProperty('left', '0', 'important');
+            wrapper.style.setProperty('right', '0', 'important');
+        } else {
+            // Wrapper is zoom*100% wide; shift left so _panOffset% aligns with editor left edge
+            const widthPct = this._zoom * 100;
+            const leftPct = -(this._panOffset / 100) * widthPct;
+            wrapper.style.setProperty('width', `${widthPct}%`, 'important');
+            wrapper.style.setProperty('left', `${leftPct}%`, 'important');
+            wrapper.style.setProperty('right', 'auto', 'important');
+        }
     }
 
     // ====================================================================

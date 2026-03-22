@@ -96,12 +96,12 @@
             min-width: 300px;
             min-height: 80px;
             padding: 15px;
-            padding-bottom: 45px; /* Extra space for temperature labels */
+            padding-bottom: 15px;
             background: rgba(20, 20, 35, 0.95);
             border: 1px solid #333355;
             border-radius: 5px;
             z-index: 500;
-            overflow: hidden;
+            overflow: visible;
             display: flex;
             flex-direction: column;
         }
@@ -131,10 +131,13 @@
         }
 
         #gradient-editor {
-            width: 100%;
+            width: calc(100% - 40px);
+            margin: 0 20px;
             flex: 1;
-            min-height: 30px;
-            position: relative; /* Required for absolute positioning of temp-labels */
+            min-height: 50px;
+            position: relative;
+            overflow-x: hidden;
+            overflow-y: visible;
         }
 
         .grp-handler-close {
@@ -147,7 +150,11 @@
             left: 0 !important;
             right: 0 !important;
             bottom: 0 !important;
-            height: auto !important;
+            height: 30% !important;
+        }
+
+        .grp-preview {
+            height: 215% !important;
         }
 
         .grp-handler {
@@ -167,12 +174,28 @@
 
         .temp-label {
             position: absolute;
-            bottom: -18px;
+            top: 100%;
+            left: 50%;
+            margin-top: 80%;
             font-size: 10px;
             color: #aaa;
-            transform: translateX(-50%);
-            pointer-events: none;
+            pointer-events: auto;
             white-space: nowrap;
+            cursor: pointer;
+            padding: 1px 4px;
+            background: rgba(0, 0, 102, 0.5);
+            border: 1px solid #ddddff;
+            border-radius: 3px;
+            z-index: 1;
+        }
+
+        .grp-handler-selected .temp-label {
+            z-index: 10;
+            color: #4fc3f7;
+        }
+
+        .grp-handler:active .temp-label {
+            z-index: 20;
         }
 
         /* Corner labels for coordinates */
