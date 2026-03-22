@@ -697,7 +697,22 @@ ${hasTracking ? '            additionalTracking: []\n' : ''}        });
                 APP.demRendererGEBCO._baseRescaleY = 0.005;
                 APP.demRendererGEBCO._baseSphericalRescaleY = 0.000005;
 
-                // Center on viewport region from config
+                // Pre-compute optimal planeSize for zoom 8 BEFORE centerOnLatLon.
+                // Without this, centerOnLatLon renders at planeSize=1024 (constructor default)
+                // then _syncDEM re-renders at planeSize=4096 — causing a tile location jump.
+                {
+                    const dem = APP.demRendererGEBCO;
+                    const savedZoom = dem.zoom;
+                    dem.zoom = 8;
+                    const optimalSize = dem._computeOptimalSnapshotSize();
+                    dem.zoom = savedZoom;
+                    if (optimalSize !== dem.planeSize) {
+                        dem._lastResolutionChangeTime = 0;
+                        dem._updateSnapshotResolution(optimalSize);
+                    }
+                }
+
+                // Now centerOnLatLon uses the correct planeSize (4096 for zoom 8)
                 APP.demRendererGEBCO.centerOnLatLon(${centerLat}, ${centerLon}, 8);
                 APP.demRendererGEBCO._userZoom = 8;
 
