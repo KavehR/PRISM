@@ -70,10 +70,7 @@ export class SpinoffGenerator {
     // ========================================================================
     _head(config) {
         const title = this._escape(config.about?.title || 'PRISM Spin-off');
-        const hasDEM = this._has(config, DataSpec.DEM_TILED);
-        const hasVolume = this._has(config, DataSpec.VOLUMETRIC_3D);
         const hasTracking = this._has(config, DataSpec.TRACKING_DATA);
-        const needsGradient = hasDEM || hasVolume;
 
         return `<head>
     <title>${title}</title>
@@ -81,6 +78,8 @@ export class SpinoffGenerator {
     <meta name="viewport" content="width=device-width, user-scalable=no, minimum-scale=1.0, maximum-scale=1.0">
     <link rel="stylesheet" href="${BASE}src/ui/styles/main.css">
     <link rel="stylesheet" href="${BASE}libs/grapick-master/dist/grapick.min.css">
+    <link rel="stylesheet" href="${BASE}src/ui/styles/gradient-editor.css">
+    <link rel="stylesheet" href="${BASE}src/ui/styles/spinoff-ui.css">
     <link rel="stylesheet" href="${BASE}libs/jquery/jquery-ui-1.12.1.custom/jquery-ui.min.css">
     <link rel="stylesheet" href="${BASE}libs/fancytree-master/dist/skin-win8/ui.fancytree.min.css">
     <style>
@@ -100,104 +99,12 @@ export class SpinoffGenerator {
             text-align: center; color: #666;
         }
         .no-data-message h2 { color: #4fc3f7; margin-bottom: 15px; font-weight: normal; }
-${needsGradient ? this._gradientCSS() : ''}
-${this._menuCSS()}
-${this._aboutModalCSS()}
         .corner-label {
             position: absolute; color: rgba(255,255,255,0.6); font-size: 11px;
             font-family: monospace; z-index: 100;
         }
     </style>
 </head>`;
-    }
-
-    _gradientCSS() {
-        return `        #gradient-editor-container {
-            position: fixed; bottom: 40px; left: 50%; transform: translateX(-50%);
-            width: 60vw; min-width: 300px; min-height: 80px;
-            padding: 15px; padding-bottom: 45px;
-            background: rgba(20, 20, 35, 0.95); border: 1px solid #333355;
-            border-radius: 5px; z-index: 500; overflow: hidden;
-            display: flex; flex-direction: column;
-        }
-        .ge-resize-handle { position: absolute; z-index: 501; }
-        .ge-resize-n { top: -4px; left: 8px; right: 8px; height: 8px; cursor: n-resize; }
-        .ge-resize-s { bottom: -4px; left: 8px; right: 8px; height: 8px; cursor: s-resize; }
-        .ge-resize-w { left: -4px; top: 8px; bottom: 8px; width: 8px; cursor: w-resize; }
-        .ge-resize-e { right: -4px; top: 8px; bottom: 8px; width: 8px; cursor: e-resize; }
-        .ge-resize-nw { top: -4px; left: -4px; width: 12px; height: 12px; cursor: nw-resize; }
-        .ge-resize-ne { top: -4px; right: -4px; width: 12px; height: 12px; cursor: ne-resize; }
-        .ge-resize-sw { bottom: -4px; left: -4px; width: 12px; height: 12px; cursor: sw-resize; }
-        .ge-resize-se { bottom: -4px; right: -4px; width: 12px; height: 12px; cursor: se-resize; }
-        #gradient-editor-title {
-            color: #4fc3f7; margin-bottom: 10px; font-size: 12px;
-            text-align: center; cursor: move; user-select: none;
-        }
-        #gradient-editor {
-            width: calc(100% - 40px); margin: 0 20px; flex: 1; min-height: 30px;
-            padding-bottom: 22px; position: relative; overflow-x: hidden; overflow-y: visible;
-        }
-        .grp-handler-close { display: none !important; }
-        .grp-wrapper {
-            position: absolute !important;
-            top: 0 !important; left: 0 !important; right: 0 !important; bottom: 0 !important;
-            height: auto !important;
-        }
-        .grp-handler {
-            top: 50% !important; transform: translateY(-50%); width: 12px; height: 12px;
-        }
-        .temp-label {
-            position: absolute; bottom: -18px; font-size: 9px;
-            color: rgba(255,255,255,0.6); pointer-events: auto; cursor: pointer;
-            white-space: nowrap; transform: translateX(-50%);
-        }`;
-    }
-
-    _menuCSS() {
-        return `        #menu-bar {
-            position: fixed; top: 0; left: 0; right: 0; height: 28px;
-            background: rgba(20, 20, 35, 0.95); border-bottom: 1px solid #333355;
-            display: flex; align-items: center; padding: 0 10px;
-            font-size: 13px; color: #ccc; z-index: 2000;
-            font-family: 'Play', sans-serif;
-        }
-        .menu-item {
-            position: relative; padding: 4px 12px; cursor: pointer; border-radius: 3px;
-        }
-        .menu-item:hover { background: rgba(79, 195, 247, 0.15); }
-        .menu-dropdown {
-            display: none; position: absolute; top: 100%; left: 0;
-            min-width: 200px; background: rgba(25, 25, 40, 0.98);
-            border: 1px solid #333355; border-radius: 4px; padding: 4px 0;
-            box-shadow: 0 4px 12px rgba(0,0,0,0.5); z-index: 2001;
-        }
-        .menu-item:hover .menu-dropdown { display: block; }
-        .menu-dropdown-item {
-            padding: 6px 16px; cursor: pointer; white-space: nowrap;
-        }
-        .menu-dropdown-item:hover { background: rgba(79, 195, 247, 0.2); color: #4fc3f7; }
-        .menu-separator { height: 1px; background: #333355; margin: 4px 8px; }`;
-    }
-
-    _aboutModalCSS() {
-        return `        #about-modal {
-            display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0;
-            background: rgba(0,0,0,0.7); z-index: 5000;
-            justify-content: center; align-items: center;
-        }
-        #about-modal.visible { display: flex; }
-        .about-content {
-            background: rgba(20, 20, 35, 0.98); border: 1px solid #4fc3f7;
-            border-radius: 8px; padding: 30px 40px; max-width: 500px;
-            text-align: center; color: #ccc; font-family: 'Play', sans-serif;
-        }
-        .about-content h2 { color: #4fc3f7; margin-bottom: 15px; font-weight: normal; }
-        .about-content p { margin-bottom: 10px; line-height: 1.6; font-size: 13px; }
-        .about-content .close-btn {
-            margin-top: 20px; padding: 8px 24px; background: #4fc3f7;
-            border: none; border-radius: 4px; color: #0a0a15;
-            cursor: pointer; font-family: 'Play', sans-serif; font-size: 13px;
-        }`;
     }
 
     // ========================================================================
