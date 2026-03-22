@@ -161,6 +161,9 @@ export class DEMTileRenderer extends BaseRenderer {
         // Optional callback invoked after tiles are rendered (for resetting mesh position)
         this.onTilesRendered = null;
 
+        // Render versioning — prevents stale async renders from completing
+        this._renderVersion = 0;
+
         // Debounced render
         this._renderTilesDebounced = this._debounce(this._renderTilesInternal.bind(this), 16);
 
@@ -1785,6 +1788,7 @@ export class DEMTileRenderer extends BaseRenderer {
      * Render tiles - public debounced method
      */
     renderTiles() {
+        this._renderVersion++;
         this._renderTilesDebounced();
     }
 
@@ -1797,6 +1801,11 @@ export class DEMTileRenderer extends BaseRenderer {
             log.warn('Cannot render tiles: metadata or worker pool not ready');
             return;
         }
+
+        // Capture render version — if a newer render is requested while this one
+        // is awaiting tile decompression, this render will bail out to prevent
+        // stale tiles from being displayed (fixes Firefox double-draw jump).
+        const myVersion = this._renderVersion;
 
         // Dynamic snapshot resolution based on zoom
         const optimalSize = this._computeOptimalSnapshotSize();
@@ -1883,6 +1892,10 @@ export class DEMTileRenderer extends BaseRenderer {
         if (tilesToFetch.length > 0) {
             try {
                 const result = await this.workerPool.post({ batch: tilesToFetch });
+
+                // Bail out if a newer render was requested during the await
+                if (myVersion !== this._renderVersion) return;
+
                 const { decompressedTiles } = result;
 
                 for (const tileInfo of tilesToFetch) {
@@ -1907,6 +1920,9 @@ export class DEMTileRenderer extends BaseRenderer {
         if (prefetchTiles.length > 0) {
             this._schedulePrefetch(prefetchTiles);
         }
+
+        // Final version check before committing to texture
+        if (myVersion !== this._renderVersion) return;
 
         // Sample assembled data to snapshot buffer
         this._sampleToSnapshot();
