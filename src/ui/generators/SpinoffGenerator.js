@@ -681,6 +681,14 @@ ${hasTracking ? '            additionalTracking: []\n' : ''}        });
             APP.demRendererGEBCO.init(APP.camera);
             APP.activeDEMRenderer = APP.demRendererGEBCO;
 
+            // IMMEDIATELY hide mesh after init — before async loadMetadata (Firefox fix)
+            // Without this, mesh is visible at wrong scale for entire metadata download (~3s)
+            APP.demRendererGEBCO._datasetVisible = false;
+            if (APP.demRendererGEBCO.planeMesh) {
+                APP.demRendererGEBCO.planeMesh.visible = false;
+                APP.demRendererGEBCO.planeMesh.frustumCulled = false;
+            }
+
             try {
                 await APP.demRendererGEBCO.loadMetadata(BASE + '${this._escapeJS(gebco.dataSource?.metadataPath || 'data/GEBCO_2024_metadata.json')}');
                 APP.demRendererGEBCO.settings.rescaleY = 0.005;
@@ -697,13 +705,6 @@ ${hasTracking ? '            additionalTracking: []\n' : ''}        });
                 if (typeof APP.demRendererGEBCO.setAlignmentOffset === 'function') {
                     APP.demRendererGEBCO.setAlignmentOffset(-1, -1);
                 }
-
-                // Hide mesh AND mark dataset invisible until first tiles load (Firefox fix)
-                if (APP.demRendererGEBCO.planeMesh) {
-                    APP.demRendererGEBCO.planeMesh.visible = false;
-                    APP.demRendererGEBCO.planeMesh.frustumCulled = false;
-                }
-                APP.demRendererGEBCO._datasetVisible = false; // Prevent setProjection/setVisible from revealing before tiles load
 
                 // Reveal after first tile render — sync position BEFORE reveal
                 APP.demRendererGEBCO.onTilesRendered = () => {
