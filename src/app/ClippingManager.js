@@ -17,6 +17,16 @@ const DEPTH_MIN = -5;
 const DEPTH_MAX = 2815;
 const DEPTH_RANGE = DEPTH_MAX - DEPTH_MIN; // 2820
 
+/** Clipping control direction → ControlPanel label mapping (shared across modules) */
+export const CLIP_CONTROL_LABELS = {
+    west: 'West (°)',
+    east: 'East (°)',
+    south: 'South (°)',
+    north: 'North (°)',
+    top: 'Top Depth (km)',
+    bottom: 'Bottom Depth (km)',
+};
+
 /** No-clip sentinel (full volume visible) */
 const NO_CLIP = [0, 0, 0, 1, 1, 1];
 

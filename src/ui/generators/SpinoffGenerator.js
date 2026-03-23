@@ -114,7 +114,7 @@ export class SpinoffGenerator {
 
         // Canvas container (adjust top if no menu bar)
         const noMenus = config.sections?.menus === false;
-        html += `    <div id="canvas-container"${noMenus ? ' style="top:0"' : ''}
+        html += `    <div id="canvas-container"${noMenus ? ' style="top:0"' : ''}>
         <div class="no-data-message" id="no-data-message">
             <h2>Loading ${this._escape(loadingMsg)}...</h2>
             <p>Please wait while data loads</p>
@@ -335,6 +335,7 @@ export class SpinoffGenerator {
             globalSettings: config.globalSettings,
             about: config.about,
             menus: config.menus,
+            sections: config.sections,
             gradientStops: config.gradientStops,
             volumeGradient: config.volumeGradient,
             timeline: config.timeline,

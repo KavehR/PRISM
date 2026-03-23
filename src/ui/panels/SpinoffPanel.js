@@ -19,6 +19,7 @@ import { createBridgeForDataset } from '../bridges/ControlBridges.js';
 import { eventBus } from '../../utils/EventBus.js';
 import { createLogger } from '../../utils/Logger.js';
 import { SpinoffGenerator } from '../generators/SpinoffGenerator.js';
+import { CLIP_CONTROL_LABELS } from '../../app/ClippingManager.js';
 
 const log = createLogger('SpinoffPanel');
 
@@ -406,7 +407,7 @@ export class SpinoffPanel {
                     cb.checked = sectionCb.checked;
                     cb.disabled = !sectionCb.checked;
                 });
-                body.style.opacity = sectionCb.checked ? '1' : '0.4';
+                body.style.opacity = sectionCb.checked ? '1' : '0.55';
                 body.style.pointerEvents = sectionCb.checked ? 'auto' : 'none';
                 if (this._previewActive) this._applyPreviewVisibility();
             });
@@ -609,6 +610,30 @@ export class SpinoffPanel {
         this._buildDatasetsSection();
         this._buildGlobalSettingsSection();
         this._buildAboutSection();
+
+        // Re-apply dimming for any section that was previously unchecked
+        this._applySectionStates();
+    }
+
+    /**
+     * Apply visual state (opacity, disabled checkboxes) for unchecked sections.
+     * Called after refresh() since section bodies are empty when the cascade is first wired.
+     */
+    _applySectionStates() {
+        const sections = this._selections.sections;
+        if (!sections) return;
+
+        for (const cb of this.contentArea.querySelectorAll('.spinoff-section-checkbox')) {
+            if (cb.checked) continue;
+            const body = cb.closest('.spinoff-section-header')?.nextElementSibling;
+            if (!body) continue;
+            body.querySelectorAll('.spinoff-checkbox').forEach((c) => {
+                c.checked = false;
+                c.disabled = true;
+            });
+            body.style.opacity = '0.55';
+            body.style.pointerEvents = 'none';
+        }
     }
 
     // ========================================================================
@@ -862,7 +887,7 @@ export class SpinoffPanel {
                 cb.checked = checkbox.checked;
                 cb.disabled = !checkbox.checked;
             });
-            controlsDiv.style.opacity = checkbox.checked ? '1' : '0.4';
+            controlsDiv.style.opacity = checkbox.checked ? '1' : '0.55';
             controlsDiv.style.pointerEvents = checkbox.checked ? 'auto' : 'none';
             this._applyPreviewVisibility();
         });
@@ -1275,6 +1300,7 @@ export class SpinoffPanel {
         syncCb.checked = sel.controls[`${dataset.id}_clip_sync`] !== false;
         syncCb.addEventListener('change', () => {
             sel.controls[`${dataset.id}_clip_sync`] = syncCb.checked;
+            if (this._previewActive) this._applyPreviewVisibility();
         });
         const syncLabel = document.createElement('span');
         syncLabel.style.cssText = 'color: #4fc3f7; font-size: 10px; font-style: italic;';
@@ -1367,6 +1393,7 @@ export class SpinoffPanel {
             cb.className = 'spinoff-checkbox';
             cb.addEventListener('change', () => {
                 sel.controls[s.key] = cb.checked;
+                if (this._previewActive) this._applyPreviewVisibility();
             });
             row.appendChild(cb);
 
@@ -1847,11 +1874,13 @@ export class SpinoffPanel {
                 case 'slider': {
                     const dsVal = typeof currentValue === 'number' ? currentValue : parseFloat(currentValue);
                     if (isNaN(dsVal)) break;
-                    element.value = dsVal;
-                    if (valueSpan && formatter) {
-                        valueSpan.textContent = formatter(dsVal);
-                    } else if (valueSpan) {
-                        valueSpan.textContent = dsVal.toFixed(2);
+                    if (Number(element.value) !== dsVal) {
+                        element.value = dsVal;
+                        if (valueSpan && formatter) {
+                            valueSpan.textContent = formatter(dsVal);
+                        } else if (valueSpan) {
+                            valueSpan.textContent = dsVal.toFixed(2);
+                        }
                     }
                     break;
                 }
@@ -1914,9 +1943,11 @@ export class SpinoffPanel {
             if (!ctrl || value === undefined) continue;
             // Skip if user is interacting with this slider
             if (ctrl.element === focused || ctrl.element === this._interactingControl) continue;
-            ctrl.element.value = value;
-            if (ctrl.valueSpan) {
-                ctrl.valueSpan.textContent = value.toFixed(1) + '\u00b0';
+            if (Number(ctrl.element.value) !== value) {
+                ctrl.element.value = value;
+                if (ctrl.valueSpan) {
+                    ctrl.valueSpan.textContent = value.toFixed(1) + '\u00b0';
+                }
             }
         }
 
@@ -1926,9 +1957,11 @@ export class SpinoffPanel {
             if (ctrl.element === focused || ctrl.element === this._interactingControl) continue;
             const value = ctrl.getAppValue();
             if (value === undefined) continue;
-            ctrl.element.value = value;
-            if (ctrl.valueSpan) {
-                ctrl.valueSpan.textContent = value.toFixed(ctrl.decimals ?? 1) + (ctrl.unit || '');
+            if (Number(ctrl.element.value) !== value) {
+                ctrl.element.value = value;
+                if (ctrl.valueSpan) {
+                    ctrl.valueSpan.textContent = value.toFixed(ctrl.decimals ?? 1) + (ctrl.unit || '');
+                }
             }
         }
 
@@ -1977,28 +2010,34 @@ export class SpinoffPanel {
                     included: sel.controls[c.id] !== false,
                     value: readValue(ds, c.valueKey, c.default),
                 })),
+                excludedClipControls: ['west', 'east', 'south', 'north', 'top', 'bottom'].filter(
+                    (dir) => sel.controls[`${ds.id}_clip_${dir}`] === false
+                ),
                 dataSource: ds.dataSource,
             };
         });
 
+        const sectionOff = this._selections.sections?.globalSettings === false;
+        const globalSel = this._selections.global;
         return {
             datasets,
             globalSettings: {
-                ...this._selections.global,
-                projection: this.appRef?.currentProjection || 'planar',
+                projection:
+                    !sectionOff && globalSel.projection ? this.appRef?.currentProjection || 'planar' : undefined,
                 clipping: {
                     west: this.appRef?.clipping?.west ?? this.appRef?.clipping?.userWest ?? -180,
                     east: this.appRef?.clipping?.east ?? this.appRef?.clipping?.userEast ?? 180,
                     south: this.appRef?.clipping?.south ?? this.appRef?.clipping?.userSouth ?? -90,
                     north: this.appRef?.clipping?.north ?? this.appRef?.clipping?.userNorth ?? 90,
                 },
-                camera: this.appRef?.camera
-                    ? {
-                          x: this.appRef.camera.position.x,
-                          y: this.appRef.camera.position.y,
-                          z: this.appRef.camera.position.z,
-                      }
-                    : null,
+                camera:
+                    !sectionOff && globalSel.camera && this.appRef?.camera
+                        ? {
+                              x: this.appRef.camera.position.x,
+                              y: this.appRef.camera.position.y,
+                              z: this.appRef.camera.position.z,
+                          }
+                        : undefined,
             },
             about: { ...this._selections.about },
             menus: this._selections.menus || {},
@@ -2023,7 +2062,7 @@ export class SpinoffPanel {
                     : -90,
                 latMax: this.appRef?.yToLat ? this.appRef.yToLat(this.appRef.sourceRegion?.offsetY || 0) : 90,
             },
-            gradientStops: this._getGradientStops(),
+            gradientStops: this.appRef?.defaultVolumeGradient || this._getGradientStops(),
             volumeGradient: this.appRef?.defaultVolumeGradient || null,
             timeline: {
                 duration: this.appRef?.timelineAnimator?.duration || 45,
@@ -2085,6 +2124,7 @@ export class SpinoffPanel {
 
             .spinoff-dataset-wrapper {
                 border-bottom: 1px solid rgba(50, 50, 70, 0.3);
+                margin-left: 18px;
             }
 
             .spinoff-dataset-wrapper:last-child {
@@ -2212,10 +2252,11 @@ export class SpinoffPanel {
         const fancytree = this.appRef?.outlinerPanel?.fancytree;
         if (!fancytree) return;
 
+        const sectionOff = this._selections.sections?.datasets === false;
         const allDatasets = projectManager.getAllDatasets();
         for (const dataset of allDatasets) {
             const sel = this._selections.datasets[dataset.id];
-            const excluded = sel && !sel.included;
+            const excluded = sectionOff || (sel && !sel.included);
 
             // Fancytree node key matches dataset.id
             const node = fancytree.getNodeByKey(dataset.id);
@@ -2312,6 +2353,11 @@ export class SpinoffPanel {
                 this._hideCPFolder(cp, 'Geographic Clipping');
                 this._hideCPFolder(cp, 'View');
             }
+            if (!sections.datasets) {
+                // Hide all dataset-driven controls and gradient editor
+                if (cp.datasetContentElement) this._hideElement(cp.datasetContentElement);
+                this._hideGradientEditor();
+            }
         }
 
         // 4. Global folders
@@ -2358,7 +2404,10 @@ export class SpinoffPanel {
             }
         }
 
-        // 6. Group-level exclusions: hide entire ControlPanel folders for unchecked groups
+        // 6. Per-dataset clipping control exclusions
+        this._applyClippingControlVisibility(cp, sel, activeId);
+
+        // 7. Group-level exclusions: hide entire ControlPanel folders for unchecked groups
         if (sel.groups) {
             for (const [groupName, included] of Object.entries(sel.groups)) {
                 if (!included) {
@@ -2377,6 +2426,7 @@ export class SpinoffPanel {
      * Saves pre-preview visibility so it can be restored on panel close.
      */
     _applyDatasetRendererVisibility() {
+        const sectionOff = this._selections.sections?.datasets === false;
         const allDatasets = projectManager.getAllDatasets();
         for (const dataset of allDatasets) {
             const sel = this._selections.datasets[dataset.id];
@@ -2389,7 +2439,7 @@ export class SpinoffPanel {
 
             const wasVisible = this._savedVisibility.get(dataset.id);
 
-            if (!sel.included) {
+            if (sectionOff || !sel.included) {
                 // Excluded from spin-off: hide it
                 if (dataset.visualization.visible) {
                     dataset.setVisible(false);
@@ -2437,6 +2487,18 @@ export class SpinoffPanel {
         const row = control.element.closest('.prism-control-row');
         if (row) {
             this._hideElement(row);
+        }
+    }
+
+    /**
+     * Hide individual clipping controls in the Geographic Clipping folder
+     * based on per-dataset checkbox state.
+     */
+    _applyClippingControlVisibility(cp, sel, datasetId) {
+        for (const [dir, label] of Object.entries(CLIP_CONTROL_LABELS)) {
+            if (sel.controls[`${datasetId}_clip_${dir}`] === false) {
+                this._hideCPControlRow(cp, label);
+            }
         }
     }
 

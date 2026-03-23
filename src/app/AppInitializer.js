@@ -18,6 +18,7 @@ import { createBridgeForDataset, syncGlobalControls } from '../ui/bridges/Contro
 import { projectManager, ProjectEvents } from '../project/ProjectManager.js';
 import { Dataset, DataSpec, DatasetEvents } from '../project/Dataset.js';
 import { GradientManager } from './GradientManager.js';
+import { CLIP_CONTROL_LABELS } from './ClippingManager.js';
 
 const log = createLogger('AppInitializer');
 
@@ -341,53 +342,61 @@ export class AppInitializer {
 
     initControlPanel() {
         const APP = this.APP;
+        const gs = this.config.globalSettings || {};
+        const sectionOff = this.config.sections?.globalSettings === false;
 
         APP.controlPanel = new ControlPanel({ title: 'Visualization Controls' });
         APP.controlPanel.mount(document.body);
         APP.controlFactory = new ControlFactory(APP.controlPanel);
 
-        // View folder
-        const viewFolder = APP.controlPanel.addFolder('View');
-        viewFolder.addDropdown('Camera', ['Front', 'Top', 'Right', 'Left', 'Back', 'Bottom'], 'Front', (val) => {
-            const presets = {
-                Front: [0, 0.3, 1.5],
-                Top: [0, 1.5, 0.01],
-                Right: [1.5, 0.3, 0],
-                Left: [-1.5, 0.3, 0],
-                Back: [0, 0.3, -1.5],
-                Bottom: [0, -1.5, 0.01],
-            };
-            const p = presets[val];
-            if (p) APP.camera.position.set(...p);
-        });
+        // View folder (skip if camera excluded)
+        if (!sectionOff && gs.camera !== undefined) {
+            const viewFolder = APP.controlPanel.addFolder('View');
+            viewFolder.addDropdown('Camera', ['Front', 'Top', 'Right', 'Left', 'Back', 'Bottom'], 'Front', (val) => {
+                const presets = {
+                    Front: [0, 0.3, 1.5],
+                    Top: [0, 1.5, 0.01],
+                    Right: [1.5, 0.3, 0],
+                    Left: [-1.5, 0.3, 0],
+                    Back: [0, 0.3, -1.5],
+                    Bottom: [0, -1.5, 0.01],
+                };
+                const p = presets[val];
+                if (p) APP.camera.position.set(...p);
+            });
+        }
 
-        // Projection folder
-        const projFolder = APP.controlPanel.addFolder('Projection');
-        projFolder.addDropdown('Projection', ['Planar', 'Spherical'], 'Planar', (val) => {
-            const mode = val.toLowerCase();
-            APP.currentProjection = mode;
-            if (APP.volumeRenderer) {
-                if (mode === 'spherical' && APP.sphericalTexture) {
-                    APP.volumeRenderer.setVolumeTexture(APP.sphericalTexture);
-                } else if (mode === 'planar' && APP.volumeTexture) {
-                    APP.volumeRenderer.setVolumeTexture(APP.volumeTexture);
+        // Projection folder (skip if projection excluded)
+        if (!sectionOff && gs.projection !== undefined) {
+            const projFolder = APP.controlPanel.addFolder('Projection');
+            projFolder.addDropdown('Projection', ['Planar', 'Spherical'], 'Planar', (val) => {
+                const mode = val.toLowerCase();
+                APP.currentProjection = mode;
+                if (APP.volumeRenderer) {
+                    if (mode === 'spherical' && APP.sphericalTexture) {
+                        APP.volumeRenderer.setVolumeTexture(APP.sphericalTexture);
+                    } else if (mode === 'planar' && APP.volumeTexture) {
+                        APP.volumeRenderer.setVolumeTexture(APP.volumeTexture);
+                    }
+                    APP.volumeRenderer.setProjection(mode);
                 }
-                APP.volumeRenderer.setProjection(mode);
-            }
-            if (APP.coastlineRenderer) APP.coastlineRenderer.setProjection(mode);
-            if (APP.demRendererGEBCO) APP.demRendererGEBCO.setProjection(mode);
-            if (APP.trackingRenderer) APP.trackingRenderer.setProjection(mode);
-            this.cm.updateFromGeo();
-            log.info('Projection changed to:', mode);
-        });
+                if (APP.coastlineRenderer) APP.coastlineRenderer.setProjection(mode);
+                if (APP.demRendererGEBCO) APP.demRendererGEBCO.setProjection(mode);
+                if (APP.trackingRenderer) APP.trackingRenderer.setProjection(mode);
+                this.cm.updateFromGeo();
+                log.info('Projection changed to:', mode);
+            });
+        }
 
-        // Clipping folder
-        this.cm.createFolder(APP.controlPanel, {
-            initialWest: APP.clipping.west,
-            initialEast: APP.clipping.east,
-            initialSouth: APP.clipping.south,
-            initialNorth: APP.clipping.north,
-        });
+        // Clipping folder (skip if entire global settings section excluded)
+        if (!sectionOff) {
+            this.cm.createFolder(APP.controlPanel, {
+                initialWest: APP.clipping.west,
+                initialEast: APP.clipping.east,
+                initialSouth: APP.clipping.south,
+                initialNorth: APP.clipping.north,
+            });
+        }
 
         // Outliner + Dock
         APP.outlinerPanel = new OutlinerPanel(document.body);
@@ -437,6 +446,14 @@ export class AppInitializer {
             const clipFolder = APP.controlPanel?.getFolder?.('Geographic Clipping');
             if (clipFolder?.element) {
                 clipFolder.element.style.display = configDs?.clippingExcluded ? 'none' : '';
+
+                // Show/hide individual clipping controls
+                const excludedClip = new Set(configDs?.excludedClipControls || []);
+                for (const [dir, label] of Object.entries(CLIP_CONTROL_LABELS)) {
+                    const ctrl = APP.controlPanel.controls.get(label);
+                    const row = ctrl?.element?.closest('.prism-control-row');
+                    if (row) row.style.display = excludedClip.has(dir) ? 'none' : '';
+                }
             }
         });
 
