@@ -412,18 +412,32 @@ export class AppInitializer {
             APP.controlFactory.clearSchemaFolders();
             let schema = dataset.getControlSchema();
 
-            // Filter out excluded controls based on spin-off config
+            // Filter out excluded controls and groups based on spin-off config
             const configDs = (this.config.datasets || []).find((d) => d.name === dataset.name);
-            if (configDs?.controls) {
-                const excluded = new Set(configDs.controls.filter((c) => !c.included).map((c) => c.id));
-                if (excluded.size > 0) {
-                    schema = schema.filter((c) => !excluded.has(c.id));
+            if (configDs) {
+                // Filter individual controls
+                if (configDs.controls) {
+                    const excluded = new Set(configDs.controls.filter((c) => !c.included).map((c) => c.id));
+                    if (excluded.size > 0) {
+                        schema = schema.filter((c) => !excluded.has(c.id));
+                    }
+                }
+                // Filter entire groups
+                if (configDs.excludedGroups?.length > 0) {
+                    const excludedGroups = new Set(configDs.excludedGroups);
+                    schema = schema.filter((c) => !excludedGroups.has(c.group));
                 }
             }
 
             const bridge = createBridgeForDataset(APP, dataset);
             APP.controlFactory.buildFromSchema(schema, dataset, bridge);
             syncGlobalControls(APP, dataset);
+
+            // Show/hide clipping folder per-dataset
+            const clipFolder = APP.controlPanel?.getFolder?.('Geographic Clipping');
+            if (clipFolder?.element) {
+                clipFolder.element.style.display = configDs?.clippingExcluded ? 'none' : '';
+            }
         });
 
         eventBus.on(DatasetEvents.VISIBILITY_CHANGED, ({ datasetId, visible }) => {

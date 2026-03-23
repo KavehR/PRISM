@@ -106,7 +106,7 @@ export class SpinoffPanel {
 
         // State: track checkbox selections
         this._selections = {
-            datasets: {}, // datasetId -> { included, controls: { controlId -> included } }
+            datasets: {}, // datasetId -> { included, controls: {}, groups: {} }
             global: {
                 projection: true,
                 clipping: true,
@@ -115,6 +115,12 @@ export class SpinoffPanel {
             about: {
                 title: 'CIESM Prism 3D data visualization',
                 credits: '',
+            },
+            sections: {
+                menus: true,
+                datasets: true,
+                globalSettings: true,
+                about: true,
             },
         };
 
@@ -328,7 +334,7 @@ export class SpinoffPanel {
      * @param {boolean} [startExpanded=true] - Whether to start expanded
      * @returns {{ header: HTMLElement, body: HTMLElement, section: HTMLElement }}
      */
-    _createExpandableSection(title, startExpanded = true) {
+    _createExpandableSection(title, startExpanded = true, sectionKey = null) {
         const section = document.createElement('div');
         section.className = 'spinoff-expandable-section';
         section.style.cssText = 'margin-bottom: 8px;';
@@ -358,6 +364,18 @@ export class SpinoffPanel {
         `;
         header.appendChild(arrow);
 
+        // Section-level checkbox (optional)
+        let sectionCb = null;
+        if (sectionKey) {
+            sectionCb = document.createElement('input');
+            sectionCb.type = 'checkbox';
+            sectionCb.checked = this._selections.sections?.[sectionKey] !== false;
+            sectionCb.className = 'spinoff-checkbox spinoff-section-checkbox';
+            sectionCb.style.cssText = 'margin-right: 6px; cursor: pointer;';
+            sectionCb.addEventListener('click', (e) => e.stopPropagation());
+            header.appendChild(sectionCb);
+        }
+
         const label = document.createElement('span');
         label.className = 'spinoff-section-label';
         label.style.cssText = `
@@ -380,7 +398,22 @@ export class SpinoffPanel {
         `;
         section.appendChild(body);
 
-        header.addEventListener('click', () => {
+        // Section checkbox cascade
+        if (sectionCb && sectionKey) {
+            sectionCb.addEventListener('change', () => {
+                this._selections.sections[sectionKey] = sectionCb.checked;
+                body.querySelectorAll('.spinoff-checkbox').forEach((cb) => {
+                    cb.checked = sectionCb.checked;
+                    cb.disabled = !sectionCb.checked;
+                });
+                body.style.opacity = sectionCb.checked ? '1' : '0.4';
+                body.style.pointerEvents = sectionCb.checked ? 'auto' : 'none';
+                if (this._previewActive) this._applyPreviewVisibility();
+            });
+        }
+
+        header.addEventListener('click', (e) => {
+            if (e.target === sectionCb) return;
             const expanded = body.style.maxHeight !== '0px';
             if (expanded) {
                 body.style.maxHeight = '0px';
@@ -466,6 +499,98 @@ export class SpinoffPanel {
         return body;
     }
 
+    /**
+     * Create an expandable group with a master checkbox.
+     * Unchecking hides/disables all child controls. Re-checking restores them.
+     * @param {HTMLElement} parent
+     * @param {string} title - Group name (e.g. "Rendering", "Geographic Clipping")
+     * @param {Object} sel - Dataset selection object (has .groups and .controls)
+     * @param {string[]} childControlIds - IDs of controls in this group (for cascade)
+     * @param {boolean} [startExpanded=true]
+     * @returns {{ body: HTMLElement, checkbox: HTMLInputElement }}
+     */
+    _createGroupWithCheckbox(parent, title, sel, childControlIds = [], startExpanded = true) {
+        if (!sel.groups) sel.groups = {};
+        if (sel.groups[title] === undefined) sel.groups[title] = true;
+
+        const wrapper = document.createElement('div');
+        wrapper.style.cssText = 'margin-left: 12px;';
+
+        const header = document.createElement('div');
+        header.style.cssText = 'display:flex; align-items:center; cursor:pointer; user-select:none; padding:4px 0;';
+
+        const arrow = document.createElement('span');
+        arrow.textContent = '\u25B6';
+        arrow.style.cssText = `color:#666; font-size:8px; margin-right:6px; display:inline-block;
+            transition:transform 0.2s; transform:${startExpanded ? 'rotate(90deg)' : 'rotate(0deg)'};`;
+        header.appendChild(arrow);
+
+        const cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.checked = sel.groups[title] !== false;
+        cb.className = 'spinoff-checkbox';
+        cb.style.cssText = 'margin-right: 6px; cursor: pointer;';
+        cb.addEventListener('click', (e) => e.stopPropagation());
+        header.appendChild(cb);
+
+        const label = document.createElement('span');
+        label.style.cssText = 'color:#888; font-size:11px; text-transform:uppercase; letter-spacing:0.5px;';
+        label.textContent = title;
+        header.appendChild(label);
+
+        wrapper.appendChild(header);
+
+        const body = document.createElement('div');
+        body.style.cssText = `overflow:hidden; transition:max-height 0.3s ease;
+            max-height:${startExpanded ? 'none' : '0px'}; margin-left:8px;`;
+        wrapper.appendChild(body);
+
+        // Expand/collapse on header click (not on checkbox)
+        header.addEventListener('click', (e) => {
+            if (e.target === cb) return;
+            const isCollapsed = body.style.maxHeight === '0px';
+            if (isCollapsed) {
+                body.style.maxHeight = body.scrollHeight + 'px';
+                arrow.style.transform = 'rotate(90deg)';
+                setTimeout(() => {
+                    body.style.maxHeight = 'none';
+                }, 310);
+            } else {
+                body.style.maxHeight = body.scrollHeight + 'px';
+                requestAnimationFrame(() => {
+                    body.style.maxHeight = '0px';
+                    arrow.style.transform = 'rotate(0deg)';
+                });
+            }
+        });
+
+        // Group checkbox cascade
+        cb.addEventListener('change', () => {
+            sel.groups[title] = cb.checked;
+            // Cascade to child controls
+            for (const id of childControlIds) {
+                sel.controls[id] = cb.checked;
+            }
+            // Update child checkbox DOM
+            body.querySelectorAll('.spinoff-checkbox').forEach((childCb) => {
+                childCb.checked = cb.checked;
+                childCb.disabled = !cb.checked;
+            });
+            body.style.opacity = cb.checked ? '1' : '0.4';
+            body.style.pointerEvents = cb.checked ? 'auto' : 'none';
+            if (this._previewActive) this._applyPreviewVisibility();
+        });
+
+        // Apply initial state if group was previously unchecked
+        if (!cb.checked) {
+            body.style.opacity = '0.4';
+            body.style.pointerEvents = 'none';
+        }
+
+        parent.appendChild(wrapper);
+        return { body, checkbox: cb };
+    }
+
     // ========================================================================
     // CONTENT BUILDING
     // ========================================================================
@@ -539,7 +664,7 @@ export class SpinoffPanel {
     // ========================================================================
 
     _buildMenusSection() {
-        const { body } = this._createExpandableSection('MENUS', false);
+        const { body } = this._createExpandableSection('MENUS', false, 'menus');
         const menuBar = this.appRef?.menuBar;
         if (!menuBar?.element) return;
 
@@ -682,7 +807,7 @@ export class SpinoffPanel {
     // ========================================================================
 
     _buildDatasetsSection() {
-        const { body } = this._createExpandableSection('DATASETS', true);
+        const { body } = this._createExpandableSection('DATASETS', true, 'datasets');
         const datasets = projectManager.getAllDatasets();
 
         if (datasets.length === 0) {
@@ -805,7 +930,8 @@ export class SpinoffPanel {
             }
 
             for (const [groupName, entries] of groups) {
-                const groupBody = this._createExpandableGroup(controlsDiv, groupName, true);
+                const entryIds = entries.map((e) => e.id);
+                const { body: groupBody } = this._createGroupWithCheckbox(controlsDiv, groupName, sel, entryIds, true);
                 for (const entry of entries) {
                     if (sel.controls[entry.id] === undefined) {
                         sel.controls[entry.id] = true;
@@ -1126,7 +1252,16 @@ export class SpinoffPanel {
         const clip = app?.clipping;
         if (!clip) return;
 
-        const groupBody = this._createExpandableGroup(parent, 'Geographic Clipping', false);
+        const clipIds = [
+            `${dataset.id}_clip_sync`,
+            `${dataset.id}_clip_west`,
+            `${dataset.id}_clip_east`,
+            `${dataset.id}_clip_south`,
+            `${dataset.id}_clip_north`,
+            `${dataset.id}_clip_top`,
+            `${dataset.id}_clip_bottom`,
+        ];
+        const { body: groupBody } = this._createGroupWithCheckbox(parent, 'Geographic Clipping', sel, clipIds, false);
 
         // Sync checkbox — when checked, clipping values are shared across all clipping-enabled datasets
         const syncRow = document.createElement('div');
@@ -1349,7 +1484,7 @@ export class SpinoffPanel {
     }
 
     _buildGlobalSettingsSection() {
-        const { body } = this._createExpandableSection('GLOBAL SETTINGS', true);
+        const { body } = this._createExpandableSection('GLOBAL SETTINGS', true, 'globalSettings');
         const app = this.appRef;
 
         // Projection dropdown
@@ -1593,7 +1728,7 @@ export class SpinoffPanel {
     // ========================================================================
 
     _buildAboutSection() {
-        const { body } = this._createExpandableSection('ABOUT', false);
+        const { body } = this._createExpandableSection('ABOUT', false, 'about');
 
         // Title input
         const titleLabel = document.createElement('div');
@@ -1831,6 +1966,10 @@ export class SpinoffPanel {
                 name: ds.name,
                 dataSpec: ds.dataSpec,
                 included: sel.included,
+                clippingExcluded: sel.groups?.['Geographic Clipping'] === false,
+                excludedGroups: Object.entries(sel.groups || {})
+                    .filter(([, v]) => !v)
+                    .map(([k]) => k),
                 controls: schema.map((c) => ({
                     id: c.id,
                     label: c.label,
@@ -1863,6 +2002,7 @@ export class SpinoffPanel {
             },
             about: { ...this._selections.about },
             menus: this._selections.menus || {},
+            sections: { ...this._selections.sections },
             viewport: {
                 offsetX: this.appRef?.sourceRegion?.offsetX || 0,
                 offsetY: this.appRef?.sourceRegion?.offsetY || 0,
@@ -2159,16 +2299,30 @@ export class SpinoffPanel {
         // 2. Menu bar items
         this._applyMenuVisibility();
 
-        // 3. Global folders
+        // 3. Section-level exclusions
+        const sections = this._selections.sections;
+        if (sections) {
+            if (!sections.menus) {
+                const menuBarEl =
+                    document.querySelector('[data-menu-id]')?.closest('#menu-bar') || this.appRef?.menuBar?.element;
+                if (menuBarEl) this._hideElement(menuBarEl);
+            }
+            if (!sections.globalSettings) {
+                this._hideCPFolder(cp, 'Projection');
+                this._hideCPFolder(cp, 'Geographic Clipping');
+                this._hideCPFolder(cp, 'View');
+            }
+        }
+
+        // 4. Global folders
         if (!this._selections.global.projection) {
             this._hideCPFolder(cp, 'Projection');
         }
         if (!this._selections.global.camera) {
             this._hideCPFolder(cp, 'View');
         }
-        // Note: Geographic Clipping is per-dataset (not a global toggle here)
 
-        // 3. Per-dataset controls — only applies to the currently active dataset
+        // 5. Per-dataset controls — only applies to the currently active dataset
         const activeId = projectManager.activeDatasetId;
         if (!activeId) return;
 
@@ -2204,8 +2358,17 @@ export class SpinoffPanel {
             }
         }
 
+        // 6. Group-level exclusions: hide entire ControlPanel folders for unchecked groups
+        if (sel.groups) {
+            for (const [groupName, included] of Object.entries(sel.groups)) {
+                if (!included) {
+                    this._hideCPFolder(cp, groupName);
+                    if (groupName === 'Appearance') this._hideGradientEditor();
+                }
+            }
+        }
+
         // Check if any schema folder is now empty (all its controls hidden)
-        // If so, hide the entire folder
         this._hideEmptySchemaFolders(cp, factory);
     }
 
