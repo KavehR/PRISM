@@ -25,6 +25,9 @@ export class SpinoffGenerator {
      * @returns {string} Complete HTML document as string
      */
     generate(config) {
+        // Cache buster — unique per generation, ensures fresh resources
+        this._cacheBust = `cb=${Date.now()}`;
+
         const parts = [];
         parts.push(this._doctype());
         parts.push(this._head(config));
@@ -73,18 +76,18 @@ export class SpinoffGenerator {
         const title = this._escape(config.about?.title || 'PRISM Spin-off');
         const hasTracking = this._has(config, DataSpec.TRACKING_DATA);
 
+        const cb = this._cacheBust;
         return `<head>
     <title>${title}</title>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, user-scalable=no, minimum-scale=1.0, maximum-scale=1.0">
-    <link rel="stylesheet" href="${BASE}src/ui/styles/main.css">
-    <link rel="stylesheet" href="${BASE}libs/grapick-master/dist/grapick.min.css">
-    <link rel="stylesheet" href="${BASE}src/ui/styles/gradient-editor.css">
-    <link rel="stylesheet" href="${BASE}src/ui/styles/spinoff-ui.css">
-    <link rel="stylesheet" href="${BASE}src/ui/styles/spinoff-layout.css">
-    <link rel="stylesheet" href="${BASE}libs/jquery/jquery-ui-1.12.1.custom/jquery-ui.min.css">
-    <link rel="stylesheet" href="${BASE}libs/fancytree-master/dist/skin-win8/ui.fancytree.min.css">
-    <!-- Layout styles loaded from shared CSS -->
+    <link rel="stylesheet" href="${BASE}src/ui/styles/main.css?${cb}">
+    <link rel="stylesheet" href="${BASE}libs/grapick-master/dist/grapick.min.css?${cb}">
+    <link rel="stylesheet" href="${BASE}src/ui/styles/gradient-editor.css?${cb}">
+    <link rel="stylesheet" href="${BASE}src/ui/styles/spinoff-ui.css?${cb}">
+    <link rel="stylesheet" href="${BASE}src/ui/styles/spinoff-layout.css?${cb}">
+    <link rel="stylesheet" href="${BASE}libs/jquery/jquery-ui-1.12.1.custom/jquery-ui.min.css?${cb}">
+    <link rel="stylesheet" href="${BASE}libs/fancytree-master/dist/skin-win8/ui.fancytree.min.css?${cb}">
 </head>`;
     }
 
@@ -186,13 +189,14 @@ export class SpinoffGenerator {
     // ========================================================================
     _libraries(config) {
         const hasTracking = this._has(config, DataSpec.TRACKING_DATA);
+        const cb = this._cacheBust;
         let html = '';
-        html += `    <script src="${BASE}libs/grapick-master/dist/grapick.min.js"><\/script>\n`;
-        html += `    <script src="${BASE}libs/jquery/jquery-3.6.0.min.js"><\/script>\n`;
-        html += `    <script src="${BASE}libs/jquery/jquery-ui-1.12.1.custom/jquery-ui.min.js"><\/script>\n`;
-        html += `    <script src="${BASE}libs/fancytree-master/dist/jquery.fancytree-all-deps.min.js"><\/script>\n`;
+        html += `    <script src="${BASE}libs/grapick-master/dist/grapick.min.js?${cb}"><\/script>\n`;
+        html += `    <script src="${BASE}libs/jquery/jquery-3.6.0.min.js?${cb}"><\/script>\n`;
+        html += `    <script src="${BASE}libs/jquery/jquery-ui-1.12.1.custom/jquery-ui.min.js?${cb}"><\/script>\n`;
+        html += `    <script src="${BASE}libs/fancytree-master/dist/jquery.fancytree-all-deps.min.js?${cb}"><\/script>\n`;
         if (hasTracking) {
-            html += `    <script src="${BASE}libs/sheetjs/xlsx.full.min.js"><\/script>\n`;
+            html += `    <script src="${BASE}libs/sheetjs/xlsx.full.min.js?${cb}"><\/script>\n`;
         }
         return html;
     }
@@ -203,49 +207,41 @@ export class SpinoffGenerator {
     _importMap(config) {
         const P = `${BASE}src/`;
         const L = `${BASE}libs/`;
+        const cb = this._cacheBust;
         const imports = {
             three: `${L}three.js-master/build/three.module.min.js`,
             'three/addons/': `${L}three.js-master/examples/jsm/`,
         };
 
-        // Always needed
-        const modules = [
-            [`${P}app/ViewportManager.js`, `${P}app/ViewportManager.js?v=1`],
-            [`${P}app/SceneFactory.js`, `${P}app/SceneFactory.js?v=1`],
-            [`${P}app/ClippingManager.js`, `${P}app/ClippingManager.js?v=1`],
-            [`${P}app/GradientManager.js`, `${P}app/GradientManager.js?v=1`],
-            [`${P}app/CornerLabels.js`, `${P}app/CornerLabels.js?v=1`],
-            [`${P}app/LayerSync.js`, `${P}app/LayerSync.js?v=1`],
-            [`${P}app/AppInitializer.js`, `${P}app/AppInitializer.js?v=1`],
-            [`${P}ui/components/ControlPanel.js`, `${P}ui/components/ControlPanel.js?v=6`],
-            [`${P}ui/panels/OutlinerPanel.js`, `${P}ui/panels/OutlinerPanel.js?v=7`],
-            [`${P}ui/mixins/DockablePanelMixin.js`, `${P}ui/mixins/DockablePanelMixin.js?v=2`],
-            [`${P}ui/bridges/ControlBridges.js`, `${P}ui/bridges/ControlBridges.js?v=2`],
+        // All modules — cache-busted with generation timestamp
+        const modulePaths = [
+            `${P}app/ViewportManager.js`,
+            `${P}app/SceneFactory.js`,
+            `${P}app/ClippingManager.js`,
+            `${P}app/GradientManager.js`,
+            `${P}app/CornerLabels.js`,
+            `${P}app/LayerSync.js`,
+            `${P}app/AppInitializer.js`,
+            `${P}ui/components/ControlPanel.js`,
+            `${P}ui/panels/OutlinerPanel.js`,
+            `${P}ui/mixins/DockablePanelMixin.js`,
+            `${P}ui/bridges/ControlBridges.js`,
         ];
 
         if (this._has(config, DataSpec.DEM_TILED)) {
-            modules.push([
-                `${P}rendering/renderers/DEMTileRenderer.js`,
-                `${P}rendering/renderers/DEMTileRenderer.js?v=37`,
-            ]);
+            modulePaths.push(`${P}rendering/renderers/DEMTileRenderer.js`);
         }
         if (this._has(config, DataSpec.TRACKING_DATA)) {
-            modules.push([
-                `${P}rendering/renderers/TrackingRenderer.js`,
-                `${P}rendering/renderers/TrackingRenderer.js?v=7`,
-            ]);
-            modules.push([`${P}data/loaders/TrackingDataLoader.js`, `${P}data/loaders/TrackingDataLoader.js?v=4`]);
-            modules.push([`${P}ui/panels/TimelinePanel.js`, `${P}ui/panels/TimelinePanel.js?v=2`]);
+            modulePaths.push(`${P}rendering/renderers/TrackingRenderer.js`);
+            modulePaths.push(`${P}data/loaders/TrackingDataLoader.js`);
+            modulePaths.push(`${P}ui/panels/TimelinePanel.js`);
         }
         if (this._has(config, DataSpec.VOLUMETRIC_3D)) {
-            modules.push([
-                `${P}rendering/renderers/VolumeRenderer.js`,
-                `${P}rendering/renderers/VolumeRenderer.js?v=17`,
-            ]);
+            modulePaths.push(`${P}rendering/renderers/VolumeRenderer.js`);
         }
 
-        for (const [from, to] of modules) {
-            imports[from] = to;
+        for (const path of modulePaths) {
+            imports[path] = `${path}?${cb}`;
         }
 
         const json = JSON.stringify({ imports }, null, 8);
