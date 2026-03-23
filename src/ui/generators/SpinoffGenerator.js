@@ -107,11 +107,14 @@ export class SpinoffGenerator {
 
         // Tracking tooltip — created dynamically by AppInitializer via GradientManager.ensureTrackingTooltipDOM()
 
-        // Menu bar
-        html += this._menuBarHTML(config);
+        // Menu bar (skip if section excluded)
+        if (config.sections?.menus !== false) {
+            html += this._menuBarHTML(config);
+        }
 
-        // Canvas container
-        html += `    <div id="canvas-container">
+        // Canvas container (adjust top if no menu bar)
+        const noMenus = config.sections?.menus === false;
+        html += `    <div id="canvas-container"${noMenus ? ' style="top:0"' : ''}
         <div class="no-data-message" id="no-data-message">
             <h2>Loading ${this._escape(loadingMsg)}...</h2>
             <p>Please wait while data loads</p>
@@ -126,8 +129,9 @@ export class SpinoffGenerator {
 
         // Gradient editor — created dynamically by AppInitializer via GradientManager.ensureDOM()
 
-        // About modal
-        html += `    <div id="about-modal">
+        // About modal (skip if section excluded)
+        if (config.sections?.about !== false) {
+            html += `    <div id="about-modal">
         <div class="about-content">
             <h2>${title}</h2>
             <p>${this._escape(credits) || 'Generated with CIESM PRISM'}</p>
@@ -137,6 +141,7 @@ export class SpinoffGenerator {
             <button class="close-btn" onclick="document.getElementById('about-modal').classList.remove('visible')">Close</button>
         </div>
     </div>\n`;
+        }
 
         // Nav info
         html +=
