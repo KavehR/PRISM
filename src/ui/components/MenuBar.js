@@ -43,7 +43,7 @@ export const MenuBarEvents = {
 // DEFAULT MENU STRUCTURE
 // ============================================================================
 
-const DEFAULT_MENUS = {
+export const DEFAULT_MENUS = {
     logo: {
         id: 'logo',
         isLogo: true,

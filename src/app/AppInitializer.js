@@ -17,6 +17,7 @@ import { applyDockableBehavior } from '../ui/mixins/DockablePanelMixin.js';
 import { createBridgeForDataset, syncGlobalControls } from '../ui/bridges/ControlBridges.js';
 import { projectManager, ProjectEvents } from '../project/ProjectManager.js';
 import { Dataset, DataSpec, DatasetEvents } from '../project/Dataset.js';
+import { GradientManager } from './GradientManager.js';
 
 const log = createLogger('AppInitializer');
 
@@ -576,6 +577,10 @@ export class AppInitializer {
         const hasVolume = this._has(DataSpec.VOLUMETRIC_3D);
 
         log.info('Initializing...');
+
+        // Ensure DOM elements exist (created by generator HTML or dynamically here)
+        if (hasDEM || hasVolume) GradientManager.ensureDOM();
+        if (hasTracking) GradientManager.ensureTrackingTooltipDOM();
 
         this.initControlPanel();
         if (hasDEM || hasVolume) this.gm.init(config.gradientStops || config.volumeGradient || undefined);

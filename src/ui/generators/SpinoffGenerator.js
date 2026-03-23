@@ -11,6 +11,7 @@
  */
 
 import { DataSpec } from '../../project/Dataset.js';
+import { DEFAULT_MENUS } from '../components/MenuBar.js';
 
 const BASE = '/prism/';
 
@@ -80,30 +81,10 @@ export class SpinoffGenerator {
     <link rel="stylesheet" href="${BASE}libs/grapick-master/dist/grapick.min.css">
     <link rel="stylesheet" href="${BASE}src/ui/styles/gradient-editor.css">
     <link rel="stylesheet" href="${BASE}src/ui/styles/spinoff-ui.css">
+    <link rel="stylesheet" href="${BASE}src/ui/styles/spinoff-layout.css">
     <link rel="stylesheet" href="${BASE}libs/jquery/jquery-ui-1.12.1.custom/jquery-ui.min.css">
     <link rel="stylesheet" href="${BASE}libs/fancytree-master/dist/skin-win8/ui.fancytree.min.css">
-    <style>
-        #canvas-container {
-            position: fixed; top: 28px; left: 0; right: 0; bottom: 24px; overflow: hidden;
-        }
-        #status-bar {
-            position: fixed; bottom: 0; left: 0; right: 0; height: 24px;
-            background: rgba(20, 20, 35, 0.95); border-top: 1px solid #333355;
-            display: flex; align-items: center; padding: 0 15px;
-            font-size: 11px; color: #888; z-index: 1000;
-        }
-        #status-bar .status-item { margin-right: 20px; }
-        #status-bar .status-value { color: #4fc3f7; }
-        .no-data-message {
-            position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
-            text-align: center; color: #666;
-        }
-        .no-data-message h2 { color: #4fc3f7; margin-bottom: 15px; font-weight: normal; }
-        .corner-label {
-            position: absolute; color: rgba(255,255,255,0.6); font-size: 11px;
-            font-family: monospace; z-index: 100;
-        }
-    </style>
+    <!-- Layout styles loaded from shared CSS -->
 </head>`;
     }
 
@@ -121,16 +102,7 @@ export class SpinoffGenerator {
 
         let html = '<body>\n';
 
-        // Tracking tooltip
-        if (hasTracking) {
-            html += `    <div id="tracking-tooltip" style="
-        display: none; position: fixed; pointer-events: none; z-index: 10000;
-        background: rgba(12, 12, 29, 0.94); border: 1px solid #4fc3f7;
-        border-radius: 6px; padding: 10px 14px; color: #e0e0e0;
-        font-family: 'Play', monospace; font-size: 12px; line-height: 1.6;
-        max-width: 340px; white-space: nowrap; box-shadow: 0 4px 12px rgba(0,0,0,0.5);
-    "></div>\n`;
-        }
+        // Tracking tooltip — created dynamically by AppInitializer via GradientManager.ensureTrackingTooltipDOM()
 
         // Menu bar
         html += this._menuBarHTML(config);
@@ -149,21 +121,7 @@ export class SpinoffGenerator {
         <span class="status-item">Datasets: <span class="status-value" id="dataset-count">${this._included(config).length}</span></span>
     </div>\n`;
 
-        // Gradient editor
-        if (needsGradient) {
-            html += `    <div id="gradient-editor-container" style="display: none;">
-        <div class="ge-resize-handle ge-resize-n"></div>
-        <div class="ge-resize-handle ge-resize-s"></div>
-        <div class="ge-resize-handle ge-resize-w"></div>
-        <div class="ge-resize-handle ge-resize-e"></div>
-        <div class="ge-resize-handle ge-resize-nw"></div>
-        <div class="ge-resize-handle ge-resize-ne"></div>
-        <div class="ge-resize-handle ge-resize-sw"></div>
-        <div class="ge-resize-handle ge-resize-se"></div>
-        <div id="gradient-editor-title">Gradient Color Editor</div>
-        <div id="gradient-editor"></div>
-    </div>\n`;
-        }
+        // Gradient editor — created dynamically by AppInitializer via GradientManager.ensureDOM()
 
         // About modal
         html += `    <div id="about-modal">
@@ -193,90 +151,27 @@ export class SpinoffGenerator {
         const menus = config.menus || {};
         const title = config.about?.title || 'About';
 
-        // Menu definitions matching MenuBar.js DEFAULT_MENUS
-        const menuDefs = {
-            file: {
-                label: 'File',
-                items: [
-                    { action: 'file:new', label: 'New Project' },
-                    { action: 'file:open', label: 'Open Project...' },
-                    { type: 'separator' },
-                    { action: 'file:save', label: 'Save' },
-                    { action: 'file:save-as', label: 'Save As...' },
-                    { type: 'separator' },
-                    { action: 'file:import', label: 'Import Data...' },
-                    { action: 'file:export', label: 'Export...' },
-                    { type: 'separator' },
-                    { action: 'file:close', label: 'Close' },
-                ],
-            },
-            edit: {
-                label: 'Edit',
-                items: [
-                    { action: 'edit:undo', label: 'Undo' },
-                    { action: 'edit:redo', label: 'Redo' },
-                    { type: 'separator' },
-                    { action: 'edit:cut', label: 'Cut' },
-                    { action: 'edit:copy', label: 'Copy' },
-                    { action: 'edit:paste', label: 'Paste' },
-                    { action: 'edit:delete', label: 'Delete' },
-                    { type: 'separator' },
-                    { action: 'edit:select-all', label: 'Select All' },
-                ],
-            },
-            create: {
-                label: 'Create',
-                items: [
-                    { action: 'create:volume', label: 'Volume Layer' },
-                    { action: 'create:dem', label: 'DEM Layer' },
-                    { action: 'create:coastline', label: 'Coastline Layer' },
-                    { type: 'separator' },
-                    { action: 'create:annotation', label: 'Annotation' },
-                    { action: 'create:measurement', label: 'Measurement' },
-                ],
-            },
-            windows: {
-                label: 'Windows',
-                items: [
-                    { action: 'window:outliner', label: 'Outliner' },
-                    { action: 'window:timeline', label: 'Timeline' },
-                    { action: 'window:history', label: 'History' },
-                    { type: 'separator' },
-                    { action: 'window:fullscreen', label: 'Toggle Fullscreen' },
-                ],
-            },
-            about: {
-                label: 'About',
-                items: [
-                    { action: 'about:docs', label: 'Documentation' },
-                    { action: 'about:tutorials', label: 'Tutorials' },
-                    { type: 'separator' },
-                    { action: 'about:github', label: 'GitHub Repository' },
-                    { action: 'about:report-issue', label: 'Report Issue...' },
-                    { type: 'separator' },
-                    { action: 'about:dialog', label: `About ${this._escape(title)}` },
-                ],
-            },
-        };
-
         let html = '    <div id="menu-bar">\n';
 
-        for (const [menuId, def] of Object.entries(menuDefs)) {
+        // Use DEFAULT_MENUS from shared MenuBar.js — skip logo entry
+        for (const [menuId, def] of Object.entries(DEFAULT_MENUS)) {
+            if (def.isLogo) continue;
             const menuSel = menus[menuId];
-            // Skip entire menu if unchecked
             if (menuSel && menuSel.included === false) continue;
 
-            html += `        <div class="menu-item">${def.label}<div class="menu-dropdown">\n`;
+            const label = def.label || menuId;
+            html += `        <div class="menu-item">${label}<div class="menu-dropdown">\n`;
 
-            for (const item of def.items) {
+            for (const item of def.items || []) {
                 if (item.type === 'separator') {
                     html += '            <div class="menu-separator"></div>\n';
                     continue;
                 }
-                // Skip individual item if unchecked
                 if (menuSel?.items && menuSel.items[item.action] === false) continue;
 
-                html += `            <div class="menu-dropdown-item" data-action="${item.action}">${item.label}</div>\n`;
+                let itemLabel = item.label || '';
+                if (item.action === 'about:dialog') itemLabel = `About ${this._escape(title)}`;
+                html += `            <div class="menu-dropdown-item" data-action="${item.action}">${itemLabel}</div>\n`;
             }
 
             html += '        </div></div>\n';

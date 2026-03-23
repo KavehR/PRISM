@@ -20,6 +20,45 @@ const DEFAULT_VOLUME_GRADIENT =
 
 export class GradientManager {
     /**
+     * Create the gradient editor DOM elements if they don't exist.
+     * Called by AppInitializer to ensure the DOM is ready before init().
+     */
+    static ensureDOM() {
+        if (document.getElementById('gradient-editor-container')) return;
+        const container = document.createElement('div');
+        container.id = 'gradient-editor-container';
+        container.style.display = 'none';
+        container.innerHTML = `
+            <div class="ge-resize-handle ge-resize-n"></div>
+            <div class="ge-resize-handle ge-resize-s"></div>
+            <div class="ge-resize-handle ge-resize-w"></div>
+            <div class="ge-resize-handle ge-resize-e"></div>
+            <div class="ge-resize-handle ge-resize-nw"></div>
+            <div class="ge-resize-handle ge-resize-ne"></div>
+            <div class="ge-resize-handle ge-resize-sw"></div>
+            <div class="ge-resize-handle ge-resize-se"></div>
+            <div id="gradient-editor-title">Gradient Color Editor</div>
+            <div id="gradient-editor"></div>`;
+        document.body.appendChild(container);
+    }
+
+    /**
+     * Create tracking tooltip DOM element if it doesn't exist.
+     */
+    static ensureTrackingTooltipDOM() {
+        if (document.getElementById('tracking-tooltip')) return;
+        const tooltip = document.createElement('div');
+        tooltip.id = 'tracking-tooltip';
+        tooltip.style.cssText =
+            'display:none; position:fixed; pointer-events:none; z-index:10000; ' +
+            'background:rgba(12,12,29,0.94); border:1px solid #4fc3f7; ' +
+            'border-radius:6px; padding:10px 14px; color:#e0e0e0; ' +
+            "font-family:'Play',monospace; font-size:12px; line-height:1.6; " +
+            'max-width:340px; white-space:nowrap; box-shadow:0 4px 12px rgba(0,0,0,0.5);';
+        document.body.appendChild(tooltip);
+    }
+
+    /**
      * @param {Object} APP - Global APP state
      */
     constructor(APP) {

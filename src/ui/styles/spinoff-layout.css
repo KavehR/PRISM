@@ -1,0 +1,56 @@
+/**
+ * spinoff-layout.css — Shared layout styles for canvas container,
+ * status bar, loading message, and corner labels.
+ * Used by both prism-app.html and spin-off generated HTML.
+ */
+
+#canvas-container {
+    position: fixed;
+    top: 28px;
+    left: 0;
+    right: 0;
+    bottom: 24px;
+    overflow: hidden;
+}
+
+#status-bar {
+    position: fixed;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    height: 24px;
+    background: rgba(20, 20, 35, 0.95);
+    border-top: 1px solid #333355;
+    display: flex;
+    align-items: center;
+    padding: 0 15px;
+    font-size: 11px;
+    color: #888;
+    z-index: 1000;
+}
+
+#status-bar .status-item { margin-right: 20px; }
+#status-bar .status-value { color: #4fc3f7; }
+
+.no-data-message {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    text-align: center;
+    color: #666;
+}
+
+.no-data-message h2 {
+    color: #4fc3f7;
+    margin-bottom: 15px;
+    font-weight: normal;
+}
+
+.corner-label {
+    position: absolute;
+    color: rgba(255,255,255,0.6);
+    font-size: 11px;
+    font-family: monospace;
+    z-index: 100;
+}
