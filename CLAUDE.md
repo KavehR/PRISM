@@ -80,7 +80,7 @@ Automated tests verify structural correctness (folders, controls, panels exist w
 - `src/ui/mixins/DockablePanelMixin.js` - Drag/resize/dock mixin for panels
 - `src/ui/panels/OutlinerPanel.js` - Dataset browser panel
 - `src/ui/panels/HistoryPanel.js` - Undo/redo history panel
-- `src/ui/panels/SpinoffPanel.js` - Create Spin-off dialog (Phase 2 done)
+- `src/ui/panels/SpinoffPanel.js` - Create Spin-off dialog (Phase 5: precision controls)
 - `src/ui/panels/ERDDAPConnectorPanel.js` - ERDDAP server browser panel
 - `src/data/loaders/ERDDAPLoader.js` - ERDDAP API client
 - `playwright.config.mjs` - Test configuration
@@ -131,11 +131,14 @@ Automated tests verify structural correctness (folders, controls, panels exist w
 - See memory file `history_dem.md` for detailed session history and UV pipeline documentation
 
 ## Spin-off Pipeline
-- Phase 1-3: DONE. Phase 4 (architecture refactor): DONE.
+- Phases 1-5: DONE. Metadata-only architecture with precision per-dataset controls.
 - Generator: `src/ui/generators/SpinoffGenerator.js` — assembles standalone HTML from config
 - Publish endpoint: `api/publish-spinoff.php` — saves to `programs/` directory, returns URL
 - Flow: Generate → POST to PHP → file saved → new tab opens at published URL
 - Supports: Coastlines, DEM (GEBCO with proper mosaic scaling), Tracking (timeline/tooltip), Volume (binary data + 3D texture)
+- **Exclusion levels**: section (MENUS/DATASETS/GLOBAL SETTINGS/ABOUT), group (Rendering/Appearance/Clipping), individual controls, per-dataset clipping (W/E/S/N/Top/Bottom)
+- **Live Preview**: real-time exclusion feedback in 3D scene, Outliner, ControlPanel, gradient editor
+- **Shared constant**: `CLIP_CONTROL_LABELS` exported from `ClippingManager.js`
 - See memory file `history_spinoff.md` for details
 
 ## Shared App Modules (`src/app/`)
