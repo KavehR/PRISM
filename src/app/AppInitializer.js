@@ -410,7 +410,17 @@ export class AppInitializer {
             const dataset = projectManager.getDataset(datasetId);
             if (!dataset || !APP.controlFactory) return;
             APP.controlFactory.clearSchemaFolders();
-            const schema = dataset.getControlSchema();
+            let schema = dataset.getControlSchema();
+
+            // Filter out excluded controls based on spin-off config
+            const configDs = (this.config.datasets || []).find((d) => d.name === dataset.name);
+            if (configDs?.controls) {
+                const excluded = new Set(configDs.controls.filter((c) => !c.included).map((c) => c.id));
+                if (excluded.size > 0) {
+                    schema = schema.filter((c) => !excluded.has(c.id));
+                }
+            }
+
             const bridge = createBridgeForDataset(APP, dataset);
             APP.controlFactory.buildFromSchema(schema, dataset, bridge);
             syncGlobalControls(APP, dataset);
