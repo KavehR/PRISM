@@ -228,6 +228,8 @@ export class AppInitializer {
     async initTimelineComponents() {
         const APP = this.APP;
         const { TimelinePanel } = await import('../ui/panels/TimelinePanel.js');
+        const { TimelineAnimator } = await import('../rendering/controllers/TimelineAnimator.js');
+
         APP.timelinePanel = new TimelinePanel(document.body, {
             duration: this.config.timeline?.duration || 45,
             speed: 1.0,
@@ -240,6 +242,16 @@ export class AppInitializer {
             if (timeRange) APP.timelinePanel.setTimeRange(timeRange);
         }
         APP.timelinePanel.hide();
+
+        APP.timelineAnimator = new TimelineAnimator({
+            duration: this.config.timeline?.duration || 45,
+            speed: 1.0,
+            loop: false,
+        });
+        if (APP.trackingRenderer) {
+            APP.timelineAnimator.registerRenderer(APP.trackingRenderer);
+        }
+        APP.timelineAnimator.setTimelinePanel(APP.timelinePanel);
     }
 
     // ====================================================================
