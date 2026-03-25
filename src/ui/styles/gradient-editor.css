@@ -47,10 +47,10 @@
     width: calc(100% - 40px);
     margin: 0 20px;
     flex: 1;
-    min-height: 50px;
+    min-height: 60px;
     position: relative;
     overflow-x: hidden;
-    overflow-y: visible;
+    overflow-y: hidden;
 }
 
 .grp-handler-close { display: none !important; }
