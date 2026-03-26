@@ -236,9 +236,10 @@ export class GradientManager {
         const titleText = document.getElementById('gradient-editor-title-text') || titleEl;
         titleText.textContent = `Temperature Anomaly Color Gradient (${displayMinK.toFixed(0)}K to ${displayMaxK.toFixed(0)}K)`;
 
+        const wrapper = document.querySelector('.grp-wrapper');
+        if (!wrapper) return;
+
         handlers.forEach((handler) => {
-            const handlerEl = handler.getEl();
-            if (!handlerEl) return;
             const position = handler.getPosition();
             const rangeK = displayMaxK - displayMinK;
             const tempK = displayMinK + (position / 100) * rangeK;
@@ -246,8 +247,9 @@ export class GradientManager {
             const label = document.createElement('div');
             label.className = 'temp-label';
             label.textContent = `${tempK.toFixed(0)}K`;
+            label.style.left = position + '%';
             label.style.transform = `translateX(-${this._edgeShift(position)}%)`;
-            handlerEl.appendChild(label);
+            wrapper.appendChild(label);
 
             this._makeEditableLabel(label, handler, label.textContent, (kelvin) => {
                 return ((kelvin - displayMinK) / rangeK) * 100;
@@ -273,17 +275,19 @@ export class GradientManager {
         const titleText = document.getElementById('gradient-editor-title-text') || titleEl;
         titleText.textContent = `Elevation Color Gradient (${minZ.toFixed(0)}m to ${maxZ.toFixed(0)}m)`;
 
+        const wrapper = document.querySelector('.grp-wrapper');
+        if (!wrapper) return;
+
         handlers.forEach((handler) => {
-            const handlerEl = handler.getEl();
-            if (!handlerEl) return;
             const position = handler.getPosition();
             const elevation = minZ + (position / 100) * rangeZ;
 
             const label = document.createElement('div');
             label.className = 'temp-label';
             label.textContent = `${elevation.toFixed(0)}m`;
+            label.style.left = position + '%';
             label.style.transform = `translateX(-${this._edgeShift(position)}%)`;
-            handlerEl.appendChild(label);
+            wrapper.appendChild(label);
 
             this._makeEditableLabel(label, handler, label.textContent, (elev) => {
                 return ((elev - minZ) / rangeZ) * 100;

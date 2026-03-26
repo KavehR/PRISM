@@ -60,12 +60,12 @@
     top: 0 !important;
     left: 0 !important;
     right: 0 !important;
-    bottom: 0 !important;
-    height: 30% !important;
+    bottom: auto !important;
+    height: calc(100% - 20px) !important; /* fills editor minus label reserve */
 }
 
 .grp-preview {
-    height: 215% !important;
+    height: 100% !important; /* fills wrapper — ramp bottom anchored to editor bottom */
 }
 
 .grp-handler {
@@ -85,9 +85,7 @@
 
 .temp-label {
     position: absolute;
-    top: 100%;
-    left: 50%;
-    margin-top: 80%;
+    top: calc(100% + 2px); /* constant 2px below ramp (wrapper = ramp) */
     font-size: 10px;
     color: #aaa;
     pointer-events: auto;
@@ -98,13 +96,4 @@
     border: 1px solid #ddddff;
     border-radius: 3px;
     z-index: 1;
-}
-
-.grp-handler-selected .temp-label {
-    z-index: 10;
-    color: #4fc3f7;
-}
-
-.grp-handler:active .temp-label {
-    z-index: 20;
 }
