@@ -76,7 +76,7 @@ Automated tests verify structural correctness (folders, controls, panels exist w
 - `src/rendering/renderers/DEMTileRenderer.js` - DEM tiled renderer (GEBCO, VGG)
 - `src/ui/components/ControlPanel.js` - Visualization controls (global + dataset zones)
 - `src/ui/components/ControlFactory.js` - Schema-to-UI factory (per-dataset controls)
-- `src/ui/DockManager.js` - Dockable panel layout coordinator
+- `src/ui/DockManager.js` - Dockable panel layout coordinator (bottom/top panels respect left/right insets)
 - `src/ui/mixins/DockablePanelMixin.js` - Drag/resize/dock mixin for panels
 - `src/ui/panels/OutlinerPanel.js` - Dataset browser panel
 - `src/ui/panels/HistoryPanel.js` - Undo/redo history panel
@@ -146,7 +146,7 @@ Both prism-app.html and spin-offs import the same shared modules — zero code d
 - `ViewportManager.js` — viewport state, coordinate helpers, texture creation, mesh scaling, keyboard nav, zoom
 - `SceneFactory.js` — Three.js scene/cameras/renderer/controls/lighting/grid/resize
 - `ClippingManager.js` — clipping state, geographic↔normalized conversion, uniform propagation, projection cache, UI folder
-- `GradientManager.js` — grapick editor, gradient texture (THREE.Color.lerpColors), labels, mode switching, drag/resize
+- `GradientManager.js` — grapick editor, gradient texture (THREE.Color.lerpColors), labels, mode switching, dockable panel
 - `CornerLabels.js` — 4 CSS2DObject corner labels with geographic coordinates
 - `LayerSync.js` — coastline/DEM/tracking viewport sync, DEM positioning/zoom/clipping
 
