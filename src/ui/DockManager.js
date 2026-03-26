@@ -43,7 +43,7 @@ export class DockManager {
         this.panels.set(panel.panelId, {
             panel,
             edge: null,
-            order: this.panels.size
+            order: this.panels.size,
         });
         log.info(`Panel registered: ${panel.panelId}`);
     }
@@ -127,7 +127,7 @@ export class DockManager {
             top: MENU_BAR_HEIGHT,
             left: 0,
             right: 0,
-            bottom: STATUS_BAR_HEIGHT
+            bottom: STATUS_BAR_HEIGHT,
         };
 
         // Calculate total dock sizes per edge and position panels
@@ -137,7 +137,7 @@ export class DockManager {
             if (edge === 'left' || edge === 'right') {
                 // Left/right: panels stack side by side (each has its own width column)
                 let offset = 0;
-                panels.forEach(entry => {
+                panels.forEach((entry) => {
                     const p = entry.panel;
                     const el = p.panelElement;
                     const w = p.dockWidth || 300;
@@ -162,18 +162,17 @@ export class DockManager {
 
                 if (edge === 'left') insets.left = offset;
                 else insets.right = offset;
-
             } else {
-                // Top/bottom: panels stack vertically (each has its own height row)
-                let offset = (edge === 'top') ? MENU_BAR_HEIGHT : STATUS_BAR_HEIGHT;
-                panels.forEach(entry => {
+                // Top/bottom: panels stack vertically, respecting left/right insets
+                let offset = edge === 'top' ? MENU_BAR_HEIGHT : STATUS_BAR_HEIGHT;
+                panels.forEach((entry) => {
                     const p = entry.panel;
                     const el = p.panelElement;
                     const h = p.dockHeight || 200;
 
                     el.style.position = 'fixed';
-                    el.style.left = '0';
-                    el.style.right = '0';
+                    el.style.left = insets.left + 'px';
+                    el.style.right = insets.right + 'px';
                     el.style.width = 'auto';
                     el.style.height = h + 'px';
                     el.style.borderRadius = '0';
@@ -231,6 +230,20 @@ export class DockManager {
         const ov = this.previewOverlay;
         const base = `position:fixed;display:block;background:rgba(79,195,247,0.15);border:2px dashed rgba(79,195,247,0.5);z-index:9999;pointer-events:none;transition:all 0.15s ease;`;
 
+        // Compute current left/right insets for top/bottom previews
+        let insL = 0,
+            insR = 0;
+        for (const [, entry] of this.panels) {
+            if (entry.edge === 'left') {
+                const el = entry.panel.panelElement;
+                if (el && el.style.display !== 'none') insL += entry.panel.dockWidth || 300;
+            }
+            if (entry.edge === 'right') {
+                const el = entry.panel.panelElement;
+                if (el && el.style.display !== 'none') insR += entry.panel.dockWidth || 300;
+            }
+        }
+
         switch (edge) {
             case 'left':
                 ov.style.cssText = base + `top:${MENU_BAR_HEIGHT}px;left:0;width:300px;bottom:${STATUS_BAR_HEIGHT}px;`;
@@ -239,10 +252,10 @@ export class DockManager {
                 ov.style.cssText = base + `top:${MENU_BAR_HEIGHT}px;right:0;width:300px;bottom:${STATUS_BAR_HEIGHT}px;`;
                 break;
             case 'top':
-                ov.style.cssText = base + `top:${MENU_BAR_HEIGHT}px;left:0;right:0;height:200px;`;
+                ov.style.cssText = base + `top:${MENU_BAR_HEIGHT}px;left:${insL}px;right:${insR}px;height:200px;`;
                 break;
             case 'bottom':
-                ov.style.cssText = base + `bottom:${STATUS_BAR_HEIGHT}px;left:0;right:0;height:200px;`;
+                ov.style.cssText = base + `bottom:${STATUS_BAR_HEIGHT}px;left:${insL}px;right:${insR}px;height:200px;`;
                 break;
         }
     }

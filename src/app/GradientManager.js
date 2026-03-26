@@ -29,14 +29,6 @@ export class GradientManager {
         container.id = 'gradient-editor-container';
         container.style.display = 'none';
         container.innerHTML = `
-            <div class="ge-resize-handle ge-resize-n"></div>
-            <div class="ge-resize-handle ge-resize-s"></div>
-            <div class="ge-resize-handle ge-resize-w"></div>
-            <div class="ge-resize-handle ge-resize-e"></div>
-            <div class="ge-resize-handle ge-resize-nw"></div>
-            <div class="ge-resize-handle ge-resize-ne"></div>
-            <div class="ge-resize-handle ge-resize-sw"></div>
-            <div class="ge-resize-handle ge-resize-se"></div>
             <div id="gradient-editor-title">Gradient Color Editor</div>
             <div id="gradient-editor"></div>`;
         document.body.appendChild(container);
@@ -408,21 +400,34 @@ export class GradientManager {
         container.style.display = 'none';
         APP._gradientEditorVisible = false;
 
+        // Initial floating position (no CSS transform — clean for mixin drag)
+        container.style.bottom = '40px';
+        container.style.left = 'calc(50% - 30vw)';
+        container.style.width = '60vw';
+
         // Expose toggle functions for ControlBridges
         APP.loadGradientForDEM = (dem) => {
             container.style.display = 'flex';
             APP._gradientEditorVisible = true;
             this.loadGradientForDEM(dem);
+            if (APP.dockManager) APP.dockManager.recalculateLayout();
         };
         APP.restoreVolumeGradient = () => {
             container.style.display = APP._gradientEditorVisible ? 'none' : 'flex';
             APP._gradientEditorVisible = !APP._gradientEditorVisible;
             if (APP._gradientEditorVisible) this.restoreVolumeGradient();
+            if (APP.dockManager) APP.dockManager.recalculateLayout();
         };
         APP.updateTemperatureLabels = () => this.updateTemperatureLabels();
 
-        // Drag/resize
-        this._initDrag(container);
+        // Dockable panel interface (used by DockManager + DockablePanelMixin)
+        this.panelId = 'gradient-editor';
+        this.panelElement = container;
+        this.headerElement = document.getElementById('gradient-editor-title');
+        this.dockWidth = Math.round(window.innerWidth * 0.6);
+        this.dockHeight = 120;
+        this.minWidth = 300;
+        this.minHeight = 80;
 
         log.info('GradientManager initialized');
     }
@@ -554,101 +559,5 @@ export class GradientManager {
             wrapper.style.setProperty('left', `${leftPct}%`, 'important');
             wrapper.style.setProperty('right', 'auto', 'important');
         }
-    }
-
-    // ====================================================================
-    // DRAG / RESIZE
-    // ====================================================================
-
-    _initDrag(container) {
-        const titleBar = document.getElementById('gradient-editor-title');
-        if (!titleBar) return;
-        const MIN_W = 300;
-        const MIN_H = 80;
-        let mode = null;
-        let startX, startY, startRect;
-
-        function switchToAbsolute() {
-            if (container.style.bottom !== 'auto') {
-                const rect = container.getBoundingClientRect();
-                container.style.transform = 'none';
-                container.style.left = rect.left + 'px';
-                container.style.top = rect.top + 'px';
-                container.style.bottom = 'auto';
-                container.style.width = rect.width + 'px';
-            }
-        }
-
-        titleBar.addEventListener('mousedown', (e) => {
-            if (e.target.closest('button')) return; // zoom buttons — not a drag
-            switchToAbsolute();
-            mode = 'drag';
-            startX = e.clientX;
-            startY = e.clientY;
-            startRect = container.getBoundingClientRect();
-            e.preventDefault();
-        });
-
-        container.querySelectorAll('.ge-resize-handle').forEach((handle) => {
-            handle.addEventListener('mousedown', (e) => {
-                switchToAbsolute();
-                mode = handle.dataset?.edge || handle.className.replace('ge-resize-handle ge-resize-', '');
-                startX = e.clientX;
-                startY = e.clientY;
-                startRect = container.getBoundingClientRect();
-                e.preventDefault();
-                e.stopPropagation();
-            });
-        });
-
-        document.addEventListener('mousemove', (e) => {
-            if (!mode) return;
-            const dx = e.clientX - startX;
-            const dy = e.clientY - startY;
-
-            if (mode === 'drag') {
-                container.style.left = startRect.left + dx + 'px';
-                container.style.top = startRect.top + dy + 'px';
-                return;
-            }
-
-            let newLeft = startRect.left;
-            let newTop = startRect.top;
-            let newW = startRect.width;
-            let newH = startRect.height;
-
-            if (mode.includes('w')) {
-                newLeft += dx;
-                newW -= dx;
-            }
-            if (mode.includes('e')) {
-                newW += dx;
-            }
-            if (mode.includes('n')) {
-                newTop += dy;
-                newH -= dy;
-            }
-            if (mode.includes('s')) {
-                newH += dy;
-            }
-
-            if (newW < MIN_W) {
-                if (mode.includes('w')) newLeft -= MIN_W - newW;
-                newW = MIN_W;
-            }
-            if (newH < MIN_H) {
-                if (mode.includes('n')) newTop -= MIN_H - newH;
-                newH = MIN_H;
-            }
-
-            container.style.left = newLeft + 'px';
-            container.style.top = newTop + 'px';
-            container.style.width = newW + 'px';
-            container.style.height = newH + 'px';
-        });
-
-        document.addEventListener('mouseup', () => {
-            mode = null;
-        });
     }
 }

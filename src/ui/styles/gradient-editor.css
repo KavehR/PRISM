@@ -5,10 +5,7 @@
 
 #gradient-editor-container {
     position: fixed;
-    bottom: 40px;
-    left: 50%;
-    transform: translateX(-50%);
-    width: 60vw;
+    /* Initial floating position set in JS; DockManager overrides when docked */
     min-width: 300px;
     min-height: 80px;
     padding: 15px;
@@ -21,17 +18,6 @@
     display: flex;
     flex-direction: column;
 }
-
-/* Edge resize handles (invisible hotspots) */
-.ge-resize-handle { position: absolute; z-index: 501; }
-.ge-resize-n { top: -4px; left: 8px; right: 8px; height: 8px; cursor: n-resize; }
-.ge-resize-s { bottom: -4px; left: 8px; right: 8px; height: 8px; cursor: s-resize; }
-.ge-resize-w { left: -4px; top: 8px; bottom: 8px; width: 8px; cursor: w-resize; }
-.ge-resize-e { right: -4px; top: 8px; bottom: 8px; width: 8px; cursor: e-resize; }
-.ge-resize-nw { top: -4px; left: -4px; width: 12px; height: 12px; cursor: nw-resize; }
-.ge-resize-ne { top: -4px; right: -4px; width: 12px; height: 12px; cursor: ne-resize; }
-.ge-resize-sw { bottom: -4px; left: -4px; width: 12px; height: 12px; cursor: sw-resize; }
-.ge-resize-se { bottom: -4px; right: -4px; width: 12px; height: 12px; cursor: se-resize; }
 
 #gradient-editor-title {
     color: #4fc3f7;

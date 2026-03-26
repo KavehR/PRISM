@@ -151,6 +151,15 @@ export function applyDockableBehavior(panel, dockManager) {
         const rect = el.getBoundingClientRect();
         dragStartLeft = rect.left;
         dragStartTop = rect.top;
+
+        // Ensure top/left positioning — clear any CSS bottom/right/transform
+        el.style.top = rect.top + 'px';
+        el.style.left = rect.left + 'px';
+        el.style.width = rect.width + 'px';
+        el.style.bottom = 'auto';
+        el.style.right = 'auto';
+        el.style.transform = 'none';
+
         e.preventDefault();
     });
 
