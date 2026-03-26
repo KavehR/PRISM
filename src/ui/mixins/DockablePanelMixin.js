@@ -117,20 +117,15 @@ export function applyDockableBehavior(panel, dockManager) {
         }
     }
 
-    // Double-click header to toggle dock/undock
-    header.addEventListener('dblclick', () => {
-        if (dockState === 'floating') {
-            dockManager.dockPanel(panel, lastDockEdge || 'right');
-        } else {
-            _undockToFloating();
-        }
-    });
+    // Double-click header — intentionally disabled to prevent accidental dock/undock
 
     // ========================================================================
     // DRAG (with dock zone detection)
     // ========================================================================
 
+    const DRAG_THRESHOLD = 15; // px of movement before drag commits
     let dragging = false;
+    let dragPending = false; // mousedown happened, waiting for threshold
     let dragStartX, dragStartY, dragStartLeft, dragStartTop;
     let currentDockZone = null;
     let currentDockBehind = false;
@@ -138,37 +133,54 @@ export function applyDockableBehavior(panel, dockManager) {
     header.style.cursor = 'move';
 
     header.addEventListener('mousedown', (e) => {
-        // Don't drag on buttons
-        if (e.target.tagName === 'BUTTON' || e.target.tagName === 'INPUT') return;
+        // Don't drag on buttons or their children
+        if (e.target.closest('button') || e.target.tagName === 'INPUT') return;
 
-        // If docked, undock first
-        if (dockState !== 'floating') {
-            _undockToFloating(e.clientX, e.clientY);
-        }
-
-        dragging = true;
+        // Record intent — don't commit to drag or undock until threshold is exceeded
+        dragPending = true;
         dragStartX = e.clientX;
         dragStartY = e.clientY;
         const rect = el.getBoundingClientRect();
         dragStartLeft = rect.left;
         dragStartTop = rect.top;
 
-        // Ensure top/left positioning — clear any CSS bottom/right/transform
-        el.style.top = rect.top + 'px';
-        el.style.left = rect.left + 'px';
-        el.style.width = rect.width + 'px';
-        el.style.bottom = 'auto';
-        el.style.right = 'auto';
-        el.style.transform = 'none';
-
         e.preventDefault();
     });
 
     document.addEventListener('mousemove', (e) => {
-        if (!dragging) return;
+        if (!dragPending && !dragging) return;
 
         const dx = e.clientX - dragStartX;
         const dy = e.clientY - dragStartY;
+
+        // Wait until threshold is exceeded before committing to drag
+        if (dragPending && !dragging) {
+            if (Math.abs(dx) < DRAG_THRESHOLD && Math.abs(dy) < DRAG_THRESHOLD) return;
+
+            // Threshold exceeded — commit to drag
+            dragPending = false;
+            dragging = true;
+
+            // If docked, undock now (not on mousedown)
+            if (dockState !== 'floating') {
+                _undockToFloating(e.clientX, e.clientY);
+                const rect = el.getBoundingClientRect();
+                dragStartLeft = rect.left;
+                dragStartTop = rect.top;
+                dragStartX = e.clientX;
+                dragStartY = e.clientY;
+                return; // position set by _undockToFloating, skip this frame
+            }
+
+            // Ensure top/left positioning — clear any CSS bottom/right/transform
+            el.style.top = dragStartTop + 'px';
+            el.style.left = dragStartLeft + 'px';
+            el.style.width = el.getBoundingClientRect().width + 'px';
+            el.style.bottom = 'auto';
+            el.style.right = 'auto';
+            el.style.transform = 'none';
+        }
+
         el.style.left = dragStartLeft + dx + 'px';
         el.style.top = dragStartTop + dy + 'px';
 
@@ -190,6 +202,11 @@ export function applyDockableBehavior(panel, dockManager) {
     });
 
     document.addEventListener('mouseup', (e) => {
+        if (dragPending) {
+            // Threshold never exceeded — treat as a click, not a drag
+            dragPending = false;
+            return;
+        }
         if (!dragging) return;
         dragging = false;
         dockManager.hideDockPreview();

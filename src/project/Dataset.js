@@ -365,7 +365,7 @@ export class Dataset {
                     // --- Appearance ---
                     {
                         id: 'color_ramp',
-                        label: 'Color Ramp',
+                        label: 'Gradient Editor',
                         type: 'colorRamp',
                         group: 'Appearance',
                         valueKey: 'visualization.gradientStops',
@@ -412,7 +412,7 @@ export class Dataset {
                     // --- Appearance ---
                     {
                         id: 'color_ramp',
-                        label: 'Color Ramp',
+                        label: 'Gradient Editor',
                         type: 'colorRamp',
                         group: 'Appearance',
                         valueKey: 'tileMetadata.gradientStops',

@@ -440,34 +440,30 @@ export class GradientManager {
         const titleEl = document.getElementById('gradient-editor-title');
         if (!titleEl) return;
 
-        // Wrap existing title text in a span so zoom buttons survive textContent updates
+        // Restructure title bar as flex: [zoom left] [title center] [min/close right]
         const titleTextSpan = document.createElement('span');
         titleTextSpan.id = 'gradient-editor-title-text';
         titleTextSpan.textContent = titleEl.textContent;
         titleEl.textContent = '';
-        titleEl.appendChild(titleTextSpan);
+        titleEl.style.display = 'flex';
+        titleEl.style.alignItems = 'center';
 
-        const btnStyle =
+        const zoomBtnStyle =
             'background: none; border: 1px solid #4fc3f7; color: #4fc3f7; ' +
             'border-radius: 3px; cursor: pointer; font-size: 12px; padding: 0 5px; ' +
-            'margin-left: 4px; line-height: 16px; font-family: monospace;';
+            'margin-right: 4px; line-height: 16px; font-family: monospace;';
+        const panelBtnStyle =
+            'background: none; border: none; color: #888; cursor: pointer; ' +
+            'font-size: 14px; padding: 0 4px; line-height: 1; margin-left: 4px;';
 
-        const controls = document.createElement('span');
-        controls.style.cssText = 'float: right; user-select: none;';
-
-        const btnZoomIn = document.createElement('button');
-        btnZoomIn.textContent = '+';
-        btnZoomIn.title = 'Zoom in';
-        btnZoomIn.style.cssText = btnStyle;
-        btnZoomIn.addEventListener('click', (e) => {
-            e.stopPropagation();
-            this._setZoom(this._zoom * 1.5);
-        });
+        // Left group: zoom controls
+        const zoomGroup = document.createElement('span');
+        zoomGroup.style.cssText = 'display: flex; align-items: center; user-select: none;';
 
         const btnZoomOut = document.createElement('button');
-        btnZoomOut.textContent = '\u2212'; // minus sign
+        btnZoomOut.textContent = '\uD83D\uDD0D\u2212'; // 🔍−
         btnZoomOut.title = 'Zoom out';
-        btnZoomOut.style.cssText = btnStyle;
+        btnZoomOut.style.cssText = zoomBtnStyle;
         btnZoomOut.addEventListener('click', (e) => {
             e.stopPropagation();
             this._setZoom(this._zoom / 1.5);
@@ -476,16 +472,51 @@ export class GradientManager {
         const btnReset = document.createElement('button');
         btnReset.textContent = '\u21BA'; // reset arrow
         btnReset.title = 'Reset zoom';
-        btnReset.style.cssText = btnStyle;
+        btnReset.style.cssText = zoomBtnStyle;
         btnReset.addEventListener('click', (e) => {
             e.stopPropagation();
             this._setZoom(1);
         });
 
-        controls.appendChild(btnZoomOut);
-        controls.appendChild(btnReset);
-        controls.appendChild(btnZoomIn);
-        titleEl.appendChild(controls);
+        const btnZoomIn = document.createElement('button');
+        btnZoomIn.textContent = '\uD83D\uDD0D+'; // 🔍+
+        btnZoomIn.title = 'Zoom in';
+        btnZoomIn.style.cssText = zoomBtnStyle;
+        btnZoomIn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            this._setZoom(this._zoom * 1.5);
+        });
+
+        zoomGroup.appendChild(btnZoomOut);
+        zoomGroup.appendChild(btnReset);
+        zoomGroup.appendChild(btnZoomIn);
+
+        // Center: title text (flex: 1 to fill space)
+        titleTextSpan.style.cssText = 'flex: 1; text-align: center;';
+
+        // Right group: minimize + close (minimize inserted after mixin runs)
+        const panelBtnGroup = document.createElement('span');
+        panelBtnGroup.style.cssText = 'display: flex; align-items: center; user-select: none;';
+
+        const btnClose = document.createElement('button');
+        btnClose.innerHTML = '&times;';
+        btnClose.title = 'Close';
+        btnClose.style.cssText = panelBtnStyle;
+        btnClose.addEventListener('click', (e) => {
+            e.stopPropagation();
+            container.style.display = 'none';
+            this.APP._gradientEditorVisible = false;
+            if (this.APP.dockManager) this.APP.dockManager.recalculateLayout();
+        });
+
+        panelBtnGroup.appendChild(btnClose);
+
+        titleEl.appendChild(zoomGroup);
+        titleEl.appendChild(titleTextSpan);
+        titleEl.appendChild(panelBtnGroup);
+
+        this._panelBtnGroup = panelBtnGroup;
+        this._closeBtn = btnClose;
 
         // Mouse wheel zoom — only when hovering over the gradient ramp
         const editorEl = document.getElementById('gradient-editor');

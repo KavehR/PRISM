@@ -16,17 +16,17 @@ const log = createLogger('ControlFactory');
  * Built-in formatter functions keyed by unit string
  */
 const FORMATTERS = {
-    'K': (v) => {
-        const kelvin = -400 + (v * 800);
+    K: (v) => {
+        const kelvin = -400 + v * 800;
         return `${kelvin >= 0 ? '+' : ''}${Math.round(kelvin)}K`;
     },
     '°': (v) => v.toFixed(2) + '°',
     '°N': (v) => v.toFixed(2) + '°N',
     '°E': (v) => v.toFixed(2) + '°E',
-    'x': (v) => v.toFixed(1) + 'x',
-    'km': (v) => v.toFixed(0) + ' km',
-    'm': (v) => v.toFixed(1) + ' m',
-    '%': (v) => (v * 100).toFixed(0) + '%'
+    x: (v) => v.toFixed(1) + 'x',
+    km: (v) => v.toFixed(0) + ' km',
+    m: (v) => v.toFixed(1) + ' m',
+    '%': (v) => (v * 100).toFixed(0) + '%',
 };
 
 export class ControlFactory {
@@ -174,9 +174,7 @@ export class ControlFactory {
      */
     _buildDropdown(folder, id, label, options, initialValue, onChange) {
         const choices = options.choices || [];
-        const dropdownOptions = choices.map(c =>
-            typeof c === 'object' ? c : { value: c, label: c }
-        );
+        const dropdownOptions = choices.map((c) => (typeof c === 'object' ? c : { value: c, label: c }));
         folder.addDropdown(label, dropdownOptions, initialValue, onChange, { skipHistory: true });
         this._schemaControls.set(id, { type: 'dropdown', folderId: folder.title, label });
     }
@@ -185,7 +183,7 @@ export class ControlFactory {
      * @private
      */
     _buildColorRamp(folder, id, label, onChange) {
-        folder.addButton(label || 'Edit Color Ramp', () => {
+        folder.addButton(label || 'Gradient Editor', () => {
             onChange('open_editor');
         });
         this._schemaControls.set(id, { type: 'colorRamp', folderId: folder.title, label });
@@ -203,9 +201,18 @@ export class ControlFactory {
             return d.toISOString().slice(0, 10);
         };
 
-        folder.addVec2Slider(id, label, min, max, 86400000, vals, (values) => {
-            onChange(values);
-        }, { formatter: dateFormatter, labels: ['Start', 'End'] });
+        folder.addVec2Slider(
+            id,
+            label,
+            min,
+            max,
+            86400000,
+            vals,
+            (values) => {
+                onChange(values);
+            },
+            { formatter: dateFormatter, labels: ['Start', 'End'] }
+        );
 
         this._schemaControls.set(id, { type: 'dateRange', folderId: folder.title, label });
     }
@@ -217,9 +224,18 @@ export class ControlFactory {
         const { min = -180, max = 180, step = 0.1 } = options;
         const vals = Array.isArray(initialValue) ? initialValue : [min, max];
 
-        folder.addVec2Slider(id, label, min, max, step, vals, (values) => {
-            onChange(values);
-        }, { formatter });
+        folder.addVec2Slider(
+            id,
+            label,
+            min,
+            max,
+            step,
+            vals,
+            (values) => {
+                onChange(values);
+            },
+            { formatter }
+        );
 
         this._schemaControls.set(id, { type: 'vec2Slider', folderId: folder.title, label });
     }
@@ -235,9 +251,9 @@ export class ControlFactory {
         // Handle comma-separated paths (vec2Slider, dateRange)
         if (valueKey.includes(',')) {
             const paths = valueKey.split(',');
-            const values = paths.map(p => this._resolveDotPath(dataset, p.trim()));
+            const values = paths.map((p) => this._resolveDotPath(dataset, p.trim()));
             // If any value is undefined, use default
-            if (values.some(v => v === undefined)) return defaultValue;
+            if (values.some((v) => v === undefined)) return defaultValue;
             return values;
         }
 
@@ -268,7 +284,7 @@ export class ControlFactory {
         if (FORMATTERS[unit]) return FORMATTERS[unit];
         // For unknown units, append unit to default format
         return (v) => {
-            const decimals = step ? (step.toString().split('.')[1]?.length || 0) : 2;
+            const decimals = step ? step.toString().split('.')[1]?.length || 0 : 2;
             return v.toFixed(decimals) + ' ' + unit;
         };
     }

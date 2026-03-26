@@ -6,7 +6,7 @@
     <meta name="viewport" content="width=device-width, user-scalable=no, minimum-scale=1.0, maximum-scale=1.0">
     <link rel="stylesheet" href="src/ui/styles/main.css">
     <link rel="stylesheet" href="./libs/grapick-master/dist/grapick.min.css">
-    <link rel="stylesheet" href="./src/ui/styles/gradient-editor.css?v=2">
+    <link rel="stylesheet" href="./src/ui/styles/gradient-editor.css?v=3">
     <link rel="stylesheet" href="./src/ui/styles/spinoff-layout.css">
     <!-- jQuery UI CSS for draggable/resizable panels -->
     <link rel="stylesheet" href="./libs/jquery/jquery-ui-1.12.1.custom/jquery-ui.min.css">
@@ -239,7 +239,7 @@
             "./src/ui/bridges/ControlBridges.js":           "./src/ui/bridges/ControlBridges.js?v=2",
             "./src/data/loaders/TrackingDataLoader.js":     "./src/data/loaders/TrackingDataLoader.js?v=4",
             "./src/ui/DockManager.js":                       "./src/ui/DockManager.js?v=5",
-            "./src/ui/mixins/DockablePanelMixin.js":        "./src/ui/mixins/DockablePanelMixin.js?v=7",
+            "./src/ui/mixins/DockablePanelMixin.js":        "./src/ui/mixins/DockablePanelMixin.js?v=9",
             "./src/ui/panels/TimelinePanel.js":             "./src/ui/panels/TimelinePanel.js?v=2",
             "./src/ui/panels/OutlinerPanel.js":             "./src/ui/panels/OutlinerPanel.js?v=7",
             "./src/rendering/renderers/TrackingRenderer.js":"./src/rendering/renderers/TrackingRenderer.js?v=7",
@@ -247,7 +247,7 @@
             "./src/app/ViewportManager.js":                 "./src/app/ViewportManager.js?v=1",
             "./src/app/SceneFactory.js":                    "./src/app/SceneFactory.js?v=1",
             "./src/app/ClippingManager.js":                 "./src/app/ClippingManager.js?v=1",
-            "./src/app/GradientManager.js":                 "./src/app/GradientManager.js?v=2",
+            "./src/app/GradientManager.js":                 "./src/app/GradientManager.js?v=3",
             "./src/app/CornerLabels.js":                    "./src/app/CornerLabels.js?v=1",
             "./src/app/AppInitializer.js":                  "./src/app/AppInitializer.js?v=1",
             "./src/app/LayerSync.js":                       "./src/app/LayerSync.js?v=1"
@@ -1460,6 +1460,10 @@
                     if (APP.perfMonitor) APP.perfMonitor.toggle();
                     break;
 
+                case 'window:gradient':
+                    if (APP.restoreVolumeGradient) APP.restoreVolumeGradient();
+                    break;
+
                 case 'window:history':
                     if (APP.historyPanel) APP.historyPanel.toggle();
                     break;
@@ -1617,7 +1621,15 @@
             if (APP.gradientManager) {
                 APP.dockManager.registerPanel(APP.gradientManager);
                 applyDockableBehavior(APP.gradientManager, APP.dockManager);
-                // Starts floating (hidden) — user can dock by dragging to edge
+                // Move mixin's minimize into the right-side button group (before close)
+                const gm = APP.gradientManager;
+                if (gm._panelBtnGroup) {
+                    const minBtn = gm.headerElement.querySelector('.dock-minimize-btn');
+                    if (minBtn) gm._panelBtnGroup.insertBefore(minBtn, gm._closeBtn);
+                    // Remove the now-empty .dock-panel-buttons container
+                    const emptyContainer = gm.headerElement.querySelector('.dock-panel-buttons');
+                    if (emptyContainer && emptyContainer.children.length === 0) emptyContainer.remove();
+                }
             }
 
             log.info('DockManager initialized');

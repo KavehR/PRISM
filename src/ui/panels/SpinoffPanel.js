@@ -1209,7 +1209,7 @@ export class SpinoffPanel {
     _buildLiveColorRamp(container, controlKey, entry, dataset, bridge) {
         const btn = document.createElement('button');
         btn.className = 'spinoff-btn spinoff-btn-secondary';
-        btn.textContent = 'Color Ramp';
+        btn.textContent = 'Gradient Editor';
         btn.style.cssText = `
             padding: 3px 10px;
             font-size: 10px;
