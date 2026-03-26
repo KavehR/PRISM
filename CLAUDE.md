@@ -60,7 +60,7 @@ Automated tests verify structural correctness (folders, controls, panels exist w
 - Import Data (File > Import Data or Ctrl+I) with `data/sat_world.bin`
 - Outliner panel (1 or Ctrl+Shift+1) for dataset management
 - History panel (2 or Ctrl+Shift+2) for undo/redo
-- Performance Monitor (3 or Ctrl+Shift+3), ERDDAP Connector (4 or Ctrl+Shift+4)
+- Performance Monitor (3 or Ctrl+Shift+3), ERDDAP Connector (4 or Ctrl+Shift+4), Gradient Editor (5 or Ctrl+Shift+5)
 - Panel shortcuts use `e.code` (physical key) — both alpha and numpad digits work
 - Plain digit shortcuts are skipped in input fields; Ctrl+Shift always fires
 - NEVER use F-keys or Ctrl+H for shortcuts — they conflict with browser defaults (F5=reload, Ctrl+H=history)
