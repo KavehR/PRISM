@@ -133,6 +133,7 @@ export function applyDockableBehavior(panel, dockManager) {
     let dragging = false;
     let dragStartX, dragStartY, dragStartLeft, dragStartTop;
     let currentDockZone = null;
+    let currentDockBehind = false;
 
     header.style.cursor = 'move';
 
@@ -171,12 +172,17 @@ export function applyDockableBehavior(panel, dockManager) {
         el.style.left = dragStartLeft + dx + 'px';
         el.style.top = dragStartTop + dy + 'px';
 
-        // Check dock zones
-        const zone = dockManager.getDockZone(e.clientX, e.clientY);
-        if (zone !== currentDockZone) {
-            currentDockZone = zone;
-            if (zone) {
-                dockManager.showDockPreview(zone);
+        // Check dock zones (panel-edge + mouse-edge detection)
+        const panelRect = el.getBoundingClientRect();
+        const zoneInfo = dockManager.getDockZone(e.clientX, e.clientY, panelRect);
+        const zoneEdge = zoneInfo ? zoneInfo.edge : null;
+        const zoneBehind = zoneInfo ? zoneInfo.behind : false;
+
+        if (zoneEdge !== currentDockZone || zoneBehind !== currentDockBehind) {
+            currentDockZone = zoneEdge;
+            currentDockBehind = zoneBehind;
+            if (zoneEdge) {
+                dockManager.showDockPreview(zoneEdge, zoneBehind, panel);
             } else {
                 dockManager.hideDockPreview();
             }
@@ -192,8 +198,9 @@ export function applyDockableBehavior(panel, dockManager) {
             // Save floating rect before docking
             floatingRect = el.getBoundingClientRect();
             lastDockEdge = currentDockZone;
-            dockManager.dockPanel(panel, currentDockZone);
+            dockManager.dockPanel(panel, currentDockZone, currentDockBehind);
             currentDockZone = null;
+            currentDockBehind = false;
         }
     });
 

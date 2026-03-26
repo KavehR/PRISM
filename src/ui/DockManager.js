@@ -11,7 +11,8 @@ import { createLogger } from '../utils/Logger.js';
 
 const log = createLogger('DockManager');
 
-const DOCK_PROXIMITY = 40; // px from screen edge to trigger dock zone
+const DOCK_PROXIMITY = 40; // px from screen edge for mouse-based detection
+const PANEL_EDGE_PROXIMITY = 8; // px tolerance for panel-edge-based detection
 const MENU_BAR_HEIGHT = 28;
 const STATUS_BAR_HEIGHT = 24;
 
@@ -52,22 +53,35 @@ export class DockManager {
      * Dock a panel to an edge
      * @param {Object} panel
      * @param {string} edge - 'top'|'bottom'|'left'|'right'
+     * @param {boolean} [behind=false] - If true, insert closest to screen edge (order 0)
      */
-    dockPanel(panel, edge) {
+    dockPanel(panel, edge, behind = false) {
         const entry = this.panels.get(panel.panelId);
         if (!entry) return;
 
+        if (behind) {
+            // Insert at position 0 (closest to screen edge), shift existing panels
+            for (const [, e] of this.panels) {
+                if (e.edge === edge && e !== entry) e.order += 1;
+            }
+            entry.order = 0;
+        } else {
+            // Append at end of stack (furthest from screen edge)
+            let maxOrder = -1;
+            for (const [, e] of this.panels) {
+                if (e.edge === edge && e !== entry) maxOrder = Math.max(maxOrder, e.order);
+            }
+            entry.order = maxOrder + 1;
+        }
+
         entry.edge = edge;
-        // Set order to end of this edge's stack
-        const edgePanels = this._getDockedPanels(edge);
-        entry.order = edgePanels.length; // already includes this one
 
         if (panel.onDockStateChanged) {
             panel.onDockStateChanged('docked-' + edge);
         }
 
         this.recalculateLayout();
-        log.info(`Panel docked: ${panel.panelId} -> ${edge}`);
+        log.info(`Panel docked: ${panel.panelId} -> ${edge} (${behind ? 'behind' : 'in front'})`);
     }
 
     /**
@@ -108,7 +122,6 @@ export class DockManager {
         const result = [];
         for (const [, entry] of this.panels) {
             if (entry.edge === edge) {
-                // Only include visible panels
                 const el = entry.panel.panelElement;
                 if (el && el.style.display !== 'none') {
                     result.push(entry);
@@ -117,6 +130,24 @@ export class DockManager {
         }
         result.sort((a, b) => a.order - b.order);
         return result;
+    }
+
+    /**
+     * Compute total occupied space on each edge from currently docked panels
+     * @returns {{left: number, right: number, top: number, bottom: number}}
+     * @private
+     */
+    _getOccupied() {
+        const occ = { left: 0, right: 0, top: MENU_BAR_HEIGHT, bottom: STATUS_BAR_HEIGHT };
+        for (const [, entry] of this.panels) {
+            const el = entry.panel.panelElement;
+            if (!entry.edge || !el || el.style.display === 'none') continue;
+            if (entry.edge === 'left') occ.left += entry.panel.dockWidth || 300;
+            if (entry.edge === 'right') occ.right += entry.panel.dockWidth || 300;
+            if (entry.edge === 'top') occ.top += entry.panel.dockHeight || 200;
+            if (entry.edge === 'bottom') occ.bottom += entry.panel.dockHeight || 200;
+        }
+        return occ;
     }
 
     /**
@@ -130,12 +161,10 @@ export class DockManager {
             bottom: STATUS_BAR_HEIGHT,
         };
 
-        // Calculate total dock sizes per edge and position panels
         for (const edge of ['left', 'right', 'top', 'bottom']) {
             const panels = this._getDockedPanels(edge);
 
             if (edge === 'left' || edge === 'right') {
-                // Left/right: panels stack side by side (each has its own width column)
                 let offset = 0;
                 panels.forEach((entry) => {
                     const p = entry.panel;
@@ -163,7 +192,6 @@ export class DockManager {
                 if (edge === 'left') insets.left = offset;
                 else insets.right = offset;
             } else {
-                // Top/bottom: panels stack vertically, respecting left/right insets
                 let offset = edge === 'top' ? MENU_BAR_HEIGHT : STATUS_BAR_HEIGHT;
                 panels.forEach((entry) => {
                     const p = entry.panel;
@@ -193,80 +221,130 @@ export class DockManager {
             }
         }
 
-        // Update canvas container
         this.container.style.top = insets.top + 'px';
         this.container.style.left = insets.left + 'px';
         this.container.style.right = insets.right + 'px';
         this.container.style.bottom = insets.bottom + 'px';
 
-        // Trigger renderer resize
         if (this.onResize) {
             this.onResize();
         }
     }
 
     /**
-     * Detect dock zone from mouse position
+     * Detect dock zone from mouse position and/or panel bounding rect.
+     * Returns { edge, behind } or null.
+     *
+     * - Mouse at screen edge → dock behind (closest to screen edge)
+     * - Panel edge touches screen edge → dock behind
+     * - Panel edge touches a docked panel boundary → dock in front (furthest from edge)
+     *
      * @param {number} x - clientX
      * @param {number} y - clientY
-     * @returns {string|null} Edge name or null
+     * @param {DOMRect} [panelRect] - bounding rect of the dragged panel
+     * @returns {{edge: string, behind: boolean}|null}
      */
-    getDockZone(x, y) {
+    getDockZone(x, y, panelRect) {
         const w = window.innerWidth;
         const h = window.innerHeight;
+        const P = DOCK_PROXIMITY;
+        const PE = PANEL_EDGE_PROXIMITY;
 
-        if (x <= DOCK_PROXIMITY) return 'left';
-        if (x >= w - DOCK_PROXIMITY) return 'right';
-        if (y <= MENU_BAR_HEIGHT + DOCK_PROXIMITY) return 'top';
-        if (y >= h - DOCK_PROXIMITY) return 'bottom';
+        // 1. Mouse at screen edge → behind (highest priority)
+        if (x <= P) return { edge: 'left', behind: true };
+        if (x >= w - P) return { edge: 'right', behind: true };
+        if (y <= MENU_BAR_HEIGHT + P) return { edge: 'top', behind: true };
+        if (y >= h - P) return { edge: 'bottom', behind: true };
+
+        if (panelRect) {
+            // 2. Panel edge touches screen edge → behind
+            if (panelRect.left <= PE) return { edge: 'left', behind: true };
+            if (panelRect.right >= w - PE) return { edge: 'right', behind: true };
+            if (panelRect.top <= MENU_BAR_HEIGHT + PE) return { edge: 'top', behind: true };
+            if (panelRect.bottom >= h - PE) return { edge: 'bottom', behind: true };
+
+            // 3. Panel edge touches docked panel boundary → in front
+            const occ = this._getOccupied();
+            if (occ.left > 0 && panelRect.left <= occ.left + PE) return { edge: 'left', behind: false };
+            if (occ.right > 0 && panelRect.right >= w - occ.right - PE) return { edge: 'right', behind: false };
+            if (occ.top > MENU_BAR_HEIGHT && panelRect.top <= occ.top + PE) return { edge: 'top', behind: false };
+            if (occ.bottom > STATUS_BAR_HEIGHT && panelRect.bottom >= h - occ.bottom + PE)
+                return { edge: 'bottom', behind: false };
+        }
+
         return null;
     }
 
     /**
-     * Show dock preview overlay
+     * Show dock preview overlay at the correct stacking position.
+     * When behind=true, shifts existing docked panels to show the final layout.
      * @param {string} edge
+     * @param {boolean} [behind=false]
+     * @param {Object} [draggedPanel] - The panel being dragged (for sizing)
      */
-    showDockPreview(edge) {
-        const ov = this.previewOverlay;
-        const base = `position:fixed;display:block;background:rgba(79,195,247,0.15);border:2px dashed rgba(79,195,247,0.5);z-index:9999;pointer-events:none;transition:all 0.15s ease;`;
-
-        // Compute occupied space on each edge (mirrors recalculateLayout logic)
-        const occupied = { left: 0, right: 0, top: MENU_BAR_HEIGHT, bottom: STATUS_BAR_HEIGHT };
-        for (const [, entry] of this.panels) {
-            const el = entry.panel.panelElement;
-            if (!entry.edge || !el || el.style.display === 'none') continue;
-            if (entry.edge === 'left') occupied.left += entry.panel.dockWidth || 300;
-            if (entry.edge === 'right') occupied.right += entry.panel.dockWidth || 300;
-            if (entry.edge === 'top') occupied.top += entry.panel.dockHeight || 200;
-            if (entry.edge === 'bottom') occupied.bottom += entry.panel.dockHeight || 200;
+    showDockPreview(edge, behind = false, draggedPanel) {
+        // Restore any previous shift before applying a new one
+        if (this._previewShifted) {
+            this._previewShifted = false;
+            this.recalculateLayout();
         }
 
+        const ov = this.previewOverlay;
+        const base = `position:fixed;display:block;background:rgba(79,195,247,0.15);border:2px dashed rgba(79,195,247,0.5);z-index:9999;pointer-events:none;transition:all 0.15s ease;`;
+        const occ = this._getOccupied();
+        const previewW = (draggedPanel && draggedPanel.dockWidth) || 300;
+        const previewH = (draggedPanel && draggedPanel.dockHeight) || 200;
+
         switch (edge) {
-            case 'left':
-                ov.style.cssText =
-                    base + `top:${occupied.top}px;left:${occupied.left}px;width:300px;bottom:${occupied.bottom}px;`;
+            case 'left': {
+                const pos = behind ? 0 : occ.left;
+                ov.style.cssText = base + `top:${occ.top}px;left:${pos}px;width:${previewW}px;bottom:${occ.bottom}px;`;
                 break;
-            case 'right':
-                ov.style.cssText =
-                    base + `top:${occupied.top}px;right:${occupied.right}px;width:300px;bottom:${occupied.bottom}px;`;
+            }
+            case 'right': {
+                const pos = behind ? 0 : occ.right;
+                ov.style.cssText = base + `top:${occ.top}px;right:${pos}px;width:${previewW}px;bottom:${occ.bottom}px;`;
                 break;
-            case 'top':
-                ov.style.cssText =
-                    base + `top:${occupied.top}px;left:${occupied.left}px;right:${occupied.right}px;height:200px;`;
+            }
+            case 'top': {
+                const pos = behind ? MENU_BAR_HEIGHT : occ.top;
+                ov.style.cssText = base + `top:${pos}px;left:${occ.left}px;right:${occ.right}px;height:${previewH}px;`;
                 break;
-            case 'bottom':
+            }
+            case 'bottom': {
+                const pos = behind ? STATUS_BAR_HEIGHT : occ.bottom;
                 ov.style.cssText =
-                    base +
-                    `bottom:${occupied.bottom}px;left:${occupied.left}px;right:${occupied.right}px;height:200px;`;
+                    base + `bottom:${pos}px;left:${occ.left}px;right:${occ.right}px;height:${previewH}px;`;
                 break;
+            }
+        }
+
+        // When docking "behind", shift existing panels to show the final layout
+        if (behind && draggedPanel) {
+            const shift = edge === 'left' || edge === 'right' ? previewW : previewH;
+            const panels = this._getDockedPanels(edge);
+
+            panels.forEach((entry) => {
+                const el = entry.panel.panelElement;
+                if (edge === 'left') el.style.left = parseFloat(el.style.left) + shift + 'px';
+                else if (edge === 'right') el.style.right = parseFloat(el.style.right) + shift + 'px';
+                else if (edge === 'top') el.style.top = parseFloat(el.style.top) + shift + 'px';
+                else if (edge === 'bottom') el.style.bottom = parseFloat(el.style.bottom) + shift + 'px';
+            });
+
+            this._previewShifted = true;
         }
     }
 
     /**
-     * Hide dock preview
+     * Hide dock preview and restore any shifted panels
      */
     hideDockPreview() {
         this.previewOverlay.style.display = 'none';
+        if (this._previewShifted) {
+            this._previewShifted = false;
+            this.recalculateLayout();
+        }
     }
 
     /**
