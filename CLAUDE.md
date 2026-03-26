@@ -81,6 +81,7 @@ Automated tests verify structural correctness (folders, controls, panels exist w
 - `src/ui/panels/OutlinerPanel.js` - Dataset browser panel
 - `src/ui/panels/HistoryPanel.js` - Undo/redo history panel
 - `src/ui/panels/SpinoffPanel.js` - Create Spin-off dialog (Phase 5: precision controls)
+- `src/ui/panels/TimelinePanel.js` - Animation timeline (dockable, auto-docks bottom)
 - `src/ui/panels/ERDDAPConnectorPanel.js` - ERDDAP server browser panel
 - `src/data/loaders/ERDDAPLoader.js` - ERDDAP API client
 - `playwright.config.mjs` - Test configuration
