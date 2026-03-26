@@ -93,7 +93,7 @@ export class ControlPanel {
             width: ${this.options.width}px;
             height: calc(100vh - 52px);
             background: rgba(20, 20, 35, 0.95);
-            border-left: 1px solid #333355;
+            border: 1px solid #333355;
             overflow-y: auto;
             overflow-x: hidden;
             font-family: 'Play', sans-serif;
