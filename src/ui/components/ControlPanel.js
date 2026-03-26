@@ -96,7 +96,6 @@ export class ControlPanel {
             border-left: 1px solid #333355;
             overflow-y: auto;
             overflow-x: hidden;
-            padding-right: 20px;
             font-family: 'Play', sans-serif;
             font-size: 12px;
             color: #e0e0e0;
@@ -197,7 +196,7 @@ export class ControlPanel {
             .prism-control-row {
                 display: flex;
                 align-items: center;
-                padding: 8px 10px;
+                padding: 8px 20px 8px 10px; /* extra right padding keeps values from scrollbar */
                 border-bottom: 1px solid rgba(50, 50, 70, 0.5);
             }
             .prism-control-row:last-child {
