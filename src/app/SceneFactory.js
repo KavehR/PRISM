@@ -103,6 +103,7 @@ export function createScene(APP, containerId = 'canvas-container', opts = {}) {
     function onWindowResize() {
         const w = container.clientWidth;
         const h = container.clientHeight;
+        if (w <= 0 || h <= 0) return; // container collapsed or hidden
         const a = w / h;
 
         APP.perspCamera.aspect = a;
@@ -116,6 +117,9 @@ export function createScene(APP, containerId = 'canvas-container', opts = {}) {
 
         APP.renderer.setSize(w, h);
         APP.labelRenderer.setSize(w, h);
+
+        // Sync OrbitControls with new viewport (prevents stale rotation pivot)
+        if (APP.controls) APP.controls.update();
     }
 
     window.addEventListener('resize', onWindowResize);
