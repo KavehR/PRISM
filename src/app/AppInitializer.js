@@ -12,6 +12,7 @@ import { eventBus } from '../utils/EventBus.js';
 import { ControlPanel } from '../ui/components/ControlPanel.js';
 import { ControlFactory } from '../ui/components/ControlFactory.js';
 import { OutlinerPanel } from '../ui/panels/OutlinerPanel.js';
+import { SpinoffPanel } from '../ui/panels/SpinoffPanel.js';
 import { DockManager } from '../ui/DockManager.js';
 import { applyDockableBehavior } from '../ui/mixins/DockablePanelMixin.js';
 import { createBridgeForDataset, syncGlobalControls } from '../ui/bridges/ControlBridges.js';
@@ -429,6 +430,11 @@ export class AppInitializer {
         applyDockableBehavior(APP.controlPanel, APP.dockManager);
         APP.dockManager.registerPanel(APP.outlinerPanel);
         applyDockableBehavior(APP.outlinerPanel, APP.dockManager);
+
+        // Spin-off panel (enables spin-off from spin-off)
+        APP.spinoffPanel = new SpinoffPanel(document.body, { appRef: APP });
+        APP.dockManager.registerPanel(APP.spinoffPanel);
+        applyDockableBehavior(APP.spinoffPanel, APP.dockManager);
     }
 
     // ====================================================================
@@ -527,6 +533,15 @@ export class AppInitializer {
                     case 'window:fullscreen':
                         if (document.fullscreenElement) document.exitFullscreen();
                         else document.documentElement.requestFullscreen();
+                        break;
+                    case 'window:timeline':
+                        if (this.APP.timelinePanel) this.APP.timelinePanel.toggle();
+                        break;
+                    case 'window:gradient':
+                        if (this.APP.restoreVolumeGradient) this.APP.restoreVolumeGradient();
+                        break;
+                    case 'create:spinoff':
+                        if (this.APP.spinoffPanel) this.APP.spinoffPanel.show();
                         break;
                     default:
                         log.info('Menu action:', action);

@@ -20,6 +20,7 @@ import { eventBus } from '../../utils/EventBus.js';
 import { createLogger } from '../../utils/Logger.js';
 import { SpinoffGenerator } from '../generators/SpinoffGenerator.js';
 import { CLIP_CONTROL_LABELS } from '../../app/ClippingManager.js';
+import { DEFAULT_MENUS } from '../components/MenuBar.js';
 
 const log = createLogger('SpinoffPanel');
 
@@ -690,22 +691,16 @@ export class SpinoffPanel {
 
     _buildMenusSection() {
         const { body } = this._createExpandableSection('MENUS', false, 'menus');
-        const menuBar = this.appRef?.menuBar;
-        if (!menuBar?.element) return;
 
         // Initialize menu selections if needed
         if (!this._selections.menus) {
             this._selections.menus = {};
         }
 
-        // Enumerate top-level menus (skip logo)
-        const menuIds = ['file', 'edit', 'create', 'windows', 'about'];
-        for (const menuId of menuIds) {
-            const menuEl = menuBar.element.querySelector(`[data-menu-id="${menuId}"]`);
-            if (!menuEl) continue;
-
-            const trigger = menuEl.querySelector('.prism-menu-trigger');
-            const menuLabel = trigger ? trigger.textContent.trim() : menuId;
+        // Use DEFAULT_MENUS definition (works in both main app and spin-offs)
+        for (const [menuId, def] of Object.entries(DEFAULT_MENUS)) {
+            if (def.isLogo) continue;
+            const menuLabel = def.label || menuId;
 
             // Initialize selection for this menu
             if (!this._selections.menus[menuId]) {
@@ -753,41 +748,35 @@ export class SpinoffPanel {
             itemsDiv.style.cssText =
                 'max-height: 0; overflow: hidden; transition: max-height 0.3s ease; margin-left: 24px;';
 
-            // Get menu items from dropdown
-            const dropdown = menuEl.querySelector('.prism-menu-dropdown');
-            if (dropdown) {
-                const items = dropdown.querySelectorAll('.prism-menu-dropdown-item');
-                items.forEach((itemEl) => {
-                    const action = itemEl.dataset.action;
-                    if (!action) return;
-                    const itemLabel = itemEl.querySelector('span')?.textContent || action;
+            // Build items from DEFAULT_MENUS definition
+            for (const item of def.items || []) {
+                if (item.type === 'separator' || !item.action) continue;
 
-                    if (menuSel.items[action] === undefined) {
-                        menuSel.items[action] = true;
-                    }
+                if (menuSel.items[item.action] === undefined) {
+                    menuSel.items[item.action] = true;
+                }
 
-                    const itemRow = document.createElement('div');
-                    itemRow.className = 'spinoff-control-row';
-                    itemRow.style.cssText += 'padding-left: 8px;';
+                const itemRow = document.createElement('div');
+                itemRow.className = 'spinoff-control-row';
+                itemRow.style.cssText += 'padding-left: 8px;';
 
-                    const itemCb = document.createElement('input');
-                    itemCb.type = 'checkbox';
-                    itemCb.checked = menuSel.items[action] !== false;
-                    itemCb.className = 'spinoff-checkbox';
-                    itemCb.disabled = !menuSel.included;
-                    itemCb.addEventListener('change', () => {
-                        menuSel.items[action] = itemCb.checked;
-                        this._applyPreviewVisibility();
-                    });
-                    itemRow.appendChild(itemCb);
-
-                    const itemLabelSpan = document.createElement('span');
-                    itemLabelSpan.style.cssText = 'color: #aaa; font-size: 11px;';
-                    itemLabelSpan.textContent = itemLabel;
-                    itemRow.appendChild(itemLabelSpan);
-
-                    itemsDiv.appendChild(itemRow);
+                const itemCb = document.createElement('input');
+                itemCb.type = 'checkbox';
+                itemCb.checked = menuSel.items[item.action] !== false;
+                itemCb.className = 'spinoff-checkbox';
+                itemCb.disabled = !menuSel.included;
+                itemCb.addEventListener('change', () => {
+                    menuSel.items[item.action] = itemCb.checked;
+                    this._applyPreviewVisibility();
                 });
+                itemRow.appendChild(itemCb);
+
+                const itemLabelSpan = document.createElement('span');
+                itemLabelSpan.style.cssText = 'color: #aaa; font-size: 11px;';
+                itemLabelSpan.textContent = item.label || item.action;
+                itemRow.appendChild(itemLabelSpan);
+
+                itemsDiv.appendChild(itemRow);
             }
 
             body.appendChild(itemsDiv);
@@ -795,22 +784,19 @@ export class SpinoffPanel {
             // Checkbox for entire menu — toggles children
             menuCb.addEventListener('change', () => {
                 menuSel.included = menuCb.checked;
-                // Enable/disable + check/uncheck child items
                 itemsDiv.querySelectorAll('.spinoff-checkbox').forEach((cb) => {
                     cb.checked = menuCb.checked;
                     cb.disabled = !menuCb.checked;
-                    const action = cb.closest('.spinoff-control-row')?.querySelector('span')?.textContent;
-                    // Update item selection
-                    for (const [a, _] of Object.entries(menuSel.items)) {
-                        menuSel.items[a] = menuCb.checked;
-                    }
                 });
+                for (const a of Object.keys(menuSel.items)) {
+                    menuSel.items[a] = menuCb.checked;
+                }
                 itemsDiv.style.opacity = menuCb.checked ? '1' : '0.4';
                 itemsDiv.style.pointerEvents = menuCb.checked ? 'auto' : 'none';
                 this._applyPreviewVisibility();
             });
 
-            // Expand/collapse — use direct toggle for reliability
+            // Expand/collapse
             menuRow.addEventListener('click', (e) => {
                 if (e.target === menuCb) return;
                 const isCollapsed = itemsDiv.style.maxHeight === '0px' || itemsDiv.style.maxHeight === '0';
@@ -2296,27 +2282,33 @@ export class SpinoffPanel {
      * Hide/show top menu bar items based on menu checkbox state.
      */
     _applyMenuVisibility() {
-        const menuBar = this.appRef?.menuBar;
-        if (!menuBar?.element || !this._selections.menus) return;
+        if (!this._selections.menus) return;
+        // Works with both main app (MenuBar class) and spin-off (raw HTML) menus
+        const menuBarEl = this.appRef?.menuBar?.element || document.getElementById('menu-bar');
+        if (!menuBarEl) return;
+
+        // Find top-level menu elements (main app uses [data-menu-id], spin-off uses .menu-item)
+        const menuEls = menuBarEl.querySelectorAll('[data-menu-id], .menu-item');
 
         for (const [menuId, menuSel] of Object.entries(this._selections.menus)) {
-            const menuEl = menuBar.element.querySelector(`[data-menu-id="${menuId}"]`);
+            const def = DEFAULT_MENUS[menuId];
+            if (!def) continue;
+            // Match by label text
+            const menuEl = Array.from(menuEls).find((el) => {
+                const trigger = el.querySelector('.prism-menu-trigger');
+                const text = trigger ? trigger.textContent.trim() : el.childNodes[0]?.textContent?.trim();
+                return text === def.label;
+            });
             if (!menuEl) continue;
 
             if (!menuSel.included) {
-                // Hide entire top-level menu
                 this._hideElement(menuEl);
             } else {
-                // Check individual items
-                const dropdown = menuEl.querySelector('.prism-menu-dropdown');
-                if (!dropdown) continue;
-
+                // Hide individual items by data-action
                 for (const [action, included] of Object.entries(menuSel.items)) {
                     if (included) continue;
-                    const itemEl = dropdown.querySelector(`[data-action="${action}"]`);
-                    if (itemEl) {
-                        this._hideElement(itemEl);
-                    }
+                    const itemEl = menuEl.querySelector(`[data-action="${action}"]`);
+                    if (itemEl) this._hideElement(itemEl);
                 }
             }
         }
@@ -2345,8 +2337,7 @@ export class SpinoffPanel {
         const sections = this._selections.sections;
         if (sections) {
             if (!sections.menus) {
-                const menuBarEl =
-                    document.querySelector('[data-menu-id]')?.closest('#menu-bar') || this.appRef?.menuBar?.element;
+                const menuBarEl = this.appRef?.menuBar?.element || document.getElementById('menu-bar');
                 if (menuBarEl) this._hideElement(menuBarEl);
             }
             if (!sections.globalSettings) {
