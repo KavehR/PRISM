@@ -253,7 +253,7 @@ export class AppInitializer {
         }
         APP.timelineAnimator.setTimelinePanel(APP.timelinePanel);
 
-        // Register timeline as dockable panel and auto-dock to bottom
+        // Register timeline as dockable (layout applied later by _applyDockLayout)
         if (APP.dockManager) {
             APP.dockManager.registerPanel(APP.timelinePanel);
             applyDockableBehavior(APP.timelinePanel, APP.dockManager);
@@ -263,7 +263,6 @@ export class AppInitializer {
                 const emptyContainer = APP.timelinePanel.headerElement.querySelector('.dock-panel-buttons');
                 if (emptyContainer && emptyContainer.children.length === 0) emptyContainer.remove();
             }
-            APP.dockManager.dockPanel(APP.timelinePanel, 'bottom');
         }
     }
 
@@ -423,12 +422,11 @@ export class AppInitializer {
             });
         }
 
-        // Outliner + Dock
+        // Outliner + Dock (panels registered here; layout applied later by _applyDockLayout)
         APP.outlinerPanel = new OutlinerPanel(document.body);
         APP.dockManager = new DockManager('canvas-container', () => {});
         APP.dockManager.registerPanel(APP.controlPanel);
         applyDockableBehavior(APP.controlPanel, APP.dockManager);
-        APP.dockManager.dockPanel(APP.controlPanel, 'right');
         APP.dockManager.registerPanel(APP.outlinerPanel);
         applyDockableBehavior(APP.outlinerPanel, APP.dockManager);
     }
@@ -717,7 +715,40 @@ export class AppInitializer {
             this.cl.update();
         }, 500);
 
+        // Apply dock layout from config (or defaults if no config)
+        this._applyDockLayout();
+
         log.info('Initialization complete');
+    }
+
+    /**
+     * Apply dock layout from config. If config.dockLayout exists, reproduce
+     * the saved panel arrangement. Otherwise apply sensible defaults.
+     * Called after all panels are registered with DockManager.
+     */
+    _applyDockLayout() {
+        const APP = this.APP;
+        if (!APP.dockManager) return;
+
+        const layout = this.config.dockLayout;
+        if (layout) {
+            // Config-driven layout: dock each panel to its saved edge in order
+            for (const edge of ['left', 'right', 'top', 'bottom']) {
+                const entries = layout[edge];
+                if (!entries) continue;
+                for (const { panelId } of entries) {
+                    // Find the registered panel by ID
+                    const entry = APP.dockManager.panels.get(panelId);
+                    if (entry) {
+                        APP.dockManager.dockPanel(entry.panel, edge);
+                    }
+                }
+            }
+        } else {
+            // Defaults: control panel right, timeline bottom
+            if (APP.controlPanel) APP.dockManager.dockPanel(APP.controlPanel, 'right');
+            if (APP.timelinePanel) APP.dockManager.dockPanel(APP.timelinePanel, 'bottom');
+        }
     }
 
     // ====================================================================

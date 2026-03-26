@@ -2067,6 +2067,7 @@ export class SpinoffPanel {
             timeline: {
                 duration: this.appRef?.timelineAnimator?.duration || 45,
             },
+            dockLayout: this.appRef?.dockManager ? this.appRef.dockManager.exportLayout() : null,
         };
     }
 

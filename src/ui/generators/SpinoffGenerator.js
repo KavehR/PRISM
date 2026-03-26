@@ -339,6 +339,7 @@ export class SpinoffGenerator {
             gradientStops: config.gradientStops,
             volumeGradient: config.volumeGradient,
             timeline: config.timeline,
+            dockLayout: config.dockLayout,
         })};
 
         // ================================================================

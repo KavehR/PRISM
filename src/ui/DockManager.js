@@ -113,6 +113,23 @@ export class DockManager {
     }
 
     /**
+     * Export the current dock layout for serialization (e.g., spin-off config).
+     * @returns {{left: Array, right: Array, top: Array, bottom: Array}}
+     */
+    exportLayout() {
+        const layout = { left: [], right: [], top: [], bottom: [] };
+        for (const [, entry] of this.panels) {
+            if (entry.edge && layout[entry.edge]) {
+                layout[entry.edge].push({ panelId: entry.panel.panelId, order: entry.order });
+            }
+        }
+        for (const edge of Object.keys(layout)) {
+            layout[edge].sort((a, b) => a.order - b.order);
+        }
+        return layout;
+    }
+
+    /**
      * Get all panels docked to a specific edge, sorted by order
      * @param {string} edge
      * @returns {Object[]}
