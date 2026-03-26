@@ -240,7 +240,7 @@
             "./src/data/loaders/TrackingDataLoader.js":     "./src/data/loaders/TrackingDataLoader.js?v=4",
             "./src/ui/DockManager.js":                       "./src/ui/DockManager.js?v=5",
             "./src/ui/mixins/DockablePanelMixin.js":        "./src/ui/mixins/DockablePanelMixin.js?v=9",
-            "./src/ui/panels/TimelinePanel.js":             "./src/ui/panels/TimelinePanel.js?v=2",
+            "./src/ui/panels/TimelinePanel.js":             "./src/ui/panels/TimelinePanel.js?v=3",
             "./src/ui/panels/OutlinerPanel.js":             "./src/ui/panels/OutlinerPanel.js?v=7",
             "./src/rendering/renderers/TrackingRenderer.js":"./src/rendering/renderers/TrackingRenderer.js?v=7",
             "./src/ui/panels/SpinoffPanel.js":              "./src/ui/panels/SpinoffPanel.js?v=12",
@@ -249,7 +249,7 @@
             "./src/app/ClippingManager.js":                 "./src/app/ClippingManager.js?v=1",
             "./src/app/GradientManager.js":                 "./src/app/GradientManager.js?v=3",
             "./src/app/CornerLabels.js":                    "./src/app/CornerLabels.js?v=1",
-            "./src/app/AppInitializer.js":                  "./src/app/AppInitializer.js?v=2",
+            "./src/app/AppInitializer.js":                  "./src/app/AppInitializer.js?v=3",
             "./src/app/LayerSync.js":                       "./src/app/LayerSync.js?v=1"
         }
     }
@@ -1464,6 +1464,10 @@
                     if (APP.restoreVolumeGradient) APP.restoreVolumeGradient();
                     break;
 
+                case 'window:timeline':
+                    if (APP.timelinePanel) APP.timelinePanel.toggle();
+                    break;
+
                 case 'window:history':
                     if (APP.historyPanel) APP.historyPanel.toggle();
                     break;
@@ -1985,6 +1989,20 @@
 
             // Link timeline panel to animator
             APP.timelineAnimator.setTimelinePanel(APP.timelinePanel);
+
+            // Register timeline as dockable panel and auto-dock to bottom
+            if (APP.dockManager) {
+                APP.dockManager.registerPanel(APP.timelinePanel);
+                applyDockableBehavior(APP.timelinePanel, APP.dockManager);
+                // Move mixin's minimize before the close button
+                if (APP.timelinePanel._closeBtn) {
+                    const minBtn = APP.timelinePanel.headerElement.querySelector('.dock-minimize-btn');
+                    if (minBtn) APP.timelinePanel._closeBtn.before(minBtn);
+                    const emptyContainer = APP.timelinePanel.headerElement.querySelector('.dock-panel-buttons');
+                    if (emptyContainer && emptyContainer.children.length === 0) emptyContainer.remove();
+                }
+                APP.dockManager.dockPanel(APP.timelinePanel, 'bottom');
+            }
 
             log.info('Timeline components initialized');
         }

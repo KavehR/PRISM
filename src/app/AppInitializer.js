@@ -252,6 +252,19 @@ export class AppInitializer {
             APP.timelineAnimator.registerRenderer(APP.trackingRenderer);
         }
         APP.timelineAnimator.setTimelinePanel(APP.timelinePanel);
+
+        // Register timeline as dockable panel and auto-dock to bottom
+        if (APP.dockManager) {
+            APP.dockManager.registerPanel(APP.timelinePanel);
+            applyDockableBehavior(APP.timelinePanel, APP.dockManager);
+            if (APP.timelinePanel._closeBtn) {
+                const minBtn = APP.timelinePanel.headerElement.querySelector('.dock-minimize-btn');
+                if (minBtn) APP.timelinePanel._closeBtn.before(minBtn);
+                const emptyContainer = APP.timelinePanel.headerElement.querySelector('.dock-panel-buttons');
+                if (emptyContainer && emptyContainer.children.length === 0) emptyContainer.remove();
+            }
+            APP.dockManager.dockPanel(APP.timelinePanel, 'bottom');
+        }
     }
 
     // ====================================================================

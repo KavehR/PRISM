@@ -83,14 +83,53 @@ export class TimelinePanel {
             bottom: 0;
             left: 0;
             right: 0;
-            height: 60px;
             background: linear-gradient(180deg, #1a1a2e 0%, #16213e 100%);
             display: none;
-            align-items: center;
-            padding: 0 20px;
+            flex-direction: column;
             box-sizing: border-box;
             z-index: 1000;
-            border-top: 1px solid #333355;
+            border: 1px solid #333355;
+        `;
+
+        // ── Header (drag handle + title + minimize/close) ──
+        const header = document.createElement('div');
+        header.className = 'timeline-panel-header';
+        header.style.cssText = `
+            display: flex;
+            align-items: center;
+            padding: 6px 15px;
+            background: rgba(30, 30, 50, 0.8);
+            border-bottom: 1px solid #333355;
+            font-size: 12px;
+            color: #4fc3f7;
+            cursor: move;
+            user-select: none;
+            flex-shrink: 0;
+        `;
+        header.innerHTML = '<span style="flex:1">Timeline</span>';
+
+        const btnStyle =
+            'background:none;border:none;color:#888;cursor:pointer;font-size:14px;padding:0 4px;line-height:1;margin-left:4px;';
+        const closeBtn = document.createElement('button');
+        closeBtn.innerHTML = '&times;';
+        closeBtn.title = 'Close';
+        closeBtn.style.cssText = btnStyle;
+        closeBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            this.hide();
+        });
+        header.appendChild(closeBtn);
+        this.panel.appendChild(header);
+        this.headerElement = header;
+        this._closeBtn = closeBtn;
+
+        // ── Controls row ──
+        const controlsRow = document.createElement('div');
+        controlsRow.style.cssText = `
+            display: flex;
+            align-items: center;
+            padding: 8px 20px;
+            flex: 1;
         `;
 
         // Play/Pause button
@@ -114,7 +153,7 @@ export class TimelinePanel {
             transition: background 0.3s;
         `;
         this.playIcon = this.playBtn.querySelector('.play-icon');
-        this.panel.appendChild(this.playBtn);
+        controlsRow.appendChild(this.playBtn);
 
         // Slider container (for positioning the date label above the thumb)
         this.sliderContainer = document.createElement('div');
@@ -161,7 +200,7 @@ export class TimelinePanel {
         `;
         this.sliderContainer.appendChild(this.playheadLabel);
 
-        this.panel.appendChild(this.sliderContainer);
+        controlsRow.appendChild(this.sliderContainer);
 
         // Time display
         this.timeDisplay = document.createElement('span');
@@ -175,7 +214,7 @@ export class TimelinePanel {
             text-align: right;
             font-family: 'Play', monospace;
         `;
-        this.panel.appendChild(this.timeDisplay);
+        controlsRow.appendChild(this.timeDisplay);
 
         // Duration selector
         this.durationSelect = document.createElement('select');
@@ -198,7 +237,7 @@ export class TimelinePanel {
             color: white;
             cursor: pointer;
         `;
-        this.panel.appendChild(this.durationSelect);
+        controlsRow.appendChild(this.durationSelect);
 
         // Custom duration button
         this.customDurationBtn = document.createElement('button');
@@ -216,7 +255,7 @@ export class TimelinePanel {
             font-size: 12px;
             line-height: 1;
         `;
-        this.panel.appendChild(this.customDurationBtn);
+        controlsRow.appendChild(this.customDurationBtn);
 
         // Speed selector
         this.speedSelect = document.createElement('select');
@@ -239,7 +278,7 @@ export class TimelinePanel {
             color: white;
             cursor: pointer;
         `;
-        this.panel.appendChild(this.speedSelect);
+        controlsRow.appendChild(this.speedSelect);
 
         // Mode toggle button
         this.modeToggle = document.createElement('button');
@@ -257,9 +296,19 @@ export class TimelinePanel {
             font-size: 12px;
             transition: all 0.2s;
         `;
-        this.panel.appendChild(this.modeToggle);
+        controlsRow.appendChild(this.modeToggle);
 
+        this.panel.appendChild(controlsRow);
         this.container.appendChild(this.panel);
+
+        // Dockable panel interface
+        this.panelId = 'timeline-panel';
+        this.panelElement = this.panel;
+        // headerElement set above
+        this.dockWidth = 600;
+        this.dockHeight = 90;
+        this.minWidth = 400;
+        this.minHeight = 70;
     }
 
     /**
@@ -509,6 +558,7 @@ export class TimelinePanel {
     show() {
         this.panel.style.display = 'flex';
         this.visible = true;
+        if (window.APP && APP.dockManager) APP.dockManager.recalculateLayout();
         log.info('TimelinePanel shown');
     }
 
@@ -524,6 +574,7 @@ export class TimelinePanel {
             this.togglePlay();
         }
 
+        if (window.APP && APP.dockManager) APP.dockManager.recalculateLayout();
         log.info('TimelinePanel hidden');
     }
 
@@ -546,14 +597,6 @@ export class TimelinePanel {
      */
     isVisible() {
         return this.visible;
-    }
-
-    /**
-     * Set left offset (for sidebar)
-     * @param {number} left - Left offset in pixels
-     */
-    setLeftOffset(left) {
-        this.panel.style.left = left + 'px';
     }
 
     /**
