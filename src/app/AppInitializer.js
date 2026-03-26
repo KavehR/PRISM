@@ -636,7 +636,22 @@ export class AppInitializer {
         if (hasTracking) GradientManager.ensureTrackingTooltipDOM();
 
         this.initControlPanel();
-        if (hasDEM || hasVolume) this.gm.init(config.gradientStops || config.volumeGradient || undefined);
+        if (hasDEM || hasVolume) {
+            this.gm.init(config.gradientStops || config.volumeGradient || undefined);
+
+            // Register gradient editor with DockManager (mirrors prism-app.html initDockManager)
+            if (APP.dockManager) {
+                APP.dockManager.registerPanel(this.gm);
+                applyDockableBehavior(this.gm, APP.dockManager);
+                // Move mixin's minimize into the right-side button group (before close)
+                if (this.gm._panelBtnGroup) {
+                    const minBtn = this.gm.headerElement.querySelector('.dock-minimize-btn');
+                    if (minBtn) this.gm._panelBtnGroup.insertBefore(minBtn, this.gm._closeBtn);
+                    const emptyContainer = this.gm.headerElement.querySelector('.dock-panel-buttons');
+                    if (emptyContainer && emptyContainer.children.length === 0) emptyContainer.remove();
+                }
+            }
+        }
 
         if (hasVolume) {
             const { VolumeRenderer } = await import('../rendering/renderers/VolumeRenderer.js');
