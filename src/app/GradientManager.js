@@ -576,7 +576,7 @@ export class GradientManager {
         }
 
         titleBar.addEventListener('mousedown', (e) => {
-            if (e.target !== titleBar) return;
+            if (e.target.closest('button')) return; // zoom buttons — not a drag
             switchToAbsolute();
             mode = 'drag';
             startX = e.clientX;
