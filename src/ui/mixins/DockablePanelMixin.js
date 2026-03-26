@@ -362,21 +362,27 @@ export function applyDockableBehavior(panel, dockManager) {
     // ========================================================================
 
     function _undockToFloating(mouseX, mouseY) {
-        // Save current rect before undocking
+        // Capture grab offset before undocking changes the rect
         const rect = el.getBoundingClientRect();
+        const grabOffsetX = mouseX !== undefined ? mouseX - rect.left : 0;
+        const grabOffsetY = mouseY !== undefined ? mouseY - rect.top : 0;
 
         dockManager.undockPanel(panel);
 
-        // Position at saved floating rect, or centered on mouse, or use current rect
-        if (floatingRect) {
+        const w = floatingRect ? floatingRect.width : panel.dockWidth || 300;
+
+        if (mouseX !== undefined) {
+            // Dragging — keep the grab point under the mouse
+            const clampedGrabX = Math.min(grabOffsetX, w - 20);
+            el.style.left = mouseX - clampedGrabX + 'px';
+            el.style.top = mouseY - grabOffsetY + 'px';
+            el.style.width = w + 'px';
+            el.style.height = '';
+        } else if (floatingRect) {
+            // Double-click undock — restore saved position
             el.style.left = floatingRect.left + 'px';
             el.style.top = floatingRect.top + 'px';
             el.style.width = floatingRect.width + 'px';
-            el.style.height = '';
-        } else if (mouseX !== undefined) {
-            el.style.left = mouseX - 150 + 'px';
-            el.style.top = mouseY - 15 + 'px';
-            el.style.width = (panel.dockWidth || 300) + 'px';
             el.style.height = '';
         } else {
             el.style.left = rect.left + 'px';

@@ -230,32 +230,34 @@ export class DockManager {
         const ov = this.previewOverlay;
         const base = `position:fixed;display:block;background:rgba(79,195,247,0.15);border:2px dashed rgba(79,195,247,0.5);z-index:9999;pointer-events:none;transition:all 0.15s ease;`;
 
-        // Compute current left/right insets for top/bottom previews
-        let insL = 0,
-            insR = 0;
+        // Compute occupied space on each edge (mirrors recalculateLayout logic)
+        const occupied = { left: 0, right: 0, top: MENU_BAR_HEIGHT, bottom: STATUS_BAR_HEIGHT };
         for (const [, entry] of this.panels) {
-            if (entry.edge === 'left') {
-                const el = entry.panel.panelElement;
-                if (el && el.style.display !== 'none') insL += entry.panel.dockWidth || 300;
-            }
-            if (entry.edge === 'right') {
-                const el = entry.panel.panelElement;
-                if (el && el.style.display !== 'none') insR += entry.panel.dockWidth || 300;
-            }
+            const el = entry.panel.panelElement;
+            if (!entry.edge || !el || el.style.display === 'none') continue;
+            if (entry.edge === 'left') occupied.left += entry.panel.dockWidth || 300;
+            if (entry.edge === 'right') occupied.right += entry.panel.dockWidth || 300;
+            if (entry.edge === 'top') occupied.top += entry.panel.dockHeight || 200;
+            if (entry.edge === 'bottom') occupied.bottom += entry.panel.dockHeight || 200;
         }
 
         switch (edge) {
             case 'left':
-                ov.style.cssText = base + `top:${MENU_BAR_HEIGHT}px;left:0;width:300px;bottom:${STATUS_BAR_HEIGHT}px;`;
+                ov.style.cssText =
+                    base + `top:${occupied.top}px;left:${occupied.left}px;width:300px;bottom:${occupied.bottom}px;`;
                 break;
             case 'right':
-                ov.style.cssText = base + `top:${MENU_BAR_HEIGHT}px;right:0;width:300px;bottom:${STATUS_BAR_HEIGHT}px;`;
+                ov.style.cssText =
+                    base + `top:${occupied.top}px;right:${occupied.right}px;width:300px;bottom:${occupied.bottom}px;`;
                 break;
             case 'top':
-                ov.style.cssText = base + `top:${MENU_BAR_HEIGHT}px;left:${insL}px;right:${insR}px;height:200px;`;
+                ov.style.cssText =
+                    base + `top:${occupied.top}px;left:${occupied.left}px;right:${occupied.right}px;height:200px;`;
                 break;
             case 'bottom':
-                ov.style.cssText = base + `bottom:${STATUS_BAR_HEIGHT}px;left:${insL}px;right:${insR}px;height:200px;`;
+                ov.style.cssText =
+                    base +
+                    `bottom:${occupied.bottom}px;left:${occupied.left}px;right:${occupied.right}px;height:200px;`;
                 break;
         }
     }
