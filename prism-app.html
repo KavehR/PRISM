@@ -647,13 +647,18 @@
         // Then: sceneX = (normX - 0.5) * scaleX   sceneZ = (normY - 0.5) * scaleZ
         // With aspect-ratio correction matching coastlines
         function _s111GetViewport() {
+            // Use CoastlineRenderer's viewport if available (exact same bounds it uses)
+            const cv = APP.coastlineRenderer?.viewport;
+            if (cv) return { lonMin: cv.lonMin, lonMax: cv.lonMax, latMin: cv.latMin, latMax: cv.latMax };
+            // Fallback: compute from sourceRegion
             const sr = APP.sourceRegion;
             const ws = APP.WORLD_SIZE;
-            const lonMin = (sr.offsetX / ws.x) * 360 - 180;
-            const lonMax = ((sr.offsetX + APP.viewportSize.x) / ws.x) * 360 - 180;
-            const latMax = 90 - (sr.offsetY / ws.y) * 180;
-            const latMin = 90 - ((sr.offsetY + APP.viewportSize.y) / ws.y) * 180;
-            return { lonMin, lonMax, latMin, latMax };
+            return {
+                lonMin: (sr.offsetX / ws.x) * 360 - 180,
+                lonMax: ((sr.offsetX + APP.viewportSize.x) / ws.x) * 360 - 180,
+                latMax: 90 - (sr.offsetY / ws.y) * 180,
+                latMin: 90 - ((sr.offsetY + APP.viewportSize.y) / ws.y) * 180,
+            };
         }
         function _s111GetScale() {
             const vp = _s111GetViewport();
@@ -668,15 +673,16 @@
             else { scaleZ = msZ; scaleX = scaleZ * geoAspect; }
             return { scaleX, scaleZ, vp };
         }
+        // Cached scale — refreshed at start of each redraw batch
+        let _s111CachedScale = null;
+        function s111RefreshScale() { _s111CachedScale = _s111GetScale(); }
         function s111LonToSceneX(lon) {
-            const { scaleX, vp } = _s111GetScale();
-            const norm = (lon - vp.lonMin) / (vp.lonMax - vp.lonMin);
-            return (norm - 0.5) * scaleX;
+            const { scaleX, vp } = _s111CachedScale || _s111GetScale();
+            return ((lon - vp.lonMin) / (vp.lonMax - vp.lonMin) - 0.5) * scaleX;
         }
         function s111LatToSceneZ(lat) {
-            const { scaleZ, vp } = _s111GetScale();
-            const norm = (vp.latMax - lat) / (vp.latMax - vp.latMin);
-            return (norm - 0.5) * scaleZ;
+            const { scaleZ, vp } = _s111CachedScale || _s111GetScale();
+            return ((vp.latMax - lat) / (vp.latMax - vp.latMin) - 0.5) * scaleZ;
         }
 
         function clearS111Layers() {
@@ -733,6 +739,7 @@
 
             // Redraw arrows using CURRENT viewport mapping (called on every step + viewport change)
             function redraw() {
+                s111RefreshScale(); // cache viewport + scale for this batch
                 const cellW = Math.abs(s111LonToSceneX(lons[Math.min(1, nLon-1)]) - s111LonToSceneX(lons[0]));
                 const cellD = Math.abs(s111LatToSceneZ(lats[Math.min(1, nLat-1)]) - s111LatToSceneZ(lats[0]));
                 const arrowLen = Math.min(cellW, cellD) * 0.8;
