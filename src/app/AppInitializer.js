@@ -431,10 +431,8 @@ export class AppInitializer {
         APP.dockManager.registerPanel(APP.outlinerPanel);
         applyDockableBehavior(APP.outlinerPanel, APP.dockManager);
 
-        // Spin-off panel (enables spin-off from spin-off)
-        APP.spinoffPanel = new SpinoffPanel(document.body, { appRef: APP });
-        APP.dockManager.registerPanel(APP.spinoffPanel);
-        applyDockableBehavior(APP.spinoffPanel, APP.dockManager);
+        // TODO: Spin-off from spin-off — needs config filtering before re-enabling
+        // APP.spinoffPanel = new SpinoffPanel(document.body, { appRef: APP });
     }
 
     // ====================================================================

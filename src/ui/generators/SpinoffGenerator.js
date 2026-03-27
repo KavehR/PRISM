@@ -176,6 +176,7 @@ export class SpinoffGenerator {
                     continue;
                 }
                 if (menuSel?.items && menuSel.items[item.action] === false) continue;
+                if (item.action === 'create:spinoff') continue; // TODO: spin-off from spin-off needs config filtering
 
                 let itemLabel = item.label || '';
                 if (item.action === 'about:dialog') itemLabel = `About ${this._escape(title)}`;
