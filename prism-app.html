@@ -642,6 +642,19 @@
         // ====================================================================
         // S-111 SURFACE CURRENT VISUALIZATION (animated vector arrows)
         // ====================================================================
+        const _s111Layers = []; // track all active S-111 layers for cleanup + shared animation
+
+        function clearS111Layers() {
+            for (const layer of _s111Layers) {
+                clearInterval(layer.interval);
+                APP.scene.remove(layer.mesh);
+                layer.mesh.geometry?.dispose();
+                layer.mesh.material?.dispose();
+            }
+            _s111Layers.length = 0;
+            document.getElementById('s111-status')?.remove();
+        }
+
         function visualizeS111(meta, speed, direction) {
             const { nLon, nLat } = meta.grid;
             const steps = meta.time.steps;
@@ -658,32 +671,20 @@
             const y0 = viewportManager.latToY(south);
             const y1 = viewportManager.latToY(north);
 
-            // Arrow geometry: thin cone pointing +Y
+            // Arrow geometry
             const arrowGeom = new THREE.ConeGeometry(0.003, 0.02, 4);
-            arrowGeom.rotateX(Math.PI / 2); // point along +Z initially
-            arrowGeom.translate(0, 0, 0.01); // offset so base is at origin
+            arrowGeom.rotateX(Math.PI / 2);
+            arrowGeom.translate(0, 0, 0.01);
 
-            // Instanced mesh for all grid points
             const count = nLon * nLat;
-            const arrowMat = new THREE.MeshBasicMaterial({
-                color: 0xffffff,
-                transparent: true,
-                opacity: 0.9,
-            });
+            const arrowMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9 });
             const mesh = new THREE.InstancedMesh(arrowGeom, arrowMat, count);
-            mesh.name = 's111-currents';
+            mesh.name = 's111-currents-' + _s111Layers.length;
 
-            // Per-instance color
             const colors = new Float32Array(count * 3);
             mesh.instanceColor = new THREE.InstancedBufferAttribute(colors, 3);
-
-            // Remove previous
-            const old = APP.scene.getObjectByName('s111-currents');
-            if (old) { APP.scene.remove(old); old.dispose?.(); }
-
             APP.scene.add(mesh);
 
-            // Helper: update all arrows for a given time step
             const dummy = new THREE.Object3D();
             const tempColor = new THREE.Color();
 
@@ -694,13 +695,10 @@
                         const i = row * nLon + col;
                         const spd = speed[offset + i];
                         const dir = direction[offset + i];
-
-                        // Position in scene
                         const tx = x0 + (col / (nLon - 1)) * (x1 - x0);
                         const ty = y0 + (row / (nLat - 1)) * (y1 - y0);
 
                         if (spd <= noData + 1 || spd < 0.01) {
-                            // No data or negligible — hide by scaling to zero
                             dummy.position.set(tx, ty, 0.02);
                             dummy.scale.set(0, 0, 0);
                             dummy.updateMatrix();
@@ -709,26 +707,19 @@
                             continue;
                         }
 
-                        // Direction: S-111 uses degrees from north, clockwise
-                        // Convert to math angle: 0° = north = +Y in scene
-                        const rad = -dir * (Math.PI / 180); // negate for CW→CCW
-
-                        // Scale by speed (normalized)
+                        const rad = -dir * (Math.PI / 180);
                         const s = Math.min(spd / maxSpeed, 1.0) * 3 + 0.5;
-
                         dummy.position.set(tx, ty, 0.02);
                         dummy.rotation.set(0, 0, rad);
                         dummy.scale.set(s, s, s);
                         dummy.updateMatrix();
                         mesh.setMatrixAt(i, dummy.matrix);
 
-                        // Color by speed: blue→cyan→green→yellow→red
                         const t = Math.min(spd / maxSpeed, 1.0);
                         if (t < 0.25) tempColor.setRGB(0, t * 4, 1);
                         else if (t < 0.5) tempColor.setRGB(0, 1, 1 - (t - 0.25) * 4);
                         else if (t < 0.75) tempColor.setRGB((t - 0.5) * 4, 1, 0);
                         else tempColor.setRGB(1, 1 - (t - 0.75) * 4, 0);
-
                         colors[i * 3] = tempColor.r;
                         colors[i * 3 + 1] = tempColor.g;
                         colors[i * 3 + 2] = tempColor.b;
@@ -738,25 +729,33 @@
                 mesh.instanceColor.needsUpdate = true;
             }
 
-            // Initialize at step 0
             updateStep(0);
 
-            // Animation loop: cycle through time steps
             let currentStep = 0;
-            const intervalMs = (meta.time.intervalSeconds * 1000) / 10; // 10x faster than real-time
-            const animInterval = setInterval(() => {
+            const intervalMs = Math.max(80, (meta.time.intervalSeconds * 1000) / 10);
+            const interval = setInterval(() => {
                 currentStep = (currentStep + 1) % steps;
                 updateStep(currentStep);
-            }, Math.max(50, intervalMs));
+            }, intervalMs);
 
-            // Store cleanup reference
-            mesh.userData.animInterval = animInterval;
-            mesh.userData.stopAnimation = () => clearInterval(animInterval);
+            _s111Layers.push({ mesh, interval, bounds: { x0, x1, y0, y1 } });
+            log.info(`S-111 layer ${_s111Layers.length}: ${count} arrows, ${steps} steps`);
+        }
 
-            // Auto-center camera
-            const cx = (x0 + x1) / 2;
-            const cy = (y0 + y1) / 2;
-            const span = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0));
+        function finalizeS111Import() {
+            if (_s111Layers.length === 0) return;
+
+            // Compute combined bounds and center camera once
+            let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+            for (const l of _s111Layers) {
+                minX = Math.min(minX, l.bounds.x0, l.bounds.x1);
+                maxX = Math.max(maxX, l.bounds.x0, l.bounds.x1);
+                minY = Math.min(minY, l.bounds.y0, l.bounds.y1);
+                maxY = Math.max(maxY, l.bounds.y0, l.bounds.y1);
+            }
+            const cx = (minX + maxX) / 2;
+            const cy = (minY + maxY) / 2;
+            const span = Math.max(maxX - minX, maxY - minY);
             APP.camera.position.set(cx, cy, span * 1.2);
             APP.controls.target.set(cx, cy, 0);
             APP.controls.update();
@@ -768,11 +767,11 @@
                 'position:fixed;top:35px;left:50%;transform:translateX(-50%);' +
                 'background:rgba(12,12,29,0.9);border:1px solid #4fc3f7;border-radius:4px;' +
                 'padding:6px 14px;color:#4fc3f7;font-size:12px;z-index:999;pointer-events:none;';
-            statusDiv.textContent = `S-111 Surface Currents — ${steps} steps, ${meta.time.intervalSeconds}s interval`;
+            statusDiv.textContent = `S-111 Surface Currents — ${_s111Layers.length} layer(s) animating`;
             document.getElementById('s111-status')?.remove();
             document.body.appendChild(statusDiv);
 
-            log.info(`S-111 animation started: ${count} arrows, ${steps} steps`);
+            log.info(`S-111 import complete: ${_s111Layers.length} layers`);
         }
 
         // ====================================================================
@@ -1878,6 +1877,10 @@
             // Data Import Panel
             APP.dataImportPanel = new DataImportPanel(document.body, {
                 onImport: (results) => {
+                    // Clear previous S-111 layers before batch import
+                    const hasS111 = results.some((r) => r.meta?.format === 's111');
+                    if (hasS111) clearS111Layers();
+
                     for (const r of results) {
                         if (r.meta?.format === 's102') {
                             visualizeS102(r.meta, r.data);
@@ -1885,6 +1888,9 @@
                             visualizeS111(r.meta, r.speed, r.direction);
                         }
                     }
+
+                    // Finalize: center camera on all S-111 layers once
+                    if (hasS111) finalizeS111Import();
                 }
             });
             APP.dockManager.registerPanel(APP.dataImportPanel);
