@@ -662,17 +662,35 @@
 
             log.info(`Visualizing S-111: ${nLon}x${nLat}, ${steps} steps, max ${maxSpeed.toFixed(1)} m/s`);
 
-            // Map bounds to scene coordinates
-            const x0 = viewportManager.lonToX(west);
-            const x1 = viewportManager.lonToX(east);
-            const y0 = viewportManager.latToY(south);
-            const y1 = viewportManager.latToY(north);
+            // Compute scene coordinates from the S-111's own geographic bounds.
+            // Map lon/lat → scene units using the same scale as the existing scene
+            // (meshScale from viewportManager), centered on the S-111 data.
+            const meshScale = APP.WORLD_SIZE?.x || viewportManager?.meshScale || 2;
+            const vpLonMin = APP.viewportLonMin ?? -180;
+            const vpLonMax = APP.viewportLonMax ?? 180;
+            const vpLatMin = APP.viewportLatMin ?? -90;
+            const vpLatMax = APP.viewportLatMax ?? 90;
+            const vpLonRange = vpLonMax - vpLonMin || 360;
+            const vpLatRange = vpLatMax - vpLatMin || 180;
 
-            // Line-based arrows: 3 vertices per arrow (tail, tip, barb) = 2 line segments
+            // Map S-111 bounds to scene coordinates (same mapping as coastlines/tracking)
+            const toSceneX = (lon) => ((lon - vpLonMin) / vpLonRange - 0.5) * meshScale;
+            const toSceneY = (lat) => ((lat - vpLatMin) / vpLatRange - 0.5) * meshScale;
+
+            const x0 = toSceneX(west);
+            const x1 = toSceneX(east);
+            const y0 = toSceneY(south);
+            const y1 = toSceneY(north);
+
+            // 4 vertices per arrow: (tail→tip) + (tip→barb) = 2 line segments for LineSegments
             const count = nLon * nLat;
-            const positions = new Float32Array(count * 3 * 3); // 3 vertices × xyz
-            const colors = new Float32Array(count * 3 * 3);    // 3 vertices × rgb
-            const arrowLen = Math.min(Math.abs(x1 - x0) / nLon, Math.abs(y1 - y0) / nLat) * 0.8;
+            const vPerArrow = 4;
+            const positions = new Float32Array(count * vPerArrow * 3);
+            const colors = new Float32Array(count * vPerArrow * 3);
+            const cellW = Math.abs(x1 - x0) / Math.max(nLon - 1, 1);
+            const cellH = Math.abs(y1 - y0) / Math.max(nLat - 1, 1);
+            const arrowLen = Math.min(cellW, cellH) * 0.8;
+            const zLayer = 0.015;
 
             const geom = new THREE.BufferGeometry();
             geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
@@ -687,41 +705,44 @@
                 const offset = stepIndex * frameSize;
                 for (let row = 0; row < nLat; row++) {
                     for (let col = 0; col < nLon; col++) {
-                        const i = row * nLon + col;
-                        const spd = speed[offset + i];
-                        const dir = direction[offset + i];
+                        const idx = row * nLon + col;
+                        const spd = speed[offset + idx];
+                        const dir = direction[offset + idx];
                         const cx = x0 + (col / Math.max(nLon - 1, 1)) * (x1 - x0);
                         const cy = y0 + (row / Math.max(nLat - 1, 1)) * (y1 - y0);
-                        const pi = i * 9; // 3 vertices × 3 floats
+                        const pi = idx * vPerArrow * 3; // 4 vertices × 3 floats
 
                         if (spd <= noData + 1 || spd < 0.01) {
-                            // Hide: all vertices at same point
-                            for (let k = 0; k < 9; k++) positions[pi + k] = 0;
-                            for (let k = 0; k < 9; k++) colors[pi + k] = 0;
+                            for (let k = 0; k < vPerArrow * 3; k++) { positions[pi + k] = 0; colors[pi + k] = 0; }
                             continue;
                         }
 
-                        // Direction: degrees from north CW → scene angle
+                        // Direction: S-111 degrees from north CW → math angle
                         const rad = (90 - dir) * (Math.PI / 180);
                         const norm = Math.min(spd / maxSpeed, 1.0);
                         const len = arrowLen * (norm * 0.8 + 0.2);
                         const dx = Math.cos(rad) * len;
                         const dy = Math.sin(rad) * len;
 
-                        // Line segment 1: tail → tip
-                        positions[pi]     = cx - dx * 0.5;
-                        positions[pi + 1] = cy - dy * 0.5;
-                        positions[pi + 2] = 0.015;
-                        positions[pi + 3] = cx + dx * 0.5;
-                        positions[pi + 4] = cy + dy * 0.5;
-                        positions[pi + 5] = 0.015;
+                        // Segment 1: tail → tip
+                        positions[pi]      = cx - dx * 0.5;
+                        positions[pi + 1]  = cy - dy * 0.5;
+                        positions[pi + 2]  = zLayer;
+                        positions[pi + 3]  = cx + dx * 0.5;
+                        positions[pi + 4]  = cy + dy * 0.5;
+                        positions[pi + 5]  = zLayer;
 
-                        // Line segment 2: tip → barb (arrowhead)
+                        // Segment 2: tip → barb
+                        const tipX = cx + dx * 0.5;
+                        const tipY = cy + dy * 0.5;
                         const barbRad = rad + Math.PI * 0.8;
                         const barbLen = len * 0.3;
-                        positions[pi + 6] = cx + dx * 0.5 + Math.cos(barbRad) * barbLen;
-                        positions[pi + 7] = cy + dy * 0.5 + Math.sin(barbRad) * barbLen;
-                        positions[pi + 8] = 0.015;
+                        positions[pi + 6]  = tipX;
+                        positions[pi + 7]  = tipY;
+                        positions[pi + 8]  = zLayer;
+                        positions[pi + 9]  = tipX + Math.cos(barbRad) * barbLen;
+                        positions[pi + 10] = tipY + Math.sin(barbRad) * barbLen;
+                        positions[pi + 11] = zLayer;
 
                         // Color by speed
                         let r, g, b;
@@ -730,8 +751,8 @@
                         else if (norm < 0.75) { r = (norm - 0.5) * 4; g = 1; b = 0; }
                         else { r = 1; g = 1 - (norm - 0.75) * 4; b = 0; }
 
-                        for (let v = 0; v < 3; v++) {
-                            colors[pi + v * 3] = r;
+                        for (let v = 0; v < vPerArrow; v++) {
+                            colors[pi + v * 3]     = r;
                             colors[pi + v * 3 + 1] = g;
                             colors[pi + v * 3 + 2] = b;
                         }
@@ -751,7 +772,7 @@
             }, intervalMs);
 
             _s111Layers.push({ mesh: lines, interval, bounds: { x0, x1, y0, y1 } });
-            log.info(`S-111 layer ${_s111Layers.length}: ${count} arrows (lines), ${steps} steps`);
+            log.info(`S-111 layer added: ${count} arrows, ${steps} steps, scene [${x0.toFixed(3)},${y0.toFixed(3)}]-[${x1.toFixed(3)},${y1.toFixed(3)}]`);
         }
 
         function finalizeS111Import() {
