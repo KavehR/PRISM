@@ -684,7 +684,8 @@
             const lats = new Float32Array(nLat);
             for (let c = 0; c < nLon; c++) lons[c] = west + (c / Math.max(nLon - 1, 1)) * (east - west);
             for (let r = 0; r < nLat; r++) lats[r] = south + (r / Math.max(nLat - 1, 1)) * (north - south);
-            const yLayer = 0.01;
+            // Match coastline surface Y (volume top = 0.25, coastlines at 0.251)
+            const yLayer = APP.coastlineRenderer?.planarYOffset ?? 0.251;
 
             const count = nLon * nLat;
             const vPerArrow = 4;
@@ -794,15 +795,20 @@
             goBtn.textContent = 'Go to layer';
             goBtn.style.cssText = 'background:#4fc3f7;border:none;color:#111;padding:3px 10px;border-radius:3px;cursor:pointer;font-size:11px;';
             goBtn.addEventListener('click', () => {
-                // Re-anchor viewport to S-111 geographic region with some padding
-                const pad = Math.max(geoE - geoW, geoN - geoS) * 0.3;
-                setViewportFromGeo(geoW - pad, geoE + pad, geoS - pad, geoN + pad);
-                // Recompute all renderers for the new viewport
+                // Re-anchor viewport to S-111 geographic region with padding
+                const lonRange = geoE - geoW;
+                const latRange = geoN - geoS;
+                const pad = Math.max(lonRange, latRange) * 0.5;
+                const cLon = (geoW + geoE) / 2;
+                const cLat = (geoS + geoN) / 2;
+                // Center the viewport symmetrically on the data
+                setViewportFromGeo(cLon - pad, cLon + pad, cLat - pad, cLat + pad);
+                // Recompute all renderers + S-111 for the new viewport
                 viewportManager.onViewportChanged?.();
                 updateS111Positions();
-                // Reset camera to default top-down view
+                // Camera: look at center of scene from above-front
                 APP.camera.position.set(0, 1.5, 1.5);
-                APP.controls.target.set(0, 0, 0);
+                APP.controls.target.set(0, 0.25, 0);
                 APP.controls.update();
             });
             statusDiv.appendChild(goBtn);
