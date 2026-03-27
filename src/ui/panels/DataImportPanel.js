@@ -17,6 +17,7 @@
 
 import { createLogger } from '../../utils/Logger.js';
 import { loadS102 } from '../../data/loaders/S102Loader.js';
+import { loadS111 } from '../../data/loaders/S111Loader.js';
 
 const log = createLogger('DataImportPanel');
 
@@ -26,26 +27,36 @@ const log = createLogger('DataImportPanel');
  */
 const SCANNERS = {
     /**
-     * S-102 intermediate format: .json (with format:"s102") + paired .bin
+     * PRISM intermediate format: .json (with format field) + paired .bin
+     * Detects S-102, S-111, S-104 converted datasets.
      */
-    s102: (fileMap) => {
+    prism: (fileMap) => {
+        const FORMAT_INFO = {
+            s102: { type: 'S-102 Bathymetry', icon: '\u{1F30A}' }, // 🌊
+            s111: { type: 'S-111 Surface Current', icon: '\u{1F300}' }, // 🌀
+            s104: { type: 'S-104 Water Level', icon: '\u{1F30A}' }, // 🌊
+        };
         const candidates = [];
         for (const [path, file] of fileMap) {
             if (!path.endsWith('.json')) continue;
-            // Quick check: read the first bytes to see if it's an S-102 metadata file
-            // We'll do async validation later; for now match by naming convention
             const binPath = path.replace('.json', '.bin');
             const binFile = fileMap.get(binPath);
             if (!binFile) continue;
+            // Format will be validated async; use filename hint for initial type
+            const name = file.name.replace('.json', '');
+            let hintFormat = 's102';
+            if (name.startsWith('s111')) hintFormat = 's111';
+            else if (name.startsWith('s104')) hintFormat = 's104';
+            const info = FORMAT_INFO[hintFormat] || { type: 'Unknown', icon: '\u{1F4C4}' };
             candidates.push({
-                id: 's102:' + path,
-                name: file.name.replace('.json', ''),
-                type: 'S-102 Bathymetry',
+                id: hintFormat + ':' + path,
+                name,
+                type: info.type,
                 description: `${file.name} + .bin`,
-                icon: '\u{1F30A}', // 🌊
+                icon: info.icon,
                 files: { json: file, bin: binFile },
-                checked: true,
-                format: 's102',
+                checked: hintFormat === 's102', // S-102 auto-checked, others unchecked
+                format: hintFormat,
             });
         }
         return candidates;
@@ -315,25 +326,41 @@ export class DataImportPanel {
 
     async _validateCandidates() {
         for (const c of this.candidates) {
-            if (c.format === 's102' && c.files.json) {
-                try {
-                    const text = await c.files.json.text();
-                    const meta = JSON.parse(text);
-                    if (meta.format !== 's102') {
-                        c.checked = false;
-                        c.disabled = true;
-                        c.type = 'JSON (not S-102)';
-                        continue;
-                    }
+            if (!c.files.json) continue;
+            try {
+                const text = await c.files.json.text();
+                const meta = JSON.parse(text);
+                if (!meta.format) {
+                    c.disabled = true;
+                    c.type = 'JSON (unknown)';
+                    continue;
+                }
+
+                c.format = meta.format;
+                c._meta = meta;
+
+                if (meta.format === 's102') {
+                    c.type = 'S-102 Bathymetry';
                     c.description =
                         `${meta.grid.nLon}x${meta.grid.nLat}, ` +
                         `depth [${meta.depth.min.toFixed(1)}, ${meta.depth.max.toFixed(1)}]m, ` +
                         `${(meta.depth.coverage * 100).toFixed(0)}% coverage`;
-                    c._meta = meta; // cache for import
-                } catch {
-                    c.checked = false;
-                    c.disabled = true;
+                    c.checked = true;
+                } else if (meta.format === 's111') {
+                    c.type = 'S-111 Surface Current';
+                    c.icon = '\u{1F300}';
+                    c.description =
+                        `${meta.grid.nLon}x${meta.grid.nLat}, ${meta.time.steps} steps, ` +
+                        `max ${meta.speed.max.toFixed(1)} m/s`;
+                } else if (meta.format === 's104') {
+                    c.type = 'S-104 Water Level';
+                    c.description =
+                        `${meta.grid.nLon}x${meta.grid.nLat}, ${meta.time.steps} steps, ` +
+                        `height [${meta.height.min.toFixed(1)}, ${meta.height.max.toFixed(1)}]m`;
                 }
+            } catch {
+                c.checked = false;
+                c.disabled = true;
             }
         }
     }
@@ -450,14 +477,13 @@ export class DataImportPanel {
         for (const c of selected) {
             try {
                 if (c.format === 's102') {
-                    const result = await loadS102({
-                        jsonFile: c.files.json,
-                        binFile: c.files.bin,
-                    });
+                    const result = await loadS102({ jsonFile: c.files.json, binFile: c.files.bin });
                     results.push({ candidate: c, ...result });
-                    log.info(`Imported: ${c.name}`);
+                } else if (c.format === 's111') {
+                    const result = await loadS111({ jsonFile: c.files.json, binFile: c.files.bin });
+                    results.push({ candidate: c, ...result });
                 }
-                // Future: handle other formats here
+                log.info(`Imported: ${c.name}`);
             } catch (err) {
                 log.error(`Failed to import ${c.name}:`, err);
             }

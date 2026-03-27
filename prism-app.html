@@ -278,6 +278,7 @@
         import { ERDDAPConnectorPanel, ERDDAPConnectorEvents } from './src/ui/panels/ERDDAPConnectorPanel.js';
         import { SpinoffPanel } from './src/ui/panels/SpinoffPanel.js';
         import { DataImportPanel } from './src/ui/panels/DataImportPanel.js';
+        import { loadS111 } from './src/data/loaders/S111Loader.js';
         import { DockManager } from './src/ui/DockManager.js';
         import { applyDockableBehavior } from './src/ui/mixins/DockablePanelMixin.js';
         import { createBridgeForDataset, syncGlobalControls } from './src/ui/bridges/ControlBridges.js';
@@ -636,6 +637,142 @@
             APP.camera.position.set(cx, cy, Math.max(w, h) * 1.5);
             APP.controls.target.set(cx, cy, 0);
             APP.controls.update();
+        }
+
+        // ====================================================================
+        // S-111 SURFACE CURRENT VISUALIZATION (animated vector arrows)
+        // ====================================================================
+        function visualizeS111(meta, speed, direction) {
+            const { nLon, nLat } = meta.grid;
+            const steps = meta.time.steps;
+            const frameSize = nLon * nLat;
+            const { west, east, south, north } = meta.bounds;
+            const maxSpeed = meta.speed.max || 1;
+            const noData = meta.noDataValue;
+
+            log.info(`Visualizing S-111: ${nLon}x${nLat}, ${steps} steps, max ${maxSpeed.toFixed(1)} m/s`);
+
+            // Map bounds to scene coordinates
+            const x0 = viewportManager.lonToX(west);
+            const x1 = viewportManager.lonToX(east);
+            const y0 = viewportManager.latToY(south);
+            const y1 = viewportManager.latToY(north);
+
+            // Arrow geometry: thin cone pointing +Y
+            const arrowGeom = new THREE.ConeGeometry(0.003, 0.02, 4);
+            arrowGeom.rotateX(Math.PI / 2); // point along +Z initially
+            arrowGeom.translate(0, 0, 0.01); // offset so base is at origin
+
+            // Instanced mesh for all grid points
+            const count = nLon * nLat;
+            const arrowMat = new THREE.MeshBasicMaterial({
+                color: 0xffffff,
+                transparent: true,
+                opacity: 0.9,
+            });
+            const mesh = new THREE.InstancedMesh(arrowGeom, arrowMat, count);
+            mesh.name = 's111-currents';
+
+            // Per-instance color
+            const colors = new Float32Array(count * 3);
+            mesh.instanceColor = new THREE.InstancedBufferAttribute(colors, 3);
+
+            // Remove previous
+            const old = APP.scene.getObjectByName('s111-currents');
+            if (old) { APP.scene.remove(old); old.dispose?.(); }
+
+            APP.scene.add(mesh);
+
+            // Helper: update all arrows for a given time step
+            const dummy = new THREE.Object3D();
+            const tempColor = new THREE.Color();
+
+            function updateStep(stepIndex) {
+                const offset = stepIndex * frameSize;
+                for (let row = 0; row < nLat; row++) {
+                    for (let col = 0; col < nLon; col++) {
+                        const i = row * nLon + col;
+                        const spd = speed[offset + i];
+                        const dir = direction[offset + i];
+
+                        // Position in scene
+                        const tx = x0 + (col / (nLon - 1)) * (x1 - x0);
+                        const ty = y0 + (row / (nLat - 1)) * (y1 - y0);
+
+                        if (spd <= noData + 1 || spd < 0.01) {
+                            // No data or negligible — hide by scaling to zero
+                            dummy.position.set(tx, ty, 0.02);
+                            dummy.scale.set(0, 0, 0);
+                            dummy.updateMatrix();
+                            mesh.setMatrixAt(i, dummy.matrix);
+                            colors[i * 3] = 0; colors[i * 3 + 1] = 0; colors[i * 3 + 2] = 0;
+                            continue;
+                        }
+
+                        // Direction: S-111 uses degrees from north, clockwise
+                        // Convert to math angle: 0° = north = +Y in scene
+                        const rad = -dir * (Math.PI / 180); // negate for CW→CCW
+
+                        // Scale by speed (normalized)
+                        const s = Math.min(spd / maxSpeed, 1.0) * 3 + 0.5;
+
+                        dummy.position.set(tx, ty, 0.02);
+                        dummy.rotation.set(0, 0, rad);
+                        dummy.scale.set(s, s, s);
+                        dummy.updateMatrix();
+                        mesh.setMatrixAt(i, dummy.matrix);
+
+                        // Color by speed: blue→cyan→green→yellow→red
+                        const t = Math.min(spd / maxSpeed, 1.0);
+                        if (t < 0.25) tempColor.setRGB(0, t * 4, 1);
+                        else if (t < 0.5) tempColor.setRGB(0, 1, 1 - (t - 0.25) * 4);
+                        else if (t < 0.75) tempColor.setRGB((t - 0.5) * 4, 1, 0);
+                        else tempColor.setRGB(1, 1 - (t - 0.75) * 4, 0);
+
+                        colors[i * 3] = tempColor.r;
+                        colors[i * 3 + 1] = tempColor.g;
+                        colors[i * 3 + 2] = tempColor.b;
+                    }
+                }
+                mesh.instanceMatrix.needsUpdate = true;
+                mesh.instanceColor.needsUpdate = true;
+            }
+
+            // Initialize at step 0
+            updateStep(0);
+
+            // Animation loop: cycle through time steps
+            let currentStep = 0;
+            const intervalMs = (meta.time.intervalSeconds * 1000) / 10; // 10x faster than real-time
+            const animInterval = setInterval(() => {
+                currentStep = (currentStep + 1) % steps;
+                updateStep(currentStep);
+            }, Math.max(50, intervalMs));
+
+            // Store cleanup reference
+            mesh.userData.animInterval = animInterval;
+            mesh.userData.stopAnimation = () => clearInterval(animInterval);
+
+            // Auto-center camera
+            const cx = (x0 + x1) / 2;
+            const cy = (y0 + y1) / 2;
+            const span = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0));
+            APP.camera.position.set(cx, cy, span * 1.2);
+            APP.controls.target.set(cx, cy, 0);
+            APP.controls.update();
+
+            // Status overlay
+            const statusDiv = document.createElement('div');
+            statusDiv.id = 's111-status';
+            statusDiv.style.cssText =
+                'position:fixed;top:35px;left:50%;transform:translateX(-50%);' +
+                'background:rgba(12,12,29,0.9);border:1px solid #4fc3f7;border-radius:4px;' +
+                'padding:6px 14px;color:#4fc3f7;font-size:12px;z-index:999;pointer-events:none;';
+            statusDiv.textContent = `S-111 Surface Currents — ${steps} steps, ${meta.time.intervalSeconds}s interval`;
+            document.getElementById('s111-status')?.remove();
+            document.body.appendChild(statusDiv);
+
+            log.info(`S-111 animation started: ${count} arrows, ${steps} steps`);
         }
 
         // ====================================================================
@@ -1744,6 +1881,8 @@
                     for (const r of results) {
                         if (r.meta?.format === 's102') {
                             visualizeS102(r.meta, r.data);
+                        } else if (r.meta?.format === 's111') {
+                            visualizeS111(r.meta, r.speed, r.direction);
                         }
                     }
                 }
