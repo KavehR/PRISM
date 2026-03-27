@@ -277,21 +277,20 @@ export class DataImportPanel {
     }
 
     async _browseFolder() {
-        // Prefer showDirectoryPicker (says "select" not "upload", Chrome/Edge)
         if (window.showDirectoryPicker) {
+            // Modern API — single dialog, no scary "upload" wording
             try {
                 const dirHandle = await window.showDirectoryPicker({ mode: 'read' });
                 const fileMap = new Map();
                 await this._readDirHandle(dirHandle, '', fileMap);
                 this._scanFiles(fileMap);
-                return;
             } catch (err) {
-                if (err.name === 'AbortError') return; // user cancelled
-                log.warn('showDirectoryPicker failed, falling back:', err);
+                if (err.name !== 'AbortError') log.warn('Folder selection failed:', err);
             }
+        } else {
+            // Firefox fallback — only used when modern API is unavailable
+            this.fileInput.click();
         }
-        // Fallback: <input webkitdirectory>
-        this.fileInput.click();
     }
 
     async _readDirHandle(dirHandle, prefix, fileMap) {
@@ -384,8 +383,9 @@ export class DataImportPanel {
 
         for (const [type, items] of Object.entries(groups)) {
             const allDisabled = items.every((c) => c.disabled);
+            const childCheckboxes = []; // track child CBs for group toggle
 
-            // Group header (clickable, collapsible)
+            // Group header (collapsible + group checkbox)
             const groupHeader = document.createElement('div');
             groupHeader.style.cssText =
                 'display:flex;align-items:center;padding:8px 15px;color:#4fc3f7;font-size:12px;' +
@@ -395,6 +395,14 @@ export class DataImportPanel {
             arrow.textContent = '\u25B6';
             arrow.style.cssText = 'font-size:10px;margin-right:8px;transition:transform 0.2s;color:#666;';
             groupHeader.appendChild(arrow);
+
+            // Group checkbox — selects/deselects all children
+            const groupCb = document.createElement('input');
+            groupCb.type = 'checkbox';
+            groupCb.checked = items.some((c) => c.checked);
+            groupCb.disabled = allDisabled;
+            groupCb.style.marginRight = '8px';
+            groupHeader.appendChild(groupCb);
 
             const label = document.createElement('span');
             label.style.flex = '1';
@@ -421,8 +429,14 @@ export class DataImportPanel {
                 cb.disabled = c.disabled || false;
                 cb.addEventListener('change', () => {
                     c.checked = cb.checked;
+                    // Sync group checkbox (indeterminate if partial)
+                    const checked = items.filter((x) => x.checked && !x.disabled);
+                    const enabled = items.filter((x) => !x.disabled);
+                    groupCb.checked = checked.length > 0;
+                    groupCb.indeterminate = checked.length > 0 && checked.length < enabled.length;
                     this._updateImportBtn();
                 });
+                childCheckboxes.push({ cb, candidate: c });
                 row.appendChild(cb);
 
                 const icon = document.createElement('span');
@@ -442,8 +456,25 @@ export class DataImportPanel {
 
             this.listEl.appendChild(itemsDiv);
 
-            // Toggle expand/collapse
-            groupHeader.addEventListener('click', () => {
+            // Group checkbox toggles all children
+            groupCb.addEventListener('change', (e) => {
+                e.stopPropagation(); // don't toggle collapse
+                const checked = groupCb.checked;
+                groupCb.indeterminate = false;
+                for (const { cb, candidate } of childCheckboxes) {
+                    if (!candidate.disabled) {
+                        cb.checked = checked;
+                        candidate.checked = checked;
+                    }
+                }
+                this._updateImportBtn();
+            });
+            // Prevent checkbox click from toggling collapse
+            groupCb.addEventListener('click', (e) => e.stopPropagation());
+
+            // Toggle expand/collapse (click anywhere on header except checkbox)
+            groupHeader.addEventListener('click', (e) => {
+                if (e.target === groupCb) return;
                 const collapsed = itemsDiv.style.maxHeight === '0px' || itemsDiv.style.maxHeight === '0';
                 if (collapsed) {
                     itemsDiv.style.maxHeight = 'none';
