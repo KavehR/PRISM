@@ -663,7 +663,7 @@
             log.info(`Visualizing S-111: ${nLon}x${nLat}, ${steps} steps, max ${maxSpeed.toFixed(1)} m/s`);
 
             // Map lon/lat → scene coordinates using PRISM's viewport system
-            // Same pipeline as coastlines/tracking: lon→worldPx→viewportNorm→scene
+            // PRISM uses Y-up: X=longitude, Z=latitude (negated), Y=altitude
             const ws = APP.WORLD_SIZE;
             const sr = APP.sourceRegion;
             const vs = APP.viewportSize;
@@ -671,15 +671,16 @@
                 const worldPx = (lon + 180) / 360 * ws.x;
                 return (worldPx - sr.offsetX) / vs.x - 0.5;
             };
-            const toSceneY = (lat) => {
+            const toSceneZ = (lat) => {
                 const worldPy = (90 - lat) / 180 * ws.y;
-                return -((worldPy - sr.offsetY) / vs.y - 0.5);
+                return (worldPy - sr.offsetY) / vs.y - 0.5; // Z is into screen (south→north = +Z→-Z)
             };
 
             const x0 = toSceneX(west);
             const x1 = toSceneX(east);
-            const y0 = toSceneY(south);
-            const y1 = toSceneY(north);
+            const z0 = toSceneZ(south);
+            const z1 = toSceneZ(north);
+            const yLayer = 0.01; // sea surface level (Y-up)
 
             // 4 vertices per arrow: (tail→tip) + (tip→barb) = 2 line segments for LineSegments
             const count = nLon * nLat;
@@ -687,9 +688,8 @@
             const positions = new Float32Array(count * vPerArrow * 3);
             const colors = new Float32Array(count * vPerArrow * 3);
             const cellW = Math.abs(x1 - x0) / Math.max(nLon - 1, 1);
-            const cellH = Math.abs(y1 - y0) / Math.max(nLat - 1, 1);
-            const arrowLen = Math.min(cellW, cellH) * 0.8;
-            const zLayer = 0.015;
+            const cellD = Math.abs(z1 - z0) / Math.max(nLat - 1, 1);
+            const arrowLen = Math.min(cellW, cellD) * 0.8;
 
             const geom = new THREE.BufferGeometry();
             geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
@@ -708,7 +708,7 @@
                         const spd = speed[offset + idx];
                         const dir = direction[offset + idx];
                         const cx = x0 + (col / Math.max(nLon - 1, 1)) * (x1 - x0);
-                        const cy = y0 + (row / Math.max(nLat - 1, 1)) * (y1 - y0);
+                        const cz = z0 + (row / Math.max(nLat - 1, 1)) * (z1 - z0);
                         const pi = idx * vPerArrow * 3; // 4 vertices × 3 floats
 
                         if (spd <= noData + 1 || spd < 0.01) {
@@ -716,32 +716,33 @@
                             continue;
                         }
 
-                        // Direction: S-111 degrees from north CW → math angle
+                        // Direction: S-111 degrees from north CW → XZ plane angle
+                        // North = -Z in scene, East = +X
                         const rad = (90 - dir) * (Math.PI / 180);
                         const norm = Math.min(spd / maxSpeed, 1.0);
                         const len = arrowLen * (norm * 0.8 + 0.2);
-                        const dx = Math.cos(rad) * len;
-                        const dy = Math.sin(rad) * len;
+                        const dx = Math.cos(rad) * len;  // east-west component
+                        const dz = -Math.sin(rad) * len;  // north-south component (negated for Z)
 
-                        // Segment 1: tail → tip
+                        // Segment 1: tail → tip  (X, Y=surface, Z)
                         positions[pi]      = cx - dx * 0.5;
-                        positions[pi + 1]  = cy - dy * 0.5;
-                        positions[pi + 2]  = zLayer;
+                        positions[pi + 1]  = yLayer;
+                        positions[pi + 2]  = cz - dz * 0.5;
                         positions[pi + 3]  = cx + dx * 0.5;
-                        positions[pi + 4]  = cy + dy * 0.5;
-                        positions[pi + 5]  = zLayer;
+                        positions[pi + 4]  = yLayer;
+                        positions[pi + 5]  = cz + dz * 0.5;
 
                         // Segment 2: tip → barb
                         const tipX = cx + dx * 0.5;
-                        const tipY = cy + dy * 0.5;
+                        const tipZ = cz + dz * 0.5;
                         const barbRad = rad + Math.PI * 0.8;
                         const barbLen = len * 0.3;
                         positions[pi + 6]  = tipX;
-                        positions[pi + 7]  = tipY;
-                        positions[pi + 8]  = zLayer;
+                        positions[pi + 7]  = yLayer;
+                        positions[pi + 8]  = tipZ;
                         positions[pi + 9]  = tipX + Math.cos(barbRad) * barbLen;
-                        positions[pi + 10] = tipY + Math.sin(barbRad) * barbLen;
-                        positions[pi + 11] = zLayer;
+                        positions[pi + 10] = yLayer;
+                        positions[pi + 11] = tipZ - Math.sin(barbRad) * barbLen;
 
                         // Color by speed
                         let r, g, b;
@@ -770,25 +771,25 @@
                 updateStep(currentStep);
             }, intervalMs);
 
-            _s111Layers.push({ mesh: lines, interval, bounds: { x0, x1, y0, y1 } });
+            _s111Layers.push({ mesh: lines, interval, bounds: { x0, x1, z0, z1 } });
             log.info(`S-111 layer added: ${count} arrows, ${steps} steps, scene [${x0.toFixed(3)},${y0.toFixed(3)}]-[${x1.toFixed(3)},${y1.toFixed(3)}]`);
         }
 
         function finalizeS111Import() {
             if (_s111Layers.length === 0) return;
 
-            // Compute combined bounds
-            let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+            // Compute combined bounds (XZ plane, Y-up)
+            let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
             for (const l of _s111Layers) {
                 minX = Math.min(minX, l.bounds.x0, l.bounds.x1);
                 maxX = Math.max(maxX, l.bounds.x0, l.bounds.x1);
-                minY = Math.min(minY, l.bounds.y0, l.bounds.y1);
-                maxY = Math.max(maxY, l.bounds.y0, l.bounds.y1);
+                minZ = Math.min(minZ, l.bounds.z0, l.bounds.z1);
+                maxZ = Math.max(maxZ, l.bounds.z0, l.bounds.z1);
             }
 
             const cx = (minX + maxX) / 2;
-            const cy = (minY + maxY) / 2;
-            log.info(`S-111 scene bounds: X [${minX.toFixed(3)}, ${maxX.toFixed(3)}], Y [${minY.toFixed(3)}, ${maxY.toFixed(3)}]`);
+            const cz = (minZ + maxZ) / 2;
+            log.info(`S-111 scene bounds: X [${minX.toFixed(3)}, ${maxX.toFixed(3)}], Z [${minZ.toFixed(3)}, ${maxZ.toFixed(3)}]`);
 
             // Status overlay with "Go to" button
             document.getElementById('s111-status')?.remove();
@@ -804,9 +805,9 @@
             goBtn.textContent = 'Go to layer';
             goBtn.style.cssText = 'background:#4fc3f7;border:none;color:#111;padding:3px 10px;border-radius:3px;cursor:pointer;font-size:11px;';
             goBtn.addEventListener('click', () => {
-                const span = Math.max(maxX - minX, maxY - minY, 0.5);
-                APP.camera.position.set(cx, cy, span * 2);
-                APP.controls.target.set(cx, cy, 0);
+                const span = Math.max(maxX - minX, maxZ - minZ, 0.5);
+                APP.camera.position.set(cx, span * 1.5, cz);
+                APP.controls.target.set(cx, 0, cz);
                 APP.controls.update();
             });
             statusDiv.appendChild(goBtn);
