@@ -67,12 +67,12 @@ const SCANNERS = {
                 id: 'hdf5:' + path,
                 name,
                 type,
-                description: `${(file.size / 1024).toFixed(0)} KB`,
+                description: `${(file.size / 1024).toFixed(0)} KB \u2014 requires conversion (use tools/s102_convert.py)`,
                 icon: '\u{1F4CA}', // 📊
                 files: { h5: file },
-                checked: false, // unchecked by default — needs browser-native HDF5 reader
+                checked: false,
                 format: 'hdf5',
-                disabled: true, // not yet importable without h5wasm
+                disabled: true, // not yet importable — needs h5wasm or server-side conversion
             });
         }
         return candidates;
@@ -199,6 +199,12 @@ export class DataImportPanel {
         `;
         browseBtn.addEventListener('click', () => this._browseFolder());
         toolbar.appendChild(browseBtn);
+
+        const notice = document.createElement('div');
+        notice.style.cssText = 'margin-top:8px;color:#666;font-size:11px;text-align:center;';
+        notice.textContent = '\uD83D\uDD12 Your data stays on your computer \u2014 nothing is uploaded to any server.';
+        toolbar.appendChild(notice);
+
         this.panel.appendChild(toolbar);
 
         // Candidates list (scrollable)
@@ -242,29 +248,54 @@ export class DataImportPanel {
     }
 
     _createFileInput() {
+        // Fallback input for browsers without showDirectoryPicker
         this.fileInput = document.createElement('input');
         this.fileInput.type = 'file';
         this.fileInput.webkitdirectory = true;
         this.fileInput.style.display = 'none';
-        this.fileInput.addEventListener('change', (e) => this._onFolderSelected(e));
+        this.fileInput.addEventListener('change', (e) => {
+            const files = Array.from(e.target.files);
+            if (!files.length) return;
+            const fileMap = new Map();
+            for (const file of files) {
+                fileMap.set(file.webkitRelativePath || file.name, file);
+            }
+            this._scanFiles(fileMap);
+        });
         document.body.appendChild(this.fileInput);
     }
 
-    _browseFolder() {
+    async _browseFolder() {
+        // Prefer showDirectoryPicker (says "select" not "upload", Chrome/Edge)
+        if (window.showDirectoryPicker) {
+            try {
+                const dirHandle = await window.showDirectoryPicker({ mode: 'read' });
+                const fileMap = new Map();
+                await this._readDirHandle(dirHandle, '', fileMap);
+                this._scanFiles(fileMap);
+                return;
+            } catch (err) {
+                if (err.name === 'AbortError') return; // user cancelled
+                log.warn('showDirectoryPicker failed, falling back:', err);
+            }
+        }
+        // Fallback: <input webkitdirectory>
         this.fileInput.click();
     }
 
-    _onFolderSelected(e) {
-        const files = Array.from(e.target.files);
-        if (!files.length) return;
-
-        // Build path → File map
-        const fileMap = new Map();
-        for (const file of files) {
-            const path = file.webkitRelativePath || file.name;
-            fileMap.set(path, file);
+    async _readDirHandle(dirHandle, prefix, fileMap) {
+        for await (const [name, handle] of dirHandle.entries()) {
+            const path = prefix ? `${prefix}/${name}` : name;
+            if (handle.kind === 'file') {
+                const file = await handle.getFile();
+                fileMap.set(path, file);
+            } else if (handle.kind === 'directory') {
+                await this._readDirHandle(handle, path, fileMap);
+            }
         }
+    }
 
+    _scanFiles(fileMap) {
         // Run all scanners
         this.candidates = [];
         for (const [scannerName, scanner] of Object.entries(SCANNERS)) {
@@ -317,31 +348,44 @@ export class DataImportPanel {
             return;
         }
 
-        // Group by format
+        // Group by type
         const groups = {};
         for (const c of this.candidates) {
-            const key = c.type;
-            if (!groups[key]) groups[key] = [];
-            groups[key].push(c);
+            if (!groups[c.type]) groups[c.type] = [];
+            groups[c.type].push(c);
         }
 
         for (const [type, items] of Object.entries(groups)) {
-            // Group header
+            const allDisabled = items.every((c) => c.disabled);
+
+            // Group header (clickable, collapsible)
             const groupHeader = document.createElement('div');
             groupHeader.style.cssText =
-                'padding: 6px 15px; color: #4fc3f7; font-size: 11px; letter-spacing: 1px; background: rgba(30,30,50,0.5);';
-            groupHeader.textContent = `${type} (${items.length})`;
+                'display:flex;align-items:center;padding:8px 15px;color:#4fc3f7;font-size:12px;' +
+                'background:rgba(30,30,50,0.5);cursor:pointer;user-select:none;border-bottom:1px solid #252540;';
+
+            const arrow = document.createElement('span');
+            arrow.textContent = '\u25B6';
+            arrow.style.cssText = 'font-size:10px;margin-right:8px;transition:transform 0.2s;color:#666;';
+            groupHeader.appendChild(arrow);
+
+            const label = document.createElement('span');
+            label.style.flex = '1';
+            label.textContent = `${type} (${items.length})`;
+            if (allDisabled) label.style.opacity = '0.5';
+            groupHeader.appendChild(label);
+
             this.listEl.appendChild(groupHeader);
+
+            // Items container (collapsed by default)
+            const itemsDiv = document.createElement('div');
+            itemsDiv.style.cssText = 'max-height:0;overflow:hidden;transition:max-height 0.3s ease;';
 
             for (const c of items) {
                 const row = document.createElement('div');
-                row.style.cssText = `
-                    display: flex;
-                    align-items: center;
-                    padding: 8px 15px;
-                    border-bottom: 1px solid rgba(50,50,70,0.3);
-                    gap: 8px;
-                `;
+                row.style.cssText =
+                    'display:flex;align-items:center;padding:6px 15px 6px 30px;' +
+                    'border-bottom:1px solid rgba(50,50,70,0.3);gap:8px;';
                 if (c.disabled) row.style.opacity = '0.5';
 
                 const cb = document.createElement('input');
@@ -356,19 +400,34 @@ export class DataImportPanel {
 
                 const icon = document.createElement('span');
                 icon.textContent = c.icon || '\uD83D\uDCC4';
-                icon.style.fontSize = '16px';
+                icon.style.fontSize = '14px';
                 row.appendChild(icon);
 
                 const info = document.createElement('div');
-                info.style.cssText = 'flex: 1; min-width: 0;';
-                info.innerHTML = `
-                    <div style="color:#e0e0e0;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${c.name}</div>
-                    <div style="color:#888;font-size:11px;">${c.description}</div>
-                `;
+                info.style.cssText = 'flex:1;min-width:0;';
+                info.innerHTML =
+                    `<div style="color:#e0e0e0;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${c.name}</div>` +
+                    `<div style="color:#888;font-size:10px;">${c.description}</div>`;
                 row.appendChild(info);
 
-                this.listEl.appendChild(row);
+                itemsDiv.appendChild(row);
             }
+
+            this.listEl.appendChild(itemsDiv);
+
+            // Toggle expand/collapse
+            groupHeader.addEventListener('click', () => {
+                const collapsed = itemsDiv.style.maxHeight === '0px' || itemsDiv.style.maxHeight === '0';
+                if (collapsed) {
+                    itemsDiv.style.maxHeight = 'none';
+                    itemsDiv.style.overflow = 'visible';
+                    arrow.style.transform = 'rotate(90deg)';
+                } else {
+                    itemsDiv.style.maxHeight = '0px';
+                    itemsDiv.style.overflow = 'hidden';
+                    arrow.style.transform = 'rotate(0deg)';
+                }
+            });
         }
 
         this._updateImportBtn();
