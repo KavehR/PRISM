@@ -542,6 +542,103 @@
         }
 
         // ====================================================================
+        // S-102 VISUALIZATION (local data → RAM → 3D scene)
+        // ====================================================================
+        function visualizeS102(meta, data) {
+            const { nLon, nLat } = meta.grid;
+            const { west, east, south, north } = meta.bounds;
+            const noData = meta.noDataValue;
+            const depthMin = meta.depth.min;
+            const depthMax = meta.depth.max;
+            const depthRange = depthMax - depthMin || 1;
+
+            log.info(`Visualizing S-102: ${nLon}x${nLat}, bounds [${west},${south}]-[${east},${north}]`);
+
+            // Create RGBA texture from depth values (bathymetry color ramp)
+            const pixels = new Uint8Array(nLon * nLat * 4);
+            for (let row = 0; row < nLat; row++) {
+                for (let col = 0; col < nLon; col++) {
+                    // Data is row-major south→north; texture is bottom→top (same order)
+                    const i = row * nLon + col;
+                    const d = data[i];
+                    const pi = i * 4;
+
+                    if (d <= noData + 1) {
+                        // No data → transparent
+                        pixels[pi] = 0; pixels[pi+1] = 0; pixels[pi+2] = 0; pixels[pi+3] = 0;
+                        continue;
+                    }
+
+                    // Normalize depth to 0-1
+                    const t = Math.max(0, Math.min(1, (d - depthMin) / depthRange));
+
+                    // Bathymetry color ramp: deep blue → cyan → green → yellow → brown
+                    let r, g, b;
+                    if (t < 0.25) {
+                        const s = t / 0.25;
+                        r = 10; g = 20 + s * 80; b = 120 + s * 60;
+                    } else if (t < 0.5) {
+                        const s = (t - 0.25) / 0.25;
+                        r = 10 + s * 60; g = 100 + s * 80; b = 180 - s * 60;
+                    } else if (t < 0.75) {
+                        const s = (t - 0.5) / 0.25;
+                        r = 70 + s * 100; g = 180 - s * 30; b = 120 - s * 80;
+                    } else {
+                        const s = (t - 0.75) / 0.25;
+                        r = 170 + s * 60; g = 150 - s * 40; b = 40 + s * 20;
+                    }
+
+                    pixels[pi]   = Math.round(r);
+                    pixels[pi+1] = Math.round(g);
+                    pixels[pi+2] = Math.round(b);
+                    pixels[pi+3] = 255;
+                }
+            }
+
+            const tex = new THREE.DataTexture(pixels, nLon, nLat, THREE.RGBAFormat);
+            tex.minFilter = THREE.LinearFilter;
+            tex.magFilter = THREE.LinearFilter;
+            tex.needsUpdate = true;
+
+            // Map geographic bounds to PRISM scene coordinates
+            const lonToX = (lon) => viewportManager.lonToX(lon);
+            const latToY = (lat) => viewportManager.latToY(lat);
+
+            const x0 = lonToX(west);
+            const x1 = lonToX(east);
+            const y0 = latToY(south);
+            const y1 = latToY(north);
+            const w = Math.abs(x1 - x0);
+            const h = Math.abs(y1 - y0);
+            const cx = (x0 + x1) / 2;
+            const cy = (y0 + y1) / 2;
+
+            // Create mesh
+            const geom = new THREE.PlaneGeometry(w, h);
+            const mat = new THREE.MeshBasicMaterial({
+                map: tex,
+                transparent: true,
+                side: THREE.DoubleSide,
+                depthWrite: false,
+            });
+            const mesh = new THREE.Mesh(geom, mat);
+            mesh.position.set(cx, cy, 0.01); // slight Z offset above base grid
+            mesh.name = 's102-bathymetry';
+
+            // Remove previous S-102 mesh if any
+            const old = APP.scene.getObjectByName('s102-bathymetry');
+            if (old) APP.scene.remove(old);
+
+            APP.scene.add(mesh);
+            log.info(`S-102 mesh added: ${w.toFixed(3)} x ${h.toFixed(3)} at (${cx.toFixed(3)}, ${cy.toFixed(3)})`);
+
+            // Auto-center camera on the imported data
+            APP.camera.position.set(cx, cy, Math.max(w, h) * 1.5);
+            APP.controls.target.set(cx, cy, 0);
+            APP.controls.update();
+        }
+
+        // ====================================================================
         // AUTO-LOAD TEST DATA
         // ====================================================================
         async function autoLoadTestData() {
@@ -1644,12 +1741,9 @@
             // Data Import Panel
             APP.dataImportPanel = new DataImportPanel(document.body, {
                 onImport: (results) => {
-                    log.info(`Imported ${results.length} dataset(s) from folder`);
-                    // TODO: wire imported S-102 data to DEM renderer
                     for (const r of results) {
                         if (r.meta?.format === 's102') {
-                            log.info(`S-102: ${r.meta.grid.nLon}x${r.meta.grid.nLat}, bounds:`,
-                                r.meta.bounds);
+                            visualizeS102(r.meta, r.data);
                         }
                     }
                 }
