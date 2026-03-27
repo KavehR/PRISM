@@ -277,6 +277,7 @@
         import { OutlinerPanel } from './src/ui/panels/OutlinerPanel.js';
         import { ERDDAPConnectorPanel, ERDDAPConnectorEvents } from './src/ui/panels/ERDDAPConnectorPanel.js';
         import { SpinoffPanel } from './src/ui/panels/SpinoffPanel.js';
+        import { DataImportPanel } from './src/ui/panels/DataImportPanel.js';
         import { DockManager } from './src/ui/DockManager.js';
         import { applyDockableBehavior } from './src/ui/mixins/DockablePanelMixin.js';
         import { createBridgeForDataset, syncGlobalControls } from './src/ui/bridges/ControlBridges.js';
@@ -1426,6 +1427,10 @@
                     openFileImport();
                     break;
 
+                case 'file:load-folder':
+                    if (APP.dataImportPanel) APP.dataImportPanel.show();
+                    break;
+
                 case 'file:erddap':
                     if (APP.erddapPanel) {
                         APP.erddapPanel.toggle();
@@ -1635,6 +1640,22 @@
                     if (emptyContainer && emptyContainer.children.length === 0) emptyContainer.remove();
                 }
             }
+
+            // Data Import Panel
+            APP.dataImportPanel = new DataImportPanel(document.body, {
+                onImport: (results) => {
+                    log.info(`Imported ${results.length} dataset(s) from folder`);
+                    // TODO: wire imported S-102 data to DEM renderer
+                    for (const r of results) {
+                        if (r.meta?.format === 's102') {
+                            log.info(`S-102: ${r.meta.grid.nLon}x${r.meta.grid.nLat}, bounds:`,
+                                r.meta.bounds);
+                        }
+                    }
+                }
+            });
+            APP.dockManager.registerPanel(APP.dataImportPanel);
+            applyDockableBehavior(APP.dataImportPanel, APP.dockManager);
 
             log.info('DockManager initialized');
         }

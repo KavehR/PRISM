@@ -1,0 +1,438 @@
+/**
+ * DataImportPanel.js — Folder-based data import with format discovery.
+ *
+ * Scans a user-selected folder for recognized geospatial file formats,
+ * presents candidates with checkboxes, and imports selected datasets
+ * into the PRISM scene.
+ *
+ * Supported formats (extensible via SCANNERS):
+ *   - S-102 Bathymetric Surface (.json + .bin pair from s102_convert.py)
+ *   - HDF5 (.h5, .H5) — S-100 family raw files
+ *   - NetCDF (.nc, .grd)
+ *   - NRRD (.nrrd)
+ *   - GeoTIFF (.tif, .tiff)
+ *
+ * @license MIT
+ */
+
+import { createLogger } from '../../utils/Logger.js';
+import { loadS102 } from '../../data/loaders/S102Loader.js';
+
+const log = createLogger('DataImportPanel');
+
+/**
+ * Format scanners: each returns an array of candidate objects from a FileList.
+ * A candidate: { id, name, type, description, files: {}, checked: true }
+ */
+const SCANNERS = {
+    /**
+     * S-102 intermediate format: .json (with format:"s102") + paired .bin
+     */
+    s102: (fileMap) => {
+        const candidates = [];
+        for (const [path, file] of fileMap) {
+            if (!path.endsWith('.json')) continue;
+            // Quick check: read the first bytes to see if it's an S-102 metadata file
+            // We'll do async validation later; for now match by naming convention
+            const binPath = path.replace('.json', '.bin');
+            const binFile = fileMap.get(binPath);
+            if (!binFile) continue;
+            candidates.push({
+                id: 's102:' + path,
+                name: file.name.replace('.json', ''),
+                type: 'S-102 Bathymetry',
+                description: `${file.name} + .bin`,
+                icon: '\u{1F30A}', // 🌊
+                files: { json: file, bin: binFile },
+                checked: true,
+                format: 's102',
+            });
+        }
+        return candidates;
+    },
+
+    /**
+     * Raw HDF5 files (S-100 family: S-102, S-104, S-111)
+     */
+    hdf5: (fileMap) => {
+        const candidates = [];
+        for (const [path, file] of fileMap) {
+            if (!/\.h5$/i.test(path)) continue;
+            let type = 'HDF5 Data';
+            const name = file.name;
+            if (/^102/.test(name)) type = 'S-102 Bathymetry (HDF5)';
+            else if (/^104/.test(name)) type = 'S-104 Water Level (HDF5)';
+            else if (/^111/.test(name)) type = 'S-111 Surface Current (HDF5)';
+            candidates.push({
+                id: 'hdf5:' + path,
+                name,
+                type,
+                description: `${(file.size / 1024).toFixed(0)} KB`,
+                icon: '\u{1F4CA}', // 📊
+                files: { h5: file },
+                checked: false, // unchecked by default — needs browser-native HDF5 reader
+                format: 'hdf5',
+                disabled: true, // not yet importable without h5wasm
+            });
+        }
+        return candidates;
+    },
+
+    /**
+     * NetCDF (.nc, .grd)
+     */
+    netcdf: (fileMap) => {
+        const candidates = [];
+        for (const [path, file] of fileMap) {
+            if (!/\.(nc|grd)$/i.test(path)) continue;
+            candidates.push({
+                id: 'nc:' + path,
+                name: file.name,
+                type: 'NetCDF',
+                description: `${(file.size / 1024).toFixed(0)} KB`,
+                icon: '\u{1F310}', // 🌐
+                files: { nc: file },
+                checked: false,
+                format: 'netcdf',
+                disabled: true,
+            });
+        }
+        return candidates;
+    },
+};
+
+export class DataImportPanel {
+    /**
+     * @param {HTMLElement} container - Parent element to append panel to
+     * @param {Object} [options]
+     * @param {Function} [options.onImport] - Callback with imported datasets
+     */
+    constructor(container, options = {}) {
+        this.container = container;
+        this.onImport = options.onImport || null;
+        this.visible = false;
+        this.candidates = [];
+
+        this._createPanel();
+        this._createFileInput();
+
+        // Dockable panel interface
+        this.panelId = 'data-import-panel';
+        this.panelElement = this.panel;
+        // headerElement set in _createPanel
+        this.dockWidth = 420;
+        this.dockHeight = 400;
+        this.minWidth = 320;
+        this.minHeight = 200;
+
+        log.info('DataImportPanel created');
+    }
+
+    _createPanel() {
+        this.panel = document.createElement('div');
+        this.panel.className = 'data-import-panel';
+        this.panel.id = 'data-import-panel';
+        this.panel.style.cssText = `
+            position: fixed;
+            top: 80px;
+            left: 50%;
+            transform: translateX(-50%);
+            width: 500px;
+            max-height: 70vh;
+            background: rgba(20, 20, 35, 0.95);
+            border: 1px solid #333355;
+            border-radius: 4px;
+            display: none;
+            flex-direction: column;
+            z-index: 1001;
+            box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+            backdrop-filter: blur(10px);
+            font-family: 'Play', sans-serif;
+            font-size: 13px;
+        `;
+
+        // Header
+        const header = document.createElement('div');
+        header.style.cssText = `
+            display: flex;
+            align-items: center;
+            padding: 12px 15px;
+            background: rgba(30, 30, 50, 0.8);
+            border-bottom: 1px solid #333355;
+            font-size: 14px;
+            color: #4fc3f7;
+            cursor: move;
+            user-select: none;
+            flex-shrink: 0;
+        `;
+        header.innerHTML = '<span style="flex:1">Import Data</span>';
+
+        const closeBtn = document.createElement('button');
+        closeBtn.innerHTML = '&times;';
+        closeBtn.title = 'Close';
+        closeBtn.style.cssText =
+            'background:none;border:none;color:#888;cursor:pointer;font-size:16px;padding:0 4px;line-height:1;';
+        closeBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            this.hide();
+        });
+        header.appendChild(closeBtn);
+        this.panel.appendChild(header);
+        this.headerElement = header;
+        this._closeBtn = closeBtn;
+
+        // Toolbar: folder select button
+        const toolbar = document.createElement('div');
+        toolbar.style.cssText = 'padding: 10px 15px; border-bottom: 1px solid #252540; flex-shrink: 0;';
+
+        const browseBtn = document.createElement('button');
+        browseBtn.textContent = '\uD83D\uDCC2 Select Folder...'; // 📂
+        browseBtn.style.cssText = `
+            padding: 8px 16px;
+            background: rgba(79, 195, 247, 0.15);
+            border: 1px solid #4fc3f7;
+            border-radius: 4px;
+            color: #4fc3f7;
+            cursor: pointer;
+            font-size: 13px;
+            width: 100%;
+        `;
+        browseBtn.addEventListener('click', () => this._browseFolder());
+        toolbar.appendChild(browseBtn);
+        this.panel.appendChild(toolbar);
+
+        // Candidates list (scrollable)
+        this.listEl = document.createElement('div');
+        this.listEl.style.cssText = `
+            flex: 1;
+            overflow-y: auto;
+            padding: 8px 0;
+            min-height: 60px;
+        `;
+        this.listEl.innerHTML = '<div style="padding:15px;color:#666;text-align:center;">No folder selected</div>';
+        this.panel.appendChild(this.listEl);
+
+        // Import button
+        const footer = document.createElement('div');
+        footer.style.cssText = `
+            padding: 10px 15px;
+            border-top: 1px solid #252540;
+            display: flex;
+            justify-content: flex-end;
+            flex-shrink: 0;
+        `;
+
+        this.importBtn = document.createElement('button');
+        this.importBtn.textContent = 'Import Selected';
+        this.importBtn.disabled = true;
+        this.importBtn.style.cssText = `
+            padding: 8px 20px;
+            background: #4CAF50;
+            border: none;
+            border-radius: 4px;
+            color: white;
+            cursor: pointer;
+            font-size: 13px;
+        `;
+        this.importBtn.addEventListener('click', () => this._importSelected());
+        footer.appendChild(this.importBtn);
+        this.panel.appendChild(footer);
+
+        this.container.appendChild(this.panel);
+    }
+
+    _createFileInput() {
+        this.fileInput = document.createElement('input');
+        this.fileInput.type = 'file';
+        this.fileInput.webkitdirectory = true;
+        this.fileInput.style.display = 'none';
+        this.fileInput.addEventListener('change', (e) => this._onFolderSelected(e));
+        document.body.appendChild(this.fileInput);
+    }
+
+    _browseFolder() {
+        this.fileInput.click();
+    }
+
+    _onFolderSelected(e) {
+        const files = Array.from(e.target.files);
+        if (!files.length) return;
+
+        // Build path → File map
+        const fileMap = new Map();
+        for (const file of files) {
+            const path = file.webkitRelativePath || file.name;
+            fileMap.set(path, file);
+        }
+
+        // Run all scanners
+        this.candidates = [];
+        for (const [scannerName, scanner] of Object.entries(SCANNERS)) {
+            try {
+                const found = scanner(fileMap);
+                this.candidates.push(...found);
+            } catch (err) {
+                log.warn(`Scanner ${scannerName} failed:`, err);
+            }
+        }
+
+        // Async: validate S-102 JSON files (check format field)
+        this._validateCandidates().then(() => this._renderCandidates());
+
+        log.info(`Scanned ${files.length} files, found ${this.candidates.length} candidates`);
+    }
+
+    async _validateCandidates() {
+        for (const c of this.candidates) {
+            if (c.format === 's102' && c.files.json) {
+                try {
+                    const text = await c.files.json.text();
+                    const meta = JSON.parse(text);
+                    if (meta.format !== 's102') {
+                        c.checked = false;
+                        c.disabled = true;
+                        c.type = 'JSON (not S-102)';
+                        continue;
+                    }
+                    c.description =
+                        `${meta.grid.nLon}x${meta.grid.nLat}, ` +
+                        `depth [${meta.depth.min.toFixed(1)}, ${meta.depth.max.toFixed(1)}]m, ` +
+                        `${(meta.depth.coverage * 100).toFixed(0)}% coverage`;
+                    c._meta = meta; // cache for import
+                } catch {
+                    c.checked = false;
+                    c.disabled = true;
+                }
+            }
+        }
+    }
+
+    _renderCandidates() {
+        this.listEl.innerHTML = '';
+
+        if (this.candidates.length === 0) {
+            this.listEl.innerHTML =
+                '<div style="padding:15px;color:#666;text-align:center;">No recognized datasets found</div>';
+            this.importBtn.disabled = true;
+            return;
+        }
+
+        // Group by format
+        const groups = {};
+        for (const c of this.candidates) {
+            const key = c.type;
+            if (!groups[key]) groups[key] = [];
+            groups[key].push(c);
+        }
+
+        for (const [type, items] of Object.entries(groups)) {
+            // Group header
+            const groupHeader = document.createElement('div');
+            groupHeader.style.cssText =
+                'padding: 6px 15px; color: #4fc3f7; font-size: 11px; letter-spacing: 1px; background: rgba(30,30,50,0.5);';
+            groupHeader.textContent = `${type} (${items.length})`;
+            this.listEl.appendChild(groupHeader);
+
+            for (const c of items) {
+                const row = document.createElement('div');
+                row.style.cssText = `
+                    display: flex;
+                    align-items: center;
+                    padding: 8px 15px;
+                    border-bottom: 1px solid rgba(50,50,70,0.3);
+                    gap: 8px;
+                `;
+                if (c.disabled) row.style.opacity = '0.5';
+
+                const cb = document.createElement('input');
+                cb.type = 'checkbox';
+                cb.checked = c.checked;
+                cb.disabled = c.disabled || false;
+                cb.addEventListener('change', () => {
+                    c.checked = cb.checked;
+                    this._updateImportBtn();
+                });
+                row.appendChild(cb);
+
+                const icon = document.createElement('span');
+                icon.textContent = c.icon || '\uD83D\uDCC4';
+                icon.style.fontSize = '16px';
+                row.appendChild(icon);
+
+                const info = document.createElement('div');
+                info.style.cssText = 'flex: 1; min-width: 0;';
+                info.innerHTML = `
+                    <div style="color:#e0e0e0;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${c.name}</div>
+                    <div style="color:#888;font-size:11px;">${c.description}</div>
+                `;
+                row.appendChild(info);
+
+                this.listEl.appendChild(row);
+            }
+        }
+
+        this._updateImportBtn();
+    }
+
+    _updateImportBtn() {
+        const selected = this.candidates.filter((c) => c.checked && !c.disabled);
+        this.importBtn.disabled = selected.length === 0;
+        this.importBtn.textContent = selected.length > 0 ? `Import Selected (${selected.length})` : 'Import Selected';
+    }
+
+    async _importSelected() {
+        const selected = this.candidates.filter((c) => c.checked && !c.disabled);
+        if (!selected.length) return;
+
+        this.importBtn.disabled = true;
+        this.importBtn.textContent = 'Importing...';
+
+        const results = [];
+        for (const c of selected) {
+            try {
+                if (c.format === 's102') {
+                    const result = await loadS102({
+                        jsonFile: c.files.json,
+                        binFile: c.files.bin,
+                    });
+                    results.push({ candidate: c, ...result });
+                    log.info(`Imported: ${c.name}`);
+                }
+                // Future: handle other formats here
+            } catch (err) {
+                log.error(`Failed to import ${c.name}:`, err);
+            }
+        }
+
+        this.importBtn.textContent = `Imported ${results.length} dataset(s)`;
+        setTimeout(() => this._updateImportBtn(), 2000);
+
+        if (this.onImport && results.length > 0) {
+            this.onImport(results);
+        }
+    }
+
+    // ========================================================================
+    // VISIBILITY
+    // ========================================================================
+
+    show() {
+        this.panel.style.display = 'flex';
+        this.visible = true;
+        if (window.APP && APP.dockManager) APP.dockManager.recalculateLayout();
+    }
+
+    hide() {
+        this.panel.style.display = 'none';
+        this.visible = false;
+        if (window.APP && APP.dockManager) APP.dockManager.recalculateLayout();
+    }
+
+    toggle() {
+        if (this.visible) this.hide();
+        else this.show();
+        return this.visible;
+    }
+}
+
+export default DataImportPanel;
