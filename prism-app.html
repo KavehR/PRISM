@@ -633,10 +633,7 @@
             APP.scene.add(mesh);
             log.info(`S-102 mesh added: ${w.toFixed(3)} x ${h.toFixed(3)} at (${cx.toFixed(3)}, ${cy.toFixed(3)})`);
 
-            // Auto-center camera on the imported data
-            APP.camera.position.set(cx, cy, Math.max(w, h) * 1.5);
-            APP.controls.target.set(cx, cy, 0);
-            APP.controls.update();
+            // Don't auto-center camera — keep existing scene view intact
         }
 
         // ====================================================================
@@ -671,22 +668,20 @@
             const y0 = viewportManager.latToY(south);
             const y1 = viewportManager.latToY(north);
 
-            // Arrow geometry
-            const arrowGeom = new THREE.ConeGeometry(0.003, 0.02, 4);
-            arrowGeom.rotateX(Math.PI / 2);
-            arrowGeom.translate(0, 0, 0.01);
-
+            // Line-based arrows: 3 vertices per arrow (tail, tip, barb) = 2 line segments
             const count = nLon * nLat;
-            const arrowMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9 });
-            const mesh = new THREE.InstancedMesh(arrowGeom, arrowMat, count);
-            mesh.name = 's111-currents-' + _s111Layers.length;
+            const positions = new Float32Array(count * 3 * 3); // 3 vertices × xyz
+            const colors = new Float32Array(count * 3 * 3);    // 3 vertices × rgb
+            const arrowLen = Math.min(Math.abs(x1 - x0) / nLon, Math.abs(y1 - y0) / nLat) * 0.8;
 
-            const colors = new Float32Array(count * 3);
-            mesh.instanceColor = new THREE.InstancedBufferAttribute(colors, 3);
-            APP.scene.add(mesh);
+            const geom = new THREE.BufferGeometry();
+            geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+            geom.setAttribute('color', new THREE.BufferAttribute(colors, 3));
 
-            const dummy = new THREE.Object3D();
-            const tempColor = new THREE.Color();
+            const mat = new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.85 });
+            const lines = new THREE.LineSegments(geom, mat);
+            lines.name = 's111-currents-' + _s111Layers.length;
+            APP.scene.add(lines);
 
             function updateStep(stepIndex) {
                 const offset = stepIndex * frameSize;
@@ -695,38 +690,55 @@
                         const i = row * nLon + col;
                         const spd = speed[offset + i];
                         const dir = direction[offset + i];
-                        const tx = x0 + (col / (nLon - 1)) * (x1 - x0);
-                        const ty = y0 + (row / (nLat - 1)) * (y1 - y0);
+                        const cx = x0 + (col / Math.max(nLon - 1, 1)) * (x1 - x0);
+                        const cy = y0 + (row / Math.max(nLat - 1, 1)) * (y1 - y0);
+                        const pi = i * 9; // 3 vertices × 3 floats
 
                         if (spd <= noData + 1 || spd < 0.01) {
-                            dummy.position.set(tx, ty, 0.02);
-                            dummy.scale.set(0, 0, 0);
-                            dummy.updateMatrix();
-                            mesh.setMatrixAt(i, dummy.matrix);
-                            colors[i * 3] = 0; colors[i * 3 + 1] = 0; colors[i * 3 + 2] = 0;
+                            // Hide: all vertices at same point
+                            for (let k = 0; k < 9; k++) positions[pi + k] = 0;
+                            for (let k = 0; k < 9; k++) colors[pi + k] = 0;
                             continue;
                         }
 
-                        const rad = -dir * (Math.PI / 180);
-                        const s = Math.min(spd / maxSpeed, 1.0) * 3 + 0.5;
-                        dummy.position.set(tx, ty, 0.02);
-                        dummy.rotation.set(0, 0, rad);
-                        dummy.scale.set(s, s, s);
-                        dummy.updateMatrix();
-                        mesh.setMatrixAt(i, dummy.matrix);
+                        // Direction: degrees from north CW → scene angle
+                        const rad = (90 - dir) * (Math.PI / 180);
+                        const norm = Math.min(spd / maxSpeed, 1.0);
+                        const len = arrowLen * (norm * 0.8 + 0.2);
+                        const dx = Math.cos(rad) * len;
+                        const dy = Math.sin(rad) * len;
 
-                        const t = Math.min(spd / maxSpeed, 1.0);
-                        if (t < 0.25) tempColor.setRGB(0, t * 4, 1);
-                        else if (t < 0.5) tempColor.setRGB(0, 1, 1 - (t - 0.25) * 4);
-                        else if (t < 0.75) tempColor.setRGB((t - 0.5) * 4, 1, 0);
-                        else tempColor.setRGB(1, 1 - (t - 0.75) * 4, 0);
-                        colors[i * 3] = tempColor.r;
-                        colors[i * 3 + 1] = tempColor.g;
-                        colors[i * 3 + 2] = tempColor.b;
+                        // Line segment 1: tail → tip
+                        positions[pi]     = cx - dx * 0.5;
+                        positions[pi + 1] = cy - dy * 0.5;
+                        positions[pi + 2] = 0.015;
+                        positions[pi + 3] = cx + dx * 0.5;
+                        positions[pi + 4] = cy + dy * 0.5;
+                        positions[pi + 5] = 0.015;
+
+                        // Line segment 2: tip → barb (arrowhead)
+                        const barbRad = rad + Math.PI * 0.8;
+                        const barbLen = len * 0.3;
+                        positions[pi + 6] = cx + dx * 0.5 + Math.cos(barbRad) * barbLen;
+                        positions[pi + 7] = cy + dy * 0.5 + Math.sin(barbRad) * barbLen;
+                        positions[pi + 8] = 0.015;
+
+                        // Color by speed
+                        let r, g, b;
+                        if (norm < 0.25) { r = 0; g = norm * 4; b = 1; }
+                        else if (norm < 0.5) { r = 0; g = 1; b = 1 - (norm - 0.25) * 4; }
+                        else if (norm < 0.75) { r = (norm - 0.5) * 4; g = 1; b = 0; }
+                        else { r = 1; g = 1 - (norm - 0.75) * 4; b = 0; }
+
+                        for (let v = 0; v < 3; v++) {
+                            colors[pi + v * 3] = r;
+                            colors[pi + v * 3 + 1] = g;
+                            colors[pi + v * 3 + 2] = b;
+                        }
                     }
                 }
-                mesh.instanceMatrix.needsUpdate = true;
-                mesh.instanceColor.needsUpdate = true;
+                geom.attributes.position.needsUpdate = true;
+                geom.attributes.color.needsUpdate = true;
             }
 
             updateStep(0);
@@ -738,29 +750,14 @@
                 updateStep(currentStep);
             }, intervalMs);
 
-            _s111Layers.push({ mesh, interval, bounds: { x0, x1, y0, y1 } });
-            log.info(`S-111 layer ${_s111Layers.length}: ${count} arrows, ${steps} steps`);
+            _s111Layers.push({ mesh: lines, interval, bounds: { x0, x1, y0, y1 } });
+            log.info(`S-111 layer ${_s111Layers.length}: ${count} arrows (lines), ${steps} steps`);
         }
 
         function finalizeS111Import() {
             if (_s111Layers.length === 0) return;
 
-            // Compute combined bounds and center camera once
-            let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-            for (const l of _s111Layers) {
-                minX = Math.min(minX, l.bounds.x0, l.bounds.x1);
-                maxX = Math.max(maxX, l.bounds.x0, l.bounds.x1);
-                minY = Math.min(minY, l.bounds.y0, l.bounds.y1);
-                maxY = Math.max(maxY, l.bounds.y0, l.bounds.y1);
-            }
-            const cx = (minX + maxX) / 2;
-            const cy = (minY + maxY) / 2;
-            const span = Math.max(maxX - minX, maxY - minY);
-            APP.camera.position.set(cx, cy, span * 1.2);
-            APP.controls.target.set(cx, cy, 0);
-            APP.controls.update();
-
-            // Status overlay
+            // Status overlay (no camera move — keep existing scene intact)
             const statusDiv = document.createElement('div');
             statusDiv.id = 's111-status';
             statusDiv.style.cssText =
