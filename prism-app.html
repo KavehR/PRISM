@@ -833,18 +833,19 @@
                 // Re-anchor viewport to S-111 geographic region with padding
                 const lonRange = geoE - geoW;
                 const latRange = geoN - geoS;
-                const pad = Math.max(lonRange, latRange) * 0.5;
+                const pad = Math.max(lonRange, latRange) * 1.0; // generous padding
                 const cLon = (geoW + geoE) / 2;
                 const cLat = (geoS + geoN) / 2;
-                // Center the viewport symmetrically on the data
                 setViewportFromGeo(cLon - pad, cLon + pad, cLat - pad, cLat + pad);
-                // Recompute all renderers + S-111 for the new viewport
+                // Recompute all renderers (coastlines update their viewport first)
                 viewportManager.onViewportChanged?.();
-                updateS111Positions();
-                // Camera: look at center of scene from above-front
-                APP.camera.position.set(0, 1.5, 1.5);
-                APP.controls.target.set(0, 0.25, 0);
-                APP.controls.update();
+                // Delay S-111 redraw to ensure coastline viewport is ready
+                setTimeout(() => {
+                    updateS111Positions();
+                    APP.camera.position.set(0, 1.5, 1.5);
+                    APP.controls.target.set(0, 0.25, 0);
+                    APP.controls.update();
+                }, 150);
             });
             statusDiv.appendChild(goBtn);
 
