@@ -641,19 +641,42 @@
         // ====================================================================
         const _s111Layers = []; // track all active S-111 layers for cleanup + shared animation
 
-        // Live coordinate mappers — same pipeline as coastlines/tracking:
-        // lon/lat → world pixel → viewport normalized → (norm - 0.5) * meshScale
+        // Live coordinate mappers — EXACT same pipeline as CoastlineRenderer._geoToNormalized:
+        // normX = (lon - lonMin) / lonRange       → 0 at west, 1 at east
+        // normY = (latMax - lat) / latRange       → 0 at north, 1 at south
+        // Then: sceneX = (normX - 0.5) * scaleX   sceneZ = (normY - 0.5) * scaleZ
+        // With aspect-ratio correction matching coastlines
+        function _s111GetViewport() {
+            const sr = APP.sourceRegion;
+            const ws = APP.WORLD_SIZE;
+            const lonMin = (sr.offsetX / ws.x) * 360 - 180;
+            const lonMax = ((sr.offsetX + APP.viewportSize.x) / ws.x) * 360 - 180;
+            const latMax = 90 - (sr.offsetY / ws.y) * 180;
+            const latMin = 90 - ((sr.offsetY + APP.viewportSize.y) / ws.y) * 180;
+            return { lonMin, lonMax, latMin, latMax };
+        }
+        function _s111GetScale() {
+            const vp = _s111GetViewport();
+            const msX = APP.volumeRenderer?.meshPlanar?.scale?.x || 1;
+            const msZ = APP.volumeRenderer?.meshPlanar?.scale?.y || 1; // mesh Y → scene Z
+            const lonRange = vp.lonMax - vp.lonMin;
+            const latRange = vp.latMax - vp.latMin;
+            const geoAspect = lonRange / latRange;
+            const meshAspect = msX / msZ;
+            let scaleX, scaleZ;
+            if (geoAspect > meshAspect) { scaleX = msX; scaleZ = scaleX / geoAspect; }
+            else { scaleZ = msZ; scaleX = scaleZ * geoAspect; }
+            return { scaleX, scaleZ, vp };
+        }
         function s111LonToSceneX(lon) {
-            const worldPx = (lon + 180) / 360 * APP.WORLD_SIZE.x;
-            const norm = (worldPx - APP.sourceRegion.offsetX) / APP.viewportSize.x;
-            const ms = APP.volumeRenderer?.meshPlanar?.scale?.x || 1;
-            return (norm - 0.5) * ms;
+            const { scaleX, vp } = _s111GetScale();
+            const norm = (lon - vp.lonMin) / (vp.lonMax - vp.lonMin);
+            return (norm - 0.5) * scaleX;
         }
         function s111LatToSceneZ(lat) {
-            const worldPy = (90 - lat) / 180 * APP.WORLD_SIZE.y;
-            const norm = (worldPy - APP.sourceRegion.offsetY) / APP.viewportSize.y;
-            const ms = APP.volumeRenderer?.meshPlanar?.scale?.y || 1; // mesh Y → scene Z after rotation
-            return (norm - 0.5) * ms;
+            const { scaleZ, vp } = _s111GetScale();
+            const norm = (vp.latMax - lat) / (vp.latMax - vp.latMin);
+            return (norm - 0.5) * scaleZ;
         }
 
         function clearS111Layers() {
