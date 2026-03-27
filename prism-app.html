@@ -662,20 +662,19 @@
 
             log.info(`Visualizing S-111: ${nLon}x${nLat}, ${steps} steps, max ${maxSpeed.toFixed(1)} m/s`);
 
-            // Compute scene coordinates from the S-111's own geographic bounds.
-            // Map lon/lat → scene units using the same scale as the existing scene
-            // (meshScale from viewportManager), centered on the S-111 data.
-            const meshScale = APP.WORLD_SIZE?.x || viewportManager?.meshScale || 2;
-            const vpLonMin = APP.viewportLonMin ?? -180;
-            const vpLonMax = APP.viewportLonMax ?? 180;
-            const vpLatMin = APP.viewportLatMin ?? -90;
-            const vpLatMax = APP.viewportLatMax ?? 90;
-            const vpLonRange = vpLonMax - vpLonMin || 360;
-            const vpLatRange = vpLatMax - vpLatMin || 180;
-
-            // Map S-111 bounds to scene coordinates (same mapping as coastlines/tracking)
-            const toSceneX = (lon) => ((lon - vpLonMin) / vpLonRange - 0.5) * meshScale;
-            const toSceneY = (lat) => ((lat - vpLatMin) / vpLatRange - 0.5) * meshScale;
+            // Map lon/lat → scene coordinates using PRISM's viewport system
+            // Same pipeline as coastlines/tracking: lon→worldPx→viewportNorm→scene
+            const ws = APP.WORLD_SIZE;
+            const sr = APP.sourceRegion;
+            const vs = APP.viewportSize;
+            const toSceneX = (lon) => {
+                const worldPx = (lon + 180) / 360 * ws.x;
+                return (worldPx - sr.offsetX) / vs.x - 0.5;
+            };
+            const toSceneY = (lat) => {
+                const worldPy = (90 - lat) / 180 * ws.y;
+                return -((worldPy - sr.offsetY) / vs.y - 0.5);
+            };
 
             const x0 = toSceneX(west);
             const x1 = toSceneX(east);
@@ -778,17 +777,47 @@
         function finalizeS111Import() {
             if (_s111Layers.length === 0) return;
 
-            // Status overlay (no camera move — keep existing scene intact)
+            // Compute combined bounds
+            let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+            for (const l of _s111Layers) {
+                minX = Math.min(minX, l.bounds.x0, l.bounds.x1);
+                maxX = Math.max(maxX, l.bounds.x0, l.bounds.x1);
+                minY = Math.min(minY, l.bounds.y0, l.bounds.y1);
+                maxY = Math.max(maxY, l.bounds.y0, l.bounds.y1);
+            }
+
+            const cx = (minX + maxX) / 2;
+            const cy = (minY + maxY) / 2;
+            log.info(`S-111 scene bounds: X [${minX.toFixed(3)}, ${maxX.toFixed(3)}], Y [${minY.toFixed(3)}, ${maxY.toFixed(3)}]`);
+
+            // Status overlay with "Go to" button
+            document.getElementById('s111-status')?.remove();
             const statusDiv = document.createElement('div');
             statusDiv.id = 's111-status';
             statusDiv.style.cssText =
                 'position:fixed;top:35px;left:50%;transform:translateX(-50%);' +
                 'background:rgba(12,12,29,0.9);border:1px solid #4fc3f7;border-radius:4px;' +
-                'padding:6px 14px;color:#4fc3f7;font-size:12px;z-index:999;pointer-events:none;';
-            statusDiv.textContent = `S-111 Surface Currents — ${_s111Layers.length} layer(s) animating`;
-            document.getElementById('s111-status')?.remove();
-            document.body.appendChild(statusDiv);
+                'padding:6px 14px;color:#4fc3f7;font-size:12px;z-index:999;display:flex;gap:10px;align-items:center;';
+            statusDiv.innerHTML = `<span>S-111 Currents — ${_s111Layers.length} layer(s)</span>`;
 
+            const goBtn = document.createElement('button');
+            goBtn.textContent = 'Go to layer';
+            goBtn.style.cssText = 'background:#4fc3f7;border:none;color:#111;padding:3px 10px;border-radius:3px;cursor:pointer;font-size:11px;';
+            goBtn.addEventListener('click', () => {
+                const span = Math.max(maxX - minX, maxY - minY, 0.5);
+                APP.camera.position.set(cx, cy, span * 2);
+                APP.controls.target.set(cx, cy, 0);
+                APP.controls.update();
+            });
+            statusDiv.appendChild(goBtn);
+
+            const closeBtn = document.createElement('button');
+            closeBtn.textContent = '×';
+            closeBtn.style.cssText = 'background:none;border:none;color:#888;cursor:pointer;font-size:14px;padding:0 4px;';
+            closeBtn.addEventListener('click', () => statusDiv.remove());
+            statusDiv.appendChild(closeBtn);
+
+            document.body.appendChild(statusDiv);
             log.info(`S-111 import complete: ${_s111Layers.length} layers`);
         }
 
