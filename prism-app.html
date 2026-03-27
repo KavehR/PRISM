@@ -641,14 +641,19 @@
         // ====================================================================
         const _s111Layers = []; // track all active S-111 layers for cleanup + shared animation
 
-        // Live coordinate mappers — always use current viewport state
+        // Live coordinate mappers — same pipeline as coastlines/tracking:
+        // lon/lat → world pixel → viewport normalized → (norm - 0.5) * meshScale
         function s111LonToSceneX(lon) {
             const worldPx = (lon + 180) / 360 * APP.WORLD_SIZE.x;
-            return (worldPx - APP.sourceRegion.offsetX) / APP.viewportSize.x - 0.5;
+            const norm = (worldPx - APP.sourceRegion.offsetX) / APP.viewportSize.x;
+            const ms = APP.volumeRenderer?.meshPlanar?.scale?.x || 1;
+            return (norm - 0.5) * ms;
         }
         function s111LatToSceneZ(lat) {
             const worldPy = (90 - lat) / 180 * APP.WORLD_SIZE.y;
-            return (worldPy - APP.sourceRegion.offsetY) / APP.viewportSize.y - 0.5;
+            const norm = (worldPy - APP.sourceRegion.offsetY) / APP.viewportSize.y;
+            const ms = APP.volumeRenderer?.meshPlanar?.scale?.y || 1; // mesh Y → scene Z after rotation
+            return (norm - 0.5) * ms;
         }
 
         function clearS111Layers() {
