@@ -897,6 +897,7 @@ export class OutlinerPanel {
                         visible: dataset.visualization.visible,
                     },
                     children: [...trackingChildren, ...metaChildren],
+                    _group: dataset.dataMetadata?.group || null,
                 };
             }
 
@@ -915,6 +916,7 @@ export class OutlinerPanel {
                         visible: dataset.visualization.visible,
                     },
                     children: [...s111Children, ...metaChildren],
+                    _group: dataset.dataMetadata?.group || null,
                 };
             }
 
