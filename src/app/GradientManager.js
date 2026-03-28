@@ -257,11 +257,19 @@ export class GradientManager {
         const titleEl = document.getElementById('gradient-editor-title');
         if (!titleEl) return;
 
-        const mean = demRenderer.settings?.mean || 0;
-        const stdDev = demRenderer.settings?.stdDev || 1;
-        const stdDevMult = demRenderer.settings?.stdDevMult || 3.0;
-        const minZ = mean - stdDevMult * stdDev;
-        const maxZ = mean + stdDevMult * stdDev;
+        const nMin = demRenderer.settings?.normMin;
+        const nMax = demRenderer.settings?.normMax;
+        let minZ, maxZ;
+        if (nMin || nMax) {
+            minZ = nMin;
+            maxZ = nMax;
+        } else {
+            const mean = demRenderer.settings?.mean || 0;
+            const stdDev = demRenderer.settings?.stdDev || 1;
+            const stdDevMult = demRenderer.settings?.stdDevMult || 3.0;
+            minZ = mean - stdDevMult * stdDev;
+            maxZ = mean + stdDevMult * stdDev;
+        }
         const rangeZ = maxZ - minZ;
 
         const titleText = document.getElementById('gradient-editor-title-text') || titleEl;

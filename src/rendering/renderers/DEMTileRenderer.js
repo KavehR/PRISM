@@ -495,6 +495,8 @@ export class DEMTileRenderer extends BaseRenderer {
                 mean: { value: 0 },
                 stdDev: { value: 1 },
                 stdDev_mult: { value: this.settings.stdDevMult },
+                normMin: { value: 0.0 },
+                normMax: { value: 0.0 },
                 planeSize: { value: this.planeSize },
                 sampleOffset: { value: new THREE.Vector2(0, 0) },
                 rescaleY: { value: this.settings.rescaleY },
@@ -645,6 +647,8 @@ export class DEMTileRenderer extends BaseRenderer {
                 mean: { value: 0 },
                 stdDev: { value: 1 },
                 stdDev_mult: { value: this.settings.stdDevMult },
+                normMin: { value: 0.0 },
+                normMax: { value: 0.0 },
                 rescaleY: { value: this.settings.sphericalRescaleY },
                 opacity: { value: this.settings.opacity },
                 // cameraPosition is provided by Three.js automatically
@@ -683,6 +687,8 @@ export class DEMTileRenderer extends BaseRenderer {
             uniform float mean;
             uniform float stdDev;
             uniform float stdDev_mult;
+            uniform float normMin;
+            uniform float normMax;
             uniform float rescaleY;
             uniform float sphereRadius;
             uniform float dataYMin;
@@ -739,8 +745,8 @@ export class DEMTileRenderer extends BaseRenderer {
                 vElevGrad = abs(right - left) + abs(down - up);
 
                 // Clamp to statistical range
-                float minZ = mean - (stdDev_mult * stdDev);
-                float maxZ = mean + (stdDev_mult * stdDev);
+                float minZ = (normMin != 0.0 || normMax != 0.0) ? normMin : mean - (stdDev_mult * stdDev);
+                float maxZ = (normMin != 0.0 || normMax != 0.0) ? normMax : mean + (stdDev_mult * stdDev);
                 float clampedElevation = clamp(elevation, minZ, maxZ);
 
                 // Normalize for color mapping
@@ -796,6 +802,8 @@ export class DEMTileRenderer extends BaseRenderer {
             uniform float mean;
             uniform float stdDev;
             uniform float stdDev_mult;
+            uniform float normMin;
+            uniform float normMax;
             uniform float opacity;
 
             // Contour line uniforms
@@ -833,8 +841,8 @@ export class DEMTileRenderer extends BaseRenderer {
 
                 // Per-fragment elevation sampling for high-res color
                 float fragElevation = texture2D(displacementMap, vUv).r;
-                float minZ = mean - (stdDev_mult * stdDev);
-                float maxZ = mean + (stdDev_mult * stdDev);
+                float minZ = (normMin != 0.0 || normMax != 0.0) ? normMin : mean - (stdDev_mult * stdDev);
+                float maxZ = (normMin != 0.0 || normMax != 0.0) ? normMax : mean + (stdDev_mult * stdDev);
 
                 // Handle NaN (out-of-bounds tiles filled with NaN):
                 // NaN != NaN is true in GLSL, use this to detect and fallback
@@ -888,6 +896,8 @@ export class DEMTileRenderer extends BaseRenderer {
             uniform float mean;
             uniform float stdDev;
             uniform float stdDev_mult;
+            uniform float normMin;
+            uniform float normMax;
             uniform float planeSize;
             uniform vec2 sampleOffset;
             uniform float rescaleY;
@@ -911,8 +921,8 @@ export class DEMTileRenderer extends BaseRenderer {
                 vRawElevation = elevation;
 
                 // Clamp to statistical range
-                float minZ = mean - (stdDev_mult * stdDev);
-                float maxZ = mean + (stdDev_mult * stdDev);
+                float minZ = (normMin != 0.0 || normMax != 0.0) ? normMin : mean - (stdDev_mult * stdDev);
+                float maxZ = (normMin != 0.0 || normMax != 0.0) ? normMax : mean + (stdDev_mult * stdDev);
                 float clampedElevation = clamp(elevation, minZ, maxZ);
 
                 // Apply vertical scaling
@@ -1078,6 +1088,12 @@ export class DEMTileRenderer extends BaseRenderer {
             } else if (this.metadata.rescaleY !== undefined) {
                 this.settings.sphericalRescaleY = this.metadata.rescaleY * 0.000001;
             }
+            if (this.metadata.normMin !== undefined) {
+                this.settings.normMin = this.metadata.normMin;
+            }
+            if (this.metadata.normMax !== undefined) {
+                this.settings.normMax = this.metadata.normMax;
+            }
             if (this.metadata.stopColors) {
                 this.gradientStops = this.metadata.stopColors.map((s) => ({
                     position: s.position / 100, // Normalize 0-100 → 0-1
@@ -1108,6 +1124,8 @@ export class DEMTileRenderer extends BaseRenderer {
         uniforms.mean.value = this.settings.mean || 0;
         uniforms.stdDev.value = this.settings.stdDev || 1;
         uniforms.stdDev_mult.value = this.settings.stdDevMult;
+        uniforms.normMin.value = this.settings.normMin || 0;
+        uniforms.normMax.value = this.settings.normMax || 0;
         uniforms.rescaleY.value = this.settings.rescaleY;
         uniforms.opacity.value = this.settings.opacity;
         uniforms.clipThreshold.value = this.settings.clipValue;
@@ -1119,6 +1137,8 @@ export class DEMTileRenderer extends BaseRenderer {
             su.mean.value = this.settings.mean || 0;
             su.stdDev.value = this.settings.stdDev || 1;
             su.stdDev_mult.value = this.settings.stdDevMult;
+            su.normMin.value = this.settings.normMin || 0;
+            su.normMax.value = this.settings.normMax || 0;
             su.rescaleY.value = this.settings.sphericalRescaleY;
             su.opacity.value = this.settings.opacity;
             // Sync displacement map size for correct texel calculations

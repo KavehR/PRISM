@@ -108,37 +108,43 @@
     "vertical_resolution": 1.0,
     "maxZoom": 9,
     "rescaleY": 5.0,
+    "normMin": -10984,
+    "normMax": 8849,
     "stopColors": [
         {
             "position": 0.0,
             "color": "#1f0079"
         },
         {
-            "position": 20,
+            "position": 15,
             "color": "#1f0079"
         },
         {
             "position": 35,
-            "color": "#8282ff"
+            "color": "#4466cc"
         },
         {
             "position": 50,
-            "color": "#00ffff"
+            "color": "#00aacc"
         },
         {
-            "position": 61.93,
-            "color": "#ffeb99"
+            "position": 55.3,
+            "color": "#00ddcc"
         },
         {
-            "position": 67,
+            "position": 55.4,
+            "color": "#f0e8a0"
+        },
+        {
+            "position": 60,
             "color": "#00a858"
         },
         {
-            "position": 79,
+            "position": 75,
             "color": "#ffd015"
         },
         {
-            "position": 86,
+            "position": 83,
             "color": "#ff6666"
         },
         {
