@@ -131,6 +131,7 @@ Automated tests verify structural correctness (folders, controls, panels exist w
 ## DEM Renderer
 - `src/rendering/renderers/DEMTileRenderer.js` — All DEM shader and renderer logic
 - `prism-app.html` — Visibility wiring, planar scale fix, cache busters
+- **Elevation normalization**: Shader defaults to `mean ± stdDevMult * stdDev`. Set `normMin`/`normMax` in metadata JSON to override with explicit physical bounds. GradientManager reads the same fields for label computation.
 - See memory file `history_dem.md` for detailed session history and UV pipeline documentation
 
 ## IHO S-111 Surface Currents
