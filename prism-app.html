@@ -1612,6 +1612,7 @@
 
             // Initialize HD Coastline Tile Renderer
             APP.coastlineTileRenderer = new CoastlineTileRenderer(APP.scene);
+            APP.coastlineTileRenderer.setCamera(APP.camera);
             APP.coastlineTileRenderer.setMeshScale(APP.VOLUME_SCALE.x, APP.VOLUME_SCALE.z);
             APP.coastlineTileRenderer.setPlanarYOffset(0.252); // Slightly above base coastlines
             APP.coastlineTileRenderer.setVisible(false);
@@ -1807,6 +1808,7 @@
                     }
                 }
                 if (APP.coastlineRenderer) APP.coastlineRenderer.setProjection(mode);
+                if (APP.coastlineTileRenderer) APP.coastlineTileRenderer.setProjection(mode);
                 if (APP.demRendererGEBCO) APP.demRendererGEBCO.setProjection(mode);
                 if (APP.demRendererVGG) APP.demRendererVGG.setProjection(mode);
                 if (APP.trackingRenderer) APP.trackingRenderer.setProjection(mode);
@@ -2977,6 +2979,9 @@
                 if (APP.coastlineRenderer) {
                     APP.coastlineRenderer.setProjection(APP.volumeRenderer.projection || 'planar');
                     APP.coastlineRenderer.setVisible(true);
+                }
+                if (APP.coastlineTileRenderer) {
+                    APP.coastlineTileRenderer.setProjection(APP.volumeRenderer.projection || 'planar');
 
                     // Sync coastline Dataset visibility
                     const coastlineDataset = projectManager.getDataset(APP.coastlineDatasetId);

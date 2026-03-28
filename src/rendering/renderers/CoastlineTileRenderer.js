@@ -35,17 +35,29 @@ function zoomForViewport(lonRange) {
 /**
  * CoastlineTileRenderer
  */
+const SPHERE_RADIUS = 1.01; // Slightly above unit sphere, matches CoastlineRenderer
+
 export class CoastlineTileRenderer {
     constructor(scene) {
         this.scene = scene;
-        this.group = new THREE.Group();
-        this.group.name = 'coastlines-hd';
-        this.scene.add(this.group);
+
+        // Planar group
+        this.groupPlanar = new THREE.Group();
+        this.groupPlanar.name = 'coastlines-hd-planar';
+        this.scene.add(this.groupPlanar);
+
+        // Spherical group
+        this.groupSpherical = new THREE.Group();
+        this.groupSpherical.name = 'coastlines-hd-spherical';
+        this.groupSpherical.visible = false;
+        this.scene.add(this.groupSpherical);
 
         this.visible = false;
+        this.projection = 'planar';
         this.opacity = 0.9;
         this.color = 0xffffff;
         this.planarYOffset = 0.251;
+        this.camera = null;
 
         // Viewport state
         this.viewport = { lonMin: -180, lonMax: 180, latMin: -90, latMax: 90 };
@@ -55,7 +67,8 @@ export class CoastlineTileRenderer {
         this._tileCache = new Map();
         this._loadedTileKeys = new Set(); // tiles currently rendered
         this._currentZoom = 0;
-        this._material = null;
+        this._planarMaterial = null;
+        this._sphericalMaterial = null;
         this._disposables = [];
 
         // Debounce viewport updates
@@ -82,23 +95,40 @@ export class CoastlineTileRenderer {
 
     setPlanarYOffset(offset) {
         this.planarYOffset = offset;
-        this.group.position.y = offset;
+        this.groupPlanar.position.y = offset;
+    }
+
+    setProjection(mode) {
+        this.projection = mode;
+        this._updateVisibility();
+        if (this.visible) this._loadVisibleTiles();
+    }
+
+    setCamera(camera) {
+        this.camera = camera;
     }
 
     setVisible(visible) {
         this.visible = visible;
-        this.group.visible = visible;
+        this._updateVisibility();
         if (visible) this._loadVisibleTiles();
+    }
+
+    _updateVisibility() {
+        this.groupPlanar.visible = this.visible && this.projection === 'planar';
+        this.groupSpherical.visible = this.visible && this.projection === 'spherical';
     }
 
     setOpacity(opacity) {
         this.opacity = opacity;
-        if (this._material) this._material.opacity = opacity;
+        if (this._planarMaterial) this._planarMaterial.opacity = opacity;
+        if (this._sphericalMaterial) this._sphericalMaterial.uniforms.baseOpacity.value = opacity;
     }
 
     setColor(color) {
         this.color = color;
-        if (this._material) this._material.color.set(color);
+        if (this._planarMaterial) this._planarMaterial.color.set(color);
+        if (this._sphericalMaterial) this._sphericalMaterial.uniforms.color.value.set(color);
     }
 
     // ====================================================================
@@ -111,22 +141,35 @@ export class CoastlineTileRenderer {
         const { lonMin, lonMax, latMin, latMax } = this.viewport;
         const lonRange = lonMax - lonMin;
 
-        // Skip HD tiles for very wide viewports — too many tiles, use base coastlines
-        if (lonRange > 90) {
+        // For spherical mode: use z=3 for the whole globe
+        // For planar mode: skip HD tiles for very wide viewports
+        if (this.projection === 'planar' && lonRange > 90) {
             this._clearRendered();
             return;
         }
 
-        const z = Math.max(3, zoomForViewport(lonRange)); // min z=3 for HD
+        const z =
+            this.projection === 'spherical'
+                ? 3 // fixed z3 for spherical (32 tiles, simplified — keeps WebGL manageable)
+                : Math.max(3, zoomForViewport(lonRange));
         this._currentZoom = z;
 
-        // Compute which tiles overlap the viewport
+        // Compute which tiles overlap the viewport (or all tiles for spherical)
         const nx = 2 ** z;
         const ny = 2 ** (z - 1);
-        const txMin = Math.max(0, Math.floor(((lonMin + 180) / 360) * nx));
-        const txMax = Math.min(nx - 1, Math.floor(((lonMax + 180) / 360) * nx));
-        const tyMin = Math.max(0, Math.floor(((90 - latMax) / 180) * ny));
-        const tyMax = Math.min(ny - 1, Math.floor(((90 - latMin) / 180) * ny));
+        let txMin, txMax, tyMin, tyMax;
+        if (this.projection === 'spherical') {
+            // Load all tiles for the globe
+            txMin = 0;
+            txMax = nx - 1;
+            tyMin = 0;
+            tyMax = ny - 1;
+        } else {
+            txMin = Math.max(0, Math.floor(((lonMin + 180) / 360) * nx));
+            txMax = Math.min(nx - 1, Math.floor(((lonMax + 180) / 360) * nx));
+            tyMin = Math.max(0, Math.floor(((90 - latMax) / 180) * ny));
+            tyMax = Math.min(ny - 1, Math.floor(((90 - latMin) / 180) * ny));
+        }
 
         const neededKeys = new Set();
         for (let tx = txMin; tx <= txMax; tx++) {
@@ -190,14 +233,19 @@ export class CoastlineTileRenderer {
     // ====================================================================
 
     _rebuildGeometry() {
-        // Clear existing
         this._clearRendered();
-
         if (!this.visible) return;
 
-        // Ensure material exists
-        if (!this._material) {
-            this._material = new THREE.LineBasicMaterial({
+        if (this.projection === 'spherical') {
+            this._rebuildSpherical();
+        } else {
+            this._rebuildPlanar();
+        }
+    }
+
+    _rebuildPlanar() {
+        if (!this._planarMaterial) {
+            this._planarMaterial = new THREE.LineBasicMaterial({
                 color: this.color,
                 transparent: true,
                 opacity: this.opacity,
@@ -231,21 +279,15 @@ export class CoastlineTileRenderer {
             for (const lineString of cached.lines) {
                 let segment = [];
                 for (const [lon, lat] of lineString) {
-                    // Normalize to viewport
                     const normX = (lon - lonMin) / lonRange;
                     const normY = (latMax - lat) / latRange;
 
                     if (normX >= -epsilon && normX <= 1 + epsilon && normY >= -epsilon && normY <= 1 + epsilon) {
-                        const x = (normX - 0.5) * scaleX;
-                        const z = (normY - 0.5) * scaleZ;
-                        segment.push(new THREE.Vector3(x, 0, z));
+                        segment.push(new THREE.Vector3((normX - 0.5) * scaleX, 0, (normY - 0.5) * scaleZ));
                     } else {
-                        // Outside viewport — flush segment
                         if (segment.length >= 2) {
                             const geom = new THREE.BufferGeometry().setFromPoints(segment);
-                            const line = new THREE.Line(geom, this._material);
-                            line.renderOrder = 10;
-                            this.group.add(line);
+                            this.groupPlanar.add(new THREE.Line(geom, this._planarMaterial));
                             lineCount++;
                         }
                         segment = [];
@@ -253,27 +295,90 @@ export class CoastlineTileRenderer {
                 }
                 if (segment.length >= 2) {
                     const geom = new THREE.BufferGeometry().setFromPoints(segment);
-                    const line = new THREE.Line(geom, this._material);
-                    line.renderOrder = 10;
-                    this.group.add(line);
+                    this.groupPlanar.add(new THREE.Line(geom, this._planarMaterial));
                     lineCount++;
                 }
             }
         }
 
-        this.group.position.y = this.planarYOffset;
-        if (lineCount > 0) {
-            log.info(
-                `HD coastlines: ${lineCount} segments from ${this._loadedTileKeys.size} tiles (z${this._currentZoom})`
-            );
+        this.groupPlanar.position.y = this.planarYOffset;
+        if (lineCount > 0) log.info(`HD planar: ${lineCount} segments (z${this._currentZoom})`);
+    }
+
+    _rebuildSpherical() {
+        if (!this._sphericalMaterial) {
+            this._sphericalMaterial = new THREE.ShaderMaterial({
+                uniforms: {
+                    color: { value: new THREE.Color(this.color) },
+                    baseOpacity: { value: this.opacity },
+                    cameraPosition: { value: this.camera ? this.camera.position.clone() : new THREE.Vector3() },
+                },
+                vertexShader: `
+                    varying vec3 vPosition;
+                    varying vec3 vViewDirection;
+                    void main() {
+                        vPosition = position;
+                        vec4 wp = modelMatrix * vec4(position, 1.0);
+                        vViewDirection = normalize(cameraPosition - wp.xyz);
+                        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+                    }
+                `,
+                fragmentShader: `
+                    uniform vec3 color;
+                    uniform float baseOpacity;
+                    varying vec3 vPosition;
+                    varying vec3 vViewDirection;
+                    void main() {
+                        vec3 normal = normalize(vPosition);
+                        float facing = dot(normal, vViewDirection);
+                        float opacity = mix(0.05, baseOpacity, smoothstep(-1.0, 0.5, facing));
+                        gl_FragColor = vec4(color, opacity);
+                    }
+                `,
+                transparent: true,
+                depthTest: false,
+                depthWrite: false,
+            });
         }
+
+        let lineCount = 0;
+        const DEG2RAD = Math.PI / 180;
+
+        for (const key of this._loadedTileKeys) {
+            const cached = this._tileCache.get(key);
+            if (!cached || !cached.lines || cached.fetching) continue;
+
+            for (const lineString of cached.lines) {
+                const points = [];
+                for (const [lon, lat] of lineString) {
+                    const lonRad = lon * DEG2RAD;
+                    const latRad = lat * DEG2RAD;
+                    points.push(
+                        new THREE.Vector3(
+                            SPHERE_RADIUS * Math.cos(latRad) * Math.sin(lonRad),
+                            SPHERE_RADIUS * Math.sin(latRad),
+                            SPHERE_RADIUS * Math.cos(latRad) * Math.cos(lonRad)
+                        )
+                    );
+                }
+                if (points.length >= 2) {
+                    const geom = new THREE.BufferGeometry().setFromPoints(points);
+                    this.groupSpherical.add(new THREE.Line(geom, this._sphericalMaterial));
+                    lineCount++;
+                }
+            }
+        }
+
+        if (lineCount > 0) log.info(`HD spherical: ${lineCount} segments (z${this._currentZoom})`);
     }
 
     _clearRendered() {
-        while (this.group.children.length > 0) {
-            const child = this.group.children[0];
-            child.geometry?.dispose();
-            this.group.remove(child);
+        for (const grp of [this.groupPlanar, this.groupSpherical]) {
+            while (grp.children.length > 0) {
+                const child = grp.children[0];
+                child.geometry?.dispose();
+                grp.remove(child);
+            }
         }
     }
 
@@ -283,13 +388,18 @@ export class CoastlineTileRenderer {
 
     dispose() {
         this._clearRendered();
-        if (this._material) {
-            this._material.dispose();
-            this._material = null;
+        if (this._planarMaterial) {
+            this._planarMaterial.dispose();
+            this._planarMaterial = null;
+        }
+        if (this._sphericalMaterial) {
+            this._sphericalMaterial.dispose();
+            this._sphericalMaterial = null;
         }
         this._tileCache.clear();
         this._loadedTileKeys.clear();
-        if (this.group.parent) this.group.parent.remove(this.group);
+        if (this.groupPlanar.parent) this.groupPlanar.parent.remove(this.groupPlanar);
+        if (this.groupSpherical.parent) this.groupSpherical.parent.remove(this.groupSpherical);
         clearTimeout(this._updateTimer);
         log.info('CoastlineTileRenderer disposed');
     }
