@@ -52,7 +52,7 @@ const log = createLogger('CoastlineRenderer');
  */
 export const ProjectionMode = {
     PLANAR: 'planar',
-    SPHERICAL: 'spherical'
+    SPHERICAL: 'spherical',
 };
 
 /**
@@ -77,7 +77,7 @@ export const CoastlineRendererEvents = {
     DATA_LOADED: 'coastline:dataLoaded',
     PROJECTION_CHANGE: 'coastline:projectionChange',
     VISIBILITY_CHANGE: 'coastline:visibilityChange',
-    REGENERATED: 'coastline:regenerated'
+    REGENERATED: 'coastline:regenerated',
 };
 
 // ============================================================================
@@ -168,7 +168,7 @@ export class CoastlineRenderer extends BaseRenderer {
             lonMin: -180,
             lonMax: 180,
             latMin: -90,
-            latMax: 90
+            latMax: 90,
         };
 
         /**
@@ -203,10 +203,10 @@ export class CoastlineRenderer extends BaseRenderer {
             this.coastlinesData = await response.json();
             log.timeEnd('loadData');
             log.info('Coastlines loaded', {
-                multiLineStrings: this.coastlinesData.length
+                multiLineStrings: this.coastlinesData.length,
             });
             eventBus.emit(CoastlineRendererEvents.DATA_LOADED, {
-                count: this.coastlinesData.length
+                count: this.coastlinesData.length,
             });
             return true;
         } catch (error) {
@@ -225,7 +225,7 @@ export class CoastlineRenderer extends BaseRenderer {
         this.cachedPlanarViewport = null;
         this.sphericalCached = false;
         eventBus.emit(CoastlineRendererEvents.DATA_LOADED, {
-            count: data.length
+            count: data.length,
         });
     }
 
@@ -293,8 +293,7 @@ export class CoastlineRenderer extends BaseRenderer {
 
         // Check if viewport changed
         const currentViewport = { ...this.viewport };
-        if (this._viewportsEqual(this.cachedPlanarViewport, currentViewport) &&
-            this.groupPlanar.children.length > 0) {
+        if (this._viewportsEqual(this.cachedPlanarViewport, currentViewport) && this.groupPlanar.children.length > 0) {
             return; // Use cached
         }
 
@@ -309,7 +308,7 @@ export class CoastlineRenderer extends BaseRenderer {
             transparent: true,
             opacity: this.opacity,
             depthTest: false,
-            depthWrite: false
+            depthWrite: false,
         });
         this.trackDisposable(material);
 
@@ -328,33 +327,38 @@ export class CoastlineRenderer extends BaseRenderer {
             scaleX = scaleZ * geoAspect;
         }
 
-        // Create line segments
+        // Create line segments — split into separate THREE.Line objects when
+        // points leave and re-enter the viewport to avoid diagonal artifacts.
         let lineCount = 0;
+        const epsilon = 0.0001;
+        const addSegment = (pts) => {
+            if (pts.length < 2) return;
+            const geometry = new THREE.BufferGeometry().setFromPoints(pts);
+            const line = new THREE.Line(geometry, material);
+            line.renderOrder = RENDER_ORDER;
+            this.groupPlanar.add(line);
+            this.trackDisposable(geometry);
+            lineCount++;
+        };
+
         this.coastlinesData.forEach((multiLineString) => {
             multiLineString.forEach((lineString) => {
-                const points = [];
+                let segment = [];
                 for (let i = 0; i < lineString.length; i++) {
                     const [lon, lat] = lineString[i];
                     const norm = this._geoToNormalized(lon, lat);
 
-                    // Clip to viewport with small epsilon
-                    const epsilon = 0.0001;
-                    if (norm.x >= -epsilon && norm.x <= 1 + epsilon &&
-                        norm.y >= -epsilon && norm.y <= 1 + epsilon) {
+                    if (norm.x >= -epsilon && norm.x <= 1 + epsilon && norm.y >= -epsilon && norm.y <= 1 + epsilon) {
                         const x = (norm.x - 0.5) * scaleX;
                         const z = (norm.y - 0.5) * scaleZ;
-                        points.push(new THREE.Vector3(x, 0, z));
+                        segment.push(new THREE.Vector3(x, 0, z));
+                    } else {
+                        // Point outside viewport — flush current segment, start fresh
+                        addSegment(segment);
+                        segment = [];
                     }
                 }
-
-                if (points.length >= 2) {
-                    const geometry = new THREE.BufferGeometry().setFromPoints(points);
-                    const line = new THREE.Line(geometry, material);
-                    line.renderOrder = RENDER_ORDER;
-                    this.groupPlanar.add(line);
-                    this.trackDisposable(geometry);
-                    lineCount++;
-                }
+                addSegment(segment);
             });
         });
 
@@ -368,7 +372,7 @@ export class CoastlineRenderer extends BaseRenderer {
         log.debug('Planar coastlines created', { lineCount });
         eventBus.emit(CoastlineRendererEvents.REGENERATED, {
             mode: 'planar',
-            lineCount
+            lineCount,
         });
     }
 
@@ -394,13 +398,13 @@ export class CoastlineRenderer extends BaseRenderer {
             uniforms: {
                 color: { value: new THREE.Color(this.color) },
                 baseOpacity: { value: this.opacity },
-                cameraPosition: { value: this.camera ? this.camera.position.clone() : new THREE.Vector3() }
+                cameraPosition: { value: this.camera ? this.camera.position.clone() : new THREE.Vector3() },
             },
             vertexShader: this._getSphericalVertexShader(),
             fragmentShader: this._getSphericalFragmentShader(),
             transparent: true,
             depthTest: false,
-            depthWrite: false
+            depthWrite: false,
         });
         this.trackDisposable(this.sphericalMaterial);
 
@@ -439,7 +443,7 @@ export class CoastlineRenderer extends BaseRenderer {
         log.debug('Spherical coastlines created', { lineCount });
         eventBus.emit(CoastlineRendererEvents.REGENERATED, {
             mode: 'spherical',
-            lineCount
+            lineCount,
         });
     }
 
@@ -663,10 +667,7 @@ export class CoastlineRenderer extends BaseRenderer {
      */
     _viewportsEqual(a, b) {
         if (!a || !b) return false;
-        return a.lonMin === b.lonMin &&
-               a.lonMax === b.lonMax &&
-               a.latMin === b.latMin &&
-               a.latMax === b.latMax;
+        return a.lonMin === b.lonMin && a.lonMax === b.lonMax && a.latMin === b.latMin && a.latMax === b.latMax;
     }
 
     /**
