@@ -9,9 +9,9 @@ PRISM (Platform for Real-time Interactive Scientific Multi-dimensional visualiza
 PRISM uses Playwright for automated UI/integration testing. **Always run tests after making changes.**
 
 ```bash
-npm test                  # Run all 40 tests (smoke + controls + panels)
+npm test                  # Run all 54 tests (smoke + controls + panels)
 npm run test:smoke        # 5 smoke tests (app loads, globals exist)
-npm run test:controls     # 23 control tests (schema-driven UI per dataset type)
+npm run test:controls     # 32 control tests (schema-driven UI per dataset type)
 npm run test:panels       # 12 panel tests (ERDDAP, docking system)
 npm run test:report       # Open HTML test report
 ```
@@ -130,6 +130,18 @@ Automated tests verify structural correctness (folders, controls, panels exist w
 - `src/rendering/renderers/DEMTileRenderer.js` — All DEM shader and renderer logic
 - `prism-app.html` — Visibility wiring, planar scale fix, cache busters
 - See memory file `history_dem.md` for detailed session history and UV pipeline documentation
+
+## IHO S-111 Surface Currents
+- `src/data/loaders/S111Loader.js` — Loads .bin+.json intermediate format
+- `DataSpec.S111_CURRENT` in `Dataset.js` — with `supportsTimeline`, `supportsHierarchy`
+- `prism-app.html` — Visualization (line arrows), coordinate mapping, Outliner/Timeline wiring
+- `tools/s100_convert.py` — Python converter: HDF5 → .bin+.json (111 files in `data/IHO/converted/`)
+- **Outliner hierarchy**: tier (Regional/Coastal/Port) → period (Jun 1-4/5-8/9-12) → individual layers, eye toggles at every level
+- **Timeline binding**: `setProgress()` adapter registered with `TimelineAnimator`, replaces `setInterval`
+- **Coordinate pipeline**: MUST match CoastlineRenderer: `normX = (lon - lonMin) / lonRange`, `normY = (latMax - lat) / latRange` (inverted!), then `(norm - 0.5) * scale`
+- **Filename parsing**: `_s111ParseFilename()` extracts tier + period from `s111_111FR00_START_END_AREACODE_dcf2` pattern (hardcoded for June 2025 IHO data)
+- **Visibility events**: `s111:visibility:changed` for sub-layer toggles, `dataset:visibility:changed` for top-level
+- Dataset ID stored as `APP.s111DatasetId`
 
 ## Spin-off Pipeline
 - Phases 1-5: DONE. Metadata-only architecture with precision per-dataset controls.
