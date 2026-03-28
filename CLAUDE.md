@@ -134,7 +134,9 @@ Automated tests verify structural correctness (folders, controls, panels exist w
 - `data/CoastlinesHD/tiles/{z}/{x}/{y}.json` — 18,295 tiles, z0-z9, Douglas-Peucker simplification per zoom
 - Tile scheme: lon tiles = 2^z, lat tiles = 2^(z-1), each tile is a JSON array of linestrings
 - z0-2 tiles are large (30-60MB) — browser should use existing `coastlines.json` for overview, HD tiles for z3+
-- Browser-side loader + Outliner integration: TODO
+- `src/rendering/renderers/CoastlineTileRenderer.js` — browser-side tile loader, viewport-reactive, tile cache, 100ms debounce
+- Outliner: "Coastlines HD" dataset (DataSpec.COASTLINES), visibility toggle, LayerSync wired
+- TODO: spherical projection support, performance tuning for wide views (z0-2 tiles are 30-60MB)
 
 ## DEM Renderer
 - `src/rendering/renderers/DEMTileRenderer.js` — All DEM shader and renderer logic
