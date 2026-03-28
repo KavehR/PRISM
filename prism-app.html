@@ -302,6 +302,7 @@
         // PRISM Rendering
         import { VolumeRenderer } from './src/rendering/renderers/VolumeRenderer.js';
         import { CoastlineRenderer } from './src/rendering/renderers/CoastlineRenderer.js';
+        import { CoastlineTileRenderer } from './src/rendering/renderers/CoastlineTileRenderer.js';
         import { LassoTool } from './src/ui/tools/LassoTool.js';
 
         // Yelkouan Tracking Features
@@ -1608,6 +1609,34 @@
                 APP.coastlineDatasetId = coastlineDataset.id;
                 log.info('Coastlines Dataset created:', coastlineDataset.id);
             }
+
+            // Initialize HD Coastline Tile Renderer
+            APP.coastlineTileRenderer = new CoastlineTileRenderer(APP.scene);
+            APP.coastlineTileRenderer.setMeshScale(APP.VOLUME_SCALE.x, APP.VOLUME_SCALE.z);
+            APP.coastlineTileRenderer.setPlanarYOffset(0.252); // Slightly above base coastlines
+            APP.coastlineTileRenderer.setVisible(false);
+
+            const coastlineHDDataset = new Dataset({
+                name: 'Coastlines HD',
+                dataSpec: DataSpec.COASTLINES,
+                dataSource: {
+                    type: 'tiles',
+                    path: 'data/CoastlinesHD/tiles',
+                    format: 'json-tiles'
+                },
+                dataMetadata: {
+                    description: 'OpenStreetMap high-resolution coastlines (870K features, tiled z3-z9)',
+                },
+                visualization: {
+                    visible: false,
+                    projection: 'planar',
+                    renderMode: 'lines',
+                    opacity: 0.9
+                }
+            });
+            projectManager.addDataset(coastlineHDDataset);
+            APP.coastlineHDDatasetId = coastlineHDDataset.id;
+            log.info('Coastlines HD Dataset created:', coastlineHDDataset.id);
         }
 
         // Coastline + DEM + Tracking sync — delegated to shared LayerSync
@@ -2679,6 +2708,9 @@
                     if (APP.coastlineRenderer) {
                         APP.coastlineRenderer.setVisible(false);
                     }
+                    if (APP.coastlineTileRenderer) {
+                        APP.coastlineTileRenderer.setVisible(false);
+                    }
                     if (APP.lassoTool) {
                         APP.lassoTool.clear();
                     }
@@ -2744,6 +2776,12 @@
                 if (datasetId === APP.coastlineDatasetId && APP.coastlineRenderer) {
                     APP.coastlineRenderer.setVisible(visible);
                     log.info('Coastlines visibility changed:', visible);
+                }
+
+                // Handle Coastlines HD visibility
+                if (datasetId === APP.coastlineHDDatasetId && APP.coastlineTileRenderer) {
+                    APP.coastlineTileRenderer.setVisible(visible);
+                    log.info('Coastlines HD visibility changed:', visible);
                 }
 
                 // Handle GEBCO_2024 DEM visibility

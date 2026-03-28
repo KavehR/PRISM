@@ -6,8 +6,9 @@ import { filterKnownErrors } from '../helpers/known-errors.mjs';
 
 test.describe('App Loads', () => {
     test('no import or module errors', async ({ prismPage: page }) => {
-        const importErrors = filterKnownErrors(page._prismConsoleErrors)
-            .filter(e => /import|module|SyntaxError|Unexpected/.test(e));
+        const importErrors = filterKnownErrors(page._prismConsoleErrors).filter((e) =>
+            /import|module|SyntaxError|Unexpected/.test(e)
+        );
         expect(importErrors).toHaveLength(0);
     });
 
@@ -21,23 +22,25 @@ test.describe('App Loads', () => {
         expect(exists).toBe(true);
     });
 
-    test('all 5 datasets registered', async ({ prismPage: page }) => {
+    test('all 6 datasets registered', async ({ prismPage: page }) => {
         const info = await page.evaluate(() => ({
             volume: !!APP.volumeDatasetId,
             tracking: !!APP.trackingDatasetId,
             gebco: !!APP.gebcoDatasetId,
             vgg: !!APP.vggDatasetId,
             coast: !!APP.coastlineDatasetId,
+            coastHD: !!APP.coastlineHDDatasetId,
         }));
         expect(info.volume).toBe(true);
         expect(info.tracking).toBe(true);
         expect(info.gebco).toBe(true);
         expect(info.vgg).toBe(true);
         expect(info.coast).toBe(true);
+        expect(info.coastHD).toBe(true);
     });
 
     test('projectManager accessible via window', async ({ prismPage: page }) => {
         const count = await page.evaluate(() => projectManager.getAllDatasets().length);
-        expect(count).toBe(5);
+        expect(count).toBe(6);
     });
 });

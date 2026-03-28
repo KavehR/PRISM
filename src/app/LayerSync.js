@@ -56,10 +56,15 @@ export class LayerSync {
 
     updateCoastlines() {
         const APP = this.APP;
-        if (!APP.coastlineRenderer) return;
         const { scaleX, scaleZ, lonMin, lonMax, latMin, latMax } = this._computeViewportScale();
-        APP.coastlineRenderer.setViewport(lonMin, lonMax, latMin, latMax);
-        APP.coastlineRenderer.setMeshScale(scaleX, scaleZ);
+        if (APP.coastlineRenderer) {
+            APP.coastlineRenderer.setViewport(lonMin, lonMax, latMin, latMax);
+            APP.coastlineRenderer.setMeshScale(scaleX, scaleZ);
+        }
+        if (APP.coastlineTileRenderer) {
+            APP.coastlineTileRenderer.setViewport(lonMin, lonMax, latMin, latMax);
+            APP.coastlineTileRenderer.setMeshScale(scaleX, scaleZ);
+        }
     }
 
     // ====================================================================
