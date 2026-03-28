@@ -272,6 +272,8 @@ export class OutlinerPanel {
                 overflow: hidden;
                 text-overflow: ellipsis;
                 white-space: nowrap;
+                flex: 1;
+                min-width: 0;
             }
 
             #outliner-tree .fancytree-active .fancytree-title {
@@ -388,42 +390,43 @@ export class OutlinerPanel {
                 color: #888;
             }
 
-            /* Metadata info nodes — dimmer, smaller, not clickable */
+            /* Metadata info nodes — dimmer, smaller, word-wrap for readability */
             #outliner-tree .fancytree-node[data-is-metadata="true"] .fancytree-title,
             #outliner-tree .outliner-metadata-node .fancytree-title {
                 color: #666;
-                font-size: 12px;
+                font-size: 11px;
                 font-style: italic;
                 cursor: default;
+                white-space: normal;
+                word-wrap: break-word;
+                overflow-wrap: break-word;
+                line-height: 1.4;
             }
 
-            /* Delete button */
+            /* Delete button (🗑️) */
             .outliner-delete-btn {
-                width: 16px;
-                height: 16px;
+                flex-shrink: 0;
                 margin-left: auto;
                 cursor: pointer;
-                color: #555;
-                font-size: 11px;
+                font-size: 12px;
                 opacity: 0.5;
-                transition: opacity 0.15s, color 0.15s;
+                transition: opacity 0.15s;
+                line-height: 1;
             }
 
             .outliner-delete-btn:hover {
                 opacity: 1;
-                color: #ff4444;
             }
 
-            /* Visibility toggle */
+            /* Visibility toggle (👁️ / 👁️‍🗨️) */
             .outliner-visibility-toggle {
-                width: 16px;
-                height: 16px;
+                flex-shrink: 0;
                 margin-left: 4px;
                 cursor: pointer;
-                color: #666;
                 font-size: 12px;
                 opacity: 0.7;
                 transition: opacity 0.15s;
+                line-height: 1;
             }
 
             .outliner-visibility-toggle:hover {
@@ -431,7 +434,7 @@ export class OutlinerPanel {
             }
 
             .outliner-visibility-toggle.visible {
-                color: #4fc3f7;
+                opacity: 1.0;
             }
 
             /* Drag and drop indicators */
@@ -548,116 +551,86 @@ export class OutlinerPanel {
                 }
             },
             renderNode: (event, data) => {
-                // Custom render for visibility toggle and metadata styling
                 const node = data.node;
                 const $span = $(node.span);
+                const d = node.data;
 
-                // Remove existing toggle if any
-                $span.find('.outliner-visibility-toggle').remove();
+                // ── Clean up ALL custom buttons to prevent duplication on re-render ──
+                $span.find('.outliner-visibility-toggle, .outliner-delete-btn').remove();
 
-                // Style metadata nodes
-                if (node.data.isMetadata) {
+                // ── Metadata nodes: style only, no buttons ──
+                if (d.isMetadata) {
                     $span.addClass('outliner-metadata-node');
-                    return; // no toggle for metadata
+                    return;
                 }
 
-                // Dataset-level controls (root dataset folders): delete + visibility
-                if (!node.data.isMetadata && !node.data.isCountry && !node.data.isIndividual && node.data.datasetId) {
-                    const dataset = projectManager.getDataset(node.data.datasetId);
-                    const isVisible = dataset ? dataset.visualization.visible : true;
+                // ── Group folders: no buttons ──
+                if (d.isGroup) return;
 
-                    // Delete button (trash icon)
-                    const $delete = $(`<span class="outliner-delete-btn" title="Remove dataset">&#128465;</span>`);
-                    $delete.on('click', (e) => {
-                        e.stopPropagation();
-                        self._removeDataset(node.data.datasetId);
-                    });
-
-                    // Visibility toggle (eye icon)
-                    const $toggle = $(
-                        `<span class="outliner-visibility-toggle ${isVisible ? 'visible' : ''}" title="Toggle visibility">&#128065;</span>`
+                // ── Helper: create eye toggle ──
+                const makeEye = (visible, title, onClick) => {
+                    const icon = visible ? '\uD83D\uDC41\uFE0F' : '\uD83D\uDC41\uFE0F\u200D\uD83D\uDDE8\uFE0F';
+                    const $el = $(
+                        `<span class="outliner-visibility-toggle ${visible ? 'visible' : ''}" title="${title}">${icon}</span>`
                     );
-                    $toggle.on('click', (e) => {
+                    $el.on('click', (e) => {
                         e.stopPropagation();
-                        self._toggleDatasetVisibility(node.data.datasetId);
+                        onClick();
                     });
+                    return $el;
+                };
 
-                    $span.find('.fancytree-title').after($toggle).after($delete);
-                }
+                // ── Helper: create trash button ──
+                const makeTrash = (onClick) => {
+                    const $el = $(`<span class="outliner-delete-btn" title="Remove dataset">\uD83D\uDDD1\uFE0F</span>`);
+                    $el.on('click', (e) => {
+                        e.stopPropagation();
+                        onClick();
+                    });
+                    return $el;
+                };
 
-                // Country toggle — shows/hides all individuals in country
-                if (node.data.isCountry) {
-                    const isVisible = node.data.visible !== false;
-                    const $toggle = $(
-                        `<span class="outliner-visibility-toggle ${isVisible ? 'visible' : ''}" title="Toggle country visibility">&#128065;</span>`
+                // ── Determine node type and add appropriate buttons ──
+                const $title = $span.find('.fancytree-title');
+
+                if (d.isCountry) {
+                    const vis = d.visible !== false;
+                    $title.after(
+                        makeEye(vis, 'Toggle country', () => self._toggleCountryVisibility(d.datasetId, d.country))
                     );
-
-                    $toggle.on('click', (e) => {
-                        e.stopPropagation();
-                        self._toggleCountryVisibility(node.data.datasetId, node.data.country);
-                    });
-
-                    $span.find('.fancytree-title').after($toggle);
-                }
-
-                // S-111 tier toggle — shows/hides all periods in a tier
-                if (node.data.isS111Tier) {
-                    const isVisible = node.data.visible !== false;
-                    const $toggle = $(
-                        `<span class="outliner-visibility-toggle ${isVisible ? 'visible' : ''}" title="Toggle tier visibility">&#128065;</span>`
+                } else if (d.isIndividual) {
+                    const vis = d.visible !== false;
+                    $title.after(
+                        makeEye(vis, 'Toggle individual', () =>
+                            self._toggleIndividualVisibility(d.datasetId, d.individualKey)
+                        )
                     );
-                    $toggle.on('click', (e) => {
-                        e.stopPropagation();
-                        self._toggleS111TierVisibility(node.data.datasetId, node.data.tierKey);
-                    });
-                    $span.find('.fancytree-title').after($toggle);
-                }
-
-                // S-111 period toggle — shows/hides all layers in a date period
-                if (node.data.isS111Period) {
-                    const isVisible = node.data.visible !== false;
-                    const $toggle = $(
-                        `<span class="outliner-visibility-toggle ${isVisible ? 'visible' : ''}" title="Toggle period visibility">&#128065;</span>`
+                    if (d.color) $span.find('.fancytree-icon').css('color', d.color);
+                } else if (d.isS111Tier) {
+                    const vis = d.visible !== false;
+                    $title.after(
+                        makeEye(vis, 'Toggle tier', () => self._toggleS111TierVisibility(d.datasetId, d.tierKey))
                     );
-                    $toggle.on('click', (e) => {
-                        e.stopPropagation();
-                        self._toggleS111PeriodVisibility(node.data.datasetId, node.data.tierKey, node.data.periodKey);
-                    });
-                    $span.find('.fancytree-title').after($toggle);
-                }
-
-                // S-111 individual layer toggle
-                if (node.data.isS111Layer) {
-                    const isVisible = node.data.visible !== false;
-                    const $toggle = $(
-                        `<span class="outliner-visibility-toggle ${isVisible ? 'visible' : ''}" title="Toggle layer visibility">&#128065;</span>`
+                } else if (d.isS111Period) {
+                    const vis = d.visible !== false;
+                    $title.after(
+                        makeEye(vis, 'Toggle period', () =>
+                            self._toggleS111PeriodVisibility(d.datasetId, d.tierKey, d.periodKey)
+                        )
                     );
-                    $toggle.on('click', (e) => {
-                        e.stopPropagation();
-                        self._toggleS111LayerVisibility(node.data.datasetId, node.data.layerIndex);
-                    });
-                    $span.find('.fancytree-title').after($toggle);
-                }
-
-                // Individual toggle — shows/hides single trajectory
-                if (node.data.isIndividual) {
-                    const isVisible = node.data.visible !== false;
-                    const $toggle = $(
-                        `<span class="outliner-visibility-toggle ${isVisible ? 'visible' : ''}" title="Toggle individual visibility">&#128065;</span>`
+                } else if (d.isS111Layer) {
+                    const vis = d.visible !== false;
+                    $title.after(
+                        makeEye(vis, 'Toggle layer', () => self._toggleS111LayerVisibility(d.datasetId, d.layerIndex))
                     );
-
-                    $toggle.on('click', (e) => {
-                        e.stopPropagation();
-                        self._toggleIndividualVisibility(node.data.datasetId, node.data.individualKey);
-                    });
-
-                    $span.find('.fancytree-title').after($toggle);
-
-                    // Set icon color to match track color
-                    if (node.data.color) {
-                        const $icon = $span.find('.fancytree-icon');
-                        $icon.css('color', node.data.color);
-                    }
+                } else if (d.datasetId) {
+                    // Dataset-level node (root folder): trash + eye
+                    const dataset = projectManager.getDataset(d.datasetId);
+                    const vis = dataset ? dataset.visualization.visible : true;
+                    const $eye = makeEye(vis, 'Toggle visibility', () => self._toggleDatasetVisibility(d.datasetId));
+                    const $trash = makeTrash(() => self._removeDataset(d.datasetId));
+                    // Order: title → trash → eye (right-aligned via CSS margin-left:auto on trash)
+                    $title.after($eye).after($trash);
                 }
             },
             extensions: ['filter', 'dnd5'],
@@ -799,7 +772,9 @@ export class OutlinerPanel {
                     cursor: pointer;
                     color: ${dataset.visualization.visible ? '#4fc3f7' : '#666'};
                 `;
-                toggle.innerHTML = '&#128065;';
+                toggle.textContent = dataset.visualization.visible
+                    ? '\uD83D\uDC41\uFE0F'
+                    : '\uD83D\uDC41\uFE0F\u200D\uD83D\uDDE8\uFE0F';
                 toggle.title = 'Toggle visibility';
                 toggle.addEventListener('click', (e) => {
                     e.stopPropagation();
@@ -811,12 +786,11 @@ export class OutlinerPanel {
                 deleteBtn.className = 'outliner-delete-btn';
                 deleteBtn.style.cssText = `
                     cursor: pointer;
-                    color: #555;
                     margin-left: auto;
-                    font-size: 11px;
+                    font-size: 12px;
                     opacity: 0.5;
                 `;
-                deleteBtn.innerHTML = '&#128465;';
+                deleteBtn.textContent = '\uD83D\uDDD1\uFE0F';
                 deleteBtn.title = 'Remove dataset';
                 deleteBtn.addEventListener('click', (e) => {
                     e.stopPropagation();
