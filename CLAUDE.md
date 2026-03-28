@@ -125,6 +125,8 @@ Automated tests verify structural correctness (folders, controls, panels exist w
 - Site uses WordPress + Elementor — do NOT block wp-admin paths in security configs
 - **Viewport-relative coords**: CoastlineRenderer and TrackingRenderer both use: lat/lon → [0,1] viewport-normalized → `(norm - 0.5) * meshScale` for scene position.
 - **Cache busting**: Centralized via `<script type="importmap">` in `<head>` of prism-app.html. Bump version numbers there (not in import statements).
+- **Outliner groups**: Datasets with `dataMetadata.group` are nested under a group folder in the Outliner. Known groups: "CIESM C1" (globe), "CNES / NASA" (satellite), "CIESM HMS" (bird). Group icons mapped in `OutlinerPanel._buildTreeData()`.
+- **Dataset names**: "Prof. Wim Spakman - UU-P07" (volume), "SWOT - VGGA 2025" (DEM), "Yelkouan Tracking" (tracking), "IHO S-100" (S-111 currents)
 
 ## DEM Renderer
 - `src/rendering/renderers/DEMTileRenderer.js` — All DEM shader and renderer logic
@@ -136,7 +138,7 @@ Automated tests verify structural correctness (folders, controls, panels exist w
 - `DataSpec.S111_CURRENT` in `Dataset.js` — with `supportsTimeline`, `supportsHierarchy`
 - `prism-app.html` — Visualization (line arrows), coordinate mapping, Outliner/Timeline wiring
 - `tools/s100_convert.py` — Python converter: HDF5 → .bin+.json (111 files in `data/IHO/converted/`)
-- **Outliner hierarchy**: tier (Regional/Coastal/Port) → period (Jun 1-4/5-8/9-12) → individual layers, eye toggles at every level
+- **Outliner hierarchy**: "IHO S-100" (anchor) → "S-111 Surface Currents" → period groups "Jun 1-4 (N) 2025 (SHOM)", eye toggles at every level
 - **Timeline binding**: `setProgress()` adapter registered with `TimelineAnimator`, replaces `setInterval`
 - **Coordinate pipeline**: MUST match CoastlineRenderer: `normX = (lon - lonMin) / lonRange`, `normY = (latMax - lat) / latRange` (inverted!), then `(norm - 0.5) * scale`
 - **Filename parsing**: `_s111ParseFilename()` extracts tier + period from `s111_111FR00_START_END_AREACODE_dcf2` pattern (hardcoded for June 2025 IHO data)
