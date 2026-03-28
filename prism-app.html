@@ -1013,22 +1013,36 @@
             goBtn.textContent = 'Go to layer';
             goBtn.style.cssText = 'background:#4fc3f7;border:none;color:#111;padding:3px 10px;border-radius:3px;cursor:pointer;font-size:11px;';
             goBtn.addEventListener('click', () => {
-                // Re-anchor viewport to S-111 geographic region with padding
-                const lonRange = geoE - geoW;
-                const latRange = geoN - geoS;
-                const pad = Math.max(lonRange, latRange) * 1.0; // generous padding
+                // Shift ROI to center on S-111 region (like keyboard pan+zoom)
+                // Camera stays put — all datasets move together
                 const cLon = (geoW + geoE) / 2;
                 const cLat = (geoS + geoN) / 2;
-                setViewportFromGeo(cLon - pad, cLon + pad, cLat - pad, cLat + pad);
-                // Recompute all renderers (coastlines update their viewport first)
-                viewportManager.onViewportChanged?.();
-                // Delay S-111 redraw to ensure coastline viewport is ready
-                setTimeout(() => {
-                    updateS111Positions();
-                    APP.camera.position.set(0, 1.5, 1.5);
-                    APP.controls.target.set(0, 0.25, 0);
-                    APP.controls.update();
-                }, 150);
+                const lonSpan = geoE - geoW;
+                const latSpan = geoN - geoS;
+
+                // Enforce minimum ROI size so UU-P07 has enough pixels to render
+                const minLon = 10, minLat = 6;
+                let halfLon = Math.max(lonSpan * 0.75, minLon / 2);
+                let halfLat = Math.max(latSpan * 0.75, minLat / 2);
+
+                // Enforce ~2:1 lon:lat aspect to match VOLUME_SCALE (1.0 : 0.5)
+                if (halfLon / halfLat < 2) halfLon = halfLat * 2;
+                else halfLat = halfLon / 2;
+
+                setViewportFromGeo(
+                    Math.max(-180, cLon - halfLon), Math.min(180, cLon + halfLon),
+                    Math.max(-90, cLat - halfLat), Math.min(90, cLat + halfLat)
+                );
+
+                // Reset DEM hysteresis for immediate planeSize update
+                if (APP.demRendererGEBCO) APP.demRendererGEBCO._lastResolutionChangeTime = 0;
+                if (APP.demRendererVGG) APP.demRendererVGG._lastResolutionChangeTime = 0;
+
+                // Recreate texture + mesh scale + all dependent layers
+                viewportManager.recreateTexture();
+
+                // Delay S-111 redraw for coastline viewport sync
+                setTimeout(() => updateS111Positions(), 150);
             });
             statusDiv.appendChild(goBtn);
 
