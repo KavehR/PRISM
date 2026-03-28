@@ -333,8 +333,28 @@ export class OutlinerPanel {
                 color: #ff9f43;
             }
 
+            #outliner-tree .dataspec-group::before {
+                content: '\\1F4C2';
+                color: #b0b0c0;
+            }
+
+            #outliner-tree .dataspec-group-satellite::before {
+                content: '\\1F6F0';
+                color: #81d4fa;
+            }
+
+            #outliner-tree .dataspec-group-globe::before {
+                content: '\\1F30D';
+                color: #a5d6a7;
+            }
+
+            #outliner-tree .dataspec-group-bird::before {
+                content: '\\1F985';
+                color: #ff9f43;
+            }
+
             #outliner-tree .dataspec-s111::before {
-                content: '\\1F300';
+                content: '\\2693';
                 color: #4fc3f7;
             }
 
@@ -482,6 +502,8 @@ export class OutlinerPanel {
                 const node = data.node;
                 if (node.data.isMetadata) {
                     return false; // no icon for metadata lines
+                } else if (node.data.isGroup) {
+                    return node.data.groupIcon ? `dataspec-group-${node.data.groupIcon}` : 'dataspec-group';
                 } else if (node.data.isCountry) {
                     return 'dataspec-country';
                 } else if (node.data.isIndividual) {
@@ -856,7 +878,7 @@ export class OutlinerPanel {
             return pa !== pb ? pa - pb : a.name.localeCompare(b.name);
         });
 
-        return sorted.map((dataset) => {
+        const flatNodes = sorted.map((dataset) => {
             // Build metadata children for this dataset
             const metaChildren = this._buildMetadataChildren(dataset);
 
@@ -908,8 +930,40 @@ export class OutlinerPanel {
                     visible: dataset.visualization.visible,
                 },
                 children: metaChildren,
+                _group: dataset.dataMetadata?.group || null,
             };
         });
+
+        // Wrap nodes with the same _group into a group folder
+        // Map group names to icon classes
+        const GROUP_ICONS = {
+            'CNES / NASA': 'satellite',
+            'CIESM C1': 'globe',
+            'CIESM HMS': 'bird',
+        };
+        const grouped = [];
+        const groupMap = {};
+        for (const node of flatNodes) {
+            const g = node._group;
+            delete node._group;
+            if (g) {
+                if (!groupMap[g]) {
+                    groupMap[g] = {
+                        title: g,
+                        key: `_group_${g}`,
+                        expanded: true,
+                        folder: true,
+                        data: { isGroup: true, groupIcon: GROUP_ICONS[g] || null },
+                        children: [],
+                    };
+                    grouped.push(groupMap[g]);
+                }
+                groupMap[g].children.push(node);
+            } else {
+                grouped.push(node);
+            }
+        }
+        return grouped;
     }
 
     /**
@@ -1033,8 +1087,14 @@ export class OutlinerPanel {
                     },
                 }));
 
+                // Enriched label: "Jun 1-4 (18) 2025 (SHOM)"
+                const countStr = `(${period.layers.length})`;
+                const yearStr = period.year || dataset.s111Metadata?.year || '';
+                const orgStr = period.org || dataset.s111Metadata?.org || '';
+                const periodTitle = `${period.label} ${countStr}${yearStr ? ' ' + yearStr : ''}${orgStr ? ' (' + orgStr + ')' : ''}`;
+
                 periodNodes.push({
-                    title: `${period.label} (${period.layers.length})`,
+                    title: periodTitle,
                     key: `${dataset.id}_s111_period_${tierKey}_${periodKey}`,
                     expanded: false,
                     folder: true,
@@ -1043,16 +1103,20 @@ export class OutlinerPanel {
                         isS111Period: true,
                         tierKey,
                         periodKey,
+                        periodLabel: period.label,
+                        year: yearStr,
+                        org: orgStr,
                         visible: period.layers.some((l) => l.visible !== false),
                     },
                     children: layerNodes,
                 });
             }
 
+            const totalLayers = Object.keys(tier.periods).reduce((sum, pk) => sum + tier.periods[pk].layers.length, 0);
             tierNodes.push({
-                title: `${tier.label} (${Object.keys(tier.periods).reduce((sum, pk) => sum + tier.periods[pk].layers.length, 0)})`,
+                title: `${tier.label} (${totalLayers})`,
                 key: `${dataset.id}_s111_tier_${tierKey}`,
-                expanded: false,
+                expanded: true,
                 folder: true,
                 data: {
                     datasetId: dataset.id,

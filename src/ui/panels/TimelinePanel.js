@@ -106,7 +106,10 @@ export class TimelinePanel {
             user-select: none;
             flex-shrink: 0;
         `;
-        header.innerHTML = '<span style="flex:1">Timeline</span>';
+        this._headerTitle = document.createElement('span');
+        this._headerTitle.style.flex = '1';
+        this._headerTitle.textContent = 'Timeline';
+        header.appendChild(this._headerTitle);
 
         const btnStyle =
             'background:none;border:none;color:#888;cursor:pointer;font-size:14px;padding:0 4px;line-height:1;margin-left:4px;';
@@ -550,6 +553,14 @@ export class TimelinePanel {
             speed: this.speed,
             showAllCampaigns: this.showAllCampaigns,
         };
+    }
+
+    /**
+     * Set the header title (e.g. "Timeline: IHO - S-111 Surface Currents - Jun 1-4")
+     * @param {string} title
+     */
+    setTitle(title) {
+        if (this._headerTitle) this._headerTitle.textContent = title || 'Timeline';
     }
 
     /**

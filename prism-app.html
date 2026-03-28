@@ -240,8 +240,8 @@
             "./src/data/loaders/TrackingDataLoader.js":     "./src/data/loaders/TrackingDataLoader.js?v=4",
             "./src/ui/DockManager.js":                       "./src/ui/DockManager.js?v=6",
             "./src/ui/mixins/DockablePanelMixin.js":        "./src/ui/mixins/DockablePanelMixin.js?v=9",
-            "./src/ui/panels/TimelinePanel.js":             "./src/ui/panels/TimelinePanel.js?v=3",
-            "./src/ui/panels/OutlinerPanel.js":             "./src/ui/panels/OutlinerPanel.js?v=8",
+            "./src/ui/panels/TimelinePanel.js":             "./src/ui/panels/TimelinePanel.js?v=4",
+            "./src/ui/panels/OutlinerPanel.js":             "./src/ui/panels/OutlinerPanel.js?v=9",
             "./src/rendering/renderers/TrackingRenderer.js":"./src/rendering/renderers/TrackingRenderer.js?v=7",
             "./src/ui/panels/SpinoffPanel.js":              "./src/ui/panels/SpinoffPanel.js?v=14",
             "./src/app/ViewportManager.js":                 "./src/app/ViewportManager.js?v=1",
@@ -715,34 +715,27 @@
 
         // ── S-111 filename parsing for Outliner grouping ──
         // Filename: s111_111FR00_YYYYMMDD_YYYYMMDD_AREACODE_dcf2
-        // Tier: 2G* = Regional, 3GHIN*/3GHIO* = Coastal, 3GGIO* = Port/Channel
         // Period: multi-day ranges (Jun 1-4, 5-8, 9-12), single-day = daily within period
+        // Organization derived from IHO country code in filename (111FR00 = SHOM, France)
+        const _S111_ORG_MAP = { FR: 'SHOM', GB: 'UKHO', US: 'NOAA', DE: 'BSH', NO: 'NHS', JP: 'JHOD' };
         function _s111ParseFilename(candidateName) {
             // e.g. "s111_111FR00_20250601_20250604_3GHINB00_dcf2"
             if (!candidateName || candidateName.split('_').length < 5) {
-                return { tierKey: 'other', tierLabel: 'Other', periodKey: 'unknown', periodLabel: 'Unknown', areaCode: '', startDate: '', endDate: '' };
+                return { periodKey: 'unknown', periodLabel: 'Unknown', areaCode: '', startDate: '', endDate: '', year: '', org: '' };
             }
             const parts = candidateName.split('_');
             // parts: [s111, 111FR00, startDate, endDate, areaCode, dcf2]
+            const producerCode = parts[1] || '';   // e.g. "111FR00"
             const startDate = parts[2] || '';
             const endDate = parts[3] || '';
             const areaCode = parts[4] || '';
 
-            // Determine tier
-            let tierKey, tierLabel;
-            if (areaCode.startsWith('2G')) {
-                tierKey = 'regional';
-                tierLabel = 'Regional Overview';
-            } else if (areaCode.startsWith('3GHIN') || areaCode.startsWith('3GHIO')) {
-                tierKey = 'coastal';
-                tierLabel = 'Coastal Tiles';
-            } else if (areaCode.startsWith('3GGIO')) {
-                tierKey = 'port';
-                tierLabel = 'Port/Channel Detail';
-            } else {
-                tierKey = 'other';
-                tierLabel = 'Other';
-            }
+            // Extract country code (2 letters after "111") and map to organization
+            const countryCode = producerCode.slice(3, 5);
+            const org = _S111_ORG_MAP[countryCode] || countryCode || '';
+
+            // Extract year from startDate
+            const year = startDate.slice(0, 4) || '';
 
             // Determine date period — use the end date to group multi-day forecasts
             let periodKey, periodLabel;
@@ -764,7 +757,7 @@
                 else { periodKey = 'jun9_12'; periodLabel = 'Jun 9-12'; }
             }
 
-            return { tierKey, tierLabel, periodKey, periodLabel, areaCode, startDate, endDate };
+            return { periodKey, periodLabel, areaCode, startDate, endDate, year, org };
         }
 
         function visualizeS111(meta, speed, direction, candidateName) {
@@ -886,6 +879,35 @@
             };
         }
 
+        /**
+         * Build and set the Timeline header title from S-111 dataset metadata.
+         * "Timeline: IHO \u2013 S-111 Surface Currents \u2013 Jun 1-4 (N) 2025 (SHOM)"
+         */
+        function _s111SetTimelineTitle() {
+            if (!APP.timelinePanel || !APP.s111DatasetId) return;
+            const ds = projectManager.getDataset(APP.s111DatasetId);
+            if (!ds) return;
+            const meta = ds.s111Metadata;
+            const hier = meta.hierarchy;
+            // Find the first tier label (should be "S-111 Surface Currents")
+            const tierKey = Object.keys(hier)[0];
+            const tier = hier[tierKey];
+            const tierLabel = tier?.label || 'S-111';
+            // Find visible period(s) for context — pick the first visible one
+            let periodCtx = '';
+            for (const pk in tier?.periods || {}) {
+                const p = tier.periods[pk];
+                if (p.layers.some(l => l.visible !== false)) {
+                    const count = p.layers.filter(l => l.visible !== false).length;
+                    periodCtx = `${p.label} (${count})${p.year ? ' ' + p.year : ''}${p.org ? ' (' + p.org + ')' : ''}`;
+                    break;
+                }
+            }
+            const parts = ['Timeline: IHO', tierLabel];
+            if (periodCtx) parts.push(periodCtx);
+            APP.timelinePanel.setTitle(parts.join(' \u2013 '));
+        }
+
         function finalizeS111Import(results) {
             if (_s111Layers.length === 0) return;
 
@@ -899,17 +921,31 @@
             }
             log.info(`S-111 geo bounds: lon [${geoW.toFixed(3)}, ${geoE.toFixed(3)}], lat [${geoS.toFixed(3)}, ${geoN.toFixed(3)}]`);
 
-            // ── Build Outliner hierarchy ──
+            // ── Derive year & organization from first layer ──
+            const firstParsed = _s111Layers[0]?.parsed || {};
+            const dataYear = firstParsed.year || '';
+            const dataOrg = firstParsed.org || '';
+
+            // ── Build Outliner hierarchy: flat (one group per period, no tier nesting) ──
+            // Structure: { s111: { label: "S-111 Surface Currents", periods: { jun1_4: { label, layers[] } } } }
             const hierarchy = {};
+            const tierKey = 's111';
+            const tierLabel = 'S-111 Surface Currents';
+            hierarchy[tierKey] = { label: tierLabel, periods: {} };
+
             for (const layer of _s111Layers) {
-                const { tierKey, tierLabel, periodKey, periodLabel, areaCode } = layer.parsed;
-                if (!hierarchy[tierKey]) {
-                    hierarchy[tierKey] = { label: tierLabel, periods: {} };
+                const { periodKey, periodLabel, areaCode } = layer.parsed;
+                const pk = periodKey;
+                if (!hierarchy[tierKey].periods[pk]) {
+                    // Enriched label: "Jun 1-4 (N) 2025 (SHOM)"  — count filled in by Outliner
+                    hierarchy[tierKey].periods[pk] = {
+                        label: periodLabel,
+                        year: dataYear,
+                        org: dataOrg,
+                        layers: [],
+                    };
                 }
-                if (!hierarchy[tierKey].periods[periodKey]) {
-                    hierarchy[tierKey].periods[periodKey] = { label: periodLabel, layers: [] };
-                }
-                hierarchy[tierKey].periods[periodKey].layers.push({
+                hierarchy[tierKey].periods[pk].layers.push({
                     layerIndex: layer.layerIndex,
                     name: layer.candidateName,
                     areaCode,
@@ -933,7 +969,7 @@
 
             // ── Create Dataset in ProjectManager ──
             const s111Dataset = new Dataset({
-                name: 'IHO S-111 Surface Currents',
+                name: 'IHO S-100',
                 dataSpec: DataSpec.S111_CURRENT,
                 dataSource: { type: 'folder', format: 's111' },
                 dataMetadata: {
@@ -945,6 +981,8 @@
                     hierarchy,
                     timeRange: { min: isFinite(timeMin) ? timeMin : 0, max: isFinite(timeMax) ? timeMax : 0 },
                     layerCount: _s111Layers.length,
+                    year: dataYear,
+                    org: dataOrg,
                 },
             });
             projectManager.addDataset(s111Dataset);
@@ -957,6 +995,7 @@
             }
             if (APP.timelinePanel && s111Dataset.s111Metadata.timeRange.max > 0) {
                 APP.timelinePanel.setTimeRange(s111Dataset.s111Metadata.timeRange);
+                _s111SetTimelineTitle();
                 APP.timelinePanel.show();
             }
 
@@ -1169,7 +1208,7 @@
 
                 // Create Dataset for the volume and add to ProjectManager
                 const volumeDataset = new Dataset({
-                    name: 'UU-P07',
+                    name: 'Prof. Wim Spakman - UU-P07',
                     dataSpec: DataSpec.VOLUMETRIC_3D,
                     dataSource: {
                         type: 'file',
@@ -1185,7 +1224,8 @@
                         },
                         valueRange: { min: -400, max: 400 },
                         unit: 'K',
-                        description: 'P-wave velocity anomalies (Prof. Spakman, UU-P07 model)'
+                        description: 'Mantle temperature anomalies derived from P-wave seismic tomography (Utrecht University). Temperature conversion provides more intuitive visualization of thermal structure than raw velocity perturbations.',
+                        group: 'CIESM C1',
                     },
                     visualization: {
                         visible: true,
@@ -2522,9 +2562,9 @@
             APP.gebcoDatasetId = gebcoDataset.id;
             log.info('GEBCO_2024 Dataset created:', gebcoDataset.id);
 
-            // Create vgg_smooth_Oct16 Dataset
+            // Create SWOT - VGGA 2025 Dataset (formerly vgg_smooth_Oct16)
             const vggDataset = new Dataset({
-                name: 'vgg_smooth_Oct16',
+                name: 'SWOT - VGGA 2025',
                 dataSpec: DataSpec.DEM_TILED,
                 dataSource: {
                     type: 'tiled',
@@ -2532,7 +2572,8 @@
                     tileFolder: 'data/vgg_smooth_Oct16_tile_lz4'
                 },
                 dataMetadata: {
-                    description: 'VGG smoothed elevation model (October 2016)'
+                    description: 'SWOT Satellite World Vertical Gradient of Gravity Anomaly (2025). Data provided by CNES / NASA.',
+                    group: 'CNES / NASA',
                 },
                 visualization: {
                     visible: false,
@@ -2556,6 +2597,7 @@
                 },
                 dataMetadata: {
                     description: 'Yelkouan shearwater GPS tracking data',
+                    group: 'CIESM HMS',
                 },
                 trackingMetadata: {
                     hierarchy: hierarchy,
@@ -2712,6 +2754,7 @@
                     // Show/hide timeline panel based on tracking visibility
                     if (APP.timelinePanel) {
                         if (visible) {
+                            APP.timelinePanel.setTitle('Timeline');
                             APP.timelinePanel.show();
                         } else {
                             APP.timelinePanel.hide();
@@ -2746,8 +2789,10 @@
                             if (ds?.s111Metadata?.timeRange?.max > 0) {
                                 APP.timelinePanel.setTimeRange(ds.s111Metadata.timeRange);
                             }
+                            _s111SetTimelineTitle();
                             APP.timelinePanel.show();
                         } else {
+                            APP.timelinePanel.setTitle('Timeline');
                             APP.timelinePanel.hide();
                         }
                     }
@@ -2775,6 +2820,8 @@
                         }
                     }
                 }
+                // Update timeline title to reflect the new visible period context
+                _s111SetTimelineTitle();
             });
 
             // Listen for new project
