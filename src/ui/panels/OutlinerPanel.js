@@ -333,6 +333,26 @@ export class OutlinerPanel {
                 color: #ff9f43;
             }
 
+            #outliner-tree .dataspec-s111::before {
+                content: '\\1F300';
+                color: #4fc3f7;
+            }
+
+            #outliner-tree .dataspec-s111-tier::before {
+                content: '\\1F4C1';
+                color: #4fc3f7;
+            }
+
+            #outliner-tree .dataspec-s111-period::before {
+                content: '\\1F4C5';
+                color: #81d4fa;
+            }
+
+            #outliner-tree .dataspec-s111-layer::before {
+                content: '\\2192';
+                color: inherit;
+            }
+
             #outliner-tree .dataspec-coastlines::before {
                 content: '\\2307';
                 color: #ffcc80;
@@ -474,6 +494,14 @@ export class OutlinerPanel {
                     return 'dataspec-dem-tiled';
                 } else if (node.data.dataSpec === DataSpec.TRACKING_DATA) {
                     return 'dataspec-tracking';
+                } else if (node.data.dataSpec === DataSpec.S111_CURRENT) {
+                    return 'dataspec-s111';
+                } else if (node.data.isS111Tier) {
+                    return 'dataspec-s111-tier';
+                } else if (node.data.isS111Period) {
+                    return 'dataspec-s111-period';
+                } else if (node.data.isS111Layer) {
+                    return 'dataspec-s111-layer';
                 } else if (node.data.dataSpec === DataSpec.COASTLINES) {
                     return 'dataspec-coastlines';
                 } else if (node.data.dataSpec === DataSpec.OVERLAY_2D) {
@@ -482,10 +510,19 @@ export class OutlinerPanel {
                 return 'dataspec-default';
             },
             activate: (event, data) => {
-                // Node activated (clicked)
+                // Node activated (clicked) — skip sub-nodes (metadata, country, individual, S-111 children)
                 const node = data.node;
-                if (node.data.datasetId && !node.data.isMetadata) {
-                    self._onDatasetSelected(node.data.datasetId);
+                const d = node.data;
+                if (
+                    d.datasetId &&
+                    !d.isMetadata &&
+                    !d.isCountry &&
+                    !d.isIndividual &&
+                    !d.isS111Tier &&
+                    !d.isS111Period &&
+                    !d.isS111Layer
+                ) {
+                    self._onDatasetSelected(d.datasetId);
                 }
             },
             renderNode: (event, data) => {
@@ -538,6 +575,45 @@ export class OutlinerPanel {
                         self._toggleCountryVisibility(node.data.datasetId, node.data.country);
                     });
 
+                    $span.find('.fancytree-title').after($toggle);
+                }
+
+                // S-111 tier toggle — shows/hides all periods in a tier
+                if (node.data.isS111Tier) {
+                    const isVisible = node.data.visible !== false;
+                    const $toggle = $(
+                        `<span class="outliner-visibility-toggle ${isVisible ? 'visible' : ''}" title="Toggle tier visibility">&#128065;</span>`
+                    );
+                    $toggle.on('click', (e) => {
+                        e.stopPropagation();
+                        self._toggleS111TierVisibility(node.data.datasetId, node.data.tierKey);
+                    });
+                    $span.find('.fancytree-title').after($toggle);
+                }
+
+                // S-111 period toggle — shows/hides all layers in a date period
+                if (node.data.isS111Period) {
+                    const isVisible = node.data.visible !== false;
+                    const $toggle = $(
+                        `<span class="outliner-visibility-toggle ${isVisible ? 'visible' : ''}" title="Toggle period visibility">&#128065;</span>`
+                    );
+                    $toggle.on('click', (e) => {
+                        e.stopPropagation();
+                        self._toggleS111PeriodVisibility(node.data.datasetId, node.data.tierKey, node.data.periodKey);
+                    });
+                    $span.find('.fancytree-title').after($toggle);
+                }
+
+                // S-111 individual layer toggle
+                if (node.data.isS111Layer) {
+                    const isVisible = node.data.visible !== false;
+                    const $toggle = $(
+                        `<span class="outliner-visibility-toggle ${isVisible ? 'visible' : ''}" title="Toggle layer visibility">&#128065;</span>`
+                    );
+                    $toggle.on('click', (e) => {
+                        e.stopPropagation();
+                        self._toggleS111LayerVisibility(node.data.datasetId, node.data.layerIndex);
+                    });
                     $span.find('.fancytree-title').after($toggle);
                 }
 
@@ -661,6 +737,9 @@ export class OutlinerPanel {
                 } else if (dataset.dataSpec === DataSpec.TRACKING_DATA) {
                     iconColor = '#ff9f43';
                     iconChar = '\u2708'; // Airplane symbol
+                } else if (dataset.dataSpec === DataSpec.S111_CURRENT) {
+                    iconColor = '#4fc3f7';
+                    iconChar = '\uD83C\uDF00'; // 🌀
                 } else if (dataset.dataSpec === DataSpec.COASTLINES) {
                     iconColor = '#ffcc80';
                     iconChar = '\u2307';
@@ -767,6 +846,7 @@ export class OutlinerPanel {
             [DataSpec.DEM_TILED]: 1,
             [DataSpec.DEM_3D]: 1,
             [DataSpec.TRACKING_DATA]: 2,
+            [DataSpec.S111_CURRENT]: 2.5,
             [DataSpec.VOLUMETRIC_3D]: 3,
             [DataSpec.OVERLAY_2D]: 4,
         };
@@ -795,6 +875,24 @@ export class OutlinerPanel {
                         visible: dataset.visualization.visible,
                     },
                     children: [...trackingChildren, ...metaChildren],
+                };
+            }
+
+            // Special handling for S-111 datasets — tier/period/layer hierarchy
+            if (dataset.dataSpec === DataSpec.S111_CURRENT && dataset.s111Metadata?.hierarchy) {
+                const s111Children = this._buildS111Children(dataset);
+                return {
+                    title: dataset.name,
+                    key: dataset.id,
+                    active: dataset.id === activeId,
+                    expanded: true,
+                    folder: true,
+                    data: {
+                        datasetId: dataset.id,
+                        dataSpec: dataset.dataSpec,
+                        visible: dataset.visualization.visible,
+                    },
+                    children: [...s111Children, ...metaChildren],
                 };
             }
 
@@ -906,6 +1004,191 @@ export class OutlinerPanel {
         }
 
         return countryNodes;
+    }
+
+    /**
+     * Build tier/period/layer hierarchy children for an S-111 dataset
+     * @param {Object} dataset - S-111 dataset
+     * @returns {Array} Tier/period/layer tree nodes
+     * @private
+     */
+    _buildS111Children(dataset) {
+        const hierarchy = dataset.s111Metadata.hierarchy;
+        const tierNodes = [];
+
+        for (const tierKey in hierarchy) {
+            const tier = hierarchy[tierKey];
+            const periodNodes = [];
+
+            for (const periodKey in tier.periods) {
+                const period = tier.periods[periodKey];
+                const layerNodes = period.layers.map((layer) => ({
+                    title: layer.areaCode || layer.name,
+                    key: `${dataset.id}_s111_${layer.layerIndex}`,
+                    data: {
+                        datasetId: dataset.id,
+                        isS111Layer: true,
+                        layerIndex: layer.layerIndex,
+                        visible: layer.visible !== false,
+                    },
+                }));
+
+                periodNodes.push({
+                    title: `${period.label} (${period.layers.length})`,
+                    key: `${dataset.id}_s111_period_${tierKey}_${periodKey}`,
+                    expanded: false,
+                    folder: true,
+                    data: {
+                        datasetId: dataset.id,
+                        isS111Period: true,
+                        tierKey,
+                        periodKey,
+                        visible: period.layers.some((l) => l.visible !== false),
+                    },
+                    children: layerNodes,
+                });
+            }
+
+            tierNodes.push({
+                title: `${tier.label} (${Object.keys(tier.periods).reduce((sum, pk) => sum + tier.periods[pk].layers.length, 0)})`,
+                key: `${dataset.id}_s111_tier_${tierKey}`,
+                expanded: false,
+                folder: true,
+                data: {
+                    datasetId: dataset.id,
+                    isS111Tier: true,
+                    tierKey,
+                    visible: Object.values(tier.periods).some((p) => p.layers.some((l) => l.visible !== false)),
+                },
+                children: periodNodes,
+            });
+        }
+
+        return tierNodes;
+    }
+
+    /**
+     * Toggle visibility for all layers in an S-111 tier
+     * @param {string} datasetId
+     * @param {string} tierKey
+     * @private
+     */
+    _toggleS111TierVisibility(datasetId, tierKey) {
+        const dataset = projectManager.getDataset(datasetId);
+        if (!dataset) return;
+        const tier = dataset.s111Metadata.hierarchy[tierKey];
+        if (!tier) return;
+
+        // Check current state — visible if ANY layer is visible
+        let anyVisible = false;
+        for (const pk in tier.periods) {
+            if (tier.periods[pk].layers.some((l) => l.visible !== false)) {
+                anyVisible = true;
+                break;
+            }
+        }
+        const newVisible = !anyVisible;
+
+        // Update all layers in this tier
+        for (const pk in tier.periods) {
+            for (const layer of tier.periods[pk].layers) {
+                layer.visible = newVisible;
+            }
+        }
+
+        // Emit event for prism-app.html to update meshes
+        eventBus.emit('s111:visibility:changed', { datasetId, tierKey, visible: newVisible });
+
+        // Update tree nodes
+        const tierNode = this.fancytree?.getNodeByKey(`${datasetId}_s111_tier_${tierKey}`);
+        if (tierNode) {
+            tierNode.data.visible = newVisible;
+            tierNode.visit((child) => {
+                child.data.visible = newVisible;
+                child.render(true);
+            });
+            tierNode.render(true);
+        }
+
+        log.info(`S-111 tier visibility: ${tierKey} -> ${newVisible}`);
+    }
+
+    /**
+     * Toggle visibility for all layers in an S-111 date period
+     * @param {string} datasetId
+     * @param {string} tierKey
+     * @param {string} periodKey
+     * @private
+     */
+    _toggleS111PeriodVisibility(datasetId, tierKey, periodKey) {
+        const dataset = projectManager.getDataset(datasetId);
+        if (!dataset) return;
+        const period = dataset.s111Metadata.hierarchy[tierKey]?.periods[periodKey];
+        if (!period) return;
+
+        const anyVisible = period.layers.some((l) => l.visible !== false);
+        const newVisible = !anyVisible;
+
+        for (const layer of period.layers) {
+            layer.visible = newVisible;
+        }
+
+        eventBus.emit('s111:visibility:changed', { datasetId, tierKey, periodKey, visible: newVisible });
+
+        // Update tree nodes
+        const periodNode = this.fancytree?.getNodeByKey(`${datasetId}_s111_period_${tierKey}_${periodKey}`);
+        if (periodNode) {
+            periodNode.data.visible = newVisible;
+            periodNode.visit((child) => {
+                child.data.visible = newVisible;
+                child.render(true);
+            });
+            periodNode.render(true);
+        }
+
+        log.info(`S-111 period visibility: ${tierKey}/${periodKey} -> ${newVisible}`);
+    }
+
+    /**
+     * Toggle visibility for a single S-111 layer
+     * @param {string} datasetId
+     * @param {number} layerIndex
+     * @private
+     */
+    _toggleS111LayerVisibility(datasetId, layerIndex) {
+        const dataset = projectManager.getDataset(datasetId);
+        if (!dataset) return;
+
+        // Find layer in hierarchy
+        let targetLayer = null;
+        for (const tierKey in dataset.s111Metadata.hierarchy) {
+            const tier = dataset.s111Metadata.hierarchy[tierKey];
+            for (const pk in tier.periods) {
+                for (const layer of tier.periods[pk].layers) {
+                    if (layer.layerIndex === layerIndex) {
+                        targetLayer = layer;
+                        break;
+                    }
+                }
+                if (targetLayer) break;
+            }
+            if (targetLayer) break;
+        }
+
+        if (!targetLayer) return;
+        const newVisible = !(targetLayer.visible !== false);
+        targetLayer.visible = newVisible;
+
+        eventBus.emit('s111:visibility:changed', { datasetId, layerIndex, visible: newVisible });
+
+        // Update tree node
+        const node = this.fancytree?.getNodeByKey(`${datasetId}_s111_${layerIndex}`);
+        if (node) {
+            node.data.visible = newVisible;
+            node.render(true);
+        }
+
+        log.info(`S-111 layer visibility: #${layerIndex} -> ${newVisible}`);
     }
 
     /**

@@ -241,7 +241,7 @@
             "./src/ui/DockManager.js":                       "./src/ui/DockManager.js?v=6",
             "./src/ui/mixins/DockablePanelMixin.js":        "./src/ui/mixins/DockablePanelMixin.js?v=9",
             "./src/ui/panels/TimelinePanel.js":             "./src/ui/panels/TimelinePanel.js?v=3",
-            "./src/ui/panels/OutlinerPanel.js":             "./src/ui/panels/OutlinerPanel.js?v=7",
+            "./src/ui/panels/OutlinerPanel.js":             "./src/ui/panels/OutlinerPanel.js?v=8",
             "./src/rendering/renderers/TrackingRenderer.js":"./src/rendering/renderers/TrackingRenderer.js?v=7",
             "./src/ui/panels/SpinoffPanel.js":              "./src/ui/panels/SpinoffPanel.js?v=14",
             "./src/app/ViewportManager.js":                 "./src/app/ViewportManager.js?v=1",
@@ -640,6 +640,7 @@
         // S-111 SURFACE CURRENT VISUALIZATION (animated vector arrows)
         // ====================================================================
         const _s111Layers = []; // track all active S-111 layers for cleanup + shared animation
+        APP.s111DatasetId = null; // ProjectManager dataset ID for current S-111 import
 
         // Live coordinate mappers — EXACT same pipeline as CoastlineRenderer._geoToNormalized:
         // normX = (lon - lonMin) / lonRange       → 0 at west, 1 at east
@@ -687,23 +688,86 @@
 
         function clearS111Layers() {
             for (const layer of _s111Layers) {
-                clearInterval(layer.interval);
                 APP.scene.remove(layer.mesh);
                 layer.mesh.geometry?.dispose();
                 layer.mesh.material?.dispose();
             }
             _s111Layers.length = 0;
             document.getElementById('s111-status')?.remove();
-        }
-
-        // Reposition all S-111 arrows when viewport changes (zoom/pan/keyboard)
-        function updateS111Positions() {
-            for (const layer of _s111Layers) {
-                layer.reposition();
+            // Remove dataset from ProjectManager
+            if (APP.s111DatasetId) {
+                projectManager.removeDataset(APP.s111DatasetId);
+                APP.s111DatasetId = null;
+            }
+            // Unregister from TimelineAnimator
+            if (APP._s111TimelineAdapter) {
+                APP.timelineAnimator?.unregisterRenderer(APP._s111TimelineAdapter);
+                APP._s111TimelineAdapter = null;
             }
         }
 
-        function visualizeS111(meta, speed, direction) {
+        // Reposition all VISIBLE S-111 arrows when viewport changes (zoom/pan/keyboard)
+        function updateS111Positions() {
+            for (const layer of _s111Layers) {
+                if (layer.mesh.visible) layer.reposition();
+            }
+        }
+
+        // ── S-111 filename parsing for Outliner grouping ──
+        // Filename: s111_111FR00_YYYYMMDD_YYYYMMDD_AREACODE_dcf2
+        // Tier: 2G* = Regional, 3GHIN*/3GHIO* = Coastal, 3GGIO* = Port/Channel
+        // Period: multi-day ranges (Jun 1-4, 5-8, 9-12), single-day = daily within period
+        function _s111ParseFilename(candidateName) {
+            // e.g. "s111_111FR00_20250601_20250604_3GHINB00_dcf2"
+            if (!candidateName || candidateName.split('_').length < 5) {
+                return { tierKey: 'other', tierLabel: 'Other', periodKey: 'unknown', periodLabel: 'Unknown', areaCode: '', startDate: '', endDate: '' };
+            }
+            const parts = candidateName.split('_');
+            // parts: [s111, 111FR00, startDate, endDate, areaCode, dcf2]
+            const startDate = parts[2] || '';
+            const endDate = parts[3] || '';
+            const areaCode = parts[4] || '';
+
+            // Determine tier
+            let tierKey, tierLabel;
+            if (areaCode.startsWith('2G')) {
+                tierKey = 'regional';
+                tierLabel = 'Regional Overview';
+            } else if (areaCode.startsWith('3GHIN') || areaCode.startsWith('3GHIO')) {
+                tierKey = 'coastal';
+                tierLabel = 'Coastal Tiles';
+            } else if (areaCode.startsWith('3GGIO')) {
+                tierKey = 'port';
+                tierLabel = 'Port/Channel Detail';
+            } else {
+                tierKey = 'other';
+                tierLabel = 'Other';
+            }
+
+            // Determine date period — use the end date to group multi-day forecasts
+            let periodKey, periodLabel;
+            if (endDate <= '20250604') {
+                periodKey = 'jun1_4';
+                periodLabel = 'Jun 1-4';
+            } else if (endDate <= '20250608') {
+                periodKey = 'jun5_8';
+                periodLabel = 'Jun 5-8';
+            } else {
+                periodKey = 'jun9_12';
+                periodLabel = 'Jun 9-12';
+            }
+            // Single-day files (start == end) belong to the period containing that date
+            if (startDate === endDate) {
+                const day = parseInt(startDate.slice(6, 8));
+                if (day <= 4) { periodKey = 'jun1_4'; periodLabel = 'Jun 1-4'; }
+                else if (day <= 8) { periodKey = 'jun5_8'; periodLabel = 'Jun 5-8'; }
+                else { periodKey = 'jun9_12'; periodLabel = 'Jun 9-12'; }
+            }
+
+            return { tierKey, tierLabel, periodKey, periodLabel, areaCode, startDate, endDate };
+        }
+
+        function visualizeS111(meta, speed, direction, candidateName) {
             const { nLon, nLat } = meta.grid;
             const steps = meta.time.steps;
             const frameSize = nLon * nLat;
@@ -732,7 +796,8 @@
 
             const mat = new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.85 });
             const lines = new THREE.LineSegments(geom, mat);
-            lines.name = 's111-currents-' + _s111Layers.length;
+            const layerIndex = _s111Layers.length;
+            lines.name = 's111-currents-' + layerIndex;
             APP.scene.add(lines);
 
             let currentStep = 0;
@@ -789,21 +854,39 @@
 
             redraw();
 
-            const intervalMs = Math.max(80, (meta.time.intervalSeconds * 1000) / 10);
-            const interval = setInterval(() => {
-                currentStep = (currentStep + 1) % steps;
-                redraw();
-            }, intervalMs);
+            // Parse filename for Outliner grouping
+            const parsed = _s111ParseFilename(candidateName || '');
 
             _s111Layers.push({
-                mesh: lines, interval,
+                mesh: lines, steps,
                 geoBounds: { west, east, south, north },
                 reposition: redraw,
+                setStep(step) { currentStep = step; redraw(); },
+                layerIndex,
+                candidateName: candidateName || '',
+                parsed,
+                meta,
             });
-            log.info(`S-111 layer added: ${count} arrows, ${steps} steps`);
+            log.info(`S-111 layer added: ${count} arrows, ${steps} steps (${parsed.tierKey}/${parsed.periodKey})`);
         }
 
-        function finalizeS111Import() {
+        /**
+         * S-111 Timeline adapter — implements setProgress() for TimelineAnimator
+         * Maps 0-1 progress to time steps across all visible layers.
+         */
+        function _createS111TimelineAdapter() {
+            return {
+                setProgress(progress) {
+                    for (const layer of _s111Layers) {
+                        if (!layer.mesh.visible) continue;
+                        const step = Math.min(Math.floor(progress * layer.steps), layer.steps - 1);
+                        layer.setStep(step);
+                    }
+                },
+            };
+        }
+
+        function finalizeS111Import(results) {
             if (_s111Layers.length === 0) return;
 
             // Compute combined geographic bounds
@@ -815,6 +898,67 @@
                 geoN = Math.max(geoN, l.geoBounds.north);
             }
             log.info(`S-111 geo bounds: lon [${geoW.toFixed(3)}, ${geoE.toFixed(3)}], lat [${geoS.toFixed(3)}, ${geoN.toFixed(3)}]`);
+
+            // ── Build Outliner hierarchy ──
+            const hierarchy = {};
+            for (const layer of _s111Layers) {
+                const { tierKey, tierLabel, periodKey, periodLabel, areaCode } = layer.parsed;
+                if (!hierarchy[tierKey]) {
+                    hierarchy[tierKey] = { label: tierLabel, periods: {} };
+                }
+                if (!hierarchy[tierKey].periods[periodKey]) {
+                    hierarchy[tierKey].periods[periodKey] = { label: periodLabel, layers: [] };
+                }
+                hierarchy[tierKey].periods[periodKey].layers.push({
+                    layerIndex: layer.layerIndex,
+                    name: layer.candidateName,
+                    areaCode,
+                    visible: layer.mesh.visible,
+                });
+            }
+
+            // ── Compute time range from first/last timestamps across all layers ──
+            let timeMin = Infinity, timeMax = -Infinity;
+            for (const layer of _s111Layers) {
+                if (layer.meta.time.first) {
+                    // Parse ISO-ish format: "20250601T000000Z"
+                    const t = Date.parse(layer.meta.time.first.replace(/(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z/, '$1-$2-$3T$4:$5:$6Z'));
+                    if (!isNaN(t)) timeMin = Math.min(timeMin, t);
+                }
+                if (layer.meta.time.last) {
+                    const t = Date.parse(layer.meta.time.last.replace(/(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z/, '$1-$2-$3T$4:$5:$6Z'));
+                    if (!isNaN(t)) timeMax = Math.max(timeMax, t);
+                }
+            }
+
+            // ── Create Dataset in ProjectManager ──
+            const s111Dataset = new Dataset({
+                name: 'IHO S-111 Surface Currents',
+                dataSpec: DataSpec.S111_CURRENT,
+                dataSource: { type: 'folder', format: 's111' },
+                dataMetadata: {
+                    description: `${_s111Layers.length} layers, Brittany coast`,
+                    bounds: { lon: [geoW, geoE], lat: [geoS, geoN] },
+                },
+                visualization: { visible: true, projection: 'planar' },
+                s111Metadata: {
+                    hierarchy,
+                    timeRange: { min: isFinite(timeMin) ? timeMin : 0, max: isFinite(timeMax) ? timeMax : 0 },
+                    layerCount: _s111Layers.length,
+                },
+            });
+            projectManager.addDataset(s111Dataset);
+            APP.s111DatasetId = s111Dataset.id;
+
+            // ── Timeline integration ──
+            if (APP.timelineAnimator) {
+                APP._s111TimelineAdapter = _createS111TimelineAdapter();
+                APP.timelineAnimator.registerRenderer(APP._s111TimelineAdapter);
+            }
+            if (APP.timelinePanel && s111Dataset.s111Metadata.timeRange.max > 0) {
+                APP.timelinePanel.setTimeRange(s111Dataset.s111Metadata.timeRange);
+                APP.timelinePanel.show();
+            }
 
             // Status overlay with "Go to" button
             document.getElementById('s111-status')?.remove();
@@ -850,13 +994,13 @@
             statusDiv.appendChild(goBtn);
 
             const closeBtn = document.createElement('button');
-            closeBtn.textContent = '×';
+            closeBtn.textContent = '\u00d7';
             closeBtn.style.cssText = 'background:none;border:none;color:#888;cursor:pointer;font-size:14px;padding:0 4px;';
             closeBtn.addEventListener('click', () => statusDiv.remove());
             statusDiv.appendChild(closeBtn);
 
             document.body.appendChild(statusDiv);
-            log.info(`S-111 import complete: ${_s111Layers.length} layers`);
+            log.info(`S-111 import complete: ${_s111Layers.length} layers, dataset ${s111Dataset.id}`);
         }
 
         // ====================================================================
@@ -1971,12 +2115,12 @@
                         if (r.meta?.format === 's102') {
                             visualizeS102(r.meta, r.data);
                         } else if (r.meta?.format === 's111') {
-                            visualizeS111(r.meta, r.speed, r.direction);
+                            visualizeS111(r.meta, r.speed, r.direction, r.candidate?.name);
                         }
                     }
 
-                    // Finalize: center camera on all S-111 layers once
-                    if (hasS111) finalizeS111Import();
+                    // Finalize: create dataset, Outliner entry, Timeline binding
+                    if (hasS111) finalizeS111Import(results);
                 }
             });
             APP.dockManager.registerPanel(APP.dataImportPanel);
@@ -2494,6 +2638,8 @@
                     if (APP.trackingRenderer && APP.trackingRenderer.root) {
                         APP.trackingRenderer.root.visible = false;
                     }
+                    // Clear S-111 layers
+                    clearS111Layers();
                     if (APP.timelinePanel) {
                         APP.timelinePanel.hide();
                     }
@@ -2572,6 +2718,62 @@
                         }
                     }
                     log.info('Yelkouan Tracking visibility changed:', visible);
+                }
+
+                // Handle S-111 Surface Current visibility
+                if (datasetId === APP.s111DatasetId && _s111Layers.length > 0) {
+                    if (visible) {
+                        // Re-show: respect per-layer visibility flags from hierarchy
+                        const ds = projectManager.getDataset(APP.s111DatasetId);
+                        const hier = ds?.s111Metadata?.hierarchy;
+                        if (hier) {
+                            for (const tk in hier) {
+                                for (const pk in hier[tk].periods) {
+                                    for (const li of hier[tk].periods[pk].layers) {
+                                        const layer = _s111Layers[li.layerIndex];
+                                        if (layer) layer.mesh.visible = li.visible !== false;
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        for (const layer of _s111Layers) layer.mesh.visible = false;
+                    }
+                    // Show/hide timeline panel based on S-111 visibility
+                    if (APP.timelinePanel) {
+                        if (visible) {
+                            const ds = projectManager.getDataset(APP.s111DatasetId);
+                            if (ds?.s111Metadata?.timeRange?.max > 0) {
+                                APP.timelinePanel.setTimeRange(ds.s111Metadata.timeRange);
+                            }
+                            APP.timelinePanel.show();
+                        } else {
+                            APP.timelinePanel.hide();
+                        }
+                    }
+                    log.info('S-111 visibility changed:', visible);
+                }
+            });
+
+            // Handle S-111 sub-layer visibility changes (from Outliner tier/period/layer toggles)
+            eventBus.on('s111:visibility:changed', ({ datasetId, tierKey, periodKey, layerIndex, visible }) => {
+                if (layerIndex !== undefined) {
+                    // Single layer toggle
+                    const layer = _s111Layers[layerIndex];
+                    if (layer) layer.mesh.visible = visible;
+                } else {
+                    // Tier or period toggle — sync mesh visibility from hierarchy metadata
+                    const ds = projectManager.getDataset(datasetId);
+                    if (!ds) return;
+                    const hier = ds.s111Metadata.hierarchy;
+                    for (const tk in hier) {
+                        for (const pk in hier[tk].periods) {
+                            for (const layerInfo of hier[tk].periods[pk].layers) {
+                                const layer = _s111Layers[layerInfo.layerIndex];
+                                if (layer) layer.mesh.visible = layerInfo.visible !== false;
+                            }
+                        }
+                    }
                 }
             });
 

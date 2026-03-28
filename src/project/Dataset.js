@@ -20,6 +20,7 @@ export const DataSpec = {
     DEM_TILED: 'Tiled DEM', // Tiled DEM with streaming
     TRACKING_DATA: 'Tracking Data', // GPS/tracking trajectory data
     COASTLINES: 'Coastlines', // 2D overlay coastline data
+    S111_CURRENT: 'S-111 Current', // IHO S-111 surface current arrows
     OVERLAY_2D: '2D Overlay', // Generic 2D overlay (future)
 };
 
@@ -127,6 +128,14 @@ export class Dataset {
             ...options.trackingMetadata,
         };
 
+        // S-111 surface current metadata (for S111_CURRENT type)
+        this.s111Metadata = {
+            hierarchy: {}, // { tierKey: { label, periods: { periodKey: { label, layers: [] } } } }
+            timeRange: { min: 0, max: 0 },
+            layerCount: 0,
+            ...options.s111Metadata,
+        };
+
         // Comparison settings for curtain comparison
         this.comparison = {
             enabled: false,
@@ -203,6 +212,18 @@ export class Dataset {
                         { value: 'points', label: 'Points Only' },
                         { value: 'fatlines', label: 'Fat Lines' },
                     ],
+                    projections: [{ value: 'planar', label: 'Planar' }],
+                    supportsClipping: false,
+                    supportsLasso: false,
+                    supportsTrilinear: false,
+                    supportsLighting: false,
+                    supportsAnimation: true,
+                    supportsTimeline: true,
+                    supportsHierarchy: true,
+                };
+            case DataSpec.S111_CURRENT:
+                return {
+                    renderModes: [{ value: 'arrows', label: 'Vector Arrows' }],
                     projections: [{ value: 'planar', label: 'Planar' }],
                     supportsClipping: false,
                     supportsLasso: false,
