@@ -70,6 +70,7 @@ export class ViewportManager {
         const APP = this.APP;
         APP.fractionalOffsetX = 0.0;
         APP.fractionalOffsetY = 0.0;
+        APP._zoomCenter = null; // new viewport resets zoom center
 
         const x0 = this.lonToX(lonMin);
         const x1 = this.lonToX(lonMax);
@@ -203,17 +204,41 @@ export class ViewportManager {
      */
     zoomViewport(factor) {
         const APP = this.APP;
-        const centerX = APP.sourceRegion.offsetX + APP.sourceRegion.sizeX / 2;
-        const centerY = APP.sourceRegion.offsetY + APP.sourceRegion.sizeY / 2;
+
+        // Use stored zoom center if available (survives offset clamping),
+        // otherwise compute from current viewport. Panning resets this.
+        if (!APP._zoomCenter) {
+            APP._zoomCenter = {
+                x: APP.sourceRegion.offsetX + APP.sourceRegion.sizeX / 2,
+                y: APP.sourceRegion.offsetY + APP.sourceRegion.sizeY / 2,
+            };
+        }
+        const cx = APP._zoomCenter.x;
+        const cy = APP._zoomCenter.y;
+
+        // Preserve current aspect ratio through zoom
+        const aspect = APP.sourceRegion.sizeX / APP.sourceRegion.sizeY;
 
         let newSizeX = Math.round(APP.sourceRegion.sizeX * factor);
         let newSizeY = Math.round(APP.sourceRegion.sizeY * factor);
 
+        // Clamp both axes
         newSizeX = Math.max(8, Math.min(APP.WORLD_SIZE.x, newSizeX));
         newSizeY = Math.max(8, Math.min(APP.WORLD_SIZE.y, newSizeY));
 
-        let newOffsetX = Math.round(centerX - newSizeX / 2);
-        let newOffsetY = Math.round(centerY - newSizeY / 2);
+        // Re-enforce aspect ratio after clamping (let the tighter clamp win)
+        const actualAspect = newSizeX / newSizeY;
+        if (Math.abs(actualAspect - aspect) > 0.01) {
+            if (actualAspect > aspect) {
+                newSizeX = Math.round(newSizeY * aspect);
+            } else {
+                newSizeY = Math.round(newSizeX / aspect);
+            }
+        }
+
+        // Center on the stored zoom center, then clamp offset to world bounds
+        let newOffsetX = Math.round(cx - newSizeX / 2);
+        let newOffsetY = Math.round(cy - newSizeY / 2);
 
         newOffsetX = Math.max(0, Math.min(APP.WORLD_SIZE.x - newSizeX, newOffsetX));
         newOffsetY = Math.max(0, Math.min(APP.WORLD_SIZE.y - newSizeY, newOffsetY));
@@ -228,7 +253,7 @@ export class ViewportManager {
         APP.fractionalOffsetX = 0;
         APP.fractionalOffsetY = 0;
 
-        log.info('Zoom applied:', { factor, size: [newSizeX, newSizeY] });
+        log.info('Zoom applied:', { factor, size: [newSizeX, newSizeY], aspect: aspect.toFixed(2) });
     }
 
     // ====================================================================
@@ -259,18 +284,22 @@ export class ViewportManager {
         if (APP.keys['ArrowRight']) {
             APP.fractionalOffsetX += APP.moveSpeed;
             APP.keys['ArrowRight'] = false;
+            APP._zoomCenter = null; // panning resets zoom center
         }
         if (APP.keys['ArrowLeft']) {
             APP.fractionalOffsetX -= APP.moveSpeed;
             APP.keys['ArrowLeft'] = false;
+            APP._zoomCenter = null;
         }
         if (APP.keys['ArrowUp']) {
             APP.fractionalOffsetY += APP.moveSpeed;
             APP.keys['ArrowUp'] = false;
+            APP._zoomCenter = null;
         }
         if (APP.keys['ArrowDown']) {
             APP.fractionalOffsetY -= APP.moveSpeed;
             APP.keys['ArrowDown'] = false;
+            APP._zoomCenter = null;
         }
 
         if (Math.abs(APP.fractionalOffsetX) >= 1.0) {
