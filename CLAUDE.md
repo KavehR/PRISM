@@ -129,6 +129,13 @@ Automated tests verify structural correctness (folders, controls, panels exist w
 - **Dataset names**: "Prof. Wim Spakman - UU-P07" (volume), "SWOT - VGGA 2025" (DEM), "Yelkouan Tracking" (tracking), "IHO S-100" (S-111 currents)
 - **Zoom behavior**: `ViewportManager.zoomViewport()` preserves ROI aspect ratio after clamping and stores `_zoomCenter` so zoom-out/zoom-in returns to the same location. Panning and `setViewportFromGeo` clear the stored center.
 
+## Coastlines HD Tile Pyramid
+- `tools/coastline_tiles.py` — Converts OSM shapefile (870K features, 1.3GB) into JSON tile pyramid
+- `data/CoastlinesHD/tiles/{z}/{x}/{y}.json` — 18,295 tiles, z0-z9, Douglas-Peucker simplification per zoom
+- Tile scheme: lon tiles = 2^z, lat tiles = 2^(z-1), each tile is a JSON array of linestrings
+- z0-2 tiles are large (30-60MB) — browser should use existing `coastlines.json` for overview, HD tiles for z3+
+- Browser-side loader + Outliner integration: TODO
+
 ## DEM Renderer
 - `src/rendering/renderers/DEMTileRenderer.js` — All DEM shader and renderer logic
 - `prism-app.html` — Visibility wiring, planar scale fix, cache busters
