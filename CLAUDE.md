@@ -127,6 +127,7 @@ Automated tests verify structural correctness (folders, controls, panels exist w
 - **Cache busting**: Centralized via `<script type="importmap">` in `<head>` of prism-app.html. Bump version numbers there (not in import statements).
 - **Outliner groups**: Datasets with `dataMetadata.group` are nested under a group folder in the Outliner. Known groups: "CIESM C1" (globe), "CNES / NASA" (satellite), "CIESM HMS" (bird). Group icons mapped in `OutlinerPanel._buildTreeData()`.
 - **Dataset names**: "Prof. Wim Spakman - UU-P07" (volume), "SWOT - VGGA 2025" (DEM), "Yelkouan Tracking" (tracking), "IHO S-100" (S-111 currents)
+- **Zoom behavior**: `ViewportManager.zoomViewport()` preserves ROI aspect ratio after clamping and stores `_zoomCenter` so zoom-out/zoom-in returns to the same location. Panning and `setViewportFromGeo` clear the stored center.
 
 ## DEM Renderer
 - `src/rendering/renderers/DEMTileRenderer.js` — All DEM shader and renderer logic
