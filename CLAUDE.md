@@ -156,6 +156,7 @@ Automated tests verify structural correctness (folders, controls, panels exist w
 - **Coordinate pipeline**: MUST match CoastlineRenderer: `normX = (lon - lonMin) / lonRange`, `normY = (latMax - lat) / latRange` (inverted!), then `(norm - 0.5) * scale`
 - **Filename parsing**: `_s111ParseFilename()` extracts tier + period from `s111_111FR00_START_END_AREACODE_dcf2` pattern (hardcoded for June 2025 IHO data)
 - **Screen-space arrows**: Fixed 15px size via `worldPerPx = f(distToArrowGridCenter)` — MUST use distance to arrows, not orbit target. Render loop calls `updateS111Positions()` every frame for camera tracking.
+- **Motion trails**: Curved wake behind each arrow using direction history ring buffer (4 slots). ShaderMaterial with per-vertex alpha (depthTest:false, renderOrder:999). "Motion Trails" slider in Timeline panel: 0-200px (10x).
 - **Auto-load**: One S-111 file auto-loads during init for dev testing (after `autoLoadTestData()`)
 - **Visibility events**: `s111:visibility:changed` for sub-layer toggles, `dataset:visibility:changed` for top-level
 - Dataset ID stored as `APP.s111DatasetId`
