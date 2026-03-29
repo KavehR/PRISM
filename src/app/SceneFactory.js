@@ -20,7 +20,7 @@ const log = createLogger('SceneFactory');
 const DEFAULTS = {
     background: 0x0a0a15,
     fov: 60,
-    near: 0.001,
+    near: 0.005,
     far: 100,
     cameraPosition: [2, 1.5, 2],
     frustumSize: 2,

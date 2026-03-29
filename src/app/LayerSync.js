@@ -13,7 +13,7 @@ const log = createLogger('LayerSync');
 
 /** Y positions for DEM layers */
 const GEBCO_Y = 0.251;
-const VGG_Y = -0.26;
+const VGG_Y = 0.252; // just above GEBCO, both above volume top (0.25)
 
 export class LayerSync {
     /**

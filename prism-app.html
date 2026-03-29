@@ -269,7 +269,7 @@
             "./src/app/GradientManager.js":                 "./src/app/GradientManager.js?v=4",
             "./src/app/CornerLabels.js":                    "./src/app/CornerLabels.js?v=1",
             "./src/app/AppInitializer.js":                  "./src/app/AppInitializer.js?v=5",
-            "./src/app/LayerSync.js":                       "./src/app/LayerSync.js?v=1"
+            "./src/app/LayerSync.js":                       "./src/app/LayerSync.js?v=3"
         }
     }
     </script>
@@ -2536,9 +2536,9 @@
                 APP.demRendererVGG._baseRescaleY = 0.005;
                 APP.demRendererVGG._baseSphericalRescaleY = 0.000005;
 
-                // Center on Cyprus area at zoom level 8 for better resolution
-                APP.demRendererVGG.centerOnLatLon(34.5, 33.0, 8);
-                APP.demRendererVGG._userZoom = 8;
+                // Center on Cyprus area — VGG tiles go up to zoom 7 (not 8 like GEBCO)
+                APP.demRendererVGG.centerOnLatLon(34.5, 33.0, 7);
+                APP.demRendererVGG._userZoom = 7;
                 // Hide mesh until first onDEMTilesRendered (prevents Firefox position jump)
                 if (APP.demRendererVGG.planeMesh) APP.demRendererVGG.planeMesh.visible = false;
 
@@ -3216,6 +3216,43 @@
                 }
                 // Update timeline title to reflect the new visible period context
                 _s111SetTimelineTitle();
+            });
+
+            // Listen for dataset render order changes (Outliner drag-and-drop)
+            eventBus.on('dataset:render-order', ({ orderedIds }) => {
+                // Map dataset IDs to their Three.js root objects
+                const idToRoot = {};
+                if (APP.volumeDatasetId && APP.volumeRenderer?.root) idToRoot[APP.volumeDatasetId] = APP.volumeRenderer.root;
+                if (APP.coastlineDatasetId && APP.coastlineRenderer?.root) idToRoot[APP.coastlineDatasetId] = APP.coastlineRenderer.root;
+                if (APP.coastlineHDDatasetId && APP.coastlineTileRenderer?.root) idToRoot[APP.coastlineHDDatasetId] = APP.coastlineTileRenderer.root;
+                if (APP.gebcoDatasetId && APP.demRendererGEBCO?.root) idToRoot[APP.gebcoDatasetId] = APP.demRendererGEBCO.root;
+                if (APP.vggDatasetId && APP.demRendererVGG?.root) idToRoot[APP.vggDatasetId] = APP.demRendererVGG.root;
+                if (APP.trackingDatasetId && APP.trackingRenderer?.root) idToRoot[APP.trackingDatasetId] = APP.trackingRenderer.root;
+                // S-111 layers (all share same dataset ID)
+                if (APP.s111DatasetId) {
+                    idToRoot[APP.s111DatasetId] = { _s111: true };
+                }
+
+                // Top of tree = highest renderOrder (drawn on top)
+                const total = orderedIds.length;
+                orderedIds.forEach((id, i) => {
+                    const order = (total - i) * 100; // top=N*100, bottom=100
+                    const root = idToRoot[id];
+                    if (!root) return;
+
+                    if (root._s111) {
+                        // S-111: set on all layer meshes
+                        for (const layer of _s111Layers) {
+                            layer.mesh.renderOrder = order;
+                        }
+                    } else {
+                        // Standard renderer: propagate to root and all children
+                        root.renderOrder = order;
+                        root.traverse(child => { child.renderOrder = order; });
+                    }
+                });
+
+                log.info('Render order updated from Outliner drag:', orderedIds.length, 'datasets');
             });
 
             // Listen for new project

@@ -139,6 +139,11 @@ export class OutlinerPanel {
             outline: none;
         `;
         this.searchInput.addEventListener('input', () => this._onSearch());
+        this.searchInput.addEventListener('dragover', (e) => e.preventDefault());
+        this.searchInput.addEventListener('drop', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+        });
         this.searchInput.addEventListener('focus', () => {
             this.searchInput.style.borderColor = '#4fc3f7';
         });
@@ -449,14 +454,32 @@ export class OutlinerPanel {
                 background: rgba(79, 195, 247, 0.1);
             }
 
-            #outliner-tree .fancytree-drop-after::after,
+            #outliner-tree li {
+                position: relative;
+            }
+
             #outliner-tree .fancytree-drop-before::before {
                 content: '';
                 position: absolute;
                 left: 0;
                 right: 0;
+                top: 0;
                 height: 2px;
                 background: #4fc3f7;
+                z-index: 10;
+                pointer-events: none;
+            }
+
+            #outliner-tree .fancytree-drop-after::after {
+                content: '';
+                position: absolute;
+                left: 0;
+                right: 0;
+                bottom: 0;
+                height: 2px;
+                background: #4fc3f7;
+                z-index: 10;
+                pointer-events: none;
             }
 
             /* Match indicator for search */
@@ -649,14 +672,25 @@ export class OutlinerPanel {
                 preventRecursion: true,
                 preventVoidMoves: true,
                 dragStart: (node, data) => {
-                    // Allow dragging root dataset folders to reorder
-                    return !!node.data.datasetId && !node.data.isMetadata;
+                    // Allow dragging top-level nodes (groups or root datasets) for render order
+                    if (node.data.isMetadata) return false;
+                    return node.getLevel() === 1; // only top-level tree nodes
                 },
                 dragEnter: (node, data) => {
-                    // Allow reordering between root dataset folders
-                    return node.data.datasetId ? ['before', 'after'] : false;
+                    if (node.getLevel() !== 1) return false;
+                    if (node.data.isMetadata) return false;
+                    if (data.otherNode === node) return false;
+                    return ['before', 'after'];
+                },
+                dragOver: () => {
+                    // Clear stale indicators from ALL nodes, fancytree re-applies to current target
+                    self._clearDropClasses();
+                },
+                dragEnd: () => {
+                    self._clearDropClasses();
                 },
                 dragDrop: (node, data) => {
+                    self._clearDropClasses();
                     // Handle reorder
                     self._onDatasetReorder(data.otherNode, node, data.hitMode);
                 },
@@ -1433,9 +1467,15 @@ export class OutlinerPanel {
      * @param {string} hitMode - 'before', 'after', or 'over'
      * @private
      */
+    _clearDropClasses() {
+        const tree = this.panel?.querySelector('#outliner-tree');
+        if (!tree) return;
+        tree.querySelectorAll('.fancytree-drop-before, .fancytree-drop-after, .fancytree-drop-target').forEach((el) => {
+            el.classList.remove('fancytree-drop-before', 'fancytree-drop-after', 'fancytree-drop-target');
+        });
+    }
+
     _onDatasetReorder(sourceNode, targetNode, hitMode) {
-        // For now, just log the reorder attempt
-        // Full implementation would update ProjectManager's dataset order
         log.info('Dataset reorder:', {
             source: sourceNode.title,
             target: targetNode.title,
@@ -1448,6 +1488,22 @@ export class OutlinerPanel {
         } else {
             sourceNode.moveTo(targetNode, hitMode);
         }
+
+        // Gather new render order: collect dataset IDs per top-level node (top to bottom)
+        const tree = this.tree;
+        if (!tree) return;
+        const orderedIds = [];
+        for (const topNode of tree.getRootNode().children || []) {
+            // Collect all datasetIds under this top-level node
+            if (topNode.data.datasetId) {
+                orderedIds.push(topNode.data.datasetId);
+            }
+            topNode.visit((child) => {
+                if (child.data.datasetId) orderedIds.push(child.data.datasetId);
+            });
+        }
+        log.info('New render order (top→bottom):', orderedIds.length, 'datasets');
+        eventBus.emit('dataset:render-order', { orderedIds });
     }
 
     /**
