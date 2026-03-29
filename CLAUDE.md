@@ -60,7 +60,7 @@ Automated tests verify structural correctness (folders, controls, panels exist w
 - Import Data (File > Import Data or Ctrl+I) with `data/sat_world.bin`
 - Outliner panel (1 or Ctrl+Shift+1) for dataset management
 - History panel (2 or Ctrl+Shift+2) for undo/redo
-- Performance Monitor (3 or Ctrl+Shift+3), ERDDAP Connector (4 or Ctrl+Shift+4), Gradient Editor (5 or Ctrl+Shift+5)
+- Performance Monitor (3 or Ctrl+Shift+3), ERDDAP Connector (4 or Ctrl+Shift+4), Gradient Editor (5 or Ctrl+Shift+5), Data Analysis (6 or Ctrl+Shift+6)
 - Panel shortcuts use `e.code` (physical key) — both alpha and numpad digits work
 - Plain digit shortcuts are skipped in input fields; Ctrl+Shift always fires
 - NEVER use F-keys or Ctrl+H for shortcuts — they conflict with browser defaults (F5=reload, Ctrl+H=history)
@@ -83,6 +83,7 @@ Automated tests verify structural correctness (folders, controls, panels exist w
 - `src/ui/panels/SpinoffPanel.js` - Create Spin-off dialog (Phase 5: precision controls)
 - `src/ui/panels/TimelinePanel.js` - Animation timeline (dockable, auto-docks bottom)
 - `src/ui/panels/ERDDAPConnectorPanel.js` - ERDDAP server browser panel
+- `src/ui/panels/DataAnalysisPanel.js` - Sting Ray-Probe Profiler (volume/DEM depth sampling)
 - `src/data/loaders/ERDDAPLoader.js` - ERDDAP API client
 - `playwright.config.mjs` - Test configuration
 - `tests/fixtures/prism-app.fixture.mjs` - Shared test fixture
@@ -161,6 +162,16 @@ Automated tests verify structural correctness (folders, controls, panels exist w
 - **Auto-load**: One S-111 file auto-loads during init for dev testing (after `autoLoadTestData()`)
 - **Visibility events**: `s111:visibility:changed` for sub-layer toggles, `dataset:visibility:changed` for top-level
 - Dataset ID stored as `APP.s111DatasetId`
+
+## Data Analysis Panel (Sting Ray-Probe Profiler)
+- `src/ui/panels/DataAnalysisPanel.js` — Dockable panel, shortcut `6`, Windows > Data Analysis
+- **Hover mode**: raycasts volume mesh (entry+exit), marches through 3D texture CPU-side (Float32Array `z*W*H + y*W + x`), displays 1D depth profile in canvas graph colored by gradient texture
+- **Click mode**: pins persistent "sting" lines through volume — `THREE.Line` with `depthTest:false, depthWrite:false, renderOrder:9999` (always visible through volume shader)
+- **CSS2DObject labels**: "Sting N" at exit point of each line, curve labels in canvas graph
+- **Physical units**: volume values converted via `getVolumeUnitInfo(APP)` → dataset `valueRange` metadata (default -400..+400K); DEM values in meters (raw elevation)
+- **DEM sampling**: falls back to `DEMTileRenderer.currentAssembledData` via UV hit on `planeMesh`
+- **Performance**: pre-allocated Matrix4/Vector3, rAF-throttled graph redraws, inline lerp
+- `APP.dataAnalysisPanel` — panel instance on APP object
 
 ## Spin-off Pipeline
 - Phases 1-5: DONE. Metadata-only architecture with precision per-dataset controls.
