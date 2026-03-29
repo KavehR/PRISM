@@ -41,6 +41,6 @@ test.describe('App Loads', () => {
 
     test('projectManager accessible via window', async ({ prismPage: page }) => {
         const count = await page.evaluate(() => projectManager.getAllDatasets().length);
-        expect(count).toBe(6);
+        expect(count).toBe(7); // 6 base + 1 auto-loaded S-111
     });
 });

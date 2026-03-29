@@ -232,7 +232,7 @@
             "three": "./libs/three.js-master/build/three.module.min.js",
             "three/addons/": "./libs/three.js-master/examples/jsm/",
             "./src/ui/components/ControlPanel.js":        "./src/ui/components/ControlPanel.js?v=8",
-            "./src/ui/components/PerformanceMonitor.js":  "./src/ui/components/PerformanceMonitor.js?v=5",
+            "./src/ui/components/PerformanceMonitor.js":  "./src/ui/components/PerformanceMonitor.js?v=6",
             "./src/rendering/renderers/VolumeRenderer.js":"./src/rendering/renderers/VolumeRenderer.js?v=17",
             "./src/ui/tools/LassoTool.js":                "./src/ui/tools/LassoTool.js?v=42",
             "./src/rendering/renderers/DEMTileRenderer.js":"./src/rendering/renderers/DEMTileRenderer.js?v=37",
@@ -533,6 +533,24 @@
                 // Auto-load test data
                 await autoLoadTestData();
 
+                // DEBUG: auto-load one S-111 file for testing screen-space arrows
+                try {
+                    const s111File = 's111_111FR00_20250601_20250601_2GFIO000_dcf2';
+                    const [s111Meta, s111Buf] = await Promise.all([
+                        fetch('data/IHO/converted/' + s111File + '.json').then(r => r.json()),
+                        fetch('data/IHO/converted/' + s111File + '.bin').then(r => r.arrayBuffer())
+                    ]);
+                    const f32 = new Float32Array(s111Buf);
+                    const frameSize = s111Meta.grid.nLon * s111Meta.grid.nLat;
+                    const steps = s111Meta.time.steps;
+                    const spd = f32.subarray(0, steps * frameSize);
+                    const dir = f32.subarray(steps * frameSize);
+                    clearS111Layers();
+                    visualizeS111(s111Meta, spd, dir, s111File);
+                    finalizeS111Import([{ meta: s111Meta, speed: spd, direction: dir, candidate: { name: s111File } }]);
+                    log.info('DEBUG: S-111 auto-loaded for testing');
+                } catch (e) { log.warn('DEBUG S-111 autoload failed:', e.message, e); }
+
             } catch (error) {
                 log.error('Initialization failed:', error);
                 splash.setStatus(`Error: ${error.message}`);
@@ -642,6 +660,8 @@
         // ====================================================================
         const _s111Layers = []; // track all active S-111 layers for cleanup + shared animation
         APP.s111DatasetId = null; // ProjectManager dataset ID for current S-111 import
+        const _s111ProjA = new THREE.Vector3(); // pre-allocated for screen-space arrow sizing
+        const _s111ProjB = new THREE.Vector3();
 
         // Live coordinate mappers — EXACT same pipeline as CoastlineRenderer._geoToNormalized:
         // normX = (lon - lonMin) / lonRange       → 0 at west, 1 at east
@@ -799,9 +819,21 @@
             // Redraw arrows using CURRENT viewport mapping (called on every step + viewport change)
             function redraw() {
                 s111RefreshScale(); // cache viewport + scale for this batch
-                const cellW = Math.abs(s111LonToSceneX(lons[Math.min(1, nLon-1)]) - s111LonToSceneX(lons[0]));
-                const cellD = Math.abs(s111LatToSceneZ(lats[Math.min(1, nLat-1)]) - s111LatToSceneZ(lats[0]));
-                const arrowLen = Math.min(cellW, cellD) * 0.8;
+
+                // Fixed 15px screen-space arrow size — use distance to ARROW grid center, not orbit target
+                const cam = APP.camera;
+                const canvas = APP.renderer.domElement;
+                const gridCenterX = s111LonToSceneX(lons[Math.floor(nLon / 2)]);
+                const gridCenterZ = s111LatToSceneZ(lats[Math.floor(nLat / 2)]);
+                let worldPerPx;
+                if (cam.isOrthographicCamera) {
+                    worldPerPx = (cam.right - cam.left) / (cam.zoom * canvas.clientWidth);
+                } else {
+                    const V3 = cam.position.constructor;
+                    const distToArrows = cam.position.distanceTo(new V3(gridCenterX, yLayer, gridCenterZ));
+                    worldPerPx = 2 * distToArrows * Math.tan(cam.fov * Math.PI / 360) / canvas.clientHeight;
+                }
+                const arrowLen = 15 * worldPerPx;
                 const offset = currentStep * frameSize;
 
                 for (let row = 0; row < nLat; row++) {
@@ -844,6 +876,7 @@
                 }
                 geom.attributes.position.needsUpdate = true;
                 geom.attributes.color.needsUpdate = true;
+
             }
 
             redraw();
@@ -3361,6 +3394,9 @@
 
             // Update controls
             APP.controls.update();
+
+            // Keep S-111 arrows at constant screen-space size (must track camera zoom)
+            updateS111Positions();
 
             // Update volume renderer camera uniforms (CRITICAL for raymarching)
             if (APP.volumeRenderer) {
