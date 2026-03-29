@@ -116,6 +116,25 @@
     </style>
 </head>
 <body>
+    <!-- S-111 arrow hover tooltip -->
+    <div id="s111-tooltip" style="
+        display: none;
+        position: fixed;
+        pointer-events: none;
+        z-index: 10000;
+        background: rgba(12, 12, 29, 0.94);
+        border: 1px solid #4fc3f7;
+        border-radius: 6px;
+        padding: 10px 14px;
+        color: #e0e0e0;
+        font-family: 'Play', monospace;
+        font-size: 12px;
+        line-height: 1.6;
+        max-width: 360px;
+        white-space: nowrap;
+        box-shadow: 0 4px 12px rgba(0,0,0,0.5);
+    "></div>
+
     <!-- Tracking point hover tooltip -->
     <div id="tracking-tooltip" style="
         display: none;
@@ -497,6 +516,7 @@
                 splash.setProgress(97, 'Loading tracking data...');
                 await initTrackingRenderer();
                 initTrackingTooltip();
+                initS111Tooltip();
                 await sleep(100);
 
                 splash.setProgress(98, 'Setting up timeline...');
@@ -976,6 +996,7 @@
                 geom.attributes.position.needsUpdate = true;
                 geom.attributes.color.needsUpdate = true;
                 geom.attributes.alpha.needsUpdate = true;
+                geom.computeBoundingSphere(); // keep raycaster bounding sphere current
 
             }
 
@@ -993,6 +1014,30 @@
                 candidateName: candidateName || '',
                 parsed,
                 meta,
+                // Tooltip data accessors
+                vPerArrow,
+                getArrowData(vertexIndex) {
+                    const cellIdx = Math.floor(vertexIndex / vPerArrow);
+                    const row = Math.floor(cellIdx / nLon);
+                    const col = cellIdx % nLon;
+                    if (row >= nLat || col >= nLon) return null;
+                    const offset = currentStep * frameSize;
+                    const spd = speed[offset + cellIdx];
+                    const dir = direction[offset + cellIdx];
+                    if (spd <= noData + 1 || spd < 0.01) return null;
+                    // Compute time for current step
+                    const t0 = meta.time.first ? new Date(meta.time.first.replace(/(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z/, '$1-$2-$3T$4:$5:$6Z')) : null;
+                    const stepTime = t0 ? new Date(t0.getTime() + currentStep * (meta.time.intervalSeconds || 900) * 1000) : null;
+                    return {
+                        lat: lats[row], lon: lons[col],
+                        speed: spd, direction: dir,
+                        step: currentStep, totalSteps: steps,
+                        time: stepTime,
+                        areaCode: parsed.areaCode,
+                        period: parsed.periodLabel,
+                        org: parsed.org,
+                    };
+                },
             });
             log.info(`S-111 layer added: ${count} arrows, ${steps} steps (${parsed.tierKey}/${parsed.periodKey})`);
         }
@@ -2692,6 +2737,131 @@
             APP.renderer.domElement.addEventListener('mouseleave', hideTooltip);
 
             log.info('Tracking tooltip initialized');
+        }
+
+        // ====================================================================
+        // S-111 ARROW TOOLTIP (hover to see current speed, direction, time)
+        // ====================================================================
+        function initS111Tooltip() {
+            const raycaster = new THREE.Raycaster();
+            raycaster.params.Line.threshold = 0.01;
+            const mouse = new THREE.Vector2();
+            const tooltipEl = document.getElementById('s111-tooltip');
+            let lastCellIdx = -1;
+            let lastLayerIdx = -1;
+            let lastMouseX = 0, lastMouseY = 0;
+            let lastHitVertex = -1;
+            let throttleTimer = null;
+
+            function getVisibleS111Meshes() {
+                const meshes = [];
+                for (const layer of _s111Layers) {
+                    if (layer.mesh.visible) {
+                        layer.mesh.userData._s111LayerIdx = layer.layerIndex;
+                        meshes.push(layer.mesh);
+                    }
+                }
+                return meshes;
+            }
+
+            function formatTime(d) {
+                if (!d) return '—';
+                return d.toISOString().replace('T', ' ').replace(/\.\d+Z$/, ' UTC');
+            }
+
+            function formatDir(deg) {
+                const dirs = ['N','NNE','NE','ENE','E','ESE','SE','SSE','S','SSW','SW','WSW','W','WNW','NW','NNW'];
+                return dirs[Math.round(deg / 22.5) % 16];
+            }
+
+            function showTooltip(layer, vertexIndex, cx, cy) {
+                const data = layer.getArrowData(vertexIndex);
+                if (!data) { hideTooltip(); return; }
+
+                const spdKnots = (data.speed * 1.94384).toFixed(1);
+                const spdMs = data.speed.toFixed(2);
+                const compass = formatDir(data.direction);
+
+                let html = `
+                    <div style="color:#4fc3f7;font-weight:bold;margin-bottom:4px;font-size:13px;">
+                        S-111 Surface Current
+                    </div>
+                    <div><span style="color:#4fc3f7">Time:</span> ${formatTime(data.time)}</div>
+                    <div><span style="color:#4fc3f7">Step:</span> ${data.step + 1} / ${data.totalSteps}</div>
+                    <div><span style="color:#4fc3f7">Lat:</span> ${data.lat.toFixed(4)}°</div>
+                    <div><span style="color:#4fc3f7">Lon:</span> ${data.lon.toFixed(4)}°</div>
+                    <div><span style="color:#4fc3f7">Speed:</span> ${spdMs} m/s (${spdKnots} kn)</div>
+                    <div><span style="color:#4fc3f7">Direction:</span> ${data.direction.toFixed(1)}° ${compass}</div>
+                `;
+                if (data.org) html += `<div><span style="color:#666">Source:</span> ${data.org}</div>`;
+                if (data.period) html += `<div><span style="color:#666">Period:</span> ${data.period}</div>`;
+
+                tooltipEl.innerHTML = html;
+                tooltipEl.style.display = 'block';
+                positionTooltip(cx, cy);
+            }
+
+            function positionTooltip(cx, cy) {
+                const off = 15;
+                let x = cx + off, y = cy + off;
+                const w = tooltipEl.offsetWidth, h = tooltipEl.offsetHeight;
+                if (x + w > window.innerWidth) x = cx - w - off;
+                if (y + h > window.innerHeight) y = cy - h - off;
+                tooltipEl.style.left = x + 'px';
+                tooltipEl.style.top = y + 'px';
+            }
+
+            function hideTooltip() {
+                tooltipEl.style.display = 'none';
+                lastCellIdx = -1;
+                lastLayerIdx = -1;
+                lastHitVertex = -1;
+            }
+
+            // Live refresh: update tooltip content every 200ms while visible (animation values change)
+            setInterval(() => {
+                if (lastHitVertex < 0 || tooltipEl.style.display === 'none') return;
+                const layer = _s111Layers.find(l => l.layerIndex === lastLayerIdx);
+                if (layer) showTooltip(layer, lastHitVertex, lastMouseX, lastMouseY);
+            }, 200);
+
+            function onMouseMove(e) {
+                if (throttleTimer) return;
+                throttleTimer = setTimeout(() => { throttleTimer = null; }, 50);
+
+                const meshes = getVisibleS111Meshes();
+                if (meshes.length === 0) { hideTooltip(); return; }
+
+                // Adaptive line threshold based on camera distance
+                const camDist = APP.camera.position.length();
+                raycaster.params.Line.threshold = 0.005 * camDist;
+
+                const rect = APP.renderer.domElement.getBoundingClientRect();
+                mouse.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+                mouse.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+                raycaster.setFromCamera(mouse, APP.camera);
+
+                const intersects = raycaster.intersectObjects(meshes, false);
+                if (intersects.length > 0) {
+                    const hit = intersects[0];
+                    const layerIdx = hit.object.userData._s111LayerIdx;
+                    const layer = _s111Layers.find(l => l.layerIndex === layerIdx);
+                    if (!layer) { hideTooltip(); return; }
+
+                    lastCellIdx = Math.floor(hit.index / layer.vPerArrow);
+                    lastLayerIdx = layerIdx;
+                    lastHitVertex = hit.index;
+                    lastMouseX = e.clientX;
+                    lastMouseY = e.clientY;
+                    showTooltip(layer, hit.index, e.clientX, e.clientY);
+                } else {
+                    hideTooltip();
+                }
+            }
+
+            APP.renderer.domElement.addEventListener('mousemove', onMouseMove);
+            APP.renderer.domElement.addEventListener('mouseleave', hideTooltip);
+            log.info('S-111 arrow tooltip initialized');
         }
 
         /**
