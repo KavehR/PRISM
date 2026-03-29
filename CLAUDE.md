@@ -135,8 +135,10 @@ Automated tests verify structural correctness (folders, controls, panels exist w
 - Tile scheme: lon tiles = 2^z, lat tiles = 2^(z-1), each tile is a JSON array of linestrings
 - z0-2 tiles are large (30-60MB) — browser should use existing `coastlines.json` for overview, HD tiles for z3+
 - `src/rendering/renderers/CoastlineTileRenderer.js` — browser-side tile loader, viewport-reactive, tile cache, 100ms debounce
+- **Merged LineSegments**: all linestrings per rebuild are collected into a single `THREE.LineSegments` (1 draw call instead of ~870K). Planar uses flat `verts[]` array; spherical uses pre-allocated `Float32Array`.
+- **Spherical**: z3 fixed zoom (32 tiles, 4.2M points). `cameraPosition` is Three.js built-in (auto-updates per frame for view-dependent opacity fade).
+- **Planar cutoff**: lonRange > 180° bails to low-res fallback. Below that, z3-z9 via `zoomForViewport()`.
 - Outliner: "Coastlines HD" dataset (DataSpec.COASTLINES), visibility toggle, LayerSync wired
-- TODO: spherical projection support, performance tuning for wide views (z0-2 tiles are 30-60MB)
 
 ## DEM Renderer
 - `src/rendering/renderers/DEMTileRenderer.js` — All DEM shader and renderer logic

@@ -5,8 +5,8 @@
  * Tile scheme: data/CoastlinesHD/tiles/{z}/{x}/{y}.json
  * Each tile is a JSON array of linestrings: [[[lon,lat], ...], ...]
  *
- * Uses the same rendering approach as CoastlineRenderer (THREE.Line objects
- * in a group, viewport clipping with segment splitting).
+ * Uses merged THREE.LineSegments (single draw call) for both planar and
+ * spherical modes. Viewport clipping with segment splitting for planar.
  *
  * @license MIT
  */
@@ -143,7 +143,7 @@ export class CoastlineTileRenderer {
 
         // For spherical mode: use z=3 for the whole globe
         // For planar mode: skip HD tiles for very wide viewports
-        if (this.projection === 'planar' && lonRange > 90) {
+        if (this.projection === 'planar' && lonRange > 180) {
             this._clearRendered();
             return;
         }
@@ -270,48 +270,64 @@ export class CoastlineTileRenderer {
         }
 
         const epsilon = 0.001;
-        let lineCount = 0;
+        const zoom = this._currentZoom;
+
+        // Merged LineSegments: collect all segment vertex pairs into one flat array.
+        // Each consecutive inside-viewport pair becomes 2 vertices (6 floats).
+        // This reduces draw calls from O(linestrings) to exactly 1.
+        const verts = [];
 
         for (const key of this._loadedTileKeys) {
+            if (!key.startsWith(`${zoom}/`)) continue;
             const cached = this._tileCache.get(key);
             if (!cached || !cached.lines || cached.fetching) continue;
 
             for (const lineString of cached.lines) {
-                let segment = [];
+                let prevX,
+                    prevZ,
+                    prevInside = false;
+
                 for (const [lon, lat] of lineString) {
                     const normX = (lon - lonMin) / lonRange;
                     const normY = (latMax - lat) / latRange;
+                    const inside =
+                        normX >= -epsilon && normX <= 1 + epsilon && normY >= -epsilon && normY <= 1 + epsilon;
 
-                    if (normX >= -epsilon && normX <= 1 + epsilon && normY >= -epsilon && normY <= 1 + epsilon) {
-                        segment.push(new THREE.Vector3((normX - 0.5) * scaleX, 0, (normY - 0.5) * scaleZ));
-                    } else {
-                        if (segment.length >= 2) {
-                            const geom = new THREE.BufferGeometry().setFromPoints(segment);
-                            this.groupPlanar.add(new THREE.Line(geom, this._planarMaterial));
-                            lineCount++;
+                    if (inside) {
+                        const x = (normX - 0.5) * scaleX;
+                        const z = (normY - 0.5) * scaleZ;
+
+                        if (prevInside) {
+                            verts.push(prevX, 0, prevZ, x, 0, z);
                         }
-                        segment = [];
+                        prevX = x;
+                        prevZ = z;
                     }
-                }
-                if (segment.length >= 2) {
-                    const geom = new THREE.BufferGeometry().setFromPoints(segment);
-                    this.groupPlanar.add(new THREE.Line(geom, this._planarMaterial));
-                    lineCount++;
+                    prevInside = inside;
                 }
             }
         }
 
+        if (verts.length > 0) {
+            const geom = new THREE.BufferGeometry();
+            geom.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+            this.groupPlanar.add(new THREE.LineSegments(geom, this._planarMaterial));
+        }
+
         this.groupPlanar.position.y = this.planarYOffset;
-        if (lineCount > 0) log.info(`HD planar: ${lineCount} segments (z${this._currentZoom})`);
+        const segCount = verts.length / 6;
+        if (segCount > 0) log.info(`HD planar: ${segCount} segments, 1 draw call (z${zoom})`);
     }
 
     _rebuildSpherical() {
         if (!this._sphericalMaterial) {
+            // Note: cameraPosition is NOT declared as a custom uniform — Three.js
+            // auto-injects it as a built-in and updates it every frame. The previous
+            // version snapshotted it once at construction time (bug).
             this._sphericalMaterial = new THREE.ShaderMaterial({
                 uniforms: {
                     color: { value: new THREE.Color(this.color) },
                     baseOpacity: { value: this.opacity },
-                    cameraPosition: { value: this.camera ? this.camera.position.clone() : new THREE.Vector3() },
                 },
                 vertexShader: `
                     varying vec3 vPosition;
@@ -341,35 +357,65 @@ export class CoastlineTileRenderer {
             });
         }
 
-        let lineCount = 0;
+        const zoom = this._currentZoom;
         const DEG2RAD = Math.PI / 180;
 
+        // Pre-count total segments for pre-allocated Float32Array
+        let totalSegments = 0;
         for (const key of this._loadedTileKeys) {
+            if (!key.startsWith(`${zoom}/`)) continue;
             const cached = this._tileCache.get(key);
-            if (!cached || !cached.lines || cached.fetching) continue;
+            if (!cached?.lines || cached.fetching) continue;
+            for (const ls of cached.lines) {
+                if (ls.length >= 2) totalSegments += ls.length - 1;
+            }
+        }
+
+        if (totalSegments === 0) return;
+
+        // Pre-allocate: 2 vertices per segment × 3 components
+        const positions = new Float32Array(totalSegments * 6);
+        let offset = 0;
+
+        for (const key of this._loadedTileKeys) {
+            if (!key.startsWith(`${zoom}/`)) continue;
+            const cached = this._tileCache.get(key);
+            if (!cached?.lines || cached.fetching) continue;
 
             for (const lineString of cached.lines) {
-                const points = [];
-                for (const [lon, lat] of lineString) {
+                if (lineString.length < 2) continue;
+
+                let px, py, pz;
+                for (let i = 0; i < lineString.length; i++) {
+                    const [lon, lat] = lineString[i];
                     const lonRad = lon * DEG2RAD;
                     const latRad = lat * DEG2RAD;
-                    points.push(
-                        new THREE.Vector3(
-                            SPHERE_RADIUS * Math.cos(latRad) * Math.sin(lonRad),
-                            SPHERE_RADIUS * Math.sin(latRad),
-                            SPHERE_RADIUS * Math.cos(latRad) * Math.cos(lonRad)
-                        )
-                    );
-                }
-                if (points.length >= 2) {
-                    const geom = new THREE.BufferGeometry().setFromPoints(points);
-                    this.groupSpherical.add(new THREE.Line(geom, this._sphericalMaterial));
-                    lineCount++;
+                    const cosLat = Math.cos(latRad);
+
+                    const x = SPHERE_RADIUS * cosLat * Math.sin(lonRad);
+                    const y = SPHERE_RADIUS * Math.sin(latRad);
+                    const z = SPHERE_RADIUS * cosLat * Math.cos(lonRad);
+
+                    if (i > 0) {
+                        positions[offset++] = px;
+                        positions[offset++] = py;
+                        positions[offset++] = pz;
+                        positions[offset++] = x;
+                        positions[offset++] = y;
+                        positions[offset++] = z;
+                    }
+                    px = x;
+                    py = y;
+                    pz = z;
                 }
             }
         }
 
-        if (lineCount > 0) log.info(`HD spherical: ${lineCount} segments (z${this._currentZoom})`);
+        const geom = new THREE.BufferGeometry();
+        geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+        this.groupSpherical.add(new THREE.LineSegments(geom, this._sphericalMaterial));
+
+        log.info(`HD spherical: ${totalSegments} segments, 1 draw call (z${zoom})`);
     }
 
     _clearRendered() {
