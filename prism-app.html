@@ -2211,6 +2211,13 @@
             APP.dockManager.registerPanel(APP.dataImportPanel);
             applyDockableBehavior(APP.dataImportPanel, APP.dockManager);
 
+            // Register and apply dockable behavior to PerformanceMonitor
+            if (APP.perfMonitor) {
+                APP.perfMonitor._dockManager = APP.dockManager;
+                APP.dockManager.registerPanel(APP.perfMonitor);
+                applyDockableBehavior(APP.perfMonitor, APP.dockManager);
+            }
+
             log.info('DockManager initialized');
         }
 

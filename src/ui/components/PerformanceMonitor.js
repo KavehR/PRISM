@@ -21,13 +21,16 @@ export class PerformanceMonitor {
         this.options = {
             position: options.position || 'top-right',
             mode: options.mode || 'fps',
-            width: options.width || 180,
-            height: options.height || 120,
-            minWidth: 140,
-            minHeight: 80,
-            maxWidth: 400,
-            maxHeight: 300
+            width: options.width || 220,
+            height: options.height || 200,
         };
+
+        // Dockable panel interface
+        this.panelId = 'perf-monitor';
+        this.dockWidth = 250;
+        this.dockHeight = 200;
+        this.minWidth = 180;
+        this.minHeight = 100;
 
         // Timing data
         this.frameStart = 0;
@@ -49,24 +52,24 @@ export class PerformanceMonitor {
         this.jsHeapTotal = 0;
 
         // System metrics
-        this.cpuLoad = 0;  // Estimated CPU load (0-100%)
+        this.cpuLoad = 0; // Estimated CPU load (0-100%)
         this.cpuLoadHistory = new Array(60).fill(0);
-        this.vramEstimate = 0;  // Estimated VRAM usage in MB
-        this.gpuRenderer = '';  // GPU renderer string
-        this.gpuVendor = '';    // GPU vendor string
+        this.vramEstimate = 0; // Estimated VRAM usage in MB
+        this.gpuRenderer = ''; // GPU renderer string
+        this.gpuVendor = ''; // GPU vendor string
 
         // WebGL context reference (set via setWebGLContext)
         this.gl = null;
 
         // GPU timer query (for accurate GPU time measurement)
-        this.gpuTimerExt = null;  // EXT_disjoint_timer_query_webgl2 extension
-        this.gpuQueries = [];     // Pool of query objects
-        this.gpuQueryPool = [];   // Available queries
+        this.gpuTimerExt = null; // EXT_disjoint_timer_query_webgl2 extension
+        this.gpuQueries = []; // Pool of query objects
+        this.gpuQueryPool = []; // Available queries
         this.pendingQueries = []; // Queries waiting for results
-        this.currentGpuQuery = null;  // Currently active query
-        this.gpuTime = 0;         // Actual GPU execution time in ms
+        this.currentGpuQuery = null; // Currently active query
+        this.gpuTime = 0; // Actual GPU execution time in ms
         this.gpuTimeHistory = new Array(60).fill(0);
-        this.gpuUsage = 0;        // GPU usage as percentage of frame budget
+        this.gpuUsage = 0; // GPU usage as percentage of frame budget
         this.gpuUsageHistory = new Array(60).fill(0);
         this.gpuTimerSupported = false;
 
@@ -80,23 +83,11 @@ export class PerformanceMonitor {
         this.ctx = null;
         this.statsContainer = null;
 
-        // Drag state
-        this.isDragging = false;
-        this.isResizing = false;
-        this.resizeEdge = null;
-        this.dragStartX = 0;
-        this.dragStartY = 0;
-        this.startLeft = 0;
-        this.startTop = 0;
-        this.startWidth = 0;
-        this.startHeight = 0;
-
         // Mode cycling
         this.modes = ['fps', 'ms', 'potential', 'memory', 'gpu', 'all'];
         this.currentModeIndex = this.modes.indexOf(this.options.mode);
 
         this._createElement();
-        this._setupDragResize();
     }
 
     _createElement() {
@@ -108,7 +99,7 @@ export class PerformanceMonitor {
             'top-right': { top: 36, right: 8 },
             'top-left': { top: 36, left: 8 },
             'bottom-right': { bottom: 32, right: 8 },
-            'bottom-left': { bottom: 32, left: 8 }
+            'bottom-left': { bottom: 32, left: 8 },
         };
         const pos = positions[this.options.position];
 
@@ -140,17 +131,19 @@ export class PerformanceMonitor {
             background: linear-gradient(180deg, rgba(60, 60, 80, 0.9) 0%, rgba(40, 40, 60, 0.9) 100%);
             padding: 6px 10px;
             display: flex;
-            justify-content: space-between;
             align-items: center;
+            gap: 8px;
             cursor: move;
             border-bottom: 1px solid #444466;
             flex-shrink: 0;
         `;
         header.innerHTML = `
             <span style="color: #4fc3f7; font-weight: normal; letter-spacing: 0.5px; font-size: 11px;">PERFORMANCE</span>
-            <span class="prism-perf-mode" style="color: #888; font-size: 10px; cursor: pointer;">FPS</span>
+            <span class="prism-perf-mode" style="color: #888; font-size: 10px; cursor: pointer;">${this.options.mode.toUpperCase()}</span>
+            <button class="outliner-close-btn" title="Close" style="background:none;border:none;color:#888;cursor:pointer;font-size:16px;padding:0 2px;line-height:1;">&times;</button>
         `;
         this.element.appendChild(header);
+        this.headerElement = header;
 
         // Graph canvas (flexible)
         this.canvas = document.createElement('canvas');
@@ -177,149 +170,31 @@ export class PerformanceMonitor {
         `;
         this.element.appendChild(this.statsContainer);
 
-        // Resize handles (8 edges/corners)
-        this._createResizeHandles();
-
         // Mode toggle on click
         header.querySelector('.prism-perf-mode').addEventListener('click', (e) => {
             e.stopPropagation();
             this._cycleMode();
         });
 
+        // Close button
+        header.querySelector('.outliner-close-btn').addEventListener('click', (e) => {
+            e.stopPropagation();
+            this.hide();
+        });
+
+        // Dockable panel references
+        this.panelElement = this.element;
+
+        // Resize canvas on dock state changes
+        this.onDockStateChanged = () => {
+            setTimeout(() => this._resizeCanvas(), 50);
+        };
+
         this._updateDisplay();
     }
 
-    _createResizeHandles() {
-        const edges = ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'];
-        const cursors = {
-            n: 'ns-resize', s: 'ns-resize', e: 'ew-resize', w: 'ew-resize',
-            ne: 'nesw-resize', nw: 'nwse-resize', se: 'nwse-resize', sw: 'nesw-resize'
-        };
-
-        edges.forEach(edge => {
-            const handle = document.createElement('div');
-            handle.className = `prism-perf-resize prism-perf-resize-${edge}`;
-            handle.dataset.edge = edge;
-
-            let style = `position: absolute; z-index: 10; cursor: ${cursors[edge]};`;
-
-            if (edge === 'n') style += 'top: -3px; left: 6px; right: 6px; height: 6px;';
-            else if (edge === 's') style += 'bottom: -3px; left: 6px; right: 6px; height: 6px;';
-            else if (edge === 'e') style += 'right: -3px; top: 6px; bottom: 6px; width: 6px;';
-            else if (edge === 'w') style += 'left: -3px; top: 6px; bottom: 6px; width: 6px;';
-            else if (edge === 'ne') style += 'top: -3px; right: -3px; width: 10px; height: 10px;';
-            else if (edge === 'nw') style += 'top: -3px; left: -3px; width: 10px; height: 10px;';
-            else if (edge === 'se') style += 'bottom: -3px; right: -3px; width: 10px; height: 10px;';
-            else if (edge === 'sw') style += 'bottom: -3px; left: -3px; width: 10px; height: 10px;';
-
-            handle.style.cssText = style;
-            this.element.appendChild(handle);
-        });
-    }
-
-    _setupDragResize() {
-        const header = this.element.querySelector('.prism-perf-header');
-
-        // Drag start
-        header.addEventListener('mousedown', (e) => {
-            if (e.target.classList.contains('prism-perf-mode')) return;
-            this.isDragging = true;
-            this.dragStartX = e.clientX;
-            this.dragStartY = e.clientY;
-            const rect = this.element.getBoundingClientRect();
-            this.startLeft = rect.left;
-            this.startTop = rect.top;
-            e.preventDefault();
-        });
-
-        // Resize start
-        this.element.querySelectorAll('.prism-perf-resize').forEach(handle => {
-            handle.addEventListener('mousedown', (e) => {
-                this.isResizing = true;
-                this.resizeEdge = e.target.dataset.edge;
-                this.dragStartX = e.clientX;
-                this.dragStartY = e.clientY;
-                const rect = this.element.getBoundingClientRect();
-                this.startLeft = rect.left;
-                this.startTop = rect.top;
-                this.startWidth = rect.width;
-                this.startHeight = rect.height;
-                e.preventDefault();
-                e.stopPropagation();
-            });
-        });
-
-        // Mouse move
-        document.addEventListener('mousemove', (e) => {
-            if (this.isDragging) {
-                const dx = e.clientX - this.dragStartX;
-                const dy = e.clientY - this.dragStartY;
-
-                // Clear right/bottom positioning and use left/top
-                this.element.style.right = 'auto';
-                this.element.style.bottom = 'auto';
-                this.element.style.left = `${this.startLeft + dx}px`;
-                this.element.style.top = `${this.startTop + dy}px`;
-            }
-
-            if (this.isResizing) {
-                this._handleResize(e);
-            }
-        });
-
-        // Mouse up
-        document.addEventListener('mouseup', () => {
-            this.isDragging = false;
-            this.isResizing = false;
-            this.resizeEdge = null;
-        });
-    }
-
-    _handleResize(e) {
-        const dx = e.clientX - this.dragStartX;
-        const dy = e.clientY - this.dragStartY;
-        const edge = this.resizeEdge;
-
-        let newWidth = this.startWidth;
-        let newHeight = this.startHeight;
-        let newLeft = this.startLeft;
-        let newTop = this.startTop;
-
-        // Handle width changes
-        if (edge.includes('e')) {
-            newWidth = Math.min(this.options.maxWidth, Math.max(this.options.minWidth, this.startWidth + dx));
-        }
-        if (edge.includes('w')) {
-            const maxDx = this.startWidth - this.options.minWidth;
-            const actualDx = Math.max(-maxDx, Math.min(this.startWidth - this.options.minWidth, dx));
-            newWidth = Math.min(this.options.maxWidth, Math.max(this.options.minWidth, this.startWidth - actualDx));
-            newLeft = this.startLeft + (this.startWidth - newWidth);
-        }
-
-        // Handle height changes
-        if (edge.includes('s')) {
-            newHeight = Math.min(this.options.maxHeight, Math.max(this.options.minHeight, this.startHeight + dy));
-        }
-        if (edge.includes('n')) {
-            const maxDy = this.startHeight - this.options.minHeight;
-            const actualDy = Math.max(-maxDy, Math.min(this.startHeight - this.options.minHeight, dy));
-            newHeight = Math.min(this.options.maxHeight, Math.max(this.options.minHeight, this.startHeight - actualDy));
-            newTop = this.startTop + (this.startHeight - newHeight);
-        }
-
-        // Apply new dimensions
-        this.element.style.right = 'auto';
-        this.element.style.bottom = 'auto';
-        this.element.style.left = `${newLeft}px`;
-        this.element.style.top = `${newTop}px`;
-        this.element.style.width = `${newWidth}px`;
-        this.element.style.height = `${newHeight}px`;
-
-        // Resize canvas
-        this._resizeCanvas();
-    }
-
     _resizeCanvas() {
+        if (this.element.style.display === 'none') return;
         const rect = this.canvas.getBoundingClientRect();
         this.canvas.width = rect.width * window.devicePixelRatio;
         this.canvas.height = rect.height * window.devicePixelRatio;
@@ -362,7 +237,7 @@ export class PerformanceMonitor {
 
         if (mode === 'memory' || mode === 'all') {
             const heapMB = (this.jsHeapUsed / 1024 / 1024).toFixed(1);
-            const heapPercent = this.jsHeapTotal > 0 ? (this.jsHeapUsed / this.jsHeapTotal * 100) : 0;
+            const heapPercent = this.jsHeapTotal > 0 ? (this.jsHeapUsed / this.jsHeapTotal) * 100 : 0;
             const memClass = heapPercent < 50 ? 'good' : heapPercent < 80 ? 'warn' : 'bad';
             html += `<div class="prism-perf-stat"><span class="label">JS Heap</span><span class="value ${memClass}">${heapMB}MB</span></div>`;
         }
@@ -387,21 +262,21 @@ export class PerformanceMonitor {
                 html += `<div class="prism-perf-stat"><span class="label">VRAM*</span><span class="value ${vramClass}">${this.vramEstimate.toFixed(0)}MB</span></div>`;
             }
 
-            // GPU renderer (shortened)
+            // GPU renderer (full text, spans both columns)
             if (this.gpuRenderer) {
-                const shortRenderer = this.gpuRenderer.length > 20
-                    ? this.gpuRenderer.substring(0, 20) + '...'
-                    : this.gpuRenderer;
-                html += `<div class="prism-perf-stat"><span class="label">GPU</span><span class="value" style="font-size:9px;">${shortRenderer}</span></div>`;
+                html += `<div class="prism-perf-stat prism-perf-gpu-row"><span class="label">GPU</span><span class="value" style="font-size:9px; word-break:break-word;">${this.gpuRenderer}</span></div>`;
             }
         }
 
         this.statsContainer.innerHTML = html;
 
         // Apply inline styles to stats
-        this.statsContainer.querySelectorAll('.prism-perf-stat').forEach(stat => {
+        this.statsContainer.querySelectorAll('.prism-perf-stat').forEach((stat) => {
             stat.style.cssText = 'display: flex; justify-content: space-between; align-items: center;';
-            stat.querySelector('.label').style.cssText = 'color: #888; font-size: 10px;';
+            if (stat.classList.contains('prism-perf-gpu-row')) {
+                stat.style.gridColumn = 'span 2';
+            }
+            stat.querySelector('.label').style.cssText = 'color: #888; font-size: 10px; flex-shrink: 0;';
             const val = stat.querySelector('.value');
             val.style.cssText = 'font-family: monospace; font-size: 12px;';
             if (val.classList.contains('good')) val.style.color = '#4caf50';
@@ -442,7 +317,7 @@ export class PerformanceMonitor {
             fillColor = 'rgba(224, 64, 251, 0.15)';
         } else if (mode === 'gpu') {
             // Use GPU usage history if timer queries are supported, else CPU load
-            history = (this.gpuTimerSupported && this.gpuTime > 0) ? this.gpuUsageHistory : this.cpuLoadHistory;
+            history = this.gpuTimerSupported && this.gpuTime > 0 ? this.gpuUsageHistory : this.cpuLoadHistory;
             maxVal = 100; // 0-100%
             targetVal = 50; // Target 50% load
             lineColor = '#00bcd4'; // Cyan for CPU/GPU
@@ -560,7 +435,7 @@ export class PerformanceMonitor {
         // Add to pending queries for later result retrieval
         this.pendingQueries.push({
             query: this.currentGpuQuery,
-            timestamp: performance.now()
+            timestamp: performance.now(),
         });
 
         this.currentGpuQuery = null;
@@ -580,7 +455,7 @@ export class PerformanceMonitor {
         const disjoint = this.gl.getParameter(this.gpuTimerExt.GPU_DISJOINT_EXT);
         if (disjoint) {
             // Return all pending queries to pool and clear
-            this.pendingQueries.forEach(pq => {
+            this.pendingQueries.forEach((pq) => {
                 this.gpuQueryPool.push(pq.query);
             });
             this.pendingQueries = [];
@@ -591,17 +466,11 @@ export class PerformanceMonitor {
         const stillPending = [];
         for (const pq of this.pendingQueries) {
             // Check if result is available
-            const available = this.gl.getQueryParameter(
-                pq.query,
-                this.gl.QUERY_RESULT_AVAILABLE
-            );
+            const available = this.gl.getQueryParameter(pq.query, this.gl.QUERY_RESULT_AVAILABLE);
 
             if (available) {
                 // Get the GPU time in nanoseconds
-                const gpuTimeNs = this.gl.getQueryParameter(
-                    pq.query,
-                    this.gl.QUERY_RESULT
-                );
+                const gpuTimeNs = this.gl.getQueryParameter(pq.query, this.gl.QUERY_RESULT);
 
                 // Convert nanoseconds to milliseconds
                 this.gpuTime = gpuTimeNs / 1000000;
@@ -650,7 +519,7 @@ export class PerformanceMonitor {
 
             // Calculate CPU load estimate based on render time vs target frame time
             // If rendering takes 8ms of a 16.67ms frame budget, CPU load ≈ 48%
-            const targetFrameTime = 1000 / 60;  // 16.67ms for 60 FPS
+            const targetFrameTime = 1000 / 60; // 16.67ms for 60 FPS
             this.cpuLoad = Math.min(100, (this.renderTime / targetFrameTime) * 100);
             this.cpuLoadHistory[this.historyIndex] = this.cpuLoad;
 
@@ -680,6 +549,10 @@ export class PerformanceMonitor {
     }
 
     hide() {
+        // Undock first so DockManager reclaims the space
+        if (this._dockMixin && this._dockMixin.dockState !== 'floating') {
+            this._dockManager?.undockPanel(this);
+        }
         this.element.style.display = 'none';
     }
 
@@ -725,8 +598,8 @@ export class PerformanceMonitor {
 
         // Initialize GPU timer query extension for accurate GPU timing
         // Try WebGL2 extension first, then WebGL1
-        this.gpuTimerExt = gl.getExtension('EXT_disjoint_timer_query_webgl2') ||
-                          gl.getExtension('EXT_disjoint_timer_query');
+        this.gpuTimerExt =
+            gl.getExtension('EXT_disjoint_timer_query_webgl2') || gl.getExtension('EXT_disjoint_timer_query');
 
         if (this.gpuTimerExt) {
             this.gpuTimerSupported = true;
@@ -762,7 +635,7 @@ export class PerformanceMonitor {
             const totalMemory = this.gl.getParameter(memInfo.GPU_MEMORY_INFO_TOTAL_AVAILABLE_MEMORY_NVX);
             const currentMemory = this.gl.getParameter(memInfo.GPU_MEMORY_INFO_CURRENT_AVAILABLE_VIDMEM_NVX);
             if (totalMemory && currentMemory) {
-                this.vramEstimate = (totalMemory - currentMemory) / 1024;  // Convert KB to MB
+                this.vramEstimate = (totalMemory - currentMemory) / 1024; // Convert KB to MB
                 return;
             }
         }
@@ -774,7 +647,7 @@ export class PerformanceMonitor {
             // Estimate: canvas buffer (RGBA * 2 for front/back) + depth buffer
             const canvasMemory = canvas.width * canvas.height * 4 * 2;
             const depthBuffer = canvas.width * canvas.height * 4;
-            this.vramEstimate = (canvasMemory + depthBuffer) / (1024 * 1024);  // Convert to MB
+            this.vramEstimate = (canvasMemory + depthBuffer) / (1024 * 1024); // Convert to MB
         }
     }
 
@@ -793,7 +666,7 @@ export class PerformanceMonitor {
     getGPUInfo() {
         return {
             vendor: this.gpuVendor,
-            renderer: this.gpuRenderer
+            renderer: this.gpuRenderer,
         };
     }
 
