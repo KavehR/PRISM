@@ -269,7 +269,8 @@
             "./src/app/GradientManager.js":                 "./src/app/GradientManager.js?v=4",
             "./src/app/CornerLabels.js":                    "./src/app/CornerLabels.js?v=1",
             "./src/app/AppInitializer.js":                  "./src/app/AppInitializer.js?v=5",
-            "./src/app/LayerSync.js":                       "./src/app/LayerSync.js?v=3"
+            "./src/app/LayerSync.js":                       "./src/app/LayerSync.js?v=3",
+            "./src/ui/panels/DataAnalysisPanel.js":          "./src/ui/panels/DataAnalysisPanel.js?v=1"
         }
     }
     </script>
@@ -297,6 +298,7 @@
         import { ERDDAPConnectorPanel, ERDDAPConnectorEvents } from './src/ui/panels/ERDDAPConnectorPanel.js';
         import { SpinoffPanel } from './src/ui/panels/SpinoffPanel.js';
         import { DataImportPanel } from './src/ui/panels/DataImportPanel.js';
+        import { DataAnalysisPanel } from './src/ui/panels/DataAnalysisPanel.js';
         import { loadS111 } from './src/data/loaders/S111Loader.js';
         import { DockManager } from './src/ui/DockManager.js';
         import { applyDockableBehavior } from './src/ui/mixins/DockablePanelMixin.js';
@@ -498,6 +500,9 @@
 
                 // Initialize Performance Monitor (hidden by default)
                 initPerformanceMonitor();
+
+                // Initialize Data Analysis Panel (hidden by default)
+                initDataAnalysisPanel();
 
                 // Initialize History Panel (hidden by default)
                 initHistoryPanel();
@@ -1568,6 +1573,8 @@
                 'Numpad2': () => APP.historyPanel && APP.historyPanel.toggle(),
                 'Numpad3': () => APP.perfMonitor && APP.perfMonitor.toggle(),
                 'Numpad4': () => APP.erddapPanel && APP.erddapPanel.toggle(),
+                'Digit6': () => APP.dataAnalysisPanel && APP.dataAnalysisPanel.toggle(),
+                'Numpad6': () => APP.dataAnalysisPanel && APP.dataAnalysisPanel.toggle(),
             };
 
             document.addEventListener('keydown', (e) => {
@@ -2233,6 +2240,10 @@
                     if (APP.historyPanel) APP.historyPanel.toggle();
                     break;
 
+                case 'window:analysis':
+                    if (APP.dataAnalysisPanel) APP.dataAnalysisPanel.toggle();
+                    break;
+
                 case 'edit:undo':
                     projectManager.undo();
                     break;
@@ -2300,6 +2311,14 @@
             APP.perfMonitor.mount(document.body);
             APP.perfMonitor.hide(); // Hidden by default
             log.info('PerformanceMonitor initialized (press 3 or Windows > Performance Monitor to show)');
+        }
+
+        // ====================================================================
+        // DATA ANALYSIS PANEL
+        // ====================================================================
+        function initDataAnalysisPanel() {
+            APP.dataAnalysisPanel = new DataAnalysisPanel(document.body, { APP });
+            log.info('DataAnalysisPanel initialized (press 6 or Windows > Data Analysis to show)');
         }
 
         // ====================================================================
@@ -2424,6 +2443,13 @@
                 APP.perfMonitor._dockManager = APP.dockManager;
                 APP.dockManager.registerPanel(APP.perfMonitor);
                 applyDockableBehavior(APP.perfMonitor, APP.dockManager);
+            }
+
+            // Register and apply dockable behavior to DataAnalysisPanel
+            if (APP.dataAnalysisPanel) {
+                APP.dataAnalysisPanel._dockManager = APP.dockManager;
+                APP.dockManager.registerPanel(APP.dataAnalysisPanel);
+                applyDockableBehavior(APP.dataAnalysisPanel, APP.dockManager);
             }
 
             log.info('DockManager initialized');

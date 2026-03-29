@@ -120,6 +120,7 @@ export const DEFAULT_MENUS = {
             { id: 'window-performance', label: 'Performance Monitor', action: 'window:performance', shortcut: '3' },
             { id: 'window-erddap', label: 'ERDDAP Connector', action: 'window:erddap', shortcut: '4' },
             { id: 'window-gradient', label: 'Gradient Editor', action: 'window:gradient', shortcut: '5' },
+            { id: 'window-analysis', label: 'Data Analysis', action: 'window:analysis', shortcut: '6' },
             { type: 'separator' },
             { id: 'window-fullscreen', label: 'Toggle Fullscreen', action: 'window:fullscreen', shortcut: 'F11' },
             { type: 'separator' },
