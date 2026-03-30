@@ -950,6 +950,7 @@ export class OutlinerPanel {
             'CNES / NASA': 'satellite',
             'CIESM C1': 'globe',
             'CIESM HMS': 'bird',
+            'IHO S-100': 'anchor',
         };
         const grouped = [];
         const groupMap = {};

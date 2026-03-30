@@ -260,7 +260,7 @@ export class GradientManager {
         const nMin = demRenderer.settings?.normMin;
         const nMax = demRenderer.settings?.normMax;
         let minZ, maxZ;
-        if (nMin || nMax) {
+        if (nMin != null || nMax != null) {
             minZ = nMin;
             maxZ = nMax;
         } else {
@@ -398,6 +398,21 @@ export class GradientManager {
         this.grapick.on('handler:drag:end', onUpdate);
 
         this.updateTemperatureLabels();
+
+        // Delete key removes the selected gradient stop
+        document.addEventListener('keydown', (e) => {
+            if (e.code !== 'Delete' || !this.grapick) return;
+            // Only act when gradient editor is visible
+            if (!APP._gradientEditorVisible) return;
+            // Don't intercept if focus is in an input field
+            const tag = document.activeElement?.tagName;
+            if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+            const selected = this.grapick.getSelected();
+            if (selected) {
+                selected.remove();
+                e.preventDefault();
+            }
+        });
 
         // Zoom state
         this._zoom = 1;

@@ -126,8 +126,8 @@ Automated tests verify structural correctness (folders, controls, panels exist w
 - Site uses WordPress + Elementor — do NOT block wp-admin paths in security configs
 - **Viewport-relative coords**: CoastlineRenderer and TrackingRenderer both use: lat/lon → [0,1] viewport-normalized → `(norm - 0.5) * meshScale` for scene position.
 - **Cache busting**: Centralized via `<script type="importmap">` in `<head>` of prism-app.html. Bump version numbers there (not in import statements).
-- **Outliner groups**: Datasets with `dataMetadata.group` are nested under a group folder in the Outliner. Known groups: "CIESM C1" (globe), "CNES / NASA" (satellite), "CIESM HMS" (bird). Group icons mapped in `OutlinerPanel._buildTreeData()`.
-- **Dataset names**: "Prof. Wim Spakman - UU-P07" (volume), "SWOT - VGGA 2025" (DEM), "Yelkouan Tracking" (tracking), "IHO S-100" (S-111 currents)
+- **Outliner groups**: Datasets with `dataMetadata.group` are nested under a group folder in the Outliner. Known groups: "CIESM C1" (globe), "CNES / NASA" (satellite), "CIESM HMS" (bird), "IHO S-100" (anchor). Group icons mapped in `OutlinerPanel._buildTreeData()`.
+- **Dataset names**: "Prof. Wim Spakman - UU-P07" (volume), "SWOT - VGGA 2025" (DEM), "Yelkouan Tracking" (tracking), "S-111 Surface Currents" / "S-102 Bathymetry" / "S-104 Water Level" (all under IHO S-100 group)
 - **Zoom behavior**: `ViewportManager.zoomViewport()` preserves ROI aspect ratio after clamping and stores `_zoomCenter` so zoom-out/zoom-in returns to the same location. Panning and `setViewportFromGeo` clear the stored center.
 
 ## Coastlines HD Tile Pyramid
@@ -162,6 +162,30 @@ Automated tests verify structural correctness (folders, controls, panels exist w
 - **Auto-load**: One S-111 file auto-loads during init for dev testing (after `autoLoadTestData()`)
 - **Visibility events**: `s111:visibility:changed` for sub-layer toggles, `dataset:visibility:changed` for top-level
 - Dataset ID stored as `APP.s111DatasetId`
+
+## IHO S-102 Bathymetric Surface
+- `src/data/loaders/S102Loader.js` — Loads .bin+.json (4000×3000 Float32 depth grid)
+- `DataSpec.S102_BATHYMETRY` in `Dataset.js`
+- `prism-app.html` — 3D displacement surface (ShaderMaterial), bathymetric gradient, viewport sync
+- `tools/s102_convert.py` — Python converter: HDF5 → .bin+.json (single mosaic in `data/IHO/converted/`)
+- **Renderer**: PlaneGeometry(1,1,512,384) with `rotation.x = -PI/2`, Float32 DataTexture for elevation
+- **Shader**: vertex displacement from elevation texture, fragment gradient coloring, noData discard, diffuse lighting
+- **Positioning**: uses `s111LonToSceneX/s111LatToSceneZ` — same coordinate system as S-111 arrows
+- **Y position**: 0.253 (above DEM at 0.251-0.252, below S-104 at 0.254)
+- **Auto-load**: `s102_bathy.bin` auto-loads during init (after S-111)
+- Dataset ID stored as `APP.s102DatasetId`, mesh as `_s102Mesh`
+
+## IHO S-104 Water Level
+- `src/data/loaders/S104Loader.js` — Loads .bin+.json (50×50 × 96 timestep Float32 height grid)
+- `DataSpec.S104_WATER_LEVEL` in `Dataset.js` — with `supportsTimeline`, `supportsHierarchy`
+- `prism-app.html` — Animated displacement surface, water level gradient, timeline adapter
+- **Binary layout**: all height frames concatenated (frame0, frame1, ..., frame95), each = nLon×nLat Float32
+- **Time animation**: `setStep(step)` copies frame data into DataTexture via `.set()` + `needsUpdate`
+- **Timeline adapter**: `_createS104TimelineAdapter()` registered with `TimelineAnimator`
+- **Positioning**: same coordinate system as S-102/S-111
+- **Y position**: 0.254 (above S-102)
+- **Auto-load**: 3 files from first period (Dec 1-5) auto-load during init
+- Dataset ID stored as `APP.s104DatasetId`, layers in `_s104Layers[]`
 
 ## Data Analysis Panel (Sting Ray-Probe Profiler)
 - `src/ui/panels/DataAnalysisPanel.js` — Dockable panel, shortcut `6`, Windows > Data Analysis

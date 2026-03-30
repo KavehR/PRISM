@@ -21,6 +21,8 @@ export const DataSpec = {
     TRACKING_DATA: 'Tracking Data', // GPS/tracking trajectory data
     COASTLINES: 'Coastlines', // 2D overlay coastline data
     S111_CURRENT: 'S-111 Current', // IHO S-111 surface current arrows
+    S102_BATHYMETRY: 'S-102 Bathymetry', // IHO S-102 bathymetric surface
+    S104_WATER_LEVEL: 'S-104 Water Level', // IHO S-104 tidal water level
     OVERLAY_2D: '2D Overlay', // Generic 2D overlay (future)
 };
 
@@ -136,6 +138,21 @@ export class Dataset {
             ...options.s111Metadata,
         };
 
+        // S-102 bathymetry metadata
+        this.s102Metadata = {
+            bounds: null, // { west, east, south, north }
+            depth: null, // { min, max, mean }
+            ...options.s102Metadata,
+        };
+
+        // S-104 water level metadata
+        this.s104Metadata = {
+            hierarchy: {}, // { periodKey: { label, layers: [] } }
+            timeRange: { min: 0, max: 0 },
+            layerCount: 0,
+            ...options.s104Metadata,
+        };
+
         // Comparison settings for curtain comparison
         this.comparison = {
             enabled: false,
@@ -229,6 +246,27 @@ export class Dataset {
                     supportsLasso: false,
                     supportsTrilinear: false,
                     supportsLighting: false,
+                    supportsAnimation: true,
+                    supportsTimeline: true,
+                    supportsHierarchy: true,
+                };
+            case DataSpec.S102_BATHYMETRY:
+                return {
+                    renderModes: [{ value: 'surface', label: 'Surface' }],
+                    projections: [{ value: 'planar', label: 'Planar' }],
+                    supportsClipping: false,
+                    supportsLasso: false,
+                    supportsTrilinear: false,
+                    supportsLighting: true,
+                };
+            case DataSpec.S104_WATER_LEVEL:
+                return {
+                    renderModes: [{ value: 'surface', label: 'Surface' }],
+                    projections: [{ value: 'planar', label: 'Planar' }],
+                    supportsClipping: false,
+                    supportsLasso: false,
+                    supportsTrilinear: false,
+                    supportsLighting: true,
                     supportsAnimation: true,
                     supportsTimeline: true,
                     supportsHierarchy: true,
@@ -482,6 +520,34 @@ export class Dataset {
                             this.trackingMetadata.timeRange?.min || 0,
                             this.trackingMetadata.timeRange?.max || Date.now(),
                         ],
+                    },
+                ];
+
+            case DataSpec.S102_BATHYMETRY:
+                return [
+                    {
+                        id: 'color_ramp',
+                        label: 'Gradient Editor',
+                        type: 'colorRamp',
+                        group: 'Appearance',
+                        valueKey: 's102Metadata.gradientStops',
+                        options: {},
+                        lockable: true,
+                        default: [],
+                    },
+                ];
+
+            case DataSpec.S104_WATER_LEVEL:
+                return [
+                    {
+                        id: 'color_ramp',
+                        label: 'Gradient Editor',
+                        type: 'colorRamp',
+                        group: 'Appearance',
+                        valueKey: 's104Metadata.gradientStops',
+                        options: {},
+                        lockable: true,
+                        default: [],
                     },
                 ];
 

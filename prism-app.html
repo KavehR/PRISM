@@ -255,22 +255,24 @@
             "./src/rendering/renderers/VolumeRenderer.js":"./src/rendering/renderers/VolumeRenderer.js?v=17",
             "./src/ui/tools/LassoTool.js":                "./src/ui/tools/LassoTool.js?v=42",
             "./src/rendering/renderers/DEMTileRenderer.js":"./src/rendering/renderers/DEMTileRenderer.js?v=37",
-            "./src/ui/bridges/ControlBridges.js":           "./src/ui/bridges/ControlBridges.js?v=2",
+            "./src/ui/bridges/ControlBridges.js":           "./src/ui/bridges/ControlBridges.js?v=3",
             "./src/data/loaders/TrackingDataLoader.js":     "./src/data/loaders/TrackingDataLoader.js?v=4",
             "./src/ui/DockManager.js":                       "./src/ui/DockManager.js?v=6",
             "./src/ui/mixins/DockablePanelMixin.js":        "./src/ui/mixins/DockablePanelMixin.js?v=9",
             "./src/ui/panels/TimelinePanel.js":             "./src/ui/panels/TimelinePanel.js?v=4",
-            "./src/ui/panels/OutlinerPanel.js":             "./src/ui/panels/OutlinerPanel.js?v=10",
+            "./src/ui/panels/OutlinerPanel.js":             "./src/ui/panels/OutlinerPanel.js?v=11",
             "./src/rendering/renderers/TrackingRenderer.js":"./src/rendering/renderers/TrackingRenderer.js?v=7",
             "./src/ui/panels/SpinoffPanel.js":              "./src/ui/panels/SpinoffPanel.js?v=14",
             "./src/app/ViewportManager.js":                 "./src/app/ViewportManager.js?v=1",
             "./src/app/SceneFactory.js":                    "./src/app/SceneFactory.js?v=2",
             "./src/app/ClippingManager.js":                 "./src/app/ClippingManager.js?v=1",
-            "./src/app/GradientManager.js":                 "./src/app/GradientManager.js?v=4",
+            "./src/app/GradientManager.js":                 "./src/app/GradientManager.js?v=5",
             "./src/app/CornerLabels.js":                    "./src/app/CornerLabels.js?v=1",
             "./src/app/AppInitializer.js":                  "./src/app/AppInitializer.js?v=5",
             "./src/app/LayerSync.js":                       "./src/app/LayerSync.js?v=3",
-            "./src/ui/panels/DataAnalysisPanel.js":          "./src/ui/panels/DataAnalysisPanel.js?v=1"
+            "./src/ui/panels/DataAnalysisPanel.js":          "./src/ui/panels/DataAnalysisPanel.js?v=1",
+            "./src/data/loaders/S102Loader.js":               "./src/data/loaders/S102Loader.js?v=1",
+            "./src/data/loaders/S104Loader.js":               "./src/data/loaders/S104Loader.js?v=1"
         }
     }
     </script>
@@ -300,6 +302,8 @@
         import { DataImportPanel } from './src/ui/panels/DataImportPanel.js';
         import { DataAnalysisPanel } from './src/ui/panels/DataAnalysisPanel.js';
         import { loadS111 } from './src/data/loaders/S111Loader.js';
+        import { loadS102 } from './src/data/loaders/S102Loader.js';
+        import { loadS104 } from './src/data/loaders/S104Loader.js';
         import { DockManager } from './src/ui/DockManager.js';
         import { applyDockableBehavior } from './src/ui/mixins/DockablePanelMixin.js';
         import { createBridgeForDataset, syncGlobalControls } from './src/ui/bridges/ControlBridges.js';
@@ -576,6 +580,32 @@
                     log.info('DEBUG: S-111 auto-loaded for testing');
                 } catch (e) { log.warn('DEBUG S-111 autoload failed:', e.message, e); }
 
+                // DEBUG: auto-load S-102 bathymetry
+                try {
+                    const s102Result = await loadS102({
+                        jsonUrl: 'data/IHO/converted/s102_bathy.json',
+                    });
+                    visualizeS102(s102Result.meta, s102Result.data);
+                    finalizeS102Import(s102Result.meta);
+                    log.info('DEBUG: S-102 bathymetry auto-loaded');
+                } catch (e) { log.warn('DEBUG S-102 autoload failed:', e.message, e); }
+
+                // DEBUG: auto-load S-104 water level (first period, 3 areas)
+                try {
+                    const s104Files = [
+                        's104_104FR00_20251201-20251205_2GGIO000_Pred',
+                        's104_104FR00_20251201-20251205_2GHIN000_Pred',
+                        's104_104FR00_20251201-20251205_2GHIO000_Pred',
+                    ];
+                    clearS104Layers();
+                    for (const f of s104Files) {
+                        const result = await loadS104({ jsonUrl: `data/IHO/converted/${f}.json` });
+                        visualizeS104(result.meta, result.data, f);
+                    }
+                    finalizeS104Import();
+                    log.info('DEBUG: S-104 water level auto-loaded');
+                } catch (e) { log.warn('DEBUG S-104 autoload failed:', e.message, e); }
+
             } catch (error) {
                 log.error('Initialization failed:', error);
                 splash.setStatus(`Error: ${error.message}`);
@@ -587,97 +617,529 @@
         }
 
         // ====================================================================
-        // S-102 VISUALIZATION (local data → RAM → 3D scene)
+        // S-102 BATHYMETRY VISUALIZATION (3D displacement surface)
         // ====================================================================
+        let _s102Mesh = null;
+        let _s102Meta = null;
+        let _s102Material = null;
+        let _s102GradientTex = null;
+        APP.s102DatasetId = null;
+
+        /** Gradient adapter: mimics DEMTileRenderer gradient API so GradientManager can drive it */
+        function _createIHOGradientAdapter(defaultStops, normMin, normMax, getMaterials) {
+            const adapter = {
+                gradientStops: defaultStops.slice(),
+                settings: { normMin, normMax },
+                setGradientStops(stops) {
+                    this.gradientStops = stops;
+                    const W = 256, d = new Uint8Array(W * 4);
+                    for (let i = 0; i < W; i++) {
+                        const t = i / (W - 1);
+                        const c = this._sample(t, stops);
+                        d[i*4] = c.r; d[i*4+1] = c.g; d[i*4+2] = c.b; d[i*4+3] = 255;
+                    }
+                    if (this._rampTex) this._rampTex.dispose();
+                    const tex = new THREE.DataTexture(d, W, 1, THREE.RGBAFormat);
+                    tex.needsUpdate = true;
+                    this._rampTex = tex;
+                    for (const mat of getMaterials()) {
+                        if (mat?.uniforms?.rampTexture) mat.uniforms.rampTexture.value = tex;
+                    }
+                },
+                _sample(t, stops) {
+                    if (!stops.length) return { r:128, g:128, b:128 };
+                    let lo = stops[0], hi = stops[stops.length-1];
+                    for (let i = 0; i < stops.length-1; i++) {
+                        if (t >= stops[i].position && t <= stops[i+1].position) {
+                            lo = stops[i]; hi = stops[i+1]; break;
+                        }
+                    }
+                    const range = hi.position - lo.position;
+                    const f = range > 0 ? (t - lo.position) / range : 0;
+                    const c1 = this._hex(lo.color), c2 = this._hex(hi.color);
+                    return { r: Math.round(c1.r+(c2.r-c1.r)*f), g: Math.round(c1.g+(c2.g-c1.g)*f), b: Math.round(c1.b+(c2.b-c1.b)*f) };
+                },
+                _hex(h) { return { r: parseInt(h.slice(1,3),16), g: parseInt(h.slice(3,5),16), b: parseInt(h.slice(5,7),16) }; },
+            };
+            return adapter;
+        }
+
+        const _S102_DEFAULT_STOPS = [
+            { position: 0.00, color: '#0a143c' },
+            { position: 0.15, color: '#143278' },
+            { position: 0.30, color: '#1e50a0' },
+            { position: 0.45, color: '#3278be' },
+            { position: 0.55, color: '#50a0d2' },
+            { position: 0.65, color: '#78c3e1' },
+            { position: 0.72, color: '#b4dcc8' },
+            { position: 0.80, color: '#c8c38c' },
+            { position: 0.90, color: '#b4a064' },
+            { position: 1.00, color: '#968250' },
+        ];
+        APP.s102GradientAdapter = _createIHOGradientAdapter(
+            _S102_DEFAULT_STOPS, -14, 25,
+            () => [_s102Material]
+        );
+
+        const _S104_DEFAULT_STOPS = [
+            { position: 0.00, color: '#0a1e64' },
+            { position: 0.20, color: '#143c96' },
+            { position: 0.40, color: '#2864be' },
+            { position: 0.60, color: '#4696d2' },
+            { position: 0.80, color: '#6ebee6' },
+            { position: 1.00, color: '#a0dcfa' },
+        ];
+        APP.s104GradientAdapter = _createIHOGradientAdapter(
+            _S104_DEFAULT_STOPS, 1, 12,
+            () => _s104Layers.map(l => l.material)
+        );
+
+        function _createBathyGradientTexture() {
+            const W = 256;
+            const d = new Uint8Array(W * 4);
+            const S = [
+                [0.00,  10,  20,  60],   // Deep ocean
+                [0.15,  20,  50, 120],   // Deep
+                [0.30,  30,  80, 160],   // Mid depth
+                [0.45,  50, 120, 190],   // Shallow
+                [0.55,  80, 160, 210],   // Very shallow
+                [0.65, 120, 195, 225],   // Near surface
+                [0.72, 180, 220, 200],   // Tidal zone
+                [0.80, 200, 195, 140],   // Beach / sand
+                [0.90, 180, 160, 100],   // Low land
+                [1.00, 150, 130,  80],   // High land
+            ];
+            for (let i = 0; i < W; i++) {
+                const t = i / (W - 1);
+                let a = S[0], b = S[S.length - 1];
+                for (let j = 0; j < S.length - 1; j++) {
+                    if (t >= S[j][0] && t <= S[j + 1][0]) { a = S[j]; b = S[j + 1]; break; }
+                }
+                const f = b[0] === a[0] ? 0 : (t - a[0]) / (b[0] - a[0]);
+                const p = i * 4;
+                d[p] = Math.round(a[1] + (b[1] - a[1]) * f);
+                d[p+1] = Math.round(a[2] + (b[2] - a[2]) * f);
+                d[p+2] = Math.round(a[3] + (b[3] - a[3]) * f);
+                d[p+3] = 255;
+            }
+            const tex = new THREE.DataTexture(d, W, 1, THREE.RGBAFormat);
+            tex.needsUpdate = true;
+            return tex;
+        }
+
+        const _S102_VERTEX = `
+            uniform sampler2D elevationMap;
+            uniform float elevMin;
+            uniform float elevMax;
+            uniform float rescaleY;
+            uniform float noDataValue;
+            uniform vec2 texSize;
+            varying float vElevation;
+            varying vec3 vNormal;
+            varying vec2 vUv;
+            void main() {
+                vUv = uv;
+                float elev = texture2D(elevationMap, uv).r;
+                bool isNoData = elev < (noDataValue + 1.0);
+                float clamped = clamp(elev, elevMin, elevMax);
+                vElevation = isNoData ? -1.0 : (clamped - elevMin) / (elevMax - elevMin);
+                vec3 pos = position;
+                pos.z = isNoData ? 0.0 : clamped * rescaleY;
+                // Normal from neighboring samples
+                float dx = 1.0 / texSize.x;
+                float dy = 1.0 / texSize.y;
+                float l = texture2D(elevationMap, uv - vec2(dx, 0.0)).r;
+                float r = texture2D(elevationMap, uv + vec2(dx, 0.0)).r;
+                float u = texture2D(elevationMap, uv - vec2(0.0, dy)).r;
+                float d = texture2D(elevationMap, uv + vec2(0.0, dy)).r;
+                if (l < noDataValue + 1.0) l = elev;
+                if (r < noDataValue + 1.0) r = elev;
+                if (u < noDataValue + 1.0) u = elev;
+                if (d < noDataValue + 1.0) d = elev;
+                vec3 normal = normalize(vec3(
+                    (l - r) * rescaleY,
+                    2.0,
+                    (u - d) * rescaleY
+                ));
+                vNormal = normalMatrix * normal;
+                gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
+            }
+        `;
+        const _S102_FRAGMENT = `
+            uniform sampler2D rampTexture;
+            varying float vElevation;
+            varying vec3 vNormal;
+            varying vec2 vUv;
+            void main() {
+                if (vElevation < 0.0) discard;
+                vec4 color = texture2D(rampTexture, vec2(vElevation, 0.5));
+                vec3 lightDir = normalize(vec3(0.5, 1.0, 0.3));
+                float diffuse = max(dot(normalize(vNormal), lightDir), 0.0);
+                color.rgb *= 0.3 + diffuse * 0.7;
+                gl_FragColor = color;
+            }
+        `;
+
         function visualizeS102(meta, data) {
             const { nLon, nLat } = meta.grid;
+            const noData = meta.noDataValue;
+            log.info(`Visualizing S-102: ${nLon}×${nLat}, depth [${meta.depth.min}, ${meta.depth.max}]m`);
+
+            // Remove previous
+            if (_s102Mesh) { APP.scene.remove(_s102Mesh); _s102Mesh.geometry?.dispose(); }
+            if (_s102Material) {
+                _s102Material.uniforms.elevationMap?.value?.dispose();
+                _s102Material.dispose();
+            }
+            _s102Meta = meta;
+
+            // Float32 elevation texture — full resolution
+            const elevTex = new THREE.DataTexture(data, nLon, nLat, THREE.RedFormat, THREE.FloatType);
+            elevTex.minFilter = THREE.LinearFilter;
+            elevTex.magFilter = THREE.LinearFilter;
+            elevTex.wrapS = THREE.ClampToEdgeWrapping;
+            elevTex.wrapT = THREE.ClampToEdgeWrapping;
+            elevTex.needsUpdate = true;
+
+            if (!_s102GradientTex) _s102GradientTex = _createBathyGradientTexture();
+
+            _s102Material = new THREE.ShaderMaterial({
+                uniforms: {
+                    elevationMap:  { value: elevTex },
+                    rampTexture:   { value: _s102GradientTex },
+                    elevMin:       { value: meta.depth.min },
+                    elevMax:       { value: meta.depth.max },
+                    rescaleY:      { value: 0.02 },
+                    noDataValue:   { value: noData },
+                    texSize:       { value: new THREE.Vector2(nLon, nLat) },
+                },
+                vertexShader: _S102_VERTEX,
+                fragmentShader: _S102_FRAGMENT,
+                side: THREE.DoubleSide,
+                transparent: true,
+                depthWrite: true,
+            });
+
+            // 512 segments gives smooth displacement from 4000×3000 texture
+            const segs = 512;
+            const aspect = nLon / nLat;
+            const geom = new THREE.PlaneGeometry(1, 1, segs, Math.round(segs / aspect));
+
+            _s102Mesh = new THREE.Mesh(geom, _s102Material);
+            _s102Mesh.rotation.x = -Math.PI / 2;
+            _s102Mesh.position.y = 0.253;
+            _s102Mesh.frustumCulled = false;
+            _s102Mesh.visible = false;
+            _s102Mesh.name = 's102-bathymetry';
+
+            APP.scene.add(_s102Mesh);
+            updateS102Position();
+            _s102Mesh.visible = true;
+            log.info('S-102 bathymetry 3D surface added');
+        }
+
+        /**
+         * Compute rescaleY that matches GEBCO's vertical exaggeration.
+         * GEBCO: world_Y = elevation * gebcoRescaleY * gebcoScaleZ
+         * IHO:  world_Y = elevation * rescaleY * meshScaleZ
+         * Match: rescaleY = gebcoRescaleY * gebcoScaleZ / meshScaleZ
+         */
+        function _ihoMatchedRescaleY(meshScaleZ) {
+            const gebco = APP.demRendererGEBCO;
+            if (gebco?.planeMesh && meshScaleZ > 0) {
+                const gRescale = gebco.settings?.rescaleY || 0.005;
+                const gScaleZ = gebco.planeMesh.scale.z || 1;
+                return gRescale * gScaleZ / meshScaleZ;
+            }
+            return 0.0001; // safe fallback
+        }
+
+        function updateS102Position() {
+            if (!_s102Mesh || !_s102Meta) return;
+            const { west, east, south, north } = _s102Meta.bounds;
+            s111RefreshScale();
+            const x1 = s111LonToSceneX(west);
+            const x2 = s111LonToSceneX(east);
+            const z1 = s111LatToSceneZ(north);
+            const z2 = s111LatToSceneZ(south);
+            const w = Math.abs(x2 - x1);
+            const h = Math.abs(z2 - z1);
+            _s102Mesh.position.x = (x1 + x2) / 2;
+            _s102Mesh.position.z = (z1 + z2) / 2;
+            _s102Mesh.scale.set(w, h, w);
+            // Match GEBCO vertical exaggeration
+            if (_s102Material && w > 0) {
+                _s102Material.uniforms.rescaleY.value = _ihoMatchedRescaleY(w);
+            }
+        }
+
+        function clearS102() {
+            if (_s102Mesh) {
+                APP.scene.remove(_s102Mesh);
+                _s102Mesh.geometry?.dispose();
+                _s102Mesh = null;
+            }
+            if (_s102Material) { _s102Material.dispose(); _s102Material = null; }
+            _s102Meta = null;
+            if (APP.s102DatasetId) {
+                projectManager.removeDataset(APP.s102DatasetId);
+                APP.s102DatasetId = null;
+            }
+        }
+
+        function finalizeS102Import(meta) {
+            const ds = new Dataset({
+                name: 'S-102 Bathymetry',
+                dataSpec: DataSpec.S102_BATHYMETRY,
+                dataMetadata: {
+                    group: 'IHO S-100',
+                    description: `Brittany coast, ${meta.grid.nLon}×${meta.grid.nLat}`,
+                },
+                s102Metadata: { bounds: meta.bounds, depth: meta.depth },
+            });
+            projectManager.addDataset(ds);
+            APP.s102DatasetId = ds.id;
+            log.info('S-102 Dataset created:', ds.id);
+        }
+
+        // ====================================================================
+        // S-104 WATER LEVEL VISUALIZATION (animated displacement surface)
+        // ====================================================================
+        const _s104Layers = [];
+        APP.s104DatasetId = null;
+        let _s104GradientTex = null;
+
+        function _createWaterLevelGradientTexture() {
+            const W = 256;
+            const d = new Uint8Array(W * 4);
+            const S = [
+                [0.00,  10,  30, 100],  // Low water — dark blue
+                [0.20,  20,  60, 150],
+                [0.40,  40, 100, 190],
+                [0.60,  70, 150, 210],
+                [0.80, 110, 190, 230],
+                [1.00, 160, 220, 250],  // High water — light blue
+            ];
+            for (let i = 0; i < W; i++) {
+                const t = i / (W - 1);
+                let a = S[0], b = S[S.length - 1];
+                for (let j = 0; j < S.length - 1; j++) {
+                    if (t >= S[j][0] && t <= S[j + 1][0]) { a = S[j]; b = S[j + 1]; break; }
+                }
+                const f = b[0] === a[0] ? 0 : (t - a[0]) / (b[0] - a[0]);
+                const p = i * 4;
+                d[p]   = Math.round(a[1] + (b[1] - a[1]) * f);
+                d[p+1] = Math.round(a[2] + (b[2] - a[2]) * f);
+                d[p+2] = Math.round(a[3] + (b[3] - a[3]) * f);
+                d[p+3] = 210; // slightly transparent
+            }
+            const tex = new THREE.DataTexture(d, W, 1, THREE.RGBAFormat);
+            tex.needsUpdate = true;
+            return tex;
+        }
+
+        function visualizeS104(meta, data, candidateName) {
+            const { nLon, nLat } = meta.grid;
+            const steps = meta.time.steps;
+            const frameSize = nLon * nLat;
             const { west, east, south, north } = meta.bounds;
             const noData = meta.noDataValue;
-            const depthMin = meta.depth.min;
-            const depthMax = meta.depth.max;
-            const depthRange = depthMax - depthMin || 1;
+            const hMin = meta.height.min;
+            const hMax = meta.height.max;
 
-            log.info(`Visualizing S-102: ${nLon}x${nLat}, bounds [${west},${south}]-[${east},${north}]`);
+            log.info(`Visualizing S-104: ${nLon}×${nLat}, ${steps} steps, ` +
+                `height [${hMin}, ${hMax}]m — ${candidateName}`);
 
-            // Create RGBA texture from depth values (bathymetry color ramp)
-            const pixels = new Uint8Array(nLon * nLat * 4);
-            for (let row = 0; row < nLat; row++) {
-                for (let col = 0; col < nLon; col++) {
-                    // Data is row-major south→north; texture is bottom→top (same order)
-                    const i = row * nLon + col;
-                    const d = data[i];
-                    const pi = i * 4;
+            if (!_s104GradientTex) _s104GradientTex = _createWaterLevelGradientTexture();
 
-                    if (d <= noData + 1) {
-                        // No data → transparent
-                        pixels[pi] = 0; pixels[pi+1] = 0; pixels[pi+2] = 0; pixels[pi+3] = 0;
-                        continue;
+            // Elevation texture — first frame (will be updated on timeline step)
+            const frame0 = new Float32Array(frameSize);
+            frame0.set(data.subarray(0, frameSize));
+            const elevTex = new THREE.DataTexture(
+                frame0, nLon, nLat, THREE.RedFormat, THREE.FloatType
+            );
+            elevTex.minFilter = THREE.LinearFilter;
+            elevTex.magFilter = THREE.LinearFilter;
+            elevTex.wrapS = THREE.ClampToEdgeWrapping;
+            elevTex.wrapT = THREE.ClampToEdgeWrapping;
+            elevTex.needsUpdate = true;
+
+            const material = new THREE.ShaderMaterial({
+                uniforms: {
+                    elevationMap: { value: elevTex },
+                    rampTexture:  { value: _s104GradientTex },
+                    elevMin:      { value: hMin },
+                    elevMax:      { value: hMax },
+                    rescaleY:     { value: 0.02 },
+                    noDataValue:  { value: noData },
+                    texSize:      { value: new THREE.Vector2(nLon, nLat) },
+                },
+                vertexShader: _S102_VERTEX,   // reuse same shader
+                fragmentShader: `
+                    uniform sampler2D rampTexture;
+                    varying float vElevation;
+                    varying vec3 vNormal;
+                    varying vec2 vUv;
+                    void main() {
+                        if (vElevation < 0.0) discard;
+                        vec4 color = texture2D(rampTexture, vec2(vElevation, 0.5));
+                        vec3 lightDir = normalize(vec3(0.5, 1.0, 0.3));
+                        float diffuse = max(dot(normalize(vNormal), lightDir), 0.0);
+                        color.rgb *= 0.3 + diffuse * 0.7;
+                        gl_FragColor = vec4(color.rgb, color.a * 0.85);
                     }
-
-                    // Normalize depth to 0-1
-                    const t = Math.max(0, Math.min(1, (d - depthMin) / depthRange));
-
-                    // Bathymetry color ramp: deep blue → cyan → green → yellow → brown
-                    let r, g, b;
-                    if (t < 0.25) {
-                        const s = t / 0.25;
-                        r = 10; g = 20 + s * 80; b = 120 + s * 60;
-                    } else if (t < 0.5) {
-                        const s = (t - 0.25) / 0.25;
-                        r = 10 + s * 60; g = 100 + s * 80; b = 180 - s * 60;
-                    } else if (t < 0.75) {
-                        const s = (t - 0.5) / 0.25;
-                        r = 70 + s * 100; g = 180 - s * 30; b = 120 - s * 80;
-                    } else {
-                        const s = (t - 0.75) / 0.25;
-                        r = 170 + s * 60; g = 150 - s * 40; b = 40 + s * 20;
-                    }
-
-                    pixels[pi]   = Math.round(r);
-                    pixels[pi+1] = Math.round(g);
-                    pixels[pi+2] = Math.round(b);
-                    pixels[pi+3] = 255;
-                }
-            }
-
-            const tex = new THREE.DataTexture(pixels, nLon, nLat, THREE.RGBAFormat);
-            tex.minFilter = THREE.LinearFilter;
-            tex.magFilter = THREE.LinearFilter;
-            tex.needsUpdate = true;
-
-            // Map geographic bounds to PRISM scene coordinates
-            const lonToX = (lon) => viewportManager.lonToX(lon);
-            const latToY = (lat) => viewportManager.latToY(lat);
-
-            const x0 = lonToX(west);
-            const x1 = lonToX(east);
-            const y0 = latToY(south);
-            const y1 = latToY(north);
-            const w = Math.abs(x1 - x0);
-            const h = Math.abs(y1 - y0);
-            const cx = (x0 + x1) / 2;
-            const cy = (y0 + y1) / 2;
-
-            // Create mesh
-            const geom = new THREE.PlaneGeometry(w, h);
-            const mat = new THREE.MeshBasicMaterial({
-                map: tex,
-                transparent: true,
+                `,
                 side: THREE.DoubleSide,
-                depthWrite: false,
+                transparent: true,
+                depthWrite: true,
             });
-            const mesh = new THREE.Mesh(geom, mat);
-            mesh.position.set(cx, cy, 0.01); // slight Z offset above base grid
-            mesh.name = 's102-bathymetry';
 
-            // Remove previous S-102 mesh if any
-            const old = APP.scene.getObjectByName('s102-bathymetry');
-            if (old) APP.scene.remove(old);
+            // 50×50 grid → use full resolution geometry
+            const geom = new THREE.PlaneGeometry(1, 1, nLon, nLat);
+            const mesh = new THREE.Mesh(geom, material);
+            mesh.rotation.x = -Math.PI / 2;
+            mesh.position.y = 0.254;
+            mesh.frustumCulled = false;
+            mesh.visible = false;
 
             APP.scene.add(mesh);
-            log.info(`S-102 mesh added: ${w.toFixed(3)} x ${h.toFixed(3)} at (${cx.toFixed(3)}, ${cy.toFixed(3)})`);
 
-            // Don't auto-center camera — keep existing scene view intact
+            const layerIndex = _s104Layers.length;
+            _s104Layers.push({
+                mesh, material, elevTex, data, meta, steps, frameSize,
+                currentStep: 0,
+                candidateName: candidateName || '',
+                geoBounds: { west, east, south, north },
+                layerIndex,
+                reposition() {
+                    s111RefreshScale();
+                    const x1 = s111LonToSceneX(west);
+                    const x2 = s111LonToSceneX(east);
+                    const z1 = s111LatToSceneZ(north);
+                    const z2 = s111LatToSceneZ(south);
+                    const w = Math.abs(x2 - x1);
+                    const h = Math.abs(z2 - z1);
+                    mesh.position.x = (x1 + x2) / 2;
+                    mesh.position.z = (z1 + z2) / 2;
+                    mesh.scale.set(w, h, w);
+                    // Match GEBCO vertical exaggeration
+                    if (material && w > 0) {
+                        material.uniforms.rescaleY.value = _ihoMatchedRescaleY(w);
+                    }
+                },
+                setStep(step) {
+                    if (step === this.currentStep) return;
+                    this.currentStep = step;
+                    const off = step * frameSize;
+                    frame0.set(data.subarray(off, off + frameSize));
+                    elevTex.needsUpdate = true;
+                },
+            });
+
+            // Position, reveal
+            _s104Layers[layerIndex].reposition();
+            mesh.visible = true;
+        }
+
+        function updateS104Positions() {
+            for (const layer of _s104Layers) {
+                if (layer.mesh.visible) layer.reposition();
+            }
+        }
+
+        function clearS104Layers() {
+            for (const layer of _s104Layers) {
+                APP.scene.remove(layer.mesh);
+                layer.mesh.geometry?.dispose();
+                layer.material?.dispose();
+                layer.elevTex?.dispose();
+            }
+            _s104Layers.length = 0;
+            if (APP.s104DatasetId) {
+                projectManager.removeDataset(APP.s104DatasetId);
+                APP.s104DatasetId = null;
+            }
+            if (APP._s104TimelineAdapter) {
+                APP.timelineAnimator?.unregisterRenderer(APP._s104TimelineAdapter);
+                APP._s104TimelineAdapter = null;
+            }
+        }
+
+        function _createS104TimelineAdapter() {
+            return {
+                setProgress(progress) {
+                    for (const layer of _s104Layers) {
+                        if (!layer.mesh.visible) continue;
+                        const step = Math.min(
+                            Math.floor(progress * layer.steps), layer.steps - 1
+                        );
+                        layer.setStep(step);
+                    }
+                },
+            };
+        }
+
+        function _s104ParseTimestamp(ts) {
+            // "20251201T000000Z" → milliseconds
+            const m = ts.match(/(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z/);
+            return m ? Date.UTC(+m[1], +m[2]-1, +m[3], +m[4], +m[5], +m[6]) : NaN;
+        }
+
+        function finalizeS104Import() {
+            if (_s104Layers.length === 0) return;
+
+            // Compute time range
+            let tMin = Infinity, tMax = -Infinity;
+            for (const layer of _s104Layers) {
+                const t = layer.meta.time;
+                if (t.first) { const v = _s104ParseTimestamp(t.first); if (!isNaN(v)) tMin = Math.min(tMin, v); }
+                if (t.last)  { const v = _s104ParseTimestamp(t.last);  if (!isNaN(v)) tMax = Math.max(tMax, v); }
+            }
+
+            // Build hierarchy — group by date period
+            const hierarchy = {};
+            for (const layer of _s104Layers) {
+                const parts = layer.candidateName.split('_');
+                const areaCode = parts[3] || 'unknown';
+                const periodStr = parts[2] || '';
+                const dash = periodStr.indexOf('-');
+                let periodKey = periodStr, periodLabel = periodStr;
+                if (dash > 0) {
+                    const sDay = parseInt(periodStr.slice(6, 8));
+                    const eDay = parseInt(periodStr.slice(dash + 7, dash + 9));
+                    const mon = parseInt(periodStr.slice(4, 6));
+                    const names = ['','Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+                    periodLabel = `${names[mon]} ${sDay}-${eDay}`;
+                }
+                if (!hierarchy[periodKey]) hierarchy[periodKey] = { label: periodLabel, layers: [] };
+                hierarchy[periodKey].layers.push({
+                    layerIndex: layer.layerIndex, name: areaCode, visible: true,
+                });
+            }
+
+            const ds = new Dataset({
+                name: 'S-104 Water Level',
+                dataSpec: DataSpec.S104_WATER_LEVEL,
+                dataMetadata: {
+                    group: 'IHO S-100',
+                    description: `${_s104Layers.length} layers, tidal prediction`,
+                },
+                s104Metadata: {
+                    hierarchy,
+                    timeRange: { min: tMin, max: tMax },
+                    layerCount: _s104Layers.length,
+                },
+            });
+            projectManager.addDataset(ds);
+            APP.s104DatasetId = ds.id;
+
+            // Wire timeline
+            if (APP.timelineAnimator) {
+                APP._s104TimelineAdapter = _createS104TimelineAdapter();
+                APP.timelineAnimator.registerRenderer(APP._s104TimelineAdapter);
+            }
+
+            log.info(`S-104 import complete: ${_s104Layers.length} layers, dataset ${ds.id}`);
         }
 
         // ====================================================================
@@ -1153,10 +1615,11 @@
 
             // ── Create Dataset in ProjectManager ──
             const s111Dataset = new Dataset({
-                name: 'IHO S-100',
+                name: 'S-111 Surface Currents',
                 dataSpec: DataSpec.S111_CURRENT,
                 dataSource: { type: 'folder', format: 's111' },
                 dataMetadata: {
+                    group: 'IHO S-100',
                     description: `${_s111Layers.length} layers, Brittany coast`,
                     bounds: { lon: [geoW, geoE], lat: [geoS, geoN] },
                 },
@@ -1539,6 +2002,8 @@
             updateCoastlines();
             updateDEMTrackingPosition();
             updateS111Positions(); // keep S-111 arrows synced with viewport
+            updateS102Position();
+            updateS104Positions();
         };
 
         // ====================================================================
@@ -3218,6 +3683,25 @@
                     }
                     log.info('S-111 visibility changed:', visible);
                 }
+
+                // Handle S-102 Bathymetry visibility
+                if (datasetId === APP.s102DatasetId && _s102Mesh) {
+                    _s102Mesh.visible = visible;
+                    log.info('S-102 visibility changed:', visible);
+                }
+
+                // Handle S-104 Water Level visibility
+                if (datasetId === APP.s104DatasetId && _s104Layers.length > 0) {
+                    for (const layer of _s104Layers) layer.mesh.visible = visible;
+                    if (APP.timelinePanel) {
+                        if (visible) {
+                            APP.timelinePanel.show();
+                        } else {
+                            APP.timelinePanel.hide();
+                        }
+                    }
+                    log.info('S-104 visibility changed:', visible);
+                }
             });
 
             // Handle S-111 sub-layer visibility changes (from Outliner tier/period/layer toggles)
@@ -3257,6 +3741,13 @@
                 // S-111 layers (all share same dataset ID)
                 if (APP.s111DatasetId) {
                     idToRoot[APP.s111DatasetId] = { _s111: true };
+                }
+                // S-102 / S-104 (placeholder roots for render order)
+                if (APP.s102DatasetId && _s102Mesh) {
+                    idToRoot[APP.s102DatasetId] = _s102Mesh;
+                }
+                if (APP.s104DatasetId && _s104Layers.length > 0) {
+                    idToRoot[APP.s104DatasetId] = { _s104: true };
                 }
 
                 // Top of tree = highest renderOrder (drawn on top)

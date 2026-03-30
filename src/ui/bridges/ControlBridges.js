@@ -165,6 +165,22 @@ export function createCoastlineBridge(app, datasetId) {
 }
 
 /**
+ * Create a bridge for S-102/S-104 IHO surface datasets.
+ * Uses gradient adapter objects on APP that mimic DEMTileRenderer's gradient API.
+ */
+export function createIHOSurfaceBridge(app, datasetId) {
+    return {
+        applyValue(controlId, value) {
+            if (controlId !== 'color_ramp') return;
+            const adapter = datasetId === app.s102DatasetId ? app.s102GradientAdapter : app.s104GradientAdapter;
+            if (adapter && typeof app.loadGradientForDEM === 'function') {
+                app.loadGradientForDEM(adapter);
+            }
+        },
+    };
+}
+
+/**
  * Dispatcher: create the appropriate bridge for a dataset.
  * @param {Object} app - APP global object
  * @param {Object} dataset - Dataset instance
@@ -180,6 +196,9 @@ export function createBridgeForDataset(app, dataset) {
             return createTrackingBridge(app, dataset.id);
         case DataSpec.COASTLINES:
             return createCoastlineBridge(app, dataset.id);
+        case DataSpec.S102_BATHYMETRY:
+        case DataSpec.S104_WATER_LEVEL:
+            return createIHOSurfaceBridge(app, dataset.id);
         default:
             return { applyValue() {} };
     }
@@ -219,11 +238,15 @@ export function syncGlobalControls(app, dataset) {
         clipFolder.setHeaderCheckboxValue(checked);
     }
 
-    // Switch gradient editor between DEM and volume
+    // Switch gradient editor between DEM, IHO surfaces, and volume
     if (dataset.id === app.gebcoDatasetId && app.demRendererGEBCO) {
         if (typeof app.loadGradientForDEM === 'function') app.loadGradientForDEM(app.demRendererGEBCO);
     } else if (dataset.id === app.vggDatasetId && app.demRendererVGG) {
         if (typeof app.loadGradientForDEM === 'function') app.loadGradientForDEM(app.demRendererVGG);
+    } else if (dataset.id === app.s102DatasetId && app.s102GradientAdapter) {
+        if (typeof app.loadGradientForDEM === 'function') app.loadGradientForDEM(app.s102GradientAdapter);
+    } else if (dataset.id === app.s104DatasetId && app.s104GradientAdapter) {
+        if (typeof app.loadGradientForDEM === 'function') app.loadGradientForDEM(app.s104GradientAdapter);
     } else {
         if (typeof app.restoreVolumeGradient === 'function') app.restoreVolumeGradient();
     }

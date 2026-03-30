@@ -320,7 +320,7 @@ export class DataImportPanel {
         // Async: validate S-102 JSON files (check format field)
         this._validateCandidates().then(() => this._renderCandidates());
 
-        log.info(`Scanned ${files.length} files, found ${this.candidates.length} candidates`);
+        log.info(`Scanned ${fileMap.size} files, found ${this.candidates.length} candidates`);
     }
 
     async _validateCandidates() {
