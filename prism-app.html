@@ -562,49 +562,8 @@
                 // Auto-load test data
                 await autoLoadTestData();
 
-                // DEBUG: auto-load one S-111 file for testing screen-space arrows
-                try {
-                    const s111File = 's111_111FR00_20250601_20250601_2GFIO000_dcf2';
-                    const [s111Meta, s111Buf] = await Promise.all([
-                        fetch('data/IHO/converted/' + s111File + '.json').then(r => r.json()),
-                        fetch('data/IHO/converted/' + s111File + '.bin').then(r => r.arrayBuffer())
-                    ]);
-                    const f32 = new Float32Array(s111Buf);
-                    const frameSize = s111Meta.grid.nLon * s111Meta.grid.nLat;
-                    const steps = s111Meta.time.steps;
-                    const spd = f32.subarray(0, steps * frameSize);
-                    const dir = f32.subarray(steps * frameSize);
-                    clearS111Layers();
-                    visualizeS111(s111Meta, spd, dir, s111File);
-                    finalizeS111Import([{ meta: s111Meta, speed: spd, direction: dir, candidate: { name: s111File } }]);
-                    log.info('DEBUG: S-111 auto-loaded for testing');
-                } catch (e) { log.warn('DEBUG S-111 autoload failed:', e.message, e); }
-
-                // DEBUG: auto-load S-102 bathymetry
-                try {
-                    const s102Result = await loadS102({
-                        jsonUrl: 'data/IHO/converted/s102_bathy.json',
-                    });
-                    visualizeS102(s102Result.meta, s102Result.data);
-                    finalizeS102Import(s102Result.meta);
-                    log.info('DEBUG: S-102 bathymetry auto-loaded');
-                } catch (e) { log.warn('DEBUG S-102 autoload failed:', e.message, e); }
-
-                // DEBUG: auto-load S-104 water level (first period, 3 areas)
-                try {
-                    const s104Files = [
-                        's104_104FR00_20251201-20251205_2GGIO000_Pred',
-                        's104_104FR00_20251201-20251205_2GHIN000_Pred',
-                        's104_104FR00_20251201-20251205_2GHIO000_Pred',
-                    ];
-                    clearS104Layers();
-                    for (const f of s104Files) {
-                        const result = await loadS104({ jsonUrl: `data/IHO/converted/${f}.json` });
-                        visualizeS104(result.meta, result.data, f);
-                    }
-                    finalizeS104Import();
-                    log.info('DEBUG: S-104 water level auto-loaded');
-                } catch (e) { log.warn('DEBUG S-104 autoload failed:', e.message, e); }
+                // ── Auto-load ALL IHO S-100 layers ──
+                await autoLoadIHO();
 
             } catch (error) {
                 log.error('Initialization failed:', error);
@@ -1417,6 +1376,31 @@
             const TRAIL_SEGS = 4; // number of fading trail segments behind each arrow
             const vPerArrow = 4 + TRAIL_SEGS * 2; // arrow (shaft+barb) + trail pairs
             const positions = new Float32Array(count * vPerArrow * 3);
+
+            // Precompute sphere positions + tangent vectors for spherical projection
+            // Convention matches CoastlineRenderer/TrackingRenderer:
+            //   x = R*cos(lat)*sin(lon), y = R*sin(lat), z = R*cos(lat)*cos(lon)
+            const S111_SPHERE_R = 1.02; // above coastlines (1.01) and tracking (1.015)
+            const _DEG = Math.PI / 180;
+            const _sphPos = new Float32Array(count * 3);
+            const _sphE = new Float32Array(count * 3);   // east tangent
+            const _sphN = new Float32Array(count * 3);   // north tangent
+            for (let r = 0; r < nLat; r++) {
+                for (let c = 0; c < nLon; c++) {
+                    const si = (r * nLon + c) * 3;
+                    const latR = lats[r] * _DEG;
+                    const lonR = lons[c] * _DEG;
+                    const cLat = Math.cos(latR), sLat = Math.sin(latR);
+                    const cLon = Math.cos(lonR), sLon = Math.sin(lonR);
+                    _sphPos[si]   = S111_SPHERE_R * cLat * sLon;
+                    _sphPos[si+1] = S111_SPHERE_R * sLat;
+                    _sphPos[si+2] = S111_SPHERE_R * cLat * cLon;
+                    // East tangent: d/dlon (normalized) = (cos(lon), 0, -sin(lon))
+                    _sphE[si] = cLon; _sphE[si+1] = 0; _sphE[si+2] = -sLon;
+                    // North tangent: d/dlat (normalized) = (-sin(lat)*sin(lon), cos(lat), -sin(lat)*cos(lon))
+                    _sphN[si] = -sLat * sLon; _sphN[si+1] = cLat; _sphN[si+2] = -sLat * cLon;
+                }
+            }
             const colors = new Float32Array(count * vPerArrow * 3);
 
             // Direction/speed history for curved trails (ring buffer of previous time steps)
@@ -1468,19 +1452,25 @@
 
             // Redraw arrows using CURRENT viewport mapping (called on every step + viewport change)
             function redraw() {
-                s111RefreshScale(); // cache viewport + scale for this batch
+                const isSpherical = APP.currentProjection === 'spherical';
+                if (!isSpherical) s111RefreshScale(); // cache viewport + scale for planar
 
-                // Fixed 15px screen-space arrow size — use distance to ARROW grid center, not orbit target
+                // Fixed 15px screen-space arrow size — use distance to ARROW grid center
                 const cam = APP.camera;
                 const canvas = APP.renderer.domElement;
-                const gridCenterX = s111LonToSceneX(lons[Math.floor(nLon / 2)]);
-                const gridCenterZ = s111LatToSceneZ(lats[Math.floor(nLat / 2)]);
                 let worldPerPx;
                 if (cam.isOrthographicCamera) {
                     worldPerPx = (cam.right - cam.left) / (cam.zoom * canvas.clientWidth);
+                } else if (isSpherical) {
+                    const midIdx = (Math.floor(nLat / 2) * nLon + Math.floor(nLon / 2)) * 3;
+                    _s111ProjA.set(_sphPos[midIdx], _sphPos[midIdx+1], _sphPos[midIdx+2]);
+                    const dist = cam.position.distanceTo(_s111ProjA);
+                    worldPerPx = 2 * dist * Math.tan(cam.fov * Math.PI / 360) / canvas.clientHeight;
                 } else {
-                    const V3 = cam.position.constructor;
-                    const distToArrows = cam.position.distanceTo(new V3(gridCenterX, yLayer, gridCenterZ));
+                    const gridCenterX = s111LonToSceneX(lons[Math.floor(nLon / 2)]);
+                    const gridCenterZ = s111LatToSceneZ(lats[Math.floor(nLat / 2)]);
+                    _s111ProjA.set(gridCenterX, yLayer, gridCenterZ);
+                    const distToArrows = cam.position.distanceTo(_s111ProjA);
                     worldPerPx = 2 * distToArrows * Math.tan(cam.fov * Math.PI / 360) / canvas.clientHeight;
                 }
                 const arrowLen = 15 * worldPerPx;
@@ -1516,8 +1506,6 @@
                         const idx = row * nLon + col;
                         const spd = speed[offset + idx];
                         const dir = direction[offset + idx];
-                        const cx = s111LonToSceneX(lons[col]);
-                        const cz = s111LatToSceneZ(lats[row]);
                         const pi = idx * vPerArrow * 3;
 
                         if (spd <= noData + 1 || spd < 0.01) {
@@ -1530,20 +1518,44 @@
                         const rad = (90 - dir) * (Math.PI / 180);
                         const norm = Math.min(spd / maxSpeed, 1.0);
                         const len = arrowLen * (norm * 0.8 + 0.2);
-                        const dx = Math.cos(rad) * len;
-                        const dz = -Math.sin(rad) * len;
 
-                        // Arrow shaft (base → tip)
-                        const baseX = cx - dx * 0.5, baseZ = cz - dz * 0.5;
-                        const tipX = cx + dx * 0.5, tipZ = cz + dz * 0.5;
-                        positions[pi]     = baseX; positions[pi+1]  = yLayer; positions[pi+2]  = baseZ;
-                        positions[pi+3]   = tipX;  positions[pi+4]  = yLayer; positions[pi+5]  = tipZ;
-
-                        // Arrow barb
-                        const barbRad = rad + Math.PI * 0.8, barbLen = len * 0.3;
-                        positions[pi+6]   = tipX;                                positions[pi+7]  = yLayer; positions[pi+8]  = tipZ;
-                        positions[pi+9]   = tipX + Math.cos(barbRad) * barbLen;  positions[pi+10] = yLayer;
-                        positions[pi+11]  = tipZ - Math.sin(barbRad) * barbLen;
+                        if (isSpherical) {
+                            // ── Spherical: arrows on sphere surface via tangent plane ──
+                            const si = idx * 3;
+                            const px = _sphPos[si], py = _sphPos[si+1], pz = _sphPos[si+2];
+                            const ex = _sphE[si], ey = _sphE[si+1], ez = _sphE[si+2];
+                            const nx = _sphN[si], ny = _sphN[si+1], nz = _sphN[si+2];
+                            const cosR = Math.cos(rad), sinR = Math.sin(rad);
+                            // Arrow direction on tangent plane: east*cos + north*sin
+                            const adx = (ex * cosR + nx * sinR) * len;
+                            const ady = (ey * cosR + ny * sinR) * len;
+                            const adz = (ez * cosR + nz * sinR) * len;
+                            // Shaft
+                            positions[pi]   = px - adx*0.5; positions[pi+1] = py - ady*0.5; positions[pi+2] = pz - adz*0.5;
+                            positions[pi+3] = px + adx*0.5; positions[pi+4] = py + ady*0.5; positions[pi+5] = pz + adz*0.5;
+                            // Barb
+                            const bRad = rad + Math.PI * 0.8, bLen = len * 0.3;
+                            const cosB = Math.cos(bRad), sinB = Math.sin(bRad);
+                            const bx = (ex * cosB + nx * sinB) * bLen;
+                            const by = (ey * cosB + ny * sinB) * bLen;
+                            const bz = (ez * cosB + nz * sinB) * bLen;
+                            positions[pi+6] = px + adx*0.5;      positions[pi+7] = py + ady*0.5;      positions[pi+8] = pz + adz*0.5;
+                            positions[pi+9] = px + adx*0.5 + bx; positions[pi+10]= py + ady*0.5 + by; positions[pi+11]= pz + adz*0.5 + bz;
+                        } else {
+                            // ── Planar: arrows on XZ plane ──
+                            const cx = s111LonToSceneX(lons[col]);
+                            const cz = s111LatToSceneZ(lats[row]);
+                            const dx = Math.cos(rad) * len;
+                            const dz = -Math.sin(rad) * len;
+                            const baseX = cx - dx * 0.5, baseZ = cz - dz * 0.5;
+                            const tipX = cx + dx * 0.5, tipZ = cz + dz * 0.5;
+                            positions[pi]   = baseX; positions[pi+1] = yLayer; positions[pi+2] = baseZ;
+                            positions[pi+3] = tipX;  positions[pi+4] = yLayer; positions[pi+5] = tipZ;
+                            const barbRad = rad + Math.PI * 0.8, barbLen = len * 0.3;
+                            positions[pi+6] = tipX;                               positions[pi+7]  = yLayer; positions[pi+8]  = tipZ;
+                            positions[pi+9] = tipX + Math.cos(barbRad) * barbLen; positions[pi+10] = yLayer;
+                            positions[pi+11]= tipZ - Math.sin(barbRad) * barbLen;
+                        }
 
                         // Arrow color from speed
                         let r, g, b;
@@ -1559,30 +1571,58 @@
                             alphas[ai + v] = 0.85;
                         }
 
-                        // Curved trail: each segment follows the HISTORICAL direction from previous time steps
-                        let trailX = baseX, trailZ = baseZ;
-                        for (let s = 0; s < TRAIL_SEGS; s++) {
-                            const ti = pi + 12 + s * 6;
-                            const tvi = ai + 4 + s * 2; // alpha index for this trail pair
-                            const hRad = dirHistory[s][idx]; // direction from s steps ago
-                            const hNorm = spdHistory[s][idx];
-                            const segLen = trailSegLen * (hNorm * 0.8 + 0.2);
-                            // Extend BACKWARD (opposite to historical direction)
-                            const sdx = -Math.cos(hRad) * segLen;
-                            const sdz = Math.sin(hRad) * segLen;
-
-                            const fade0 = 0.6 * (1 - s / TRAIL_SEGS);
-                            const fade1 = 0.6 * (1 - (s + 1) / TRAIL_SEGS);
-
-                            positions[ti]     = trailX;       positions[ti + 1] = yLayer; positions[ti + 2] = trailZ;
-                            trailX += sdx; trailZ += sdz;
-                            positions[ti + 3] = trailX;       positions[ti + 4] = yLayer; positions[ti + 5] = trailZ;
-
-                            // True color, alpha fades to transparent
-                            colors[ti]     = r; colors[ti + 1] = g; colors[ti + 2] = b;
-                            colors[ti + 3] = r; colors[ti + 4] = g; colors[ti + 5] = b;
-                            alphas[tvi]     = fade0;
-                            alphas[tvi + 1] = fade1;
+                        // Curved trail segments
+                        if (isSpherical) {
+                            // ── Spherical trails ──
+                            const si = idx * 3;
+                            const px = _sphPos[si], py = _sphPos[si+1], pz = _sphPos[si+2];
+                            const ex = _sphE[si], ey = _sphE[si+1], ez = _sphE[si+2];
+                            const nx = _sphN[si], ny = _sphN[si+1], nz = _sphN[si+2];
+                            const cosR0 = Math.cos(rad), sinR0 = Math.sin(rad);
+                            let tx = px - (ex*cosR0+nx*sinR0)*len*0.5;
+                            let ty = py - (ey*cosR0+ny*sinR0)*len*0.5;
+                            let tz = pz - (ez*cosR0+nz*sinR0)*len*0.5;
+                            for (let s = 0; s < TRAIL_SEGS; s++) {
+                                const ti = pi + 12 + s * 6;
+                                const tvi = ai + 4 + s * 2;
+                                const hRad = dirHistory[s][idx];
+                                const hNorm = spdHistory[s][idx];
+                                const sLen = trailSegLen * (hNorm * 0.8 + 0.2);
+                                const cosH = Math.cos(hRad), sinH = Math.sin(hRad);
+                                const sdx = -(ex*cosH + nx*sinH) * sLen;
+                                const sdy = -(ey*cosH + ny*sinH) * sLen;
+                                const sdz = -(ez*cosH + nz*sinH) * sLen;
+                                positions[ti]   = tx;       positions[ti+1] = ty;       positions[ti+2] = tz;
+                                tx += sdx; ty += sdy; tz += sdz;
+                                positions[ti+3] = tx;       positions[ti+4] = ty;       positions[ti+5] = tz;
+                                colors[ti] = r; colors[ti+1] = g; colors[ti+2] = b;
+                                colors[ti+3] = r; colors[ti+4] = g; colors[ti+5] = b;
+                                alphas[tvi] = 0.6 * (1 - s / TRAIL_SEGS);
+                                alphas[tvi+1] = 0.6 * (1 - (s+1) / TRAIL_SEGS);
+                            }
+                        } else {
+                            // ── Planar trails ──
+                            const cx = s111LonToSceneX(lons[col]);
+                            const cz = s111LatToSceneZ(lats[row]);
+                            const dx = Math.cos(rad) * len;
+                            const dz = -Math.sin(rad) * len;
+                            let trailX = cx - dx * 0.5, trailZ = cz - dz * 0.5;
+                            for (let s = 0; s < TRAIL_SEGS; s++) {
+                                const ti = pi + 12 + s * 6;
+                                const tvi = ai + 4 + s * 2;
+                                const hRad = dirHistory[s][idx];
+                                const hNorm = spdHistory[s][idx];
+                                const segLen = trailSegLen * (hNorm * 0.8 + 0.2);
+                                const sdx = -Math.cos(hRad) * segLen;
+                                const sdz = Math.sin(hRad) * segLen;
+                                positions[ti]   = trailX;       positions[ti+1] = yLayer; positions[ti+2] = trailZ;
+                                trailX += sdx; trailZ += sdz;
+                                positions[ti+3] = trailX;       positions[ti+4] = yLayer; positions[ti+5] = trailZ;
+                                colors[ti] = r; colors[ti+1] = g; colors[ti+2] = b;
+                                colors[ti+3] = r; colors[ti+4] = g; colors[ti+5] = b;
+                                alphas[tvi] = 0.6 * (1 - s / TRAIL_SEGS);
+                                alphas[tvi+1] = 0.6 * (1 - (s+1) / TRAIL_SEGS);
+                            }
                         }
                     }
                 }
@@ -1809,6 +1849,128 @@
         }
 
         // ====================================================================
+        // AUTO-LOAD IHO S-100 LAYERS
+        // ====================================================================
+
+        /** All 111 S-111 filenames (without extension), generated from data/IHO/converted/ */
+        const _IHO_S111_FILES = [
+            's111_111FR00_20250601_20250601_2GFIO000_dcf2','s111_111FR00_20250601_20250601_2GGIN000_dcf2',
+            's111_111FR00_20250601_20250601_2GGIO000_dcf2','s111_111FR00_20250601_20250601_3GGIOG00_dcf2',
+            's111_111FR00_20250601_20250604_2GGIN000_dcf2','s111_111FR00_20250601_20250604_3GGIOG00_dcf2',
+            's111_111FR00_20250601_20250604_3GGIOK00_dcf2','s111_111FR00_20250601_20250604_3GGIOO00_dcf2',
+            's111_111FR00_20250601_20250604_3GGIOP00_dcf2','s111_111FR00_20250601_20250604_3GHINB00_dcf2',
+            's111_111FR00_20250601_20250604_3GHINC00_dcf2','s111_111FR00_20250601_20250604_3GHIND00_dcf2',
+            's111_111FR00_20250601_20250604_3GHINF00_dcf2','s111_111FR00_20250601_20250604_3GHING00_dcf2',
+            's111_111FR00_20250601_20250604_3GHINH00_dcf2','s111_111FR00_20250601_20250604_3GHINJ00_dcf2',
+            's111_111FR00_20250601_20250604_3GHINK00_dcf2','s111_111FR00_20250601_20250604_3GHINL00_dcf2',
+            's111_111FR00_20250601_20250604_3GHINO00_dcf2','s111_111FR00_20250601_20250604_3GHIOC00_dcf2',
+            's111_111FR00_20250601_20250604_3GHIOD00_dcf2','s111_111FR00_20250601_20250604_3GHIOE00_dcf2',
+            's111_111FR00_20250601_20250604_3GHIOF00_dcf2','s111_111FR00_20250601_20250604_3GHIOG00_dcf2',
+            's111_111FR00_20250601_20250604_3GHIOH00_dcf2','s111_111FR00_20250601_20250604_3GHIOI00_dcf2',
+            's111_111FR00_20250601_20250604_3GHIOJ00_dcf2','s111_111FR00_20250601_20250604_3GHIOK00_dcf2',
+            's111_111FR00_20250601_20250604_3GHIOL00_dcf2','s111_111FR00_20250602_20250602_2GFIO000_dcf2',
+            's111_111FR00_20250602_20250602_2GGIN000_dcf2','s111_111FR00_20250602_20250602_2GGIO000_dcf2',
+            's111_111FR00_20250602_20250602_3GGIOG00_dcf2','s111_111FR00_20250603_20250603_2GFIO000_dcf2',
+            's111_111FR00_20250603_20250603_2GGIN000_dcf2','s111_111FR00_20250603_20250603_2GGIO000_dcf2',
+            's111_111FR00_20250603_20250603_3GGIOG00_dcf2','s111_111FR00_20250604_20250604_2GFIO000_dcf2',
+            's111_111FR00_20250604_20250604_2GGIN000_dcf2','s111_111FR00_20250604_20250604_2GGIO000_dcf2',
+            's111_111FR00_20250604_20250604_3GGIOG00_dcf2','s111_111FR00_20250605_20250605_2GFIO000_dcf2',
+            's111_111FR00_20250605_20250605_2GGIN000_dcf2','s111_111FR00_20250605_20250605_2GGIO000_dcf2',
+            's111_111FR00_20250605_20250605_3GGIOG00_dcf2','s111_111FR00_20250605_20250608_2GGIN000_dcf2',
+            's111_111FR00_20250605_20250608_3GGIOG00_dcf2','s111_111FR00_20250605_20250608_3GGIOK00_dcf2',
+            's111_111FR00_20250605_20250608_3GGIOO00_dcf2','s111_111FR00_20250605_20250608_3GGIOP00_dcf2',
+            's111_111FR00_20250605_20250608_3GHINB00_dcf2','s111_111FR00_20250605_20250608_3GHINC00_dcf2',
+            's111_111FR00_20250605_20250608_3GHIND00_dcf2','s111_111FR00_20250605_20250608_3GHINF00_dcf2',
+            's111_111FR00_20250605_20250608_3GHING00_dcf2','s111_111FR00_20250605_20250608_3GHINH00_dcf2',
+            's111_111FR00_20250605_20250608_3GHINJ00_dcf2','s111_111FR00_20250605_20250608_3GHINK00_dcf2',
+            's111_111FR00_20250605_20250608_3GHINL00_dcf2','s111_111FR00_20250605_20250608_3GHINO00_dcf2',
+            's111_111FR00_20250605_20250608_3GHIOC00_dcf2','s111_111FR00_20250605_20250608_3GHIOD00_dcf2',
+            's111_111FR00_20250605_20250608_3GHIOE00_dcf2','s111_111FR00_20250605_20250608_3GHIOF00_dcf2',
+            's111_111FR00_20250605_20250608_3GHIOG00_dcf2','s111_111FR00_20250605_20250608_3GHIOH00_dcf2',
+            's111_111FR00_20250605_20250608_3GHIOI00_dcf2','s111_111FR00_20250605_20250608_3GHIOJ00_dcf2',
+            's111_111FR00_20250605_20250608_3GHIOK00_dcf2','s111_111FR00_20250605_20250608_3GHIOL00_dcf2',
+            's111_111FR00_20250606_20250606_2GFIO000_dcf2','s111_111FR00_20250606_20250606_2GGIN000_dcf2',
+            's111_111FR00_20250606_20250606_2GGIO000_dcf2','s111_111FR00_20250606_20250606_3GGIOG00_dcf2',
+            's111_111FR00_20250607_20250607_2GFIO000_dcf2','s111_111FR00_20250607_20250607_2GGIN000_dcf2',
+            's111_111FR00_20250607_20250607_2GGIO000_dcf2','s111_111FR00_20250607_20250607_3GGIOG00_dcf2',
+            's111_111FR00_20250608_20250608_2GFIO000_dcf2','s111_111FR00_20250608_20250608_2GGIN000_dcf2',
+            's111_111FR00_20250608_20250608_2GGIO000_dcf2','s111_111FR00_20250608_20250608_3GGIOG00_dcf2',
+            's111_111FR00_20250609_20250609_2GFIO000_dcf2','s111_111FR00_20250609_20250609_2GGIN000_dcf2',
+            's111_111FR00_20250609_20250609_2GGIO000_dcf2','s111_111FR00_20250609_20250609_3GGIOG00_dcf2',
+            's111_111FR00_20250609_20250612_2GGIN000_dcf2','s111_111FR00_20250609_20250612_3GGIOG00_dcf2',
+            's111_111FR00_20250609_20250612_3GGIOK00_dcf2','s111_111FR00_20250609_20250612_3GGIOO00_dcf2',
+            's111_111FR00_20250609_20250612_3GGIOP00_dcf2','s111_111FR00_20250609_20250612_3GHINB00_dcf2',
+            's111_111FR00_20250609_20250612_3GHINC00_dcf2','s111_111FR00_20250609_20250612_3GHIND00_dcf2',
+            's111_111FR00_20250609_20250612_3GHINF00_dcf2','s111_111FR00_20250609_20250612_3GHING00_dcf2',
+            's111_111FR00_20250609_20250612_3GHINH00_dcf2','s111_111FR00_20250609_20250612_3GHINJ00_dcf2',
+            's111_111FR00_20250609_20250612_3GHINK00_dcf2','s111_111FR00_20250609_20250612_3GHINL00_dcf2',
+            's111_111FR00_20250609_20250612_3GHINO00_dcf2','s111_111FR00_20250609_20250612_3GHIOC00_dcf2',
+            's111_111FR00_20250609_20250612_3GHIOD00_dcf2','s111_111FR00_20250609_20250612_3GHIOE00_dcf2',
+            's111_111FR00_20250609_20250612_3GHIOF00_dcf2','s111_111FR00_20250609_20250612_3GHIOG00_dcf2',
+            's111_111FR00_20250609_20250612_3GHIOH00_dcf2','s111_111FR00_20250609_20250612_3GHIOI00_dcf2',
+            's111_111FR00_20250609_20250612_3GHIOJ00_dcf2','s111_111FR00_20250609_20250612_3GHIOK00_dcf2',
+            's111_111FR00_20250609_20250612_3GHIOL00_dcf2',
+        ];
+
+        /** All S-104 filenames */
+        const _IHO_S104_FILES = [
+            's104_104FR00_20251201-20251205_2GGIO000_Pred',
+            's104_104FR00_20251201-20251205_2GHIN000_Pred',
+            's104_104FR00_20251201-20251205_2GHIO000_Pred',
+            's104_104FR00_20251205-20251209_2GGIO000_Pred',
+            's104_104FR00_20251205-20251209_2GHIN000_Pred',
+            's104_104FR00_20251205-20251209_2GHIO000_Pred',
+            's104_104FR00_20251209-20251212_2GGIO000_Pred',
+            's104_104FR00_20251209-20251212_2GHIN000_Pred',
+            's104_104FR00_20251209-20251212_2GHIO000_Pred',
+        ];
+
+        async function autoLoadIHO() {
+            const BASE = 'data/IHO/converted/';
+            log.info(`Auto-loading IHO S-100: ${_IHO_S111_FILES.length} S-111, 1 S-102, ${_IHO_S104_FILES.length} S-104`);
+
+            // ── S-111 Surface Currents (load in parallel batches of 10) ──
+            try {
+                clearS111Layers();
+                const BATCH = 10;
+                for (let i = 0; i < _IHO_S111_FILES.length; i += BATCH) {
+                    const batch = _IHO_S111_FILES.slice(i, i + BATCH);
+                    const results = await Promise.all(batch.map(async (f) => {
+                        const [meta, buf] = await Promise.all([
+                            fetch(BASE + f + '.json').then(r => r.json()),
+                            fetch(BASE + f + '.bin').then(r => r.arrayBuffer()),
+                        ]);
+                        const f32 = new Float32Array(buf);
+                        const frameSize = meta.grid.nLon * meta.grid.nLat;
+                        const steps = meta.time.steps;
+                        return { meta, speed: f32.subarray(0, steps * frameSize), direction: f32.subarray(steps * frameSize), name: f };
+                    }));
+                    for (const r of results) visualizeS111(r.meta, r.speed, r.direction, r.name);
+                }
+                finalizeS111Import(_s111Layers.map(l => ({ meta: l.meta, speed: null, direction: null, candidate: { name: l.candidateName } })));
+                log.info(`S-111 auto-loaded: ${_s111Layers.length} layers`);
+            } catch (e) { log.warn('S-111 autoload failed:', e.message, e); }
+
+            // ── S-102 Bathymetry ──
+            try {
+                const s102 = await loadS102({ jsonUrl: BASE + 's102_bathy.json' });
+                visualizeS102(s102.meta, s102.data);
+                finalizeS102Import(s102.meta);
+                log.info('S-102 auto-loaded');
+            } catch (e) { log.warn('S-102 autoload failed:', e.message, e); }
+
+            // ── S-104 Water Level (all 9 files = 3 areas × 3 periods) ──
+            try {
+                clearS104Layers();
+                for (const f of _IHO_S104_FILES) {
+                    const result = await loadS104({ jsonUrl: BASE + f + '.json' });
+                    visualizeS104(result.meta, result.data, f);
+                }
+                finalizeS104Import();
+                log.info(`S-104 auto-loaded: ${_s104Layers.length} layers`);
+            } catch (e) { log.warn('S-104 autoload failed:', e.message, e); }
+        }
+
         // AUTO-LOAD TEST DATA
         // ====================================================================
         async function autoLoadTestData() {
@@ -2568,8 +2730,22 @@
                 if (APP.demRendererVGG) APP.demRendererVGG.setProjection(mode);
                 if (APP.trackingRenderer) APP.trackingRenderer.setProjection(mode);
 
-                // Update projection state
+                // Update projection state (BEFORE redraw so layers read the new mode)
                 APP.currentProjection = mode;
+
+                // S-111 arrows: redraw at sphere surface or planar coords
+                updateS111Positions();
+
+                // S-102/S-104: planar-only — respect Outliner visibility state
+                if (_s102Mesh) {
+                    const ds = projectManager.getDataset(APP.s102DatasetId);
+                    _s102Mesh.visible = mode === 'planar' && (ds ? ds.visualization.visible : true);
+                }
+                if (_s104Layers.length > 0) {
+                    const ds = projectManager.getDataset(APP.s104DatasetId);
+                    const vis = mode === 'planar' && (ds ? ds.visualization.visible : true);
+                    for (const layer of _s104Layers) layer.mesh.visible = vis;
+                }
 
                 // Update lasso tool projection and reproject vertices if any exist
                 if (APP.lassoTool) {
@@ -3764,13 +3940,14 @@
 
                 // Handle S-102 Bathymetry visibility
                 if (datasetId === APP.s102DatasetId && _s102Mesh) {
-                    _s102Mesh.visible = visible;
+                    _s102Mesh.visible = visible && APP.currentProjection !== 'spherical';
                     log.info('S-102 visibility changed:', visible);
                 }
 
                 // Handle S-104 Water Level visibility
                 if (datasetId === APP.s104DatasetId && _s104Layers.length > 0) {
-                    for (const layer of _s104Layers) layer.mesh.visible = visible;
+                    const s104vis = visible && APP.currentProjection !== 'spherical';
+                    for (const layer of _s104Layers) layer.mesh.visible = s104vis;
                     if (APP.timelinePanel) {
                         if (visible) {
                             APP.timelinePanel.show();
