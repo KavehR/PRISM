@@ -264,7 +264,7 @@
             "./src/rendering/renderers/TrackingRenderer.js":"./src/rendering/renderers/TrackingRenderer.js?v=7",
             "./src/ui/panels/SpinoffPanel.js":              "./src/ui/panels/SpinoffPanel.js?v=14",
             "./src/app/ViewportManager.js":                 "./src/app/ViewportManager.js?v=1",
-            "./src/app/SceneFactory.js":                    "./src/app/SceneFactory.js?v=2",
+            "./src/app/SceneFactory.js":                    "./src/app/SceneFactory.js?v=3",
             "./src/app/ClippingManager.js":                 "./src/app/ClippingManager.js?v=1",
             "./src/app/GradientManager.js":                 "./src/app/GradientManager.js?v=5",
             "./src/app/CornerLabels.js":                    "./src/app/CornerLabels.js?v=1",
@@ -617,6 +617,125 @@
         }
 
         // ====================================================================
+        // "GO TO LAYER" STATUS BAR — follows Outliner selection
+        // ====================================================================
+
+        /** Navigate the viewport to center on geographic bounds */
+        function _navigateToGeoBounds(west, east, south, north) {
+            const cLon = (west + east) / 2;
+            const cLat = (south + north) / 2;
+            const lonSpan = east - west;
+            const latSpan = north - south;
+
+            // Enforce minimum ROI so volume has enough pixels to render
+            const minLon = 10, minLat = 6;
+            let halfLon = Math.max(lonSpan * 0.75, minLon / 2);
+            let halfLat = Math.max(latSpan * 0.75, minLat / 2);
+
+            // Enforce ~2:1 lon:lat aspect to match VOLUME_SCALE (1.0 : 0.5)
+            if (halfLon / halfLat < 2) halfLon = halfLat * 2;
+            else halfLat = halfLon / 2;
+
+            setViewportFromGeo(
+                Math.max(-180, cLon - halfLon), Math.min(180, cLon + halfLon),
+                Math.max(-90, cLat - halfLat), Math.min(90, cLat + halfLat)
+            );
+
+            if (APP.demRendererGEBCO) APP.demRendererGEBCO._lastResolutionChangeTime = 0;
+            if (APP.demRendererVGG) APP.demRendererVGG._lastResolutionChangeTime = 0;
+            viewportManager.recreateTexture();
+            setTimeout(() => {
+                updateS111Positions();
+                updateS102Position();
+                updateS104Positions();
+            }, 150);
+        }
+
+        /** Return { label, bounds } for a dataset, or null if no geo bounds */
+        function _getDatasetGeoBounds(datasetId) {
+            if (datasetId === APP.s111DatasetId && _s111Layers.length > 0) {
+                let w = Infinity, e = -Infinity, s = Infinity, n = -Infinity;
+                for (const l of _s111Layers) {
+                    w = Math.min(w, l.geoBounds.west); e = Math.max(e, l.geoBounds.east);
+                    s = Math.min(s, l.geoBounds.south); n = Math.max(n, l.geoBounds.north);
+                }
+                return { label: `S-111 Currents — ${_s111Layers.length} layer(s)`, bounds: { west: w, east: e, south: s, north: n } };
+            }
+            if (datasetId === APP.s102DatasetId && _s102Meta) {
+                return { label: 'S-102 Bathymetry', bounds: _s102Meta.bounds };
+            }
+            if (datasetId === APP.s104DatasetId && _s104Layers.length > 0) {
+                let w = Infinity, e = -Infinity, s = Infinity, n = -Infinity;
+                for (const l of _s104Layers) {
+                    w = Math.min(w, l.geoBounds.west); e = Math.max(e, l.geoBounds.east);
+                    s = Math.min(s, l.geoBounds.south); n = Math.max(n, l.geoBounds.north);
+                }
+                return { label: `S-104 Water Level — ${_s104Layers.length} layer(s)`, bounds: { west: w, east: e, south: s, north: n } };
+            }
+            if (datasetId === APP.trackingDatasetId && APP.trackingRenderer?.dataLoader) {
+                const dl = APP.trackingRenderer.dataLoader;
+                if (dl.bounds) {
+                    return { label: 'Yelkouan Tracking', bounds: { west: dl.bounds.lonMin, east: dl.bounds.lonMax, south: dl.bounds.latMin, north: dl.bounds.latMax } };
+                }
+            }
+            // Datasets without specific geo bounds (volume, coastlines, DEM) → null
+            return null;
+        }
+
+        /** Create or update the Go-to status bar for the active dataset */
+        function _updateGoToBar() {
+            const activeId = projectManager.activeDatasetId;
+            const info = activeId ? _getDatasetGeoBounds(activeId) : null;
+
+            let bar = document.getElementById('goto-layer-bar');
+            if (!info) {
+                // No geo bounds for this dataset — hide bar
+                if (bar) bar.style.display = 'none';
+                return;
+            }
+
+            if (!bar) {
+                // Create the bar once
+                bar = document.createElement('div');
+                bar.id = 'goto-layer-bar';
+                bar.style.cssText =
+                    'position:fixed;top:35px;left:50%;transform:translateX(-50%);' +
+                    'background:rgba(12,12,29,0.9);border:1px solid #4fc3f7;border-radius:4px;' +
+                    'padding:6px 14px;color:#4fc3f7;font-size:12px;z-index:999;display:flex;gap:10px;align-items:center;';
+
+                bar._label = document.createElement('span');
+                bar.appendChild(bar._label);
+
+                const goBtn = document.createElement('button');
+                goBtn.textContent = 'Go to layer';
+                goBtn.style.cssText = 'background:#4fc3f7;border:none;color:#111;padding:3px 10px;border-radius:3px;cursor:pointer;font-size:11px;';
+                goBtn.addEventListener('click', () => {
+                    if (bar._bounds) {
+                        const b = bar._bounds;
+                        _navigateToGeoBounds(b.west, b.east, b.south, b.north);
+                    }
+                });
+                bar.appendChild(goBtn);
+
+                const closeBtn = document.createElement('button');
+                closeBtn.textContent = '\u00d7';
+                closeBtn.style.cssText = 'background:none;border:none;color:#888;cursor:pointer;font-size:14px;padding:0 4px;';
+                closeBtn.addEventListener('click', () => { bar.style.display = 'none'; });
+                bar.appendChild(closeBtn);
+
+                document.body.appendChild(bar);
+            }
+
+            // Update label and bounds
+            bar._label.textContent = info.label;
+            bar._bounds = info.bounds;
+            bar.style.display = 'flex';
+        }
+
+        // Remove old S-111 hardcoded status bar on init (if any leftover)
+        document.getElementById('goto-layer-bar')?.remove();
+
+        // ====================================================================
         // S-102 BATHYMETRY VISUALIZATION (3D displacement surface)
         // ====================================================================
         let _s102Mesh = null;
@@ -844,14 +963,21 @@
          * IHO:  world_Y = elevation * rescaleY * meshScaleZ
          * Match: rescaleY = gebcoRescaleY * gebcoScaleZ / meshScaleZ
          */
+        let _ihoElevationExaggeration = 1.0; // user-adjustable multiplier
+        APP.setIHOElevationExaggeration = (v) => {
+            _ihoElevationExaggeration = v;
+            updateS102Position();
+            updateS104Positions();
+        };
+
         function _ihoMatchedRescaleY(meshScaleZ) {
             const gebco = APP.demRendererGEBCO;
             if (gebco?.planeMesh && meshScaleZ > 0) {
                 const gRescale = gebco.settings?.rescaleY || 0.005;
                 const gScaleZ = gebco.planeMesh.scale.z || 1;
-                return gRescale * gScaleZ / meshScaleZ;
+                return (gRescale * gScaleZ / meshScaleZ) * _ihoElevationExaggeration;
             }
-            return 0.0001; // safe fallback
+            return 0.0001 * _ihoElevationExaggeration;
         }
 
         function updateS102Position() {
@@ -1202,7 +1328,7 @@
                 layer.mesh.material?.dispose();
             }
             _s111Layers.length = 0;
-            document.getElementById('s111-status')?.remove();
+            document.getElementById('goto-layer-bar')?.remove();
             // Remove dataset from ProjectManager
             if (APP.s111DatasetId) {
                 projectManager.removeDataset(APP.s111DatasetId);
@@ -1676,60 +1802,9 @@
                 }
             }
 
-            // Status overlay with "Go to" button
-            document.getElementById('s111-status')?.remove();
-            const statusDiv = document.createElement('div');
-            statusDiv.id = 's111-status';
-            statusDiv.style.cssText =
-                'position:fixed;top:35px;left:50%;transform:translateX(-50%);' +
-                'background:rgba(12,12,29,0.9);border:1px solid #4fc3f7;border-radius:4px;' +
-                'padding:6px 14px;color:#4fc3f7;font-size:12px;z-index:999;display:flex;gap:10px;align-items:center;';
-            statusDiv.innerHTML = `<span>S-111 Currents — ${_s111Layers.length} layer(s)</span>`;
+            // Update the Go-to status bar for this S-111 dataset
+            _updateGoToBar();
 
-            const goBtn = document.createElement('button');
-            goBtn.textContent = 'Go to layer';
-            goBtn.style.cssText = 'background:#4fc3f7;border:none;color:#111;padding:3px 10px;border-radius:3px;cursor:pointer;font-size:11px;';
-            goBtn.addEventListener('click', () => {
-                // Shift ROI to center on S-111 region (like keyboard pan+zoom)
-                // Camera stays put — all datasets move together
-                const cLon = (geoW + geoE) / 2;
-                const cLat = (geoS + geoN) / 2;
-                const lonSpan = geoE - geoW;
-                const latSpan = geoN - geoS;
-
-                // Enforce minimum ROI size so UU-P07 has enough pixels to render
-                const minLon = 10, minLat = 6;
-                let halfLon = Math.max(lonSpan * 0.75, minLon / 2);
-                let halfLat = Math.max(latSpan * 0.75, minLat / 2);
-
-                // Enforce ~2:1 lon:lat aspect to match VOLUME_SCALE (1.0 : 0.5)
-                if (halfLon / halfLat < 2) halfLon = halfLat * 2;
-                else halfLat = halfLon / 2;
-
-                setViewportFromGeo(
-                    Math.max(-180, cLon - halfLon), Math.min(180, cLon + halfLon),
-                    Math.max(-90, cLat - halfLat), Math.min(90, cLat + halfLat)
-                );
-
-                // Reset DEM hysteresis for immediate planeSize update
-                if (APP.demRendererGEBCO) APP.demRendererGEBCO._lastResolutionChangeTime = 0;
-                if (APP.demRendererVGG) APP.demRendererVGG._lastResolutionChangeTime = 0;
-
-                // Recreate texture + mesh scale + all dependent layers
-                viewportManager.recreateTexture();
-
-                // Delay S-111 redraw for coastline viewport sync
-                setTimeout(() => updateS111Positions(), 150);
-            });
-            statusDiv.appendChild(goBtn);
-
-            const closeBtn = document.createElement('button');
-            closeBtn.textContent = '\u00d7';
-            closeBtn.style.cssText = 'background:none;border:none;color:#888;cursor:pointer;font-size:14px;padding:0 4px;';
-            closeBtn.addEventListener('click', () => statusDiv.remove());
-            statusDiv.appendChild(closeBtn);
-
-            document.body.appendChild(statusDiv);
             log.info(`S-111 import complete: ${_s111Layers.length} layers, dataset ${s111Dataset.id}`);
         }
 
@@ -3595,6 +3670,9 @@
 
                 // Sync global controls (projection, clipping, gradient editor, lasso)
                 syncGlobalControls(APP, dataset);
+
+                // Update "Go to layer" bar for newly selected dataset
+                _updateGoToBar();
             });
 
             // Listen for dataset visibility changes

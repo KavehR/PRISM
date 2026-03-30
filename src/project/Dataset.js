@@ -526,6 +526,16 @@ export class Dataset {
             case DataSpec.S102_BATHYMETRY:
                 return [
                     {
+                        id: 'elevation_exaggeration',
+                        label: 'Exaggeration',
+                        type: 'slider',
+                        group: 'DEM Elevation',
+                        valueKey: 's102Metadata.exaggeration',
+                        options: { min: 0.1, max: 50, step: 0.1, unit: 'x' },
+                        lockable: true,
+                        default: 1.0,
+                    },
+                    {
                         id: 'color_ramp',
                         label: 'Gradient Editor',
                         type: 'colorRamp',
@@ -539,6 +549,16 @@ export class Dataset {
 
             case DataSpec.S104_WATER_LEVEL:
                 return [
+                    {
+                        id: 'elevation_exaggeration',
+                        label: 'Exaggeration',
+                        type: 'slider',
+                        group: 'DEM Elevation',
+                        valueKey: 's104Metadata.exaggeration',
+                        options: { min: 0.1, max: 50, step: 0.1, unit: 'x' },
+                        lockable: true,
+                        default: 1.0,
+                    },
                     {
                         id: 'color_ramp',
                         label: 'Gradient Editor',

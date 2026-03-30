@@ -171,10 +171,19 @@ export function createCoastlineBridge(app, datasetId) {
 export function createIHOSurfaceBridge(app, datasetId) {
     return {
         applyValue(controlId, value) {
-            if (controlId !== 'color_ramp') return;
-            const adapter = datasetId === app.s102DatasetId ? app.s102GradientAdapter : app.s104GradientAdapter;
-            if (adapter && typeof app.loadGradientForDEM === 'function') {
-                app.loadGradientForDEM(adapter);
+            switch (controlId) {
+                case 'elevation_exaggeration':
+                    if (typeof app.setIHOElevationExaggeration === 'function') {
+                        app.setIHOElevationExaggeration(value);
+                    }
+                    break;
+                case 'color_ramp': {
+                    const adapter = datasetId === app.s102DatasetId ? app.s102GradientAdapter : app.s104GradientAdapter;
+                    if (adapter && typeof app.loadGradientForDEM === 'function') {
+                        app.loadGradientForDEM(adapter);
+                    }
+                    break;
+                }
             }
         },
     };
