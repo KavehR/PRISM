@@ -197,6 +197,16 @@ Automated tests verify structural correctness (folders, controls, panels exist w
 - **Performance**: pre-allocated Matrix4/Vector3, rAF-throttled graph redraws, inline lerp
 - `APP.dataAnalysisPanel` — panel instance on APP object
 
+## Tracking Arrow Mode
+- `TrackingRenderer.setArrowMode(enabled)` — toggles between positions/segments and S-111 style arrows + motion trails
+- **Arrow mesh**: Single `THREE.LineSegments` with ShaderMaterial (per-vertex `color` + `alpha` attributes), 204 verts per bird (4 arrow + 200 trail)
+- **Screen-space arrows**: Fixed pixel size via `worldPerPx` (same approach as S-111), `_arrowScale` multiplier
+- **Motion trails**: Last N actual GPS waypoints as fading line segments (alpha 0.7→0), `_trailLength` controls visible count (0-100)
+- **Tooltip**: `initTrackingTooltip()` handles both modes — arrow mode raycasts `_arrowMesh`, maps vertex via `getArrowBirdInfo(vertexIndex)` → bird data
+- **Timeline UI**: "Arrows & Trails" checkbox + Trail/Size sliders in timeline header, shown only when tracking dataset is active
+- **Per-frame**: `refreshArrows()` called from animate loop for camera-dependent sizing; zero-allocation inner loop (colors cached in `_birdRGB`)
+- `_syncTimelineForDataset()` manages widget visibility (S-111 trail slider vs tracking arrow toggle)
+
 ## Spin-off Pipeline
 - Phases 1-5: DONE. Metadata-only architecture with precision per-dataset controls.
 - Generator: `src/ui/generators/SpinoffGenerator.js` — assembles standalone HTML from config
