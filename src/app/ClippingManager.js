@@ -9,6 +9,7 @@
  */
 
 import { createLogger } from '../utils/Logger.js';
+import { PrismDialog } from '../ui/components/PrismDialog.js';
 
 const log = createLogger('ClippingManager');
 
@@ -78,6 +79,16 @@ export class ClippingManager {
             },
         };
 
+        // Curtain clipping state (max 2 datasets, opposing clipping planes)
+        this.curtain = {
+            active: false,
+            referenceId: null, // dataset A (first to enable)
+            followerId: null, // dataset B
+            stateA: null, // clipping snapshot for A
+            stateB: null, // clipping snapshot for B
+            enabledSets: new Set(),
+        };
+
         // Expose on APP for external access
         APP.updateClippingUniforms = () => this.updateUniforms();
     }
@@ -90,6 +101,10 @@ export class ClippingManager {
      * Convert current geographic clipping values to normalized [0,1] shader values.
      */
     updateFromGeo() {
+        if (this.curtain.active) {
+            this._updateFromGeoCurtain();
+            return;
+        }
         const APP = this.APP;
         const clip = APP.clipping;
 
@@ -124,6 +139,10 @@ export class ClippingManager {
      * Propagate clipping values to all renderer uniforms.
      */
     updateUniforms() {
+        if (this.curtain.active) {
+            this._updateUniformsCurtain();
+            return;
+        }
         const APP = this.APP;
         const vals = APP.clipping.values;
 
@@ -144,6 +163,265 @@ export class ClippingManager {
         };
         if (APP.demRendererGEBCO) APP.demRendererGEBCO.setGeoClipping(geo);
         if (APP.demRendererVGG) APP.demRendererVGG.setGeoClipping(geo);
+    }
+
+    // ====================================================================
+    // CURTAIN CLIPPING
+    // ====================================================================
+
+    /** Snapshot current APP.clipping into a standalone state object */
+    _cloneClipState() {
+        const c = this.APP.clipping;
+        return {
+            west: c.west,
+            east: c.east,
+            south: c.south,
+            north: c.north,
+            topDepth: c.topDepth,
+            bottomDepth: c.bottomDepth,
+            userWest: c.userWest,
+            userEast: c.userEast,
+            userSouth: c.userSouth,
+            userNorth: c.userNorth,
+            values: [...c.values],
+        };
+    }
+
+    /** Convert geographic values in a state object to normalized [0,1] */
+    _geoToNormalized(state) {
+        const APP = this.APP;
+        if (APP.currentProjection === 'planar') {
+            const lonMin = this.vm.xToLon(APP.sourceRegion.offsetX);
+            const lonMax = this.vm.xToLon(APP.sourceRegion.offsetX + APP.sourceRegion.sizeX - 1);
+            const latMax = this.vm.yToLat(APP.sourceRegion.offsetY);
+            const latMin = this.vm.yToLat(APP.sourceRegion.offsetY + APP.sourceRegion.sizeY - 1);
+            state.values[0] = Math.max(0, Math.min(1, (state.west - lonMin) / (lonMax - lonMin)));
+            state.values[3] = Math.max(0, Math.min(1, (state.east - lonMin) / (lonMax - lonMin)));
+            state.values[1] = Math.max(0, Math.min(1, (latMax - state.north) / (latMax - latMin)));
+            state.values[4] = Math.max(0, Math.min(1, (latMax - state.south) / (latMax - latMin)));
+        } else {
+            state.values[0] = (state.west + 180) / 360;
+            state.values[3] = (state.east + 180) / 360;
+            state.values[1] = (90 - state.north) / 180;
+            state.values[4] = (90 - state.south) / 180;
+        }
+        state.values[2] = (state.topDepth - DEPTH_MIN) / DEPTH_RANGE;
+        state.values[5] = (state.bottomDepth - DEPTH_MIN) / DEPTH_RANGE;
+    }
+
+    /** Recompute normalized values for both curtain states and push to renderers */
+    _updateFromGeoCurtain() {
+        this._geoToNormalized(this.curtain.stateA);
+        this._geoToNormalized(this.curtain.stateB);
+        this._updateUniformsCurtain();
+    }
+
+    /** Push per-dataset clipping values to the correct renderers */
+    _updateUniformsCurtain() {
+        const APP = this.APP;
+        const c = this.curtain;
+        const pairs = [
+            { id: c.referenceId, state: c.stateA },
+            { id: c.followerId, state: c.stateB },
+        ];
+        for (const { id, state } of pairs) {
+            if (id === APP.volumeDatasetId && APP.volumeRenderer) {
+                const v = APP.clipping.enableVolume ? state.values : NO_CLIP;
+                [APP.volumeRenderer.materialPlanar, APP.volumeRenderer.materialSpherical].forEach((mat) => {
+                    if (mat?.uniforms?.clippingValues) mat.uniforms.clippingValues.value = v;
+                });
+            }
+            if (id === APP.gebcoDatasetId && APP.demRendererGEBCO) {
+                APP.demRendererGEBCO.setGeoClipping({
+                    west: state.userWest,
+                    east: state.userEast,
+                    south: state.userSouth,
+                    north: state.userNorth,
+                });
+            }
+            if (id === APP.vggDatasetId && APP.demRendererVGG) {
+                APP.demRendererVGG.setGeoClipping({
+                    west: state.userWest,
+                    east: state.userEast,
+                    south: state.userSouth,
+                    north: state.userNorth,
+                });
+            }
+        }
+    }
+
+    /** Get the dataset name for display in dialogs */
+    _datasetName(datasetId) {
+        const ds = this.APP.projectManager?.getDataset?.(datasetId);
+        return ds?.name || datasetId || 'Unknown';
+    }
+
+    /**
+     * Toggle curtain participation for a dataset.
+     * @param {string} datasetId
+     * @param {boolean} enabled
+     */
+    async setCurtainEnabled(datasetId, enabled) {
+        const c = this.curtain;
+
+        if (enabled) {
+            // ── Joining curtain ──
+            if (c.enabledSets.size === 0) {
+                // First dataset → becomes reference (A)
+                c.referenceId = datasetId;
+                c.stateA = this._cloneClipState();
+                c.enabledSets.add(datasetId);
+                log.info(`Curtain: ${this._datasetName(datasetId)} set as reference (A)`);
+            } else if (c.enabledSets.size === 1) {
+                // Second dataset → becomes follower (B), activate curtain
+                c.followerId = datasetId;
+                c.stateB = this._cloneClipState();
+                // Set opposing inner edges: B.west=A.east, B.south=A.north, B.top=A.bottom
+                c.stateB.west = c.stateA.east;
+                c.stateB.userWest = c.stateA.userEast;
+                c.stateB.south = c.stateA.north;
+                c.stateB.userSouth = c.stateA.userNorth;
+                c.stateB.topDepth = c.stateA.bottomDepth;
+                // A's outer edges at full extent
+                c.stateA.west = -180;
+                c.stateA.userWest = -180;
+                c.stateA.south = -90;
+                c.stateA.userSouth = -90;
+                c.stateA.topDepth = DEPTH_MIN;
+                // B's outer edges at full extent
+                c.stateB.east = 180;
+                c.stateB.userEast = 180;
+                c.stateB.north = 90;
+                c.stateB.userNorth = 90;
+                c.stateB.bottomDepth = DEPTH_MAX;
+
+                c.enabledSets.add(datasetId);
+                c.active = true;
+                this._updateFromGeoCurtain();
+                this.syncSlidersForDataset(this.APP.projectManager?.activeDatasetId);
+                log.info(
+                    `Curtain activated: A=${this._datasetName(c.referenceId)}, B=${this._datasetName(c.followerId)}`
+                );
+            } else {
+                // Third dataset → replacement dialog
+                const nameA = this._datasetName(c.referenceId);
+                const nameB = this._datasetName(c.followerId);
+                const result = await PrismDialog.showThirdDatasetDialog(nameA, nameB);
+                if (result === 'replaceA') {
+                    c.enabledSets.delete(c.referenceId);
+                    c.referenceId = datasetId;
+                    c.stateA = this._cloneClipState();
+                    c.stateA.west = -180;
+                    c.stateA.userWest = -180;
+                    c.stateA.south = -90;
+                    c.stateA.userSouth = -90;
+                    c.stateA.topDepth = DEPTH_MIN;
+                    c.enabledSets.add(datasetId);
+                    this._updateFromGeoCurtain();
+                    this.syncSlidersForDataset(this.APP.projectManager?.activeDatasetId);
+                    log.info(`Curtain: replaced A with ${this._datasetName(datasetId)}`);
+                } else if (result === 'replaceB') {
+                    c.enabledSets.delete(c.followerId);
+                    c.followerId = datasetId;
+                    c.stateB = this._cloneClipState();
+                    c.stateB.west = c.stateA.east;
+                    c.stateB.userWest = c.stateA.userEast;
+                    c.stateB.south = c.stateA.north;
+                    c.stateB.userSouth = c.stateA.userNorth;
+                    c.stateB.topDepth = c.stateA.bottomDepth;
+                    c.stateB.east = 180;
+                    c.stateB.userEast = 180;
+                    c.stateB.north = 90;
+                    c.stateB.userNorth = 90;
+                    c.stateB.bottomDepth = DEPTH_MAX;
+                    c.enabledSets.add(datasetId);
+                    this._updateFromGeoCurtain();
+                    this.syncSlidersForDataset(this.APP.projectManager?.activeDatasetId);
+                    log.info(`Curtain: replaced B with ${this._datasetName(datasetId)}`);
+                }
+                // else Cancel → do nothing
+                return;
+            }
+        } else {
+            // ── Leaving curtain ──
+            if (!c.enabledSets.has(datasetId)) return;
+
+            if (datasetId === c.followerId) {
+                // Follower leaves → deactivate cleanly
+                c.enabledSets.delete(datasetId);
+                c.followerId = null;
+                c.stateB = null;
+                c.active = false;
+                // Restore global clipping from reference state
+                this._restoreFromState(c.stateA);
+                log.info('Curtain: follower left, deactivated');
+            } else if (datasetId === c.referenceId) {
+                // Reference leaves → dialog
+                const result = await PrismDialog.showDeactivationDialog();
+                if (result === 'cascade') {
+                    // B becomes standalone, keep its current values
+                    c.enabledSets.delete(datasetId);
+                    c.referenceId = c.followerId;
+                    c.stateA = c.stateB;
+                    c.followerId = null;
+                    c.stateB = null;
+                    c.active = false;
+                    this._restoreFromState(c.stateA);
+                    log.info('Curtain: cascade — former follower is now standalone');
+                } else {
+                    // Clean break
+                    c.enabledSets.clear();
+                    c.referenceId = null;
+                    c.followerId = null;
+                    c.active = false;
+                    this._restoreFromState(c.stateA);
+                    c.stateA = null;
+                    c.stateB = null;
+                    log.info('Curtain: clean break — both deactivated');
+                }
+            }
+        }
+    }
+
+    /** Restore APP.clipping from a curtain state snapshot */
+    _restoreFromState(state) {
+        if (!state) return;
+        const clip = this.APP.clipping;
+        clip.west = state.west;
+        clip.east = state.east;
+        clip.south = state.south;
+        clip.north = state.north;
+        clip.topDepth = state.topDepth;
+        clip.bottomDepth = state.bottomDepth;
+        clip.userWest = state.userWest;
+        clip.userEast = state.userEast;
+        clip.userSouth = state.userSouth;
+        clip.userNorth = state.userNorth;
+        clip.values = [...state.values];
+        this.updateFromGeo();
+        this.syncSlidersForDataset(this.APP.projectManager?.activeDatasetId);
+    }
+
+    /**
+     * Update slider UI to show the active dataset's curtain clipping values.
+     * @param {string} datasetId
+     */
+    syncSlidersForDataset(datasetId) {
+        const cp = this.APP.controlPanel;
+        if (!cp || !this.curtain.active) return;
+        const state =
+            datasetId === this.curtain.referenceId
+                ? this.curtain.stateA
+                : datasetId === this.curtain.followerId
+                  ? this.curtain.stateB
+                  : null;
+        if (!state) return;
+        cp.setValue('West (°)', state.west);
+        cp.setValue('East (°)', state.east);
+        cp.setValue('South (°)', state.south);
+        cp.setValue('North (°)', state.north);
+        cp.setValue('Top Depth (km)', state.topDepth);
+        cp.setValue('Bottom Depth (km)', state.bottomDepth);
     }
 
     // ====================================================================
@@ -272,6 +550,23 @@ export class ClippingManager {
      * @param {Object} controlPanel - ControlPanel instance
      * @param {Object} [opts] - Options: { initialWest, initialEast, initialSouth, initialNorth }
      */
+    /**
+     * Mirror a linked curtain edge to the partner dataset.
+     * Linked pairs: A.east↔B.west, A.north↔B.south, A.bottomDepth↔B.topDepth
+     * @private
+     */
+    _mirrorCurtainEdge(field, value, isRef) {
+        const partner = isRef ? this.curtain.stateB : this.curtain.stateA;
+        // Map: when reference moves field X → partner gets field Y (and vice versa)
+        const refLinks = { east: ['west', 'userWest'], north: ['south', 'userSouth'], bottomDepth: ['topDepth'] };
+        const folLinks = { west: ['east', 'userEast'], south: ['north', 'userNorth'], topDepth: ['bottomDepth'] };
+        const link = isRef ? refLinks[field] : folLinks[field];
+        if (link) {
+            partner[link[0]] = value;
+            if (link[1]) partner[link[1]] = value;
+        }
+    }
+
     createFolder(controlPanel, opts = {}) {
         const APP = this.APP;
         const clip = APP.clipping;
@@ -298,73 +593,67 @@ export class ClippingManager {
             self.updateUniforms();
         });
 
+        // Curtain Mode toggle
+        folder.addToggle(
+            'Curtain Mode',
+            false,
+            async (checked) => {
+                const activeId = APP.projectManager?.activeDatasetId;
+                if (!activeId) return;
+                // Only clippable datasets can enter curtain mode
+                const ds = APP.projectManager?.getDataset?.(activeId);
+                const apt = ds?.getVisualizationAptitudes?.();
+                if (!apt?.supportsClipping) {
+                    log.warn('Curtain mode not available for this dataset type');
+                    return;
+                }
+                await self.setCurtainEnabled(activeId, checked);
+            },
+            { skipHistory: true }
+        );
+
+        // ── Curtain-aware slider callback factory ──
+        function sliderCb(field, userField) {
+            return (v) => {
+                if (self.curtain.active) {
+                    const activeId = APP.projectManager?.activeDatasetId;
+                    const isRef = activeId === self.curtain.referenceId;
+                    const isFol = activeId === self.curtain.followerId;
+                    if (!isRef && !isFol) {
+                        clip[field] = v;
+                        if (userField) clip[userField] = v;
+                        self.updateUniforms();
+                        return;
+                    }
+                    const state = isRef ? self.curtain.stateA : self.curtain.stateB;
+                    state[field] = v;
+                    if (userField) state[userField] = v;
+                    self._mirrorCurtainEdge(field, v, isRef);
+                    self._updateFromGeoCurtain();
+                } else {
+                    clip[field] = v;
+                    if (userField) clip[userField] = v;
+                    self.updateFromGeo();
+                }
+            };
+        }
+
         const iw = opts.initialWest ?? clip.west;
         const ie = opts.initialEast ?? clip.east;
         const is_ = opts.initialSouth ?? clip.south;
         const in_ = opts.initialNorth ?? clip.north;
 
-        folder.addSlider(
-            'West (°)',
-            -180,
-            180,
-            0.1,
-            iw,
-            (v) => {
-                clip.west = v;
-                clip.userWest = v;
-                self.updateFromGeo();
-            },
-            (v) => v.toFixed(2) + '°'
-        );
-        folder.addSlider(
-            'East (°)',
-            -180,
-            180,
-            0.1,
-            ie,
-            (v) => {
-                clip.east = v;
-                clip.userEast = v;
-                self.updateFromGeo();
-            },
-            (v) => v.toFixed(2) + '°'
-        );
-        folder.addSlider(
-            'South (°)',
-            -90,
-            90,
-            0.1,
-            is_,
-            (v) => {
-                clip.south = v;
-                clip.userSouth = v;
-                self.updateFromGeo();
-            },
-            (v) => v.toFixed(2) + '°'
-        );
-        folder.addSlider(
-            'North (°)',
-            -90,
-            90,
-            0.1,
-            in_,
-            (v) => {
-                clip.north = v;
-                clip.userNorth = v;
-                self.updateFromGeo();
-            },
-            (v) => v.toFixed(2) + '°'
-        );
+        folder.addSlider('West (°)', -180, 180, 0.1, iw, sliderCb('west', 'userWest'), (v) => v.toFixed(2) + '°');
+        folder.addSlider('East (°)', -180, 180, 0.1, ie, sliderCb('east', 'userEast'), (v) => v.toFixed(2) + '°');
+        folder.addSlider('South (°)', -90, 90, 0.1, is_, sliderCb('south', 'userSouth'), (v) => v.toFixed(2) + '°');
+        folder.addSlider('North (°)', -90, 90, 0.1, in_, sliderCb('north', 'userNorth'), (v) => v.toFixed(2) + '°');
         folder.addSlider(
             'Top Depth (km)',
             DEPTH_MIN,
             DEPTH_MAX,
             10,
             DEPTH_MIN,
-            (v) => {
-                clip.topDepth = v;
-                self.updateFromGeo();
-            },
+            sliderCb('topDepth', null),
             (v) => v.toFixed(0) + ' km'
         );
         folder.addSlider(
@@ -373,14 +662,23 @@ export class ClippingManager {
             DEPTH_MAX,
             10,
             DEPTH_MAX,
-            (v) => {
-                clip.bottomDepth = v;
-                self.updateFromGeo();
-            },
+            sliderCb('bottomDepth', null),
             (v) => v.toFixed(0) + ' km'
         );
 
         folder.addButton('Reset Clipping', () => {
+            // If curtain is active, deactivate it first (skip dialog)
+            if (self.curtain.active || self.curtain.enabledSets.size > 0) {
+                self.curtain.enabledSets.clear();
+                self.curtain.referenceId = null;
+                self.curtain.followerId = null;
+                self.curtain.active = false;
+                self.curtain.stateA = null;
+                self.curtain.stateB = null;
+                if (controlPanel) controlPanel.setValue('Curtain Mode', false);
+                log.info('Curtain deactivated by reset');
+            }
+
             clip.userWest = -180;
             clip.userEast = 180;
             clip.userSouth = -90;

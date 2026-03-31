@@ -245,6 +245,15 @@ export function syncGlobalControls(app, dataset) {
         else if (datasetId === app.vggDatasetId) checked = app.clipping.enableVGG;
         else if (datasetId === app.coastlineDatasetId) checked = app.clipping.enableCoastlines;
         clipFolder.setHeaderCheckboxValue(checked);
+
+        // Sync curtain toggle + slider values
+        const cm = app.clippingManager;
+        if (cm) {
+            app.controlPanel.setValue('Curtain Mode', cm.curtain.enabledSets.has(dataset.id));
+            if (cm.curtain.active) {
+                cm.syncSlidersForDataset(dataset.id);
+            }
+        }
     }
 
     // Switch gradient editor between DEM, IHO surfaces, and volume

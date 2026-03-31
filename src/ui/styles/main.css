@@ -60,6 +60,44 @@
 }
 
 /* ============================================================================
+   PRISM DIALOG (PrismDialog.js)
+   ============================================================================ */
+
+.prism-dialog-overlay {
+    position: fixed; inset: 0; z-index: 5000;
+    display: flex; align-items: center; justify-content: center;
+    background: rgba(0, 0, 0, 0.7);
+}
+.prism-dialog-content {
+    background: rgba(20, 20, 35, 0.98);
+    border: 1px solid #4fc3f7;
+    border-radius: 8px;
+    padding: 24px 28px;
+    max-width: 420px;
+    box-shadow: var(--prism-shadow-dialog);
+    font-family: 'Play', monospace, sans-serif;
+}
+.prism-dialog-title {
+    color: #4fc3f7; font-size: 15px; font-weight: bold;
+    margin-bottom: 12px;
+}
+.prism-dialog-message {
+    color: #ccc; font-size: 13px; line-height: 1.5;
+    margin-bottom: 20px;
+}
+.prism-dialog-buttons {
+    display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end;
+}
+.prism-dialog-btn {
+    padding: 7px 16px; border-radius: 4px; border: none;
+    font-size: 12px; cursor: pointer; transition: background 0.15s;
+    background: #3a3a5c; color: #e0e0e0;
+}
+.prism-dialog-btn:hover { background: #4a4a6c; }
+.prism-dialog-btn.primary { background: #4fc3f7; color: #0a0a1a; font-weight: bold; }
+.prism-dialog-btn.primary:hover { background: #81d4fa; }
+
+/* ============================================================================
    BASE STYLES
    ============================================================================ */
 
