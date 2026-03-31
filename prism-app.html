@@ -261,7 +261,7 @@
             "./src/ui/mixins/DockablePanelMixin.js":        "./src/ui/mixins/DockablePanelMixin.js?v=9",
             "./src/ui/panels/TimelinePanel.js":             "./src/ui/panels/TimelinePanel.js?v=4",
             "./src/ui/panels/OutlinerPanel.js":             "./src/ui/panels/OutlinerPanel.js?v=12",
-            "./src/rendering/renderers/TrackingRenderer.js":"./src/rendering/renderers/TrackingRenderer.js?v=7",
+            "./src/rendering/renderers/TrackingRenderer.js":"./src/rendering/renderers/TrackingRenderer.js?v=8",
             "./src/ui/panels/SpinoffPanel.js":              "./src/ui/panels/SpinoffPanel.js?v=14",
             "./src/app/ViewportManager.js":                 "./src/app/ViewportManager.js?v=1",
             "./src/app/SceneFactory.js":                    "./src/app/SceneFactory.js?v=3",
@@ -1719,11 +1719,87 @@
         }
 
         /**
+         * Lazily create the "Arrows & Trails" checkbox + sliders in the timeline header.
+         * Returns the container element.
+         */
+        function _ensureTrackingArrowToggle() {
+            let container = document.getElementById('tracking-arrow-toggle');
+            if (container) return container;
+
+            container = document.createElement('div');
+            container.id = 'tracking-arrow-toggle';
+            container.style.cssText = 'display:none;align-items:center;gap:8px;margin-left:16px;';
+            container.innerHTML = `
+                <label style="display:flex;align-items:center;gap:4px;cursor:pointer;color:#aaa;font-size:11px;white-space:nowrap;">
+                    <input type="checkbox" class="arrow-cb" style="accent-color:#4fc3f7;cursor:pointer;width:14px;height:14px;">
+                    Arrows &amp; Trails
+                </label>
+                <span class="arrow-sliders" style="display:none;align-items:center;gap:10px;">
+                    <span style="display:flex;align-items:center;gap:4px;">
+                        <span style="color:#888;font-size:11px;white-space:nowrap;">Trail</span>
+                        <input type="range" class="trail-slider" min="0" max="100" value="100" step="1"
+                               style="width:60px;accent-color:#4fc3f7;cursor:pointer;">
+                        <span class="trail-val" style="color:#aaa;font-size:11px;min-width:24px;">100</span>
+                    </span>
+                    <span style="display:flex;align-items:center;gap:4px;">
+                        <span style="color:#888;font-size:11px;white-space:nowrap;">Size</span>
+                        <input type="range" class="scale-slider" min="5" max="40" value="15" step="1"
+                               style="width:60px;accent-color:#4fc3f7;cursor:pointer;">
+                        <span class="scale-val" style="color:#aaa;font-size:11px;min-width:28px;">15px</span>
+                    </span>
+                </span>
+            `;
+            const checkbox = container.querySelector('.arrow-cb');
+            const slidersSpan = container.querySelector('.arrow-sliders');
+            const trailSlider = container.querySelector('.trail-slider');
+            const trailVal = container.querySelector('.trail-val');
+            const scaleSlider = container.querySelector('.scale-slider');
+            const scaleVal = container.querySelector('.scale-val');
+
+            checkbox.addEventListener('change', () => {
+                if (APP.trackingRenderer) {
+                    APP.trackingRenderer.setArrowMode(checkbox.checked);
+                }
+                // Show/hide sliders alongside checkbox
+                slidersSpan.style.display = checkbox.checked ? 'flex' : 'none';
+            });
+
+            trailSlider.addEventListener('input', () => {
+                const v = parseInt(trailSlider.value);
+                trailVal.textContent = v === 0 ? 'Off' : v;
+                if (APP.trackingRenderer) APP.trackingRenderer.setTrailLength(v);
+            });
+
+            scaleSlider.addEventListener('input', () => {
+                const v = parseInt(scaleSlider.value);
+                scaleVal.textContent = v + 'px';
+                if (APP.trackingRenderer) APP.trackingRenderer.setArrowScale(v / 15);
+            });
+
+            // Insert into timeline header (same pattern as S-111 trail slider)
+            const tlHeader = APP.timelinePanel.panel?.querySelector('.prism-panel-header, .timeline-header');
+            if (tlHeader) {
+                tlHeader.style.flexWrap = 'wrap';
+                tlHeader.appendChild(container);
+            } else {
+                APP.timelinePanel.panel?.insertBefore(container, APP.timelinePanel.panel.children[1]);
+            }
+            return container;
+        }
+
+        /**
          * Switch the Timeline panel's title, time range, and visibility
          * to match the currently selected dataset.
          */
         function _syncTimelineForDataset(dataset) {
             if (!APP.timelinePanel || !dataset) return;
+
+            // Hide all dataset-specific timeline widgets
+            const s111Slider = document.getElementById('s111-trail-slider');
+            if (s111Slider) s111Slider.style.display = 'none';
+            const trackingToggle = document.getElementById('tracking-arrow-toggle');
+            if (trackingToggle) trackingToggle.style.display = 'none';
+
             const apt = dataset.getVisualizationAptitudes();
 
             if (!apt.supportsTimeline) {
@@ -1738,6 +1814,7 @@
                 if (tr?.max > 0) APP.timelinePanel.setTimeRange(tr);
                 _s111SetTimelineTitle();
                 APP.timelinePanel.show();
+                if (s111Slider) s111Slider.style.display = 'flex';
                 return;
             }
 
@@ -1756,6 +1833,9 @@
                 if (tr?.max > 0) APP.timelinePanel.setTimeRange(tr);
                 APP.timelinePanel.setTitle('Timeline: Yelkouan Tracking');
                 APP.timelinePanel.show();
+                // Show "Arrows & Trails" checkbox
+                const toggle = _ensureTrackingArrowToggle();
+                if (toggle) toggle.style.display = 'flex';
                 return;
             }
 
@@ -3371,6 +3451,7 @@
                 yOffset: 0.252  // Just above GEBCO DEM (0.251) and coastlines
             });
             APP.trackingRenderer.init();
+            APP.trackingRenderer.setArrowCamera(APP.camera, APP.renderer.domElement);
 
             // Load CSV tracking data
             try {
@@ -3485,6 +3566,37 @@
                     return;
                 }
 
+                const tr = APP.trackingRenderer;
+                const rect = APP.renderer.domElement.getBoundingClientRect();
+                mouse.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+                mouse.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+                raycaster.setFromCamera(mouse, APP.camera);
+
+                // ── Arrow mode: raycast against LineSegments arrow mesh ──
+                if (tr?.arrowMode && tr._arrowMesh?.visible) {
+                    const camDist = APP.camera.position.length();
+                    raycaster.params.Line.threshold = 0.005 * camDist;
+
+                    const intersects = raycaster.intersectObjects([tr._arrowMesh], false);
+                    if (intersects.length > 0) {
+                        const info = tr.getArrowBirdInfo(intersects[0].index);
+                        if (info) {
+                            const recIdx = info.numPoints - 1;
+                            if (info.key !== lastHoveredKey || recIdx !== lastHoveredIndex) {
+                                lastHoveredKey = info.key;
+                                lastHoveredIndex = recIdx;
+                                showTooltip(info.key, recIdx, e.clientX, e.clientY);
+                            } else {
+                                positionTooltip(e.clientX, e.clientY);
+                            }
+                            return;
+                        }
+                    }
+                    hideTooltip();
+                    return;
+                }
+
+                // ── Normal mode: raycast against Points ──
                 const pointObjects = getVisibleTrackingPoints();
                 if (pointObjects.length === 0) {
                     hideTooltip();
@@ -3494,11 +3606,6 @@
                 // Adaptive threshold based on camera distance
                 const camDist = APP.camera.position.length();
                 raycaster.params.Points.threshold = 0.004 * camDist;
-
-                const rect = APP.renderer.domElement.getBoundingClientRect();
-                mouse.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-                mouse.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
-                raycaster.setFromCamera(mouse, APP.camera);
 
                 const intersects = raycaster.intersectObjects(pointObjects, false);
 
@@ -4553,6 +4660,9 @@
 
             // Keep S-111 arrows at constant screen-space size (must track camera zoom)
             updateS111Positions();
+
+            // Keep tracking arrows at constant screen-space size when in arrow mode
+            if (APP.trackingRenderer?.arrowMode) APP.trackingRenderer.refreshArrows();
 
             // Update volume renderer camera uniforms (CRITICAL for raymarching)
             if (APP.volumeRenderer) {

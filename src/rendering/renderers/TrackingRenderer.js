@@ -27,6 +27,12 @@ const MAX_TRAJECTORY_POINTS = 10000;
 // Spherical surface radius — slightly above coastlines (1.01) to avoid z-fighting
 const SPHERICAL_TRACKING_RADIUS = 1.015;
 
+// Arrow mode constants (S-111 style arrows + motion trails)
+const ARROW_TRAIL_SEGS = 100; // Trail segments (recent GPS waypoints)
+const ARROW_VERTS = 4; // Arrow: shaft (2) + barb (2)
+const VERTS_PER_BIRD = ARROW_VERTS + ARROW_TRAIL_SEGS * 2; // 204
+const _DEG = Math.PI / 180;
+
 /**
  * TrackingRenderer - GPS tracking visualization
  */
@@ -83,6 +89,17 @@ export class TrackingRenderer extends BaseRenderer {
 
         // Data loaded flag
         this.dataLoaded = false;
+
+        // Arrow mode (S-111 style arrows + motion trails)
+        this.arrowMode = false;
+        this._arrowMesh = null;
+        this._arrowGeom = null;
+        this._camera = null;
+        this._canvas = null;
+        this._birdKeys = [];
+        this._birdRGB = []; // cached {r,g,b} per bird
+        this._trailLength = ARROW_TRAIL_SEGS; // visible trail segments (0 = off)
+        this._arrowScale = 1.0; // arrow size multiplier
 
         log.info('TrackingRenderer created');
     }
@@ -396,6 +413,10 @@ export class TrackingRenderer extends BaseRenderer {
      * @private
      */
     _updateVisualization() {
+        if (this.arrowMode) {
+            this._renderArrows();
+            return;
+        }
         if (this.showAllCampaigns) {
             this._updateAllCampaignsSynced();
         } else {
@@ -719,6 +740,432 @@ export class TrackingRenderer extends BaseRenderer {
         this._updateVisualization();
     }
 
+    // ========== Arrow Mode (S-111 style arrows + motion trails) ==========
+
+    /**
+     * Toggle arrow mode (arrows + fading trail of recent positions)
+     * @param {boolean} enabled
+     */
+    setArrowMode(enabled) {
+        this.arrowMode = enabled;
+        this.visiblePointsCache = {}; // Reset so normal mode rebuilds on return
+        if (enabled) {
+            // Hide normal mode objects
+            for (const key in this.trajectoryLines) this.trajectoryLines[key].line.visible = false;
+            for (const key in this.line2Objects) this.line2Objects[key].line.visible = false;
+            for (const key in this.positionDots) this.positionDots[key].points.visible = false;
+            for (const key in this.markers) this.markers[key].marker.visible = false;
+        } else if (this._arrowMesh) {
+            this._arrowMesh.visible = false;
+        }
+        this._updateVisualization();
+    }
+
+    /**
+     * Store camera + canvas references for screen-space arrow sizing
+     * @param {THREE.Camera} camera
+     * @param {HTMLCanvasElement} canvas
+     */
+    setArrowCamera(camera, canvas) {
+        this._camera = camera;
+        this._canvas = canvas;
+    }
+
+    /**
+     * Set visible trail length (0 = off, max = ARROW_TRAIL_SEGS)
+     * @param {number} n
+     */
+    setTrailLength(n) {
+        this._trailLength = Math.max(0, Math.min(ARROW_TRAIL_SEGS, n));
+        if (this.arrowMode) this._updateVisualization();
+    }
+
+    /**
+     * Set arrow size multiplier (1.0 = default 15px screen-space)
+     * @param {number} s
+     */
+    setArrowScale(s) {
+        this._arrowScale = Math.max(0.1, s);
+        if (this.arrowMode) this._updateVisualization();
+    }
+
+    /**
+     * Map a LineSegments vertex index to bird info (for tooltip).
+     * Returns { key, individual, record, color, numPoints } or null.
+     * @param {number} vertexIndex
+     */
+    getArrowBirdInfo(vertexIndex) {
+        if (!this.dataLoaded || !this._birdKeys.length) return null;
+        const birdIdx = Math.floor(vertexIndex / VERTS_PER_BIRD);
+        if (birdIdx >= this._birdKeys.length) return null;
+
+        const key = this._birdKeys[birdIdx];
+        const individual = this.dataLoader.dataByIndividual[key];
+        const records = individual.records;
+        if (!individual.visible || records.length === 0 || this.currentProgress <= 0) return null;
+
+        let numPoints;
+        if (this.showAllCampaigns) {
+            numPoints = Math.max(1, Math.floor(this.currentProgress * records.length));
+        } else {
+            const timeRange = this.dataLoader.getTimeRange();
+            const curTime = timeRange.min + this.currentProgress * (timeRange.max - timeRange.min);
+            numPoints = 0;
+            for (let i = 0; i < records.length; i++) {
+                if (records[i].timestamp <= curTime) numPoints = i + 1;
+                else break;
+            }
+        }
+        if (numPoints === 0) return null;
+
+        return {
+            key,
+            individual,
+            record: records[numPoints - 1],
+            color: this.dataLoader.individualColors[key] || '#4fc3f7',
+            numPoints,
+        };
+    }
+
+    /**
+     * Per-frame call: recompute arrow sizing for camera changes
+     */
+    refreshArrows() {
+        if (!this.arrowMode || !this.dataLoaded) return;
+        this._renderArrows();
+    }
+
+    /**
+     * Create the shared LineSegments mesh for all bird arrows + trails
+     * @private
+     */
+    _initArrowMesh() {
+        const individuals = this.dataLoader.dataByIndividual;
+        this._birdKeys = Object.keys(individuals);
+        const totalVerts = this._birdKeys.length * VERTS_PER_BIRD;
+
+        const positions = new Float32Array(totalVerts * 3);
+        const colors = new Float32Array(totalVerts * 3);
+        const alphas = new Float32Array(totalVerts);
+
+        const geom = new THREE.BufferGeometry();
+        geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+        geom.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+        geom.setAttribute('alpha', new THREE.BufferAttribute(alphas, 1));
+
+        const mat = new THREE.ShaderMaterial({
+            transparent: true,
+            depthWrite: false,
+            depthTest: false,
+            vertexShader: `
+                attribute vec3 color;
+                attribute float alpha;
+                varying vec3 vColor;
+                varying float vAlpha;
+                void main() {
+                    vColor = color;
+                    vAlpha = alpha;
+                    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+                }
+            `,
+            fragmentShader: `
+                varying vec3 vColor;
+                varying float vAlpha;
+                void main() {
+                    gl_FragColor = vec4(vColor, vAlpha);
+                }
+            `,
+        });
+
+        this._arrowMesh = new THREE.LineSegments(geom, mat);
+        this._arrowMesh.renderOrder = 999;
+        this._arrowMesh.visible = this.arrowMode;
+        this.addToScene(this._arrowMesh);
+        this._arrowGeom = geom;
+
+        // Pre-parse bird colors to avoid per-frame THREE.Color allocation
+        const birdColors = this.dataLoader.getIndividualColors();
+        this._birdRGB = this._birdKeys.map((key) => {
+            const c = new THREE.Color(birdColors[key]);
+            return { r: c.r, g: c.g, b: c.b };
+        });
+
+        this.trackDisposable(geom);
+        this.trackDisposable(mat);
+    }
+
+    /**
+     * Compute world-space size of one screen pixel at the tracking data center
+     * @returns {number}
+     * @private
+     */
+    _computeWorldPerPx() {
+        const cam = this._camera;
+        const canvas = this._canvas;
+        if (!cam || !canvas) return 0.001;
+
+        if (cam.isOrthographicCamera) {
+            return (cam.right - cam.left) / (cam.zoom * canvas.clientWidth);
+        }
+
+        // Perspective: distance from camera to center of tracking data
+        let rx, ry, rz;
+        const b = this.dataLoader.bounds;
+        if (b) {
+            const midLat = (b.latMin + b.latMax) / 2;
+            const midLon = (b.lonMin + b.lonMax) / 2;
+            if (this.projection === 'spherical') {
+                const lonR = midLon * _DEG,
+                    latR = midLat * _DEG;
+                rx = SPHERICAL_TRACKING_RADIUS * Math.cos(latR) * Math.sin(lonR);
+                ry = SPHERICAL_TRACKING_RADIUS * Math.sin(latR);
+                rz = SPHERICAL_TRACKING_RADIUS * Math.cos(latR) * Math.cos(lonR);
+            } else {
+                const vp = this.viewport;
+                rx = ((midLon - vp.lonMin) / (vp.lonMax - vp.lonMin) - 0.5) * this.meshScale.x;
+                ry = this.yOffset;
+                rz = ((vp.latMax - midLat) / (vp.latMax - vp.latMin) - 0.5) * this.meshScale.z;
+            }
+        } else {
+            rx = 0;
+            ry = this.yOffset;
+            rz = 0;
+        }
+
+        const dx = cam.position.x - rx,
+            dy = cam.position.y - ry,
+            dz = cam.position.z - rz;
+        const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+        return (2 * dist * Math.tan((cam.fov * _DEG) / 2)) / canvas.clientHeight;
+    }
+
+    /**
+     * Render arrows + trails for all visible birds.
+     * Called per-frame (refreshArrows) and on progress change.
+     * Zero-allocation inner loop — writes directly to Float32Arrays.
+     * @private
+     */
+    _renderArrows() {
+        if (!this.dataLoaded) return;
+        if (!this._arrowMesh) this._initArrowMesh();
+
+        const individuals = this.dataLoader.dataByIndividual;
+        const worldPerPx = this._computeWorldPerPx();
+        const arrowLen = 15 * worldPerPx * this._arrowScale;
+        const trailLen = this._trailLength;
+        const isSph = this.projection === 'spherical';
+
+        const posArr = this._arrowGeom.attributes.position.array;
+        const colArr = this._arrowGeom.attributes.color.array;
+        const alpArr = this._arrowGeom.attributes.alpha.array;
+
+        // Cache viewport for planar fast-path
+        const vpLMin = this.viewport.lonMin,
+            vpLMax = this.viewport.lonMax;
+        const vpAMax = this.viewport.latMax;
+        const lonRange = vpLMax - vpLMin;
+        const latRange = vpAMax - this.viewport.latMin;
+        const msX = this.meshScale.x,
+            msZ = this.meshScale.z,
+            yOff = this.yOffset;
+
+        // Pre-compute chronological time if needed
+        const timeRange = !this.showAllCampaigns ? this.dataLoader.getTimeRange() : null;
+        const curTime = timeRange ? timeRange.min + this.currentProgress * (timeRange.max - timeRange.min) : 0;
+
+        for (let bi = 0; bi < this._birdKeys.length; bi++) {
+            const key = this._birdKeys[bi];
+            const individual = individuals[key];
+            const records = individual.records;
+            const bv = bi * VERTS_PER_BIRD; // base vertex index
+
+            // ── Compute numPoints ──
+            let numPoints = 0;
+            if (individual.visible && this.currentProgress > 0 && records.length > 0) {
+                if (this.showAllCampaigns) {
+                    numPoints = Math.max(1, Math.floor(this.currentProgress * records.length));
+                } else {
+                    for (let i = 0; i < records.length; i++) {
+                        if (records[i].timestamp <= curTime) numPoints = i + 1;
+                        else break;
+                    }
+                }
+            }
+
+            if (numPoints === 0) {
+                // Zero alpha → invisible
+                for (let v = 0; v < VERTS_PER_BIRD; v++) alpArr[bv + v] = 0;
+                continue;
+            }
+
+            const rec = records[numPoints - 1];
+            const rgb = this._birdRGB[bi];
+            const cr = rgb.r,
+                cg = rgb.g,
+                cb = rgb.b;
+
+            // Direction: use record.direction, fallback to computed bearing
+            let dir = rec.direction || 0;
+            if (dir === 0 && numPoints > 1) {
+                const prev = records[numPoints - 2];
+                const dLon = (rec.lon - prev.lon) * _DEG;
+                const lat1 = prev.lat * _DEG,
+                    lat2 = rec.lat * _DEG;
+                const sy = Math.sin(dLon) * Math.cos(lat2);
+                const sx = Math.cos(lat1) * Math.sin(lat2) - Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLon);
+                dir = (Math.atan2(sy, sx) / _DEG + 360) % 360;
+            }
+            const rad = (90 - dir) * _DEG;
+
+            // Current position in scene coords (inline, no Vector3 alloc)
+            let px, py, pz;
+            if (isSph) {
+                const lonR = rec.lon * _DEG,
+                    latR = rec.lat * _DEG;
+                const cLat = Math.cos(latR),
+                    sLat = Math.sin(latR);
+                const cLon = Math.cos(lonR),
+                    sLon = Math.sin(lonR);
+                px = SPHERICAL_TRACKING_RADIUS * cLat * sLon;
+                py = SPHERICAL_TRACKING_RADIUS * sLat;
+                pz = SPHERICAL_TRACKING_RADIUS * cLat * cLon;
+            } else {
+                px = ((rec.lon - vpLMin) / lonRange - 0.5) * msX;
+                py = yOff;
+                pz = ((vpAMax - rec.lat) / latRange - 0.5) * msZ;
+            }
+
+            const pi = bv * 3; // base position-array index
+
+            // ─── Arrow (4 vertices: shaft + barb) ───
+            if (isSph) {
+                const lonR = rec.lon * _DEG,
+                    latR = rec.lat * _DEG;
+                const cLon = Math.cos(lonR),
+                    sLon = Math.sin(lonR);
+                const cLat = Math.cos(latR),
+                    sLat = Math.sin(latR);
+                // East tangent
+                const ex = cLon,
+                    ey = 0,
+                    ez = -sLon;
+                // North tangent
+                const nx = -sLat * sLon,
+                    ny = cLat,
+                    nz = -sLat * cLon;
+                const cosR = Math.cos(rad),
+                    sinR = Math.sin(rad);
+                const adx = (ex * cosR + nx * sinR) * arrowLen;
+                const ady = (ey * cosR + ny * sinR) * arrowLen;
+                const adz = (ez * cosR + nz * sinR) * arrowLen;
+                // Shaft
+                posArr[pi] = px - adx * 0.5;
+                posArr[pi + 1] = py - ady * 0.5;
+                posArr[pi + 2] = pz - adz * 0.5;
+                posArr[pi + 3] = px + adx * 0.5;
+                posArr[pi + 4] = py + ady * 0.5;
+                posArr[pi + 5] = pz + adz * 0.5;
+                // Barb
+                const bRad = rad + Math.PI * 0.8,
+                    bLen = arrowLen * 0.3;
+                const cosB = Math.cos(bRad),
+                    sinB = Math.sin(bRad);
+                const bx = (ex * cosB + nx * sinB) * bLen;
+                const by = (ey * cosB + ny * sinB) * bLen;
+                const bz = (ez * cosB + nz * sinB) * bLen;
+                posArr[pi + 6] = px + adx * 0.5;
+                posArr[pi + 7] = py + ady * 0.5;
+                posArr[pi + 8] = pz + adz * 0.5;
+                posArr[pi + 9] = px + adx * 0.5 + bx;
+                posArr[pi + 10] = py + ady * 0.5 + by;
+                posArr[pi + 11] = pz + adz * 0.5 + bz;
+            } else {
+                // Planar
+                const adx = Math.cos(rad) * arrowLen;
+                const adz = -Math.sin(rad) * arrowLen;
+                // Shaft
+                posArr[pi] = px - adx * 0.5;
+                posArr[pi + 1] = py;
+                posArr[pi + 2] = pz - adz * 0.5;
+                posArr[pi + 3] = px + adx * 0.5;
+                posArr[pi + 4] = py;
+                posArr[pi + 5] = pz + adz * 0.5;
+                // Barb
+                const barbRad = rad + Math.PI * 0.8,
+                    barbLen = arrowLen * 0.3;
+                posArr[pi + 6] = px + adx * 0.5;
+                posArr[pi + 7] = py;
+                posArr[pi + 8] = pz + adz * 0.5;
+                posArr[pi + 9] = px + adx * 0.5 + Math.cos(barbRad) * barbLen;
+                posArr[pi + 10] = py;
+                posArr[pi + 11] = pz + adz * 0.5 - Math.sin(barbRad) * barbLen;
+            }
+
+            // Arrow color + alpha
+            for (let v = 0; v < ARROW_VERTS; v++) {
+                colArr[(bv + v) * 3] = cr;
+                colArr[(bv + v) * 3 + 1] = cg;
+                colArr[(bv + v) * 3 + 2] = cb;
+                alpArr[bv + v] = 0.85;
+            }
+
+            // ─── Trail (ARROW_TRAIL_SEGS segments of actual GPS path) ───
+            for (let s = 0; s < ARROW_TRAIL_SEGS; s++) {
+                const ri = numPoints - 1 - s;
+                const prevI = ri - 1;
+                const tv = bv + ARROW_VERTS + s * 2; // vertex index
+                const tp = tv * 3; // position-array index
+
+                if (s >= trailLen || prevI < 0) {
+                    // Beyond trail length or not enough history — zero alpha
+                    posArr[tp] = posArr[tp + 1] = posArr[tp + 2] = 0;
+                    posArr[tp + 3] = posArr[tp + 4] = posArr[tp + 5] = 0;
+                    alpArr[tv] = 0;
+                    alpArr[tv + 1] = 0;
+                } else {
+                    const r1 = records[ri],
+                        r0 = records[prevI];
+                    if (isSph) {
+                        let lonR = r1.lon * _DEG,
+                            latR = r1.lat * _DEG;
+                        posArr[tp] = SPHERICAL_TRACKING_RADIUS * Math.cos(latR) * Math.sin(lonR);
+                        posArr[tp + 1] = SPHERICAL_TRACKING_RADIUS * Math.sin(latR);
+                        posArr[tp + 2] = SPHERICAL_TRACKING_RADIUS * Math.cos(latR) * Math.cos(lonR);
+                        lonR = r0.lon * _DEG;
+                        latR = r0.lat * _DEG;
+                        posArr[tp + 3] = SPHERICAL_TRACKING_RADIUS * Math.cos(latR) * Math.sin(lonR);
+                        posArr[tp + 4] = SPHERICAL_TRACKING_RADIUS * Math.sin(latR);
+                        posArr[tp + 5] = SPHERICAL_TRACKING_RADIUS * Math.cos(latR) * Math.cos(lonR);
+                    } else {
+                        posArr[tp] = ((r1.lon - vpLMin) / lonRange - 0.5) * msX;
+                        posArr[tp + 1] = yOff;
+                        posArr[tp + 2] = ((vpAMax - r1.lat) / latRange - 0.5) * msZ;
+                        posArr[tp + 3] = ((r0.lon - vpLMin) / lonRange - 0.5) * msX;
+                        posArr[tp + 4] = yOff;
+                        posArr[tp + 5] = ((vpAMax - r0.lat) / latRange - 0.5) * msZ;
+                    }
+                    alpArr[tv] = 0.7 * (1 - s / trailLen);
+                    alpArr[tv + 1] = 0.7 * (1 - (s + 1) / trailLen);
+                }
+
+                // Trail color = bird color
+                colArr[tp] = cr;
+                colArr[tp + 1] = cg;
+                colArr[tp + 2] = cb;
+                colArr[tp + 3] = cr;
+                colArr[tp + 4] = cg;
+                colArr[tp + 5] = cb;
+            }
+        }
+
+        // Mark GPU buffers dirty
+        this._arrowGeom.attributes.position.needsUpdate = true;
+        this._arrowGeom.attributes.color.needsUpdate = true;
+        this._arrowGeom.attributes.alpha.needsUpdate = true;
+        this._arrowGeom.computeBoundingSphere();
+        this._arrowMesh.visible = true;
+    }
+
     /**
      * Get data loader for access to loaded data
      * @returns {TrackingDataLoader}
@@ -787,6 +1234,10 @@ export class TrackingRenderer extends BaseRenderer {
         this.positionDots = {};
         this.markers = {};
         this.visiblePointsCache = {};
+        this._arrowMesh = null;
+        this._arrowGeom = null;
+        this._birdKeys = [];
+        this._birdRGB = [];
 
         super.dispose();
         log.info('TrackingRenderer disposed');
