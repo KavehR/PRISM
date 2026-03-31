@@ -207,6 +207,17 @@ Automated tests verify structural correctness (folders, controls, panels exist w
 - **Per-frame**: `refreshArrows()` called from animate loop for camera-dependent sizing; zero-allocation inner loop (colors cached in `_birdRGB`)
 - `_syncTimelineForDataset()` manages widget visibility (S-111 trail slider vs tracking arrow toggle)
 
+## Curtain Clipping Mode
+- `ClippingManager.setCurtainEnabled(datasetId, enabled)` — toggle per-dataset curtain participation (max 2)
+- **Curtain model**: Single dividing plane per axis pair: A.East↔B.West, A.North↔B.South, A.Bottom↔B.Top
+- **Per-dataset state**: `curtain.stateA` / `stateB` store independent clipping values; `_updateUniformsCurtain()` routes to correct renderer
+- **Linked sliders**: `_mirrorCurtainEdge()` bidirectionally syncs inner edges; `sliderCb()` factory handles curtain-aware callbacks
+- **Dialogs**: `PrismDialog.js` — Promise-based reusable modal. Presets: `showThirdDatasetDialog()`, `showDeactivationDialog()`
+- **UI**: "Curtain Mode" toggle in Geographic Clipping folder (only for clippable datasets)
+- **Bridge sync**: `ControlBridges.syncGlobalControls()` syncs curtain toggle + slider values on dataset switch
+- `APP.clippingManager` exposed on APP object for bridge access
+- **TODO**: Improvements needed for consistency/clarity of curtain mode UX (see roadmap.md)
+
 ## Spin-off Pipeline
 - Phases 1-5: DONE. Metadata-only architecture with precision per-dataset controls.
 - Generator: `src/ui/generators/SpinoffGenerator.js` — assembles standalone HTML from config
