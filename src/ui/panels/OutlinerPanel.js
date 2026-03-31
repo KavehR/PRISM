@@ -360,9 +360,16 @@ export class OutlinerPanel {
                 color: #ff9f43;
             }
 
+            #outliner-tree .dataspec-group-anchor::before,
+            #outliner-tree .dataspec-s102::before,
             #outliner-tree .dataspec-s111::before {
                 content: '\\2693';
                 color: #4fc3f7;
+            }
+
+            #outliner-tree .dataspec-s104::before {
+                content: '\\2693';
+                color: #81d4fa;
             }
 
             #outliner-tree .dataspec-s111-tier::before {
@@ -544,6 +551,10 @@ export class OutlinerPanel {
                     return 'dataspec-tracking';
                 } else if (node.data.dataSpec === DataSpec.S111_CURRENT) {
                     return 'dataspec-s111';
+                } else if (node.data.dataSpec === DataSpec.S102_BATHYMETRY) {
+                    return 'dataspec-s102';
+                } else if (node.data.dataSpec === DataSpec.S104_WATER_LEVEL) {
+                    return 'dataspec-s104';
                 } else if (node.data.isS111Tier) {
                     return 'dataspec-s111-tier';
                 } else if (node.data.isS111Period) {

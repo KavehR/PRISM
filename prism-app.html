@@ -260,7 +260,7 @@
             "./src/ui/DockManager.js":                       "./src/ui/DockManager.js?v=6",
             "./src/ui/mixins/DockablePanelMixin.js":        "./src/ui/mixins/DockablePanelMixin.js?v=9",
             "./src/ui/panels/TimelinePanel.js":             "./src/ui/panels/TimelinePanel.js?v=4",
-            "./src/ui/panels/OutlinerPanel.js":             "./src/ui/panels/OutlinerPanel.js?v=11",
+            "./src/ui/panels/OutlinerPanel.js":             "./src/ui/panels/OutlinerPanel.js?v=12",
             "./src/rendering/renderers/TrackingRenderer.js":"./src/rendering/renderers/TrackingRenderer.js?v=7",
             "./src/ui/panels/SpinoffPanel.js":              "./src/ui/panels/SpinoffPanel.js?v=14",
             "./src/app/ViewportManager.js":                 "./src/app/ViewportManager.js?v=1",
@@ -631,11 +631,9 @@
                 }
                 return { label: `S-104 Water Level — ${_s104Layers.length} layer(s)`, bounds: { west: w, east: e, south: s, north: n } };
             }
-            if (datasetId === APP.trackingDatasetId && APP.trackingRenderer?.dataLoader) {
-                const dl = APP.trackingRenderer.dataLoader;
-                if (dl.bounds) {
-                    return { label: 'Yelkouan Tracking', bounds: { west: dl.bounds.lonMin, east: dl.bounds.lonMax, south: dl.bounds.latMin, north: dl.bounds.latMax } };
-                }
+            if (datasetId === APP.trackingDatasetId) {
+                // Full Yelkouan campaign: Adriatic + Tunisia coast (W) to Black Sea + Levantine basin (E)
+                return { label: 'Yelkouan Tracking', bounds: { west: 10, east: 42, south: 30, north: 47 } };
             }
             // Datasets without specific geo bounds (volume, coastlines, DEM) → null
             return null;
@@ -1718,6 +1716,52 @@
             const parts = ['Timeline: IHO', tierLabel];
             if (periodCtx) parts.push(periodCtx);
             APP.timelinePanel.setTitle(parts.join(' \u2013 '));
+        }
+
+        /**
+         * Switch the Timeline panel's title, time range, and visibility
+         * to match the currently selected dataset.
+         */
+        function _syncTimelineForDataset(dataset) {
+            if (!APP.timelinePanel || !dataset) return;
+            const apt = dataset.getVisualizationAptitudes();
+
+            if (!apt.supportsTimeline) {
+                // Dataset has no timeline — hide panel
+                APP.timelinePanel.hide();
+                return;
+            }
+
+            // S-111 Surface Currents
+            if (dataset.id === APP.s111DatasetId) {
+                const tr = dataset.s111Metadata?.timeRange;
+                if (tr?.max > 0) APP.timelinePanel.setTimeRange(tr);
+                _s111SetTimelineTitle();
+                APP.timelinePanel.show();
+                return;
+            }
+
+            // S-104 Water Level
+            if (dataset.id === APP.s104DatasetId) {
+                const tr = dataset.s104Metadata?.timeRange;
+                if (tr?.max > 0) APP.timelinePanel.setTimeRange(tr);
+                APP.timelinePanel.setTitle(`Timeline: IHO \u2013 S-104 Water Level \u2013 ${_s104Layers.length} layer(s)`);
+                APP.timelinePanel.show();
+                return;
+            }
+
+            // Yelkouan Tracking
+            if (dataset.id === APP.trackingDatasetId) {
+                const tr = dataset.trackingMetadata?.timeRange;
+                if (tr?.max > 0) APP.timelinePanel.setTimeRange(tr);
+                APP.timelinePanel.setTitle('Timeline: Yelkouan Tracking');
+                APP.timelinePanel.show();
+                return;
+            }
+
+            // Other datasets with timeline support — generic
+            APP.timelinePanel.setTitle(`Timeline: ${dataset.name}`);
+            APP.timelinePanel.show();
         }
 
         function finalizeS111Import(results) {
@@ -3849,6 +3893,9 @@
 
                 // Update "Go to layer" bar for newly selected dataset
                 _updateGoToBar();
+
+                // Switch timeline context to the selected dataset
+                _syncTimelineForDataset(dataset);
             });
 
             // Listen for dataset visibility changes
