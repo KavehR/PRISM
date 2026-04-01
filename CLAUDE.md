@@ -193,7 +193,8 @@ Automated tests verify structural correctness (folders, controls, panels exist w
 - **Click mode**: pins persistent "sting" lines through volume — `THREE.Line` with `depthTest:false, depthWrite:false, renderOrder:9999` (always visible through volume shader)
 - **CSS2DObject labels**: "Sting N" at exit point of each line, curve labels in canvas graph
 - **Physical units**: volume values converted via `getVolumeUnitInfo(APP)` → dataset `valueRange` metadata (default -400..+400K); DEM values in meters (raw elevation)
-- **DEM sampling**: falls back to `DEMTileRenderer.currentAssembledData` via UV hit on `planeMesh`
+- **Spherical projection**: selects `meshSpherical`/`sphereMesh` when `APP.currentProjection === 'spherical'`; world-space ray march converts via `lon=atan2(x,z)`, `lat=asin(y/r)`, `depth=(outerR-r)/rRange` matching `sampleShell()` in `spherical.frag.glsl`. Imports `EARTH_RADIUS_KM`, `MAX_DEPTH_KM`, `INNER_RADIUS` from VolumeRenderer.
+- **DEM sampling**: falls back to `DEMTileRenderer.currentAssembledData` via UV hit on `planeMesh` (planar) or `sphereMesh` (spherical)
 - **Performance**: pre-allocated Matrix4/Vector3, rAF-throttled graph redraws, inline lerp
 - `APP.dataAnalysisPanel` — panel instance on APP object
 
