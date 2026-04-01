@@ -15,6 +15,7 @@
 
 import * as THREE from 'three';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
+import { EARTH_RADIUS_KM, MAX_DEPTH_KM, INNER_RADIUS } from '../../rendering/renderers/VolumeRenderer.js';
 import { createLogger } from '../../utils/Logger.js';
 
 const log = createLogger('DataAnalysisPanel');
@@ -380,7 +381,8 @@ export class DataAnalysisPanel {
 
     _sampleVolumeAtMouse() {
         const APP = this.APP;
-        const mesh = APP.volumeRenderer?.meshPlanar;
+        const isSph = APP.currentProjection === 'spherical';
+        const mesh = isSph ? APP.volumeRenderer?.meshSpherical : APP.volumeRenderer?.meshPlanar;
         if (!mesh || !mesh.visible) return null;
 
         const tex = APP.volumeTexture;
@@ -391,7 +393,7 @@ export class DataAnalysisPanel {
         const H = tex.image.height;
         const D = tex.image.depth;
 
-        // Raycast against the volume bounding box
+        // Raycast against the volume mesh (box or sphere)
         this._raycaster.setFromCamera(this._mouse, APP.camera);
         const hits = this._raycaster.intersectObject(mesh, false);
         if (hits.length < 2) return null; // need entry + exit
@@ -400,20 +402,6 @@ export class DataAnalysisPanel {
         const entry = this._tmpEntry.copy(hits[0].point);
         const exit = this._tmpExit.copy(hits[hits.length - 1].point);
 
-        // Convert world coords to object (local) coords
-        this._invMatrix.copy(mesh.matrixWorld).invert();
-        entry.applyMatrix4(this._invMatrix);
-        exit.applyMatrix4(this._invMatrix);
-
-        // BoxGeometry(1,1,1) centered at origin → local coords in [-0.5, 0.5]
-        // Convert to texture coords [0,1]
-        const uvEx = entry.x + 0.5,
-            uvEy = entry.y + 0.5,
-            uvEz = entry.z + 0.5;
-        const uvXx = exit.x + 0.5,
-            uvXy = exit.y + 0.5,
-            uvXz = exit.z + 0.5;
-
         // Physical unit conversion
         const vr = getVolumeUnitInfo(APP);
 
@@ -421,28 +409,67 @@ export class DataAnalysisPanel {
         const numSamples = Math.max(D, 32);
         const samples = [];
 
-        for (let i = 0; i < numSamples; i++) {
-            const t = i / (numSamples - 1);
-            const u = uvEx + (uvXx - uvEx) * t;
-            const v = uvEy + (uvXy - uvEy) * t;
-            const w = uvEz + (uvXz - uvEz) * t;
+        if (isSph) {
+            // ── Spherical: world pos → (lon, lat, radius) → texture UVW ──
+            const outerR = 1.0;
+            const innerR = INNER_RADIUS;
+            const rRange = outerR - innerR;
 
-            if (u < 0 || u > 1 || v < 0 || v > 1 || w < 0 || w > 1) continue;
+            for (let i = 0; i < numSamples; i++) {
+                const t = i / (numSamples - 1);
+                // Interpolate in world space along the ray
+                const px = entry.x + (exit.x - entry.x) * t;
+                const py = entry.y + (exit.y - entry.y) * t;
+                const pz = entry.z + (exit.z - entry.z) * t;
 
-            const ix = Math.min(Math.floor(u * W), W - 1);
-            const iy = Math.min(Math.floor(v * H), H - 1);
-            const iz = Math.min(Math.floor(w * D), D - 1);
-            const norm = data[iz * W * H + iy * W + ix];
+                const r = Math.sqrt(px * px + py * py + pz * pz);
+                if (r < innerR || r > outerR) continue;
 
-            // Store physical value, keep normalized for gradient lookup
-            samples.push({
-                depth: t,
-                value: normToPhysical(norm, vr),
-                norm,
-                u,
-                v,
-                w,
-            });
+                // Spherical → texture mapping (matches sampleShell in spherical.frag)
+                const lon = Math.atan2(px, pz);
+                const lat = Math.asin(Math.max(-1, Math.min(1, py / r)));
+                const u = (lon + Math.PI) / (2 * Math.PI);
+                const v = 0.5 - lat / Math.PI;
+                const w = (outerR - r) / rRange;
+
+                if (u < 0 || u > 1 || v < 0 || v > 1 || w < 0 || w > 1) continue;
+
+                const ix = Math.min(Math.floor(u * W), W - 1);
+                const iy = Math.min(Math.floor(v * H), H - 1);
+                const iz = Math.min(Math.floor(w * D), D - 1);
+                const norm = data[iz * W * H + iy * W + ix];
+
+                samples.push({ depth: t, value: normToPhysical(norm, vr), norm, u, v, w });
+            }
+        } else {
+            // ── Planar: world pos → local pos → texture UVW ──
+            this._invMatrix.copy(mesh.matrixWorld).invert();
+            entry.applyMatrix4(this._invMatrix);
+            exit.applyMatrix4(this._invMatrix);
+
+            // BoxGeometry(1,1,1) centered at origin → local coords in [-0.5, 0.5]
+            const uvEx = entry.x + 0.5,
+                uvEy = entry.y + 0.5,
+                uvEz = entry.z + 0.5;
+            const uvXx = exit.x + 0.5,
+                uvXy = exit.y + 0.5,
+                uvXz = exit.z + 0.5;
+
+            for (let i = 0; i < numSamples; i++) {
+                const t = i / (numSamples - 1);
+                const u = uvEx + (uvXx - uvEx) * t;
+                const v = uvEy + (uvXy - uvEy) * t;
+                const w = uvEz + (uvXz - uvEz) * t;
+
+                if (u < 0 || u > 1 || v < 0 || v > 1 || w < 0 || w > 1) continue;
+
+                const ix = Math.min(Math.floor(u * W), W - 1);
+                const iy = Math.min(Math.floor(v * H), H - 1);
+                const iz = Math.min(Math.floor(w * D), D - 1);
+                const norm = data[iz * W * H + iy * W + ix];
+
+                samples.push({ depth: t, value: normToPhysical(norm, vr), norm, u, v, w });
+            }
         }
 
         if (samples.length === 0) return null;
@@ -457,11 +484,15 @@ export class DataAnalysisPanel {
     _sampleDEMAtMouse() {
         const APP = this.APP;
         const dem = APP.demRendererGEBCO || APP.demRendererVGG;
-        if (!dem?.currentAssembledData || !dem.planeMesh?.visible) return null;
+        if (!dem?.currentAssembledData) return null;
 
-        // Raycast against the DEM plane mesh
+        const isSph = APP.currentProjection === 'spherical';
+        const demMesh = isSph ? dem.sphereMesh : dem.planeMesh;
+        if (!demMesh?.visible) return null;
+
+        // Raycast against the DEM mesh (plane or sphere)
         this._raycaster.setFromCamera(this._mouse, APP.camera);
-        const hits = this._raycaster.intersectObject(dem.planeMesh, false);
+        const hits = this._raycaster.intersectObject(demMesh, false);
         if (hits.length === 0) return null;
 
         const data = dem.currentAssembledData;
@@ -491,7 +522,8 @@ export class DataAnalysisPanel {
 
     _createStingVisuals(sting) {
         const APP = this.APP;
-        const mesh = APP.volumeRenderer?.meshPlanar;
+        const isSph = APP.currentProjection === 'spherical';
+        const mesh = isSph ? APP.volumeRenderer?.meshSpherical : APP.volumeRenderer?.meshPlanar;
         if (!mesh) return;
 
         // Cast ray for world-space entry/exit
