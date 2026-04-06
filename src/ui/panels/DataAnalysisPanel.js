@@ -15,8 +15,13 @@
 
 import * as THREE from 'three';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
-import { EARTH_RADIUS_KM, MAX_DEPTH_KM, INNER_RADIUS } from '../../rendering/renderers/VolumeRenderer.js';
 import { createLogger } from '../../utils/Logger.js';
+
+// Volume constants (mirrored from VolumeRenderer.js to avoid cross-module import)
+const EARTH_RADIUS_KM = 6371.0;
+const MAX_DEPTH_KM = 2815.5;
+const INNER_RADIUS = (EARTH_RADIUS_KM - MAX_DEPTH_KM) / EARTH_RADIUS_KM;
+const DEPTH_MIN = -5;
 
 const log = createLogger('DataAnalysisPanel');
 
@@ -103,9 +108,29 @@ export class DataAnalysisPanel {
         this._tmpExit = new THREE.Vector3();
         this._graphPending = false; // rAF throttle flag
 
+        // Sting selection + translation gizmo
+        this._selectedSting = null;
+        this._gizmoGroup = null; // THREE.Group with 3 ArrowHelpers
+        this._draggingSting = null; // sting being actively dragged (for gradient-colored curve)
+        this._hoveredAxis = null; // currently highlighted gizmo axis
+        this._geoLabelDiv = null; // floating geographic label DOM element
+        this._drag = {
+            active: false,
+            axis: null,
+            axisName: null,
+            plane: null,
+            startPoint: new THREE.Vector3(),
+            startEntry: new THREE.Vector3(),
+            startExit: new THREE.Vector3(),
+        };
+        this._tmpPlaneHit = new THREE.Vector3();
+
         // Bound handlers (for add/remove)
         this._onMouseMove = this._handleMouseMove.bind(this);
         this._onMouseClick = this._handleMouseClick.bind(this);
+        this._onGizmoDown = this._handleGizmoDown.bind(this);
+        this._onGizmoDrag = this._handleGizmoDrag.bind(this);
+        this._onGizmoUp = this._handleGizmoUp.bind(this);
 
         this._createElement(container);
     }
@@ -531,15 +556,41 @@ export class DataAnalysisPanel {
         const hits = this._raycaster.intersectObject(mesh, false);
         if (hits.length < 2) return;
 
-        const entry = hits[0].point;
-        const exit = hits[hits.length - 1].point;
+        const entry = hits[0].point.clone();
+        const exit = hits[hits.length - 1].point.clone();
+
+        // Store entry/exit for translation tool
+        sting.entry = entry.clone();
+        sting.exit = exit.clone();
+        sting.rayDir = new THREE.Vector3().subVectors(exit, entry).normalize();
+
+        this._buildStingMeshes(sting);
+    }
+
+    /** Build (or rebuild) the 3D line + label for a sting from its entry/exit */
+    _buildStingMeshes(sting) {
+        const APP = this.APP;
+
+        // Remove old visuals if rebuilding
+        if (sting.worldLine) {
+            this._stingGroup?.remove(sting.worldLine);
+            sting.worldLine.geometry?.dispose();
+            sting.worldLine.material?.dispose();
+        }
+        if (sting.label3D) {
+            this._stingGroup?.remove(sting.label3D);
+            sting.label3D.element?.remove();
+        }
 
         // Extend slightly beyond for visibility
-        const dir = new THREE.Vector3().subVectors(exit, entry);
+        const dir = new THREE.Vector3().subVectors(sting.exit, sting.entry);
         const extend = dir.clone().multiplyScalar(0.05);
 
         // ── Line segment ──
-        const geom = new THREE.BufferGeometry().setFromPoints([entry.clone().sub(extend), exit.clone().add(extend)]);
+        const geom = new THREE.BufferGeometry().setFromPoints([
+            sting.entry.clone().sub(extend),
+            sting.exit.clone().add(extend),
+        ]);
         const mat = new THREE.LineBasicMaterial({
             color: new THREE.Color(sting.color),
             linewidth: 2,
@@ -561,18 +612,464 @@ export class DataAnalysisPanel {
         this._stingGroup.add(line);
         sting.worldLine = line;
 
-        // ── CSS2D label at exit point ──
+        // ── CSS2D label at exit point (clickable for selection) ──
         const labelDiv = document.createElement('div');
+        const isSelected = this._selectedSting === sting;
         labelDiv.style.cssText =
             `color:${sting.color}; font-family:'Play',monospace; font-size:11px; ` +
-            `background:rgba(12,12,29,0.85); border:1px solid ${sting.color}; ` +
-            `border-radius:3px; padding:2px 6px; pointer-events:none; white-space:nowrap;`;
+            `background:rgba(12,12,29,0.85); border:${isSelected ? '2px' : '1px'} solid ${sting.color}; ` +
+            `border-radius:3px; padding:2px 6px; pointer-events:auto; cursor:pointer; white-space:nowrap;`;
         labelDiv.textContent = sting.name;
+        labelDiv.addEventListener('click', (e) => {
+            e.stopPropagation();
+            if (this._selectedSting === sting) {
+                this._deselectSting();
+            } else {
+                this._selectSting(sting);
+            }
+        });
 
         const labelObj = new CSS2DObject(labelDiv);
-        labelObj.position.copy(exit.clone().add(extend));
+        labelObj.position.copy(sting.entry);
         this._stingGroup.add(labelObj);
         sting.label3D = labelObj;
+    }
+
+    /* ================================================================
+     * Sting Selection + Translation Gizmo
+     * ================================================================ */
+
+    /** Original arrow colors for unhover restore */
+    static _AXIS_COLORS = { x: 0xff4444, y: 0x44ff44, z: 0x4488ff };
+    static _HOVER_COLOR = 0xffcc44; // light yellow-orange
+    /** Target screen-space gizmo length in pixels */
+    static GIZMO_PX = 60;
+
+    _selectSting(sting) {
+        if (this._selectedSting === sting) return;
+        this._deselectSting();
+        this._selectedSting = sting;
+        this._buildStingMeshes(sting);
+        this._createGizmo(sting.entry);
+        const canvas = this.APP?.renderer?.domElement;
+        if (canvas) {
+            canvas.addEventListener('pointerdown', this._onGizmoDown);
+            canvas.addEventListener('pointermove', this._handleGizmoHover);
+        }
+        log.info(`Selected ${sting.name} for transformation`);
+    }
+
+    _deselectSting() {
+        const prev = this._selectedSting;
+        if (!prev) return;
+        this._selectedSting = null;
+        this._hoveredAxis = null;
+        this._removeGizmo();
+        this._removeGeoLabel();
+        if (prev.entry) this._buildStingMeshes(prev);
+        const canvas = this.APP?.renderer?.domElement;
+        if (canvas) {
+            canvas.style.cursor = '';
+            canvas.removeEventListener('pointerdown', this._onGizmoDown);
+            canvas.removeEventListener('pointermove', this._onGizmoDrag);
+            canvas.removeEventListener('pointerup', this._onGizmoUp);
+            canvas.removeEventListener('pointermove', this._handleGizmoHover);
+        }
+    }
+
+    _createGizmo(position) {
+        this._removeGizmo();
+        const g = new THREE.Group();
+        g.name = 'sting-translate-gizmo';
+
+        // 30% longer arrows for better visibility
+        const len = 1.3,
+            head = 0.35,
+            width = 0.18;
+        const axes = [
+            { dir: new THREE.Vector3(1, 0, 0), color: 0xff4444, axis: 'x' },
+            { dir: new THREE.Vector3(0, 1, 0), color: 0x44ff44, axis: 'y' },
+            { dir: new THREE.Vector3(0, 0, 1), color: 0x4488ff, axis: 'z' },
+        ];
+        for (const a of axes) {
+            const arrow = new THREE.ArrowHelper(a.dir, new THREE.Vector3(), len, a.color, head, width);
+            arrow.userData.gizmoAxis = a.axis;
+            arrow.userData.baseColor = a.color;
+            arrow.cone.userData.gizmoAxis = a.axis;
+            arrow.line.userData.gizmoAxis = a.axis;
+            g.add(arrow);
+        }
+        g.position.copy(position);
+        g.renderOrder = 10000;
+
+        this.APP.scene.add(g);
+        this._gizmoGroup = g;
+        this._hoveredAxis = null;
+        this.updateGizmoScale();
+    }
+
+    updateGizmoScale() {
+        const g = this._gizmoGroup;
+        if (!g) return;
+        const cam = this.APP.camera;
+        const canvas = this.APP.renderer?.domElement;
+        if (!cam || !canvas) return;
+        let worldPerPx;
+        if (cam.isOrthographicCamera) {
+            worldPerPx = (cam.right - cam.left) / (cam.zoom * canvas.clientWidth);
+        } else {
+            const dist = cam.position.distanceTo(g.position);
+            worldPerPx = (2 * dist * Math.tan((cam.fov * Math.PI) / 360)) / canvas.clientHeight;
+        }
+        g.scale.setScalar(worldPerPx * DataAnalysisPanel.GIZMO_PX);
+    }
+
+    _removeGizmo() {
+        if (!this._gizmoGroup) return;
+        this._gizmoGroup.removeFromParent();
+        this._gizmoGroup.traverse((c) => {
+            if (c.geometry) c.geometry.dispose();
+            if (c.material) c.material.dispose();
+        });
+        this._gizmoGroup = null;
+    }
+
+    // ── Gizmo hover highlight + geo label ──
+
+    /** Highlight/unhighlight a gizmo arrow on hover */
+    _setArrowHighlight(axis, highlighted) {
+        if (!this._gizmoGroup) return;
+        for (const child of this._gizmoGroup.children) {
+            if (child.userData.gizmoAxis !== axis) continue;
+            const color = highlighted ? DataAnalysisPanel._HOVER_COLOR : child.userData.baseColor;
+            child.setColor(new THREE.Color(color));
+            // Scale the entire arrow uniformly for visible thickness increase
+            const s = highlighted ? 1.6 : 1.0;
+            child.scale.setScalar(s);
+        }
+    }
+
+    /** Convert sting entry world position to geographic coordinates */
+    _entryToGeo() {
+        const APP = this.APP;
+        const pos = this._selectedSting?.entry;
+        if (!pos) return { lon: 0, lat: 0, depthKm: 0 };
+
+        if (APP.currentProjection === 'spherical') {
+            const r = pos.length();
+            return {
+                lon: (Math.atan2(pos.x, pos.z) * 180) / Math.PI,
+                lat: (Math.asin(Math.max(-1, Math.min(1, pos.y / r))) * 180) / Math.PI,
+                depthKm: (1.0 - r) * EARTH_RADIUS_KM,
+            };
+        }
+        // Planar: world → local → texture → geographic
+        const mesh = APP.volumeRenderer?.meshPlanar;
+        if (!mesh) return { lon: 0, lat: 0, depthKm: 0 };
+        const inv = this._invMatrix.copy(mesh.matrixWorld).invert();
+        const local = pos.clone().applyMatrix4(inv);
+        const u = local.x + 0.5,
+            v = local.y + 0.5,
+            w = local.z + 0.5;
+        const sr = APP.sourceRegion;
+        if (!sr || !APP.xToLon) return { lon: 0, lat: 0, depthKm: 0 };
+        const lonMin = APP.xToLon(sr.offsetX);
+        const lonMax = APP.xToLon(sr.offsetX + sr.sizeX - 1);
+        const latMax = APP.yToLat(sr.offsetY);
+        const latMin = APP.yToLat(sr.offsetY + sr.sizeY - 1);
+        return {
+            lon: lonMin + u * (lonMax - lonMin),
+            lat: latMax - v * (latMax - latMin),
+            depthKm: DEPTH_MIN + w * MAX_DEPTH_KM,
+        };
+    }
+
+    /** Show/update a floating geo-coordinate label near the gizmo */
+    _showGeoLabel(axis) {
+        if (!this._geoLabelDiv) {
+            this._geoLabelDiv = document.createElement('div');
+            this._geoLabelDiv.style.cssText =
+                'position:fixed; pointer-events:none; z-index:10001; ' +
+                'font-family:"Play",monospace; font-size:11px; padding:3px 8px; ' +
+                'border-radius:4px; white-space:nowrap;';
+            document.body.appendChild(this._geoLabelDiv);
+        }
+        const geo = this._entryToGeo();
+        const axisInfo = {
+            x: {
+                value: geo.lon,
+                fmt: (v) => v.toFixed(3) + '°E',
+                bg: 'rgba(255,68,68,0.85)',
+                color: '#fff',
+                label: 'Lon',
+            },
+            z: {
+                value: geo.lat,
+                fmt: (v) => v.toFixed(3) + '°N',
+                bg: 'rgba(68,136,255,0.85)',
+                color: '#fff',
+                label: 'Lat',
+            },
+            y: {
+                value: geo.depthKm,
+                fmt: (v) => v.toFixed(1) + ' km',
+                bg: 'rgba(68,255,68,0.85)',
+                color: '#111',
+                label: 'Depth',
+            },
+        };
+        const info = axisInfo[axis];
+        if (!info) return;
+        this._geoLabelDiv.style.background = info.bg;
+        this._geoLabelDiv.style.color = info.color;
+        this._geoLabelDiv.textContent = `${info.label}: ${info.fmt(info.value)}`;
+        this._geoLabelDiv.style.display = 'block';
+
+        // Position near the gizmo in screen space
+        const g = this._gizmoGroup;
+        if (g && this.APP.camera && this.APP.renderer) {
+            const screenPos = g.position.clone().project(this.APP.camera);
+            const canvas = this.APP.renderer.domElement;
+            const cx = (screenPos.x * 0.5 + 0.5) * canvas.clientWidth + canvas.getBoundingClientRect().left;
+            const cy = (-screenPos.y * 0.5 + 0.5) * canvas.clientHeight + canvas.getBoundingClientRect().top;
+            this._geoLabelDiv.style.left = cx + 20 + 'px';
+            this._geoLabelDiv.style.top = cy - 10 + 'px';
+        }
+    }
+
+    _removeGeoLabel() {
+        if (this._geoLabelDiv) {
+            this._geoLabelDiv.remove();
+            this._geoLabelDiv = null;
+        }
+    }
+
+    /** Pointermove (no drag): detect arrow hover for highlight + geo label */
+    _handleGizmoHover = (e) => {
+        if (this._drag.active || !this._gizmoGroup || !this._selectedSting) return;
+        if (!this._updateMouseNDC(e)) return;
+
+        this._raycaster.setFromCamera(this._mouse, this.APP.camera);
+        const targets = [];
+        this._gizmoGroup.traverse((c) => {
+            if (c.isMesh || c.isLine) targets.push(c);
+        });
+        this._raycaster.params.Line.threshold = 0.15 * this._gizmoGroup.scale.x;
+        const hits = this._raycaster.intersectObjects(targets, false);
+
+        const hitAxis = hits.length > 0 ? hits[0].object.userData.gizmoAxis : null;
+        const canvas = this.APP.renderer?.domElement;
+
+        if (hitAxis !== this._hoveredAxis) {
+            // Unhighlight previous
+            if (this._hoveredAxis) this._setArrowHighlight(this._hoveredAxis, false);
+            this._hoveredAxis = hitAxis;
+            // Highlight new + cursor
+            if (hitAxis) {
+                this._setArrowHighlight(hitAxis, true);
+                this._showGeoLabel(hitAxis);
+                if (canvas) canvas.style.cursor = 'pointer';
+            } else {
+                this._removeGeoLabel();
+                if (canvas) canvas.style.cursor = '';
+            }
+        } else if (hitAxis) {
+            this._showGeoLabel(hitAxis);
+        }
+    };
+
+    /** Mousedown on canvas: check if a gizmo arrow was hit */
+    _handleGizmoDown(e) {
+        if (!this._gizmoGroup || !this._selectedSting) return;
+        if (!this._updateMouseNDC(e)) return;
+
+        this._raycaster.setFromCamera(this._mouse, this.APP.camera);
+        // Collect all arrow sub-meshes (cones + lines)
+        const targets = [];
+        this._gizmoGroup.traverse((c) => {
+            if (c.isMesh || c.isLine) targets.push(c);
+        });
+        // Scale raycast threshold with gizmo size for consistent pick area
+        this._raycaster.params.Line.threshold = 0.15 * this._gizmoGroup.scale.x;
+        const hits = this._raycaster.intersectObjects(targets, false);
+        if (hits.length === 0) return;
+
+        const axis = hits[0].object.userData.gizmoAxis;
+        if (!axis) return;
+
+        e.stopPropagation();
+        e.preventDefault();
+
+        // Compute a drag plane: contains the axis, faces the camera
+        const axisDir =
+            axis === 'x'
+                ? new THREE.Vector3(1, 0, 0)
+                : axis === 'y'
+                  ? new THREE.Vector3(0, 1, 0)
+                  : new THREE.Vector3(0, 0, 1);
+        const camDir = new THREE.Vector3().subVectors(this.APP.camera.position, this._gizmoGroup.position).normalize();
+        let planeNormal = new THREE.Vector3().crossVectors(axisDir, camDir).cross(axisDir).normalize();
+        if (planeNormal.lengthSq() < 0.001) planeNormal = camDir.clone(); // degenerate: axis aligned with camera
+
+        const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(planeNormal, this._gizmoGroup.position);
+
+        // Highlight the dragged arrow
+        this._setArrowHighlight(axis, true);
+        this._hoveredAxis = axis;
+
+        // Record drag start state
+        this._drag.active = true;
+        this._drag.axisName = axis; // 'x','y','z' for geo label
+        this._drag.axis = axisDir;
+        this._drag.plane = plane;
+        this._raycaster.ray.intersectPlane(plane, this._drag.startPoint);
+        this._drag.startEntry.copy(this._selectedSting.entry);
+        this._drag.startExit.copy(this._selectedSting.exit);
+
+        // Mark sting as dragging (for gradient-colored graph curve)
+        this._draggingSting = this._selectedSting;
+
+        // Disable orbit controls during drag + set grab cursor
+        if (this.APP.controls) this.APP.controls.enabled = false;
+
+        const canvas = this.APP.renderer.domElement;
+        canvas.style.cursor = 'grabbing';
+        canvas.addEventListener('pointermove', this._onGizmoDrag);
+        canvas.addEventListener('pointerup', this._onGizmoUp);
+        canvas.setPointerCapture(e.pointerId);
+    }
+
+    /** Mousemove during gizmo drag: translate sting along axis */
+    _handleGizmoDrag(e) {
+        if (!this._drag.active || !this._selectedSting) return;
+        if (!this._updateMouseNDC(e)) return;
+
+        this._raycaster.setFromCamera(this._mouse, this.APP.camera);
+        if (!this._raycaster.ray.intersectPlane(this._drag.plane, this._tmpPlaneHit)) return;
+
+        // Project movement onto the drag axis
+        const delta = new THREE.Vector3().subVectors(this._tmpPlaneHit, this._drag.startPoint);
+        const axisDist = delta.dot(this._drag.axis);
+        const offset = this._drag.axis.clone().multiplyScalar(axisDist);
+
+        // Update sting position
+        const sting = this._selectedSting;
+        sting.entry.copy(this._drag.startEntry).add(offset);
+        sting.exit.copy(this._drag.startExit).add(offset);
+
+        // Update gizmo position
+        this._gizmoGroup.position.copy(sting.entry);
+
+        // Rebuild line geometry + label
+        this._buildStingMeshes(sting);
+
+        // Re-sample volume at new position and update graph
+        const result = this._sampleVolumeAtRay(sting.entry, sting.exit);
+        if (result) {
+            sting.samples = result.samples;
+            sting.unit = result.unit;
+            sting.dataType = result.dataType;
+        }
+        this._drawGraph();
+
+        // Update geo label with new position
+        if (this._drag.axisName) this._showGeoLabel(this._drag.axisName);
+    }
+
+    /** Mouseup: end gizmo drag */
+    _handleGizmoUp(e) {
+        if (!this._drag.active) return;
+        // Unhighlight dragged arrow + hide geo label
+        if (this._drag.axisName) this._setArrowHighlight(this._drag.axisName, false);
+        this._hoveredAxis = null;
+        this._removeGeoLabel();
+
+        this._drag.active = false;
+        this._draggingSting = null; // revert curve to solid color
+
+        // Re-enable orbit controls + restore cursor
+        if (this.APP.controls) this.APP.controls.enabled = true;
+
+        const canvas = this.APP.renderer?.domElement;
+        if (canvas) {
+            canvas.style.cursor = '';
+            canvas.removeEventListener('pointermove', this._onGizmoDrag);
+            canvas.removeEventListener('pointerup', this._onGizmoUp);
+            canvas.releasePointerCapture(e.pointerId);
+        }
+        this._drawGraph(); // redraw with solid color now that drag ended
+        log.info(`Translation complete for ${this._selectedSting?.name}`);
+    }
+
+    /* ================================================================
+     * Re-sample Volume at Explicit World-Space Ray
+     * ================================================================ */
+
+    _sampleVolumeAtRay(entry, exit) {
+        const APP = this.APP;
+        const tex = APP.volumeTexture;
+        if (!tex?.image?.data) return null;
+
+        const data = tex.image.data;
+        const W = tex.image.width,
+            H = tex.image.height,
+            D = tex.image.depth;
+        const isSph = APP.currentProjection === 'spherical';
+        const vr = getVolumeUnitInfo(APP);
+        const numSamples = Math.max(D, 32);
+        const samples = [];
+
+        if (isSph) {
+            const outerR = 1.0,
+                innerR = INNER_RADIUS,
+                rRange = outerR - innerR;
+            for (let i = 0; i < numSamples; i++) {
+                const t = i / (numSamples - 1);
+                const px = entry.x + (exit.x - entry.x) * t;
+                const py = entry.y + (exit.y - entry.y) * t;
+                const pz = entry.z + (exit.z - entry.z) * t;
+                const r = Math.sqrt(px * px + py * py + pz * pz);
+                if (r < innerR || r > outerR) continue;
+                const lon = Math.atan2(px, pz);
+                const lat = Math.asin(Math.max(-1, Math.min(1, py / r)));
+                const u = (lon + Math.PI) / (2 * Math.PI);
+                const v = 0.5 - lat / Math.PI;
+                const w = (outerR - r) / rRange;
+                if (u < 0 || u > 1 || v < 0 || v > 1 || w < 0 || w > 1) continue;
+                const ix = Math.min(Math.floor(u * W), W - 1);
+                const iy = Math.min(Math.floor(v * H), H - 1);
+                const iz = Math.min(Math.floor(w * D), D - 1);
+                const norm = data[iz * W * H + iy * W + ix];
+                samples.push({ depth: t, value: normToPhysical(norm, vr), norm, u, v, w });
+            }
+        } else {
+            const mesh = APP.volumeRenderer?.meshPlanar;
+            if (!mesh) return null;
+            const inv = this._invMatrix.copy(mesh.matrixWorld).invert();
+            const le = this._tmpEntry.copy(entry).applyMatrix4(inv);
+            const lx = this._tmpExit.copy(exit).applyMatrix4(inv);
+            const uvEx = le.x + 0.5,
+                uvEy = le.y + 0.5,
+                uvEz = le.z + 0.5;
+            const uvXx = lx.x + 0.5,
+                uvXy = lx.y + 0.5,
+                uvXz = lx.z + 0.5;
+            for (let i = 0; i < numSamples; i++) {
+                const t = i / (numSamples - 1);
+                const u = uvEx + (uvXx - uvEx) * t;
+                const v = uvEy + (uvXy - uvEy) * t;
+                const w = uvEz + (uvXz - uvEz) * t;
+                if (u < 0 || u > 1 || v < 0 || v > 1 || w < 0 || w > 1) continue;
+                const ix = Math.min(Math.floor(u * W), W - 1);
+                const iy = Math.min(Math.floor(v * H), H - 1);
+                const iz = Math.min(Math.floor(w * D), D - 1);
+                const norm = data[iz * W * H + iy * W + ix];
+                samples.push({ depth: t, value: normToPhysical(norm, vr), norm, u, v, w });
+            }
+        }
+
+        if (samples.length === 0) return null;
+        return { samples, unit: vr.unit, dataType: 'Volume' };
     }
 
     /* ================================================================
@@ -580,6 +1077,7 @@ export class DataAnalysisPanel {
      * ================================================================ */
 
     clearStings() {
+        this._deselectSting();
         if (this._stingGroup) {
             while (this._stingGroup.children.length > 0) {
                 const child = this._stingGroup.children[0];
@@ -629,8 +1127,8 @@ export class DataAnalysisPanel {
         for (const sting of this._stings) {
             allSets.push({
                 samples: sting.samples,
-                color: sting.color,
-                alpha: 0.6,
+                color: sting === this._draggingSting ? null : sting.color, // gradient during drag
+                alpha: sting === this._draggingSting ? 1.0 : 0.6,
                 name: sting.name,
                 unit: sting.unit,
             });
