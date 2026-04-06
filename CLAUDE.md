@@ -191,10 +191,14 @@ Automated tests verify structural correctness (folders, controls, panels exist w
 - `src/ui/panels/DataAnalysisPanel.js` — Dockable panel, shortcut `6`, Windows > Data Analysis
 - **Hover mode**: raycasts volume mesh (entry+exit), marches through 3D texture CPU-side (Float32Array `z*W*H + y*W + x`), displays 1D depth profile in canvas graph colored by gradient texture
 - **Click mode**: pins persistent "sting" lines through volume — `THREE.Line` with `depthTest:false, depthWrite:false, renderOrder:9999` (always visible through volume shader)
-- **CSS2DObject labels**: "Sting N" at exit point of each line, curve labels in canvas graph
+- **CSS2DObject labels**: "Sting N" at entry point (ray beginning), clickable for selection (`pointer-events:auto`)
 - **Physical units**: volume values converted via `getVolumeUnitInfo(APP)` → dataset `valueRange` metadata (default -400..+400K); DEM values in meters (raw elevation)
-- **Spherical projection**: selects `meshSpherical`/`sphereMesh` when `APP.currentProjection === 'spherical'`; world-space ray march converts via `lon=atan2(x,z)`, `lat=asin(y/r)`, `depth=(outerR-r)/rRange` matching `sampleShell()` in `spherical.frag.glsl`. Imports `EARTH_RADIUS_KM`, `MAX_DEPTH_KM`, `INNER_RADIUS` from VolumeRenderer.
+- **Spherical projection**: selects `meshSpherical`/`sphereMesh` when `APP.currentProjection === 'spherical'`; world-space ray march converts via `lon=atan2(x,z)`, `lat=asin(y/r)`, `depth=(outerR-r)/rRange` matching `sampleShell()` in `spherical.frag.glsl`. Constants inlined (not imported from VolumeRenderer).
 - **DEM sampling**: falls back to `DEMTileRenderer.currentAssembledData` via UV hit on `planeMesh` (planar) or `sphereMesh` (spherical)
+- **Translation gizmo**: Click sting label → select → 3 ArrowHelpers (red X, green Y, blue Z) at entry point. Drag to translate sting, `_sampleVolumeAtRay()` re-samples in real-time. Gradient-colored curve during drag, solid after release.
+- **Gizmo sizing**: `updateGizmoScale()` called per-frame from animate loop — constant screen-space size (60px) via `worldPerPx` formula
+- **Hover highlight**: Arrow turns yellow-orange (`0xffcc44`), 1.6x uniform scale. Cursor: `pointer` on hover, `grabbing` on drag.
+- **Geo labels**: Floating div shows lon/lat/depth color-coded by axis, updates in real-time during drag. `_entryToGeo()` converts world→geographic (planar via inverse matrix + viewport, spherical via atan2/asin)
 - **Performance**: pre-allocated Matrix4/Vector3, rAF-throttled graph redraws, inline lerp
 - `APP.dataAnalysisPanel` — panel instance on APP object
 
