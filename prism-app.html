@@ -4597,7 +4597,7 @@
                 }
 
                 // Handle TS Water Column visibility (any station)
-                if (_tsStations[datasetId]) {
+                if (_tsStations[datasetId]?.mesh) {
                     const st = _tsStations[datasetId];
                     st.mesh.visible = visible;
                     if (visible) {

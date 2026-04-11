@@ -45,6 +45,6 @@ test.describe('App Loads', () => {
             timeout: 60000,
         });
         const count = await page.evaluate(() => projectManager.getAllDatasets().length);
-        expect(count).toBeGreaterThanOrEqual(11); // 6 base + S-111 + S-102 + S-104 + TS×5
+        expect(count).toBeGreaterThanOrEqual(11); // 6 base + S-111 + S-102 + S-104 + up to 10 TS stations (network-dependent)
     });
 });
