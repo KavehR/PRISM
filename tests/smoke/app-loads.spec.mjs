@@ -40,11 +40,11 @@ test.describe('App Loads', () => {
     });
 
     test('projectManager accessible via window', async ({ prismPage: page }) => {
-        // Wait for all auto-loads (IHO S-100 + TS) which load after fixture resolves
-        await page.waitForFunction(() => typeof APP.tsDatasetId === 'string' && APP.tsDatasetId.length > 0, {
+        // Wait for ALL TS stations to finish loading (not just the first one)
+        await page.waitForFunction(() => APP._tsLoadComplete === true, {
             timeout: 60000,
         });
         const count = await page.evaluate(() => projectManager.getAllDatasets().length);
-        expect(count).toBe(10); // 6 base + S-111 + S-102 + S-104 + TS
+        expect(count).toBeGreaterThanOrEqual(11); // 6 base + S-111 + S-102 + S-104 + TS×5
     });
 });

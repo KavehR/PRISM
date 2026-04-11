@@ -607,9 +607,9 @@ export class OutlinerPanel {
                 const node = data.node;
                 const d = node.data;
                 if (d.isTSPeriod && d.periodIdx != null) {
-                    // TS period clicked — switch active period
+                    // TS period clicked — switch active period (pass datasetId for multi-station)
                     if (window.APP?.setTSActivePeriod) {
-                        window.APP.setTSActivePeriod(d.periodIdx);
+                        window.APP.setTSActivePeriod(d.datasetId, d.periodIdx);
                     }
                 } else if (
                     d.datasetId &&

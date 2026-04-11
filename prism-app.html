@@ -603,8 +603,8 @@
                 // S-111 layers are at Y ~ 0.25, centered in viewport
                 return new THREE.Vector3(0, 0.25, 0);
             }
-            if (datasetId === APP.tsDatasetId && _tsMesh) {
-                return _tsMesh.position.clone();
+            if (_tsStations[datasetId]?.mesh) {
+                return _tsStations[datasetId].mesh.position.clone();
             }
             if (datasetId === APP.trackingDatasetId) {
                 const tr = APP.trackingRenderer;
@@ -625,8 +625,9 @@
             if (datasetId === APP.s102DatasetId && _s102Mesh) {
                 return Math.max(_s102Mesh.scale.x, _s102Mesh.scale.y, _s102Mesh.scale.z) * 0.5;
             }
-            if (datasetId === APP.tsDatasetId && _tsMesh) {
-                return Math.max(_tsMesh.scale.x, _tsMesh.scale.y, _tsMesh.scale.z) * 0.6;
+            if (_tsStations[datasetId]?.mesh) {
+                const m = _tsStations[datasetId].mesh;
+                return Math.max(m.scale.x, m.scale.y, m.scale.z) * 0.6;
             }
             if (datasetId === APP.s111DatasetId || datasetId === APP.s104DatasetId) {
                 return 0.15; // overlay layers are small relative to volume
@@ -717,9 +718,10 @@
                 // Full Yelkouan campaign: Adriatic + Tunisia coast (W) to Black Sea + Levantine basin (E)
                 return { label: 'Yelkouan Tracking', bounds: { west: 10, east: 42, south: 30, north: 47 } };
             }
-            if (datasetId === APP.tsDatasetId && _tsMeta) {
-                const lon = _tsMeta.station.lon, lat = _tsMeta.station.lat;
-                return { label: _tsMeta.station.name, bounds: { west: lon - 1, east: lon + 1, south: lat - 1, north: lat + 1 } };
+            if (_tsStations[datasetId]?.meta) {
+                const sm = _tsStations[datasetId].meta;
+                const lon = sm.station.lon, lat = sm.station.lat;
+                return { label: sm.station.name, bounds: { west: lon - 1, east: lon + 1, south: lat - 1, north: lat + 1 } };
             }
             // Datasets without specific geo bounds (volume, coastlines, DEM) → null
             return null;
@@ -1926,7 +1928,8 @@
             }
 
             // Tropical Signals Water Column — show active period's date range
-            if (dataset.id === APP.tsDatasetId) {
+            if (_tsStations[dataset.id]) {
+                _switchTSStation(dataset.id);
                 const pm = _tsPeriods[_tsActivePeriodIdx]?.meta;
                 if (pm) {
                     APP.timelinePanel.setTimeRange({ min: pm.firstEpoch * 1000, max: pm.lastEpoch * 1000 }, { snapToHour: true });
@@ -1934,9 +1937,10 @@
                 } else {
                     const tr = dataset.tsMetadata?.timeRange;
                     if (tr?.max > 0) APP.timelinePanel.setTimeRange(tr, { snapToHour: true });
-                    APP.timelinePanel.setTitle('Timeline: Tropical Signals \u2013 La Spezia');
+                    APP.timelinePanel.setTitle(`Timeline: TS \u2013 ${dataset.name}`);
                 }
                 APP.timelinePanel.show();
+                if (APP.dataAnalysisPanel) APP.dataAnalysisPanel.updateMHW();
                 return;
             }
 
@@ -2213,34 +2217,59 @@
         // ====================================================================
         // TROPICAL SIGNALS — 4D WATER COLUMN DVR (per-period architecture)
         // ====================================================================
-        APP.tsDatasetId = null;
-        let _tsMeta = null;        // consolidated JSON metadata
-        const _tsPeriods = [];     // [{data, meta, label, periodCode}, ...]
+        // ── Multi-station TS registry ──
+        const _tsStations = {};     // { [datasetId]: { meta, periods, activePeriodIdx, mesh, material, texture, heightExag } }
+        let _tsActiveId = null;     // Currently active station's dataset ID
+        APP.tsDatasetId = null;     // Active station ID (backward compat)
+
+        // Active-station pointers (swapped by _switchTSStation)
+        let _tsMeta = null;
+        let _tsPeriods = [];
         let _tsActivePeriodIdx = 0;
         let _tsMesh = null;
         let _tsMaterial = null;
-        let _tsTexture = null;     // Data3DTexture(1, 1, numDepths)
+        let _tsTexture = null;
         let _tsHeightExag = 100;
 
+        /** Switch active-station pointers to a different station */
+        function _switchTSStation(datasetId) {
+            const st = _tsStations[datasetId];
+            if (!st) return;
+            _tsActiveId = datasetId;
+            APP.tsDatasetId = datasetId;
+            _tsMeta = st.meta;
+            _tsPeriods = st.periods;
+            _tsActivePeriodIdx = st.activePeriodIdx;
+            _tsMesh = st.mesh;
+            _tsMaterial = st.material;
+            _tsTexture = st.texture;
+            _tsHeightExag = st.heightExag;
+            APP._tsMesh = st.mesh;
+            APP._tsMaterial = st.material;
+            APP._tsTexture = st.texture;
+            APP._tsMeta = st.meta;
+            APP._tsData = st.periods[st.activePeriodIdx]?.data || null;
+            APP._tsPeriods = st.periods;
+        }
+
         function _initTSMesh(meta) {
-            _tsMeta = meta;
             const nD = meta.numDepths;
 
             // ── Data3DTexture: 1×1×numDepths ──
             const texData = new Float32Array(1 * 1 * nD);
-            _tsTexture = new THREE.Data3DTexture(texData, 1, 1, nD);
-            _tsTexture.format = THREE.RedFormat;
-            _tsTexture.type = THREE.FloatType;
-            _tsTexture.minFilter = THREE.NearestFilter;
-            _tsTexture.magFilter = THREE.NearestFilter;
-            _tsTexture.wrapS = _tsTexture.wrapT = _tsTexture.wrapR = THREE.ClampToEdgeWrapping;
-            _tsTexture.needsUpdate = true;
+            const tex = new THREE.Data3DTexture(texData, 1, 1, nD);
+            tex.format = THREE.RedFormat;
+            tex.type = THREE.FloatType;
+            tex.minFilter = THREE.NearestFilter;
+            tex.magFilter = THREE.NearestFilter;
+            tex.wrapS = tex.wrapT = tex.wrapR = THREE.ClampToEdgeWrapping;
+            tex.needsUpdate = true;
 
             // ── ShaderMaterial: DVR raymarching ──
-            _tsMaterial = new THREE.ShaderMaterial({
+            const mat = new THREE.ShaderMaterial({
                 transparent: true, depthWrite: false, side: THREE.DoubleSide,
                 uniforms: {
-                    volumeTex: { value: _tsTexture },
+                    volumeTex: { value: tex },
                     rampTexture: { value: APP.gradientTexture },
                     opacity: { value: 0.85 },
                     raySteps: { value: 64 },
@@ -2293,22 +2322,17 @@
             });
 
             const geom = new THREE.BoxGeometry(1, 1, 1);
-            _tsMesh = new THREE.Mesh(geom, _tsMaterial);
-            _tsMesh.name = 'ts-water-column';
-            _tsMesh.frustumCulled = false;
-            _tsMesh.visible = false;
-            APP.scene.add(_tsMesh);
+            const mesh = new THREE.Mesh(geom, mat);
+            mesh.name = 'ts-water-column';
+            mesh.frustumCulled = false;
+            mesh.visible = false;
+            APP.scene.add(mesh);
 
-            APP._tsTexture = _tsTexture;
-            APP._tsMaterial = _tsMaterial;
-            APP._tsMesh = _tsMesh;
-            APP._tsMeta = _tsMeta;
-
-            updateTSPosition();
+            return { meta, mesh, material: mat, texture: tex, periods: [], activePeriodIdx: 0, heightExag: 100 };
         }
 
-        function updateTSPosition() {
-            if (!_tsMesh || !_tsMeta) return;
+        function _updateStationPosition(st) {
+            if (!st.mesh || !st.meta) return;
             const sr = APP.sourceRegion;
             if (!sr || !APP.xToLon || !APP.yToLat) return;
             const lonMin = APP.xToLon(sr.offsetX), lonMax = APP.xToLon(sr.offsetX + sr.sizeX - 1);
@@ -2316,24 +2340,29 @@
             const lonRange = lonMax - lonMin, latRange = latMax - latMin;
             if (lonRange <= 0 || latRange <= 0) return;
 
-            const normX = (_tsMeta.station.lon - lonMin) / lonRange;
-            const normY = (latMax - _tsMeta.station.lat) / latRange;
+            const normX = (st.meta.station.lon - lonMin) / lonRange;
+            const normY = (latMax - st.meta.station.lat) / latRange;
             const sceneX = (normX - 0.5) * (APP.VOLUME_SCALE?.x || 1);
             const sceneZ = (normY - 0.5) * (APP.VOLUME_SCALE?.z || 0.5);
 
             const volY = APP.VOLUME_SCALE?.y || 0.5;
-            const baseHeight = ((_tsMeta.station.seafloorDepth || 20.9) / 2815000) * volY;
-            const colHeight = baseHeight * _tsHeightExag;
+            const baseHeight = ((st.meta.station.seafloorDepth || 20.9) / 2815000) * volY;
+            const colHeight = baseHeight * st.heightExag;
             const colWidth = 0.008;
 
-            _tsMesh.rotation.x = Math.PI / 2;
-            _tsMesh.scale.set(colWidth, colWidth, colHeight);
-            _tsMesh.position.set(sceneX, 0.251 - colHeight / 2, sceneZ);
+            st.mesh.rotation.x = Math.PI / 2;
+            st.mesh.scale.set(colWidth, colWidth, colHeight);
+            st.mesh.position.set(sceneX, 0.251 - colHeight / 2, sceneZ);
+        }
+
+        function updateTSPosition() {
+            for (const id in _tsStations) _updateStationPosition(_tsStations[id]);
         }
 
         APP.setTSHeightExaggeration = function(factor) {
             _tsHeightExag = factor;
-            updateTSPosition();
+            const st = _tsStations[_tsActiveId];
+            if (st) { st.heightExag = factor; _updateStationPosition(st); }
             if (APP.dataAnalysisPanel) APP.dataAnalysisPanel.rebuildTSStings();
         };
 
@@ -2392,18 +2421,23 @@
             return `${d.getUTCDate()} ${months[d.getUTCMonth()]} ${d.getUTCFullYear()} ${String(d.getUTCHours()).padStart(2,'0')}:${String(d.getUTCMinutes()).padStart(2,'0')}`;
         }
 
-        async function autoLoadTS() {
+        /**
+         * Load a single TS station from its JSON metadata file.
+         * Creates mesh, loads periods, registers dataset, stores in registry.
+         * @param {string} jsonFile - Filename in the converted directory (e.g. 'la_spezia_wc.json')
+         * @param {string} [defaultCountry] - Fallback country if not in JSON
+         */
+        async function _loadTSStation(jsonFile, defaultCountry) {
+            const BASE = 'data/TS/converted/';
             try {
-                const BASE = 'data/TS/converted/';
-                log.info('Auto-loading Tropical Signals metadata...');
-                const metaRes = await fetch(BASE + 'la_spezia_wc.json');
+                log.info(`Loading TS station: ${jsonFile}...`);
+                const metaRes = await fetch(BASE + jsonFile);
                 if (!metaRes.ok) throw new Error(`Failed: ${metaRes.status}`);
                 const meta = await metaRes.json();
 
-                _initTSMesh(meta);
+                const st = _initTSMesh(meta);
 
                 // Load all period binaries in parallel
-                log.info(`Loading ${meta.periods.length} TS periods...`);
                 const loadPromises = meta.periods.map(async (pm) => {
                     const res = await fetch(BASE + pm.binFile);
                     if (!res.ok) { log.warn(`Failed to load ${pm.binFile}`); return null; }
@@ -2412,12 +2446,12 @@
                 });
                 const results = await Promise.all(loadPromises);
                 for (const r of results) {
-                    if (r) _tsPeriods.push(r);
+                    if (r) st.periods.push(r);
                 }
 
-                // Build Outliner hierarchy (periods as sub-layers)
+                // Build Outliner hierarchy
                 const hierarchy = {};
-                _tsPeriods.forEach((p, idx) => {
+                st.periods.forEach((p, idx) => {
                     hierarchy[p.meta.periodCode] = {
                         label: p.meta.label,
                         layerIndex: idx,
@@ -2428,21 +2462,25 @@
                     };
                 });
 
-                // Expose active data for sting probe
-                APP._tsData = APP._getTSActiveData();
-
-                // Initialize texture with first frame of first period
-                if (_tsPeriods.length > 0) setTSPeriodFrame(0, 0);
+                // Initialize texture with first frame
+                if (st.periods.length > 0) {
+                    const nD = meta.numDepths;
+                    const firstData = st.periods[0].data;
+                    if (firstData && st.texture) {
+                        st.texture.image.data.set(firstData.subarray(0, nD));
+                        st.texture.needsUpdate = true;
+                    }
+                }
 
                 // Register dataset
-                const firstEpoch = _tsPeriods[0]?.meta.firstEpoch || 0;
-                const lastEpoch = _tsPeriods[_tsPeriods.length - 1]?.meta.lastEpoch || 0;
+                const firstEpoch = st.periods[0]?.meta.firstEpoch || 0;
+                const lastEpoch = st.periods[st.periods.length - 1]?.meta.lastEpoch || 0;
                 const ds = new Dataset({
                     name: meta.station.name,
                     dataSpec: DataSpec.TS_WATER_COLUMN,
                     dataMetadata: {
-                        group: meta.group,
-                        country: meta.country || 'Italy',
+                        group: meta.group || 'CIESM Tropical Signals',
+                        country: meta.country || defaultCountry || 'Unknown',
                         description: `${meta.station.location}, ${meta.numDepths} depths, ${meta.temperature.unit}`,
                     },
                     visualization: { visible: false },
@@ -2451,35 +2489,65 @@
                         depths: meta.depths,
                         temperature: meta.temperature,
                         hierarchy,
-                        periodCount: _tsPeriods.length,
+                        periodCount: st.periods.length,
                         timeRange: { min: firstEpoch * 1000, max: lastEpoch * 1000 },
                     },
                 });
                 projectManager.addDataset(ds);
-                APP.tsDatasetId = ds.id;
 
-                // Wire timeline
-                if (APP.timelineAnimator) {
-                    APP._tsTimelineAdapter = _createTSTimelineAdapter();
-                    APP.timelineAnimator.registerRenderer(APP._tsTimelineAdapter);
+                // Store in registry
+                _tsStations[ds.id] = st;
+
+                // Make the first loaded station the default active one
+                if (!_tsActiveId) {
+                    _switchTSStation(ds.id);
+                    // Wire shared timeline adapter (once)
+                    if (APP.timelineAnimator) {
+                        APP._tsTimelineAdapter = _createTSTimelineAdapter();
+                        APP.timelineAnimator.registerRenderer(APP._tsTimelineAdapter);
+                    }
                 }
 
-                // Expose all periods for MHW analysis
-                APP._tsPeriods = _tsPeriods;
+                // Position this station's mesh
+                _updateStationPosition(st);
 
-                // Trigger MHW graph if Data Analysis panel is ready
-                if (APP.dataAnalysisPanel) APP.dataAnalysisPanel.updateMHW();
-
-                log.info(`TS loaded: ${_tsPeriods.length} periods, ${meta.totalFrames} total frames`);
+                log.info(`TS ${meta.station.name}: ${st.periods.length} periods, ${meta.totalFrames} frames`);
+                return ds.id;
             } catch (e) {
-                log.warn('TS autoload failed:', e.message, e);
+                log.warn(`TS load failed (${jsonFile}):`, e.message, e);
+                return null;
             }
         }
 
+        /** Load all TS stations */
+        async function autoLoadTS() {
+            await _loadTSStation('la_spezia_wc.json', 'Italy');
+            await _loadTSStation('cavo_greco_wc.json', 'Cyprus');
+            await _loadTSStation('qawra_wc.json', 'Malta');
+            await _loadTSStation('marsalforn_wc.json', 'Malta');
+            await _loadTSStation('qbajjar_wc.json', 'Malta');
+            await _loadTSStation('ayvalik_wc.json', 'Turkey');
+            await _loadTSStation('bodrum_wc.json', 'Turkey');
+            await _loadTSStation('gokceada_wc.json', 'Turkey');
+            await _loadTSStation('keldag_wc.json', 'Turkey');
+            await _loadTSStation('saros_wc.json', 'Turkey');
+
+            // Trigger MHW graph for the active station
+            if (APP.dataAnalysisPanel) APP.dataAnalysisPanel.updateMHW();
+
+            APP._tsLoadComplete = true;
+        }
+
         /** Switch active TS period (called from Outliner click or timeline) */
-        APP.setTSActivePeriod = function(periodIdx) {
+        APP.setTSActivePeriod = function(datasetId, periodIdx) {
+            // Switch station if needed
+            if (datasetId && _tsStations[datasetId] && datasetId !== _tsActiveId) {
+                _switchTSStation(datasetId);
+            }
             if (periodIdx < 0 || periodIdx >= _tsPeriods.length) return;
             _tsActivePeriodIdx = periodIdx;
+            const st = _tsStations[_tsActiveId];
+            if (st) st.activePeriodIdx = periodIdx;
             APP._tsData = _tsPeriods[periodIdx].data;
             setTSPeriodFrame(periodIdx, 0);
             // Update timeline range to this period's dates
@@ -4528,22 +4596,24 @@
                     log.info('S-104 visibility changed:', visible);
                 }
 
-                // Handle TS Water Column visibility
-                if (datasetId === APP.tsDatasetId && _tsMesh) {
-                    _tsMesh.visible = visible;
-                    if (APP.timelinePanel) {
-                        if (visible) {
-                            const pm = _tsPeriods[_tsActivePeriodIdx]?.meta;
+                // Handle TS Water Column visibility (any station)
+                if (_tsStations[datasetId]) {
+                    const st = _tsStations[datasetId];
+                    st.mesh.visible = visible;
+                    if (visible) {
+                        _switchTSStation(datasetId);
+                        if (APP.timelinePanel) {
+                            const pm = st.periods[st.activePeriodIdx]?.meta;
                             if (pm) {
                                 APP.timelinePanel.setTimeRange({ min: pm.firstEpoch * 1000, max: pm.lastEpoch * 1000 }, { snapToHour: true });
                                 APP.timelinePanel.setTitle(`Timeline: TS \u2014 ${pm.label}`);
                             }
                             APP.timelinePanel.show();
-                        } else {
-                            APP.timelinePanel.hide();
                         }
+                    } else if (APP.timelinePanel) {
+                        APP.timelinePanel.hide();
                     }
-                    log.info('TS Water Column visibility changed:', visible);
+                    log.info(`TS ${st.meta.station.name} visibility:`, visible);
                 }
             });
 

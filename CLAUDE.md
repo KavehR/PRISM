@@ -218,8 +218,10 @@ Automated tests verify structural correctness (folders, controls, panels exist w
 - **Outliner hierarchy**: "CIESM Tropical Signals" (🌴) → country folder (e.g., 🇮🇹 Italy) → station dataset → 8 period entries. Clicking a period calls `APP.setTSActivePeriod(idx)`
 - **Country sub-groups**: `dataMetadata.country` field → `_buildTreeData()` nests within group by country. `COUNTRY_CODES` maps to flag CSS classes (`dataspec-flag-it`, etc.)
 - **Controls**: Interpolation (nearest/linear), Opacity, Height Exaggeration (1-2000×) via `createTSBridge()`
-- **Data sources**: Italy (La Spezia, Ischia, Trieste), Malta, Cyprus, Turkey — organized in `data/TS/` by country
-- Dataset ID stored as `APP.tsDatasetId`, periods in `APP._tsPeriods`, metadata in `APP._tsMeta`
+- **Multi-station registry**: `_tsStations[datasetId]` holds per-station state (meta, periods, mesh, material, texture, heightExag). `_switchTSStation(datasetId)` swaps active-station pointers. `_loadTSStation(jsonFile)` loads any station generically.
+- **Converters**: `tools/ts_convert.py` (La Spezia XLS), `tools/ts_convert_malta.py` (Malta CSV), `tools/ts_convert_cyprus.py` (Cyprus XLS/XLSX), `tools/ts_convert_turkey.py` (Turkey French HOBO CSV)
+- **10 stations**: Italy (La Spezia), Cyprus (Cavo Greco), Malta (Qawra, Marsalforn, Qbajjar), Turkey (Ayvalik, Bodrum, Gokceada, Keldag, Saros) — `data/TS/converted/`
+- Active station ID: `APP.tsDatasetId`, periods: `APP._tsPeriods`, metadata: `APP._tsMeta`, completion flag: `APP._tsLoadComplete`
 
 ## Tracking Arrow Mode
 - `TrackingRenderer.setArrowMode(enabled)` — toggles between positions/segments and S-111 style arrows + motion trails
