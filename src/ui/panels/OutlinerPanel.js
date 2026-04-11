@@ -360,6 +360,11 @@ export class OutlinerPanel {
                 color: #ff9f43;
             }
 
+            #outliner-tree .dataspec-group-palm::before {
+                content: '\\1F334';
+                color: #66bb6a;
+            }
+
             #outliner-tree .dataspec-group-anchor::before,
             #outliner-tree .dataspec-s102::before,
             #outliner-tree .dataspec-s111::before {
@@ -385,6 +390,29 @@ export class OutlinerPanel {
             #outliner-tree .dataspec-s111-layer::before {
                 content: '\\2192';
                 color: inherit;
+            }
+
+            #outliner-tree .dataspec-ts::before {
+                content: '\\25A5';
+                color: #ff7043;
+            }
+
+            #outliner-tree .dataspec-ts-period::before {
+                content: '\\1F4C5';
+                color: #ff7043;
+            }
+
+            #outliner-tree .dataspec-flag-it::before {
+                content: '\\1F1EE\\1F1F9';
+            }
+            #outliner-tree .dataspec-flag-mt::before {
+                content: '\\1F1F2\\1F1F9';
+            }
+            #outliner-tree .dataspec-flag-cy::before {
+                content: '\\1F1E8\\1F1FE';
+            }
+            #outliner-tree .dataspec-flag-tr::before {
+                content: '\\1F1F9\\1F1F7';
             }
 
             #outliner-tree .dataspec-coastlines::before {
@@ -561,6 +589,12 @@ export class OutlinerPanel {
                     return 'dataspec-s111-period';
                 } else if (node.data.isS111Layer) {
                     return 'dataspec-s111-layer';
+                } else if (node.data.dataSpec === DataSpec.TS_WATER_COLUMN) {
+                    return 'dataspec-ts';
+                } else if (node.data.isTSPeriod) {
+                    return 'dataspec-ts-period';
+                } else if (node.data.isCountryFolder) {
+                    return node.data.countryCode ? `dataspec-flag-${node.data.countryCode}` : 'dataspec-group';
                 } else if (node.data.dataSpec === DataSpec.COASTLINES) {
                     return 'dataspec-coastlines';
                 } else if (node.data.dataSpec === DataSpec.OVERLAY_2D) {
@@ -572,14 +606,21 @@ export class OutlinerPanel {
                 // Node activated (clicked) — skip sub-nodes (metadata, country, individual, S-111 children)
                 const node = data.node;
                 const d = node.data;
-                if (
+                if (d.isTSPeriod && d.periodIdx != null) {
+                    // TS period clicked — switch active period
+                    if (window.APP?.setTSActivePeriod) {
+                        window.APP.setTSActivePeriod(d.periodIdx);
+                    }
+                } else if (
                     d.datasetId &&
                     !d.isMetadata &&
                     !d.isCountry &&
                     !d.isIndividual &&
                     !d.isS111Tier &&
                     !d.isS111Period &&
-                    !d.isS111Layer
+                    !d.isS111Layer &&
+                    !d.isTSPeriod &&
+                    !d.isCountryFolder
                 ) {
                     self._onDatasetSelected(d.datasetId);
                 }
@@ -657,6 +698,10 @@ export class OutlinerPanel {
                     $title.after(
                         makeEye(vis, 'Toggle layer', () => self._toggleS111LayerVisibility(d.datasetId, d.layerIndex))
                     );
+                } else if (d.isTSPeriod) {
+                    // TS period — clickable only, no toggle buttons
+                } else if (d.isCountryFolder) {
+                    // Country folder — no toggle buttons
                 } else if (d.datasetId) {
                     // Dataset-level node (root folder): trash + eye
                     const dataset = projectManager.getDataset(d.datasetId);
@@ -917,6 +962,27 @@ export class OutlinerPanel {
                     },
                     children: [...trackingChildren, ...metaChildren],
                     _group: dataset.dataMetadata?.group || null,
+                    _country: dataset.dataMetadata?.country || null,
+                };
+            }
+
+            // Special handling for TS Water Column — period hierarchy
+            if (dataset.dataSpec === DataSpec.TS_WATER_COLUMN && dataset.tsMetadata?.hierarchy) {
+                const tsChildren = this._buildTSChildren(dataset);
+                return {
+                    title: dataset.name,
+                    key: dataset.id,
+                    active: dataset.id === activeId,
+                    expanded: true,
+                    folder: true,
+                    data: {
+                        datasetId: dataset.id,
+                        dataSpec: dataset.dataSpec,
+                        visible: dataset.visualization.visible,
+                    },
+                    children: [...tsChildren, ...metaChildren],
+                    _group: dataset.dataMetadata?.group || null,
+                    _country: dataset.dataMetadata?.country || null,
                 };
             }
 
@@ -936,6 +1002,7 @@ export class OutlinerPanel {
                     },
                     children: [...s111Children, ...metaChildren],
                     _group: dataset.dataMetadata?.group || null,
+                    _country: dataset.dataMetadata?.country || null,
                 };
             }
 
@@ -962,6 +1029,7 @@ export class OutlinerPanel {
             'CIESM C1': 'globe',
             'CIESM HMS': 'bird',
             'IHO S-100': 'anchor',
+            'CIESM Tropical Signals': 'palm',
         };
         const grouped = [];
         const groupMap = {};
@@ -985,6 +1053,39 @@ export class OutlinerPanel {
                 grouped.push(node);
             }
         }
+
+        // Sub-group by country within groups that have country-tagged datasets
+        const COUNTRY_CODES = { Italy: 'it', Malta: 'mt', Cyprus: 'cy', Turkey: 'tr' };
+        for (const grp of grouped) {
+            if (!grp.data?.isGroup || !grp.children?.length) continue;
+            const hasCountry = grp.children.some((c) => c._country);
+            if (!hasCountry) continue;
+
+            const countryMap = {};
+            const newChildren = [];
+            for (const child of grp.children) {
+                const country = child._country;
+                delete child._country;
+                if (country) {
+                    if (!countryMap[country]) {
+                        countryMap[country] = {
+                            title: country,
+                            key: `${grp.key}_country_${country}`,
+                            expanded: true,
+                            folder: true,
+                            data: { isCountryFolder: true, countryCode: COUNTRY_CODES[country] || null },
+                            children: [],
+                        };
+                        newChildren.push(countryMap[country]);
+                    }
+                    countryMap[country].children.push(child);
+                } else {
+                    newChildren.push(child);
+                }
+            }
+            grp.children = newChildren;
+        }
+
         return grouped;
     }
 
@@ -1151,6 +1252,35 @@ export class OutlinerPanel {
         }
 
         return tierNodes;
+    }
+
+    /**
+     * Build period children for a TS Water Column dataset (flat hierarchy, no tiers)
+     * @param {Object} dataset - TS dataset
+     * @returns {Array} Period tree nodes
+     * @private
+     */
+    _buildTSChildren(dataset) {
+        const hierarchy = dataset.tsMetadata.hierarchy;
+        const periodNodes = [];
+        let idx = 0;
+
+        for (const periodCode in hierarchy) {
+            const period = hierarchy[periodCode];
+            periodNodes.push({
+                title: period.label,
+                key: `${dataset.id}_ts_period_${periodCode}`,
+                data: {
+                    datasetId: dataset.id,
+                    isTSPeriod: true,
+                    periodCode,
+                    periodIdx: period.layerIndex != null ? period.layerIndex : idx,
+                },
+            });
+            idx++;
+        }
+
+        return periodNodes;
     }
 
     /**

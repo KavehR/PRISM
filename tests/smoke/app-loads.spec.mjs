@@ -40,11 +40,11 @@ test.describe('App Loads', () => {
     });
 
     test('projectManager accessible via window', async ({ prismPage: page }) => {
-        // Wait for all IHO auto-loads (S-111 + S-102 + S-104) which load after fixture resolves
-        await page.waitForFunction(() => typeof APP.s104DatasetId === 'string' && APP.s104DatasetId.length > 0, {
+        // Wait for all auto-loads (IHO S-100 + TS) which load after fixture resolves
+        await page.waitForFunction(() => typeof APP.tsDatasetId === 'string' && APP.tsDatasetId.length > 0, {
             timeout: 60000,
         });
         const count = await page.evaluate(() => projectManager.getAllDatasets().length);
-        expect(count).toBe(9); // 6 base + S-111 + S-102 + S-104
+        expect(count).toBe(10); // 6 base + S-111 + S-102 + S-104 + TS
     });
 });

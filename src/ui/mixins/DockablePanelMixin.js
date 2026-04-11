@@ -61,10 +61,22 @@ export function applyDockableBehavior(panel, dockManager) {
 
         btnContainer.appendChild(minimizeBtn);
 
-        // Move existing close button into container if present
+        // Move existing close button into container, or create one
         const existingClose = header.querySelector('.outliner-close-btn');
         if (existingClose) {
             btnContainer.appendChild(existingClose);
+        } else {
+            const closeBtn = document.createElement('button');
+            closeBtn.className = 'dock-close-btn';
+            closeBtn.title = 'Close';
+            closeBtn.innerHTML = '&times;';
+            closeBtn.style.cssText =
+                'background:none;border:none;color:#888;cursor:pointer;font-size:14px;padding:0 4px;line-height:1;';
+            closeBtn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                if (panel.hide) panel.hide();
+            });
+            btnContainer.appendChild(closeBtn);
         }
 
         // Remove the old button wrapper div if it exists (from OutlinerPanel)
@@ -84,9 +96,43 @@ export function applyDockableBehavior(panel, dockManager) {
         header.appendChild(btnContainer);
     }
 
+    // Wrap hide/show to recalculate dock layout when panel is docked
+    const _origHide = panel.hide?.bind(panel);
+    const _origShow = panel.show?.bind(panel);
+    if (_origHide) {
+        panel.hide = () => {
+            _origHide();
+            if (dockState !== 'floating') dockManager.recalculateLayout();
+        };
+    }
+    if (_origShow) {
+        panel.show = () => {
+            // Restore from minimized state if needed
+            if (minimized) {
+                minimized = false;
+                minimizeBtn.innerHTML = '&minus;';
+                minimizeBtn.title = 'Minimize';
+                // Restore content children
+                Array.from(el.children).forEach((child) => {
+                    if (child !== header) child.style.display = '';
+                });
+                // Restore docked dimensions
+                delete el.dataset.dockMinimized;
+                el.style.minHeight = el._savedMinHeight || '';
+                el.style.maxHeight = el._savedMaxHeight || '';
+                el.style.height = el._savedHeight || '';
+                el.style.width = el._savedWidth || '';
+                el.style.bottom = el._savedBottom || '';
+            }
+            _origShow();
+            if (dockState !== 'floating') dockManager.recalculateLayout();
+        };
+    }
+
     function toggleMinimize() {
         minimized = !minimized;
 
+        // Hide/show content children (both docked and floating)
         const children = Array.from(el.children);
         children.forEach((child) => {
             if (child !== header) {
@@ -98,22 +144,36 @@ export function applyDockableBehavior(panel, dockManager) {
             el._savedMinHeight = el.style.minHeight;
             el._savedMaxHeight = el.style.maxHeight;
             el._savedHeight = el.style.height;
+            el._savedWidth = el.style.width;
+            el._savedBottom = el.style.bottom;
             el.style.minHeight = 'auto';
             el.style.maxHeight = 'none';
-            if (dockState === 'floating') {
-                el.style.height = 'auto';
+            el.style.height = 'auto';
+
+            // Docked: collapse to header strip at the dock edge, free layout space
+            if (dockState !== 'floating') {
+                el.dataset.dockMinimized = '1';
+                el.style.width = 'auto';
+                el.style.bottom = 'auto';
+                dockManager.recalculateLayout();
             }
+
             minimizeBtn.innerHTML = '&#9723;';
             minimizeBtn.title = 'Restore';
         } else {
             el.style.minHeight = el._savedMinHeight || '';
             el.style.maxHeight = el._savedMaxHeight || '';
             el.style.height = el._savedHeight || '';
-            minimizeBtn.innerHTML = '&minus;';
-            minimizeBtn.title = 'Minimize';
+
             if (dockState !== 'floating') {
+                delete el.dataset.dockMinimized;
+                el.style.width = el._savedWidth || '';
+                el.style.bottom = el._savedBottom || '';
                 dockManager.recalculateLayout();
             }
+
+            minimizeBtn.innerHTML = '&minus;';
+            minimizeBtn.title = 'Minimize';
         }
     }
 

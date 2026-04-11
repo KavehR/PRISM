@@ -195,6 +195,27 @@ export function createIHOSurfaceBridge(app, datasetId) {
  * @param {Object} dataset - Dataset instance
  * @returns {{ applyValue(controlId: string, value: any): void }}
  */
+/**
+ * Create a bridge for TS_WATER_COLUMN datasets (Tropical Signals).
+ */
+export function createTSBridge(app, datasetId) {
+    return {
+        applyValue(controlId, value) {
+            switch (controlId) {
+                case 'ts_render_mode':
+                    if (app.setTSInterpolation) app.setTSInterpolation(value);
+                    break;
+                case 'ts_opacity':
+                    if (app._tsMaterial) app._tsMaterial.uniforms.opacity.value = value;
+                    break;
+                case 'ts_height_exag':
+                    if (app.setTSHeightExaggeration) app.setTSHeightExaggeration(value);
+                    break;
+            }
+        },
+    };
+}
+
 export function createBridgeForDataset(app, dataset) {
     switch (dataset.dataSpec) {
         case DataSpec.VOLUMETRIC_3D:
@@ -208,6 +229,8 @@ export function createBridgeForDataset(app, dataset) {
         case DataSpec.S102_BATHYMETRY:
         case DataSpec.S104_WATER_LEVEL:
             return createIHOSurfaceBridge(app, dataset.id);
+        case DataSpec.TS_WATER_COLUMN:
+            return createTSBridge(app, dataset.id);
         default:
             return { applyValue() {} };
     }

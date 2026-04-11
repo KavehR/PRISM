@@ -481,9 +481,12 @@ export class TimelinePanel {
     /**
      * Set time range for chronological display
      * @param {{min: number, max: number}} range - Unix timestamps in milliseconds
+     * @param {Object} [opts]
+     * @param {boolean} [opts.snapToHour=false] - Snap displayed time to hour boundary (HH:00)
      */
-    setTimeRange(range) {
+    setTimeRange(range, opts) {
         this.timeRange = range;
+        this.snapToHour = !!(opts && opts.snapToHour);
         this._updateTimeDisplay();
     }
 
@@ -495,14 +498,15 @@ export class TimelinePanel {
         if (this.showAllCampaigns) {
             this.timeDisplay.textContent = `Progress: ${(this.progress * 100).toFixed(1)}%`;
         } else {
-            const currentTime = this.timeRange.min + this.progress * (this.timeRange.max - this.timeRange.min);
+            const rawTime = this.timeRange.min + this.progress * (this.timeRange.max - this.timeRange.min);
+            const currentTime = this.snapToHour ? Math.floor(rawTime / 3600000) * 3600000 : rawTime;
 
             if (currentTime > 0) {
                 const date = new Date(currentTime);
                 this.timeDisplay.textContent =
                     date.toLocaleDateString() +
                     ' ' +
-                    date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+                    date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
             } else {
                 this.timeDisplay.textContent = '--';
             }
@@ -522,7 +526,8 @@ export class TimelinePanel {
             return;
         }
 
-        const currentTime = this.timeRange.min + this.progress * (this.timeRange.max - this.timeRange.min);
+        const rawTime = this.timeRange.min + this.progress * (this.timeRange.max - this.timeRange.min);
+        const currentTime = this.snapToHour ? Math.floor(rawTime / 3600000) * 3600000 : rawTime;
         if (currentTime <= 0 || this.progress <= 0) {
             this.playheadLabel.style.display = 'none';
             return;
@@ -530,7 +535,7 @@ export class TimelinePanel {
 
         const date = new Date(currentTime);
         const dateStr = date.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
-        const timeStr = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        const timeStr = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
         this.playheadLabel.textContent = `${dateStr} ${timeStr}`;
         this.playheadLabel.style.display = 'block';
 

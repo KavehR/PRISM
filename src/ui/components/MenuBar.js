@@ -111,6 +111,7 @@ export const DEFAULT_MENUS = {
         label: 'Windows',
         items: [
             { id: 'window-outliner', label: 'Outliner', action: 'window:outliner', shortcut: '1' },
+            { id: 'window-controls', label: 'Visualization Controls', action: 'window:controls' },
             { id: 'window-layers', label: 'Layers Panel', action: 'window:layers' },
             { id: 'window-properties', label: 'Properties Panel', action: 'window:properties' },
             { id: 'window-timeline', label: 'Timeline', action: 'window:timeline' },

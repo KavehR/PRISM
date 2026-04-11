@@ -271,7 +271,8 @@
             "./src/app/CornerLabels.js":                    "./src/app/CornerLabels.js?v=1",
             "./src/app/AppInitializer.js":                  "./src/app/AppInitializer.js?v=5",
             "./src/app/LayerSync.js":                       "./src/app/LayerSync.js?v=3",
-            "./src/ui/panels/DataAnalysisPanel.js":          "./src/ui/panels/DataAnalysisPanel.js?v=3",
+            "./src/ui/panels/DataAnalysisPanel.js":          "./src/ui/panels/DataAnalysisPanel.js?v=4",
+            "./src/data/loaders/TSLoader.js":               "./src/data/loaders/TSLoader.js?v=1",
             "./src/data/loaders/S102Loader.js":               "./src/data/loaders/S102Loader.js?v=1",
             "./src/data/loaders/S104Loader.js":               "./src/data/loaders/S104Loader.js?v=1"
         }
@@ -305,6 +306,7 @@
         import { loadS111 } from './src/data/loaders/S111Loader.js';
         import { loadS102 } from './src/data/loaders/S102Loader.js';
         import { loadS104 } from './src/data/loaders/S104Loader.js';
+        import { loadTSMetadata, loadTSPeriodBin } from './src/data/loaders/TSLoader.js';
         import { DockManager } from './src/ui/DockManager.js';
         import { applyDockableBehavior } from './src/ui/mixins/DockablePanelMixin.js';
         import { createBridgeForDataset, syncGlobalControls } from './src/ui/bridges/ControlBridges.js';
@@ -566,6 +568,9 @@
                 // ── Auto-load ALL IHO S-100 layers ──
                 await autoLoadIHO();
 
+                // ── Auto-load Tropical Signals water column ──
+                await autoLoadTS();
+
             } catch (error) {
                 log.error('Initialization failed:', error);
                 splash.setStatus(`Error: ${error.message}`);
@@ -579,6 +584,81 @@
         // ====================================================================
         // "GO TO LAYER" STATUS BAR — follows Outliner selection
         // ====================================================================
+
+        /** Return the 3D world-space center of a dataset's mesh, or null */
+        function _getDataset3DCenter(datasetId) {
+            if (datasetId === APP.volumeDatasetId) {
+                const m = APP.volumeRenderer?.meshPlanar;
+                return m ? new THREE.Vector3().setFromMatrixPosition(m.matrixWorld) : null;
+            }
+            if (datasetId === APP.s102DatasetId && _s102Mesh) {
+                return _s102Mesh.position.clone();
+            }
+            if (datasetId === APP.s104DatasetId && _s104Layers.length > 0) {
+                const p = new THREE.Vector3();
+                for (const l of _s104Layers) p.add(l.mesh.position);
+                return p.divideScalar(_s104Layers.length);
+            }
+            if (datasetId === APP.s111DatasetId && _s111Layers.length > 0) {
+                // S-111 layers are at Y ~ 0.25, centered in viewport
+                return new THREE.Vector3(0, 0.25, 0);
+            }
+            if (datasetId === APP.tsDatasetId && _tsMesh) {
+                return _tsMesh.position.clone();
+            }
+            if (datasetId === APP.trackingDatasetId) {
+                const tr = APP.trackingRenderer;
+                if (tr?._positionMesh) return new THREE.Vector3().setFromMatrixPosition(tr._positionMesh.matrixWorld);
+                return new THREE.Vector3(0, 0.25, 0);
+            }
+            // Fallback: scene origin
+            return null;
+        }
+
+        /** Return approximate 3D world-space bounding radius of a dataset */
+        function _getDataset3DRadius(datasetId) {
+            if (datasetId === APP.volumeDatasetId) {
+                const m = APP.volumeRenderer?.meshPlanar;
+                if (!m) return 0.5;
+                return Math.max(m.scale.x, m.scale.y, m.scale.z) * 0.5;
+            }
+            if (datasetId === APP.s102DatasetId && _s102Mesh) {
+                return Math.max(_s102Mesh.scale.x, _s102Mesh.scale.y, _s102Mesh.scale.z) * 0.5;
+            }
+            if (datasetId === APP.tsDatasetId && _tsMesh) {
+                return Math.max(_tsMesh.scale.x, _tsMesh.scale.y, _tsMesh.scale.z) * 0.6;
+            }
+            if (datasetId === APP.s111DatasetId || datasetId === APP.s104DatasetId) {
+                return 0.15; // overlay layers are small relative to volume
+            }
+            return 0.5; // fallback
+        }
+
+        /** Frame the camera so a sphere of given radius at given center fills ~50% of viewport */
+        function _frameCameraOnTarget(center, radius) {
+            if (!center || !APP.camera) return;
+            const cam = APP.camera;
+            const controls = APP.controls;
+
+            // Desired: object fills ~50% of viewport height
+            const fillFraction = 0.5;
+            let dist;
+            if (cam.isOrthographicCamera) {
+                const frustumSize = radius * 2 / fillFraction;
+                updateOrthoCameraFrustum(frustumSize);
+                dist = 2; // fixed distance for ortho
+            } else {
+                const fovRad = cam.fov * Math.PI / 180;
+                dist = radius / (fillFraction * Math.tan(fovRad / 2));
+            }
+
+            // Position camera along current view direction at computed distance
+            const dir = new THREE.Vector3().subVectors(cam.position, controls.target).normalize();
+            cam.position.copy(center).addScaledVector(dir, dist);
+            cam.lookAt(center);
+            controls.target.copy(center);
+            controls.update();
+        }
 
         /** Navigate the viewport to center on geographic bounds */
         function _navigateToGeoBounds(west, east, south, north) {
@@ -608,6 +688,7 @@
                 updateS111Positions();
                 updateS102Position();
                 updateS104Positions();
+                updateTSPosition();
             }, 150);
         }
 
@@ -635,6 +716,10 @@
             if (datasetId === APP.trackingDatasetId) {
                 // Full Yelkouan campaign: Adriatic + Tunisia coast (W) to Black Sea + Levantine basin (E)
                 return { label: 'Yelkouan Tracking', bounds: { west: 10, east: 42, south: 30, north: 47 } };
+            }
+            if (datasetId === APP.tsDatasetId && _tsMeta) {
+                const lon = _tsMeta.station.lon, lat = _tsMeta.station.lat;
+                return { label: _tsMeta.station.name, bounds: { west: lon - 1, east: lon + 1, south: lat - 1, north: lat + 1 } };
             }
             // Datasets without specific geo bounds (volume, coastlines, DEM) → null
             return null;
@@ -671,6 +756,15 @@
                     if (bar._bounds) {
                         const b = bar._bounds;
                         _navigateToGeoBounds(b.west, b.east, b.south, b.north);
+                        // After viewport repositions, frame the 3D camera on the dataset
+                        const activeId = projectManager.activeDatasetId;
+                        if (activeId) {
+                            setTimeout(() => {
+                                const center = _getDataset3DCenter(activeId);
+                                const radius = _getDataset3DRadius(activeId);
+                                if (center) _frameCameraOnTarget(center, radius);
+                            }, 200); // after viewport + mesh repositioning
+                        }
                     }
                 });
                 bar.appendChild(goBtn);
@@ -911,7 +1005,7 @@
 
             APP.scene.add(_s102Mesh);
             updateS102Position();
-            _s102Mesh.visible = true;
+            _s102Mesh.visible = false; // hidden by default (IHO S-100 starts hidden)
             log.info('S-102 bathymetry 3D surface added');
         }
 
@@ -979,6 +1073,7 @@
                     group: 'IHO S-100',
                     description: `Brittany coast, ${meta.grid.nLon}×${meta.grid.nLat}`,
                 },
+                visualization: { visible: false },
                 s102Metadata: { bounds: meta.bounds, depth: meta.depth },
             });
             projectManager.addDataset(ds);
@@ -1120,9 +1215,9 @@
                 },
             });
 
-            // Position, reveal
+            // Position (stays hidden — IHO S-100 starts hidden)
             _s104Layers[layerIndex].reposition();
-            mesh.visible = true;
+            mesh.visible = false;
         }
 
         function updateS104Positions() {
@@ -1208,6 +1303,7 @@
                     group: 'IHO S-100',
                     description: `${_s104Layers.length} layers, tidal prediction`,
                 },
+                visualization: { visible: false },
                 s104Metadata: {
                     hierarchy,
                     timeRange: { min: tMin, max: tMax },
@@ -1445,6 +1541,7 @@
             const layerIndex = _s111Layers.length;
             lines.name = 's111-currents-' + layerIndex;
             lines.renderOrder = 999; // render on top of all other datasets
+            lines.visible = false; // IHO S-100 starts hidden
             APP.scene.add(lines);
 
             let currentStep = 0;
@@ -1828,6 +1925,21 @@
                 return;
             }
 
+            // Tropical Signals Water Column — show active period's date range
+            if (dataset.id === APP.tsDatasetId) {
+                const pm = _tsPeriods[_tsActivePeriodIdx]?.meta;
+                if (pm) {
+                    APP.timelinePanel.setTimeRange({ min: pm.firstEpoch * 1000, max: pm.lastEpoch * 1000 }, { snapToHour: true });
+                    APP.timelinePanel.setTitle(`Timeline: TS \u2013 ${pm.label}`);
+                } else {
+                    const tr = dataset.tsMetadata?.timeRange;
+                    if (tr?.max > 0) APP.timelinePanel.setTimeRange(tr, { snapToHour: true });
+                    APP.timelinePanel.setTitle('Timeline: Tropical Signals \u2013 La Spezia');
+                }
+                APP.timelinePanel.show();
+                return;
+            }
+
             // Yelkouan Tracking
             if (dataset.id === APP.trackingDatasetId) {
                 const tr = dataset.trackingMetadata?.timeRange;
@@ -1914,7 +2026,7 @@
                     description: `${_s111Layers.length} layers, Brittany coast`,
                     bounds: { lon: [geoW, geoE], lat: [geoS, geoN] },
                 },
-                visualization: { visible: true, projection: 'planar' },
+                visualization: { visible: false, projection: 'planar' },
                 s111Metadata: {
                     hierarchy,
                     timeRange: { min: isFinite(timeMin) ? timeMin : 0, max: isFinite(timeMax) ? timeMax : 0 },
@@ -1926,6 +2038,9 @@
             projectManager.addDataset(s111Dataset);
             APP.s111DatasetId = s111Dataset.id;
 
+            // IHO S-100 starts hidden — hide all S-111 meshes
+            for (const layer of _s111Layers) layer.mesh.visible = false;
+
             // ── Timeline integration ──
             if (APP.timelineAnimator) {
                 APP._s111TimelineAdapter = _createS111TimelineAdapter();
@@ -1934,7 +2049,6 @@
             if (APP.timelinePanel && s111Dataset.s111Metadata.timeRange.max > 0) {
                 APP.timelinePanel.setTimeRange(s111Dataset.s111Metadata.timeRange);
                 _s111SetTimelineTitle();
-                APP.timelinePanel.show();
 
                 // Add "Motion Trails" slider to the timeline panel header
                 if (!document.getElementById('s111-trail-slider')) {
@@ -2095,6 +2209,287 @@
                 log.info(`S-104 auto-loaded: ${_s104Layers.length} layers`);
             } catch (e) { log.warn('S-104 autoload failed:', e.message, e); }
         }
+
+        // ====================================================================
+        // TROPICAL SIGNALS — 4D WATER COLUMN DVR (per-period architecture)
+        // ====================================================================
+        APP.tsDatasetId = null;
+        let _tsMeta = null;        // consolidated JSON metadata
+        const _tsPeriods = [];     // [{data, meta, label, periodCode}, ...]
+        let _tsActivePeriodIdx = 0;
+        let _tsMesh = null;
+        let _tsMaterial = null;
+        let _tsTexture = null;     // Data3DTexture(1, 1, numDepths)
+        let _tsHeightExag = 100;
+
+        function _initTSMesh(meta) {
+            _tsMeta = meta;
+            const nD = meta.numDepths;
+
+            // ── Data3DTexture: 1×1×numDepths ──
+            const texData = new Float32Array(1 * 1 * nD);
+            _tsTexture = new THREE.Data3DTexture(texData, 1, 1, nD);
+            _tsTexture.format = THREE.RedFormat;
+            _tsTexture.type = THREE.FloatType;
+            _tsTexture.minFilter = THREE.NearestFilter;
+            _tsTexture.magFilter = THREE.NearestFilter;
+            _tsTexture.wrapS = _tsTexture.wrapT = _tsTexture.wrapR = THREE.ClampToEdgeWrapping;
+            _tsTexture.needsUpdate = true;
+
+            // ── ShaderMaterial: DVR raymarching ──
+            _tsMaterial = new THREE.ShaderMaterial({
+                transparent: true, depthWrite: false, side: THREE.DoubleSide,
+                uniforms: {
+                    volumeTex: { value: _tsTexture },
+                    rampTexture: { value: APP.gradientTexture },
+                    opacity: { value: 0.85 },
+                    raySteps: { value: 64 },
+                },
+                vertexShader: `
+                    varying vec3 vOrigin;
+                    varying vec3 vDirection;
+                    void main() {
+                        vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+                        vOrigin = (inverse(modelMatrix) * vec4(cameraPosition, 1.0)).xyz;
+                        vDirection = position - vOrigin;
+                        gl_Position = projectionMatrix * mvPos;
+                    }
+                `,
+                fragmentShader: `
+                    precision highp float;
+                    precision highp sampler3D;
+                    uniform sampler3D volumeTex;
+                    uniform sampler2D rampTexture;
+                    uniform float opacity;
+                    uniform float raySteps;
+                    varying vec3 vOrigin;
+                    varying vec3 vDirection;
+                    vec2 hitBox(vec3 orig, vec3 dir) {
+                        vec3 invDir = 1.0 / dir;
+                        vec3 t1 = min((vec3(-0.5) - orig) * invDir, (vec3(0.5) - orig) * invDir);
+                        vec3 t2 = max((vec3(-0.5) - orig) * invDir, (vec3(0.5) - orig) * invDir);
+                        return vec2(max(max(t1.x, t1.y), t1.z), min(min(t2.x, t2.y), t2.z));
+                    }
+                    void main() {
+                        vec3 rayDir = normalize(vDirection);
+                        vec2 bounds = hitBox(vOrigin, rayDir);
+                        if (bounds.x > bounds.y) discard;
+                        bounds.x = max(bounds.x, 0.0);
+                        float dt = (bounds.y - bounds.x) / raySteps;
+                        vec4 accum = vec4(0.0);
+                        for (float i = 0.0; i < 128.0; i++) {
+                            if (i >= raySteps) break;
+                            vec3 pos = vOrigin + rayDir * (bounds.x + dt * (i + 0.5));
+                            float val = texture(volumeTex, pos + 0.5).r;
+                            vec4 color = texture(rampTexture, vec2(val, 0.5));
+                            color.a *= opacity * dt * 10.0;
+                            accum.rgb += (1.0 - accum.a) * color.rgb * color.a;
+                            accum.a += (1.0 - accum.a) * color.a;
+                            if (accum.a > 0.95) break;
+                        }
+                        gl_FragColor = accum;
+                    }
+                `,
+            });
+
+            const geom = new THREE.BoxGeometry(1, 1, 1);
+            _tsMesh = new THREE.Mesh(geom, _tsMaterial);
+            _tsMesh.name = 'ts-water-column';
+            _tsMesh.frustumCulled = false;
+            _tsMesh.visible = false;
+            APP.scene.add(_tsMesh);
+
+            APP._tsTexture = _tsTexture;
+            APP._tsMaterial = _tsMaterial;
+            APP._tsMesh = _tsMesh;
+            APP._tsMeta = _tsMeta;
+
+            updateTSPosition();
+        }
+
+        function updateTSPosition() {
+            if (!_tsMesh || !_tsMeta) return;
+            const sr = APP.sourceRegion;
+            if (!sr || !APP.xToLon || !APP.yToLat) return;
+            const lonMin = APP.xToLon(sr.offsetX), lonMax = APP.xToLon(sr.offsetX + sr.sizeX - 1);
+            const latMax = APP.yToLat(sr.offsetY), latMin = APP.yToLat(sr.offsetY + sr.sizeY - 1);
+            const lonRange = lonMax - lonMin, latRange = latMax - latMin;
+            if (lonRange <= 0 || latRange <= 0) return;
+
+            const normX = (_tsMeta.station.lon - lonMin) / lonRange;
+            const normY = (latMax - _tsMeta.station.lat) / latRange;
+            const sceneX = (normX - 0.5) * (APP.VOLUME_SCALE?.x || 1);
+            const sceneZ = (normY - 0.5) * (APP.VOLUME_SCALE?.z || 0.5);
+
+            const volY = APP.VOLUME_SCALE?.y || 0.5;
+            const baseHeight = ((_tsMeta.station.seafloorDepth || 20.9) / 2815000) * volY;
+            const colHeight = baseHeight * _tsHeightExag;
+            const colWidth = 0.008;
+
+            _tsMesh.rotation.x = Math.PI / 2;
+            _tsMesh.scale.set(colWidth, colWidth, colHeight);
+            _tsMesh.position.set(sceneX, 0.251 - colHeight / 2, sceneZ);
+        }
+
+        APP.setTSHeightExaggeration = function(factor) {
+            _tsHeightExag = factor;
+            updateTSPosition();
+            if (APP.dataAnalysisPanel) APP.dataAnalysisPanel.rebuildTSStings();
+        };
+
+        APP.setTSInterpolation = function(mode) {
+            if (!_tsTexture) return;
+            const filter = mode === 'nearest' ? THREE.NearestFilter : THREE.LinearFilter;
+            _tsTexture.minFilter = filter;
+            _tsTexture.magFilter = filter;
+            _tsTexture.needsUpdate = true;
+            const panel = APP.dataAnalysisPanel;
+            if (panel?._interpCheckbox) {
+                panel._interpCheckbox.checked = mode === 'linear';
+                panel._tsLinearInterp = mode === 'linear';
+                panel._drawGraph();
+            }
+        };
+
+        /** Switch to a specific period and frame within it */
+        function setTSPeriodFrame(periodIdx, frameIdx) {
+            if (periodIdx < 0 || periodIdx >= _tsPeriods.length) return;
+            const period = _tsPeriods[periodIdx];
+            if (!period.data || !_tsTexture) return;
+            _tsActivePeriodIdx = periodIdx;
+            const nD = _tsMeta.numDepths;
+            const offset = frameIdx * nD;
+            if (offset + nD > period.data.length) return;
+            _tsTexture.image.data.set(period.data.subarray(offset, offset + nD));
+            _tsTexture.needsUpdate = true;
+            if (APP.dataAnalysisPanel) APP.dataAnalysisPanel.resampleStings('TS Water Column');
+        }
+
+        /** Expose active period data for sting probe CPU sampling */
+        APP._getTSActiveData = function() {
+            const p = _tsPeriods[_tsActivePeriodIdx];
+            return p ? p.data : null;
+        };
+
+        function _createTSTimelineAdapter() {
+            return {
+                id: 'ts-water-column',
+                label: 'Tropical Signals \u2014 Water Column',
+                setProgress(progress) {
+                    if (!_tsMesh?.visible) return;
+                    const period = _tsPeriods[_tsActivePeriodIdx];
+                    if (!period) return;
+                    const frame = Math.min(Math.floor(progress * period.meta.frameCount), period.meta.frameCount - 1);
+                    setTSPeriodFrame(_tsActivePeriodIdx, frame);
+                },
+            };
+        }
+
+        /** Format epoch seconds to human-readable date for timeline */
+        function _tsEpochToDateStr(epoch) {
+            const d = new Date(epoch * 1000);
+            const months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+            return `${d.getUTCDate()} ${months[d.getUTCMonth()]} ${d.getUTCFullYear()} ${String(d.getUTCHours()).padStart(2,'0')}:${String(d.getUTCMinutes()).padStart(2,'0')}`;
+        }
+
+        async function autoLoadTS() {
+            try {
+                const BASE = 'data/TS/converted/';
+                log.info('Auto-loading Tropical Signals metadata...');
+                const metaRes = await fetch(BASE + 'la_spezia_wc.json');
+                if (!metaRes.ok) throw new Error(`Failed: ${metaRes.status}`);
+                const meta = await metaRes.json();
+
+                _initTSMesh(meta);
+
+                // Load all period binaries in parallel
+                log.info(`Loading ${meta.periods.length} TS periods...`);
+                const loadPromises = meta.periods.map(async (pm) => {
+                    const res = await fetch(BASE + pm.binFile);
+                    if (!res.ok) { log.warn(`Failed to load ${pm.binFile}`); return null; }
+                    const buf = await res.arrayBuffer();
+                    return { data: new Float32Array(buf), meta: pm };
+                });
+                const results = await Promise.all(loadPromises);
+                for (const r of results) {
+                    if (r) _tsPeriods.push(r);
+                }
+
+                // Build Outliner hierarchy (periods as sub-layers)
+                const hierarchy = {};
+                _tsPeriods.forEach((p, idx) => {
+                    hierarchy[p.meta.periodCode] = {
+                        label: p.meta.label,
+                        layerIndex: idx,
+                        visible: true,
+                        frameCount: p.meta.frameCount,
+                        firstEpoch: p.meta.firstEpoch,
+                        lastEpoch: p.meta.lastEpoch,
+                    };
+                });
+
+                // Expose active data for sting probe
+                APP._tsData = APP._getTSActiveData();
+
+                // Initialize texture with first frame of first period
+                if (_tsPeriods.length > 0) setTSPeriodFrame(0, 0);
+
+                // Register dataset
+                const firstEpoch = _tsPeriods[0]?.meta.firstEpoch || 0;
+                const lastEpoch = _tsPeriods[_tsPeriods.length - 1]?.meta.lastEpoch || 0;
+                const ds = new Dataset({
+                    name: meta.station.name,
+                    dataSpec: DataSpec.TS_WATER_COLUMN,
+                    dataMetadata: {
+                        group: meta.group,
+                        country: meta.country || 'Italy',
+                        description: `${meta.station.location}, ${meta.numDepths} depths, ${meta.temperature.unit}`,
+                    },
+                    visualization: { visible: false },
+                    tsMetadata: {
+                        station: meta.station,
+                        depths: meta.depths,
+                        temperature: meta.temperature,
+                        hierarchy,
+                        periodCount: _tsPeriods.length,
+                        timeRange: { min: firstEpoch * 1000, max: lastEpoch * 1000 },
+                    },
+                });
+                projectManager.addDataset(ds);
+                APP.tsDatasetId = ds.id;
+
+                // Wire timeline
+                if (APP.timelineAnimator) {
+                    APP._tsTimelineAdapter = _createTSTimelineAdapter();
+                    APP.timelineAnimator.registerRenderer(APP._tsTimelineAdapter);
+                }
+
+                // Expose all periods for MHW analysis
+                APP._tsPeriods = _tsPeriods;
+
+                // Trigger MHW graph if Data Analysis panel is ready
+                if (APP.dataAnalysisPanel) APP.dataAnalysisPanel.updateMHW();
+
+                log.info(`TS loaded: ${_tsPeriods.length} periods, ${meta.totalFrames} total frames`);
+            } catch (e) {
+                log.warn('TS autoload failed:', e.message, e);
+            }
+        }
+
+        /** Switch active TS period (called from Outliner click or timeline) */
+        APP.setTSActivePeriod = function(periodIdx) {
+            if (periodIdx < 0 || periodIdx >= _tsPeriods.length) return;
+            _tsActivePeriodIdx = periodIdx;
+            APP._tsData = _tsPeriods[periodIdx].data;
+            setTSPeriodFrame(periodIdx, 0);
+            // Update timeline range to this period's dates
+            const pm = _tsPeriods[periodIdx].meta;
+            if (APP.timelinePanel) {
+                APP.timelinePanel.setTimeRange({ min: pm.firstEpoch * 1000, max: pm.lastEpoch * 1000 }, { snapToHour: true });
+                APP.timelinePanel.setTitle(`Timeline: TS \u2014 ${pm.label}`);
+            }
+            log.info(`TS active period: ${pm.label}`);
+        };
 
         // AUTO-LOAD TEST DATA
         // ====================================================================
@@ -2452,13 +2847,13 @@
         // ====================================================================
         // ORTHOGRAPHIC CAMERA SUPPORT
         // ====================================================================
-        function updateOrthoCameraFrustum() {
+        function updateOrthoCameraFrustum(frustumSize) {
             const aspect = getContainerAspect();
-            const frustumSize = 2;
-            APP.orthoCamera.left = -frustumSize * aspect / 2;
-            APP.orthoCamera.right = frustumSize * aspect / 2;
-            APP.orthoCamera.top = frustumSize / 2;
-            APP.orthoCamera.bottom = -frustumSize / 2;
+            const fs = frustumSize ?? 2;
+            APP.orthoCamera.left = -fs * aspect / 2;
+            APP.orthoCamera.right = fs * aspect / 2;
+            APP.orthoCamera.top = fs / 2;
+            APP.orthoCamera.bottom = -fs / 2;
             APP.orthoCamera.updateProjectionMatrix();
         }
 
@@ -2466,28 +2861,34 @@
             APP.isOrthographic = enabled;
             log.info(`Orthographic mode: ${enabled}`);
 
+            const target = APP.controls.target.clone();
+
             if (enabled) {
-                // Copy position/rotation from perspective camera
+                // Preserve zoom: map perspective distance to ortho frustum size
+                const dist = APP.perspCamera.position.distanceTo(target);
+                const fovRad = APP.perspCamera.fov * Math.PI / 180;
+                const frustumSize = 2 * dist * Math.tan(fovRad / 2);
+
                 APP.orthoCamera.position.copy(APP.perspCamera.position);
-                APP.orthoCamera.rotation.copy(APP.perspCamera.rotation);
                 APP.orthoCamera.up.copy(APP.perspCamera.up);
-                APP.orthoCamera.lookAt(0, 0, 0);
-                updateOrthoCameraFrustum();
+                updateOrthoCameraFrustum(frustumSize);
                 APP.camera = APP.orthoCamera;
             } else {
-                // Copy position/rotation back to perspective camera
-                APP.perspCamera.position.copy(APP.orthoCamera.position);
-                APP.perspCamera.rotation.copy(APP.orthoCamera.rotation);
+                // Preserve zoom: map ortho frustum to perspective distance
+                const frustumSize = APP.orthoCamera.top - APP.orthoCamera.bottom;
+                const fovRad = APP.perspCamera.fov * Math.PI / 180;
+                const dist = (frustumSize / 2) / Math.tan(fovRad / 2);
+                const dir = new THREE.Vector3().subVectors(APP.orthoCamera.position, target).normalize();
+
+                APP.perspCamera.position.copy(target).addScaledVector(dir, dist);
                 APP.perspCamera.up.copy(APP.orthoCamera.up);
-                APP.perspCamera.lookAt(0, 0, 0);
                 APP.camera = APP.perspCamera;
             }
 
-            // Update OrbitControls with new camera
+            APP.camera.lookAt(target);
             APP.controls.object = APP.camera;
+            APP.controls.target.copy(target);
             APP.controls.update();
-
-            // VolumeRenderer auto-detects orthographic mode from camera.isOrthographicCamera
         }
 
         // ====================================================================
@@ -2497,53 +2898,54 @@
             log.info(`Switching camera view to: ${view}`);
             APP.currentView = view;
 
-            // Set camera position based on view
-            switch(view) {
-                case 'persp':
-                    APP.camera.position.set(2, 1.5, 2);
-                    APP.camera.up.set(0, 1, 0);
-                    break;
-                case 'top':
-                    APP.camera.position.set(0, 2, 0);
-                    APP.camera.up.set(0, 0, -1);
-                    break;
-                case 'bottom':
-                    APP.camera.position.set(0, -2, 0);
-                    APP.camera.up.set(0, 0, 1);
-                    break;
-                case 'front':
-                    APP.camera.position.set(0, 0, 2);
-                    APP.camera.up.set(0, 1, 0);
-                    break;
-                case 'rear':
-                    APP.camera.position.set(0, 0, -2);
-                    APP.camera.up.set(0, 1, 0);
-                    break;
-                case 'left':
-                    APP.camera.position.set(-2, 0, 0);
-                    APP.camera.up.set(0, 1, 0);
-                    break;
-                case 'right':
-                    APP.camera.position.set(2, 0, 0);
-                    APP.camera.up.set(0, 1, 0);
-                    break;
-            }
+            // Preserve current orbit target and camera distance
+            const target = APP.controls.target.clone();
+            const dist = APP.camera.position.distanceTo(target);
 
-            APP.camera.lookAt(0, 0, 0);
-            APP.controls.target.set(0, 0, 0);
+            // View direction unit vectors (pointing from target toward camera)
+            const viewDirs = {
+                persp:  new THREE.Vector3(1, 0.75, 1).normalize(),
+                top:    new THREE.Vector3(0, 1, 0),
+                bottom: new THREE.Vector3(0, -1, 0),
+                front:  new THREE.Vector3(0, 0, 1),
+                rear:   new THREE.Vector3(0, 0, -1),
+                left:   new THREE.Vector3(-1, 0, 0),
+                right:  new THREE.Vector3(1, 0, 0),
+            };
+            const upVectors = {
+                persp:  new THREE.Vector3(0, 1, 0),
+                top:    new THREE.Vector3(0, 0, -1),
+                bottom: new THREE.Vector3(0, 0, 1),
+                front:  new THREE.Vector3(0, 1, 0),
+                rear:   new THREE.Vector3(0, 1, 0),
+                left:   new THREE.Vector3(0, 1, 0),
+                right:  new THREE.Vector3(0, 1, 0),
+            };
+
+            const dir = viewDirs[view] || viewDirs.persp;
+            APP.camera.position.copy(target).addScaledVector(dir, dist);
+            APP.camera.up.copy(upVectors[view] || upVectors.persp);
+            APP.camera.lookAt(target);
+
+            // Keep the orbit target (don't reset to origin)
+            APP.controls.target.copy(target);
+
+            // Update ortho frustum if in orthographic mode to preserve apparent size
+            if (APP.isOrthographic) {
+                const fovRad = APP.perspCamera.fov * Math.PI / 180;
+                const frustumSize = 2 * dist * Math.tan(fovRad / 2);
+                updateOrthoCameraFrustum(frustumSize);
+            }
 
             // Disable rotation for orthographic preset views to prevent gimbal lock
             if (view !== 'persp') {
                 APP.controls.enableRotate = false;
-                log.debug('Rotation disabled for orthographic view');
             } else {
                 APP.controls.enableRotate = true;
-                log.debug('Rotation enabled for perspective view');
             }
 
             APP.controls.update();
 
-            // Update lasso tool's current view if active
             if (APP.lassoTool) {
                 APP.lassoTool.setCurrentView(view);
             }
@@ -3064,6 +3466,10 @@
 
                 case 'window:outliner':
                     if (APP.outlinerPanel) APP.outlinerPanel.toggle();
+                    break;
+
+                case 'window:controls':
+                    if (APP.controlPanel) APP.controlPanel.toggle();
                     break;
 
                 case 'window:performance':
@@ -4000,6 +4406,14 @@
                 // Sync global controls (projection, clipping, gradient editor, lasso)
                 syncGlobalControls(APP, dataset);
 
+                // Move orbit target to the selected dataset's 3D center
+                const center = _getDataset3DCenter(datasetId);
+                if (center) {
+                    APP.controls.target.copy(center);
+                    APP.camera.lookAt(center);
+                    APP.controls.update();
+                }
+
                 // Update "Go to layer" bar for newly selected dataset
                 _updateGoToBar();
 
@@ -4112,6 +4526,24 @@
                         }
                     }
                     log.info('S-104 visibility changed:', visible);
+                }
+
+                // Handle TS Water Column visibility
+                if (datasetId === APP.tsDatasetId && _tsMesh) {
+                    _tsMesh.visible = visible;
+                    if (APP.timelinePanel) {
+                        if (visible) {
+                            const pm = _tsPeriods[_tsActivePeriodIdx]?.meta;
+                            if (pm) {
+                                APP.timelinePanel.setTimeRange({ min: pm.firstEpoch * 1000, max: pm.lastEpoch * 1000 }, { snapToHour: true });
+                                APP.timelinePanel.setTitle(`Timeline: TS \u2014 ${pm.label}`);
+                            }
+                            APP.timelinePanel.show();
+                        } else {
+                            APP.timelinePanel.hide();
+                        }
+                    }
+                    log.info('TS Water Column visibility changed:', visible);
                 }
             });
 

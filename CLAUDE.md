@@ -200,7 +200,26 @@ Automated tests verify structural correctness (folders, controls, panels exist w
 - **Hover highlight**: Arrow turns yellow-orange (`0xffcc44`), 1.6x uniform scale. Cursor: `pointer` on hover, `grabbing` on drag.
 - **Geo labels**: Floating div shows lon/lat/depth color-coded by axis, updates in real-time during drag. `_entryToGeo()` converts world→geographic (planar via inverse matrix + viewport, spherical via atan2/asin)
 - **Performance**: pre-allocated Matrix4/Vector3, rAF-throttled graph redraws, inline lerp
+- **Panel layout**: Two collapsible folders — "Sting Ray-Probe" (depth profiler) and "Marine Heat Waves" (MHW detection)
+- **Canvas resize handles**: `_wrapWithResizeHandles(canvas, minH, maxH)` adds top/bottom drag bars (5px, cyan hover highlight)
+- **MHW detection**: Hobday et al. 2016 — P90 threshold, ≥5 consecutive days. `_extractTimeSeries(depthIdx)` across all TS periods, `_detectMHW(series)` returns events
+- **MHW graph**: Binned time-series (55K+ hourly points → pixel columns), min/max range fill + average curve, red MHW event bands, P90/mean reference lines
+- **Depth selector**: dropdown — All Depths (Average), −5m, −10m, −15m, −20m
 - `APP.dataAnalysisPanel` — panel instance on APP object
+
+## CIESM Tropical Signals (TS Water Column)
+- `src/data/loaders/TSLoader.js` — Loads metadata JSON + period .bin files
+- `DataSpec.TS_WATER_COLUMN` in `Dataset.js` — with `supportsTimeline`, planar-only
+- `prism-app.html` — DVR raymarching shader, positioning, height exaggeration, timeline adapter
+- **Data layout**: `data/TS/converted/` — `la_spezia_wc.json` + 8 per-period `.bin` files (Float32, frameCount × numDepths)
+- **3D texture**: Single `Data3DTexture(1, 1, numDepths)` shared across all 8 periods — `setTSPeriodFrame()` swaps data via `.set()` + `needsUpdate`
+- **Timeline adapter**: `_createTSTimelineAdapter()` — visibility-guarded (`if (!_tsMesh?.visible) return`), prevents cross-dataset animation
+- **Timeline dates**: Epochs stored in SECONDS in JSON, multiplied by 1000 for JS Date. `snapToHour: true` passed to `setTimeRange()` for HH:00 display
+- **Outliner hierarchy**: "CIESM Tropical Signals" (🌴) → country folder (e.g., 🇮🇹 Italy) → station dataset → 8 period entries. Clicking a period calls `APP.setTSActivePeriod(idx)`
+- **Country sub-groups**: `dataMetadata.country` field → `_buildTreeData()` nests within group by country. `COUNTRY_CODES` maps to flag CSS classes (`dataspec-flag-it`, etc.)
+- **Controls**: Interpolation (nearest/linear), Opacity, Height Exaggeration (1-2000×) via `createTSBridge()`
+- **Data sources**: Italy (La Spezia, Ischia, Trieste), Malta, Cyprus, Turkey — organized in `data/TS/` by country
+- Dataset ID stored as `APP.tsDatasetId`, periods in `APP._tsPeriods`, metadata in `APP._tsMeta`
 
 ## Tracking Arrow Mode
 - `TrackingRenderer.setArrowMode(enabled)` — toggles between positions/segments and S-111 style arrows + motion trails

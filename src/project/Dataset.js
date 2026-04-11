@@ -23,6 +23,7 @@ export const DataSpec = {
     S111_CURRENT: 'S-111 Current', // IHO S-111 surface current arrows
     S102_BATHYMETRY: 'S-102 Bathymetry', // IHO S-102 bathymetric surface
     S104_WATER_LEVEL: 'S-104 Water Level', // IHO S-104 tidal water level
+    TS_WATER_COLUMN: 'TS Water Column', // Time-series water column (4D DVR)
     OVERLAY_2D: '2D Overlay', // Generic 2D overlay (future)
 };
 
@@ -151,6 +152,17 @@ export class Dataset {
             timeRange: { min: 0, max: 0 },
             layerCount: 0,
             ...options.s104Metadata,
+        };
+
+        // TS water column metadata (for TS_WATER_COLUMN type)
+        this.tsMetadata = {
+            hierarchy: {},
+            timeRange: { min: 0, max: 0 },
+            periodCount: 0,
+            station: null,
+            depths: [],
+            temperature: null,
+            ...options.tsMetadata,
         };
 
         // Comparison settings for curtain comparison
@@ -296,6 +308,20 @@ export class Dataset {
                     supportsLighting: false,
                     supportsOpacity: true,
                     supportsColor: true,
+                };
+            case DataSpec.TS_WATER_COLUMN:
+                return {
+                    renderModes: [
+                        { value: 'nearest', label: 'Nearest' },
+                        { value: 'linear', label: 'Linear' },
+                    ],
+                    projections: [{ value: 'planar', label: 'Planar' }],
+                    supportsClipping: false,
+                    supportsLasso: false,
+                    supportsTrilinear: false,
+                    supportsLighting: false,
+                    supportsOpacity: true,
+                    supportsTimeline: true,
                 };
             case DataSpec.OVERLAY_2D:
                 return {
@@ -580,6 +606,45 @@ export class Dataset {
                         options: {},
                         lockable: true,
                         default: [],
+                    },
+                ];
+
+            case DataSpec.TS_WATER_COLUMN:
+                return [
+                    {
+                        id: 'ts_render_mode',
+                        label: 'Interpolation',
+                        type: 'dropdown',
+                        group: 'Rendering',
+                        valueKey: 'visualization.renderMode',
+                        options: {
+                            choices: [
+                                { value: 'nearest', label: 'Nearest' },
+                                { value: 'linear', label: 'Linear' },
+                            ],
+                        },
+                        lockable: true,
+                        default: 'linear',
+                    },
+                    {
+                        id: 'ts_opacity',
+                        label: 'Opacity',
+                        type: 'slider',
+                        group: 'Rendering',
+                        valueKey: 'visualization.opacity',
+                        options: { min: 0, max: 1, step: 0.01, unit: '' },
+                        lockable: true,
+                        default: 0.85,
+                    },
+                    {
+                        id: 'ts_height_exag',
+                        label: 'Height Exaggeration',
+                        type: 'slider',
+                        group: 'Rendering',
+                        valueKey: 'visualization.heightExag',
+                        options: { min: 1, max: 2000, step: 1, unit: '×' },
+                        lockable: true,
+                        default: 100,
                     },
                 ];
 

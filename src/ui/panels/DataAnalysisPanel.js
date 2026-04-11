@@ -88,7 +88,7 @@ export class DataAnalysisPanel {
         // Dockable panel interface (same pattern as PerformanceMonitor)
         this.panelId = 'data-analysis';
         this.dockWidth = 300;
-        this.dockHeight = 280;
+        this.dockHeight = 420;
         this.minWidth = 220;
         this.minHeight = 160;
 
@@ -112,7 +112,7 @@ export class DataAnalysisPanel {
         this._selectedSting = null;
         this._gizmoGroup = null; // THREE.Group with 3 ArrowHelpers
         this._draggingSting = null; // sting being actively dragged (for gradient-colored curve)
-        this._hoveredAxis = null; // currently highlighted gizmo axis
+        this._hoveredAxis = null; // currently highlighted gizmo axis ('x','y','z' or 'xy','xz','yz')
         this._geoLabelDiv = null; // floating geographic label DOM element
         this._drag = {
             active: false,
@@ -145,7 +145,7 @@ export class DataAnalysisPanel {
         el.style.cssText = `
             position: fixed;
             top: 60px; right: 280px;
-            width: 300px; height: 280px;
+            width: 300px; height: 420px;
             z-index: 9999;
             font-family: 'Play', monospace;
             font-size: 12px;
@@ -171,13 +171,21 @@ export class DataAnalysisPanel {
         `;
         header.innerHTML = `
             <span style="color:#4fc3f7; font-weight:normal; letter-spacing:0.5px; font-size:11px;">DATA ANALYSIS</span>
-            <span class="da-mode-label" style="color:#888; font-size:10px; cursor:pointer;">PROBE</span>
             <span style="flex:1;"></span>
             <button class="outliner-close-btn" title="Close"
                 style="background:none;border:none;color:#888;cursor:pointer;font-size:16px;padding:0 2px;line-height:1;">&times;</button>
         `;
         el.appendChild(header);
         this.headerElement = header;
+
+        // ── Scrollable body ──
+        const body = document.createElement('div');
+        body.style.cssText = 'flex:1; overflow-y:auto; overflow-x:hidden;';
+        el.appendChild(body);
+
+        // ━━━ PROBE FOLDER ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+        const probeFolder = this._createFolder('Sting Ray-Probe', body);
+        const pc = probeFolder.content;
 
         // Toolbar row
         const toolbar = document.createElement('div');
@@ -218,18 +226,51 @@ export class DataAnalysisPanel {
         toolbar.appendChild(infoLabel);
         this._infoLabel = infoLabel;
 
-        el.appendChild(toolbar);
+        pc.appendChild(toolbar);
 
-        // Canvas (flex-growing graph area)
+        // Canvas (probe depth profile graph)
         const canvas = document.createElement('canvas');
-        canvas.style.cssText = 'display:block; width:100%; flex:1; min-height:40px;';
-        el.appendChild(canvas);
+        canvas.style.cssText = 'display:block; width:100%; height:160px;';
+        pc.appendChild(this._wrapWithResizeHandles(canvas, 60, 500));
         this.canvas = canvas;
         this.ctx = canvas.getContext('2d');
 
         // Re-render graph on any resize (drag handles, dock, etc.)
         this._resizeObserver = new ResizeObserver(() => this._resizeCanvas());
         this._resizeObserver.observe(canvas);
+
+        // Interpolation checkbox bar
+        const interpBar = document.createElement('div');
+        interpBar.style.cssText = `
+            display: flex; align-items: center; gap: 6px;
+            padding: 3px 10px;
+            border-top: 1px solid #333355;
+            background: rgba(20,20,35,0.5);
+            flex-shrink: 0;
+        `;
+        const interpCb = document.createElement('input');
+        interpCb.type = 'checkbox';
+        interpCb.checked = false; // default: nearest (matches schema default)
+        interpCb.style.cssText = 'accent-color:#4fc3f7; cursor:pointer; margin:0;';
+        const interpLabel = document.createElement('label');
+        interpLabel.style.cssText =
+            'color:#888; font-size:10px; cursor:pointer; user-select:none; display:flex; align-items:center; gap:5px;';
+        interpLabel.appendChild(interpCb);
+        interpLabel.appendChild(document.createTextNode('Linear Interpolation'));
+        interpBar.appendChild(interpLabel);
+        pc.appendChild(interpBar);
+        this._interpCheckbox = interpCb;
+        this._tsLinearInterp = false;
+
+        interpCb.addEventListener('change', () => {
+            this._tsLinearInterp = interpCb.checked;
+            const mode = interpCb.checked ? 'linear' : 'nearest';
+            // Sync volume texture filter
+            if (this.APP.setTSInterpolation) this.APP.setTSInterpolation(mode);
+            // Sync Visualization Controls dropdown
+            this._syncTSInterpolationDropdown(mode);
+            this._drawGraph();
+        });
 
         // Readout bar
         const readout = document.createElement('div');
@@ -245,8 +286,11 @@ export class DataAnalysisPanel {
             text-overflow: ellipsis;
         `;
         readout.textContent = 'Move cursor over volume to sample';
-        el.appendChild(readout);
+        pc.appendChild(readout);
         this._readout = readout;
+
+        // ━━━ MARINE HEAT WAVES FOLDER ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+        this._buildMHWSection(body);
 
         container.appendChild(el);
         this.element = el;
@@ -262,7 +306,10 @@ export class DataAnalysisPanel {
 
         // Resize canvas on dock state change
         this.onDockStateChanged = () => {
-            setTimeout(() => this._resizeCanvas(), 50);
+            setTimeout(() => {
+                this._resizeCanvas();
+                this._resizeMHWCanvas();
+            }, 50);
         };
     }
 
@@ -272,7 +319,10 @@ export class DataAnalysisPanel {
 
     show() {
         this.element.style.display = 'flex';
-        setTimeout(() => this._resizeCanvas(), 0);
+        setTimeout(() => {
+            this._resizeCanvas();
+            this._resizeMHWCanvas();
+        }, 0);
     }
 
     hide() {
@@ -404,31 +454,61 @@ export class DataAnalysisPanel {
      * Returns {samples, unit, dataType} with physical values.
      * ================================================================ */
 
-    _sampleVolumeAtMouse() {
+    /** Find the best volume mesh + texture to sample at the current mouse position */
+    _findVolumeMeshAtMouse() {
         const APP = this.APP;
+        this._raycaster.setFromCamera(this._mouse, APP.camera);
+
+        // Try TS water column mesh first (smaller, more specific)
+        const tsMesh = APP._tsMesh;
+        if (tsMesh?.visible && APP._tsTexture?.image?.data) {
+            const tsHits = this._raycaster.intersectObject(tsMesh, false);
+            if (tsHits.length >= 2) {
+                return {
+                    mesh: tsMesh,
+                    tex: APP._tsTexture,
+                    hits: tsHits,
+                    dataType: 'TS Water Column',
+                    unitInfo: {
+                        unit: APP._tsMeta?.temperature?.unit || '°C',
+                        min: APP._tsMeta?.temperature?.normMin ?? 0,
+                        max: APP._tsMeta?.temperature?.normMax ?? 1,
+                    },
+                };
+            }
+        }
+
+        // Fall back to main volume
         const isSph = APP.currentProjection === 'spherical';
         const mesh = isSph ? APP.volumeRenderer?.meshSpherical : APP.volumeRenderer?.meshPlanar;
-        if (!mesh || !mesh.visible) return null;
-
+        if (!mesh?.visible) return null;
         const tex = APP.volumeTexture;
         if (!tex?.image?.data) return null;
+        const hits = this._raycaster.intersectObject(mesh, false);
+        if (hits.length < 2) return null;
+        return { mesh, tex, hits, dataType: 'Volume', unitInfo: null };
+    }
+
+    _sampleVolumeAtMouse() {
+        const APP = this.APP;
+        const found = this._findVolumeMeshAtMouse();
+        if (!found) return null;
+
+        const { mesh, tex, hits, dataType, unitInfo } = found;
+
+        const isSph = APP.currentProjection === 'spherical';
 
         const data = tex.image.data; // Float32Array (normalized 0-1)
         const W = tex.image.width;
         const H = tex.image.height;
         const D = tex.image.depth;
 
-        // Raycast against the volume mesh (box or sphere)
-        this._raycaster.setFromCamera(this._mouse, APP.camera);
-        const hits = this._raycaster.intersectObject(mesh, false);
-        if (hits.length < 2) return null; // need entry + exit
-
-        // Reuse pre-allocated objects for hot-path (avoids GC pressure on mousemove)
+        // Entry/exit already found by _findVolumeMeshAtMouse
         const entry = this._tmpEntry.copy(hits[0].point);
         const exit = this._tmpExit.copy(hits[hits.length - 1].point);
 
-        // Physical unit conversion
-        const vr = getVolumeUnitInfo(APP);
+        // Physical unit conversion (TS datasets provide their own unitInfo)
+        const vr = unitInfo || getVolumeUnitInfo(APP);
 
         // March along the ray through the texture
         const numSamples = Math.max(D, 32);
@@ -498,7 +578,7 @@ export class DataAnalysisPanel {
         }
 
         if (samples.length === 0) return null;
-        return { samples, unit: vr.unit, dataType: 'Volume' };
+        return { samples, unit: vr.unit, dataType };
     }
 
     /* ================================================================
@@ -547,22 +627,35 @@ export class DataAnalysisPanel {
 
     _createStingVisuals(sting) {
         const APP = this.APP;
+        this._raycaster.setFromCamera(this._mouse, APP.camera);
+
+        // Try TS water column mesh first (smaller, higher priority)
+        const tsMesh = APP._tsMesh;
+        if (tsMesh?.visible && APP._tsTexture?.image?.data) {
+            const tsHits = this._raycaster.intersectObject(tsMesh, false);
+            if (tsHits.length >= 2) {
+                sting.entry = tsHits[0].point.clone();
+                sting.exit = tsHits[tsHits.length - 1].point.clone();
+                sting.rayDir = new THREE.Vector3().subVectors(sting.exit, sting.entry).normalize();
+                // Store physical depth range for graph axis labels
+                const depths = APP._tsMeta?.depths;
+                if (depths) sting.depthRange = { min: -depths[0], max: -depths[depths.length - 1], unit: 'm' };
+                this._buildStingMeshes(sting);
+                return;
+            }
+        }
+
+        // Fall back to main volume mesh
         const isSph = APP.currentProjection === 'spherical';
         const mesh = isSph ? APP.volumeRenderer?.meshSpherical : APP.volumeRenderer?.meshPlanar;
         if (!mesh) return;
 
-        // Cast ray for world-space entry/exit
-        this._raycaster.setFromCamera(this._mouse, APP.camera);
         const hits = this._raycaster.intersectObject(mesh, false);
         if (hits.length < 2) return;
 
-        const entry = hits[0].point.clone();
-        const exit = hits[hits.length - 1].point.clone();
-
-        // Store entry/exit for translation tool
-        sting.entry = entry.clone();
-        sting.exit = exit.clone();
-        sting.rayDir = new THREE.Vector3().subVectors(exit, entry).normalize();
+        sting.entry = hits[0].point.clone();
+        sting.exit = hits[hits.length - 1].point.clone();
+        sting.rayDir = new THREE.Vector3().subVectors(sting.exit, sting.entry).normalize();
 
         this._buildStingMeshes(sting);
     }
@@ -585,10 +678,11 @@ export class DataAnalysisPanel {
         // Extend slightly beyond for visibility
         const dir = new THREE.Vector3().subVectors(sting.exit, sting.entry);
         const extend = dir.clone().multiplyScalar(0.05);
+        sting.lineOrigin = sting.entry.clone().sub(extend);
 
         // ── Line segment ──
         const geom = new THREE.BufferGeometry().setFromPoints([
-            sting.entry.clone().sub(extend),
+            sting.lineOrigin.clone(),
             sting.exit.clone().add(extend),
         ]);
         const mat = new THREE.LineBasicMaterial({
@@ -630,7 +724,7 @@ export class DataAnalysisPanel {
         });
 
         const labelObj = new CSS2DObject(labelDiv);
-        labelObj.position.copy(sting.entry);
+        labelObj.position.copy(sting.lineOrigin);
         this._stingGroup.add(labelObj);
         sting.label3D = labelObj;
     }
@@ -650,7 +744,7 @@ export class DataAnalysisPanel {
         this._deselectSting();
         this._selectedSting = sting;
         this._buildStingMeshes(sting);
-        this._createGizmo(sting.entry);
+        this._createGizmo(sting.lineOrigin);
         const canvas = this.APP?.renderer?.domElement;
         if (canvas) {
             canvas.addEventListener('pointerdown', this._onGizmoDown);
@@ -682,8 +776,8 @@ export class DataAnalysisPanel {
         const g = new THREE.Group();
         g.name = 'sting-translate-gizmo';
 
-        // 30% longer arrows for better visibility
-        const len = 1.3,
+        // 20% longer arrows for better visibility
+        const len = 1.2,
             head = 0.35,
             width = 0.18;
         const axes = [
@@ -697,8 +791,62 @@ export class DataAnalysisPanel {
             arrow.userData.baseColor = a.color;
             arrow.cone.userData.gizmoAxis = a.axis;
             arrow.line.userData.gizmoAxis = a.axis;
+            // Render on top of volume: transparent so they join the transparent pass
+            // (opaque objects render before transparent, so opaque gizmo would be behind volume)
+            arrow.line.material.depthTest = false;
+            arrow.line.material.depthWrite = false;
+            arrow.line.material.transparent = true;
+            arrow.cone.material.depthTest = false;
+            arrow.cone.material.depthWrite = false;
+            arrow.cone.material.transparent = true;
+            arrow.line.renderOrder = 10000;
+            arrow.cone.renderOrder = 10000;
             g.add(arrow);
         }
+        // ── Plane-handle quads (XY, XZ, YZ) for 2-axis translation ──
+        const ps0 = 0.15,
+            ps1 = 0.55; // inner/outer offsets along each axis
+        const planeHandles = [
+            { axes: 'xy', a: [1, 0, 0], b: [0, 1, 0], color: 0xffcc44 },
+            { axes: 'xz', a: [1, 0, 0], b: [0, 0, 1], color: 0xffcc44 },
+            { axes: 'yz', a: [0, 1, 0], b: [0, 0, 1], color: 0xffcc44 },
+        ];
+        for (const ph of planeHandles) {
+            const [ax, ay, az] = ph.a,
+                [bx, by, bz] = ph.b;
+            // Quad: 4 corners — (ps0*a + ps0*b), (ps1*a + ps0*b), (ps1*a + ps1*b), (ps0*a + ps1*b)
+            const verts = new Float32Array([
+                ps0 * ax + ps0 * bx,
+                ps0 * ay + ps0 * by,
+                ps0 * az + ps0 * bz,
+                ps1 * ax + ps0 * bx,
+                ps1 * ay + ps0 * by,
+                ps1 * az + ps0 * bz,
+                ps1 * ax + ps1 * bx,
+                ps1 * ay + ps1 * by,
+                ps1 * az + ps1 * bz,
+                ps0 * ax + ps1 * bx,
+                ps0 * ay + ps1 * by,
+                ps0 * az + ps1 * bz,
+            ]);
+            const quadGeom = new THREE.BufferGeometry();
+            quadGeom.setAttribute('position', new THREE.BufferAttribute(verts, 3));
+            quadGeom.setIndex([0, 1, 2, 0, 2, 3]);
+            quadGeom.computeVertexNormals();
+            const quadMat = new THREE.MeshBasicMaterial({
+                color: ph.color,
+                transparent: true,
+                opacity: 0.08,
+                side: THREE.DoubleSide,
+                depthTest: false,
+                depthWrite: false,
+            });
+            const quadMesh = new THREE.Mesh(quadGeom, quadMat);
+            quadMesh.renderOrder = 10001;
+            quadMesh.userData.gizmoPlane = ph.axes;
+            g.add(quadMesh);
+        }
+
         g.position.copy(position);
         g.renderOrder = 10000;
 
@@ -736,38 +884,48 @@ export class DataAnalysisPanel {
 
     // ── Gizmo hover highlight + geo label ──
 
-    /** Highlight/unhighlight a gizmo arrow on hover */
+    /** Highlight/unhighlight gizmo arrows. axis can be 'x','y','z' or 'xy','xz','yz' */
     _setArrowHighlight(axis, highlighted) {
         if (!this._gizmoGroup) return;
+        const isPlane = axis && axis.length === 2;
+        const axes = isPlane ? [axis[0], axis[1]] : [axis];
+
         for (const child of this._gizmoGroup.children) {
-            if (child.userData.gizmoAxis !== axis) continue;
-            const color = highlighted ? DataAnalysisPanel._HOVER_COLOR : child.userData.baseColor;
-            child.setColor(new THREE.Color(color));
-            // Scale the entire arrow uniformly for visible thickness increase
-            const s = highlighted ? 1.6 : 1.0;
-            child.scale.setScalar(s);
+            // Arrow highlighting
+            if (child.userData.gizmoAxis && axes.includes(child.userData.gizmoAxis)) {
+                const color = highlighted ? DataAnalysisPanel._HOVER_COLOR : child.userData.baseColor;
+                child.setColor(new THREE.Color(color));
+            }
+            // Plane-handle quad opacity
+            if (child.userData.gizmoPlane) {
+                child.material.opacity = highlighted && child.userData.gizmoPlane === axis ? 0.3 : 0.08;
+            }
         }
     }
 
-    /** Convert sting entry world position to geographic coordinates */
-    _entryToGeo() {
+    /** Convert a world position to geographic coordinates.
+     *  Uses the gizmo position (what the user sees) if no explicit pos given. */
+    _posToGeo(worldPos) {
         const APP = this.APP;
-        const pos = this._selectedSting?.entry;
+        const pos = worldPos || this._gizmoGroup?.position || this._selectedSting?.entry;
         if (!pos) return { lon: 0, lat: 0, depthKm: 0 };
 
         if (APP.currentProjection === 'spherical') {
             const r = pos.length();
+            const depthRaw = (1.0 - r) * EARTH_RADIUS_KM;
             return {
                 lon: (Math.atan2(pos.x, pos.z) * 180) / Math.PI,
                 lat: (Math.asin(Math.max(-1, Math.min(1, pos.y / r))) * 180) / Math.PI,
-                depthKm: (1.0 - r) * EARTH_RADIUS_KM,
+                depthKm: depthRaw,
             };
         }
-        // Planar: world → local → texture → geographic
+        // Planar: world → local → texture UV → geographic
         const mesh = APP.volumeRenderer?.meshPlanar;
         if (!mesh) return { lon: 0, lat: 0, depthKm: 0 };
+        mesh.updateWorldMatrix(true, false); // ensure matrix is current during drag
         const inv = this._invMatrix.copy(mesh.matrixWorld).invert();
         const local = pos.clone().applyMatrix4(inv);
+        // Box local coords: [-0.5, 0.5]³ → UV [0, 1]
         const u = local.x + 0.5,
             v = local.y + 0.5,
             w = local.z + 0.5;
@@ -777,10 +935,12 @@ export class DataAnalysisPanel {
         const lonMax = APP.xToLon(sr.offsetX + sr.sizeX - 1);
         const latMax = APP.yToLat(sr.offsetY);
         const latMin = APP.yToLat(sr.offsetY + sr.sizeY - 1);
+        // Depth: w=0 → surface, w=1 → deepest; negative = above surface (atmosphere)
+        const depthRaw = DEPTH_MIN + w * MAX_DEPTH_KM;
         return {
             lon: lonMin + u * (lonMax - lonMin),
             lat: latMax - v * (latMax - latMin),
-            depthKm: DEPTH_MIN + w * MAX_DEPTH_KM,
+            depthKm: depthRaw,
         };
     }
 
@@ -794,35 +954,52 @@ export class DataAnalysisPanel {
                 'border-radius:4px; white-space:nowrap;';
             document.body.appendChild(this._geoLabelDiv);
         }
-        const geo = this._entryToGeo();
+        const geo = this._posToGeo();
         const axisInfo = {
             x: {
                 value: geo.lon,
-                fmt: (v) => v.toFixed(3) + '°E',
+                fmt: (v) => Math.abs(v).toFixed(3) + '°' + (v >= 0 ? 'E' : 'W'),
                 bg: 'rgba(255,68,68,0.85)',
                 color: '#fff',
                 label: 'Lon',
             },
             z: {
                 value: geo.lat,
-                fmt: (v) => v.toFixed(3) + '°N',
+                fmt: (v) => Math.abs(v).toFixed(3) + '°' + (v >= 0 ? 'N' : 'S'),
                 bg: 'rgba(68,136,255,0.85)',
                 color: '#fff',
                 label: 'Lat',
             },
             y: {
-                value: geo.depthKm,
-                fmt: (v) => v.toFixed(1) + ' km',
+                value: -geo.depthKm, // elevation: positive = above surface, negative = below
+                fmt: (v) => {
+                    if (v >= 0) return 'Altitude: ' + v.toFixed(1) + ' km';
+                    return 'Depth: ' + v.toFixed(1) + ' km';
+                },
                 bg: 'rgba(68,255,68,0.85)',
                 color: '#111',
-                label: 'Depth',
+                label: '', // label embedded in fmt
             },
         };
-        const info = axisInfo[axis];
-        if (!info) return;
-        this._geoLabelDiv.style.background = info.bg;
-        this._geoLabelDiv.style.color = info.color;
-        this._geoLabelDiv.textContent = `${info.label}: ${info.fmt(info.value)}`;
+        // Support plane identifiers ('xy','xz','yz') — show both axis values
+        if (axis.length === 2) {
+            const a = axisInfo[axis[0]],
+                b = axisInfo[axis[1]];
+            if (!a || !b) return;
+            this._geoLabelDiv.style.background = 'rgba(40,40,60,0.9)';
+            this._geoLabelDiv.style.color = '#fff';
+            const aStr = a.label ? `${a.label}: ${a.fmt(a.value)}` : a.fmt(a.value);
+            const bStr = b.label ? `${b.label}: ${b.fmt(b.value)}` : b.fmt(b.value);
+            this._geoLabelDiv.textContent = `${aStr}  ${bStr}`;
+        } else {
+            const info = axisInfo[axis];
+            if (!info) return;
+            this._geoLabelDiv.style.background = info.bg;
+            this._geoLabelDiv.style.color = info.color;
+            this._geoLabelDiv.textContent = info.label
+                ? `${info.label}: ${info.fmt(info.value)}`
+                : info.fmt(info.value);
+        }
         this._geoLabelDiv.style.display = 'block';
 
         // Position near the gizmo in screen space
@@ -844,7 +1021,7 @@ export class DataAnalysisPanel {
         }
     }
 
-    /** Pointermove (no drag): detect arrow hover for highlight + geo label */
+    /** Pointermove (no drag): detect arrow or plane-handle hover for highlight + geo label */
     _handleGizmoHover = (e) => {
         if (this._drag.active || !this._gizmoGroup || !this._selectedSting) return;
         if (!this._updateMouseNDC(e)) return;
@@ -857,79 +1034,123 @@ export class DataAnalysisPanel {
         this._raycaster.params.Line.threshold = 0.15 * this._gizmoGroup.scale.x;
         const hits = this._raycaster.intersectObjects(targets, false);
 
-        const hitAxis = hits.length > 0 ? hits[0].object.userData.gizmoAxis : null;
+        // Determine hit: scan all hits for plane-handle first, then fall back to axis
+        let hitId = null;
+        for (const h of hits) {
+            if (h.object.userData.gizmoPlane) {
+                hitId = h.object.userData.gizmoPlane;
+                break;
+            }
+        }
+        if (!hitId) {
+            for (const h of hits) {
+                if (h.object.userData.gizmoAxis) {
+                    hitId = h.object.userData.gizmoAxis;
+                    break;
+                }
+            }
+        }
         const canvas = this.APP.renderer?.domElement;
 
-        if (hitAxis !== this._hoveredAxis) {
+        if (hitId !== this._hoveredAxis) {
             // Unhighlight previous
             if (this._hoveredAxis) this._setArrowHighlight(this._hoveredAxis, false);
-            this._hoveredAxis = hitAxis;
+            this._hoveredAxis = hitId;
             // Highlight new + cursor
-            if (hitAxis) {
-                this._setArrowHighlight(hitAxis, true);
-                this._showGeoLabel(hitAxis);
+            if (hitId) {
+                this._setArrowHighlight(hitId, true);
+                if (hitId.length === 1) this._showGeoLabel(hitId);
+                else this._removeGeoLabel();
                 if (canvas) canvas.style.cursor = 'pointer';
             } else {
                 this._removeGeoLabel();
                 if (canvas) canvas.style.cursor = '';
             }
-        } else if (hitAxis) {
-            this._showGeoLabel(hitAxis);
+        } else if (hitId && hitId.length === 1) {
+            this._showGeoLabel(hitId);
         }
     };
 
-    /** Mousedown on canvas: check if a gizmo arrow was hit */
+    /** Mousedown on canvas: check if a gizmo arrow or plane-handle was hit */
     _handleGizmoDown(e) {
         if (!this._gizmoGroup || !this._selectedSting) return;
         if (!this._updateMouseNDC(e)) return;
 
         this._raycaster.setFromCamera(this._mouse, this.APP.camera);
-        // Collect all arrow sub-meshes (cones + lines)
         const targets = [];
         this._gizmoGroup.traverse((c) => {
             if (c.isMesh || c.isLine) targets.push(c);
         });
-        // Scale raycast threshold with gizmo size for consistent pick area
         this._raycaster.params.Line.threshold = 0.15 * this._gizmoGroup.scale.x;
         const hits = this._raycaster.intersectObjects(targets, false);
         if (hits.length === 0) return;
 
-        const axis = hits[0].object.userData.gizmoAxis;
-        if (!axis) return;
+        // Determine hit: scan all hits for plane-handle first, then fall back to axis
+        let hitId = null;
+        for (const h of hits) {
+            if (h.object.userData.gizmoPlane) {
+                hitId = h.object.userData.gizmoPlane;
+                break;
+            }
+        }
+        if (!hitId) {
+            for (const h of hits) {
+                if (h.object.userData.gizmoAxis) {
+                    hitId = h.object.userData.gizmoAxis;
+                    break;
+                }
+            }
+        }
+        if (!hitId) return;
 
         e.stopPropagation();
         e.preventDefault();
 
-        // Compute a drag plane: contains the axis, faces the camera
-        const axisDir =
-            axis === 'x'
-                ? new THREE.Vector3(1, 0, 0)
-                : axis === 'y'
-                  ? new THREE.Vector3(0, 1, 0)
-                  : new THREE.Vector3(0, 0, 1);
-        const camDir = new THREE.Vector3().subVectors(this.APP.camera.position, this._gizmoGroup.position).normalize();
-        let planeNormal = new THREE.Vector3().crossVectors(axisDir, camDir).cross(axisDir).normalize();
-        if (planeNormal.lengthSq() < 0.001) planeNormal = camDir.clone(); // degenerate: axis aligned with camera
+        const isPlane = hitId.length === 2; // 'xy','xz','yz'
+        let planeNormal;
+
+        if (isPlane) {
+            // Plane-handle: normal is the axis NOT in the pair
+            const third = ['x', 'y', 'z'].find((a) => !hitId.includes(a));
+            planeNormal =
+                third === 'x'
+                    ? new THREE.Vector3(1, 0, 0)
+                    : third === 'y'
+                      ? new THREE.Vector3(0, 1, 0)
+                      : new THREE.Vector3(0, 0, 1);
+        } else {
+            // Single axis: compute a drag plane containing the axis, facing the camera
+            const axisDir =
+                hitId === 'x'
+                    ? new THREE.Vector3(1, 0, 0)
+                    : hitId === 'y'
+                      ? new THREE.Vector3(0, 1, 0)
+                      : new THREE.Vector3(0, 0, 1);
+            const camDir = new THREE.Vector3()
+                .subVectors(this.APP.camera.position, this._gizmoGroup.position)
+                .normalize();
+            planeNormal = new THREE.Vector3().crossVectors(axisDir, camDir).cross(axisDir).normalize();
+            if (planeNormal.lengthSq() < 0.001) planeNormal = camDir.clone();
+        }
 
         const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(planeNormal, this._gizmoGroup.position);
 
-        // Highlight the dragged arrow
-        this._setArrowHighlight(axis, true);
-        this._hoveredAxis = axis;
+        // Highlight the dragged arrow(s)
+        this._setArrowHighlight(hitId, true);
+        this._hoveredAxis = hitId;
 
         // Record drag start state
         this._drag.active = true;
-        this._drag.axisName = axis; // 'x','y','z' for geo label
-        this._drag.axis = axisDir;
+        this._drag.axisName = hitId; // 'x','y','z','xy','xz','yz'
+        this._drag.isPlane = isPlane;
+        this._drag.axis = isPlane ? null : planeNormal; // single-axis: used for projection
         this._drag.plane = plane;
         this._raycaster.ray.intersectPlane(plane, this._drag.startPoint);
         this._drag.startEntry.copy(this._selectedSting.entry);
         this._drag.startExit.copy(this._selectedSting.exit);
 
-        // Mark sting as dragging (for gradient-colored graph curve)
         this._draggingSting = this._selectedSting;
 
-        // Disable orbit controls during drag + set grab cursor
         if (this.APP.controls) this.APP.controls.enabled = false;
 
         const canvas = this.APP.renderer.domElement;
@@ -939,7 +1160,7 @@ export class DataAnalysisPanel {
         canvas.setPointerCapture(e.pointerId);
     }
 
-    /** Mousemove during gizmo drag: translate sting along axis */
+    /** Mousemove during gizmo drag: translate sting along axis or plane */
     _handleGizmoDrag(e) {
         if (!this._drag.active || !this._selectedSting) return;
         if (!this._updateMouseNDC(e)) return;
@@ -947,24 +1168,37 @@ export class DataAnalysisPanel {
         this._raycaster.setFromCamera(this._mouse, this.APP.camera);
         if (!this._raycaster.ray.intersectPlane(this._drag.plane, this._tmpPlaneHit)) return;
 
-        // Project movement onto the drag axis
         const delta = new THREE.Vector3().subVectors(this._tmpPlaneHit, this._drag.startPoint);
-        const axisDist = delta.dot(this._drag.axis);
-        const offset = this._drag.axis.clone().multiplyScalar(axisDist);
+        let offset;
+        if (this._drag.isPlane) {
+            // Planar drag: full delta on the constraint plane (already projected by plane intersection)
+            offset = delta;
+        } else {
+            // Single-axis drag: project delta onto the axis direction
+            const axisName = this._drag.axisName;
+            const axisDir =
+                axisName === 'x'
+                    ? new THREE.Vector3(1, 0, 0)
+                    : axisName === 'y'
+                      ? new THREE.Vector3(0, 1, 0)
+                      : new THREE.Vector3(0, 0, 1);
+            const axisDist = delta.dot(axisDir);
+            offset = axisDir.multiplyScalar(axisDist);
+        }
 
         // Update sting position
         const sting = this._selectedSting;
         sting.entry.copy(this._drag.startEntry).add(offset);
         sting.exit.copy(this._drag.startExit).add(offset);
 
-        // Update gizmo position
-        this._gizmoGroup.position.copy(sting.entry);
-
-        // Rebuild line geometry + label
+        // Rebuild line geometry + label (updates sting.lineOrigin)
         this._buildStingMeshes(sting);
 
+        // Update gizmo position to line origin
+        this._gizmoGroup.position.copy(sting.lineOrigin);
+
         // Re-sample volume at new position and update graph
-        const result = this._sampleVolumeAtRay(sting.entry, sting.exit);
+        const result = this._sampleVolumeAtRay(sting.entry, sting.exit, sting);
         if (result) {
             sting.samples = result.samples;
             sting.unit = result.unit;
@@ -1005,17 +1239,26 @@ export class DataAnalysisPanel {
      * Re-sample Volume at Explicit World-Space Ray
      * ================================================================ */
 
-    _sampleVolumeAtRay(entry, exit) {
+    _sampleVolumeAtRay(entry, exit, sting) {
         const APP = this.APP;
-        const tex = APP.volumeTexture;
+        // Use TS mesh/texture if the sting was created on the TS volume
+        const isTS = sting?.dataType === 'TS Water Column';
+        const tex = isTS ? APP._tsTexture : APP.volumeTexture;
+        const targetMesh = isTS ? APP._tsMesh : null;
         if (!tex?.image?.data) return null;
 
         const data = tex.image.data;
         const W = tex.image.width,
             H = tex.image.height,
             D = tex.image.depth;
-        const isSph = APP.currentProjection === 'spherical';
-        const vr = getVolumeUnitInfo(APP);
+        const isSph = !isTS && APP.currentProjection === 'spherical';
+        const vr = isTS
+            ? {
+                  unit: APP._tsMeta?.temperature?.unit || '°C',
+                  min: APP._tsMeta?.temperature?.normMin ?? 0,
+                  max: APP._tsMeta?.temperature?.normMax ?? 1,
+              }
+            : getVolumeUnitInfo(APP);
         const numSamples = Math.max(D, 32);
         const samples = [];
 
@@ -1043,7 +1286,7 @@ export class DataAnalysisPanel {
                 samples.push({ depth: t, value: normToPhysical(norm, vr), norm, u, v, w });
             }
         } else {
-            const mesh = APP.volumeRenderer?.meshPlanar;
+            const mesh = targetMesh || APP.volumeRenderer?.meshPlanar;
             if (!mesh) return null;
             const inv = this._invMatrix.copy(mesh.matrixWorld).invert();
             const le = this._tmpEntry.copy(entry).applyMatrix4(inv);
@@ -1069,7 +1312,70 @@ export class DataAnalysisPanel {
         }
 
         if (samples.length === 0) return null;
-        return { samples, unit: vr.unit, dataType: 'Volume' };
+        return { samples, unit: vr.unit, dataType: isTS ? 'TS Water Column' : 'Volume' };
+    }
+
+    /* ================================================================
+     * Re-sample stings when texture data changes (e.g., timeline animation)
+     * ================================================================ */
+
+    /** Called externally when a volume texture updates (e.g., TS frame change).
+     *  Re-samples all stings whose dataType matches and redraws the graph. */
+    resampleStings(dataType) {
+        let changed = false;
+        for (const sting of this._stings) {
+            if (sting.dataType !== dataType) continue;
+            const result = this._sampleVolumeAtRay(sting.entry, sting.exit, sting);
+            if (result) {
+                sting.samples = result.samples;
+                sting.unit = result.unit;
+                changed = true;
+            }
+        }
+        if (changed) this._drawGraph();
+    }
+
+    /** Rebuild TS sting visuals when the mesh transform changes (e.g., height exaggeration).
+     *  Recalculates entry/exit from the mesh's current bounding box. */
+    rebuildTSStings() {
+        const mesh = this.APP._tsMesh;
+        if (!mesh) return;
+        mesh.updateWorldMatrix(true, false);
+        // Compute world-space top and bottom center of the box
+        const topLocal = new THREE.Vector3(0, 0, -0.5); // box top in local (before rotation)
+        const botLocal = new THREE.Vector3(0, 0, 0.5); // box bottom in local
+        const topWorld = topLocal.applyMatrix4(mesh.matrixWorld);
+        const botWorld = botLocal.applyMatrix4(mesh.matrixWorld);
+
+        let changed = false;
+        for (const sting of this._stings) {
+            if (sting.dataType !== 'TS Water Column') continue;
+            sting.entry.copy(topWorld);
+            sting.exit.copy(botWorld);
+            sting.rayDir.subVectors(botWorld, topWorld).normalize();
+            this._buildStingMeshes(sting);
+            const result = this._sampleVolumeAtRay(sting.entry, sting.exit, sting);
+            if (result) {
+                sting.samples = result.samples;
+                sting.unit = result.unit;
+            }
+            // Update gizmo if this sting is selected
+            if (this._selectedSting === sting && this._gizmoGroup) {
+                this._gizmoGroup.position.copy(sting.lineOrigin);
+            }
+            changed = true;
+        }
+        if (changed) this._drawGraph();
+    }
+
+    /** Sync the Visualization Controls Interpolation dropdown to match the probe checkbox */
+    _syncTSInterpolationDropdown(mode) {
+        const APP = this.APP;
+        const ds = APP.tsDatasetId ? APP.projectManager?.getDataset(APP.tsDatasetId) : null;
+        if (ds) ds.visualization.renderMode = mode;
+        // Update the dropdown via ControlPanel's control registry
+        const ctrl = APP.controlPanel?.controls?.get('Interpolation');
+        if (ctrl?.update) ctrl.update(mode);
     }
 
     /* ================================================================
@@ -1131,6 +1437,7 @@ export class DataAnalysisPanel {
                 alpha: sting === this._draggingSting ? 1.0 : 0.6,
                 name: sting.name,
                 unit: sting.unit,
+                depthRange: sting.depthRange || null,
             });
         }
 
@@ -1186,11 +1493,18 @@ export class DataAnalysisPanel {
         ctx.fillText(formatValue(globalMin, displayUnit), pad.left - 4, pad.top + gh);
         ctx.fillText(formatValue((globalMax + globalMin) / 2, displayUnit), pad.left - 4, pad.top + gh / 2 + 3);
 
-        // X-axis labels
+        // X-axis labels — use physical depth range if available from any sting
+        const dr = allSets[0]?.depthRange;
         ctx.textAlign = 'center';
-        ctx.fillText('0', pad.left, h - 4);
-        ctx.fillText('depth', pad.left + gw / 2, h - 4);
-        ctx.fillText('1', pad.left + gw, h - 4);
+        if (dr) {
+            ctx.fillText(`${dr.min}${dr.unit}`, pad.left, h - 4);
+            ctx.fillText('depth', pad.left + gw / 2, h - 4);
+            ctx.fillText(`${dr.max}${dr.unit}`, pad.left + gw, h - 4);
+        } else {
+            ctx.fillText('0', pad.left, h - 4);
+            ctx.fillText('depth', pad.left + gw / 2, h - 4);
+            ctx.fillText('1', pad.left + gw, h - 4);
+        }
 
         // Grid lines
         ctx.strokeStyle = 'rgba(79,195,247,0.1)';
@@ -1215,9 +1529,10 @@ export class DataAnalysisPanel {
 
         // Draw each data set
         for (const set of allSets) {
-            const { samples, color, alpha, name, unit } = set;
+            const { samples, color, alpha, name, unit, depthRange } = set;
             const gradTex = this.APP?.gradientTexture;
-            const useGradient = !color && gradTex;
+            // Use gradient for: live hover (color===null), drag, or TS stings (always gradient)
+            const useGradient = (!color || depthRange) && gradTex;
 
             ctx.globalAlpha = alpha;
 
@@ -1225,8 +1540,11 @@ export class DataAnalysisPanel {
             let lastX = 0,
                 lastY = 0;
 
+            // Stepped mode for TS datasets when linear interpolation is off
+            const stepped = depthRange && !this._tsLinearInterp;
+
             if (useGradient && samples.length > 1) {
-                // Gradient-colored segments (live hover)
+                // Gradient-colored segments
                 for (let i = 0; i < samples.length - 1; i++) {
                     const s0 = samples[i];
                     const s1 = samples[i + 1];
@@ -1240,7 +1558,10 @@ export class DataAnalysisPanel {
                     ctx.lineWidth = 2;
                     ctx.beginPath();
                     ctx.moveTo(x0, y0);
-                    ctx.lineTo(x1, y1);
+                    if (stepped) {
+                        ctx.lineTo(x1, y0);
+                        ctx.lineTo(x1, y1);
+                    } else ctx.lineTo(x1, y1);
                     ctx.stroke();
                     lastX = x1;
                     lastY = y1;
@@ -1255,9 +1576,13 @@ export class DataAnalysisPanel {
                     const x = pad.left + s.depth * gw;
                     const y = pad.top + gh - ((s.value - globalMin) / valRange) * gh;
                     if (i === 0) ctx.moveTo(x, y);
-                    else ctx.lineTo(x, y);
+                    else if (stepped) {
+                        ctx.lineTo(x, prevY);
+                        ctx.lineTo(x, y);
+                    } else ctx.lineTo(x, y);
                     lastX = x;
                     lastY = y;
+                    var prevY = y;
                 }
                 ctx.stroke();
             }
@@ -1278,6 +1603,525 @@ export class DataAnalysisPanel {
     }
 
     /* ================================================================
+     * Collapsible Folder Helper
+     * ================================================================ */
+
+    _createFolder(title, parent, expanded = true) {
+        const folder = document.createElement('div');
+        folder.style.cssText = 'flex-shrink:0;';
+
+        const hdr = document.createElement('div');
+        hdr.style.cssText = `
+            display:flex; align-items:center; gap:6px;
+            padding:5px 10px; cursor:pointer;
+            background:rgba(30,30,50,0.6);
+            border-bottom:1px solid #333355;
+            user-select:none;
+        `;
+        const arrow = document.createElement('span');
+        arrow.textContent = '\u25BE';
+        arrow.style.cssText = 'color:#4fc3f7; font-size:10px; transition:transform 0.15s; display:inline-block;';
+        if (!expanded) arrow.style.transform = 'rotate(-90deg)';
+        const label = document.createElement('span');
+        label.textContent = title;
+        label.style.cssText = 'color:#aab; font-size:11px; font-weight:bold; letter-spacing:0.3px;';
+        hdr.appendChild(arrow);
+        hdr.appendChild(label);
+
+        const content = document.createElement('div');
+        if (!expanded) content.style.display = 'none';
+
+        hdr.addEventListener('click', () => {
+            const hidden = content.style.display === 'none';
+            content.style.display = hidden ? '' : 'none';
+            arrow.style.transform = hidden ? '' : 'rotate(-90deg)';
+            if (hidden) {
+                setTimeout(() => {
+                    this._resizeCanvas();
+                    this._resizeMHWCanvas();
+                }, 30);
+            }
+        });
+
+        folder.appendChild(hdr);
+        folder.appendChild(content);
+        parent.appendChild(folder);
+        return { folder, content, arrow };
+    }
+
+    /* ================================================================
+     * Canvas Resize Handles
+     * ================================================================ */
+
+    /**
+     * Wrap a canvas element with top/bottom drag handles for vertical resizing.
+     * @param {HTMLCanvasElement} canvas - The canvas to wrap
+     * @param {number} minH - Minimum height in px
+     * @param {number} maxH - Maximum height in px
+     * @returns {HTMLDivElement} Wrapper element to insert into the DOM
+     */
+    _wrapWithResizeHandles(canvas, minH, maxH) {
+        const wrapper = document.createElement('div');
+        wrapper.style.cssText = 'position:relative;';
+
+        const makeHandle = (isTop) => {
+            const h = document.createElement('div');
+            h.style.cssText = `
+                height:5px; cursor:ns-resize; background:transparent;
+                transition:background 0.12s;
+            `;
+            h.addEventListener('mouseenter', () => {
+                if (!h._dragging) h.style.background = 'rgba(79,195,247,0.25)';
+            });
+            h.addEventListener('mouseleave', () => {
+                if (!h._dragging) h.style.background = 'transparent';
+            });
+
+            h.addEventListener('mousedown', (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                h._dragging = true;
+                h.style.background = 'rgba(79,195,247,0.4)';
+                const startY = e.clientY;
+                const startH = canvas.getBoundingClientRect().height;
+
+                const onMove = (ev) => {
+                    const dy = ev.clientY - startY;
+                    const newH = isTop
+                        ? Math.max(minH, Math.min(maxH, startH - dy))
+                        : Math.max(minH, Math.min(maxH, startH + dy));
+                    canvas.style.height = newH + 'px';
+                };
+                const onUp = () => {
+                    h._dragging = false;
+                    h.style.background = 'transparent';
+                    document.removeEventListener('mousemove', onMove);
+                    document.removeEventListener('mouseup', onUp);
+                };
+                document.addEventListener('mousemove', onMove);
+                document.addEventListener('mouseup', onUp);
+            });
+            return h;
+        };
+
+        wrapper.appendChild(makeHandle(true));
+        wrapper.appendChild(canvas);
+        wrapper.appendChild(makeHandle(false));
+        return wrapper;
+    }
+
+    /* ================================================================
+     * Marine Heat Waves Section
+     * ================================================================ */
+
+    _buildMHWSection(body) {
+        const mhwFolder = this._createFolder('Marine Heat Waves', body, true);
+        const mc = mhwFolder.content;
+
+        // Depth selector row
+        const depthBar = document.createElement('div');
+        depthBar.style.cssText = `
+            display:flex; align-items:center; gap:6px;
+            padding:5px 10px;
+            background:rgba(20,20,35,0.5);
+            border-bottom:1px solid #333355;
+        `;
+        const depthLabel = document.createElement('span');
+        depthLabel.style.cssText = 'color:#888; font-size:10px;';
+        depthLabel.textContent = 'Depth:';
+        depthBar.appendChild(depthLabel);
+
+        const depthSelect = document.createElement('select');
+        depthSelect.style.cssText = `
+            background:rgba(15,15,25,0.9); border:1px solid #4fc3f7;
+            color:#ccc; border-radius:3px; padding:2px 6px;
+            font-family:inherit; font-size:10px;
+            cursor:pointer; flex:1;
+        `;
+        depthSelect.innerHTML = `
+            <option value="avg">All Depths (Average)</option>
+            <option value="0">\u22125 m</option>
+            <option value="1">\u221210 m</option>
+            <option value="2">\u221215 m</option>
+            <option value="3">\u221220 m</option>
+        `;
+        depthBar.appendChild(depthSelect);
+        mc.appendChild(depthBar);
+        this._mhwDepthSelect = depthSelect;
+        depthSelect.addEventListener('change', () => this._drawMHWGraph());
+
+        // MHW Canvas
+        const mhwCanvas = document.createElement('canvas');
+        mhwCanvas.style.cssText = 'display:block; width:100%; height:200px;';
+        mc.appendChild(this._wrapWithResizeHandles(mhwCanvas, 80, 500));
+        this._mhwCanvas = mhwCanvas;
+        this._mhwCtx = mhwCanvas.getContext('2d');
+
+        this._mhwResizeObserver = new ResizeObserver(() => this._resizeMHWCanvas());
+        this._mhwResizeObserver.observe(mhwCanvas);
+
+        // Stats readout
+        const stats = document.createElement('div');
+        stats.style.cssText = `
+            padding:4px 10px;
+            border-top:1px solid #333355;
+            background:rgba(20,20,35,0.5);
+            font-size:10px; color:#888;
+            flex-shrink:0;
+        `;
+        stats.textContent = 'No data loaded';
+        mc.appendChild(stats);
+        this._mhwStats = stats;
+    }
+
+    _resizeMHWCanvas() {
+        if (!this._mhwCanvas || this.element.style.display === 'none') return;
+        const rect = this._mhwCanvas.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) return;
+        const dpr = window.devicePixelRatio || 1;
+        this._mhwCanvas.width = rect.width * dpr;
+        this._mhwCanvas.height = rect.height * dpr;
+        this._mhwCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        this._drawMHWGraph();
+    }
+
+    /**
+     * Extract temperature time series for a given depth (or averaged) across all TS periods.
+     * @param {number|string} depthIdx - Depth index (0-3) or 'avg' for all-depth average
+     * @returns {Array<{epoch:number, temp:number, periodIdx:number}>}
+     */
+    _extractTimeSeries(depthIdx) {
+        const APP = this.APP;
+        const periods = APP._tsPeriods;
+        const meta = APP._tsMeta;
+        if (!periods?.length || !meta) return [];
+
+        const nD = meta.numDepths;
+        const normMin = meta.temperature?.normMin ?? 0;
+        const normMax = meta.temperature?.normMax ?? 1;
+        const series = [];
+
+        for (let p = 0; p < periods.length; p++) {
+            const period = periods[p];
+            const pm = period.meta;
+            const data = period.data;
+            if (!data) continue;
+
+            const fc = pm.frameCount;
+            const epochStep = fc > 1 ? (pm.lastEpoch - pm.firstEpoch) / (fc - 1) : 0;
+
+            for (let f = 0; f < fc; f++) {
+                let norm;
+                if (depthIdx === 'avg') {
+                    let sum = 0,
+                        count = 0;
+                    for (let d = 0; d < nD; d++) {
+                        const v = data[f * nD + d];
+                        if (isFinite(v)) {
+                            sum += v;
+                            count++;
+                        }
+                    }
+                    norm = count > 0 ? sum / count : NaN;
+                } else {
+                    norm = data[f * nD + depthIdx];
+                }
+                if (!isFinite(norm)) continue;
+
+                const temp = normMin + norm * (normMax - normMin);
+                const epoch = pm.firstEpoch + f * epochStep;
+                series.push({ epoch, temp, periodIdx: p });
+            }
+        }
+        return series;
+    }
+
+    /**
+     * Detect Marine Heat Wave events from a temperature time series.
+     * MHW = temperature ≥ 90th percentile for ≥5 consecutive days (Hobday et al. 2016).
+     * @param {Array} series - Output from _extractTimeSeries
+     * @returns {{threshold:number, mean:number, events:Array}}
+     */
+    _detectMHW(series) {
+        if (series.length < 120) return { threshold: NaN, mean: NaN, events: [] };
+
+        const sorted = series
+            .map((s) => s.temp)
+            .slice()
+            .sort((a, b) => a - b);
+        const mean = sorted.reduce((s, t) => s + t, 0) / sorted.length;
+        const threshold = sorted[Math.floor(sorted.length * 0.9)];
+
+        const events = [];
+        let cur = null;
+
+        for (let i = 0; i < series.length; i++) {
+            const { epoch, temp, periodIdx } = series[i];
+            if (temp >= threshold) {
+                if (!cur || cur.periodIdx !== periodIdx) {
+                    if (cur && cur.endEpoch - cur.startEpoch >= 5 * 86400) events.push(cur);
+                    cur = { startEpoch: epoch, endEpoch: epoch, peakTemp: temp, periodIdx };
+                } else {
+                    cur.endEpoch = epoch;
+                    cur.peakTemp = Math.max(cur.peakTemp, temp);
+                }
+            } else {
+                if (cur) {
+                    if (cur.endEpoch - cur.startEpoch >= 5 * 86400) events.push(cur);
+                    cur = null;
+                }
+            }
+        }
+        if (cur && cur.endEpoch - cur.startEpoch >= 5 * 86400) events.push(cur);
+
+        return { threshold, mean, events };
+    }
+
+    /**
+     * Draw the MHW time-series graph: temperature vs time with MHW events highlighted.
+     */
+    _drawMHWGraph() {
+        const ctx = this._mhwCtx;
+        const canvas = this._mhwCanvas;
+        if (!ctx || !canvas) return;
+
+        const dpr = window.devicePixelRatio || 1;
+        const w = canvas.width / dpr;
+        const h = canvas.height / dpr;
+        if (w <= 0 || h <= 0) return;
+
+        ctx.clearRect(0, 0, w, h);
+
+        // Extract time series
+        const depthVal = this._mhwDepthSelect?.value || 'avg';
+        const depthIdx = depthVal === 'avg' ? 'avg' : parseInt(depthVal);
+        const series = this._extractTimeSeries(depthIdx);
+
+        if (series.length === 0) {
+            ctx.fillStyle = '#555';
+            ctx.font = '11px Play, monospace';
+            ctx.textAlign = 'center';
+            ctx.fillText('No TS data available', w / 2, h / 2);
+            if (this._mhwStats) this._mhwStats.textContent = 'No data loaded';
+            return;
+        }
+
+        // Detect MHW
+        const { threshold, mean, events } = this._detectMHW(series);
+
+        // Graph layout
+        const pad = { left: 42, right: 8, top: 14, bottom: 30 };
+        const gw = w - pad.left - pad.right;
+        const gh = h - pad.top - pad.bottom;
+
+        const epochMin = series[0].epoch;
+        const epochMax = series[series.length - 1].epoch;
+        const epochRange = epochMax - epochMin || 1;
+
+        let tempMin = Infinity,
+            tempMax = -Infinity;
+        for (const s of series) {
+            tempMin = Math.min(tempMin, s.temp);
+            tempMax = Math.max(tempMax, s.temp);
+        }
+        const tempPad = (tempMax - tempMin) * 0.08 || 1;
+        tempMin -= tempPad;
+        tempMax += tempPad;
+        const tempRange = tempMax - tempMin;
+
+        const toX = (epoch) => pad.left + ((epoch - epochMin) / epochRange) * gw;
+        const toY = (temp) => pad.top + gh - ((temp - tempMin) / tempRange) * gh;
+
+        // ── MHW highlight regions (behind curve) ──
+        if (events.length > 0) {
+            ctx.fillStyle = 'rgba(255, 60, 60, 0.15)';
+            for (const ev of events) {
+                const x1 = toX(ev.startEpoch);
+                const x2 = toX(ev.endEpoch);
+                ctx.fillRect(x1, pad.top, Math.max(x2 - x1, 2), gh);
+            }
+            ctx.fillStyle = 'rgba(255, 80, 80, 0.6)';
+            for (const ev of events) {
+                const x1 = toX(ev.startEpoch);
+                const x2 = toX(ev.endEpoch);
+                ctx.fillRect(x1, pad.top, Math.max(x2 - x1, 2), 3);
+            }
+        }
+
+        // ── Grid ──
+        ctx.strokeStyle = 'rgba(79,195,247,0.08)';
+        ctx.setLineDash([2, 3]);
+        ctx.lineWidth = 0.5;
+        for (let i = 0; i <= 4; i++) {
+            const y = pad.top + (gh * i) / 4;
+            ctx.beginPath();
+            ctx.moveTo(pad.left, y);
+            ctx.lineTo(pad.left + gw, y);
+            ctx.stroke();
+        }
+        ctx.setLineDash([]);
+
+        // ── Mean line ──
+        if (isFinite(mean)) {
+            const yM = toY(mean);
+            ctx.strokeStyle = 'rgba(150,150,180,0.5)';
+            ctx.setLineDash([4, 4]);
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(pad.left, yM);
+            ctx.lineTo(pad.left + gw, yM);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.fillStyle = '#888';
+            ctx.font = '8px Play, monospace';
+            ctx.textAlign = 'left';
+            ctx.fillText('mean', pad.left + 2, yM - 3);
+        }
+
+        // ── P90 threshold line ──
+        if (isFinite(threshold)) {
+            const yT = toY(threshold);
+            ctx.strokeStyle = 'rgba(255,80,80,0.6)';
+            ctx.setLineDash([6, 3]);
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(pad.left, yT);
+            ctx.lineTo(pad.left + gw, yT);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.fillStyle = '#ff8a80';
+            ctx.font = '8px Play, monospace';
+            ctx.textAlign = 'left';
+            ctx.fillText(`P90 ${threshold.toFixed(1)}\u00b0C`, pad.left + 2, yT - 3);
+        }
+
+        // ── Temperature curve (binned for performance) ──
+        const numBins = Math.max(1, Math.ceil(gw));
+        const bins = [];
+        for (let i = 0; i < numBins; i++) bins.push({ sum: 0, count: 0, min: Infinity, max: -Infinity });
+
+        for (const s of series) {
+            const px = Math.min(
+                numBins - 1,
+                Math.max(0, Math.floor(((s.epoch - epochMin) / epochRange) * (numBins - 1)))
+            );
+            bins[px].sum += s.temp;
+            bins[px].count++;
+            bins[px].min = Math.min(bins[px].min, s.temp);
+            bins[px].max = Math.max(bins[px].max, s.temp);
+        }
+
+        // Min/max range fill
+        ctx.beginPath();
+        let started = false;
+        for (let i = 0; i < numBins; i++) {
+            if (bins[i].count === 0) {
+                started = false;
+                continue;
+            }
+            const x = pad.left + i;
+            if (!started) {
+                ctx.moveTo(x, toY(bins[i].max));
+                started = true;
+            } else ctx.lineTo(x, toY(bins[i].max));
+        }
+        for (let i = numBins - 1; i >= 0; i--) {
+            if (bins[i].count === 0) continue;
+            ctx.lineTo(pad.left + i, toY(bins[i].min));
+        }
+        ctx.closePath();
+        ctx.fillStyle = 'rgba(79,195,247,0.08)';
+        ctx.fill();
+
+        // Average curve
+        ctx.beginPath();
+        started = false;
+        for (let i = 0; i < numBins; i++) {
+            if (bins[i].count === 0) {
+                started = false;
+                continue;
+            }
+            const x = pad.left + i;
+            const y = toY(bins[i].sum / bins[i].count);
+            if (!started) {
+                ctx.moveTo(x, y);
+                started = true;
+            } else ctx.lineTo(x, y);
+        }
+        ctx.strokeStyle = '#4fc3f7';
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+
+        // ── Y-axis labels ──
+        ctx.fillStyle = '#666';
+        ctx.font = '9px Play, monospace';
+        ctx.textAlign = 'right';
+        ctx.fillText(`${tempMax.toFixed(1)}\u00b0`, pad.left - 4, pad.top + 8);
+        ctx.fillText(`${tempMin.toFixed(1)}\u00b0`, pad.left - 4, pad.top + gh);
+        ctx.fillText(`${((tempMax + tempMin) / 2).toFixed(1)}\u00b0`, pad.left - 4, pad.top + gh / 2 + 3);
+
+        // ── X-axis labels (years) ──
+        ctx.fillStyle = '#666';
+        ctx.font = '9px Play, monospace';
+        ctx.textAlign = 'center';
+        const startYear = new Date(epochMin * 1000).getFullYear();
+        const endYear = new Date(epochMax * 1000).getFullYear();
+        for (let yr = startYear; yr <= endYear + 1; yr++) {
+            const yrEpoch = new Date(yr, 0, 1).getTime() / 1000;
+            if (yrEpoch < epochMin || yrEpoch > epochMax) continue;
+            const x = toX(yrEpoch);
+            ctx.fillText(String(yr), x, h - pad.bottom / 2 + 6);
+            ctx.strokeStyle = 'rgba(79,195,247,0.15)';
+            ctx.lineWidth = 0.5;
+            ctx.beginPath();
+            ctx.moveTo(x, pad.top);
+            ctx.lineTo(x, pad.top + gh);
+            ctx.stroke();
+        }
+
+        // ── Period gap markers ──
+        const periods = this.APP._tsPeriods;
+        if (periods) {
+            ctx.strokeStyle = 'rgba(255,255,255,0.1)';
+            ctx.setLineDash([2, 4]);
+            ctx.lineWidth = 0.5;
+            for (let p = 1; p < periods.length; p++) {
+                const gap = periods[p].meta.firstEpoch - periods[p - 1].meta.lastEpoch;
+                if (gap > 3600) {
+                    const mid = (periods[p - 1].meta.lastEpoch + periods[p].meta.firstEpoch) / 2;
+                    const x = toX(mid);
+                    ctx.beginPath();
+                    ctx.moveTo(x, pad.top);
+                    ctx.lineTo(x, pad.top + gh);
+                    ctx.stroke();
+                }
+            }
+            ctx.setLineDash([]);
+        }
+
+        // ── Stats readout ──
+        if (this._mhwStats) {
+            const depths = this.APP._tsMeta?.depths;
+            const depthStr = depthVal === 'avg' ? 'all depths' : `\u2212${depths?.[depthIdx] || '?'}m`;
+            const evStr =
+                events.length === 0
+                    ? 'No MHW detected'
+                    : `${events.length} MHW event${events.length > 1 ? 's' : ''} (\u22655 days above P90)`;
+            let peakStr = '';
+            if (events.length > 0) {
+                const peak = Math.max(...events.map((e) => e.peakTemp));
+                peakStr = ` | Peak: ${peak.toFixed(1)}\u00b0C`;
+            }
+            this._mhwStats.textContent = `${depthStr}: ${evStr}${peakStr}`;
+        }
+    }
+
+    /** Public API — refresh MHW analysis (call after TS data loads) */
+    updateMHW() {
+        this._resizeMHWCanvas();
+    }
+
+    /* ================================================================
      * Cleanup
      * ================================================================ */
 
@@ -1285,6 +2129,7 @@ export class DataAnalysisPanel {
         if (this._active) this._toggleProbe();
         this.clearStings();
         if (this._resizeObserver) this._resizeObserver.disconnect();
+        if (this._mhwResizeObserver) this._mhwResizeObserver.disconnect();
         if (this._stingGroup && this.APP?.scene) {
             this.APP.scene.remove(this._stingGroup);
         }

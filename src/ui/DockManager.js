@@ -140,7 +140,7 @@ export class DockManager {
         for (const [, entry] of this.panels) {
             if (entry.edge === edge) {
                 const el = entry.panel.panelElement;
-                if (el && el.style.display !== 'none') {
+                if (el && el.style.display !== 'none' && !el.dataset.dockMinimized) {
                     result.push(entry);
                 }
             }
@@ -158,7 +158,7 @@ export class DockManager {
         const occ = { left: 0, right: 0, top: MENU_BAR_HEIGHT, bottom: STATUS_BAR_HEIGHT };
         for (const [, entry] of this.panels) {
             const el = entry.panel.panelElement;
-            if (!entry.edge || !el || el.style.display === 'none') continue;
+            if (!entry.edge || !el || el.style.display === 'none' || el.dataset.dockMinimized) continue;
             if (entry.edge === 'left') occ.left += entry.panel.dockWidth || 300;
             if (entry.edge === 'right') occ.right += entry.panel.dockWidth || 300;
             if (entry.edge === 'top') occ.top += entry.panel.dockHeight || 200;
