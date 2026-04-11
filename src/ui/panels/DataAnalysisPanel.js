@@ -1845,15 +1845,15 @@ export class DataAnalysisPanel {
     _detectMHW(series) {
         if (series.length < 120) return { threshold: NaN, mean: NaN, events: [] };
 
-        const sorted = series
-            .map((s) => s.temp)
-            .slice()
-            .sort((a, b) => a - b);
+        const sorted = series.map((s) => s.temp).sort((a, b) => a - b);
         const mean = sorted.reduce((s, t) => s + t, 0) / sorted.length;
         const threshold = sorted[Math.floor(sorted.length * 0.9)];
 
+        // Hobday et al. 2016: ≥5 days above P90, gaps ≤2 days tolerated
+        const GAP_TOLERANCE = 2 * 86400; // 2 days in seconds
         const events = [];
         let cur = null;
+        let gapStart = 0; // epoch when current below-threshold gap began
 
         for (let i = 0; i < series.length; i++) {
             const { epoch, temp, periodIdx } = series[i];
@@ -1865,11 +1865,19 @@ export class DataAnalysisPanel {
                     cur.endEpoch = epoch;
                     cur.peakTemp = Math.max(cur.peakTemp, temp);
                 }
-            } else {
-                if (cur) {
+                gapStart = 0;
+            } else if (cur && cur.periodIdx === periodIdx) {
+                // Below threshold — tolerate gaps ≤2 days
+                if (!gapStart) gapStart = epoch;
+                if (epoch - gapStart > GAP_TOLERANCE) {
                     if (cur.endEpoch - cur.startEpoch >= 5 * 86400) events.push(cur);
                     cur = null;
+                    gapStart = 0;
                 }
+            } else {
+                if (cur && cur.endEpoch - cur.startEpoch >= 5 * 86400) events.push(cur);
+                cur = null;
+                gapStart = 0;
             }
         }
         if (cur && cur.endEpoch - cur.startEpoch >= 5 * 86400) events.push(cur);
