@@ -5166,6 +5166,9 @@
             // Keep S-111 arrows at constant screen-space size (must track camera zoom)
             updateS111Positions();
 
+            // Keep TS station meshes synced with viewport (same per-frame pattern as S-111)
+            updateTSPosition();
+
             // Keep tracking arrows at constant screen-space size when in arrow mode
             if (APP.trackingRenderer?.arrowMode) APP.trackingRenderer.refreshArrows();
 
