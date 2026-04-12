@@ -2340,10 +2340,14 @@
             const lonRange = lonMax - lonMin, latRange = latMax - latMin;
             if (lonRange <= 0 || latRange <= 0) return;
 
+            // Use actual mesh scale (geo-aspect-corrected), not constant VOLUME_SCALE
+            const msX = APP.volumeRenderer?.meshPlanar?.scale?.x || (APP.VOLUME_SCALE?.x || 1);
+            const msZ = APP.volumeRenderer?.meshPlanar?.scale?.y || (APP.VOLUME_SCALE?.z || 0.5);
+
             const normX = (st.meta.station.lon - lonMin) / lonRange;
             const normY = (latMax - st.meta.station.lat) / latRange;
-            const sceneX = (normX - 0.5) * (APP.VOLUME_SCALE?.x || 1);
-            const sceneZ = (normY - 0.5) * (APP.VOLUME_SCALE?.z || 0.5);
+            const sceneX = (normX - 0.5) * msX;
+            const sceneZ = (normY - 0.5) * msZ;
 
             const volY = APP.VOLUME_SCALE?.y || 0.5;
             const baseHeight = ((st.meta.station.seafloorDepth || 20.9) / 2815000) * volY;
