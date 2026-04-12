@@ -221,6 +221,7 @@ Automated tests verify structural correctness (folders, controls, panels exist w
 - **Multi-station registry**: `_tsStations[datasetId]` holds per-station state (meta, periods, mesh, material, texture, heightExag). `_switchTSStation(datasetId)` swaps active-station pointers. `_loadTSStation(jsonFile)` loads any station generically.
 - **Converters**: `tools/ts_convert.py` (La Spezia XLS), `tools/ts_convert_malta.py` (Malta CSV), `tools/ts_convert_cyprus.py` (Cyprus XLS/XLSX), `tools/ts_convert_turkey.py` (Turkey French HOBO CSV)
 - **10 stations**: Italy (La Spezia), Cyprus (Cavo Greco), Malta (Qawra, Marsalforn, Qbajjar), Turkey (Ayvalik, Bodrum, Gokceada, Keldag, Saros) — `data/TS/converted/`
+- **Per-frame position sync**: `updateTSPosition()` called every frame in animation loop (same pattern as S-111's `updateS111Positions()`), ensuring stations stay at correct geographic positions through all viewport changes (keyboard pan/zoom, mouse, programmatic)
 - Active station ID: `APP.tsDatasetId`, periods: `APP._tsPeriods`, metadata: `APP._tsMeta`, completion flag: `APP._tsLoadComplete`
 
 ## Tracking Arrow Mode
