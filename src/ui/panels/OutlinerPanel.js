@@ -603,7 +603,6 @@ export class OutlinerPanel {
                 return 'dataspec-default';
             },
             activate: (event, data) => {
-                // Node activated (clicked) — skip sub-nodes (metadata, country, individual, S-111 children)
                 const node = data.node;
                 const d = node.data;
                 if (d.isTSPeriod && d.periodIdx != null) {
@@ -611,6 +610,11 @@ export class OutlinerPanel {
                     if (window.APP?.setTSActivePeriod) {
                         window.APP.setTSActivePeriod(d.datasetId, d.periodIdx);
                     }
+                } else if (d.isGroup || d.isCountryFolder) {
+                    // Group or sub-group clicked — activate group with resolved children
+                    const childIds = self._resolveChildDatasetIds(node);
+                    const groupKey = d.groupKey || node.title;
+                    projectManager.setActiveGroup(groupKey, childIds);
                 } else if (
                     d.datasetId &&
                     !d.isMetadata &&
@@ -619,8 +623,7 @@ export class OutlinerPanel {
                     !d.isS111Tier &&
                     !d.isS111Period &&
                     !d.isS111Layer &&
-                    !d.isTSPeriod &&
-                    !d.isCountryFolder
+                    !d.isTSPeriod
                 ) {
                     self._onDatasetSelected(d.datasetId);
                 }
@@ -638,9 +641,6 @@ export class OutlinerPanel {
                     $span.addClass('outliner-metadata-node');
                     return;
                 }
-
-                // ── Group folders: no buttons ──
-                if (d.isGroup) return;
 
                 // ── Helper: create eye toggle ──
                 const makeEye = (visible, title, onClick) => {
@@ -668,7 +668,10 @@ export class OutlinerPanel {
                 // ── Determine node type and add appropriate buttons ──
                 const $title = $span.find('.fancytree-title');
 
-                if (d.isCountry) {
+                if (d.isGroup || d.isCountryFolder) {
+                    const vis = self._getGroupVisibility(node);
+                    $title.after(makeEye(vis, 'Toggle group visibility', () => self._toggleGroupVisibility(node)));
+                } else if (d.isCountry) {
                     const vis = d.visible !== false;
                     $title.after(
                         makeEye(vis, 'Toggle country', () => self._toggleCountryVisibility(d.datasetId, d.country))
@@ -700,8 +703,6 @@ export class OutlinerPanel {
                     );
                 } else if (d.isTSPeriod) {
                     // TS period — clickable only, no toggle buttons
-                } else if (d.isCountryFolder) {
-                    // Country folder — no toggle buttons
                 } else if (d.datasetId) {
                     // Dataset-level node (root folder): trash + eye
                     const dataset = projectManager.getDataset(d.datasetId);
@@ -1028,7 +1029,9 @@ export class OutlinerPanel {
             'CNES / NASA': 'satellite',
             'CIESM C1': 'globe',
             'CIESM HMS': 'bird',
-            'IHO S-100': 'anchor',
+            'IHO S-111': 'anchor',
+            'IHO S-102': 'anchor',
+            'IHO S-104': 'anchor',
             'CIESM Tropical Signals': 'palm',
         };
         const grouped = [];
@@ -1043,7 +1046,7 @@ export class OutlinerPanel {
                         key: `_group_${g}`,
                         expanded: true,
                         folder: true,
-                        data: { isGroup: true, groupIcon: GROUP_ICONS[g] || null },
+                        data: { isGroup: true, groupKey: g, groupIcon: GROUP_ICONS[g] || null },
                         children: [],
                     };
                     grouped.push(groupMap[g]);
@@ -1073,7 +1076,11 @@ export class OutlinerPanel {
                             key: `${grp.key}_country_${country}`,
                             expanded: true,
                             folder: true,
-                            data: { isCountryFolder: true, countryCode: COUNTRY_CODES[country] || null },
+                            data: {
+                                isCountryFolder: true,
+                                countryCode: COUNTRY_CODES[country] || null,
+                                groupKey: `${grp.data.groupKey}/${country}`,
+                            },
                             children: [],
                         };
                         newChildren.push(countryMap[country]);
@@ -1087,6 +1094,69 @@ export class OutlinerPanel {
         }
 
         return grouped;
+    }
+
+    /**
+     * Resolve all dataset IDs under a tree node (recursively)
+     * @param {Object} node - Fancytree node
+     * @returns {string[]} Deduplicated dataset IDs
+     * @private
+     */
+    _resolveChildDatasetIds(node) {
+        const ids = new Set();
+        const collect = (n) => {
+            if (n.children) {
+                for (const child of n.children) {
+                    if (child.data.datasetId) ids.add(child.data.datasetId);
+                    collect(child);
+                }
+            }
+        };
+        collect(node);
+        return [...ids];
+    }
+
+    /**
+     * Determine tri-state visibility for a group/sub-group node.
+     * Returns true if all children visible, false if all hidden.
+     * @param {Object} node - Fancytree group node
+     * @returns {boolean} true = all visible, false = any hidden
+     * @private
+     */
+    _getGroupVisibility(node) {
+        const childIds = this._resolveChildDatasetIds(node);
+        if (childIds.length === 0) return false;
+        return childIds.every((id) => {
+            const ds = projectManager.getDataset(id);
+            return ds ? ds.visualization.visible : false;
+        });
+    }
+
+    /**
+     * Toggle visibility for all datasets under a group/sub-group node.
+     * Tri-state: mixed → all ON, all ON → all OFF, all OFF → all ON.
+     * @param {Object} node - Fancytree group node
+     * @private
+     */
+    _toggleGroupVisibility(node) {
+        const childIds = this._resolveChildDatasetIds(node);
+        if (childIds.length === 0) return;
+
+        // Tri-state: mixed/all-off → all ON, all ON → all OFF
+        const newVisible = !this._getGroupVisibility(node);
+
+        for (const id of childIds) {
+            const ds = projectManager.getDataset(id);
+            if (ds && ds.visualization.visible !== newVisible) {
+                ds.setVisible(newVisible);
+            }
+        }
+
+        // Re-render group + children to update eye icons
+        node.render(true);
+        node.visit((child) => child.render(true));
+
+        log.info(`Group visibility toggled: ${node.title} → ${newVisible} (${childIds.length} datasets)`);
     }
 
     /**
@@ -1420,6 +1490,23 @@ export class OutlinerPanel {
         eventBus.on(ProjectEvents.ACTIVE_DATASET_CHANGED, ({ datasetId }) => {
             this._setActiveNode(datasetId);
         });
+        eventBus.on(ProjectEvents.ACTIVE_GROUP_CHANGED, ({ groupKey }) => {
+            // Set group node as active (highlight) — key format: _group_<name>
+            if (this.fancytree) {
+                const node = this.fancytree.getNodeByKey(`_group_${groupKey}`);
+                if (node) {
+                    node.setActive(true);
+                } else {
+                    // Try country-folder key format for sub-groups
+                    this.fancytree.visit((n) => {
+                        if (n.data.groupKey === groupKey) {
+                            n.setActive(true);
+                            return false; // stop
+                        }
+                    });
+                }
+            }
+        });
 
         // Keyboard shortcut for filtering (when panel is visible)
         this.searchInput.addEventListener('keydown', (e) => {
@@ -1502,6 +1589,14 @@ export class OutlinerPanel {
                 const node = this.fancytree.getNodeByKey(datasetId);
                 if (node) {
                     node.render(true);
+                    // Re-render parent group/countryFolder nodes so tri-state eye icon updates
+                    let parent = node.parent;
+                    while (parent && !parent.isRootNode()) {
+                        if (parent.data.isGroup || parent.data.isCountryFolder) {
+                            parent.render(true);
+                        }
+                        parent = parent.parent;
+                    }
                 }
             } else {
                 this._refreshTree();

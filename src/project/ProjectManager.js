@@ -25,7 +25,8 @@ export const ProjectEvents = {
     DATASET_ADDED: 'project:dataset:added',
     DATASET_REMOVED: 'project:dataset:removed',
     DATASET_SELECTED: 'project:dataset:selected',
-    ACTIVE_DATASET_CHANGED: 'project:activeDataset:changed'
+    ACTIVE_DATASET_CHANGED: 'project:activeDataset:changed',
+    ACTIVE_GROUP_CHANGED: 'project:activeGroup:changed',
 };
 
 /**
@@ -46,7 +47,7 @@ class ProjectManager {
             author: '',
             created: new Date().toISOString(),
             modified: new Date().toISOString(),
-            thumbnail: null
+            thumbnail: null,
         };
 
         // Datasets (Map for O(1) lookup by ID)
@@ -54,6 +55,10 @@ class ProjectManager {
 
         // Active dataset ID
         this.activeDatasetId = null;
+
+        // Active group selection (mutually exclusive with activeDatasetId)
+        this.activeGroupId = null;
+        this.activeGroupChildren = [];
 
         // Project file path (null for unsaved projects)
         this.filePath = null;
@@ -66,12 +71,12 @@ class ProjectManager {
             camera: {
                 position: [2, 1.5, 2],
                 target: [0, 0, 0],
-                up: [0, 1, 0]
+                up: [0, 1, 0],
             },
             currentView: 'persp',
             isOrthographic: false,
             showCoastlines: true,
-            showGrid: true
+            showGrid: true,
         };
 
         // Callbacks for scene integration
@@ -98,13 +103,15 @@ class ProjectManager {
         log.info('Creating new project...');
 
         // Clear existing datasets
-        this.datasets.forEach(dataset => {
+        this.datasets.forEach((dataset) => {
             dataset.dispose();
         });
         this.datasets.clear();
 
         // Reset state
         this.activeDatasetId = null;
+        this.activeGroupId = null;
+        this.activeGroupChildren = [];
         this.filePath = null;
         this.isDirty = false;
 
@@ -115,7 +122,7 @@ class ProjectManager {
             author: '',
             created: new Date().toISOString(),
             modified: new Date().toISOString(),
-            thumbnail: null
+            thumbnail: null,
         };
 
         // Reset view
@@ -123,12 +130,12 @@ class ProjectManager {
             camera: {
                 position: [2, 1.5, 2],
                 target: [0, 0, 0],
-                up: [0, 1, 0]
+                up: [0, 1, 0],
             },
             currentView: 'persp',
             isOrthographic: false,
             showCoastlines: true,
-            showGrid: true
+            showGrid: true,
         };
 
         // Clear scene via callback
@@ -146,9 +153,7 @@ class ProjectManager {
      * @returns {Dataset} The added dataset
      */
     addDataset(datasetOrOptions) {
-        const dataset = datasetOrOptions instanceof Dataset
-            ? datasetOrOptions
-            : new Dataset(datasetOrOptions);
+        const dataset = datasetOrOptions instanceof Dataset ? datasetOrOptions : new Dataset(datasetOrOptions);
 
         // Attach history manager if not present
         if (!dataset.historyManager) {
@@ -200,7 +205,7 @@ class ProjectManager {
             if (this.activeDatasetId) {
                 eventBus.emit(ProjectEvents.ACTIVE_DATASET_CHANGED, {
                     datasetId: this.activeDatasetId,
-                    previousDatasetId: datasetId
+                    previousDatasetId: datasetId,
                 });
             }
         }
@@ -244,12 +249,41 @@ class ProjectManager {
         const previousId = this.activeDatasetId;
         this.activeDatasetId = datasetId;
 
+        // Clear group selection — dataset and group are mutually exclusive
+        this.activeGroupId = null;
+        this.activeGroupChildren = [];
+
         log.info(`Active dataset changed: ${datasetId}`);
         eventBus.emit(ProjectEvents.ACTIVE_DATASET_CHANGED, {
             datasetId,
-            previousDatasetId: previousId
+            previousDatasetId: previousId,
         });
         eventBus.emit(ProjectEvents.DATASET_SELECTED, { datasetId });
+
+        return true;
+    }
+
+    /**
+     * Set the active group (mutually exclusive with activeDatasetId)
+     * @param {string} groupKey - Group identifier (e.g. "IHO S-111")
+     * @param {string[]} childIds - Resolved dataset IDs in this group
+     * @returns {boolean} Whether activation was successful
+     */
+    setActiveGroup(groupKey, childIds) {
+        const previousGroupId = this.activeGroupId;
+        const previousDatasetId = this.activeDatasetId;
+
+        this.activeGroupId = groupKey;
+        this.activeGroupChildren = childIds || [];
+        this.activeDatasetId = null;
+
+        log.info(`Active group changed: ${groupKey} (${this.activeGroupChildren.length} children)`);
+        eventBus.emit(ProjectEvents.ACTIVE_GROUP_CHANGED, {
+            groupKey,
+            childIds: this.activeGroupChildren,
+            previousGroupId,
+            previousDatasetId,
+        });
 
         return true;
     }
@@ -336,7 +370,7 @@ class ProjectManager {
                     log.info(`Project loaded: ${file.name}`);
                     eventBus.emit(ProjectEvents.PROJECT_LOADED, {
                         filePath: file.name,
-                        project: this
+                        project: this,
                     });
 
                     resolve();
@@ -364,9 +398,9 @@ class ProjectManager {
             version: PROJECT_VERSION,
             prismVersion: PRISM_VERSION,
             metadata: { ...this.metadata },
-            datasets: this.getAllDatasets().map(ds => ds.serialize()),
+            datasets: this.getAllDatasets().map((ds) => ds.serialize()),
             view: { ...this.view },
-            activeDatasetId: this.activeDatasetId
+            activeDatasetId: this.activeDatasetId,
         };
     }
 
@@ -383,7 +417,7 @@ class ProjectManager {
             created: new Date().toISOString(),
             modified: new Date().toISOString(),
             thumbnail: null,
-            ...data.metadata
+            ...data.metadata,
         };
 
         // Restore datasets

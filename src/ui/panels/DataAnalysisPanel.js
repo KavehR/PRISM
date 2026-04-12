@@ -125,6 +125,10 @@ export class DataAnalysisPanel {
         };
         this._tmpPlaneHit = new THREE.Vector3();
 
+        // MHW group mode (Operation Cascade Phase 4)
+        this._mhwGroupStations = null; // null = single-station; Array<{meta, periods, name}> = group
+        this._mhwSeriesCache = null; // Map<depthIdx, series[]> — invalidated on mode change
+
         // Bound handlers (for add/remove)
         this._onMouseMove = this._handleMouseMove.bind(this);
         this._onMouseClick = this._handleMouseClick.bind(this);
@@ -1791,9 +1795,22 @@ export class DataAnalysisPanel {
      * @returns {Array<{epoch:number, temp:number, periodIdx:number}>}
      */
     _extractTimeSeries(depthIdx) {
-        const APP = this.APP;
-        const periods = APP._tsPeriods;
-        const meta = APP._tsMeta;
+        // Phase 4: group mode — aggregate across all stations (cached)
+        if (this._mhwGroupStations?.length > 0) {
+            if (this._mhwSeriesCache?.has(depthIdx)) return this._mhwSeriesCache.get(depthIdx);
+            const series = this._mhwGroupStations.flatMap((st) =>
+                this._extractStationSeries(st.meta, st.periods, depthIdx)
+            );
+            series.sort((a, b) => a.epoch - b.epoch);
+            this._mhwSeriesCache.set(depthIdx, series);
+            return series;
+        }
+
+        return this._extractStationSeries(this.APP._tsMeta, this.APP._tsPeriods, depthIdx);
+    }
+
+    /** Shared helper — extract time series from one station's meta+periods */
+    _extractStationSeries(meta, periods, depthIdx) {
         if (!periods?.length || !meta) return [];
 
         const nD = meta.numDepths;
@@ -2087,29 +2104,32 @@ export class DataAnalysisPanel {
             ctx.stroke();
         }
 
-        // ── Period gap markers ──
-        const periods = this.APP._tsPeriods;
-        if (periods) {
-            ctx.strokeStyle = 'rgba(255,255,255,0.1)';
-            ctx.setLineDash([2, 4]);
-            ctx.lineWidth = 0.5;
-            for (let p = 1; p < periods.length; p++) {
-                const gap = periods[p].meta.firstEpoch - periods[p - 1].meta.lastEpoch;
-                if (gap > 3600) {
-                    const mid = (periods[p - 1].meta.lastEpoch + periods[p].meta.firstEpoch) / 2;
-                    const x = toX(mid);
-                    ctx.beginPath();
-                    ctx.moveTo(x, pad.top);
-                    ctx.lineTo(x, pad.top + gh);
-                    ctx.stroke();
+        // ── Period gap markers (single-station only; group mode skips — too noisy) ──
+        if (!this._mhwGroupStations) {
+            const periods = this.APP._tsPeriods;
+            if (periods) {
+                ctx.strokeStyle = 'rgba(255,255,255,0.1)';
+                ctx.setLineDash([2, 4]);
+                ctx.lineWidth = 0.5;
+                for (let p = 1; p < periods.length; p++) {
+                    const gap = periods[p].meta.firstEpoch - periods[p - 1].meta.lastEpoch;
+                    if (gap > 3600) {
+                        const mid = (periods[p - 1].meta.lastEpoch + periods[p].meta.firstEpoch) / 2;
+                        const x = toX(mid);
+                        ctx.beginPath();
+                        ctx.moveTo(x, pad.top);
+                        ctx.lineTo(x, pad.top + gh);
+                        ctx.stroke();
+                    }
                 }
+                ctx.setLineDash([]);
             }
-            ctx.setLineDash([]);
         }
 
         // ── Stats readout ──
         if (this._mhwStats) {
-            const depths = this.APP._tsMeta?.depths;
+            const groupStations = this._mhwGroupStations;
+            const depths = (groupStations ? groupStations[0]?.meta : this.APP._tsMeta)?.depths;
             const depthStr = depthVal === 'avg' ? 'all depths' : `\u2212${depths?.[depthIdx] || '?'}m`;
             const evStr =
                 events.length === 0
@@ -2120,12 +2140,31 @@ export class DataAnalysisPanel {
                 const peak = Math.max(...events.map((e) => e.peakTemp));
                 peakStr = ` | Peak: ${peak.toFixed(1)}\u00b0C`;
             }
-            this._mhwStats.textContent = `${depthStr}: ${evStr}${peakStr}`;
+            const prefix = groupStations ? `${groupStations.length} stations, ` : '';
+            this._mhwStats.textContent = `${prefix}${depthStr}: ${evStr}${peakStr}`;
         }
     }
 
     /** Public API — refresh MHW analysis (call after TS data loads) */
     updateMHW() {
+        this._resizeMHWCanvas();
+    }
+
+    /**
+     * Enter group MHW mode — aggregate time series across multiple stations.
+     * @param {Array<{meta, periods, name}>} stations — per-station data refs from _tsStations registry
+     */
+    setMHWGroupMode(stations) {
+        this._mhwGroupStations = stations && stations.length > 0 ? stations : null;
+        this._mhwSeriesCache = new Map();
+        this._resizeMHWCanvas();
+    }
+
+    /** Exit group MHW mode — revert to single active station */
+    clearMHWGroupMode() {
+        if (this._mhwGroupStations === null) return;
+        this._mhwGroupStations = null;
+        this._mhwSeriesCache = null;
         this._resizeMHWCanvas();
     }
 

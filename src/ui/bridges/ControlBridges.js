@@ -216,6 +216,52 @@ export function createTSBridge(app, datasetId) {
     };
 }
 
+/**
+ * Create a merged (fan-out) bridge that applies control values to ALL children
+ * in a group simultaneously. All children share the same DataSpec (Phase 1 policy).
+ * @param {Object} app - APP global object
+ * @param {Object[]} childDatasets - Array of Dataset instances in the group
+ * @returns {{ applyValue(controlId: string, value: any): void }}
+ */
+export function createMergedBridge(app, childDatasets) {
+    if (!childDatasets || childDatasets.length === 0) {
+        return { applyValue() {} };
+    }
+
+    const firstChild = childDatasets[0];
+
+    // Single-child groups use the standard bridge
+    if (childDatasets.length === 1) {
+        return createBridgeForDataset(app, firstChild);
+    }
+
+    // Multi-child fan-out by DataSpec
+    switch (firstChild.dataSpec) {
+        case DataSpec.TS_WATER_COLUMN: {
+            // TS stations need direct registry iteration via APP.applyTSValueAll
+            const childIds = childDatasets.map((d) => d.id);
+            return {
+                applyValue(controlId, value) {
+                    if (typeof app.applyTSValueAll === 'function') {
+                        app.applyTSValueAll(childIds, controlId, value);
+                    }
+                },
+            };
+        }
+        default: {
+            // Generic fan-out: create per-child bridges, call each
+            const bridges = childDatasets.map((d) => createBridgeForDataset(app, d));
+            return {
+                applyValue(controlId, value) {
+                    for (const bridge of bridges) {
+                        bridge.applyValue(controlId, value);
+                    }
+                },
+            };
+        }
+    }
+}
+
 export function createBridgeForDataset(app, dataset) {
     switch (dataset.dataSpec) {
         case DataSpec.VOLUMETRIC_3D:

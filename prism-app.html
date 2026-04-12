@@ -309,7 +309,7 @@
         import { loadTSMetadata, loadTSPeriodBin } from './src/data/loaders/TSLoader.js';
         import { DockManager } from './src/ui/DockManager.js';
         import { applyDockableBehavior } from './src/ui/mixins/DockablePanelMixin.js';
-        import { createBridgeForDataset, syncGlobalControls } from './src/ui/bridges/ControlBridges.js';
+        import { createBridgeForDataset, createMergedBridge, syncGlobalControls } from './src/ui/bridges/ControlBridges.js';
         import { ViewportManager } from './src/app/ViewportManager.js';
         import { createScene } from './src/app/SceneFactory.js';
         import { ClippingManager } from './src/app/ClippingManager.js';
@@ -727,14 +727,43 @@
             return null;
         }
 
+        /** Aggregate geo bounds for all datasets in a group */
+        function _getGroupGeoBounds(groupKey, childIds) {
+            let w = Infinity, e = -Infinity, s = Infinity, n = -Infinity;
+            let count = 0;
+            for (const id of childIds) {
+                const info = _getDatasetGeoBounds(id);
+                if (info && info.bounds) {
+                    w = Math.min(w, info.bounds.west);
+                    e = Math.max(e, info.bounds.east);
+                    s = Math.min(s, info.bounds.south);
+                    n = Math.max(n, info.bounds.north);
+                    count++;
+                }
+            }
+            if (count === 0) return null;
+            return {
+                label: `${groupKey} — ${childIds.length} dataset${childIds.length !== 1 ? 's' : ''}`,
+                bounds: { west: w, east: e, south: s, north: n },
+            };
+        }
+
         /** Create or update the Go-to status bar for the active dataset */
         function _updateGoToBar() {
             const activeId = projectManager.activeDatasetId;
-            const info = activeId ? _getDatasetGeoBounds(activeId) : null;
+            const activeGroupId = projectManager.activeGroupId;
+
+            // Resolve info from either active dataset or active group
+            let info = null;
+            if (activeGroupId) {
+                info = _getGroupGeoBounds(activeGroupId, projectManager.activeGroupChildren);
+            } else if (activeId) {
+                info = _getDatasetGeoBounds(activeId);
+            }
 
             let bar = document.getElementById('goto-layer-bar');
             if (!info) {
-                // No geo bounds for this dataset — hide bar
+                // No geo bounds — hide bar
                 if (bar) bar.style.display = 'none';
                 return;
             }
@@ -758,14 +787,30 @@
                     if (bar._bounds) {
                         const b = bar._bounds;
                         _navigateToGeoBounds(b.west, b.east, b.south, b.north);
-                        // After viewport repositions, frame the 3D camera on the dataset
+                        // After viewport repositions, frame the 3D camera on the dataset or group
                         const activeId = projectManager.activeDatasetId;
+                        const groupChildren = projectManager.activeGroupChildren;
                         if (activeId) {
                             setTimeout(() => {
                                 const center = _getDataset3DCenter(activeId);
                                 const radius = _getDataset3DRadius(activeId);
                                 if (center) _frameCameraOnTarget(center, radius);
-                            }, 200); // after viewport + mesh repositioning
+                            }, 200);
+                        } else if (groupChildren?.length > 0) {
+                            setTimeout(() => {
+                                const center = new THREE.Vector3();
+                                let count = 0, maxRadius = 0.15;
+                                for (const id of groupChildren) {
+                                    const c = _getDataset3DCenter(id);
+                                    if (c) { center.add(c); count++; }
+                                    const r = _getDataset3DRadius(id);
+                                    if (r > maxRadius) maxRadius = r;
+                                }
+                                if (count > 0) {
+                                    center.divideScalar(count);
+                                    _frameCameraOnTarget(center, maxRadius);
+                                }
+                            }, 200);
                         }
                     }
                 });
@@ -784,6 +829,75 @@
             bar._label.textContent = info.label;
             bar._bounds = info.bounds;
             bar.style.display = 'flex';
+        }
+
+        /**
+         * Show group placeholder in the ControlPanel dataset zone.
+         * Phase 2 will replace this with merged controls.
+         */
+        function _showGroupPlaceholder(groupKey, childIds) {
+            if (!APP.controlPanel) return;
+            const zone = APP.controlPanel.datasetContentElement;
+            if (!zone) return;
+
+            // Clear existing placeholder if any
+            _clearGroupPlaceholder();
+
+            const el = document.createElement('div');
+            el.id = 'group-placeholder';
+            el.style.cssText =
+                'padding:16px 14px;color:#b0b0c0;font-size:13px;' +
+                'border-bottom:1px solid #252540;';
+
+            const title = document.createElement('div');
+            title.style.cssText = 'color:#4fc3f7;font-size:14px;margin-bottom:8px;letter-spacing:0.5px;';
+            title.textContent = groupKey;
+            el.appendChild(title);
+
+            const desc = document.createElement('div');
+            desc.style.cssText = 'color:#888;font-size:12px;';
+            desc.textContent = `${childIds.length} dataset${childIds.length !== 1 ? 's' : ''} \u2014 select individual dataset for controls`;
+            el.appendChild(desc);
+
+            zone.prepend(el);
+        }
+
+        /** Remove group placeholder from ControlPanel */
+        function _clearGroupPlaceholder() {
+            document.getElementById('group-placeholder')?.remove();
+        }
+
+        /** Clear all group-related state (placeholder, composite timeline, MHW group mode) */
+        function _clearGroupState() {
+            _clearGroupPlaceholder();
+            _deactivateCompositeTimeline();
+            if (APP.dataAnalysisPanel) APP.dataAnalysisPanel.clearMHWGroupMode();
+        }
+
+        /** Show compact group header above merged controls (Phase 2) */
+        function _showGroupHeader(groupKey, childCount) {
+            if (!APP.controlPanel) return;
+            const zone = APP.controlPanel.datasetContentElement;
+            if (!zone) return;
+            _clearGroupPlaceholder();
+
+            const el = document.createElement('div');
+            el.id = 'group-placeholder';
+            el.style.cssText =
+                'padding:8px 14px;color:#b0b0c0;font-size:12px;' +
+                'border-bottom:1px solid #252540;display:flex;align-items:center;gap:8px;';
+
+            const title = document.createElement('span');
+            title.style.cssText = 'color:#4fc3f7;font-size:13px;letter-spacing:0.5px;';
+            title.textContent = groupKey;
+            el.appendChild(title);
+
+            const badge = document.createElement('span');
+            badge.style.cssText = 'color:#888;font-size:11px;';
+            badge.textContent = `\u2014 ${childCount} dataset${childCount !== 1 ? 's' : ''}`;
+            el.appendChild(badge);
+
+            zone.prepend(el);
         }
 
         // Remove old S-111 hardcoded status bar on init (if any leftover)
@@ -1072,7 +1186,7 @@
                 name: 'S-102 Bathymetry',
                 dataSpec: DataSpec.S102_BATHYMETRY,
                 dataMetadata: {
-                    group: 'IHO S-100',
+                    group: 'IHO S-102',
                     description: `Brittany coast, ${meta.grid.nLon}×${meta.grid.nLat}`,
                 },
                 visualization: { visible: false },
@@ -1302,7 +1416,7 @@
                 name: 'S-104 Water Level',
                 dataSpec: DataSpec.S104_WATER_LEVEL,
                 dataMetadata: {
-                    group: 'IHO S-100',
+                    group: 'IHO S-104',
                     description: `${_s104Layers.length} layers, tidal prediction`,
                 },
                 visualization: { visible: false },
@@ -1961,6 +2075,89 @@
             APP.timelinePanel.show();
         }
 
+        /**
+         * Sync timeline panel for a GROUP selection (Operation Cascade Phase 3).
+         * Parallel to _syncTimelineForDataset — handles composite timelines.
+         */
+        function _syncTimelineForGroup(groupKey, childIds) {
+            if (!APP.timelinePanel || !childIds || childIds.length === 0) {
+                _deactivateCompositeTimeline();
+                if (APP.timelinePanel) APP.timelinePanel.hide();
+                return;
+            }
+
+            // Hide dataset-specific timeline widgets
+            const s111Slider = document.getElementById('s111-trail-slider');
+            if (s111Slider) s111Slider.style.display = 'none';
+            const trackingToggle = document.getElementById('tracking-arrow-toggle');
+            if (trackingToggle) trackingToggle.style.display = 'none';
+
+            // Check if children support timeline
+            const firstChild = projectManager.getDataset(childIds[0]);
+            if (!firstChild) {
+                _deactivateCompositeTimeline();
+                APP.timelinePanel.hide();
+                return;
+            }
+            const apt = firstChild.getVisualizationAptitudes();
+            if (!apt.supportsTimeline) {
+                _deactivateCompositeTimeline();
+                APP.timelinePanel.hide();
+                return;
+            }
+
+            // Single-child group — delegate to existing per-dataset sync
+            if (childIds.length === 1) {
+                _deactivateCompositeTimeline();
+                _syncTimelineForDataset(firstChild);
+                return;
+            }
+
+            // Multi-child TS group — composite timeline across all stations
+            if (firstChild.dataSpec === DataSpec.TS_WATER_COLUMN) {
+                // Compute global min/max epoch across ALL stations' ALL periods
+                let globalMinSec = Infinity, globalMaxSec = -Infinity;
+                for (const id of childIds) {
+                    const st = _tsStations[id];
+                    if (!st) continue;
+                    for (const period of st.periods) {
+                        if (period.meta.firstEpoch < globalMinSec) globalMinSec = period.meta.firstEpoch;
+                        if (period.meta.lastEpoch > globalMaxSec) globalMaxSec = period.meta.lastEpoch;
+                    }
+                }
+
+                if (globalMinSec >= globalMaxSec) {
+                    _deactivateCompositeTimeline();
+                    APP.timelinePanel.hide();
+                    return;
+                }
+
+                // Activate composite adapter
+                _activateCompositeTimeline(childIds, globalMinSec, globalMaxSec);
+
+                // Set timeline panel to global date range
+                APP.timelinePanel.setTimeRange(
+                    { min: globalMinSec * 1000, max: globalMaxSec * 1000 },
+                    { snapToHour: true }
+                );
+                APP.timelinePanel.setTitle(`Timeline: ${groupKey} \u2014 ${childIds.length} stations`);
+
+                // Force Chrono mode for real dates across all stations
+                if (APP.timelinePanel.showAllCampaigns) {
+                    APP.timelinePanel.showAllCampaigns = false;
+                    APP.timelinePanel.modeToggle.textContent = 'Chrono';
+                    APP.timelinePanel.modeToggle.classList.add('chronological');
+                }
+
+                APP.timelinePanel.show();
+                return;
+            }
+
+            // Other multi-child groups with timeline — delegate to first child
+            _deactivateCompositeTimeline();
+            _syncTimelineForDataset(firstChild);
+        }
+
         function finalizeS111Import(results) {
             if (_s111Layers.length === 0) return;
 
@@ -2026,7 +2223,7 @@
                 dataSpec: DataSpec.S111_CURRENT,
                 dataSource: { type: 'folder', format: 's111' },
                 dataMetadata: {
-                    group: 'IHO S-100',
+                    group: 'IHO S-111',
                     description: `${_s111Layers.length} layers, Brittany coast`,
                     bounds: { lon: [geoW, geoE], lat: [geoS, geoN] },
                 },
@@ -2231,6 +2428,10 @@
         let _tsTexture = null;
         let _tsHeightExag = 100;
 
+        // ── Composite timeline state (Operation Cascade Phase 3) ──
+        let _compositeTimelineActive = false;  // True when group composite adapter is active
+        let _compositeTimelineAdapter = null;  // Current composite adapter instance
+
         /** Switch active-station pointers to a different station */
         function _switchTSStation(datasetId) {
             const st = _tsStations[datasetId];
@@ -2384,6 +2585,38 @@
             }
         };
 
+        /** Apply a control value to ALL TS stations in a group (Operation Cascade Phase 2) */
+        APP.applyTSValueAll = function(childIds, controlId, value) {
+            for (const id of childIds) {
+                const st = _tsStations[id];
+                if (!st) continue;
+                switch (controlId) {
+                    case 'ts_render_mode': {
+                        const filter = value === 'nearest' ? THREE.NearestFilter : THREE.LinearFilter;
+                        st.texture.minFilter = filter;
+                        st.texture.magFilter = filter;
+                        st.texture.needsUpdate = true;
+                        break;
+                    }
+                    case 'ts_opacity':
+                        st.material.uniforms.opacity.value = value;
+                        break;
+                    case 'ts_height_exag':
+                        st.heightExag = value;
+                        _updateStationPosition(st);
+                        break;
+                }
+            }
+            if (controlId === 'ts_height_exag' && APP.dataAnalysisPanel) {
+                APP.dataAnalysisPanel.rebuildTSStings();
+            }
+            if (controlId === 'ts_render_mode' && APP.dataAnalysisPanel?._interpCheckbox) {
+                APP.dataAnalysisPanel._interpCheckbox.checked = value === 'linear';
+                APP.dataAnalysisPanel._tsLinearInterp = value === 'linear';
+                APP.dataAnalysisPanel._drawGraph();
+            }
+        };
+
         /** Switch to a specific period and frame within it */
         function setTSPeriodFrame(periodIdx, frameIdx) {
             if (periodIdx < 0 || periodIdx >= _tsPeriods.length) return;
@@ -2398,6 +2631,19 @@
             if (APP.dataAnalysisPanel) APP.dataAnalysisPanel.resampleStings('TS Water Column');
         }
 
+        /** Update a specific station's texture directly (bypasses active-station pointers) */
+        function _setStationPeriodFrame(stationId, periodIdx, frameIdx) {
+            const st = _tsStations[stationId];
+            if (!st || !st.texture || periodIdx < 0 || periodIdx >= st.periods.length) return;
+            const period = st.periods[periodIdx];
+            if (!period.data) return;
+            const nD = st.meta.numDepths;
+            const offset = frameIdx * nD;
+            if (offset + nD > period.data.length) return;
+            st.texture.image.data.set(period.data.subarray(offset, offset + nD));
+            st.texture.needsUpdate = true;
+        }
+
         /** Expose active period data for sting probe CPU sampling */
         APP._getTSActiveData = function() {
             const p = _tsPeriods[_tsActivePeriodIdx];
@@ -2409,6 +2655,7 @@
                 id: 'ts-water-column',
                 label: 'Tropical Signals \u2014 Water Column',
                 setProgress(progress) {
+                    if (_compositeTimelineActive) return;  // Phase 3: composite handles group mode
                     if (!_tsMesh?.visible) return;
                     const period = _tsPeriods[_tsActivePeriodIdx];
                     if (!period) return;
@@ -2416,6 +2663,54 @@
                     setTSPeriodFrame(_tsActivePeriodIdx, frame);
                 },
             };
+        }
+
+        /**
+         * Create a composite timeline adapter for a TS group (Operation Cascade Phase 3).
+         * Fans out setProgress to ALL stations, mapping global timestamp to per-station frames.
+         * Stations idle when the playhead is outside their data windows.
+         */
+        function _createCompositeTimelineAdapter(childIds, globalMinSec, globalMaxSec) {
+            const range = globalMaxSec - globalMinSec;
+            return {
+                id: 'ts-composite',
+                setProgress(progress) {
+                    if (!_compositeTimelineActive) return;
+                    const timestamp = globalMinSec + progress * range;
+                    for (const id of childIds) {
+                        const st = _tsStations[id];
+                        if (!st || !st.mesh?.visible) continue;
+                        // Find which period contains this timestamp
+                        for (let pi = 0; pi < st.periods.length; pi++) {
+                            const pm = st.periods[pi].meta;
+                            if (timestamp >= pm.firstEpoch && timestamp <= pm.lastEpoch) {
+                                const periodRange = pm.lastEpoch - pm.firstEpoch;
+                                const periodProgress = periodRange > 0 ? (timestamp - pm.firstEpoch) / periodRange : 0;
+                                const frameIdx = Math.min(Math.floor(periodProgress * pm.frameCount), pm.frameCount - 1);
+                                _setStationPeriodFrame(id, pi, frameIdx);
+                                break;
+                            }
+                        }
+                    }
+                }
+            };
+        }
+
+        function _activateCompositeTimeline(childIds, globalMinSec, globalMaxSec) {
+            _deactivateCompositeTimeline();
+            _compositeTimelineAdapter = _createCompositeTimelineAdapter(childIds, globalMinSec, globalMaxSec);
+            if (APP.timelineAnimator) {
+                APP.timelineAnimator.registerRenderer(_compositeTimelineAdapter);
+            }
+            _compositeTimelineActive = true;
+        }
+
+        function _deactivateCompositeTimeline() {
+            if (_compositeTimelineAdapter && APP.timelineAnimator) {
+                APP.timelineAnimator.unregisterRenderer(_compositeTimelineAdapter);
+            }
+            _compositeTimelineAdapter = null;
+            _compositeTimelineActive = false;
         }
 
         /** Format epoch seconds to human-readable date for timeline */
@@ -4463,6 +4758,9 @@
             eventBus.on(ProjectEvents.ACTIVE_DATASET_CHANGED, ({ datasetId }) => {
                 log.info('Active dataset changed:', datasetId);
 
+                // Clear group-related state (placeholder, composite timeline, MHW group mode)
+                _clearGroupState();
+
                 const dataset = projectManager.getDataset(datasetId);
                 if (!dataset) return;
 
@@ -4492,6 +4790,69 @@
 
                 // Switch timeline context to the selected dataset
                 _syncTimelineForDataset(dataset);
+            });
+
+            // Listen for active group change (Operation Cascade Phase 1)
+            eventBus.on(ProjectEvents.ACTIVE_GROUP_CHANGED, ({ groupKey, childIds }) => {
+                log.info('Active group changed:', groupKey, `(${childIds.length} children)`);
+
+                // Clear per-dataset controls and all group-related state
+                if (APP.controlFactory) {
+                    APP.controlFactory.clearSchemaFolders();
+                }
+                _clearGroupState();
+
+                // Resolve child datasets
+                const childDatasets = childIds.map(id => projectManager.getDataset(id)).filter(Boolean);
+
+                // Single-child group — delegate to per-dataset paths (no group header)
+                if (childDatasets.length === 1) {
+                    const child = childDatasets[0];
+                    if (APP.controlFactory) {
+                        const schema = child._inferredSchema || child.getControlSchema();
+                        const bridge = createBridgeForDataset(APP, child);
+                        APP.controlFactory.buildFromSchema(schema, child, bridge);
+                    }
+                    syncGlobalControls(APP, child);
+                    _updateGoToBar();
+                    _syncTimelineForDataset(child);
+                    return;
+                }
+
+                // Phase 2: Build merged controls for multi-child groups
+                if (childDatasets.length > 0 && APP.controlFactory) {
+                    const firstChild = childDatasets[0];
+                    const schema = firstChild._inferredSchema || firstChild.getControlSchema();
+                    const mergedBridge = createMergedBridge(APP, childDatasets);
+                    APP.controlFactory.buildFromSchema(schema, firstChild, mergedBridge);
+                    _showGroupHeader(groupKey, childDatasets.length);
+
+                    // Sync global controls (projection, clipping, gradient) for the group
+                    syncGlobalControls(APP, firstChild);
+                } else {
+                    _showGroupPlaceholder(groupKey, childIds);
+                }
+
+                // Update "Go to layer" bar for the group
+                _updateGoToBar();
+
+                // Phase 3: Sync timeline for the group
+                _syncTimelineForGroup(groupKey, childIds);
+
+                // Phase 4: Merged MHW analysis for multi-child TS groups
+                // Single-child groups handled above; defensive guards retained below
+                if (APP.dataAnalysisPanel) {
+                    const firstChild = childDatasets[0];
+                    if (childDatasets.length > 1 && firstChild?.dataSpec === DataSpec.TS_WATER_COLUMN) {
+                        const stationsData = childIds
+                            .map(id => _tsStations[id])
+                            .filter(Boolean)
+                            .map(st => ({ meta: st.meta, periods: st.periods, name: st.meta?.stationName || '' }));
+                        APP.dataAnalysisPanel.setMHWGroupMode(stationsData);
+                    } else {
+                        APP.dataAnalysisPanel.clearMHWGroupMode();
+                    }
+                }
             });
 
             // Listen for dataset visibility changes
