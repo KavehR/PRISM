@@ -212,39 +212,57 @@ export class GradientManager {
         if (!titleEl) return;
 
         const APP = this.APP;
-        const FULL_MIN_K = -400;
-        const FULL_MAX_K = 400;
-        const FULL_RANGE_K = FULL_MAX_K - FULL_MIN_K;
 
-        let displayMinK, displayMaxK;
+        // Dynamic value range from active volume dataset metadata (audit C3 fix)
+        let fullMin = -400,
+            fullMax = 400,
+            unit = 'K';
+        const pm = APP.projectManager;
+        const volId = APP.volumeDatasetId;
+        if (pm && volId) {
+            const ds = pm.getDataset(volId);
+            const vr = ds?.dataMetadata?.valueRange;
+            if (vr) {
+                fullMin = vr.min;
+                fullMax = vr.max;
+                if (ds.dataMetadata.unit) unit = ds.dataMetadata.unit;
+            } else {
+                console.warn(
+                    '[GradientManager] Volume dataset missing valueRange metadata — labels use fallback (-400..+400 K)'
+                );
+            }
+        }
+        const fullRange = fullMax - fullMin;
+
+        let displayMin, displayMax;
         if (APP.thresholdToMaterial) {
-            displayMinK = FULL_MIN_K + (APP.rangeMin ?? 0) * FULL_RANGE_K;
-            displayMaxK = FULL_MIN_K + (APP.rangeMax ?? 1) * FULL_RANGE_K;
+            displayMin = fullMin + (APP.rangeMin ?? 0) * fullRange;
+            displayMax = fullMin + (APP.rangeMax ?? 1) * fullRange;
         } else {
-            displayMinK = FULL_MIN_K;
-            displayMaxK = FULL_MAX_K;
+            displayMin = fullMin;
+            displayMax = fullMax;
         }
 
         const titleText = document.getElementById('gradient-editor-title-text') || titleEl;
-        titleText.textContent = `Temperature Anomaly Color Gradient (${displayMinK.toFixed(0)}K to ${displayMaxK.toFixed(0)}K)`;
+        titleText.textContent = `Temperature Anomaly Color Gradient (${displayMin.toFixed(0)}${unit} to ${displayMax.toFixed(0)}${unit})`;
 
         const wrapper = document.querySelector('.grp-wrapper');
         if (!wrapper) return;
 
         handlers.forEach((handler) => {
             const position = handler.getPosition();
-            const rangeK = displayMaxK - displayMinK;
-            const tempK = displayMinK + (position / 100) * rangeK;
+            const displayRange = displayMax - displayMin;
+            const value = displayMin + (position / 100) * displayRange;
 
             const label = document.createElement('div');
             label.className = 'temp-label';
-            label.textContent = `${tempK.toFixed(0)}K`;
+            label.textContent = `${value.toFixed(0)}${unit}`;
             label.style.left = position + '%';
             label.style.transform = `translateX(-${this._edgeShift(position)}%)`;
             wrapper.appendChild(label);
 
-            this._makeEditableLabel(label, handler, label.textContent, (kelvin) => {
-                return ((kelvin - displayMinK) / rangeK) * 100;
+            this._makeEditableLabel(label, handler, label.textContent, (val) => {
+                return ((val - displayMin) / displayRange) * 100;
             });
         });
     }

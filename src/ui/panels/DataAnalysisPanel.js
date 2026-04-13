@@ -47,7 +47,7 @@ function sampleGradient(gradientTexture, t) {
 
 /**
  * Get the volume dataset's value range and unit from ProjectManager metadata.
- * Falls back to the hard-coded UU-P07 range (-400..+400 K).
+ * Falls back to the hard-coded UU-P07 range (-400..+400 K) with a warning.
  */
 function getVolumeUnitInfo(APP) {
     const pm = APP.projectManager;
@@ -59,6 +59,7 @@ function getVolumeUnitInfo(APP) {
             return { min: meta.valueRange.min, max: meta.valueRange.max, unit: meta.unit };
         }
     }
+    console.warn('[DataAnalysis] Volume dataset missing valueRange/unit metadata — using fallback (-400..+400 K)');
     return { min: -400, max: 400, unit: 'K' };
 }
 
@@ -1817,8 +1818,9 @@ export class DataAnalysisPanel {
 
     /**
      * Extract temperature time series for a given depth (or averaged) across all TS periods.
+     * Epoch values are in SECONDS (sourced from TS JSON metadata, not converted).
      * @param {number|string} depthIdx - Depth index (0-3) or 'avg' for all-depth average
-     * @returns {Array<{epoch:number, temp:number, periodIdx:number}>}
+     * @returns {Array<{epoch:number, temp:number, periodIdx:number}>} epoch in seconds
      */
     _extractTimeSeries(depthIdx) {
         // Phase 4: group mode — aggregate across all stations (cached)
@@ -1882,7 +1884,13 @@ export class DataAnalysisPanel {
     /**
      * Detect Marine Heat Wave events from a temperature time series.
      * MHW = temperature ≥ 90th percentile for ≥5 consecutive days (Hobday et al. 2016).
-     * @param {Array} series - Output from _extractTimeSeries
+     *
+     * NOTE on epoch units: TS JSON metadata stores epochs in SECONDS (Unix time).
+     * _extractTimeSeries() passes them through unchanged, so all arithmetic here
+     * is in seconds. The UI layer (ControlFactory dateRange slider) uses milliseconds
+     * via a ×1000 conversion in prism-app.html — that is a separate code path.
+     *
+     * @param {Array} series - Output from _extractTimeSeries; epoch values in SECONDS
      * @returns {{threshold:number, mean:number, events:Array}}
      */
     _detectMHW(series) {
@@ -1893,16 +1901,17 @@ export class DataAnalysisPanel {
         const threshold = sorted[Math.floor(sorted.length * 0.9)];
 
         // Hobday et al. 2016: ≥5 days above P90, gaps ≤2 days tolerated
-        const GAP_TOLERANCE = 2 * 86400; // 2 days in seconds
+        const GAP_TOLERANCE = 2 * 86400; // 2 days in seconds (epochs are seconds)
+        const MIN_DURATION = 5 * 86400; // 5 days in seconds
         const events = [];
         let cur = null;
-        let gapStart = 0; // epoch when current below-threshold gap began
+        let gapStart = 0; // epoch (seconds) when current below-threshold gap began
 
         for (let i = 0; i < series.length; i++) {
             const { epoch, temp, periodIdx } = series[i];
             if (temp >= threshold) {
                 if (!cur || cur.periodIdx !== periodIdx) {
-                    if (cur && cur.endEpoch - cur.startEpoch >= 5 * 86400) events.push(cur);
+                    if (cur && cur.endEpoch - cur.startEpoch >= MIN_DURATION) events.push(cur);
                     cur = { startEpoch: epoch, endEpoch: epoch, peakTemp: temp, periodIdx };
                 } else {
                     cur.endEpoch = epoch;
@@ -1913,17 +1922,17 @@ export class DataAnalysisPanel {
                 // Below threshold — tolerate gaps ≤2 days
                 if (!gapStart) gapStart = epoch;
                 if (epoch - gapStart > GAP_TOLERANCE) {
-                    if (cur.endEpoch - cur.startEpoch >= 5 * 86400) events.push(cur);
+                    if (cur.endEpoch - cur.startEpoch >= MIN_DURATION) events.push(cur);
                     cur = null;
                     gapStart = 0;
                 }
             } else {
-                if (cur && cur.endEpoch - cur.startEpoch >= 5 * 86400) events.push(cur);
+                if (cur && cur.endEpoch - cur.startEpoch >= MIN_DURATION) events.push(cur);
                 cur = null;
                 gapStart = 0;
             }
         }
-        if (cur && cur.endEpoch - cur.startEpoch >= 5 * 86400) events.push(cur);
+        if (cur && cur.endEpoch - cur.startEpoch >= MIN_DURATION) events.push(cur);
 
         return { threshold, mean, events };
     }
