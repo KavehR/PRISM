@@ -9,10 +9,11 @@ PRISM (Platform for Real-time Interactive Scientific Multi-dimensional visualiza
 PRISM uses Playwright for automated UI/integration testing. **Always run tests after making changes.**
 
 ```bash
-npm test                  # Run all 54 tests (smoke + controls + panels)
+npm test                  # Run all 69 tests (smoke + controls + panels + camera)
 npm run test:smoke        # 5 smoke tests (app loads, globals exist)
 npm run test:controls     # 32 control tests (schema-driven UI per dataset type)
 npm run test:panels       # 12 panel tests (ERDDAP, docking system)
+npm run test:camera       # 15 camera tests (stability, transitions, ortho/projection)
 npm run test:report       # Open HTML test report
 ```
 
@@ -34,6 +35,8 @@ tests/
 │   ├── coastline-controls.spec.mjs
 │   ├── tracking-controls.spec.mjs
 │   └── rapid-switching.spec.mjs
+├── camera/                      # Camera stability and transition tests
+│   └── camera-transitions.spec.mjs
 └── panels/                      # Dockable panel tests
     ├── erddap-panel.spec.mjs
     └── docking.spec.mjs
@@ -130,6 +133,8 @@ Automated tests verify structural correctness (folders, controls, panels exist w
 - **Dataset names**: "Prof. Wim Spakman - UU-P07" (volume), "SWOT - VGGA 2025" (DEM), "Yelkouan Tracking" (tracking), "S-111 Surface Currents" (IHO S-111 group), "S-102 Bathymetry" (IHO S-102 group), "S-104 Water Level" (IHO S-104 group)
 - **activeGroupId**: `projectManager.activeGroupId` / `activeGroupChildren` — mutually exclusive with `activeDatasetId`. Click group node in Outliner → `setActiveGroup(key, childIds)` fires `ACTIVE_GROUP_CHANGED`. Click dataset → clears group. Eye toggles on groups cascade to all children (tri-state). "Go to layer" aggregates all children bounds. Multi-child groups get merged controls (`createMergedBridge`), composite timeline, aggregated MHW. Single-child groups early-return to per-dataset paths (no group header). `_clearGroupState()` consolidates cleanup (placeholder + composite timeline + MHW group mode) — both handlers call it at the top.
 - **Zoom behavior**: `ViewportManager.zoomViewport()` preserves ROI aspect ratio after clamping and stores `_zoomCenter` so zoom-out/zoom-in returns to the same location. Panning and `setViewportFromGeo` clear the stored center.
+- **Camera animation**: `animateCameraTo()` / `_tickCameraAnimation()` in prism-app.html — smooth lerp with ease-in-out quadratic. Used by `switchCameraView()` (400ms) and `_frameCameraOnTarget()` (400ms). Controls disabled during animation. `APP.switchCameraView` and `APP.animateCameraTo` exposed on APP object.
+- **Camera stability rules**: (1) Arrow/zoom keys suppressed when INPUT/SELECT/TEXTAREA focused (`ViewportManager.setupKeyboardControls`). (2) `ACTIVE_DATASET_CHANGED` must NEVER move camera — only "Go to layer" repositions. (3) Ortho toggle accounts for `camera.zoom` in frustum↔distance conversion.
 
 ## Coastlines HD Tile Pyramid
 - `tools/coastline_tiles.py` — Converts OSM shapefile (870K features, 1.3GB) into JSON tile pyramid
