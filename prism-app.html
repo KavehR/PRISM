@@ -790,9 +790,19 @@
                     if (bar._bounds) {
                         const b = bar._bounds;
                         _navigateToGeoBounds(b.west, b.east, b.south, b.north);
-                        // After viewport repositions, frame the 3D camera on the dataset or group
+                        // Ensure target layer(s) are visible — no point navigating to hidden data
                         const activeId = projectManager.activeDatasetId;
                         const groupChildren = projectManager.activeGroupChildren;
+                        if (activeId) {
+                            const ds = projectManager.getDataset(activeId);
+                            if (ds && !ds.visualization.visible) ds.setVisible(true);
+                        } else if (groupChildren?.length > 0) {
+                            for (const id of groupChildren) {
+                                const ds = projectManager.getDataset(id);
+                                if (ds && !ds.visualization.visible) ds.setVisible(true);
+                            }
+                        }
+                        // After viewport repositions, frame the 3D camera on the dataset or group
                         if (activeId) {
                             setTimeout(() => {
                                 const center = _getDataset3DCenter(activeId);
