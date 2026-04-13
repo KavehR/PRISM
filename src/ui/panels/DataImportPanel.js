@@ -179,6 +179,7 @@ export class DataImportPanel {
         header.innerHTML = '<span style="flex:1">Import Data</span>';
 
         const closeBtn = document.createElement('button');
+        closeBtn.className = 'outliner-close-btn';
         closeBtn.innerHTML = '&times;';
         closeBtn.title = 'Close';
         closeBtn.style.cssText =

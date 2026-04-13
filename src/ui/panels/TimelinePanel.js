@@ -114,6 +114,7 @@ export class TimelinePanel {
         const btnStyle =
             'background:none;border:none;color:#888;cursor:pointer;font-size:14px;padding:0 4px;line-height:1;margin-left:4px;';
         const closeBtn = document.createElement('button');
+        closeBtn.className = 'outliner-close-btn';
         closeBtn.innerHTML = '&times;';
         closeBtn.title = 'Close';
         closeBtn.style.cssText = btnStyle;
@@ -301,6 +302,29 @@ export class TimelinePanel {
         `;
         controlsRow.appendChild(this.modeToggle);
 
+        // Loop toggle button
+        this.loopBtn = document.createElement('button');
+        this.loopBtn.className = 'timeline-loop-btn';
+        this.loopBtn.title = 'Loop animation';
+        this.loopBtn.textContent = '\u21BB'; // ↻
+        this.loopBtn.style.cssText = `
+            margin-left: 8px;
+            width: 28px;
+            height: 28px;
+            border-radius: 50%;
+            border: 1px solid #555;
+            background: transparent;
+            color: #888;
+            cursor: pointer;
+            font-size: 14px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            transition: all 0.2s;
+        `;
+        this._loopActive = false;
+        controlsRow.appendChild(this.loopBtn);
+
         this.panel.appendChild(controlsRow);
         this.container.appendChild(this.panel);
 
@@ -439,6 +463,14 @@ export class TimelinePanel {
             this._updateTimeDisplay();
 
             eventBus.emit(TimelineEvents.MODE_CHANGE, { showAllCampaigns: this.showAllCampaigns });
+        });
+
+        // Loop toggle
+        this.loopBtn.addEventListener('click', () => {
+            this._loopActive = !this._loopActive;
+            this.loopBtn.style.borderColor = this._loopActive ? '#4fc3f7' : '#555';
+            this.loopBtn.style.color = this._loopActive ? '#4fc3f7' : '#888';
+            eventBus.emit('timeline:loopChange', { loop: this._loopActive });
         });
     }
 

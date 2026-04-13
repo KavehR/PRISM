@@ -121,7 +121,7 @@ export class HistoryPanel {
         header.appendChild(this.titleElement);
 
         const closeBtn = document.createElement('button');
-        closeBtn.className = 'history-close-btn';
+        closeBtn.className = 'outliner-close-btn';
         closeBtn.style.cssText = `
             background: none;
             border: none;
@@ -287,7 +287,7 @@ export class HistoryPanel {
         const isSelected = cmd.id === this.selectedCommandId;
 
         // Check if this command has a branch
-        const hasBranch = state.branches.some(b => b.parentId === cmd.id);
+        const hasBranch = state.branches.some((b) => b.parentId === cmd.id);
 
         const item = document.createElement('div');
         item.className = `history-item ${isCurrent ? 'current' : ''} ${isPast ? 'past' : 'future'} ${isSelected ? 'selected' : ''}`;
@@ -326,7 +326,7 @@ export class HistoryPanel {
             color: ${isCurrent ? '#4fc3f7' : '#b0b0c0'};
         `;
         nameSpan.textContent = cmd.name;
-        nameSpan.title = cmd.name;  // Full text on hover
+        nameSpan.title = cmd.name; // Full text on hover
         item.appendChild(nameSpan);
 
         // Branch indicator
@@ -337,7 +337,7 @@ export class HistoryPanel {
                 color: #888;
                 font-size: 10px;
             `;
-            branchIcon.textContent = '\u2387';  // Branch symbol
+            branchIcon.textContent = '\u2387'; // Branch symbol
             branchIcon.title = 'Has branching history';
             item.appendChild(branchIcon);
         }
@@ -386,11 +386,9 @@ export class HistoryPanel {
      */
     _selectItem(commandId) {
         // Clear previous selection
-        this.listContainer.querySelectorAll('.history-item.selected').forEach(el => {
+        this.listContainer.querySelectorAll('.history-item.selected').forEach((el) => {
             el.classList.remove('selected');
-            el.style.background = el.classList.contains('current')
-                ? 'rgba(79, 195, 247, 0.2)'
-                : 'transparent';
+            el.style.background = el.classList.contains('current') ? 'rgba(79, 195, 247, 0.2)' : 'transparent';
         });
 
         // Select new item
@@ -410,7 +408,7 @@ export class HistoryPanel {
      */
     _clearSelection() {
         this.selectedCommandId = null;
-        this.listContainer.querySelectorAll('.history-item.selected').forEach(el => {
+        this.listContainer.querySelectorAll('.history-item.selected').forEach((el) => {
             el.classList.remove('selected');
             if (!el.classList.contains('current')) {
                 el.style.background = 'transparent';

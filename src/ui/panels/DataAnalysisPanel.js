@@ -1761,6 +1761,32 @@ export class DataAnalysisPanel {
         this._mhwCanvas = mhwCanvas;
         this._mhwCtx = mhwCanvas.getContext('2d');
 
+        // Playhead bar (white semi-transparent, draggable, coupled to Timeline)
+        const playhead = document.createElement('div');
+        playhead.style.cssText = `
+            position:absolute; top:5px; bottom:5px; width:1px;
+            background:rgba(255,255,255,0.55); pointer-events:none;
+            display:none; z-index:2;
+        `;
+        // Wider invisible hit area for dragging
+        const playheadHit = document.createElement('div');
+        playheadHit.style.cssText = `
+            position:absolute; top:5px; bottom:5px; width:11px;
+            cursor:ew-resize; pointer-events:auto; display:none; z-index:3;
+            transform:translateX(-5px);
+        `;
+        // The wrapper from _wrapWithResizeHandles has position:relative
+        const canvasWrapper = mhwCanvas.parentElement;
+        canvasWrapper.appendChild(playhead);
+        canvasWrapper.appendChild(playheadHit);
+        this._mhwPlayhead = playhead;
+        this._mhwPlayheadHit = playheadHit;
+        this._mhwEpochMin = 0;
+        this._mhwEpochMax = 0;
+        this._mhwPad = { left: 42, right: 8 };
+
+        this._bindMHWPlayheadDrag(mhwCanvas, playheadHit);
+
         this._mhwResizeObserver = new ResizeObserver(() => this._resizeMHWCanvas());
         this._mhwResizeObserver.observe(mhwCanvas);
 
@@ -1957,6 +1983,10 @@ export class DataAnalysisPanel {
         const toX = (epoch) => pad.left + ((epoch - epochMin) / epochRange) * gw;
         const toY = (temp) => pad.top + gh - ((temp - tempMin) / tempRange) * gh;
 
+        // Store for playhead positioning
+        this._mhwEpochMin = epochMin;
+        this._mhwEpochMax = epochMax;
+
         // ── MHW highlight regions (behind curve) ──
         if (events.length > 0) {
             ctx.fillStyle = 'rgba(255, 60, 60, 0.15)';
@@ -2143,6 +2173,109 @@ export class DataAnalysisPanel {
             const prefix = groupStations ? `${groupStations.length} stations, ` : '';
             this._mhwStats.textContent = `${prefix}${depthStr}: ${evStr}${peakStr}`;
         }
+
+        // Reposition playhead if active
+        this._updateMHWPlayheadPos();
+    }
+
+    /**
+     * Set MHW playhead position from timeline progress (0-1).
+     * Called by TimelineAnimator via registered adapter.
+     */
+    setMHWPlayhead(progress) {
+        this._mhwPlayheadProgress = progress;
+        this._updateMHWPlayheadPos();
+    }
+
+    /** Reposition the MHW playhead div based on stored progress and epoch range */
+    _updateMHWPlayheadPos() {
+        if (!this._mhwPlayhead || !this._mhwCanvas) return;
+        const progress = this._mhwPlayheadProgress;
+        if (progress == null || this._mhwEpochMax <= this._mhwEpochMin) {
+            this._mhwPlayhead.style.display = 'none';
+            this._mhwPlayheadHit.style.display = 'none';
+            return;
+        }
+
+        // Map timeline progress → epoch via timeline's time range
+        const tr = this.APP.timelinePanel?.timeRange;
+        if (!tr || tr.max <= tr.min) {
+            this._mhwPlayhead.style.display = 'none';
+            this._mhwPlayheadHit.style.display = 'none';
+            return;
+        }
+
+        const epochSec = (tr.min + progress * (tr.max - tr.min)) / 1000;
+        const canvasRect = this._mhwCanvas.getBoundingClientRect();
+        const cssW = canvasRect.width;
+        if (cssW <= 0) return;
+
+        const pad = this._mhwPad;
+        const gw = cssW - pad.left - pad.right;
+        const epochRange = this._mhwEpochMax - this._mhwEpochMin || 1;
+        const x = pad.left + ((epochSec - this._mhwEpochMin) / epochRange) * gw;
+
+        // Only show when playhead is within the graph area
+        if (x < pad.left || x > pad.left + gw) {
+            this._mhwPlayhead.style.display = 'none';
+            this._mhwPlayheadHit.style.display = 'none';
+            return;
+        }
+
+        this._mhwPlayhead.style.display = 'block';
+        this._mhwPlayhead.style.left = x + 'px';
+        this._mhwPlayheadHit.style.display = 'block';
+        this._mhwPlayheadHit.style.left = x + 'px';
+    }
+
+    /** Bind drag events for the MHW playhead hit area */
+    _bindMHWPlayheadDrag(canvas, hitArea) {
+        let dragging = false;
+
+        const seek = (clientX) => {
+            const canvasRect = canvas.getBoundingClientRect();
+            const cssW = canvasRect.width;
+            const pad = this._mhwPad;
+            const gw = cssW - pad.left - pad.right;
+            if (gw <= 0) return;
+
+            const localX = clientX - canvasRect.left;
+            const frac = Math.max(0, Math.min(1, (localX - pad.left) / gw));
+            const epochRange = this._mhwEpochMax - this._mhwEpochMin || 1;
+            const epochSec = this._mhwEpochMin + frac * epochRange;
+
+            // Convert epoch to timeline progress
+            const tr = this.APP.timelinePanel?.timeRange;
+            if (!tr || tr.max <= tr.min) return;
+            const progress = Math.max(0, Math.min(1, (epochSec * 1000 - tr.min) / (tr.max - tr.min)));
+
+            if (this.APP.timelineAnimator) this.APP.timelineAnimator.setProgress(progress);
+            if (this.APP.timelinePanel) this.APP.timelinePanel.setProgress(progress);
+        };
+
+        hitArea.addEventListener('mousedown', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            dragging = true;
+            seek(e.clientX);
+        });
+
+        // Also allow clicking directly on the canvas to jump
+        canvas.addEventListener('mousedown', (e) => {
+            if (this._mhwPlayheadProgress == null) return;
+            if (this._mhwEpochMax <= this._mhwEpochMin) return;
+            dragging = true;
+            seek(e.clientX);
+        });
+
+        document.addEventListener('mousemove', (e) => {
+            if (!dragging) return;
+            seek(e.clientX);
+        });
+
+        document.addEventListener('mouseup', () => {
+            dragging = false;
+        });
     }
 
     /** Public API — refresh MHW analysis (call after TS data loads) */

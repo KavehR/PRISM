@@ -20,7 +20,7 @@ export const AnimatorEvents = {
     PROGRESS_UPDATE: 'animator:progressUpdate',
     PLAYBACK_START: 'animator:playbackStart',
     PLAYBACK_STOP: 'animator:playbackStop',
-    PLAYBACK_COMPLETE: 'animator:playbackComplete'
+    PLAYBACK_COMPLETE: 'animator:playbackComplete',
 };
 
 /**
@@ -34,8 +34,8 @@ export class TimelineAnimator {
     constructor(options = {}) {
         // Playback state
         this.isPlaying = false;
-        this.progress = 0;  // 0-1
-        this.duration = options.duration || 45;  // seconds
+        this.progress = 0; // 0-1
+        this.duration = options.duration || 45; // seconds
         this.speed = options.speed || 1.0;
 
         // Animation timing
@@ -95,6 +95,11 @@ export class TimelineAnimator {
             // Reset progress when mode changes
             this.setProgress(0, true);
         });
+
+        eventBus.on('timeline:loopChange', ({ loop }) => {
+            this.loop = loop;
+            log.info(`Loop mode: ${loop ? 'ON' : 'OFF'}`);
+        });
     }
 
     /**
@@ -133,10 +138,13 @@ export class TimelineAnimator {
     play(fromProgress = null) {
         if (fromProgress !== null) {
             this.progress = fromProgress;
+        } else if (this.progress >= 1) {
+            // Auto-restart from beginning when at end (non-loop mode)
+            this.progress = 0;
         }
 
         this.isPlaying = true;
-        this.startTime = performance.now() - (this.progress * this.duration * 1000);
+        this.startTime = performance.now() - this.progress * this.duration * 1000;
 
         // Start animation loop if not already running
         if (!this._animationFrameId) {
@@ -187,11 +195,11 @@ export class TimelineAnimator {
 
         if (this.isPlaying) {
             // Adjust start time to maintain smooth playback
-            this.startTime = performance.now() - (this.progress * this.duration * 1000);
+            this.startTime = performance.now() - this.progress * this.duration * 1000;
         }
 
         if (updateRenderers) {
-            this._updateRenderers(true);  // skipSmoothing = true for manual changes
+            this._updateRenderers(true); // skipSmoothing = true for manual changes
         }
 
         if (this.timelinePanel) {
@@ -317,7 +325,7 @@ export class TimelineAnimator {
             progress: this.progress,
             duration: this.duration,
             speed: this.speed,
-            loop: this.loop
+            loop: this.loop,
         };
     }
 

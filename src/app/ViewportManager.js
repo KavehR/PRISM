@@ -265,6 +265,11 @@ export class ViewportManager {
      */
     setupKeyboardControls() {
         document.addEventListener('keydown', (e) => {
+            // Suppress geographic navigation when a UI control has focus
+            // (prevents arrow keys from simultaneously navigating dropdowns AND panning)
+            const tag = document.activeElement?.tagName;
+            if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || document.activeElement?.isContentEditable)
+                return;
             this.APP.keys[e.key] = true;
         });
         document.addEventListener('keyup', (e) => {

@@ -10,6 +10,7 @@
     "test:smoke": "npx playwright test tests/smoke/",
     "test:controls": "npx playwright test tests/controls/",
     "test:panels": "npx playwright test tests/panels/",
+    "test:camera": "npx playwright test tests/camera/",
     "test:projection": "npx playwright test tests/projection/",
     "test:report": "npx playwright show-report",
     "lint": "eslint src/**/*.js",

@@ -522,6 +522,7 @@ export class GradientManager {
         panelBtnGroup.style.cssText = 'display: flex; align-items: center; user-select: none;';
 
         const btnClose = document.createElement('button');
+        btnClose.className = 'outliner-close-btn';
         btnClose.innerHTML = '&times;';
         btnClose.title = 'Close';
         btnClose.style.cssText = panelBtnStyle;

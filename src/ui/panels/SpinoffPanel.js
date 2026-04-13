@@ -233,7 +233,7 @@ export class SpinoffPanel {
         header.appendChild(spacer);
 
         const closeBtn = document.createElement('button');
-        closeBtn.className = 'spinoff-close-btn';
+        closeBtn.className = 'outliner-close-btn';
         closeBtn.style.cssText = `
             background: none; border: none; color: #888;
             cursor: pointer; font-size: 14px; padding: 0 4px; line-height: 1;

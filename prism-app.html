@@ -258,20 +258,20 @@
             "./src/ui/bridges/ControlBridges.js":           "./src/ui/bridges/ControlBridges.js?v=4",
             "./src/data/loaders/TrackingDataLoader.js":     "./src/data/loaders/TrackingDataLoader.js?v=4",
             "./src/ui/DockManager.js":                       "./src/ui/DockManager.js?v=6",
-            "./src/ui/mixins/DockablePanelMixin.js":        "./src/ui/mixins/DockablePanelMixin.js?v=9",
-            "./src/ui/panels/TimelinePanel.js":             "./src/ui/panels/TimelinePanel.js?v=4",
+            "./src/ui/mixins/DockablePanelMixin.js":        "./src/ui/mixins/DockablePanelMixin.js?v=10",
+            "./src/ui/panels/TimelinePanel.js":             "./src/ui/panels/TimelinePanel.js?v=5",
             "./src/ui/panels/OutlinerPanel.js":             "./src/ui/panels/OutlinerPanel.js?v=12",
             "./src/rendering/renderers/TrackingRenderer.js":"./src/rendering/renderers/TrackingRenderer.js?v=8",
-            "./src/ui/panels/SpinoffPanel.js":              "./src/ui/panels/SpinoffPanel.js?v=14",
+            "./src/ui/panels/SpinoffPanel.js":              "./src/ui/panels/SpinoffPanel.js?v=15",
             "./src/app/ViewportManager.js":                 "./src/app/ViewportManager.js?v=1",
             "./src/app/SceneFactory.js":                    "./src/app/SceneFactory.js?v=3",
             "./src/app/ClippingManager.js":                 "./src/app/ClippingManager.js?v=3",
             "./src/ui/components/PrismDialog.js":           "./src/ui/components/PrismDialog.js?v=1",
-            "./src/app/GradientManager.js":                 "./src/app/GradientManager.js?v=5",
+            "./src/app/GradientManager.js":                 "./src/app/GradientManager.js?v=6",
             "./src/app/CornerLabels.js":                    "./src/app/CornerLabels.js?v=1",
             "./src/app/AppInitializer.js":                  "./src/app/AppInitializer.js?v=5",
             "./src/app/LayerSync.js":                       "./src/app/LayerSync.js?v=3",
-            "./src/ui/panels/DataAnalysisPanel.js":          "./src/ui/panels/DataAnalysisPanel.js?v=4",
+            "./src/ui/panels/DataAnalysisPanel.js":          "./src/ui/panels/DataAnalysisPanel.js?v=5",
             "./src/data/loaders/TSLoader.js":               "./src/data/loaders/TSLoader.js?v=1",
             "./src/data/loaders/S102Loader.js":               "./src/data/loaders/S102Loader.js?v=1",
             "./src/data/loaders/S104Loader.js":               "./src/data/loaders/S104Loader.js?v=1"
@@ -655,10 +655,13 @@
 
             // Position camera along current view direction at computed distance
             const dir = new THREE.Vector3().subVectors(cam.position, controls.target).normalize();
-            cam.position.copy(center).addScaledVector(dir, dist);
-            cam.lookAt(center);
-            controls.target.copy(center);
-            controls.update();
+            const endPos = center.clone().addScaledVector(dir, dist);
+
+            animateCameraTo({
+                position: endPos,
+                target: center,
+                duration: 400,
+            });
         }
 
         /** Navigate the viewport to center on geographic bounds */
@@ -3239,11 +3242,13 @@
 
                 APP.orthoCamera.position.copy(APP.perspCamera.position);
                 APP.orthoCamera.up.copy(APP.perspCamera.up);
+                APP.orthoCamera.zoom = 1.0; // reset zoom so frustum is authoritative
                 updateOrthoCameraFrustum(frustumSize);
                 APP.camera = APP.orthoCamera;
             } else {
                 // Preserve zoom: map ortho frustum to perspective distance
-                const frustumSize = APP.orthoCamera.top - APP.orthoCamera.bottom;
+                // Account for OrbitControls zoom factor on the orthographic camera
+                const frustumSize = (APP.orthoCamera.top - APP.orthoCamera.bottom) / APP.orthoCamera.zoom;
                 const fovRad = APP.perspCamera.fov * Math.PI / 180;
                 const dist = (frustumSize / 2) / Math.tan(fovRad / 2);
                 const dir = new THREE.Vector3().subVectors(APP.orthoCamera.position, target).normalize();
@@ -3257,6 +3262,75 @@
             APP.controls.object = APP.camera;
             APP.controls.target.copy(target);
             APP.controls.update();
+        }
+
+        // ====================================================================
+        // SMOOTH CAMERA ANIMATION SYSTEM
+        // ====================================================================
+        let _cameraAnim = null; // active animation state
+
+        /**
+         * Animate camera smoothly to a target state.
+         * @param {Object} opts
+         * @param {THREE.Vector3} [opts.position]   - end camera position (null = keep current)
+         * @param {THREE.Vector3} [opts.target]     - end orbit target (null = keep current)
+         * @param {THREE.Vector3} [opts.up]         - end up vector (null = keep current)
+         * @param {number}        [opts.duration]   - ms (default 300)
+         * @param {boolean}       [opts.enableRotate] - set controls.enableRotate on completion
+         * @param {Function}      [opts.onComplete] - called when animation finishes
+         */
+        function animateCameraTo(opts) {
+            const cam = APP.camera;
+            const ctrl = APP.controls;
+
+            // Cancel any in-progress animation
+            _cameraAnim = {
+                startPos: cam.position.clone(),
+                endPos: opts.position ? opts.position.clone() : cam.position.clone(),
+                startTarget: ctrl.target.clone(),
+                endTarget: opts.target ? opts.target.clone() : ctrl.target.clone(),
+                startUp: cam.up.clone(),
+                endUp: opts.up ? opts.up.clone() : cam.up.clone(),
+                startTime: performance.now(),
+                duration: opts.duration ?? 300,
+                enableRotate: opts.enableRotate,
+                onComplete: opts.onComplete,
+            };
+
+            // Disable user interaction during animation
+            ctrl.enabled = false;
+        }
+
+        /** Tick the camera animation (called each frame from animate loop) */
+        function _tickCameraAnimation() {
+            if (!_cameraAnim) return;
+            const a = _cameraAnim;
+            const elapsed = performance.now() - a.startTime;
+            const t = Math.min(1, elapsed / a.duration);
+            // Ease-in-out quadratic
+            const ease = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+
+            APP.camera.position.lerpVectors(a.startPos, a.endPos, ease);
+            APP.controls.target.lerpVectors(a.startTarget, a.endTarget, ease);
+            APP.camera.up.lerpVectors(a.startUp, a.endUp, ease).normalize();
+            APP.camera.lookAt(APP.controls.target);
+
+            if (t >= 1) {
+                // Set final values exactly
+                APP.camera.position.copy(a.endPos);
+                APP.controls.target.copy(a.endTarget);
+                APP.camera.up.copy(a.endUp).normalize();
+                APP.camera.lookAt(APP.controls.target);
+
+                // Restore interaction
+                APP.controls.enabled = true;
+                if (a.enableRotate !== undefined) {
+                    APP.controls.enableRotate = a.enableRotate;
+                }
+                APP.controls.update();
+                if (a.onComplete) a.onComplete();
+                _cameraAnim = null;
+            }
         }
 
         // ====================================================================
@@ -3291,12 +3365,8 @@
             };
 
             const dir = viewDirs[view] || viewDirs.persp;
-            APP.camera.position.copy(target).addScaledVector(dir, dist);
-            APP.camera.up.copy(upVectors[view] || upVectors.persp);
-            APP.camera.lookAt(target);
-
-            // Keep the orbit target (don't reset to origin)
-            APP.controls.target.copy(target);
+            const endPos = target.clone().addScaledVector(dir, dist);
+            const endUp = (upVectors[view] || upVectors.persp).clone();
 
             // Update ortho frustum if in orthographic mode to preserve apparent size
             if (APP.isOrthographic) {
@@ -3305,19 +3375,23 @@
                 updateOrthoCameraFrustum(frustumSize);
             }
 
-            // Disable rotation for orthographic preset views to prevent gimbal lock
-            if (view !== 'persp') {
-                APP.controls.enableRotate = false;
-            } else {
-                APP.controls.enableRotate = true;
-            }
+            const enableRotate = view === 'persp';
 
-            APP.controls.update();
-
-            if (APP.lassoTool) {
-                APP.lassoTool.setCurrentView(view);
-            }
+            animateCameraTo({
+                position: endPos,
+                target: target,  // orbit target stays the same
+                up: endUp,
+                duration: 400,
+                enableRotate,
+                onComplete: () => {
+                    if (APP.lassoTool) APP.lassoTool.setCurrentView(view);
+                },
+            });
         }
+
+        // Expose camera functions for testing and external access
+        APP.switchCameraView = switchCameraView;
+        APP.animateCameraTo = animateCameraTo;
 
         /**
          * Get the extrusion axis (plane normal) for the current view
@@ -4021,15 +4095,6 @@
             if (APP.gradientManager) {
                 APP.dockManager.registerPanel(APP.gradientManager);
                 applyDockableBehavior(APP.gradientManager, APP.dockManager);
-                // Move mixin's minimize into the right-side button group (before close)
-                const gm = APP.gradientManager;
-                if (gm._panelBtnGroup) {
-                    const minBtn = gm.headerElement.querySelector('.dock-minimize-btn');
-                    if (minBtn) gm._panelBtnGroup.insertBefore(minBtn, gm._closeBtn);
-                    // Remove the now-empty .dock-panel-buttons container
-                    const emptyContainer = gm.headerElement.querySelector('.dock-panel-buttons');
-                    if (emptyContainer && emptyContainer.children.length === 0) emptyContainer.remove();
-                }
             }
 
             // Data Import Panel
@@ -4574,6 +4639,14 @@
             // Link timeline panel to animator
             APP.timelineAnimator.setTimelinePanel(APP.timelinePanel);
 
+            // Register MHW playhead adapter — syncs Data Analysis playhead with timeline
+            if (APP.dataAnalysisPanel) {
+                APP.timelineAnimator.registerRenderer({
+                    id: 'mhw-playhead',
+                    setProgress(p) { APP.dataAnalysisPanel.setMHWPlayhead(p); }
+                });
+            }
+
             // Register timeline as dockable panel and auto-dock to bottom
             if (APP.dockManager) {
                 APP.dockManager.registerPanel(APP.timelinePanel);
@@ -4777,13 +4850,7 @@
                 // Sync global controls (projection, clipping, gradient editor, lasso)
                 syncGlobalControls(APP, dataset);
 
-                // Move orbit target to the selected dataset's 3D center
-                const center = _getDataset3DCenter(datasetId);
-                if (center) {
-                    APP.controls.target.copy(center);
-                    APP.camera.lookAt(center);
-                    APP.controls.update();
-                }
+                // Camera stays put — only "Go to layer" repositions (Operation Stabilize Camera)
 
                 // Update "Go to layer" bar for newly selected dataset
                 _updateGoToBar();
@@ -5525,8 +5592,11 @@
             // Process keyboard navigation
             processKeyboardInput();
 
-            // Update controls
-            APP.controls.update();
+            // Tick smooth camera animation (before controls.update)
+            _tickCameraAnimation();
+
+            // Update controls (skipped while camera animation is active)
+            if (!_cameraAnim) APP.controls.update();
 
             // Keep S-111 arrows at constant screen-space size (must track camera zoom)
             updateS111Positions();
