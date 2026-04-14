@@ -304,9 +304,11 @@ export function syncGlobalControls(app, dataset) {
         lassoFolder.element.style.display = aptitudes.supportsLasso ? '' : 'none';
     }
 
-    // Sync clipping header checkbox
+    // Show/hide clipping folder based on aptitudes (matches lasso folder pattern above)
     const clipFolder = app.controlPanel.getFolder('Geographic Clipping');
     if (clipFolder) {
+        clipFolder.element.style.display = aptitudes.supportsClipping ? '' : 'none';
+
         let checked = true;
         const datasetId = dataset.id;
         if (datasetId === app.volumeDatasetId) checked = app.clipping.enableVolume;

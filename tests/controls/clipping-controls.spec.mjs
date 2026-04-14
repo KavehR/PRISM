@@ -5,7 +5,7 @@ import { test, expect } from '../fixtures/prism-app.fixture.mjs';
 import { activateDataset, folderVisible, getClippingCheckboxState } from '../helpers/app-helpers.mjs';
 
 test.describe('Geographic Clipping', () => {
-    test('Geographic Clipping folder is always visible', async ({ prismPage: page }) => {
+    test('Geographic Clipping folder visible on initial load (volume active)', async ({ prismPage: page }) => {
         const visible = await folderVisible(page, 'Geographic Clipping');
         expect(visible).toBe(true);
     });
@@ -24,11 +24,11 @@ test.describe('Geographic Clipping', () => {
         expect(visible).toBe(true);
     });
 
-    test('clipping folder visible for coastline dataset', async ({ prismPage: page }) => {
+    test('clipping folder hidden for non-clippable dataset (coastline)', async ({ prismPage: page }) => {
         await activateDataset(page, 'coastlineDatasetId');
         await page.waitForTimeout(500);
         const visible = await folderVisible(page, 'Geographic Clipping');
-        expect(visible).toBe(true);
+        expect(visible).toBe(false);
     });
 
     test('clipping checkbox exists and returns boolean', async ({ prismPage: page }) => {

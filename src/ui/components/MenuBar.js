@@ -132,6 +132,8 @@ export const DEFAULT_MENUS = {
         id: 'about',
         label: 'About',
         items: [
+            { id: 'keyboard-shortcuts', label: 'Keyboard Shortcuts', action: 'about:shortcuts', shortcut: '?' },
+            { type: 'separator' },
             { id: 'documentation', label: 'Documentation', action: 'about:docs' },
             { id: 'tutorials', label: 'Tutorials', action: 'about:tutorials' },
             { id: 'examples', label: 'Example Projects', action: 'about:examples' },

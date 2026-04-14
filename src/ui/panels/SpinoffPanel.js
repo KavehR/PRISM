@@ -21,6 +21,7 @@ import { createLogger } from '../../utils/Logger.js';
 import { SpinoffGenerator } from '../generators/SpinoffGenerator.js';
 import { CLIP_CONTROL_LABELS } from '../../app/ClippingManager.js';
 import { DEFAULT_MENUS } from '../components/MenuBar.js';
+import { resolveFormatter } from '../Formatters.js';
 
 const log = createLogger('SpinoffPanel');
 
@@ -32,34 +33,11 @@ const DATASET_ICONS = {
     [DataSpec.TRACKING_DATA]: { char: '\u2708', color: '#ff9f43', label: 'Tracking' },
     [DataSpec.COASTLINES]: { char: '\u2307', color: '#ffcc80', label: 'Coastlines' },
     [DataSpec.OVERLAY_2D]: { char: '\u25A1', color: '#ce93d8', label: 'Overlay' },
+    [DataSpec.S111_CURRENT]: { char: '\u2693', color: '#4fc3f7', label: 'S-111 Current' },
+    [DataSpec.S102_BATHYMETRY]: { char: '\u2693', color: '#26c6da', label: 'S-102 Bathy' },
+    [DataSpec.S104_WATER_LEVEL]: { char: '\u2693', color: '#29b6f6', label: 'S-104 Water' },
+    [DataSpec.TS_WATER_COLUMN]: { char: '\u{1F334}', color: '#66bb6a', label: 'TS Water Column' },
 };
-
-/** Built-in formatter functions keyed by unit string (same as ControlFactory) */
-const FORMATTERS = {
-    K: (v) => {
-        const kelvin = -400 + v * 800;
-        return `${kelvin >= 0 ? '+' : ''}${Math.round(kelvin)}K`;
-    },
-    '\u00b0': (v) => v.toFixed(2) + '\u00b0',
-    '\u00b0N': (v) => v.toFixed(2) + '\u00b0N',
-    '\u00b0E': (v) => v.toFixed(2) + '\u00b0E',
-    x: (v) => v.toFixed(1) + 'x',
-    km: (v) => v.toFixed(0) + ' km',
-    m: (v) => v.toFixed(1) + ' m',
-    '%': (v) => (v * 100).toFixed(0) + '%',
-};
-
-/**
- * Resolve a formatter from unit string.
- */
-function resolveFormatter(unit, step) {
-    if (!unit) return null;
-    if (FORMATTERS[unit]) return FORMATTERS[unit];
-    return (v) => {
-        const decimals = step ? step.toString().split('.')[1]?.length || 0 : 2;
-        return v.toFixed(decimals) + ' ' + unit;
-    };
-}
 
 /**
  * Resolve a dot-notation path on an object.

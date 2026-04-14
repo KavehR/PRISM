@@ -77,6 +77,50 @@ export function createScene(APP, containerId = 'canvas-container', opts = {}) {
     APP.renderer.localClippingEnabled = true;
     container.appendChild(APP.renderer.domElement);
 
+    // ── WebGL Context Loss / Restore ────────────────────────────────
+    const canvas = APP.renderer.domElement;
+
+    canvas.addEventListener('webglcontextlost', (e) => {
+        e.preventDefault(); // allow restore attempt
+        APP.running = false;
+        log.warn('WebGL context lost — rendering paused');
+
+        // Show user-facing overlay
+        let overlay = document.getElementById('webgl-context-lost-overlay');
+        if (!overlay) {
+            overlay = document.createElement('div');
+            overlay.id = 'webgl-context-lost-overlay';
+            overlay.style.cssText = `
+                position: fixed; inset: 0; z-index: 99999;
+                display: flex; align-items: center; justify-content: center;
+                background: rgba(10, 10, 21, 0.92);
+                font-family: 'Play', sans-serif; color: #f44336;
+                flex-direction: column; gap: 12px;
+            `;
+            overlay.innerHTML = `
+                <div style="font-size: 22px; letter-spacing: 2px;">WebGL Context Lost</div>
+                <div style="font-size: 14px; color: #aaa;">The GPU connection was interrupted. Attempting to recover&hellip;</div>
+                <div style="font-size: 12px; color: #666;">If this persists, reload the page.</div>
+            `;
+            document.body.appendChild(overlay);
+        }
+        overlay.style.display = 'flex';
+    });
+
+    canvas.addEventListener('webglcontextrestored', () => {
+        log.info('WebGL context restored — resuming rendering');
+
+        // Hide overlay
+        const overlay = document.getElementById('webgl-context-lost-overlay');
+        if (overlay) overlay.style.display = 'none';
+
+        // Resume render loop
+        APP.running = true;
+        if (typeof APP.startRenderLoop === 'function') {
+            APP.startRenderLoop();
+        }
+    });
+
     // ── CSS2D Label Renderer ─────────────────────────────────────────
     APP.labelRenderer = new CSS2DRenderer();
     APP.labelRenderer.setSize(container.clientWidth, container.clientHeight);

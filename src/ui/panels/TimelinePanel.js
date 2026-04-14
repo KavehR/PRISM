@@ -146,7 +146,7 @@ export class TimelinePanel {
             height: 40px;
             border: none;
             border-radius: 50%;
-            background: #4CAF50;
+            background: #4fc3f7;
             color: white;
             font-size: 16px;
             cursor: pointer;

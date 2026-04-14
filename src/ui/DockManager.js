@@ -81,6 +81,7 @@ export class DockManager {
         }
 
         this.recalculateLayout();
+        this._saveLayout();
         log.info(`Panel docked: ${panel.panelId} -> ${edge} (${behind ? 'behind' : 'in front'})`);
     }
 
@@ -99,6 +100,7 @@ export class DockManager {
         }
 
         this.recalculateLayout();
+        this._saveLayout();
         log.info(`Panel undocked: ${panel.panelId}`);
     }
 
@@ -110,6 +112,69 @@ export class DockManager {
     getDockedEdge(panel) {
         const entry = this.panels.get(panel.panelId);
         return entry ? entry.edge : null;
+    }
+
+    // ── Layout persistence ──────────────────────────────────────────
+    static STORAGE_KEY = 'prism-dock-layout';
+
+    /**
+     * Save current dock layout to localStorage.
+     * Called automatically on dock/undock.
+     * @private
+     */
+    _saveLayout() {
+        const state = {};
+        for (const [id, entry] of this.panels) {
+            if (entry.edge) {
+                state[id] = { edge: entry.edge, order: entry.order };
+            }
+        }
+        try {
+            localStorage.setItem(DockManager.STORAGE_KEY, JSON.stringify(state));
+        } catch {
+            /* quota exceeded — silently skip */
+        }
+    }
+
+    /**
+     * Restore dock layout from localStorage.
+     * Call after all panels are registered.
+     * @returns {boolean} true if a saved layout was restored
+     */
+    restoreLayout() {
+        let saved;
+        try {
+            const raw = localStorage.getItem(DockManager.STORAGE_KEY);
+            if (!raw) return false;
+            saved = JSON.parse(raw);
+        } catch {
+            return false;
+        }
+
+        // Undock all currently docked panels first
+        for (const [, entry] of this.panels) {
+            entry.edge = null;
+        }
+
+        // Re-dock according to saved state
+        let restored = 0;
+        for (const [id, { edge, order }] of Object.entries(saved)) {
+            const entry = this.panels.get(id);
+            if (entry && ['left', 'right', 'top', 'bottom'].includes(edge)) {
+                entry.edge = edge;
+                entry.order = order;
+                if (entry.panel.onDockStateChanged) {
+                    entry.panel.onDockStateChanged('docked-' + edge);
+                }
+                restored++;
+            }
+        }
+
+        if (restored > 0) {
+            this.recalculateLayout();
+            log.info(`Restored dock layout (${restored} panel(s))`);
+        }
+        return restored > 0;
     }
 
     /**

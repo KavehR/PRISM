@@ -38,6 +38,115 @@ export class AppInitializer {
         this.gm = modules.gradientManager;
         this.cl = modules.cornerLabels;
         this.ls = modules.layerSync;
+
+        /** @private Active camera animation state (null when idle) */
+        this._cameraAnim = null;
+    }
+
+    // ====================================================================
+    // CAMERA ANIMATION (mirrors prism-app.html animateCameraTo system)
+    // ====================================================================
+
+    /**
+     * Animate camera smoothly to a target state.
+     * @param {Object} opts
+     * @param {THREE.Vector3} [opts.position]   - end camera position
+     * @param {THREE.Vector3} [opts.target]     - end orbit target
+     * @param {THREE.Vector3} [opts.up]         - end up vector
+     * @param {number}        [opts.duration]   - ms (default 300)
+     * @param {boolean}       [opts.enableRotate] - set controls.enableRotate on completion
+     * @param {Function}      [opts.onComplete] - called when animation finishes
+     */
+    animateCameraTo(opts) {
+        const cam = this.APP.camera;
+        const ctrl = this.APP.controls;
+
+        this._cameraAnim = {
+            startPos: cam.position.clone(),
+            endPos: opts.position ? opts.position.clone() : cam.position.clone(),
+            startTarget: ctrl.target.clone(),
+            endTarget: opts.target ? opts.target.clone() : ctrl.target.clone(),
+            startUp: cam.up.clone(),
+            endUp: opts.up ? opts.up.clone() : cam.up.clone(),
+            startTime: performance.now(),
+            duration: opts.duration ?? 300,
+            enableRotate: opts.enableRotate,
+            onComplete: opts.onComplete,
+        };
+
+        ctrl.enabled = false;
+    }
+
+    /** Tick the camera animation (called each frame from render loop) */
+    _tickCameraAnimation() {
+        if (!this._cameraAnim) return;
+        const a = this._cameraAnim;
+        const elapsed = performance.now() - a.startTime;
+        const t = Math.min(1, elapsed / a.duration);
+        const ease = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+
+        this.APP.camera.position.lerpVectors(a.startPos, a.endPos, ease);
+        this.APP.controls.target.lerpVectors(a.startTarget, a.endTarget, ease);
+        this.APP.camera.up.lerpVectors(a.startUp, a.endUp, ease).normalize();
+        this.APP.camera.lookAt(this.APP.controls.target);
+
+        if (t >= 1) {
+            this.APP.camera.position.copy(a.endPos);
+            this.APP.controls.target.copy(a.endTarget);
+            this.APP.camera.up.copy(a.endUp).normalize();
+            this.APP.camera.lookAt(this.APP.controls.target);
+
+            this.APP.controls.enabled = true;
+            if (a.enableRotate !== undefined) {
+                this.APP.controls.enableRotate = a.enableRotate;
+            }
+            this.APP.controls.update();
+            if (a.onComplete) a.onComplete();
+            this._cameraAnim = null;
+        }
+    }
+
+    /**
+     * Switch camera to a named view with smooth animation.
+     * @param {string} view - persp|top|bottom|front|rear|left|right
+     */
+    switchCameraView(view) {
+        log.info(`Switching camera view to: ${view}`);
+        this.APP.currentView = view;
+
+        const target = this.APP.controls.target.clone();
+        const dist = this.APP.camera.position.distanceTo(target);
+
+        const viewDirs = {
+            persp: new THREE.Vector3(1, 0.75, 1).normalize(),
+            top: new THREE.Vector3(0, 1, 0),
+            bottom: new THREE.Vector3(0, -1, 0),
+            front: new THREE.Vector3(0, 0, 1),
+            rear: new THREE.Vector3(0, 0, -1),
+            left: new THREE.Vector3(-1, 0, 0),
+            right: new THREE.Vector3(1, 0, 0),
+        };
+        const upVectors = {
+            persp: new THREE.Vector3(0, 1, 0),
+            top: new THREE.Vector3(0, 0, -1),
+            bottom: new THREE.Vector3(0, 0, 1),
+            front: new THREE.Vector3(0, 1, 0),
+            rear: new THREE.Vector3(0, 1, 0),
+            left: new THREE.Vector3(0, 1, 0),
+            right: new THREE.Vector3(0, 1, 0),
+        };
+
+        const dir = viewDirs[view] || viewDirs.persp;
+        const endPos = target.clone().addScaledVector(dir, dist);
+        const endUp = (upVectors[view] || upVectors.persp).clone();
+
+        this.animateCameraTo({
+            position: endPos,
+            target,
+            up: endUp,
+            duration: 400,
+            enableRotate: view === 'persp',
+        });
     }
 
     // ====================================================================
@@ -268,6 +377,453 @@ export class AppInitializer {
     }
 
     // ====================================================================
+    // S-111 SURFACE CURRENTS
+    // ====================================================================
+
+    async initS111Renderer() {
+        const APP = this.APP;
+        const config = this.config;
+        const s111Datasets = (config.datasets || []).filter((d) => d.included && d.dataSpec === DataSpec.S111_CURRENT);
+        if (s111Datasets.length === 0) return;
+
+        const { S111Renderer } = await import('../rendering/renderers/S111Renderer.js');
+        const s111 = new S111Renderer(APP);
+        APP.s111Renderer = s111;
+
+        const ds = s111Datasets[0];
+        const src = ds.dataSource || {};
+        const basePath = (config._basePath || '/prism/') + (src.basePath || 'data/IHO/converted/');
+        const files = src.files || [];
+
+        if (files.length === 0) {
+            log.warn('S-111: no files in dataSource');
+            return;
+        }
+
+        try {
+            s111.clearLayers();
+            for (const f of files) {
+                const [meta, buf] = await Promise.all([
+                    fetch(basePath + f + '.json').then((r) => r.json()),
+                    fetch(basePath + f + '.bin').then((r) => r.arrayBuffer()),
+                ]);
+                const f32 = new Float32Array(buf);
+                const frameSize = meta.grid.nLon * meta.grid.nLat;
+                const steps = meta.time.steps;
+                s111.visualize(meta, f32.subarray(0, steps * frameSize), f32.subarray(steps * frameSize), f);
+            }
+            s111.finalizeImport(
+                s111.layers.map((l) => ({
+                    meta: l.meta,
+                    speed: null,
+                    direction: null,
+                    candidate: { name: l.candidateName },
+                }))
+            );
+            s111.initTooltip();
+            log.info(`S-111 loaded: ${s111.layers.length} layers`);
+        } catch (e) {
+            log.error('S-111 init failed:', e);
+        }
+    }
+
+    // ====================================================================
+    // S-102 BATHYMETRIC SURFACE
+    // ====================================================================
+
+    async initS102Surface() {
+        const APP = this.APP;
+        const config = this.config;
+        const s102Datasets = (config.datasets || []).filter(
+            (d) => d.included && d.dataSpec === DataSpec.S102_BATHYMETRY
+        );
+        if (s102Datasets.length === 0) return;
+
+        const ds = s102Datasets[0];
+        const src = ds.dataSource || {};
+        const basePath = config._basePath || '/prism/';
+        const jsonUrl = basePath + (src.jsonUrl || 'data/IHO/converted/s102_bathy.json');
+
+        try {
+            const { loadS102 } = await import('../data/loaders/S102Loader.js');
+            const result = await loadS102({ jsonUrl });
+            this._visualizeS102(result.meta, result.data);
+            log.info('S-102 loaded');
+        } catch (e) {
+            log.error('S-102 init failed:', e);
+        }
+    }
+
+    _visualizeS102(meta, data) {
+        const APP = this.APP;
+        const { nLon, nLat } = meta.grid;
+        const noData = meta.noDataValue;
+
+        const elevTex = new THREE.DataTexture(data, nLon, nLat, THREE.RedFormat, THREE.FloatType);
+        elevTex.minFilter = THREE.LinearFilter;
+        elevTex.magFilter = THREE.LinearFilter;
+        elevTex.wrapS = THREE.ClampToEdgeWrapping;
+        elevTex.wrapT = THREE.ClampToEdgeWrapping;
+        elevTex.needsUpdate = true;
+
+        const gradTex = this._createBathyGradientTexture();
+
+        this._s102Material = new THREE.ShaderMaterial({
+            uniforms: {
+                elevationMap: { value: elevTex },
+                rampTexture: { value: gradTex },
+                elevMin: { value: meta.depth.min },
+                elevMax: { value: meta.depth.max },
+                rescaleY: { value: 0.02 },
+                noDataValue: { value: noData },
+                texSize: { value: new THREE.Vector2(nLon, nLat) },
+            },
+            vertexShader: this._ihoVertexShader(),
+            fragmentShader: this._ihoFragmentShader(1.0),
+            side: THREE.DoubleSide,
+            transparent: true,
+            depthWrite: true,
+        });
+
+        const segs = 512;
+        const aspect = nLon / nLat;
+        const geom = new THREE.PlaneGeometry(1, 1, segs, Math.round(segs / aspect));
+        this._s102Mesh = new THREE.Mesh(geom, this._s102Material);
+        this._s102Mesh.rotation.x = -Math.PI / 2;
+        this._s102Mesh.position.y = 0.253;
+        this._s102Mesh.frustumCulled = false;
+        this._s102Mesh.visible = false;
+        this._s102Mesh.name = 's102-bathymetry';
+        this._s102Meta = meta;
+
+        APP.scene.add(this._s102Mesh);
+        this._updateS102Position();
+    }
+
+    _updateS102Position() {
+        if (!this._s102Mesh || !this._s102Meta) return;
+        const s111 = this.APP.s111Renderer;
+        if (!s111) return;
+        const { west, east, south, north } = this._s102Meta.bounds;
+        s111.refreshScale();
+        const x1 = s111.lonToSceneX(west),
+            x2 = s111.lonToSceneX(east);
+        const z1 = s111.latToSceneZ(north),
+            z2 = s111.latToSceneZ(south);
+        const w = Math.abs(x2 - x1),
+            h = Math.abs(z2 - z1);
+        this._s102Mesh.position.x = (x1 + x2) / 2;
+        this._s102Mesh.position.z = (z1 + z2) / 2;
+        this._s102Mesh.scale.set(w, h, w);
+        if (this._s102Material && w > 0) {
+            this._s102Material.uniforms.rescaleY.value = this._ihoMatchedRescaleY(w);
+        }
+    }
+
+    // ====================================================================
+    // S-104 WATER LEVEL (animated displacement surface)
+    // ====================================================================
+
+    async initS104Surface() {
+        const APP = this.APP;
+        const config = this.config;
+        const s104Datasets = (config.datasets || []).filter(
+            (d) => d.included && d.dataSpec === DataSpec.S104_WATER_LEVEL
+        );
+        if (s104Datasets.length === 0) return;
+
+        this._s104Layers = [];
+        const ds = s104Datasets[0];
+        const src = ds.dataSource || {};
+        const basePath = (config._basePath || '/prism/') + (src.basePath || 'data/IHO/converted/');
+        const files = src.files || [];
+
+        if (files.length === 0) {
+            log.warn('S-104: no files in dataSource');
+            return;
+        }
+
+        try {
+            const { loadS104 } = await import('../data/loaders/S104Loader.js');
+            const gradTex = this._createWaterLevelGradientTexture();
+
+            for (const f of files) {
+                const result = await loadS104({ jsonUrl: basePath + f + '.json' });
+                this._visualizeS104Layer(result.meta, result.data, f, gradTex);
+            }
+
+            // Wire timeline adapter
+            if (APP.timelineAnimator) {
+                const layers = this._s104Layers;
+                APP._s104TimelineAdapter = {
+                    setProgress(progress) {
+                        for (const layer of layers) {
+                            if (!layer.mesh.visible) continue;
+                            const step = Math.min(Math.floor(progress * layer.steps), layer.steps - 1);
+                            layer.setStep(step);
+                        }
+                    },
+                };
+                APP.timelineAnimator.registerRenderer(APP._s104TimelineAdapter);
+            }
+            log.info(`S-104 loaded: ${this._s104Layers.length} layers`);
+        } catch (e) {
+            log.error('S-104 init failed:', e);
+        }
+    }
+
+    _visualizeS104Layer(meta, data, candidateName, gradTex) {
+        const APP = this.APP;
+        const { nLon, nLat } = meta.grid;
+        const steps = meta.time.steps;
+        const frameSize = nLon * nLat;
+        const noData = meta.noDataValue;
+
+        const frame0 = new Float32Array(frameSize);
+        frame0.set(data.subarray(0, frameSize));
+        const elevTex = new THREE.DataTexture(frame0, nLon, nLat, THREE.RedFormat, THREE.FloatType);
+        elevTex.minFilter = THREE.LinearFilter;
+        elevTex.magFilter = THREE.LinearFilter;
+        elevTex.wrapS = THREE.ClampToEdgeWrapping;
+        elevTex.wrapT = THREE.ClampToEdgeWrapping;
+        elevTex.needsUpdate = true;
+
+        const material = new THREE.ShaderMaterial({
+            uniforms: {
+                elevationMap: { value: elevTex },
+                rampTexture: { value: gradTex },
+                elevMin: { value: meta.height.min },
+                elevMax: { value: meta.height.max },
+                rescaleY: { value: 0.02 },
+                noDataValue: { value: noData },
+                texSize: { value: new THREE.Vector2(nLon, nLat) },
+            },
+            vertexShader: this._ihoVertexShader(),
+            fragmentShader: this._ihoFragmentShader(0.85),
+            side: THREE.DoubleSide,
+            transparent: true,
+            depthWrite: true,
+        });
+
+        const geom = new THREE.PlaneGeometry(1, 1, nLon, nLat);
+        const mesh = new THREE.Mesh(geom, material);
+        mesh.rotation.x = -Math.PI / 2;
+        mesh.position.y = 0.254;
+        mesh.frustumCulled = false;
+        mesh.visible = false;
+
+        APP.scene.add(mesh);
+
+        const s111 = APP.s111Renderer;
+        const { west, east, south, north } = meta.bounds;
+        const layer = {
+            mesh,
+            material,
+            elevTex,
+            data,
+            meta,
+            steps,
+            frameSize,
+            currentStep: 0,
+            candidateName: candidateName || '',
+            geoBounds: { west, east, south, north },
+            reposition() {
+                if (!s111) return;
+                s111.refreshScale();
+                const x1 = s111.lonToSceneX(west),
+                    x2 = s111.lonToSceneX(east);
+                const z1 = s111.latToSceneZ(north),
+                    z2 = s111.latToSceneZ(south);
+                const w = Math.abs(x2 - x1),
+                    h = Math.abs(z2 - z1);
+                mesh.position.x = (x1 + x2) / 2;
+                mesh.position.z = (z1 + z2) / 2;
+                mesh.scale.set(w, h, w);
+            },
+            setStep(step) {
+                if (step === this.currentStep) return;
+                this.currentStep = step;
+                const off = step * frameSize;
+                frame0.set(data.subarray(off, off + frameSize));
+                elevTex.needsUpdate = true;
+            },
+        };
+        layer.reposition();
+        this._s104Layers.push(layer);
+    }
+
+    // ====================================================================
+    // TS WATER COLUMN (Tropical Signals)
+    // ====================================================================
+
+    async initTSRenderer() {
+        const APP = this.APP;
+        const config = this.config;
+        const tsDatasets = (config.datasets || []).filter((d) => d.included && d.dataSpec === DataSpec.TS_WATER_COLUMN);
+        if (tsDatasets.length === 0) return;
+
+        const { TSRenderer } = await import('../rendering/renderers/TSRenderer.js');
+        const ts = new TSRenderer(APP);
+        APP.tsRenderer = ts;
+
+        // Backward-compat delegates (consumed by ControlBridges)
+        APP.setTSHeightExaggeration = (f) => ts.setHeightExaggeration(f);
+        APP.setTSInterpolation = (m) => ts.setInterpolation(m);
+        APP.applyTSValueAll = (childIds, controlId, value) => ts.applyValueAll(childIds, controlId, value);
+        APP._getTSActiveData = () => ts.getActiveData();
+        APP.setTSActivePeriod = (datasetId, periodIdx) => ts.setActivePeriod(datasetId, periodIdx);
+
+        const basePath = config._basePath || '/prism/';
+        for (const ds of tsDatasets) {
+            const src = ds.dataSource || {};
+            if (src.jsonFile) {
+                try {
+                    await ts.loadStation(src.jsonFile);
+                } catch (e) {
+                    log.error(`TS station ${ds.name} failed:`, e);
+                }
+            }
+        }
+        log.info(`TS loaded: ${Object.keys(ts.stations).length} stations`);
+    }
+
+    // ====================================================================
+    // IHO SHARED HELPERS (shaders + gradient textures)
+    // ====================================================================
+
+    _ihoVertexShader() {
+        return `
+            uniform sampler2D elevationMap;
+            uniform float elevMin, elevMax, rescaleY, noDataValue;
+            uniform vec2 texSize;
+            varying float vElevation;
+            varying vec3 vNormal;
+            varying vec2 vUv;
+            void main() {
+                vUv = uv;
+                float elev = texture2D(elevationMap, uv).r;
+                bool isNoData = elev < (noDataValue + 1.0);
+                float clamped = clamp(elev, elevMin, elevMax);
+                vElevation = isNoData ? -1.0 : (clamped - elevMin) / (elevMax - elevMin);
+                vec3 pos = position;
+                pos.z = isNoData ? 0.0 : clamped * rescaleY;
+                float dx = 1.0 / texSize.x, dy = 1.0 / texSize.y;
+                float l = texture2D(elevationMap, uv - vec2(dx, 0.0)).r;
+                float r = texture2D(elevationMap, uv + vec2(dx, 0.0)).r;
+                float u = texture2D(elevationMap, uv - vec2(0.0, dy)).r;
+                float d = texture2D(elevationMap, uv + vec2(0.0, dy)).r;
+                if (l < noDataValue + 1.0) l = elev;
+                if (r < noDataValue + 1.0) r = elev;
+                if (u < noDataValue + 1.0) u = elev;
+                if (d < noDataValue + 1.0) d = elev;
+                vNormal = normalMatrix * normalize(vec3((l - r) * rescaleY, 2.0, (u - d) * rescaleY));
+                gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
+            }`;
+    }
+
+    _ihoFragmentShader(alphaMultiplier = 1.0) {
+        const alphaLine =
+            alphaMultiplier < 1.0
+                ? `gl_FragColor = vec4(color.rgb, color.a * ${alphaMultiplier.toFixed(2)});`
+                : 'gl_FragColor = color;';
+        return `
+            uniform sampler2D rampTexture;
+            varying float vElevation;
+            varying vec3 vNormal;
+            varying vec2 vUv;
+            void main() {
+                if (vElevation < 0.0) discard;
+                vec4 color = texture2D(rampTexture, vec2(vElevation, 0.5));
+                vec3 lightDir = normalize(vec3(0.5, 1.0, 0.3));
+                float diffuse = max(dot(normalize(vNormal), lightDir), 0.0);
+                color.rgb *= 0.3 + diffuse * 0.7;
+                ${alphaLine}
+            }`;
+    }
+
+    _createBathyGradientTexture() {
+        const W = 256,
+            d = new Uint8Array(W * 4);
+        const S = [
+            [0.0, 10, 20, 60],
+            [0.15, 20, 50, 120],
+            [0.3, 30, 80, 160],
+            [0.45, 50, 120, 190],
+            [0.55, 80, 160, 210],
+            [0.65, 120, 195, 225],
+            [0.72, 180, 220, 200],
+            [0.8, 200, 195, 140],
+            [0.9, 180, 160, 100],
+            [1.0, 150, 130, 80],
+        ];
+        for (let i = 0; i < W; i++) {
+            const t = i / (W - 1);
+            let a = S[0],
+                b = S[S.length - 1];
+            for (let j = 0; j < S.length - 1; j++) {
+                if (t >= S[j][0] && t <= S[j + 1][0]) {
+                    a = S[j];
+                    b = S[j + 1];
+                    break;
+                }
+            }
+            const f = b[0] === a[0] ? 0 : (t - a[0]) / (b[0] - a[0]);
+            const p = i * 4;
+            d[p] = Math.round(a[1] + (b[1] - a[1]) * f);
+            d[p + 1] = Math.round(a[2] + (b[2] - a[2]) * f);
+            d[p + 2] = Math.round(a[3] + (b[3] - a[3]) * f);
+            d[p + 3] = 255;
+        }
+        const tex = new THREE.DataTexture(d, W, 1, THREE.RGBAFormat);
+        tex.needsUpdate = true;
+        return tex;
+    }
+
+    _createWaterLevelGradientTexture() {
+        const W = 256,
+            d = new Uint8Array(W * 4);
+        const S = [
+            [0.0, 10, 30, 100],
+            [0.2, 20, 60, 150],
+            [0.4, 40, 100, 190],
+            [0.6, 70, 150, 210],
+            [0.8, 110, 190, 230],
+            [1.0, 160, 220, 250],
+        ];
+        for (let i = 0; i < W; i++) {
+            const t = i / (W - 1);
+            let a = S[0],
+                b = S[S.length - 1];
+            for (let j = 0; j < S.length - 1; j++) {
+                if (t >= S[j][0] && t <= S[j + 1][0]) {
+                    a = S[j];
+                    b = S[j + 1];
+                    break;
+                }
+            }
+            const f = b[0] === a[0] ? 0 : (t - a[0]) / (b[0] - a[0]);
+            const p = i * 4;
+            d[p] = Math.round(a[1] + (b[1] - a[1]) * f);
+            d[p + 1] = Math.round(a[2] + (b[2] - a[2]) * f);
+            d[p + 2] = Math.round(a[3] + (b[3] - a[3]) * f);
+            d[p + 3] = 210;
+        }
+        const tex = new THREE.DataTexture(d, W, 1, THREE.RGBAFormat);
+        tex.needsUpdate = true;
+        return tex;
+    }
+
+    _ihoMatchedRescaleY(meshScaleZ) {
+        const gebco = this.APP.demRendererGEBCO;
+        if (gebco?.planeMesh && meshScaleZ > 0) {
+            const gRescale = gebco.settings?.rescaleY || 0.005;
+            const gScaleZ = gebco.planeMesh.scale.z || 1;
+            return ((gRescale * gScaleZ) / meshScaleZ) * (this._ihoElevExag || 1.0);
+        }
+        return 0.0001 * (this._ihoElevExag || 1.0);
+    }
+
+    // ====================================================================
     // VOLUME RENDERER
     // ====================================================================
 
@@ -377,18 +933,14 @@ export class AppInitializer {
         // View folder (skip if camera excluded)
         if (!sectionOff && gs.camera !== undefined) {
             const viewFolder = APP.controlPanel.addFolder('View');
-            viewFolder.addDropdown('Camera', ['Front', 'Top', 'Right', 'Left', 'Back', 'Bottom'], 'Front', (val) => {
-                const presets = {
-                    Front: [0, 0.3, 1.5],
-                    Top: [0, 1.5, 0.01],
-                    Right: [1.5, 0.3, 0],
-                    Left: [-1.5, 0.3, 0],
-                    Back: [0, 0.3, -1.5],
-                    Bottom: [0, -1.5, 0.01],
-                };
-                const p = presets[val];
-                if (p) APP.camera.position.set(...p);
-            });
+            viewFolder.addDropdown(
+                'Camera',
+                ['persp', 'top', 'bottom', 'front', 'rear', 'left', 'right'],
+                'persp',
+                (val) => {
+                    this.switchCameraView(val);
+                }
+            );
         }
 
         // Projection folder (skip if projection excluded)
@@ -507,6 +1059,49 @@ export class AppInitializer {
                     else APP.timelinePanel.hide();
                 }
             }
+
+            // S-111 visibility
+            if (datasetId === APP.s111DatasetId && APP.s111Renderer) {
+                const s111 = APP.s111Renderer;
+                if (visible) {
+                    for (const layer of s111.layers) layer.mesh.visible = true;
+                    if (APP.timelinePanel) {
+                        s111.setTimelineTitle();
+                        APP.timelinePanel.show();
+                    }
+                } else {
+                    for (const layer of s111.layers) layer.mesh.visible = false;
+                    if (APP.timelinePanel) APP.timelinePanel.hide();
+                }
+            }
+
+            // S-102 visibility (planar only)
+            if (datasetId === APP.s102DatasetId && this._s102Mesh) {
+                this._s102Mesh.visible = visible && APP.currentProjection !== 'spherical';
+            }
+
+            // S-104 visibility (planar only)
+            if (datasetId === APP.s104DatasetId && this._s104Layers?.length > 0) {
+                const s104vis = visible && APP.currentProjection !== 'spherical';
+                for (const layer of this._s104Layers) layer.mesh.visible = s104vis;
+                if (APP.timelinePanel) {
+                    if (visible) APP.timelinePanel.show();
+                    else APP.timelinePanel.hide();
+                }
+            }
+
+            // TS Water Column visibility (any station, planar only)
+            if (APP.tsRenderer?.stations[datasetId]?.mesh) {
+                const ts = APP.tsRenderer;
+                const st = ts.stations[datasetId];
+                st.mesh.visible = visible && APP.currentProjection !== 'spherical';
+                if (visible) {
+                    ts.switchStation(datasetId);
+                    if (APP.timelinePanel) APP.timelinePanel.show();
+                } else if (APP.timelinePanel) {
+                    APP.timelinePanel.hide();
+                }
+            }
         });
     }
 
@@ -616,6 +1211,7 @@ export class AppInitializer {
         const APP = this.APP;
         const hasVolume = !!APP.volumeRenderer;
         const vm = this.vm;
+        const self = this;
 
         APP.running = true;
         APP.lastFpsUpdate = performance.now();
@@ -623,8 +1219,11 @@ export class AppInitializer {
         const animate = () => {
             requestAnimationFrame(animate);
             if (hasVolume) vm.processKeyboardInput();
-            APP.controls.update();
+            self._tickCameraAnimation();
+            if (!self._cameraAnim) APP.controls.update();
             if (hasVolume && APP.volumeRenderer) APP.volumeRenderer.update(0);
+            if (APP.s111Renderer) APP.s111Renderer.updatePositions();
+            if (APP.tsRenderer) APP.tsRenderer.updatePositions();
             APP.renderer.render(APP.scene, APP.camera);
             APP.labelRenderer.render(APP.scene, APP.camera);
 
@@ -652,8 +1251,25 @@ export class AppInitializer {
         const hasDEM = this._has(DataSpec.DEM_TILED);
         const hasTracking = this._has(DataSpec.TRACKING_DATA);
         const hasVolume = this._has(DataSpec.VOLUMETRIC_3D);
+        const hasS111 = this._has(DataSpec.S111_CURRENT);
+        const hasS102 = this._has(DataSpec.S102_BATHYMETRY);
+        const hasS104 = this._has(DataSpec.S104_WATER_LEVEL);
+        const hasTS = this._has(DataSpec.TS_WATER_COLUMN);
+        const needsTimeline = hasTracking || hasS111 || hasS104 || hasTS;
 
         log.info('Initializing...');
+
+        // Expose shared module instances on APP for bridge access
+        APP.clippingManager = this.cm;
+        APP.switchCameraView = (view) => this.switchCameraView(view);
+        APP.animateCameraTo = (opts) => this.animateCameraTo(opts);
+        APP.setIHOElevationExaggeration = (v) => {
+            this._ihoElevExag = v;
+            this._updateS102Position();
+            if (this._s104Layers) {
+                for (const layer of this._s104Layers) layer.reposition();
+            }
+        };
 
         // Ensure DOM elements exist (created by generator HTML or dynamically here)
         if (hasDEM || hasVolume) GradientManager.ensureDOM();
@@ -687,9 +1303,16 @@ export class AppInitializer {
         if (hasTracking) {
             await this.initTrackingRenderer();
             this.initTrackingTooltip();
-            await this.initTimelineComponents();
         }
+        // Timeline components — needed by tracking, S-111, S-104, TS
+        if (needsTimeline) await this.initTimelineComponents();
         if (hasVolume) await this.loadVolumeData();
+
+        // IHO datasets (S-111 first — S-102/S-104 use its coordinate helpers)
+        if (hasS111) await this.initS111Renderer();
+        if (hasS102) await this.initS102Surface();
+        if (hasS104) await this.initS104Surface();
+        if (hasTS) await this.initTSRenderer();
 
         this.createDatasets();
         this.initEventListeners();

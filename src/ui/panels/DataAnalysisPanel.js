@@ -70,7 +70,7 @@ function normToPhysical(norm, vr) {
 
 /** Format a physical value with its unit string. */
 function formatValue(val, unit) {
-    if (unit === 'K') return `${val >= 0 ? '+' : ''}${Math.round(val)}K`;
+    if (unit === 'K') return `${val > 0 ? '+' : ''}${Math.round(val)}K`;
     if (unit === 'm') return `${val.toFixed(1)} m`;
     return val.toFixed(2);
 }
@@ -167,7 +167,7 @@ export class DataAnalysisPanel {
         // Header
         const header = document.createElement('div');
         header.style.cssText = `
-            background: linear-gradient(180deg, rgba(60,60,80,0.9) 0%, rgba(40,40,60,0.9) 100%);
+            background: rgba(30,30,50,0.8);
             padding: 6px 10px;
             display: flex; align-items: center; gap: 8px;
             cursor: move;
@@ -644,7 +644,8 @@ export class DataAnalysisPanel {
                 sting.rayDir = new THREE.Vector3().subVectors(sting.exit, sting.entry).normalize();
                 // Store physical depth range for graph axis labels
                 const depths = APP._tsMeta?.depths;
-                if (depths) sting.depthRange = { min: -depths[0], max: -depths[depths.length - 1], unit: 'm' };
+                if (depths)
+                    sting.depthRange = { surfaceDepth: -depths[0], bottomDepth: -depths[depths.length - 1], unit: 'm' };
                 this._buildStingMeshes(sting);
                 return;
             }
@@ -1502,9 +1503,9 @@ export class DataAnalysisPanel {
         const dr = allSets[0]?.depthRange;
         ctx.textAlign = 'center';
         if (dr) {
-            ctx.fillText(`${dr.min}${dr.unit}`, pad.left, h - 4);
+            ctx.fillText(`${dr.surfaceDepth}${dr.unit}`, pad.left, h - 4);
             ctx.fillText('depth', pad.left + gw / 2, h - 4);
-            ctx.fillText(`${dr.max}${dr.unit}`, pad.left + gw, h - 4);
+            ctx.fillText(`${dr.bottomDepth}${dr.unit}`, pad.left + gw, h - 4);
         } else {
             ctx.fillText('0', pad.left, h - 4);
             ctx.fillText('depth', pad.left + gw / 2, h - 4);

@@ -18,6 +18,7 @@
 import { createLogger } from '../../utils/Logger.js';
 import { loadS102 } from '../../data/loaders/S102Loader.js';
 import { loadS111 } from '../../data/loaders/S111Loader.js';
+import { PrismDialog } from '../components/PrismDialog.js';
 
 const log = createLogger('DataImportPanel');
 
@@ -504,8 +505,10 @@ export class DataImportPanel {
 
         this.importBtn.disabled = true;
         this.importBtn.textContent = 'Importing...';
+        if (window.APP?.loading) APP.loading.show('Importing datasets...');
 
         const results = [];
+        const errors = [];
         for (const c of selected) {
             try {
                 if (c.format === 's102') {
@@ -518,10 +521,25 @@ export class DataImportPanel {
                 log.info(`Imported: ${c.name}`);
             } catch (err) {
                 log.error(`Failed to import ${c.name}:`, err);
+                errors.push({ name: c.name, message: err.message || String(err) });
             }
         }
 
-        this.importBtn.textContent = `Imported ${results.length} dataset(s)`;
+        if (window.APP?.loading) APP.loading.hide();
+
+        if (errors.length > 0) {
+            const summary = errors.map((e) => `\u2022 ${e.name}: ${e.message}`).join('\n');
+            PrismDialog.show({
+                title: 'Import Error',
+                message:
+                    errors.length === 1
+                        ? `Failed to import "${errors[0].name}": ${errors[0].message}`
+                        : `${errors.length} dataset(s) failed to import:\n${summary}`,
+                buttons: [{ label: 'OK', value: 'ok', primary: true }],
+            });
+        }
+
+        this.importBtn.textContent = results.length > 0 ? `Imported ${results.length} dataset(s)` : 'Import failed';
         setTimeout(() => this._updateImportBtn(), 2000);
 
         if (this.onImport && results.length > 0) {

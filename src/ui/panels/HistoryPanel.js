@@ -184,37 +184,50 @@ export class HistoryPanel {
      * @private
      */
     _bindEvents() {
+        // Store unsubscribe handles for cleanup in dispose()
+        this._unsubs = [];
+
         // Update list when global history changes (fallback)
-        eventBus.on(HistoryEvents.CHANGED, (state) => {
-            // Only update if we're showing global history
-            if (!this.currentDatasetId) {
-                this._updateList(state);
-            }
-        });
+        this._unsubs.push(
+            eventBus.on(HistoryEvents.CHANGED, (state) => {
+                // Only update if we're showing global history
+                if (!this.currentDatasetId) {
+                    this._updateList(state);
+                }
+            })
+        );
 
         // Update list when dataset history changes
-        eventBus.on(DatasetHistoryEvents.CHANGED, ({ datasetId, state }) => {
-            // Only update if we're showing this dataset's history
-            if (this.currentDatasetId === datasetId) {
-                this._updateList(state);
-            }
-        });
+        this._unsubs.push(
+            eventBus.on(DatasetHistoryEvents.CHANGED, ({ datasetId, state }) => {
+                // Only update if we're showing this dataset's history
+                if (this.currentDatasetId === datasetId) {
+                    this._updateList(state);
+                }
+            })
+        );
 
         // Switch to new dataset's history when active dataset changes
-        eventBus.on(ProjectEvents.ACTIVE_DATASET_CHANGED, ({ datasetId }) => {
-            this.setDataset(datasetId);
-        });
+        this._unsubs.push(
+            eventBus.on(ProjectEvents.ACTIVE_DATASET_CHANGED, ({ datasetId }) => {
+                this.setDataset(datasetId);
+            })
+        );
 
         // Clear history when new project is created
-        eventBus.on(ProjectEvents.NEW_PROJECT, () => {
-            this.currentDatasetId = null;
-            this._updateTitle();
-            this._updateList({ commands: [], currentIndex: -1, canUndo: false, canRedo: false, branches: [] });
-        });
+        this._unsubs.push(
+            eventBus.on(ProjectEvents.NEW_PROJECT, () => {
+                this.currentDatasetId = null;
+                this._updateTitle();
+                this._updateList({ commands: [], currentIndex: -1, canUndo: false, canRedo: false, branches: [] });
+            })
+        );
 
-        // Delete key handling
+        // Delete key handling (with focus guard — skip when typing in form fields)
         document.addEventListener('keydown', (e) => {
             if (e.key === 'Delete' && this.visible && this.selectedCommandId) {
+                const tag = document.activeElement?.tagName;
+                if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
                 e.preventDefault();
                 this._confirmDelete(this.selectedCommandId);
             }
@@ -494,5 +507,20 @@ export class HistoryPanel {
      */
     isVisible() {
         return this.visible;
+    }
+
+    /**
+     * Dispose of resources
+     */
+    dispose() {
+        // Unsubscribe all EventBus listeners
+        if (this._unsubs) {
+            this._unsubs.forEach((unsub) => unsub());
+            this._unsubs = null;
+        }
+
+        if (this.panel && this.panel.parentNode) {
+            this.panel.parentNode.removeChild(this.panel);
+        }
     }
 }

@@ -240,10 +240,31 @@ export class SpinoffGenerator {
         if (this._has(config, DataSpec.TRACKING_DATA)) {
             modulePaths.push(`${P}rendering/renderers/TrackingRenderer.js`);
             modulePaths.push(`${P}data/loaders/TrackingDataLoader.js`);
-            modulePaths.push(`${P}ui/panels/TimelinePanel.js`);
         }
         if (this._has(config, DataSpec.VOLUMETRIC_3D)) {
             modulePaths.push(`${P}rendering/renderers/VolumeRenderer.js`);
+        }
+        if (this._has(config, DataSpec.S111_CURRENT)) {
+            modulePaths.push(`${P}rendering/renderers/S111Renderer.js`);
+        }
+        if (this._has(config, DataSpec.S102_BATHYMETRY)) {
+            modulePaths.push(`${P}data/loaders/S102Loader.js`);
+        }
+        if (this._has(config, DataSpec.S104_WATER_LEVEL)) {
+            modulePaths.push(`${P}data/loaders/S104Loader.js`);
+        }
+        if (this._has(config, DataSpec.TS_WATER_COLUMN)) {
+            modulePaths.push(`${P}rendering/renderers/TSRenderer.js`);
+        }
+
+        // Timeline panel — needed by any dataset with timeline support
+        const needsTimeline =
+            this._has(config, DataSpec.TRACKING_DATA) ||
+            this._has(config, DataSpec.S111_CURRENT) ||
+            this._has(config, DataSpec.S104_WATER_LEVEL) ||
+            this._has(config, DataSpec.TS_WATER_COLUMN);
+        if (needsTimeline) {
+            modulePaths.push(`${P}ui/panels/TimelinePanel.js`);
         }
 
         for (const path of modulePaths) {
@@ -294,8 +315,10 @@ export class SpinoffGenerator {
         Object.assign(APP, {
             renderer: null, scene: null, camera: null, controls: null, labelRenderer: null,
             coastlineRenderer: null, demRendererGEBCO: null, trackingRenderer: null,
-            volumeRenderer: null, timelinePanel: null, timelineAnimator: null,
+            volumeRenderer: null, s111Renderer: null, tsRenderer: null,
+            timelinePanel: null, timelineAnimator: null,
             coastlineDatasetId: null, gebcoDatasetId: null, trackingDatasetId: null, volumeDatasetId: null,
+            s111DatasetId: null, s102DatasetId: null, s104DatasetId: null, tsDatasetId: null,
             controlPanel: null, controlFactory: null, outlinerPanel: null, dockManager: null,
             gradientTexture: null, activeGradientMode: 'dem', activeDEMRenderer: null,
             running: false, frameCount: 0, lastFpsUpdate: 0,

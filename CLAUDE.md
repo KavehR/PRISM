@@ -77,6 +77,8 @@ Automated tests verify structural correctness (folders, controls, panels exist w
 - `src/rendering/renderers/VolumeRenderer.js` - Volume rendering
 - `src/rendering/renderers/CoastlineRenderer.js` - Coastline overlay
 - `src/rendering/renderers/DEMTileRenderer.js` - DEM tiled renderer (GEBCO, VGG)
+- `src/rendering/renderers/S111Renderer.js` - S-111 surface current arrows, trails, tooltip, coordinate helpers
+- `src/rendering/renderers/TSRenderer.js` - Tropical Signals DVR water column, multi-station registry
 - `src/ui/components/ControlPanel.js` - Visualization controls (global + dataset zones)
 - `src/ui/components/ControlFactory.js` - Schema-to-UI factory (per-dataset controls)
 - `src/ui/DockManager.js` - Dockable panel layout coordinator (bottom/top panels respect left/right insets)
@@ -156,7 +158,8 @@ Automated tests verify structural correctness (folders, controls, panels exist w
 ## IHO S-111 Surface Currents
 - `src/data/loaders/S111Loader.js` — Loads .bin+.json intermediate format
 - `DataSpec.S111_CURRENT` in `Dataset.js` — with `supportsTimeline`, `supportsHierarchy`
-- `prism-app.html` — Visualization (line arrows), coordinate mapping, Outliner/Timeline wiring
+- `src/rendering/renderers/S111Renderer.js` — Visualization (line arrows), coordinate mapping, tooltip, timeline adapter
+- `prism-app.html` — Outliner/Timeline wiring, event handlers, auto-load orchestration
 - `tools/s100_convert.py` — Python converter: HDF5 → .bin+.json (111 files in `data/IHO/converted/`)
 - **Outliner hierarchy**: "IHO S-111" (anchor) → "S-111 Surface Currents" → period groups "Jun 1-4 (N) 2025 (SHOM)", eye toggles at every level
 - **Timeline binding**: `setProgress()` adapter registered with `TimelineAnimator`, replaces `setInterval`
@@ -216,7 +219,8 @@ Automated tests verify structural correctness (folders, controls, panels exist w
 ## CIESM Tropical Signals (TS Water Column)
 - `src/data/loaders/TSLoader.js` — Loads metadata JSON + period .bin files
 - `DataSpec.TS_WATER_COLUMN` in `Dataset.js` — with `supportsTimeline`, planar-only
-- `prism-app.html` — DVR raymarching shader, positioning, height exaggeration, timeline adapter
+- `src/rendering/renderers/TSRenderer.js` — DVR raymarching shader, positioning, height exaggeration, timeline adapters, composite timeline
+- `prism-app.html` — Event handlers, visibility wiring, auto-load orchestration
 - **Data layout**: `data/TS/converted/` — `la_spezia_wc.json` + 8 per-period `.bin` files (Float32, frameCount × numDepths)
 - **3D texture**: Single `Data3DTexture(1, 1, numDepths)` shared across all 8 periods — `setTSPeriodFrame()` swaps data via `.set()` + `needsUpdate`
 - **Timeline adapter**: `_createTSTimelineAdapter()` — visibility-guarded (`if (!_tsMesh?.visible) return`), prevents cross-dataset animation
