@@ -18,13 +18,9 @@ const log = createLogger('ProjectManager');
  */
 export const ProjectEvents = {
     NEW_PROJECT: 'project:new',
-    PROJECT_LOADING: 'project:loading',
     PROJECT_LOADED: 'project:loaded',
-    PROJECT_SAVED: 'project:saved',
-    PROJECT_MODIFIED: 'project:modified',
     DATASET_ADDED: 'project:dataset:added',
     DATASET_REMOVED: 'project:dataset:removed',
-    DATASET_SELECTED: 'project:dataset:selected',
     ACTIVE_DATASET_CHANGED: 'project:activeDataset:changed',
     ACTIVE_GROUP_CHANGED: 'project:activeGroup:changed',
 };
@@ -82,8 +78,6 @@ class ProjectManager {
         // Callbacks for scene integration
         this._onClearScene = null;
         this._onLoadDataset = null;
-
-        log.info('ProjectManager initialized');
     }
 
     /**
@@ -258,7 +252,6 @@ class ProjectManager {
             datasetId,
             previousDatasetId: previousId,
         });
-        eventBus.emit(ProjectEvents.DATASET_SELECTED, { datasetId });
 
         return true;
     }
@@ -334,7 +327,6 @@ class ProjectManager {
         this.isDirty = false;
 
         log.info(`Project saved: ${a.download}`);
-        eventBus.emit(ProjectEvents.PROJECT_SAVED, { filePath: a.download });
     }
 
     /**
@@ -344,7 +336,6 @@ class ProjectManager {
      */
     async loadProject(file) {
         log.info(`Loading project: ${file.name}`);
-        eventBus.emit(ProjectEvents.PROJECT_LOADING, { fileName: file.name });
 
         return new Promise((resolve, reject) => {
             const reader = new FileReader();
@@ -523,7 +514,6 @@ class ProjectManager {
     _markDirty() {
         if (!this.isDirty) {
             this.isDirty = true;
-            eventBus.emit(ProjectEvents.PROJECT_MODIFIED);
         }
     }
 }

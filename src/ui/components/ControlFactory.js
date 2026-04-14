@@ -9,25 +9,9 @@
  */
 
 import { createLogger } from '../../utils/Logger.js';
+import { FORMATTERS, resolveFormatter, resolveDisplayParser } from '../Formatters.js';
 
 const log = createLogger('ControlFactory');
-
-/**
- * Built-in formatter functions keyed by unit string
- */
-const FORMATTERS = {
-    K: (v) => {
-        const kelvin = -400 + v * 800;
-        return `${kelvin >= 0 ? '+' : ''}${Math.round(kelvin)}K`;
-    },
-    '°': (v) => v.toFixed(2) + '°',
-    '°N': (v) => v.toFixed(2) + '°N',
-    '°E': (v) => v.toFixed(2) + '°E',
-    x: (v) => v.toFixed(1) + 'x',
-    km: (v) => v.toFixed(0) + ' km',
-    m: (v) => v.toFixed(1) + ' m',
-    '%': (v) => (v * 100).toFixed(0) + '%',
-};
 
 export class ControlFactory {
     /**
@@ -157,7 +141,11 @@ export class ControlFactory {
     _buildSlider(folder, id, label, options, initialValue, onChange, formatter) {
         const { min = 0, max = 1, step = 0.01 } = options;
         // Use label for display, register under both label and id
-        folder.addSlider(label, min, max, step, initialValue, onChange, formatter, { skipHistory: true });
+        const displayParser = resolveDisplayParser(options.unit);
+        folder.addSlider(label, min, max, step, initialValue, onChange, formatter, {
+            skipHistory: true,
+            displayParser,
+        });
         this._schemaControls.set(id, { type: 'slider', folderId: folder.title, label });
     }
 
@@ -280,13 +268,7 @@ export class ControlFactory {
      * @private
      */
     _resolveFormatter(unit, step) {
-        if (!unit) return null;
-        if (FORMATTERS[unit]) return FORMATTERS[unit];
-        // For unknown units, append unit to default format
-        return (v) => {
-            const decimals = step ? step.toString().split('.')[1]?.length || 0 : 2;
-            return v.toFixed(decimals) + ' ' + unit;
-        };
+        return resolveFormatter(unit, step);
     }
 }
 

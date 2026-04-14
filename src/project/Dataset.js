@@ -271,10 +271,7 @@ export class Dataset {
             case DataSpec.S102_BATHYMETRY:
                 return {
                     renderModes: [{ value: 'surface', label: 'Surface' }],
-                    projections: [
-                        { value: 'planar', label: 'Planar' },
-                        { value: 'spherical', label: 'Spherical' },
-                    ],
+                    projections: [{ value: 'planar', label: 'Planar' }],
                     supportsClipping: false,
                     supportsLasso: false,
                     supportsTrilinear: false,
@@ -283,10 +280,7 @@ export class Dataset {
             case DataSpec.S104_WATER_LEVEL:
                 return {
                     renderModes: [{ value: 'surface', label: 'Surface' }],
-                    projections: [
-                        { value: 'planar', label: 'Planar' },
-                        { value: 'spherical', label: 'Spherical' },
-                    ],
+                    projections: [{ value: 'planar', label: 'Planar' }],
                     supportsClipping: false,
                     supportsLasso: false,
                     supportsTrilinear: false,
@@ -425,7 +419,7 @@ export class Dataset {
                         type: 'slider',
                         group: 'Rendering',
                         valueKey: 'visualization.opacity',
-                        options: { min: 0, max: 1, step: 0.01, unit: '' },
+                        options: { min: 0, max: 1, step: 0.01, unit: '%' },
                         lockable: true,
                         default: 0.8,
                     },
@@ -491,7 +485,7 @@ export class Dataset {
                         type: 'slider',
                         group: 'Rendering',
                         valueKey: 'visualization.opacity',
-                        options: { min: 0, max: 1, step: 0.01, unit: '' },
+                        options: { min: 0, max: 1, step: 0.01, unit: '%' },
                         lockable: true,
                         default: 1.0,
                     },
@@ -538,7 +532,7 @@ export class Dataset {
                         type: 'slider',
                         group: 'Rendering',
                         valueKey: 'visualization.opacity',
-                        options: { min: 0, max: 1, step: 0.01, unit: '' },
+                        options: { min: 0, max: 1, step: 0.01, unit: '%' },
                         lockable: true,
                         default: 1.0,
                     },
@@ -558,6 +552,20 @@ export class Dataset {
                             this.trackingMetadata.timeRange?.min || 0,
                             this.trackingMetadata.timeRange?.max || Date.now(),
                         ],
+                    },
+                ];
+
+            case DataSpec.S111_CURRENT:
+                return [
+                    {
+                        id: 'opacity',
+                        label: 'Opacity',
+                        type: 'slider',
+                        group: 'Rendering',
+                        valueKey: 'visualization.opacity',
+                        options: { min: 0, max: 1, step: 0.01, unit: '%' },
+                        lockable: true,
+                        default: 1.0,
                     },
                 ];
 
@@ -632,7 +640,7 @@ export class Dataset {
                         type: 'slider',
                         group: 'Rendering',
                         valueKey: 'visualization.opacity',
-                        options: { min: 0, max: 1, step: 0.01, unit: '' },
+                        options: { min: 0, max: 1, step: 0.01, unit: '%' },
                         lockable: true,
                         default: 0.85,
                     },
@@ -656,7 +664,7 @@ export class Dataset {
                         type: 'slider',
                         group: 'Rendering',
                         valueKey: 'visualization.opacity',
-                        options: { min: 0, max: 1, step: 0.01, unit: '' },
+                        options: { min: 0, max: 1, step: 0.01, unit: '%' },
                         lockable: true,
                         default: 1.0,
                     },

@@ -28,6 +28,7 @@ import { createLogger } from '../../utils/Logger.js';
 import { historyManager } from '../../history/HistoryManager.js';
 import { SliderCommand } from '../../history/commands/SliderCommand.js';
 import { ToggleCommand } from '../../history/commands/ToggleCommand.js';
+import { stripFormattedDisplay } from '../Formatters.js';
 import { DropdownCommand } from '../../history/commands/DropdownCommand.js';
 
 const log = createLogger('ControlPanel');
@@ -729,14 +730,19 @@ class ControlFolder {
         valueDisplay.title = 'Click to edit value';
         valueDisplay.style.cursor = 'pointer';
 
-        // Click-to-edit: replace span with input on click
+        // Click-to-edit: replace span with input on click.
+        // If the control has a display parser (e.g. Kelvin/percent), the input
+        // accepts the user-visible units and converts back to the raw slider
+        // range. Otherwise the input edits the raw slider value directly.
+        const displayParser = options.displayParser || null;
         valueDisplay.addEventListener('dblclick', () => {
             const input = document.createElement('input');
-            input.type = 'number';
-            input.value = parseFloat(slider.value);
-            input.min = min;
-            input.max = max;
-            input.step = step;
+            input.type = 'text';
+            if (displayParser) {
+                input.value = stripFormattedDisplay(formatFn(parseFloat(slider.value)));
+            } else {
+                input.value = parseFloat(slider.value);
+            }
             input.style.cssText = `
                 width: 60px; padding: 1px 4px; font-size: 11px;
                 background: #252540; border: 1px solid #4fc3f7; border-radius: 2px;
@@ -748,8 +754,14 @@ class ControlFolder {
             input.select();
 
             const applyEdit = () => {
-                let v = parseFloat(input.value);
-                if (isNaN(v)) v = parseFloat(slider.value);
+                let v;
+                if (displayParser) {
+                    v = displayParser(input.value);
+                    if (v == null || isNaN(v)) v = parseFloat(slider.value);
+                } else {
+                    v = parseFloat(input.value);
+                    if (isNaN(v)) v = parseFloat(slider.value);
+                }
                 v = Math.max(min, Math.min(max, v));
                 slider.value = v;
                 valueDisplay.textContent = formatFn(v);
@@ -896,7 +908,9 @@ class ControlFolder {
         const skipHistory = options.skipHistory === true;
 
         const updateValue = (value, fromSlider = false) => {
-            value = Math.max(min, Math.min(max, parseFloat(value) || min));
+            const parsed = parseFloat(value);
+            const safe = isNaN(parsed) ? previousValue : parsed;
+            value = Math.max(min, Math.min(max, safe));
             slider.value = value;
             numberInput.value = value;
             this.panel.values[name] = value;
@@ -960,7 +974,9 @@ class ControlFolder {
 
         // Number input change - single command (no grouping)
         numberInput.addEventListener('change', () => {
-            const value = Math.max(min, Math.min(max, parseFloat(numberInput.value) || min));
+            const parsed = parseFloat(numberInput.value);
+            const safe = isNaN(parsed) ? previousValue : parsed;
+            const value = Math.max(min, Math.min(max, safe));
             if (!skipHistory && value !== previousValue) {
                 const oldVal = previousValue;
                 const cmd = new SliderCommand(`${name}: ${oldVal} -> ${value}`, oldVal, value, (v) => {

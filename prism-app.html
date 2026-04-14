@@ -250,19 +250,19 @@
         "imports": {
             "three": "./libs/three.js-master/build/three.module.min.js",
             "three/addons/": "./libs/three.js-master/examples/jsm/",
-            "./src/ui/components/ControlPanel.js":        "./src/ui/components/ControlPanel.js?v=8",
+            "./src/ui/components/ControlPanel.js":        "./src/ui/components/ControlPanel.js?v=9",
             "./src/ui/components/PerformanceMonitor.js":  "./src/ui/components/PerformanceMonitor.js?v=6",
             "./src/rendering/renderers/VolumeRenderer.js":"./src/rendering/renderers/VolumeRenderer.js?v=17",
             "./src/ui/tools/LassoTool.js":                "./src/ui/tools/LassoTool.js?v=42",
             "./src/rendering/renderers/DEMTileRenderer.js":"./src/rendering/renderers/DEMTileRenderer.js?v=37",
             "./src/ui/bridges/ControlBridges.js":           "./src/ui/bridges/ControlBridges.js?v=4",
             "./src/data/loaders/TrackingDataLoader.js":     "./src/data/loaders/TrackingDataLoader.js?v=4",
-            "./src/ui/DockManager.js":                       "./src/ui/DockManager.js?v=6",
+            "./src/ui/DockManager.js":                       "./src/ui/DockManager.js?v=7",
             "./src/ui/mixins/DockablePanelMixin.js":        "./src/ui/mixins/DockablePanelMixin.js?v=10",
-            "./src/ui/panels/TimelinePanel.js":             "./src/ui/panels/TimelinePanel.js?v=5",
-            "./src/ui/panels/OutlinerPanel.js":             "./src/ui/panels/OutlinerPanel.js?v=12",
+            "./src/ui/panels/TimelinePanel.js":             "./src/ui/panels/TimelinePanel.js?v=6",
+            "./src/ui/panels/OutlinerPanel.js":             "./src/ui/panels/OutlinerPanel.js?v=15",
             "./src/rendering/renderers/TrackingRenderer.js":"./src/rendering/renderers/TrackingRenderer.js?v=8",
-            "./src/ui/panels/SpinoffPanel.js":              "./src/ui/panels/SpinoffPanel.js?v=15",
+            "./src/ui/panels/SpinoffPanel.js":              "./src/ui/panels/SpinoffPanel.js?v=16",
             "./src/app/ViewportManager.js":                 "./src/app/ViewportManager.js?v=1",
             "./src/app/SceneFactory.js":                    "./src/app/SceneFactory.js?v=3",
             "./src/app/ClippingManager.js":                 "./src/app/ClippingManager.js?v=3",
@@ -271,10 +271,12 @@
             "./src/app/CornerLabels.js":                    "./src/app/CornerLabels.js?v=1",
             "./src/app/AppInitializer.js":                  "./src/app/AppInitializer.js?v=5",
             "./src/app/LayerSync.js":                       "./src/app/LayerSync.js?v=3",
-            "./src/ui/panels/DataAnalysisPanel.js":          "./src/ui/panels/DataAnalysisPanel.js?v=5",
+            "./src/ui/panels/DataAnalysisPanel.js":          "./src/ui/panels/DataAnalysisPanel.js?v=6",
             "./src/data/loaders/TSLoader.js":               "./src/data/loaders/TSLoader.js?v=1",
             "./src/data/loaders/S102Loader.js":               "./src/data/loaders/S102Loader.js?v=1",
-            "./src/data/loaders/S104Loader.js":               "./src/data/loaders/S104Loader.js?v=1"
+            "./src/data/loaders/S104Loader.js":               "./src/data/loaders/S104Loader.js?v=1",
+            "./src/ui/components/ControlFactory.js":         "./src/ui/components/ControlFactory.js?v=2",
+            "./src/ui/Formatters.js":                          "./src/ui/Formatters.js?v=2"
         }
     }
     </script>
@@ -336,10 +338,12 @@
         // Yelkouan Tracking Features
         import { DEMTileRenderer } from './src/rendering/renderers/DEMTileRenderer.js';
         import { TrackingRenderer } from './src/rendering/renderers/TrackingRenderer.js';
+        import { TSRenderer } from './src/rendering/renderers/TSRenderer.js';
+        import { S111Renderer } from './src/rendering/renderers/S111Renderer.js';
         import { TimelinePanel, TimelineEvents } from './src/ui/panels/TimelinePanel.js';
         import { TimelineAnimator, AnimatorEvents } from './src/rendering/controllers/TimelineAnimator.js';
 
-        setLogLevel(LogLevel.DEBUG);
+        setLogLevel(LogLevel.WARN);
         const log = createLogger('PRISM-App');
 
         // ====================================================================
@@ -455,6 +459,29 @@
         });
 
         // ====================================================================
+        // GLOBAL LOADING OVERLAY
+        // ====================================================================
+        {
+            const overlay = document.createElement('div');
+            overlay.className = 'prism-loading-overlay';
+            overlay.innerHTML = '<div class="prism-loading-spinner"></div><div class="prism-loading-message"></div>';
+            document.body.appendChild(overlay);
+            const msgEl = overlay.querySelector('.prism-loading-message');
+            let count = 0;
+            APP.loading = {
+                show(message) {
+                    if (++count === 1) overlay.classList.add('visible');
+                    if (message) msgEl.textContent = message;
+                },
+                update(message) { msgEl.textContent = message; },
+                hide() {
+                    if (count > 0) count--;
+                    if (count === 0) overlay.classList.remove('visible');
+                },
+            };
+        }
+
+        // ====================================================================
         // SPLASH SCREEN
         // ====================================================================
         const splash = new SplashScreen({
@@ -528,11 +555,13 @@
                 splash.setProgress(97, 'Loading tracking data...');
                 await initTrackingRenderer();
                 initTrackingTooltip();
-                initS111Tooltip();
+                s111Renderer.initTooltip();
                 await sleep(100);
 
                 splash.setProgress(98, 'Setting up timeline...');
                 initTimelineComponents();
+                // Restore saved dock layout (overrides defaults if user previously rearranged)
+                if (APP.dockManager) APP.dockManager.restoreLayout();
                 await sleep(100);
 
                 splash.setProgress(99, 'Creating Yelkouan datasets...');
@@ -541,9 +570,6 @@
 
                 // Setup project event listeners
                 initProjectEventListeners();
-
-                // --- Control Schema test (verify in browser console) ---
-                testControlSchema();
 
                 // Pass WebGL context to performance monitor for GPU metrics
                 if (APP.perfMonitor && APP.renderer) {
@@ -569,7 +595,7 @@
                 await autoLoadIHO();
 
                 // ── Auto-load Tropical Signals water column ──
-                await autoLoadTS();
+                await tsRenderer.autoLoad();
 
             } catch (error) {
                 log.error('Initialization failed:', error);
@@ -599,12 +625,12 @@
                 for (const l of _s104Layers) p.add(l.mesh.position);
                 return p.divideScalar(_s104Layers.length);
             }
-            if (datasetId === APP.s111DatasetId && _s111Layers.length > 0) {
+            if (datasetId === APP.s111DatasetId && s111Renderer.layers.length > 0) {
                 // S-111 layers are at Y ~ 0.25, centered in viewport
                 return new THREE.Vector3(0, 0.25, 0);
             }
-            if (_tsStations[datasetId]?.mesh) {
-                return _tsStations[datasetId].mesh.position.clone();
+            if (tsRenderer.stations[datasetId]?.mesh) {
+                return tsRenderer.stations[datasetId].mesh.position.clone();
             }
             if (datasetId === APP.trackingDatasetId) {
                 const tr = APP.trackingRenderer;
@@ -625,8 +651,8 @@
             if (datasetId === APP.s102DatasetId && _s102Mesh) {
                 return Math.max(_s102Mesh.scale.x, _s102Mesh.scale.y, _s102Mesh.scale.z) * 0.5;
             }
-            if (_tsStations[datasetId]?.mesh) {
-                const m = _tsStations[datasetId].mesh;
+            if (tsRenderer.stations[datasetId]?.mesh) {
+                const m = tsRenderer.stations[datasetId].mesh;
                 return Math.max(m.scale.x, m.scale.y, m.scale.z) * 0.6;
             }
             if (datasetId === APP.s111DatasetId || datasetId === APP.s104DatasetId) {
@@ -689,22 +715,22 @@
             if (APP.demRendererVGG) APP.demRendererVGG._lastResolutionChangeTime = 0;
             viewportManager.recreateTexture();
             setTimeout(() => {
-                updateS111Positions();
+                s111Renderer.updatePositions();
                 updateS102Position();
                 updateS104Positions();
-                updateTSPosition();
+                tsRenderer.updatePositions();
             }, 150);
         }
 
         /** Return { label, bounds } for a dataset, or null if no geo bounds */
         function _getDatasetGeoBounds(datasetId) {
-            if (datasetId === APP.s111DatasetId && _s111Layers.length > 0) {
+            if (datasetId === APP.s111DatasetId && s111Renderer.layers.length > 0) {
                 let w = Infinity, e = -Infinity, s = Infinity, n = -Infinity;
-                for (const l of _s111Layers) {
+                for (const l of s111Renderer.layers) {
                     w = Math.min(w, l.geoBounds.west); e = Math.max(e, l.geoBounds.east);
                     s = Math.min(s, l.geoBounds.south); n = Math.max(n, l.geoBounds.north);
                 }
-                return { label: `S-111 Currents — ${_s111Layers.length} layer(s)`, bounds: { west: w, east: e, south: s, north: n } };
+                return { label: `S-111 Currents — ${s111Renderer.layers.length} layer(s)`, bounds: { west: w, east: e, south: s, north: n } };
             }
             if (datasetId === APP.s102DatasetId && _s102Meta) {
                 return { label: 'S-102 Bathymetry', bounds: _s102Meta.bounds };
@@ -721,8 +747,8 @@
                 // Full Yelkouan campaign: Adriatic + Tunisia coast (W) to Black Sea + Levantine basin (E)
                 return { label: 'Yelkouan Tracking', bounds: { west: 10, east: 42, south: 30, north: 47 } };
             }
-            if (_tsStations[datasetId]?.meta) {
-                const sm = _tsStations[datasetId].meta;
+            if (tsRenderer.stations[datasetId]?.meta) {
+                const sm = tsRenderer.stations[datasetId].meta;
                 const lon = sm.station.lon, lat = sm.station.lat;
                 return { label: sm.station.name, bounds: { west: lon - 1, east: lon + 1, south: lat - 1, north: lat + 1 } };
             }
@@ -883,7 +909,7 @@
         /** Clear all group-related state (placeholder, composite timeline, MHW group mode) */
         function _clearGroupState() {
             _clearGroupPlaceholder();
-            _deactivateCompositeTimeline();
+            tsRenderer.deactivateCompositeTimeline();
             if (APP.dataAnalysisPanel) APP.dataAnalysisPanel.clearMHWGroupMode();
         }
 
@@ -1164,11 +1190,11 @@
         function updateS102Position() {
             if (!_s102Mesh || !_s102Meta) return;
             const { west, east, south, north } = _s102Meta.bounds;
-            s111RefreshScale();
-            const x1 = s111LonToSceneX(west);
-            const x2 = s111LonToSceneX(east);
-            const z1 = s111LatToSceneZ(north);
-            const z2 = s111LatToSceneZ(south);
+            s111Renderer.refreshScale();
+            const x1 = s111Renderer.lonToSceneX(west);
+            const x2 = s111Renderer.lonToSceneX(east);
+            const z1 = s111Renderer.latToSceneZ(north);
+            const z2 = s111Renderer.latToSceneZ(south);
             const w = Math.abs(x2 - x1);
             const h = Math.abs(z2 - z1);
             _s102Mesh.position.x = (x1 + x2) / 2;
@@ -1194,10 +1220,11 @@
             }
         }
 
-        function finalizeS102Import(meta) {
+        function finalizeS102Import(meta, jsonUrl) {
             const ds = new Dataset({
                 name: 'S-102 Bathymetry',
                 dataSpec: DataSpec.S102_BATHYMETRY,
+                dataSource: { type: 'iho-s102', jsonUrl: jsonUrl || 'data/IHO/converted/s102_bathy.json' },
                 dataMetadata: {
                     group: 'IHO S-102',
                     description: `Brittany coast, ${meta.grid.nLon}×${meta.grid.nLat}`,
@@ -1320,11 +1347,11 @@
                 geoBounds: { west, east, south, north },
                 layerIndex,
                 reposition() {
-                    s111RefreshScale();
-                    const x1 = s111LonToSceneX(west);
-                    const x2 = s111LonToSceneX(east);
-                    const z1 = s111LatToSceneZ(north);
-                    const z2 = s111LatToSceneZ(south);
+                    s111Renderer.refreshScale();
+                    const x1 = s111Renderer.lonToSceneX(west);
+                    const x2 = s111Renderer.lonToSceneX(east);
+                    const z1 = s111Renderer.latToSceneZ(north);
+                    const z2 = s111Renderer.latToSceneZ(south);
                     const w = Math.abs(x2 - x1);
                     const h = Math.abs(z2 - z1);
                     mesh.position.x = (x1 + x2) / 2;
@@ -1428,6 +1455,11 @@
             const ds = new Dataset({
                 name: 'S-104 Water Level',
                 dataSpec: DataSpec.S104_WATER_LEVEL,
+                dataSource: {
+                    type: 'iho-s104',
+                    basePath: 'data/IHO/converted/',
+                    files: _s104Layers.map(l => l.candidateName),
+                },
                 dataMetadata: {
                     group: 'IHO S-104',
                     description: `${_s104Layers.length} layers, tidal prediction`,
@@ -1452,499 +1484,14 @@
         }
 
         // ====================================================================
-        // S-111 SURFACE CURRENT VISUALIZATION (animated vector arrows)
+        // S-111 SURFACE CURRENT RENDERER (extracted to S111Renderer.js — Phase 5 H8)
         // ====================================================================
-        const _s111Layers = []; // track all active S-111 layers for cleanup + shared animation
-        APP.s111DatasetId = null; // ProjectManager dataset ID for current S-111 import
-        const _s111ProjA = new THREE.Vector3(); // pre-allocated for screen-space arrow sizing
-        const _s111ProjB = new THREE.Vector3();
-        let _s111TrailMultiplier = 1.0; // 1.0 = 20px default, user-adjustable up to 10x
+        const s111Renderer = new S111Renderer(APP);
+        APP.s111Renderer = s111Renderer;
 
-        // Live coordinate mappers — EXACT same pipeline as CoastlineRenderer._geoToNormalized:
-        // normX = (lon - lonMin) / lonRange       → 0 at west, 1 at east
-        // normY = (latMax - lat) / latRange       → 0 at north, 1 at south
-        // Then: sceneX = (normX - 0.5) * scaleX   sceneZ = (normY - 0.5) * scaleZ
-        // With aspect-ratio correction matching coastlines
-        function _s111GetViewport() {
-            // Use CoastlineRenderer's viewport if available (exact same bounds it uses)
-            const cv = APP.coastlineRenderer?.viewport;
-            if (cv) return { lonMin: cv.lonMin, lonMax: cv.lonMax, latMin: cv.latMin, latMax: cv.latMax };
-            // Fallback: compute from sourceRegion
-            const sr = APP.sourceRegion;
-            const ws = APP.WORLD_SIZE;
-            return {
-                lonMin: (sr.offsetX / ws.x) * 360 - 180,
-                lonMax: ((sr.offsetX + APP.viewportSize.x) / ws.x) * 360 - 180,
-                latMax: 90 - (sr.offsetY / ws.y) * 180,
-                latMin: 90 - ((sr.offsetY + APP.viewportSize.y) / ws.y) * 180,
-            };
-        }
-        function _s111GetScale() {
-            const vp = _s111GetViewport();
-            const msX = APP.volumeRenderer?.meshPlanar?.scale?.x || 1;
-            const msZ = APP.volumeRenderer?.meshPlanar?.scale?.y || 1; // mesh Y → scene Z
-            const lonRange = vp.lonMax - vp.lonMin;
-            const latRange = vp.latMax - vp.latMin;
-            const geoAspect = lonRange / latRange;
-            const meshAspect = msX / msZ;
-            let scaleX, scaleZ;
-            if (geoAspect > meshAspect) { scaleX = msX; scaleZ = scaleX / geoAspect; }
-            else { scaleZ = msZ; scaleX = scaleZ * geoAspect; }
-            return { scaleX, scaleZ, vp };
-        }
-        // Cached scale — refreshed at start of each redraw batch
-        let _s111CachedScale = null;
-        function s111RefreshScale() { _s111CachedScale = _s111GetScale(); }
-        function s111LonToSceneX(lon) {
-            const { scaleX, vp } = _s111CachedScale || _s111GetScale();
-            return ((lon - vp.lonMin) / (vp.lonMax - vp.lonMin) - 0.5) * scaleX;
-        }
-        function s111LatToSceneZ(lat) {
-            const { scaleZ, vp } = _s111CachedScale || _s111GetScale();
-            return ((vp.latMax - lat) / (vp.latMax - vp.latMin) - 0.5) * scaleZ;
-        }
+        // (clearS111Layers, updateS111Positions → s111Renderer.clearLayers(), s111Renderer.updatePositions())
 
-        function clearS111Layers() {
-            for (const layer of _s111Layers) {
-                APP.scene.remove(layer.mesh);
-                layer.mesh.geometry?.dispose();
-                layer.mesh.material?.dispose();
-            }
-            _s111Layers.length = 0;
-            document.getElementById('goto-layer-bar')?.remove();
-            // Remove dataset from ProjectManager
-            if (APP.s111DatasetId) {
-                projectManager.removeDataset(APP.s111DatasetId);
-                APP.s111DatasetId = null;
-            }
-            // Unregister from TimelineAnimator
-            if (APP._s111TimelineAdapter) {
-                APP.timelineAnimator?.unregisterRenderer(APP._s111TimelineAdapter);
-                APP._s111TimelineAdapter = null;
-            }
-        }
-
-        // Reposition all VISIBLE S-111 arrows when viewport changes (zoom/pan/keyboard)
-        function updateS111Positions() {
-            for (const layer of _s111Layers) {
-                if (layer.mesh.visible) layer.reposition();
-            }
-        }
-
-        // ── S-111 filename parsing for Outliner grouping ──
-        // Filename: s111_111FR00_YYYYMMDD_YYYYMMDD_AREACODE_dcf2
-        // Period: multi-day ranges (Jun 1-4, 5-8, 9-12), single-day = daily within period
-        // Organization derived from IHO country code in filename (111FR00 = SHOM, France)
-        const _S111_ORG_MAP = { FR: 'SHOM', GB: 'UKHO', US: 'NOAA', DE: 'BSH', NO: 'NHS', JP: 'JHOD' };
-        function _s111ParseFilename(candidateName) {
-            // e.g. "s111_111FR00_20250601_20250604_3GHINB00_dcf2"
-            if (!candidateName || candidateName.split('_').length < 5) {
-                return { periodKey: 'unknown', periodLabel: 'Unknown', areaCode: '', startDate: '', endDate: '', year: '', org: '' };
-            }
-            const parts = candidateName.split('_');
-            // parts: [s111, 111FR00, startDate, endDate, areaCode, dcf2]
-            const producerCode = parts[1] || '';   // e.g. "111FR00"
-            const startDate = parts[2] || '';
-            const endDate = parts[3] || '';
-            const areaCode = parts[4] || '';
-
-            // Extract country code (2 letters after "111") and map to organization
-            const countryCode = producerCode.slice(3, 5);
-            const org = _S111_ORG_MAP[countryCode] || countryCode || '';
-
-            // Extract year from startDate
-            const year = startDate.slice(0, 4) || '';
-
-            // Determine date period — use the end date to group multi-day forecasts
-            let periodKey, periodLabel;
-            if (endDate <= '20250604') {
-                periodKey = 'jun1_4';
-                periodLabel = 'Jun 1-4';
-            } else if (endDate <= '20250608') {
-                periodKey = 'jun5_8';
-                periodLabel = 'Jun 5-8';
-            } else {
-                periodKey = 'jun9_12';
-                periodLabel = 'Jun 9-12';
-            }
-            // Single-day files (start == end) belong to the period containing that date
-            if (startDate === endDate) {
-                const day = parseInt(startDate.slice(6, 8));
-                if (day <= 4) { periodKey = 'jun1_4'; periodLabel = 'Jun 1-4'; }
-                else if (day <= 8) { periodKey = 'jun5_8'; periodLabel = 'Jun 5-8'; }
-                else { periodKey = 'jun9_12'; periodLabel = 'Jun 9-12'; }
-            }
-
-            return { periodKey, periodLabel, areaCode, startDate, endDate, year, org };
-        }
-
-        function visualizeS111(meta, speed, direction, candidateName) {
-            const { nLon, nLat } = meta.grid;
-            const steps = meta.time.steps;
-            const frameSize = nLon * nLat;
-            const { west, east, south, north } = meta.bounds;
-            const maxSpeed = meta.speed.max || 1;
-            const noData = meta.noDataValue;
-
-            log.info(`Visualizing S-111: ${nLon}x${nLat}, ${steps} steps, max ${maxSpeed.toFixed(1)} m/s`);
-
-            // Pre-compute lon/lat per grid cell (constant)
-            const lons = new Float32Array(nLon);
-            const lats = new Float32Array(nLat);
-            for (let c = 0; c < nLon; c++) lons[c] = west + (c / Math.max(nLon - 1, 1)) * (east - west);
-            for (let r = 0; r < nLat; r++) lats[r] = south + (r / Math.max(nLat - 1, 1)) * (north - south);
-            // Match coastline surface Y (volume top = 0.25, coastlines at 0.251)
-            const yLayer = APP.coastlineRenderer?.planarYOffset ?? 0.251;
-
-            const count = nLon * nLat;
-            const TRAIL_SEGS = 4; // number of fading trail segments behind each arrow
-            const vPerArrow = 4 + TRAIL_SEGS * 2; // arrow (shaft+barb) + trail pairs
-            const positions = new Float32Array(count * vPerArrow * 3);
-
-            // Precompute sphere positions + tangent vectors for spherical projection
-            // Convention matches CoastlineRenderer/TrackingRenderer:
-            //   x = R*cos(lat)*sin(lon), y = R*sin(lat), z = R*cos(lat)*cos(lon)
-            const S111_SPHERE_R = 1.02; // above coastlines (1.01) and tracking (1.015)
-            const _DEG = Math.PI / 180;
-            const _sphPos = new Float32Array(count * 3);
-            const _sphE = new Float32Array(count * 3);   // east tangent
-            const _sphN = new Float32Array(count * 3);   // north tangent
-            for (let r = 0; r < nLat; r++) {
-                for (let c = 0; c < nLon; c++) {
-                    const si = (r * nLon + c) * 3;
-                    const latR = lats[r] * _DEG;
-                    const lonR = lons[c] * _DEG;
-                    const cLat = Math.cos(latR), sLat = Math.sin(latR);
-                    const cLon = Math.cos(lonR), sLon = Math.sin(lonR);
-                    _sphPos[si]   = S111_SPHERE_R * cLat * sLon;
-                    _sphPos[si+1] = S111_SPHERE_R * sLat;
-                    _sphPos[si+2] = S111_SPHERE_R * cLat * cLon;
-                    // East tangent: d/dlon (normalized) = (cos(lon), 0, -sin(lon))
-                    _sphE[si] = cLon; _sphE[si+1] = 0; _sphE[si+2] = -sLon;
-                    // North tangent: d/dlat (normalized) = (-sin(lat)*sin(lon), cos(lat), -sin(lat)*cos(lon))
-                    _sphN[si] = -sLat * sLon; _sphN[si+1] = cLat; _sphN[si+2] = -sLat * cLon;
-                }
-            }
-            const colors = new Float32Array(count * vPerArrow * 3);
-
-            // Direction/speed history for curved trails (ring buffer of previous time steps)
-            const dirHistory = [];
-            const spdHistory = [];
-            for (let s = 0; s < TRAIL_SEGS; s++) {
-                dirHistory.push(new Float32Array(count)); // radians per cell
-                spdHistory.push(new Float32Array(count)); // normalized speed per cell
-            }
-            let prevStep = -1; // track step changes to shift history
-
-            const alphas = new Float32Array(count * vPerArrow); // per-vertex alpha
-
-            const geom = new THREE.BufferGeometry();
-            geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-            geom.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-            geom.setAttribute('alpha', new THREE.BufferAttribute(alphas, 1));
-
-            const mat = new THREE.ShaderMaterial({
-                transparent: true,
-                depthWrite: false,
-                depthTest: false,
-                vertexShader: `
-                    attribute vec3 color;
-                    attribute float alpha;
-                    varying vec3 vColor;
-                    varying float vAlpha;
-                    void main() {
-                        vColor = color;
-                        vAlpha = alpha;
-                        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-                    }
-                `,
-                fragmentShader: `
-                    varying vec3 vColor;
-                    varying float vAlpha;
-                    void main() {
-                        gl_FragColor = vec4(vColor, vAlpha);
-                    }
-                `,
-            });
-            const lines = new THREE.LineSegments(geom, mat);
-            const layerIndex = _s111Layers.length;
-            lines.name = 's111-currents-' + layerIndex;
-            lines.renderOrder = 999; // render on top of all other datasets
-            lines.visible = false; // IHO S-100 starts hidden
-            APP.scene.add(lines);
-
-            let currentStep = 0;
-
-            // Redraw arrows using CURRENT viewport mapping (called on every step + viewport change)
-            function redraw() {
-                const isSpherical = APP.currentProjection === 'spherical';
-                if (!isSpherical) s111RefreshScale(); // cache viewport + scale for planar
-
-                // Fixed 15px screen-space arrow size — use distance to ARROW grid center
-                const cam = APP.camera;
-                const canvas = APP.renderer.domElement;
-                let worldPerPx;
-                if (cam.isOrthographicCamera) {
-                    worldPerPx = (cam.right - cam.left) / (cam.zoom * canvas.clientWidth);
-                } else if (isSpherical) {
-                    const midIdx = (Math.floor(nLat / 2) * nLon + Math.floor(nLon / 2)) * 3;
-                    _s111ProjA.set(_sphPos[midIdx], _sphPos[midIdx+1], _sphPos[midIdx+2]);
-                    const dist = cam.position.distanceTo(_s111ProjA);
-                    worldPerPx = 2 * dist * Math.tan(cam.fov * Math.PI / 360) / canvas.clientHeight;
-                } else {
-                    const gridCenterX = s111LonToSceneX(lons[Math.floor(nLon / 2)]);
-                    const gridCenterZ = s111LatToSceneZ(lats[Math.floor(nLat / 2)]);
-                    _s111ProjA.set(gridCenterX, yLayer, gridCenterZ);
-                    const distToArrows = cam.position.distanceTo(_s111ProjA);
-                    worldPerPx = 2 * distToArrows * Math.tan(cam.fov * Math.PI / 360) / canvas.clientHeight;
-                }
-                const arrowLen = 15 * worldPerPx;
-                const trailSegLen = 20 * _s111TrailMultiplier * worldPerPx / TRAIL_SEGS;
-                const offset = currentStep * frameSize;
-
-                // Shift direction/speed history when timeline step changes
-                if (currentStep !== prevStep) {
-                    // Shift history: oldest drops off, newest slot opens at [0]
-                    for (let s = TRAIL_SEGS - 1; s > 0; s--) {
-                        dirHistory[s].set(dirHistory[s - 1]);
-                        spdHistory[s].set(spdHistory[s - 1]);
-                    }
-                    // Record current step's direction/speed into slot [0]
-                    for (let i = 0; i < count; i++) {
-                        const spd = speed[offset + i];
-                        const dir = direction[offset + i];
-                        dirHistory[0][i] = (spd <= noData + 1 || spd < 0.01) ? 0 : (90 - dir) * (Math.PI / 180);
-                        spdHistory[0][i] = (spd <= noData + 1 || spd < 0.01) ? 0 : Math.min(spd / maxSpeed, 1.0);
-                    }
-                    // On first load, fill all history with current directions (straight trail)
-                    if (prevStep === -1) {
-                        for (let s = 1; s < TRAIL_SEGS; s++) {
-                            dirHistory[s].set(dirHistory[0]);
-                            spdHistory[s].set(spdHistory[0]);
-                        }
-                    }
-                    prevStep = currentStep;
-                }
-
-                for (let row = 0; row < nLat; row++) {
-                    for (let col = 0; col < nLon; col++) {
-                        const idx = row * nLon + col;
-                        const spd = speed[offset + idx];
-                        const dir = direction[offset + idx];
-                        const pi = idx * vPerArrow * 3;
-
-                        if (spd <= noData + 1 || spd < 0.01) {
-                            for (let k = 0; k < vPerArrow * 3; k++) { positions[pi + k] = 0; colors[pi + k] = 0; }
-                            const ai = idx * vPerArrow;
-                            for (let k = 0; k < vPerArrow; k++) alphas[ai + k] = 0;
-                            continue;
-                        }
-
-                        const rad = (90 - dir) * (Math.PI / 180);
-                        const norm = Math.min(spd / maxSpeed, 1.0);
-                        const len = arrowLen * (norm * 0.8 + 0.2);
-
-                        if (isSpherical) {
-                            // ── Spherical: arrows on sphere surface via tangent plane ──
-                            const si = idx * 3;
-                            const px = _sphPos[si], py = _sphPos[si+1], pz = _sphPos[si+2];
-                            const ex = _sphE[si], ey = _sphE[si+1], ez = _sphE[si+2];
-                            const nx = _sphN[si], ny = _sphN[si+1], nz = _sphN[si+2];
-                            const cosR = Math.cos(rad), sinR = Math.sin(rad);
-                            // Arrow direction on tangent plane: east*cos + north*sin
-                            const adx = (ex * cosR + nx * sinR) * len;
-                            const ady = (ey * cosR + ny * sinR) * len;
-                            const adz = (ez * cosR + nz * sinR) * len;
-                            // Shaft
-                            positions[pi]   = px - adx*0.5; positions[pi+1] = py - ady*0.5; positions[pi+2] = pz - adz*0.5;
-                            positions[pi+3] = px + adx*0.5; positions[pi+4] = py + ady*0.5; positions[pi+5] = pz + adz*0.5;
-                            // Barb
-                            const bRad = rad + Math.PI * 0.8, bLen = len * 0.3;
-                            const cosB = Math.cos(bRad), sinB = Math.sin(bRad);
-                            const bx = (ex * cosB + nx * sinB) * bLen;
-                            const by = (ey * cosB + ny * sinB) * bLen;
-                            const bz = (ez * cosB + nz * sinB) * bLen;
-                            positions[pi+6] = px + adx*0.5;      positions[pi+7] = py + ady*0.5;      positions[pi+8] = pz + adz*0.5;
-                            positions[pi+9] = px + adx*0.5 + bx; positions[pi+10]= py + ady*0.5 + by; positions[pi+11]= pz + adz*0.5 + bz;
-                        } else {
-                            // ── Planar: arrows on XZ plane ──
-                            const cx = s111LonToSceneX(lons[col]);
-                            const cz = s111LatToSceneZ(lats[row]);
-                            const dx = Math.cos(rad) * len;
-                            const dz = -Math.sin(rad) * len;
-                            const baseX = cx - dx * 0.5, baseZ = cz - dz * 0.5;
-                            const tipX = cx + dx * 0.5, tipZ = cz + dz * 0.5;
-                            positions[pi]   = baseX; positions[pi+1] = yLayer; positions[pi+2] = baseZ;
-                            positions[pi+3] = tipX;  positions[pi+4] = yLayer; positions[pi+5] = tipZ;
-                            const barbRad = rad + Math.PI * 0.8, barbLen = len * 0.3;
-                            positions[pi+6] = tipX;                               positions[pi+7]  = yLayer; positions[pi+8]  = tipZ;
-                            positions[pi+9] = tipX + Math.cos(barbRad) * barbLen; positions[pi+10] = yLayer;
-                            positions[pi+11]= tipZ - Math.sin(barbRad) * barbLen;
-                        }
-
-                        // Arrow color from speed
-                        let r, g, b;
-                        if (norm < 0.25) { r = 0; g = norm * 4; b = 1; }
-                        else if (norm < 0.5) { r = 0; g = 1; b = 1 - (norm - 0.25) * 4; }
-                        else if (norm < 0.75) { r = (norm - 0.5) * 4; g = 1; b = 0; }
-                        else { r = 1; g = 1 - (norm - 0.75) * 4; b = 0; }
-
-                        // Set arrow colors + alpha (shaft + barb = 4 vertices)
-                        const ai = idx * vPerArrow;
-                        for (let v = 0; v < 4; v++) {
-                            colors[pi + v * 3] = r; colors[pi + v * 3 + 1] = g; colors[pi + v * 3 + 2] = b;
-                            alphas[ai + v] = 0.85;
-                        }
-
-                        // Curved trail segments
-                        if (isSpherical) {
-                            // ── Spherical trails ──
-                            const si = idx * 3;
-                            const px = _sphPos[si], py = _sphPos[si+1], pz = _sphPos[si+2];
-                            const ex = _sphE[si], ey = _sphE[si+1], ez = _sphE[si+2];
-                            const nx = _sphN[si], ny = _sphN[si+1], nz = _sphN[si+2];
-                            const cosR0 = Math.cos(rad), sinR0 = Math.sin(rad);
-                            let tx = px - (ex*cosR0+nx*sinR0)*len*0.5;
-                            let ty = py - (ey*cosR0+ny*sinR0)*len*0.5;
-                            let tz = pz - (ez*cosR0+nz*sinR0)*len*0.5;
-                            for (let s = 0; s < TRAIL_SEGS; s++) {
-                                const ti = pi + 12 + s * 6;
-                                const tvi = ai + 4 + s * 2;
-                                const hRad = dirHistory[s][idx];
-                                const hNorm = spdHistory[s][idx];
-                                const sLen = trailSegLen * (hNorm * 0.8 + 0.2);
-                                const cosH = Math.cos(hRad), sinH = Math.sin(hRad);
-                                const sdx = -(ex*cosH + nx*sinH) * sLen;
-                                const sdy = -(ey*cosH + ny*sinH) * sLen;
-                                const sdz = -(ez*cosH + nz*sinH) * sLen;
-                                positions[ti]   = tx;       positions[ti+1] = ty;       positions[ti+2] = tz;
-                                tx += sdx; ty += sdy; tz += sdz;
-                                positions[ti+3] = tx;       positions[ti+4] = ty;       positions[ti+5] = tz;
-                                colors[ti] = r; colors[ti+1] = g; colors[ti+2] = b;
-                                colors[ti+3] = r; colors[ti+4] = g; colors[ti+5] = b;
-                                alphas[tvi] = 0.6 * (1 - s / TRAIL_SEGS);
-                                alphas[tvi+1] = 0.6 * (1 - (s+1) / TRAIL_SEGS);
-                            }
-                        } else {
-                            // ── Planar trails ──
-                            const cx = s111LonToSceneX(lons[col]);
-                            const cz = s111LatToSceneZ(lats[row]);
-                            const dx = Math.cos(rad) * len;
-                            const dz = -Math.sin(rad) * len;
-                            let trailX = cx - dx * 0.5, trailZ = cz - dz * 0.5;
-                            for (let s = 0; s < TRAIL_SEGS; s++) {
-                                const ti = pi + 12 + s * 6;
-                                const tvi = ai + 4 + s * 2;
-                                const hRad = dirHistory[s][idx];
-                                const hNorm = spdHistory[s][idx];
-                                const segLen = trailSegLen * (hNorm * 0.8 + 0.2);
-                                const sdx = -Math.cos(hRad) * segLen;
-                                const sdz = Math.sin(hRad) * segLen;
-                                positions[ti]   = trailX;       positions[ti+1] = yLayer; positions[ti+2] = trailZ;
-                                trailX += sdx; trailZ += sdz;
-                                positions[ti+3] = trailX;       positions[ti+4] = yLayer; positions[ti+5] = trailZ;
-                                colors[ti] = r; colors[ti+1] = g; colors[ti+2] = b;
-                                colors[ti+3] = r; colors[ti+4] = g; colors[ti+5] = b;
-                                alphas[tvi] = 0.6 * (1 - s / TRAIL_SEGS);
-                                alphas[tvi+1] = 0.6 * (1 - (s+1) / TRAIL_SEGS);
-                            }
-                        }
-                    }
-                }
-                geom.attributes.position.needsUpdate = true;
-                geom.attributes.color.needsUpdate = true;
-                geom.attributes.alpha.needsUpdate = true;
-                geom.computeBoundingSphere(); // keep raycaster bounding sphere current
-
-            }
-
-            redraw();
-
-            // Parse filename for Outliner grouping
-            const parsed = _s111ParseFilename(candidateName || '');
-
-            _s111Layers.push({
-                mesh: lines, steps,
-                geoBounds: { west, east, south, north },
-                reposition: redraw,
-                setStep(step) { currentStep = step; redraw(); },
-                layerIndex,
-                candidateName: candidateName || '',
-                parsed,
-                meta,
-                // Tooltip data accessors
-                vPerArrow,
-                getArrowData(vertexIndex) {
-                    const cellIdx = Math.floor(vertexIndex / vPerArrow);
-                    const row = Math.floor(cellIdx / nLon);
-                    const col = cellIdx % nLon;
-                    if (row >= nLat || col >= nLon) return null;
-                    const offset = currentStep * frameSize;
-                    const spd = speed[offset + cellIdx];
-                    const dir = direction[offset + cellIdx];
-                    if (spd <= noData + 1 || spd < 0.01) return null;
-                    // Compute time for current step
-                    const t0 = meta.time.first ? new Date(meta.time.first.replace(/(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z/, '$1-$2-$3T$4:$5:$6Z')) : null;
-                    const stepTime = t0 ? new Date(t0.getTime() + currentStep * (meta.time.intervalSeconds || 900) * 1000) : null;
-                    return {
-                        lat: lats[row], lon: lons[col],
-                        speed: spd, direction: dir,
-                        step: currentStep, totalSteps: steps,
-                        time: stepTime,
-                        areaCode: parsed.areaCode,
-                        period: parsed.periodLabel,
-                        org: parsed.org,
-                    };
-                },
-            });
-            log.info(`S-111 layer added: ${count} arrows, ${steps} steps (${parsed.tierKey}/${parsed.periodKey})`);
-        }
-
-        /**
-         * S-111 Timeline adapter — implements setProgress() for TimelineAnimator
-         * Maps 0-1 progress to time steps across all visible layers.
-         */
-        function _createS111TimelineAdapter() {
-            return {
-                setProgress(progress) {
-                    for (const layer of _s111Layers) {
-                        if (!layer.mesh.visible) continue;
-                        const step = Math.min(Math.floor(progress * layer.steps), layer.steps - 1);
-                        layer.setStep(step);
-                    }
-                },
-            };
-        }
-
-        /**
-         * Build and set the Timeline header title from S-111 dataset metadata.
-         * "Timeline: IHO \u2013 S-111 Surface Currents \u2013 Jun 1-4 (N) 2025 (SHOM)"
-         */
-        function _s111SetTimelineTitle() {
-            if (!APP.timelinePanel || !APP.s111DatasetId) return;
-            const ds = projectManager.getDataset(APP.s111DatasetId);
-            if (!ds) return;
-            const meta = ds.s111Metadata;
-            const hier = meta.hierarchy;
-            // Find the first tier label (should be "S-111 Surface Currents")
-            const tierKey = Object.keys(hier)[0];
-            const tier = hier[tierKey];
-            const tierLabel = tier?.label || 'S-111';
-            // Find visible period(s) for context — pick the first visible one
-            let periodCtx = '';
-            for (const pk in tier?.periods || {}) {
-                const p = tier.periods[pk];
-                if (p.layers.some(l => l.visible !== false)) {
-                    const count = p.layers.filter(l => l.visible !== false).length;
-                    periodCtx = `${p.label} (${count})${p.year ? ' ' + p.year : ''}${p.org ? ' (' + p.org + ')' : ''}`;
-                    break;
-                }
-            }
-            const parts = ['Timeline: IHO', tierLabel];
-            if (periodCtx) parts.push(periodCtx);
-            APP.timelinePanel.setTitle(parts.join(' \u2013 '));
-        }
-
+        // (_s111ParseFilename, visualizeS111, _createS111TimelineAdapter, _s111SetTimelineTitle → s111Renderer methods)
         /**
          * Lazily create the "Arrows & Trails" checkbox + sliders in the timeline header.
          * Returns the container element.
@@ -1955,7 +1502,7 @@
 
             container = document.createElement('div');
             container.id = 'tracking-arrow-toggle';
-            container.style.cssText = 'display:none;align-items:center;gap:8px;margin-left:16px;';
+            container.style.cssText = 'display:none;align-items:center;gap:8px;margin-left:16px;padding:8px 0 4px;';
             container.innerHTML = `
                 <label style="display:flex;align-items:center;gap:4px;cursor:pointer;color:#aaa;font-size:11px;white-space:nowrap;">
                     <input type="checkbox" class="arrow-cb" style="accent-color:#4fc3f7;cursor:pointer;width:14px;height:14px;">
@@ -2039,7 +1586,7 @@
             if (dataset.id === APP.s111DatasetId) {
                 const tr = dataset.s111Metadata?.timeRange;
                 if (tr?.max > 0) APP.timelinePanel.setTimeRange(tr);
-                _s111SetTimelineTitle();
+                s111Renderer.setTimelineTitle();
                 APP.timelinePanel.show();
                 if (s111Slider) s111Slider.style.display = 'flex';
                 return;
@@ -2055,9 +1602,9 @@
             }
 
             // Tropical Signals Water Column — show active period's date range
-            if (_tsStations[dataset.id]) {
-                _switchTSStation(dataset.id);
-                const pm = _tsPeriods[_tsActivePeriodIdx]?.meta;
+            if (tsRenderer.stations[dataset.id]) {
+                tsRenderer.switchStation(dataset.id);
+                const pm = tsRenderer.periods[tsRenderer.activePeriodIdx]?.meta;
                 if (pm) {
                     APP.timelinePanel.setTimeRange({ min: pm.firstEpoch * 1000, max: pm.lastEpoch * 1000 }, { snapToHour: true });
                     APP.timelinePanel.setTitle(`Timeline: TS \u2013 ${pm.label}`);
@@ -2094,7 +1641,7 @@
          */
         function _syncTimelineForGroup(groupKey, childIds) {
             if (!APP.timelinePanel || !childIds || childIds.length === 0) {
-                _deactivateCompositeTimeline();
+                tsRenderer.deactivateCompositeTimeline();
                 if (APP.timelinePanel) APP.timelinePanel.hide();
                 return;
             }
@@ -2108,20 +1655,20 @@
             // Check if children support timeline
             const firstChild = projectManager.getDataset(childIds[0]);
             if (!firstChild) {
-                _deactivateCompositeTimeline();
+                tsRenderer.deactivateCompositeTimeline();
                 APP.timelinePanel.hide();
                 return;
             }
             const apt = firstChild.getVisualizationAptitudes();
             if (!apt.supportsTimeline) {
-                _deactivateCompositeTimeline();
+                tsRenderer.deactivateCompositeTimeline();
                 APP.timelinePanel.hide();
                 return;
             }
 
             // Single-child group — delegate to existing per-dataset sync
             if (childIds.length === 1) {
-                _deactivateCompositeTimeline();
+                tsRenderer.deactivateCompositeTimeline();
                 _syncTimelineForDataset(firstChild);
                 return;
             }
@@ -2131,7 +1678,7 @@
                 // Compute global min/max epoch across ALL stations' ALL periods
                 let globalMinSec = Infinity, globalMaxSec = -Infinity;
                 for (const id of childIds) {
-                    const st = _tsStations[id];
+                    const st = tsRenderer.stations[id];
                     if (!st) continue;
                     for (const period of st.periods) {
                         if (period.meta.firstEpoch < globalMinSec) globalMinSec = period.meta.firstEpoch;
@@ -2140,13 +1687,13 @@
                 }
 
                 if (globalMinSec >= globalMaxSec) {
-                    _deactivateCompositeTimeline();
+                    tsRenderer.deactivateCompositeTimeline();
                     APP.timelinePanel.hide();
                     return;
                 }
 
                 // Activate composite adapter
-                _activateCompositeTimeline(childIds, globalMinSec, globalMaxSec);
+                tsRenderer.activateCompositeTimeline(childIds, globalMinSec, globalMaxSec);
 
                 // Set timeline panel to global date range
                 APP.timelinePanel.setTimeRange(
@@ -2167,139 +1714,10 @@
             }
 
             // Other multi-child groups with timeline — delegate to first child
-            _deactivateCompositeTimeline();
+            tsRenderer.deactivateCompositeTimeline();
             _syncTimelineForDataset(firstChild);
         }
 
-        function finalizeS111Import(results) {
-            if (_s111Layers.length === 0) return;
-
-            // Compute combined geographic bounds
-            let geoW = Infinity, geoE = -Infinity, geoS = Infinity, geoN = -Infinity;
-            for (const l of _s111Layers) {
-                geoW = Math.min(geoW, l.geoBounds.west);
-                geoE = Math.max(geoE, l.geoBounds.east);
-                geoS = Math.min(geoS, l.geoBounds.south);
-                geoN = Math.max(geoN, l.geoBounds.north);
-            }
-            log.info(`S-111 geo bounds: lon [${geoW.toFixed(3)}, ${geoE.toFixed(3)}], lat [${geoS.toFixed(3)}, ${geoN.toFixed(3)}]`);
-
-            // ── Derive year & organization from first layer ──
-            const firstParsed = _s111Layers[0]?.parsed || {};
-            const dataYear = firstParsed.year || '';
-            const dataOrg = firstParsed.org || '';
-
-            // ── Build Outliner hierarchy: flat (one group per period, no tier nesting) ──
-            // Structure: { s111: { label: "S-111 Surface Currents", periods: { jun1_4: { label, layers[] } } } }
-            const hierarchy = {};
-            const tierKey = 's111';
-            const tierLabel = 'S-111 Surface Currents';
-            hierarchy[tierKey] = { label: tierLabel, periods: {} };
-
-            for (const layer of _s111Layers) {
-                const { periodKey, periodLabel, areaCode } = layer.parsed;
-                const pk = periodKey;
-                if (!hierarchy[tierKey].periods[pk]) {
-                    // Enriched label: "Jun 1-4 (N) 2025 (SHOM)"  — count filled in by Outliner
-                    hierarchy[tierKey].periods[pk] = {
-                        label: periodLabel,
-                        year: dataYear,
-                        org: dataOrg,
-                        layers: [],
-                    };
-                }
-                hierarchy[tierKey].periods[pk].layers.push({
-                    layerIndex: layer.layerIndex,
-                    name: layer.candidateName,
-                    areaCode,
-                    visible: layer.mesh.visible,
-                });
-            }
-
-            // ── Compute time range from first/last timestamps across all layers ──
-            let timeMin = Infinity, timeMax = -Infinity;
-            for (const layer of _s111Layers) {
-                if (layer.meta.time.first) {
-                    // Parse ISO-ish format: "20250601T000000Z"
-                    const t = Date.parse(layer.meta.time.first.replace(/(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z/, '$1-$2-$3T$4:$5:$6Z'));
-                    if (!isNaN(t)) timeMin = Math.min(timeMin, t);
-                }
-                if (layer.meta.time.last) {
-                    const t = Date.parse(layer.meta.time.last.replace(/(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z/, '$1-$2-$3T$4:$5:$6Z'));
-                    if (!isNaN(t)) timeMax = Math.max(timeMax, t);
-                }
-            }
-
-            // ── Create Dataset in ProjectManager ──
-            const s111Dataset = new Dataset({
-                name: 'S-111 Surface Currents',
-                dataSpec: DataSpec.S111_CURRENT,
-                dataSource: { type: 'folder', format: 's111' },
-                dataMetadata: {
-                    group: 'IHO S-111',
-                    description: `${_s111Layers.length} layers, Brittany coast`,
-                    bounds: { lon: [geoW, geoE], lat: [geoS, geoN] },
-                },
-                visualization: { visible: false, projection: 'planar' },
-                s111Metadata: {
-                    hierarchy,
-                    timeRange: { min: isFinite(timeMin) ? timeMin : 0, max: isFinite(timeMax) ? timeMax : 0 },
-                    layerCount: _s111Layers.length,
-                    year: dataYear,
-                    org: dataOrg,
-                },
-            });
-            projectManager.addDataset(s111Dataset);
-            APP.s111DatasetId = s111Dataset.id;
-
-            // IHO S-100 starts hidden — hide all S-111 meshes
-            for (const layer of _s111Layers) layer.mesh.visible = false;
-
-            // ── Timeline integration ──
-            if (APP.timelineAnimator) {
-                APP._s111TimelineAdapter = _createS111TimelineAdapter();
-                APP.timelineAnimator.registerRenderer(APP._s111TimelineAdapter);
-            }
-            if (APP.timelinePanel && s111Dataset.s111Metadata.timeRange.max > 0) {
-                APP.timelinePanel.setTimeRange(s111Dataset.s111Metadata.timeRange);
-                _s111SetTimelineTitle();
-
-                // Add "Motion Trails" slider to the timeline panel header
-                if (!document.getElementById('s111-trail-slider')) {
-                    const container = document.createElement('div');
-                    container.id = 's111-trail-slider';
-                    container.style.cssText = 'display:flex;align-items:center;gap:6px;margin-left:16px;';
-                    container.innerHTML = `
-                        <span style="color:#888;font-size:11px;white-space:nowrap;">Motion Trails</span>
-                        <input type="range" min="0" max="100" value="10" step="1"
-                               style="width:80px;accent-color:#4fc3f7;cursor:pointer;">
-                        <span class="trail-val" style="color:#aaa;font-size:11px;min-width:28px;">20px</span>
-                    `;
-                    const slider = container.querySelector('input');
-                    const valLabel = container.querySelector('.trail-val');
-                    slider.addEventListener('input', () => {
-                        const v = parseInt(slider.value);
-                        _s111TrailMultiplier = v / 10; // 0 = off, 10 = 1x (20px), 100 = 10x (200px)
-                        const px = Math.round(20 * _s111TrailMultiplier);
-                        valLabel.textContent = px === 0 ? 'Off' : px + 'px';
-                    });
-                    // Insert into the timeline panel header
-                    const tlHeader = APP.timelinePanel.panel?.querySelector('.prism-panel-header, .timeline-header');
-                    if (tlHeader) {
-                        tlHeader.style.flexWrap = 'wrap';
-                        tlHeader.appendChild(container);
-                    } else {
-                        // Fallback: insert before the timeline panel content
-                        APP.timelinePanel.panel?.insertBefore(container, APP.timelinePanel.panel.children[1]);
-                    }
-                }
-            }
-
-            // Update the Go-to status bar for this S-111 dataset
-            _updateGoToBar();
-
-            log.info(`S-111 import complete: ${_s111Layers.length} layers, dataset ${s111Dataset.id}`);
-        }
 
         // ====================================================================
         // AUTO-LOAD IHO S-100 LAYERS
@@ -2381,10 +1799,12 @@
         async function autoLoadIHO() {
             const BASE = 'data/IHO/converted/';
             log.info(`Auto-loading IHO S-100: ${_IHO_S111_FILES.length} S-111, 1 S-102, ${_IHO_S104_FILES.length} S-104`);
+            APP.loading.show('Loading IHO S-100 datasets...');
 
             // ── S-111 Surface Currents (load in parallel batches of 10) ──
             try {
-                clearS111Layers();
+                s111Renderer.clearLayers();
+                APP.loading.update('Loading S-111 surface currents...');
                 const BATCH = 10;
                 for (let i = 0; i < _IHO_S111_FILES.length; i += BATCH) {
                     const batch = _IHO_S111_FILES.slice(i, i + BATCH);
@@ -2398,14 +1818,16 @@
                         const steps = meta.time.steps;
                         return { meta, speed: f32.subarray(0, steps * frameSize), direction: f32.subarray(steps * frameSize), name: f };
                     }));
-                    for (const r of results) visualizeS111(r.meta, r.speed, r.direction, r.name);
+                    for (const r of results) s111Renderer.visualize(r.meta, r.speed, r.direction, r.name);
                 }
-                finalizeS111Import(_s111Layers.map(l => ({ meta: l.meta, speed: null, direction: null, candidate: { name: l.candidateName } })));
-                log.info(`S-111 auto-loaded: ${_s111Layers.length} layers`);
+                s111Renderer.finalizeImport(s111Renderer.layers.map(l => ({ meta: l.meta, speed: null, direction: null, candidate: { name: l.candidateName } })));
+                _updateGoToBar();
+                log.info(`S-111 auto-loaded: ${s111Renderer.layers.length} layers`);
             } catch (e) { log.warn('S-111 autoload failed:', e.message, e); }
 
             // ── S-102 Bathymetry ──
             try {
+                APP.loading.update('Loading S-102 bathymetry...');
                 const s102 = await loadS102({ jsonUrl: BASE + 's102_bathy.json' });
                 visualizeS102(s102.meta, s102.data);
                 finalizeS102Import(s102.meta);
@@ -2414,6 +1836,7 @@
 
             // ── S-104 Water Level (all 9 files = 3 areas × 3 periods) ──
             try {
+                APP.loading.update('Loading S-104 water level...');
                 clearS104Layers();
                 for (const f of _IHO_S104_FILES) {
                     const result = await loadS104({ jsonUrl: BASE + f + '.json' });
@@ -2422,460 +1845,30 @@
                 finalizeS104Import();
                 log.info(`S-104 auto-loaded: ${_s104Layers.length} layers`);
             } catch (e) { log.warn('S-104 autoload failed:', e.message, e); }
+
+            APP.loading.hide();
         }
 
         // ====================================================================
-        // TROPICAL SIGNALS — 4D WATER COLUMN DVR (per-period architecture)
+        // TROPICAL SIGNALS RENDERER (extracted to TSRenderer.js — Phase 5 H9)
         // ====================================================================
-        // ── Multi-station TS registry ──
-        const _tsStations = {};     // { [datasetId]: { meta, periods, activePeriodIdx, mesh, material, texture, heightExag } }
-        let _tsActiveId = null;     // Currently active station's dataset ID
-        APP.tsDatasetId = null;     // Active station ID (backward compat)
+        const tsRenderer = new TSRenderer(APP);
+        APP.tsRenderer = tsRenderer;
 
-        // Active-station pointers (swapped by _switchTSStation)
-        let _tsMeta = null;
-        let _tsPeriods = [];
-        let _tsActivePeriodIdx = 0;
-        let _tsMesh = null;
-        let _tsMaterial = null;
-        let _tsTexture = null;
-        let _tsHeightExag = 100;
-
-        // ── Composite timeline state (Operation Cascade Phase 3) ──
-        let _compositeTimelineActive = false;  // True when group composite adapter is active
-        let _compositeTimelineAdapter = null;  // Current composite adapter instance
-
-        /** Switch active-station pointers to a different station */
-        function _switchTSStation(datasetId) {
-            const st = _tsStations[datasetId];
-            if (!st) return;
-            _tsActiveId = datasetId;
-            APP.tsDatasetId = datasetId;
-            _tsMeta = st.meta;
-            _tsPeriods = st.periods;
-            _tsActivePeriodIdx = st.activePeriodIdx;
-            _tsMesh = st.mesh;
-            _tsMaterial = st.material;
-            _tsTexture = st.texture;
-            _tsHeightExag = st.heightExag;
-            APP._tsMesh = st.mesh;
-            APP._tsMaterial = st.material;
-            APP._tsTexture = st.texture;
-            APP._tsMeta = st.meta;
-            APP._tsData = st.periods[st.activePeriodIdx]?.data || null;
-            APP._tsPeriods = st.periods;
-        }
-
-        function _initTSMesh(meta) {
-            const nD = meta.numDepths;
-
-            // ── Data3DTexture: 1×1×numDepths ──
-            const texData = new Float32Array(1 * 1 * nD);
-            const tex = new THREE.Data3DTexture(texData, 1, 1, nD);
-            tex.format = THREE.RedFormat;
-            tex.type = THREE.FloatType;
-            tex.minFilter = THREE.NearestFilter;
-            tex.magFilter = THREE.NearestFilter;
-            tex.wrapS = tex.wrapT = tex.wrapR = THREE.ClampToEdgeWrapping;
-            tex.needsUpdate = true;
-
-            // ── ShaderMaterial: DVR raymarching ──
-            const mat = new THREE.ShaderMaterial({
-                transparent: true, depthWrite: false, side: THREE.DoubleSide,
-                uniforms: {
-                    volumeTex: { value: tex },
-                    rampTexture: { value: APP.gradientTexture },
-                    opacity: { value: 0.85 },
-                    raySteps: { value: 64 },
-                },
-                vertexShader: `
-                    varying vec3 vOrigin;
-                    varying vec3 vDirection;
-                    void main() {
-                        vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-                        vOrigin = (inverse(modelMatrix) * vec4(cameraPosition, 1.0)).xyz;
-                        vDirection = position - vOrigin;
-                        gl_Position = projectionMatrix * mvPos;
-                    }
-                `,
-                fragmentShader: `
-                    precision highp float;
-                    precision highp sampler3D;
-                    uniform sampler3D volumeTex;
-                    uniform sampler2D rampTexture;
-                    uniform float opacity;
-                    uniform float raySteps;
-                    varying vec3 vOrigin;
-                    varying vec3 vDirection;
-                    vec2 hitBox(vec3 orig, vec3 dir) {
-                        vec3 invDir = 1.0 / dir;
-                        vec3 t1 = min((vec3(-0.5) - orig) * invDir, (vec3(0.5) - orig) * invDir);
-                        vec3 t2 = max((vec3(-0.5) - orig) * invDir, (vec3(0.5) - orig) * invDir);
-                        return vec2(max(max(t1.x, t1.y), t1.z), min(min(t2.x, t2.y), t2.z));
-                    }
-                    void main() {
-                        vec3 rayDir = normalize(vDirection);
-                        vec2 bounds = hitBox(vOrigin, rayDir);
-                        if (bounds.x > bounds.y) discard;
-                        bounds.x = max(bounds.x, 0.0);
-                        float dt = (bounds.y - bounds.x) / raySteps;
-                        vec4 accum = vec4(0.0);
-                        for (float i = 0.0; i < 128.0; i++) {
-                            if (i >= raySteps) break;
-                            vec3 pos = vOrigin + rayDir * (bounds.x + dt * (i + 0.5));
-                            float val = texture(volumeTex, pos + 0.5).r;
-                            vec4 color = texture(rampTexture, vec2(val, 0.5));
-                            color.a *= opacity * dt * 10.0;
-                            accum.rgb += (1.0 - accum.a) * color.rgb * color.a;
-                            accum.a += (1.0 - accum.a) * color.a;
-                            if (accum.a > 0.95) break;
-                        }
-                        gl_FragColor = accum;
-                    }
-                `,
-            });
-
-            const geom = new THREE.BoxGeometry(1, 1, 1);
-            const mesh = new THREE.Mesh(geom, mat);
-            mesh.name = 'ts-water-column';
-            mesh.frustumCulled = false;
-            mesh.visible = false;
-            APP.scene.add(mesh);
-
-            return { meta, mesh, material: mat, texture: tex, periods: [], activePeriodIdx: 0, heightExag: 100 };
-        }
-
-        function _updateStationPosition(st) {
-            if (!st.mesh || !st.meta) return;
-            const sr = APP.sourceRegion;
-            if (!sr || !APP.xToLon || !APP.yToLat) return;
-            const lonMin = APP.xToLon(sr.offsetX), lonMax = APP.xToLon(sr.offsetX + sr.sizeX - 1);
-            const latMax = APP.yToLat(sr.offsetY), latMin = APP.yToLat(sr.offsetY + sr.sizeY - 1);
-            const lonRange = lonMax - lonMin, latRange = latMax - latMin;
-            if (lonRange <= 0 || latRange <= 0) return;
-
-            // Use actual mesh scale (geo-aspect-corrected), not constant VOLUME_SCALE
-            const msX = APP.volumeRenderer?.meshPlanar?.scale?.x || (APP.VOLUME_SCALE?.x || 1);
-            const msZ = APP.volumeRenderer?.meshPlanar?.scale?.y || (APP.VOLUME_SCALE?.z || 0.5);
-
-            const normX = (st.meta.station.lon - lonMin) / lonRange;
-            const normY = (latMax - st.meta.station.lat) / latRange;
-            const sceneX = (normX - 0.5) * msX;
-            const sceneZ = (normY - 0.5) * msZ;
-
-            const volY = APP.VOLUME_SCALE?.y || 0.5;
-            const baseHeight = ((st.meta.station.seafloorDepth || 20.9) / 2815000) * volY;
-            const colHeight = baseHeight * st.heightExag;
-            const colWidth = 0.008;
-
-            st.mesh.rotation.x = Math.PI / 2;
-            st.mesh.scale.set(colWidth, colWidth, colHeight);
-            st.mesh.position.set(sceneX, 0.251 - colHeight / 2, sceneZ);
-        }
-
-        function updateTSPosition() {
-            for (const id in _tsStations) _updateStationPosition(_tsStations[id]);
-        }
-
-        APP.setTSHeightExaggeration = function(factor) {
-            _tsHeightExag = factor;
-            const st = _tsStations[_tsActiveId];
-            if (st) { st.heightExag = factor; _updateStationPosition(st); }
-            if (APP.dataAnalysisPanel) APP.dataAnalysisPanel.rebuildTSStings();
-        };
-
-        APP.setTSInterpolation = function(mode) {
-            if (!_tsTexture) return;
-            const filter = mode === 'nearest' ? THREE.NearestFilter : THREE.LinearFilter;
-            _tsTexture.minFilter = filter;
-            _tsTexture.magFilter = filter;
-            _tsTexture.needsUpdate = true;
-            const panel = APP.dataAnalysisPanel;
-            if (panel?._interpCheckbox) {
-                panel._interpCheckbox.checked = mode === 'linear';
-                panel._tsLinearInterp = mode === 'linear';
-                panel._drawGraph();
-            }
-        };
-
-        /** Apply a control value to ALL TS stations in a group (Operation Cascade Phase 2) */
-        APP.applyTSValueAll = function(childIds, controlId, value) {
-            for (const id of childIds) {
-                const st = _tsStations[id];
-                if (!st) continue;
-                switch (controlId) {
-                    case 'ts_render_mode': {
-                        const filter = value === 'nearest' ? THREE.NearestFilter : THREE.LinearFilter;
-                        st.texture.minFilter = filter;
-                        st.texture.magFilter = filter;
-                        st.texture.needsUpdate = true;
-                        break;
-                    }
-                    case 'ts_opacity':
-                        st.material.uniforms.opacity.value = value;
-                        break;
-                    case 'ts_height_exag':
-                        st.heightExag = value;
-                        _updateStationPosition(st);
-                        break;
-                }
-            }
-            if (controlId === 'ts_height_exag' && APP.dataAnalysisPanel) {
-                APP.dataAnalysisPanel.rebuildTSStings();
-            }
-            if (controlId === 'ts_render_mode' && APP.dataAnalysisPanel?._interpCheckbox) {
-                APP.dataAnalysisPanel._interpCheckbox.checked = value === 'linear';
-                APP.dataAnalysisPanel._tsLinearInterp = value === 'linear';
-                APP.dataAnalysisPanel._drawGraph();
-            }
-        };
-
-        /** Switch to a specific period and frame within it */
-        function setTSPeriodFrame(periodIdx, frameIdx) {
-            if (periodIdx < 0 || periodIdx >= _tsPeriods.length) return;
-            const period = _tsPeriods[periodIdx];
-            if (!period.data || !_tsTexture) return;
-            _tsActivePeriodIdx = periodIdx;
-            const nD = _tsMeta.numDepths;
-            const offset = frameIdx * nD;
-            if (offset + nD > period.data.length) return;
-            _tsTexture.image.data.set(period.data.subarray(offset, offset + nD));
-            _tsTexture.needsUpdate = true;
-            if (APP.dataAnalysisPanel) APP.dataAnalysisPanel.resampleStings('TS Water Column');
-        }
-
-        /** Update a specific station's texture directly (bypasses active-station pointers) */
-        function _setStationPeriodFrame(stationId, periodIdx, frameIdx) {
-            const st = _tsStations[stationId];
-            if (!st || !st.texture || periodIdx < 0 || periodIdx >= st.periods.length) return;
-            const period = st.periods[periodIdx];
-            if (!period.data) return;
-            const nD = st.meta.numDepths;
-            const offset = frameIdx * nD;
-            if (offset + nD > period.data.length) return;
-            st.texture.image.data.set(period.data.subarray(offset, offset + nD));
-            st.texture.needsUpdate = true;
-        }
-
-        /** Expose active period data for sting probe CPU sampling */
-        APP._getTSActiveData = function() {
-            const p = _tsPeriods[_tsActivePeriodIdx];
-            return p ? p.data : null;
-        };
-
-        function _createTSTimelineAdapter() {
-            return {
-                id: 'ts-water-column',
-                label: 'Tropical Signals \u2014 Water Column',
-                setProgress(progress) {
-                    if (_compositeTimelineActive) return;  // Phase 3: composite handles group mode
-                    if (!_tsMesh?.visible) return;
-                    const period = _tsPeriods[_tsActivePeriodIdx];
-                    if (!period) return;
-                    const frame = Math.min(Math.floor(progress * period.meta.frameCount), period.meta.frameCount - 1);
-                    setTSPeriodFrame(_tsActivePeriodIdx, frame);
-                },
-            };
-        }
-
-        /**
-         * Create a composite timeline adapter for a TS group (Operation Cascade Phase 3).
-         * Fans out setProgress to ALL stations, mapping global timestamp to per-station frames.
-         * Stations idle when the playhead is outside their data windows.
-         */
-        function _createCompositeTimelineAdapter(childIds, globalMinSec, globalMaxSec) {
-            const range = globalMaxSec - globalMinSec;
-            return {
-                id: 'ts-composite',
-                setProgress(progress) {
-                    if (!_compositeTimelineActive) return;
-                    const timestamp = globalMinSec + progress * range;
-                    for (const id of childIds) {
-                        const st = _tsStations[id];
-                        if (!st || !st.mesh?.visible) continue;
-                        // Find which period contains this timestamp
-                        for (let pi = 0; pi < st.periods.length; pi++) {
-                            const pm = st.periods[pi].meta;
-                            if (timestamp >= pm.firstEpoch && timestamp <= pm.lastEpoch) {
-                                const periodRange = pm.lastEpoch - pm.firstEpoch;
-                                const periodProgress = periodRange > 0 ? (timestamp - pm.firstEpoch) / periodRange : 0;
-                                const frameIdx = Math.min(Math.floor(periodProgress * pm.frameCount), pm.frameCount - 1);
-                                _setStationPeriodFrame(id, pi, frameIdx);
-                                break;
-                            }
-                        }
-                    }
-                }
-            };
-        }
-
-        function _activateCompositeTimeline(childIds, globalMinSec, globalMaxSec) {
-            _deactivateCompositeTimeline();
-            _compositeTimelineAdapter = _createCompositeTimelineAdapter(childIds, globalMinSec, globalMaxSec);
-            if (APP.timelineAnimator) {
-                APP.timelineAnimator.registerRenderer(_compositeTimelineAdapter);
-            }
-            _compositeTimelineActive = true;
-        }
-
-        function _deactivateCompositeTimeline() {
-            if (_compositeTimelineAdapter && APP.timelineAnimator) {
-                APP.timelineAnimator.unregisterRenderer(_compositeTimelineAdapter);
-            }
-            _compositeTimelineAdapter = null;
-            _compositeTimelineActive = false;
-        }
-
-        /** Format epoch seconds to human-readable date for timeline */
-        function _tsEpochToDateStr(epoch) {
-            const d = new Date(epoch * 1000);
-            const months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
-            return `${d.getUTCDate()} ${months[d.getUTCMonth()]} ${d.getUTCFullYear()} ${String(d.getUTCHours()).padStart(2,'0')}:${String(d.getUTCMinutes()).padStart(2,'0')}`;
-        }
-
-        /**
-         * Load a single TS station from its JSON metadata file.
-         * Creates mesh, loads periods, registers dataset, stores in registry.
-         * @param {string} jsonFile - Filename in the converted directory (e.g. 'la_spezia_wc.json')
-         * @param {string} [defaultCountry] - Fallback country if not in JSON
-         */
-        async function _loadTSStation(jsonFile, defaultCountry) {
-            const BASE = 'data/TS/converted/';
-            try {
-                log.info(`Loading TS station: ${jsonFile}...`);
-                const metaRes = await fetch(BASE + jsonFile);
-                if (!metaRes.ok) throw new Error(`Failed: ${metaRes.status}`);
-                const meta = await metaRes.json();
-
-                const st = _initTSMesh(meta);
-
-                // Load all period binaries in parallel
-                const loadPromises = meta.periods.map(async (pm) => {
-                    const res = await fetch(BASE + pm.binFile);
-                    if (!res.ok) { log.warn(`Failed to load ${pm.binFile}`); return null; }
-                    const buf = await res.arrayBuffer();
-                    return { data: new Float32Array(buf), meta: pm };
-                });
-                const results = await Promise.all(loadPromises);
-                for (const r of results) {
-                    if (r) st.periods.push(r);
-                }
-
-                // Build Outliner hierarchy
-                const hierarchy = {};
-                st.periods.forEach((p, idx) => {
-                    hierarchy[p.meta.periodCode] = {
-                        label: p.meta.label,
-                        layerIndex: idx,
-                        visible: true,
-                        frameCount: p.meta.frameCount,
-                        firstEpoch: p.meta.firstEpoch,
-                        lastEpoch: p.meta.lastEpoch,
-                    };
-                });
-
-                // Initialize texture with first frame
-                if (st.periods.length > 0) {
-                    const nD = meta.numDepths;
-                    const firstData = st.periods[0].data;
-                    if (firstData && st.texture) {
-                        st.texture.image.data.set(firstData.subarray(0, nD));
-                        st.texture.needsUpdate = true;
-                    }
-                }
-
-                // Register dataset
-                const firstEpoch = st.periods[0]?.meta.firstEpoch || 0;
-                const lastEpoch = st.periods[st.periods.length - 1]?.meta.lastEpoch || 0;
-                const ds = new Dataset({
-                    name: meta.station.name,
-                    dataSpec: DataSpec.TS_WATER_COLUMN,
-                    dataMetadata: {
-                        group: meta.group || 'CIESM Tropical Signals',
-                        country: meta.country || defaultCountry || 'Unknown',
-                        description: `${meta.station.location}, ${meta.numDepths} depths, ${meta.temperature.unit}`,
-                    },
-                    visualization: { visible: false },
-                    tsMetadata: {
-                        station: meta.station,
-                        depths: meta.depths,
-                        temperature: meta.temperature,
-                        hierarchy,
-                        periodCount: st.periods.length,
-                        timeRange: { min: firstEpoch * 1000, max: lastEpoch * 1000 },
-                    },
-                });
-                projectManager.addDataset(ds);
-
-                // Store in registry
-                _tsStations[ds.id] = st;
-
-                // Make the first loaded station the default active one
-                if (!_tsActiveId) {
-                    _switchTSStation(ds.id);
-                    // Wire shared timeline adapter (once)
-                    if (APP.timelineAnimator) {
-                        APP._tsTimelineAdapter = _createTSTimelineAdapter();
-                        APP.timelineAnimator.registerRenderer(APP._tsTimelineAdapter);
-                    }
-                }
-
-                // Position this station's mesh
-                _updateStationPosition(st);
-
-                log.info(`TS ${meta.station.name}: ${st.periods.length} periods, ${meta.totalFrames} frames`);
-                return ds.id;
-            } catch (e) {
-                log.warn(`TS load failed (${jsonFile}):`, e.message, e);
-                return null;
-            }
-        }
-
-        /** Load all TS stations */
-        async function autoLoadTS() {
-            await _loadTSStation('la_spezia_wc.json', 'Italy');
-            await _loadTSStation('cavo_greco_wc.json', 'Cyprus');
-            await _loadTSStation('qawra_wc.json', 'Malta');
-            await _loadTSStation('marsalforn_wc.json', 'Malta');
-            await _loadTSStation('qbajjar_wc.json', 'Malta');
-            await _loadTSStation('ayvalik_wc.json', 'Turkey');
-            await _loadTSStation('bodrum_wc.json', 'Turkey');
-            await _loadTSStation('gokceada_wc.json', 'Turkey');
-            await _loadTSStation('keldag_wc.json', 'Turkey');
-            await _loadTSStation('saros_wc.json', 'Turkey');
-
-            // Trigger MHW graph for the active station
-            if (APP.dataAnalysisPanel) APP.dataAnalysisPanel.updateMHW();
-
-            APP._tsLoadComplete = true;
-        }
-
-        /** Switch active TS period (called from Outliner click or timeline) */
-        APP.setTSActivePeriod = function(datasetId, periodIdx) {
-            // Switch station if needed
-            if (datasetId && _tsStations[datasetId] && datasetId !== _tsActiveId) {
-                _switchTSStation(datasetId);
-            }
-            if (periodIdx < 0 || periodIdx >= _tsPeriods.length) return;
-            _tsActivePeriodIdx = periodIdx;
-            const st = _tsStations[_tsActiveId];
-            if (st) st.activePeriodIdx = periodIdx;
-            APP._tsData = _tsPeriods[periodIdx].data;
-            setTSPeriodFrame(periodIdx, 0);
-            // Update timeline range to this period's dates
-            const pm = _tsPeriods[periodIdx].meta;
-            if (APP.timelinePanel) {
-                APP.timelinePanel.setTimeRange({ min: pm.firstEpoch * 1000, max: pm.lastEpoch * 1000 }, { snapToHour: true });
-                APP.timelinePanel.setTitle(`Timeline: TS \u2014 ${pm.label}`);
-            }
-            log.info(`TS active period: ${pm.label}`);
-        };
+        // Backward-compatibility delegates on APP object (consumed by ControlBridges, DataAnalysisPanel)
+        APP.tsDatasetId = null;
+        APP.setTSHeightExaggeration = (f) => tsRenderer.setHeightExaggeration(f);
+        APP.setTSInterpolation = (m) => tsRenderer.setInterpolation(m);
+        APP.applyTSValueAll = (childIds, controlId, value) => tsRenderer.applyValueAll(childIds, controlId, value);
+        APP._getTSActiveData = () => tsRenderer.getActiveData();
+        APP.setTSActivePeriod = (datasetId, periodIdx) => tsRenderer.setActivePeriod(datasetId, periodIdx);
 
         // AUTO-LOAD TEST DATA
         // ====================================================================
         async function autoLoadTestData() {
             log.info('Auto-loading test data: data/sat_world.bin');
             document.getElementById('data-value').textContent = 'Loading...';
+            APP.loading.show('Loading volume data...');
 
             try {
                 const response = await fetch('data/sat_world.bin');
@@ -3093,6 +2086,8 @@
                     <h2>Failed to Load Data</h2>
                     <p>${error.message}</p>
                 `;
+            } finally {
+                APP.loading.hide();
             }
         }
 
@@ -3139,10 +2134,10 @@
             updateCornerLabels();
             updateCoastlines();
             updateDEMTrackingPosition();
-            updateS111Positions(); // keep S-111 arrows synced with viewport
+            s111Renderer.updatePositions(); // keep S-111 arrows synced with viewport
             updateS102Position();
             updateS104Positions();
-            updateTSPosition();
+            tsRenderer.updatePositions();
         };
 
         // ====================================================================
@@ -3202,6 +2197,110 @@
                     action();
                 }
             });
+
+            // "?" key — toggle keyboard shortcut help overlay.
+            // Registered in the capture phase so it fires before any bubble-phase
+            // listener (e.g. probe/tool overlays) could stopPropagation and swallow it.
+            document.addEventListener('keydown', (e) => {
+                if (e.key === '?' || (e.shiftKey && e.code === 'Slash')) {
+                    const tag = document.activeElement?.tagName;
+                    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+                    e.preventDefault();
+                    e.stopImmediatePropagation();
+                    _toggleShortcutHelp();
+                }
+            }, true);
+        }
+
+        /** Keyboard shortcut help overlay */
+        let _shortcutOverlay = null;
+        let _shortcutOverlayEscHandler = null;
+        function _closeShortcutHelp() {
+            if (!_shortcutOverlay) return;
+            _shortcutOverlay.remove();
+            _shortcutOverlay = null;
+            if (_shortcutOverlayEscHandler) {
+                document.removeEventListener('keydown', _shortcutOverlayEscHandler, true);
+                _shortcutOverlayEscHandler = null;
+            }
+        }
+        function _toggleShortcutHelp() {
+            if (_shortcutOverlay) {
+                _closeShortcutHelp();
+                return;
+            }
+            const isMac = navigator.platform.indexOf('Mac') !== -1;
+            const mod = isMac ? 'Cmd' : 'Ctrl';
+            const overlay = document.createElement('div');
+            overlay.style.cssText =
+                'position:fixed;inset:0;z-index:6000;background:rgba(0,0,0,0.7);' +
+                'display:flex;align-items:center;justify-content:center;';
+            overlay.addEventListener('click', (e) => {
+                if (e.target === overlay) { _closeShortcutHelp(); }
+            });
+            _shortcutOverlayEscHandler = (e) => {
+                if (e.key === 'Escape') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    _closeShortcutHelp();
+                }
+            };
+            document.addEventListener('keydown', _shortcutOverlayEscHandler, true);
+
+            const box = document.createElement('div');
+            box.style.cssText =
+                'background:rgba(20,20,40,0.97);border:1px solid #4fc3f7;border-radius:8px;' +
+                'padding:24px 32px;color:#e0e0e0;font-family:Play,monospace;font-size:13px;' +
+                'max-width:520px;width:90%;max-height:80vh;overflow-y:auto;line-height:1.8;';
+
+            const sections = [
+                ['File', [
+                    [`${mod}+N`, 'New Project'],
+                    [`${mod}+O`, 'Open Project'],
+                    [`${mod}+S`, 'Save'],
+                    [`${mod}+Shift+S`, 'Save As'],
+                    [`${mod}+I`, 'Import Data'],
+                ]],
+                ['Panels', [
+                    ['1', 'Outliner'],
+                    ['2', 'History'],
+                    ['3', 'Performance Monitor'],
+                    ['4', 'ERDDAP Connector'],
+                    ['5', 'Gradient Editor'],
+                    ['6', 'Data Analysis'],
+                    [`${mod}+Shift+1\u20136`, 'Same (works in input fields)'],
+                ]],
+                ['Navigation', [
+                    ['\u2190 \u2191 \u2192 \u2193', 'Pan viewport'],
+                    ['+ / \u2212', 'Zoom in / out'],
+                    ['Scroll wheel', 'Orbit zoom (3D)'],
+                    ['Right-drag', 'Pan camera (3D)'],
+                ]],
+                ['Edit', [
+                    [`${mod}+Z`, 'Undo'],
+                    [`${mod}+Y`, 'Redo'],
+                    ['Del', 'Delete selected'],
+                ]],
+                ['Window', [
+                    ['F11', 'Toggle Fullscreen'],
+                    ['?', 'This help overlay'],
+                ]],
+            ];
+
+            let html = '<div style="color:#4fc3f7;font-size:16px;font-weight:bold;margin-bottom:16px;text-align:center;">Keyboard Shortcuts</div>';
+            for (const [title, keys] of sections) {
+                html += `<div style="color:#4fc3f7;font-size:12px;font-weight:bold;margin:12px 0 4px;border-bottom:1px solid #333;">${title}</div>`;
+                for (const [key, desc] of keys) {
+                    html += `<div style="display:flex;justify-content:space-between;gap:16px;">` +
+                        `<span style="color:#888;min-width:140px;text-align:right;">${key}</span>` +
+                        `<span style="flex:1;">${desc}</span></div>`;
+                }
+            }
+            html += '<div style="text-align:center;margin-top:16px;color:#666;font-size:11px;">Press ?, Esc, or click outside to close</div>';
+            box.innerHTML = html;
+            overlay.appendChild(box);
+            document.body.appendChild(overlay);
+            _shortcutOverlay = overlay;
         }
 
         function processKeyboardInput() {
@@ -3714,7 +2813,7 @@
                 APP.currentProjection = mode;
 
                 // S-111 arrows: redraw at sphere surface or planar coords
-                updateS111Positions();
+                s111Renderer.updatePositions();
 
                 // S-102/S-104: planar-only — respect Outliner visibility state
                 if (_s102Mesh) {
@@ -3725,6 +2824,15 @@
                     const ds = projectManager.getDataset(APP.s104DatasetId);
                     const vis = mode === 'planar' && (ds ? ds.visualization.visible : true);
                     for (const layer of _s104Layers) layer.mesh.visible = vis;
+                }
+
+                // TS Water Column: planar-only — hide all station meshes on spherical
+                for (const id in tsRenderer.stations) {
+                    const st = tsRenderer.stations[id];
+                    if (st?.mesh) {
+                        const ds = projectManager.getDataset(id);
+                        st.mesh.visible = mode === 'planar' && (ds ? ds.visualization.visible : true);
+                    }
                 }
 
                 // Update lasso tool projection and reproject vertices if any exist
@@ -3906,6 +3014,10 @@
                     toggleFullscreen();
                     break;
 
+                case 'about:shortcuts':
+                    _toggleShortcutHelp();
+                    break;
+
                 case 'about:prism':
                 case 'about:dialog':
                     showAboutDialog();
@@ -4038,23 +3150,27 @@
 
             // Add keyboard shortcuts for project operations
             document.addEventListener('keydown', (e) => {
-                // Ctrl+N: New Project
-                if (e.ctrlKey && e.key === 'n') {
+                const isMac = navigator.platform.indexOf('Mac') !== -1;
+                const mod = isMac ? e.metaKey : e.ctrlKey;
+                if (!mod) return;
+
+                // Ctrl/Cmd+N: New Project
+                if (e.key === 'n') {
                     e.preventDefault();
                     handleNewProject();
                 }
-                // Ctrl+O: Open Project
-                if (e.ctrlKey && e.key === 'o') {
+                // Ctrl/Cmd+O: Open Project
+                if (e.key === 'o') {
                     e.preventDefault();
                     handleOpenProject();
                 }
-                // Ctrl+S: Save Project
-                if (e.ctrlKey && !e.shiftKey && e.key === 's') {
+                // Ctrl/Cmd+S: Save Project
+                if (!e.shiftKey && e.key === 's') {
                     e.preventDefault();
                     handleSaveProject();
                 }
-                // Ctrl+Shift+S: Save As
-                if (e.ctrlKey && e.shiftKey && e.key === 'S') {
+                // Ctrl/Cmd+Shift+S: Save As
+                if (e.shiftKey && e.key === 'S') {
                     e.preventDefault();
                     handleSaveProjectAs();
                 }
@@ -4112,18 +3228,18 @@
                 onImport: (results) => {
                     // Clear previous S-111 layers before batch import
                     const hasS111 = results.some((r) => r.meta?.format === 's111');
-                    if (hasS111) clearS111Layers();
+                    if (hasS111) s111Renderer.clearLayers();
 
                     for (const r of results) {
                         if (r.meta?.format === 's102') {
                             visualizeS102(r.meta, r.data);
                         } else if (r.meta?.format === 's111') {
-                            visualizeS111(r.meta, r.speed, r.direction, r.candidate?.name);
+                            s111Renderer.visualize(r.meta, r.speed, r.direction, r.candidate?.name);
                         }
                     }
 
                     // Finalize: create dataset, Outliner entry, Timeline binding
-                    if (hasS111) finalizeS111Import(results);
+                    if (hasS111) { s111Renderer.finalizeImport(results); _updateGoToBar(); }
                 }
             });
             APP.dockManager.registerPanel(APP.dataImportPanel);
@@ -4483,130 +3599,6 @@
             log.info('Tracking tooltip initialized');
         }
 
-        // ====================================================================
-        // S-111 ARROW TOOLTIP (hover to see current speed, direction, time)
-        // ====================================================================
-        function initS111Tooltip() {
-            const raycaster = new THREE.Raycaster();
-            raycaster.params.Line.threshold = 0.01;
-            const mouse = new THREE.Vector2();
-            const tooltipEl = document.getElementById('s111-tooltip');
-            let lastCellIdx = -1;
-            let lastLayerIdx = -1;
-            let lastMouseX = 0, lastMouseY = 0;
-            let lastHitVertex = -1;
-            let throttleTimer = null;
-
-            function getVisibleS111Meshes() {
-                const meshes = [];
-                for (const layer of _s111Layers) {
-                    if (layer.mesh.visible) {
-                        layer.mesh.userData._s111LayerIdx = layer.layerIndex;
-                        meshes.push(layer.mesh);
-                    }
-                }
-                return meshes;
-            }
-
-            function formatTime(d) {
-                if (!d) return '—';
-                return d.toISOString().replace('T', ' ').replace(/\.\d+Z$/, ' UTC');
-            }
-
-            function formatDir(deg) {
-                const dirs = ['N','NNE','NE','ENE','E','ESE','SE','SSE','S','SSW','SW','WSW','W','WNW','NW','NNW'];
-                return dirs[Math.round(deg / 22.5) % 16];
-            }
-
-            function showTooltip(layer, vertexIndex, cx, cy) {
-                const data = layer.getArrowData(vertexIndex);
-                if (!data) { hideTooltip(); return; }
-
-                const spdKnots = (data.speed * 1.94384).toFixed(1);
-                const spdMs = data.speed.toFixed(2);
-                const compass = formatDir(data.direction);
-
-                let html = `
-                    <div style="color:#4fc3f7;font-weight:bold;margin-bottom:4px;font-size:13px;">
-                        S-111 Surface Current
-                    </div>
-                    <div><span style="color:#4fc3f7">Time:</span> ${formatTime(data.time)}</div>
-                    <div><span style="color:#4fc3f7">Step:</span> ${data.step + 1} / ${data.totalSteps}</div>
-                    <div><span style="color:#4fc3f7">Lat:</span> ${data.lat.toFixed(4)}°</div>
-                    <div><span style="color:#4fc3f7">Lon:</span> ${data.lon.toFixed(4)}°</div>
-                    <div><span style="color:#4fc3f7">Speed:</span> ${spdMs} m/s (${spdKnots} kn)</div>
-                    <div><span style="color:#4fc3f7">Direction:</span> ${data.direction.toFixed(1)}° ${compass}</div>
-                `;
-                if (data.org) html += `<div><span style="color:#666">Source:</span> ${data.org}</div>`;
-                if (data.period) html += `<div><span style="color:#666">Period:</span> ${data.period}</div>`;
-
-                tooltipEl.innerHTML = html;
-                tooltipEl.style.display = 'block';
-                positionTooltip(cx, cy);
-            }
-
-            function positionTooltip(cx, cy) {
-                const off = 15;
-                let x = cx + off, y = cy + off;
-                const w = tooltipEl.offsetWidth, h = tooltipEl.offsetHeight;
-                if (x + w > window.innerWidth) x = cx - w - off;
-                if (y + h > window.innerHeight) y = cy - h - off;
-                tooltipEl.style.left = x + 'px';
-                tooltipEl.style.top = y + 'px';
-            }
-
-            function hideTooltip() {
-                tooltipEl.style.display = 'none';
-                lastCellIdx = -1;
-                lastLayerIdx = -1;
-                lastHitVertex = -1;
-            }
-
-            // Live refresh: update tooltip content every 200ms while visible (animation values change)
-            setInterval(() => {
-                if (lastHitVertex < 0 || tooltipEl.style.display === 'none') return;
-                const layer = _s111Layers.find(l => l.layerIndex === lastLayerIdx);
-                if (layer) showTooltip(layer, lastHitVertex, lastMouseX, lastMouseY);
-            }, 200);
-
-            function onMouseMove(e) {
-                if (throttleTimer) return;
-                throttleTimer = setTimeout(() => { throttleTimer = null; }, 50);
-
-                const meshes = getVisibleS111Meshes();
-                if (meshes.length === 0) { hideTooltip(); return; }
-
-                // Adaptive line threshold based on camera distance
-                const camDist = APP.camera.position.length();
-                raycaster.params.Line.threshold = 0.005 * camDist;
-
-                const rect = APP.renderer.domElement.getBoundingClientRect();
-                mouse.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-                mouse.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
-                raycaster.setFromCamera(mouse, APP.camera);
-
-                const intersects = raycaster.intersectObjects(meshes, false);
-                if (intersects.length > 0) {
-                    const hit = intersects[0];
-                    const layerIdx = hit.object.userData._s111LayerIdx;
-                    const layer = _s111Layers.find(l => l.layerIndex === layerIdx);
-                    if (!layer) { hideTooltip(); return; }
-
-                    lastCellIdx = Math.floor(hit.index / layer.vPerArrow);
-                    lastLayerIdx = layerIdx;
-                    lastHitVertex = hit.index;
-                    lastMouseX = e.clientX;
-                    lastMouseY = e.clientY;
-                    showTooltip(layer, hit.index, e.clientX, e.clientY);
-                } else {
-                    hideTooltip();
-                }
-            }
-
-            APP.renderer.domElement.addEventListener('mousemove', onMouseMove);
-            APP.renderer.domElement.addEventListener('mouseleave', hideTooltip);
-            log.info('S-111 arrow tooltip initialized');
-        }
 
         /**
          * Initialize timeline panel and animator for tracking playback
@@ -4753,43 +3745,6 @@
         // ====================================================================
         // PROJECT EVENT LISTENERS
         // ====================================================================
-        // ====================================================================
-        // CONTROL SCHEMA TEST (temporary — remove after ControlPanel auto-gen)
-        // ====================================================================
-        function testControlSchema() {
-            const datasets = projectManager.getAllDatasets();
-            console.group('%c[ControlSchema Test]', 'color: #4fc3f7; font-weight: bold');
-            datasets.forEach(ds => {
-                const schema = ds.getControlSchema();
-                console.groupCollapsed(`${ds.name} (${ds.dataSpec}) — ${schema.length} controls`);
-                schema.forEach(c => {
-                    console.log(`  [${c.group}] ${c.id}: ${c.type}`, c);
-                });
-                console.groupEnd();
-            });
-
-            // Test inferControlSchema with mock netCDF metadata
-            const mockNetCDF = {
-                variables: [
-                    { name: 'thetao', longName: 'Sea Water Temperature', units: 'K', range: [270, 310] },
-                    { name: 'so', longName: 'Sea Water Salinity', units: 'PSU', range: [30, 40] },
-                    { name: 'latitude', longName: 'Latitude', units: 'degrees_north', range: [-80, 80] },
-                    { name: 'longitude', longName: 'Longitude', units: 'degrees_east', range: [-180, 180] },
-                    { name: 'depth', longName: 'Depth', units: 'm', range: [0, 5000] },
-                    { name: 'time', longName: 'Time', units: 'seconds since 1970-01-01', range: [0, 1700000000] }
-                ],
-                dimensions: { longitude: 360, latitude: 180, depth: 50, time: 12 },
-                globalAttributes: { title: 'Mock CMEMS Temperature/Salinity', institution: 'Copernicus' }
-            };
-            const inferred = Dataset.inferControlSchema(mockNetCDF);
-            console.groupCollapsed(`inferControlSchema (mock netCDF) — ${inferred.length} controls`);
-            inferred.forEach(c => {
-                console.log(`  [${c.group}] ${c.id}: ${c.type}`, c);
-            });
-            console.groupEnd();
-            console.groupEnd();
-        }
-
         function initProjectEventListeners() {
             // Set up ProjectManager callbacks for scene integration
             projectManager.setCallbacks({
@@ -4821,7 +3776,7 @@
                         APP.trackingRenderer.root.visible = false;
                     }
                     // Clear S-111 layers
-                    clearS111Layers();
+                    s111Renderer.clearLayers();
                     if (APP.timelinePanel) {
                         APP.timelinePanel.hide();
                     }
@@ -4922,7 +3877,7 @@
                     const firstChild = childDatasets[0];
                     if (childDatasets.length > 1 && firstChild?.dataSpec === DataSpec.TS_WATER_COLUMN) {
                         const stationsData = childIds
-                            .map(id => _tsStations[id])
+                            .map(id => tsRenderer.stations[id])
                             .filter(Boolean)
                             .map(st => ({ meta: st.meta, periods: st.periods, name: st.meta?.stationName || '' }));
                         APP.dataAnalysisPanel.setMHWGroupMode(stationsData);
@@ -4984,7 +3939,7 @@
                 }
 
                 // Handle S-111 Surface Current visibility
-                if (datasetId === APP.s111DatasetId && _s111Layers.length > 0) {
+                if (datasetId === APP.s111DatasetId && s111Renderer.layers.length > 0) {
                     if (visible) {
                         // Re-show: respect per-layer visibility flags from hierarchy
                         const ds = projectManager.getDataset(APP.s111DatasetId);
@@ -4993,14 +3948,14 @@
                             for (const tk in hier) {
                                 for (const pk in hier[tk].periods) {
                                     for (const li of hier[tk].periods[pk].layers) {
-                                        const layer = _s111Layers[li.layerIndex];
+                                        const layer = s111Renderer.layers[li.layerIndex];
                                         if (layer) layer.mesh.visible = li.visible !== false;
                                     }
                                 }
                             }
                         }
                     } else {
-                        for (const layer of _s111Layers) layer.mesh.visible = false;
+                        for (const layer of s111Renderer.layers) layer.mesh.visible = false;
                     }
                     // Show/hide timeline panel based on S-111 visibility
                     if (APP.timelinePanel) {
@@ -5009,7 +3964,7 @@
                             if (ds?.s111Metadata?.timeRange?.max > 0) {
                                 APP.timelinePanel.setTimeRange(ds.s111Metadata.timeRange);
                             }
-                            _s111SetTimelineTitle();
+                            s111Renderer.setTimelineTitle();
                             APP.timelinePanel.show();
                         } else {
                             APP.timelinePanel.setTitle('Timeline');
@@ -5039,12 +3994,12 @@
                     log.info('S-104 visibility changed:', visible);
                 }
 
-                // Handle TS Water Column visibility (any station)
-                if (_tsStations[datasetId]?.mesh) {
-                    const st = _tsStations[datasetId];
-                    st.mesh.visible = visible;
+                // Handle TS Water Column visibility (any station) — planar-only
+                if (tsRenderer.stations[datasetId]?.mesh) {
+                    const st = tsRenderer.stations[datasetId];
+                    st.mesh.visible = visible && APP.currentProjection !== 'spherical';
                     if (visible) {
-                        _switchTSStation(datasetId);
+                        tsRenderer.switchStation(datasetId);
                         if (APP.timelinePanel) {
                             const pm = st.periods[st.activePeriodIdx]?.meta;
                             if (pm) {
@@ -5064,7 +4019,7 @@
             eventBus.on('s111:visibility:changed', ({ datasetId, tierKey, periodKey, layerIndex, visible }) => {
                 if (layerIndex !== undefined) {
                     // Single layer toggle
-                    const layer = _s111Layers[layerIndex];
+                    const layer = s111Renderer.layers[layerIndex];
                     if (layer) layer.mesh.visible = visible;
                 } else {
                     // Tier or period toggle — sync mesh visibility from hierarchy metadata
@@ -5074,14 +4029,14 @@
                     for (const tk in hier) {
                         for (const pk in hier[tk].periods) {
                             for (const layerInfo of hier[tk].periods[pk].layers) {
-                                const layer = _s111Layers[layerInfo.layerIndex];
+                                const layer = s111Renderer.layers[layerInfo.layerIndex];
                                 if (layer) layer.mesh.visible = layerInfo.visible !== false;
                             }
                         }
                     }
                 }
                 // Update timeline title to reflect the new visible period context
-                _s111SetTimelineTitle();
+                s111Renderer.setTimelineTitle();
             });
 
             // Listen for dataset render order changes (Outliner drag-and-drop)
@@ -5115,7 +4070,7 @@
 
                     if (root._s111) {
                         // S-111: set on all layer meshes
-                        for (const layer of _s111Layers) {
+                        for (const layer of s111Renderer.layers) {
                             layer.mesh.renderOrder = order;
                         }
                     } else {
@@ -5589,6 +4544,7 @@
             animate();
             log.info('Render loop started');
         }
+        APP.startRenderLoop = startRenderLoop;
 
         function animate() {
             if (!APP.running) return;
@@ -5609,10 +4565,10 @@
             if (!_cameraAnim) APP.controls.update();
 
             // Keep S-111 arrows at constant screen-space size (must track camera zoom)
-            updateS111Positions();
+            s111Renderer.updatePositions();
 
             // Keep TS station meshes synced with viewport (same per-frame pattern as S-111)
-            updateTSPosition();
+            tsRenderer.updatePositions();
 
             // Keep tracking arrows at constant screen-space size when in arrow mode
             if (APP.trackingRenderer?.arrowMode) APP.trackingRenderer.refreshArrows();

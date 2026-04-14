@@ -13,7 +13,7 @@
 
 import { eventBus } from '../../utils/EventBus.js';
 import { projectManager, ProjectEvents } from '../../project/ProjectManager.js';
-import { DataSpec } from '../../project/Dataset.js';
+import { DataSpec, DatasetEvents } from '../../project/Dataset.js';
 import { createLogger } from '../../utils/Logger.js';
 
 const log = createLogger('OutlinerPanel');
@@ -1093,6 +1093,26 @@ export class OutlinerPanel {
             grp.children = newChildren;
         }
 
+        // Flatten redundant intermediate dataset folders in the IHO S-100
+        // anchor groups (S-111, S-102, S-104). Each has exactly one dataset,
+        // so the group → dataset → periods chain adds a useless middle layer.
+        // Restricted to anchor-icon groups so multi-dataset anchors like
+        // "CIESM C1" keep their dataset folder even when temporarily reduced
+        // to a single child.
+        const FLATTEN_GROUPS = new Set(['IHO S-111', 'IHO S-102', 'IHO S-104']);
+        for (const grp of grouped) {
+            if (!grp.data?.isGroup) continue;
+            if (!FLATTEN_GROUPS.has(grp.data.groupKey)) continue;
+            if (grp.children?.length !== 1) continue;
+            const only = grp.children[0];
+            if (!only.data?.datasetId || only.data.isCountryFolder) continue;
+            grp.data.datasetId = only.data.datasetId;
+            grp.data.dataSpec = only.data.dataSpec;
+            grp.data.visible = only.data.visible;
+            grp.children = only.children || [];
+            grp.expanded = true;
+        }
+
         return grouped;
     }
 
@@ -1104,6 +1124,7 @@ export class OutlinerPanel {
      */
     _resolveChildDatasetIds(node) {
         const ids = new Set();
+        if (node.data?.datasetId) ids.add(node.data.datasetId);
         const collect = (n) => {
             if (n.children) {
                 for (const child of n.children) {
@@ -1482,31 +1503,57 @@ export class OutlinerPanel {
      * @private
      */
     _bindEvents() {
+        // Store unsubscribe handles for cleanup in dispose()
+        this._unsubs = [];
+
         // Project events
-        eventBus.on(ProjectEvents.NEW_PROJECT, () => this._refreshTree());
-        eventBus.on(ProjectEvents.PROJECT_LOADED, () => this._refreshTree());
-        eventBus.on(ProjectEvents.DATASET_ADDED, () => this._refreshTree());
-        eventBus.on(ProjectEvents.DATASET_REMOVED, () => this._refreshTree());
-        eventBus.on(ProjectEvents.ACTIVE_DATASET_CHANGED, ({ datasetId }) => {
-            this._setActiveNode(datasetId);
-        });
-        eventBus.on(ProjectEvents.ACTIVE_GROUP_CHANGED, ({ groupKey }) => {
-            // Set group node as active (highlight) — key format: _group_<name>
-            if (this.fancytree) {
-                const node = this.fancytree.getNodeByKey(`_group_${groupKey}`);
-                if (node) {
-                    node.setActive(true);
-                } else {
-                    // Try country-folder key format for sub-groups
-                    this.fancytree.visit((n) => {
-                        if (n.data.groupKey === groupKey) {
-                            n.setActive(true);
-                            return false; // stop
-                        }
-                    });
+        this._unsubs.push(eventBus.on(ProjectEvents.NEW_PROJECT, () => this._refreshTree()));
+        this._unsubs.push(eventBus.on(ProjectEvents.PROJECT_LOADED, () => this._refreshTree()));
+        this._unsubs.push(eventBus.on(ProjectEvents.DATASET_ADDED, () => this._refreshTree()));
+        this._unsubs.push(eventBus.on(ProjectEvents.DATASET_REMOVED, () => this._refreshTree()));
+        this._unsubs.push(
+            eventBus.on(ProjectEvents.ACTIVE_DATASET_CHANGED, ({ datasetId }) => {
+                this._setActiveNode(datasetId);
+            })
+        );
+        this._unsubs.push(
+            eventBus.on(ProjectEvents.ACTIVE_GROUP_CHANGED, ({ groupKey }) => {
+                // Set group node as active (highlight) — key format: _group_<name>
+                if (this.fancytree) {
+                    const node = this.fancytree.getNodeByKey(`_group_${groupKey}`);
+                    if (node) {
+                        node.setActive(true);
+                    } else {
+                        // Try country-folder key format for sub-groups
+                        this.fancytree.visit((n) => {
+                            if (n.data.groupKey === groupKey) {
+                                n.setActive(true);
+                                return false; // stop
+                            }
+                        });
+                    }
                 }
-            }
-        });
+            })
+        );
+
+        // Re-render a node's eye icon when its dataset's visibility flips from
+        // outside the Outliner (e.g. "Go to layer" auto-unhiding a hidden layer).
+        this._unsubs.push(
+            eventBus.on(DatasetEvents.VISIBILITY_CHANGED, ({ datasetId }) => {
+                if (!this.fancytree) return;
+                const node = this.fancytree.getNodeByKey(datasetId);
+                if (node) node.render(true);
+                // Also refresh ancestor group/country nodes so tri-state eyes stay accurate
+                this.fancytree.visit((n) => {
+                    if (
+                        (n.data.isGroup || n.data.isCountryFolder) &&
+                        this._resolveChildDatasetIds(n).includes(datasetId)
+                    ) {
+                        n.render(true);
+                    }
+                });
+            })
+        );
 
         // Keyboard shortcut for filtering (when panel is visible)
         this.searchInput.addEventListener('keydown', (e) => {
@@ -1843,6 +1890,12 @@ export class OutlinerPanel {
      * Dispose of resources
      */
     dispose() {
+        // Unsubscribe all EventBus listeners
+        if (this._unsubs) {
+            this._unsubs.forEach((unsub) => unsub());
+            this._unsubs = null;
+        }
+
         if (this.fancytree) {
             this.fancytree.destroy();
             this.fancytree = null;
