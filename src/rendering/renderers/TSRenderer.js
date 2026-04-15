@@ -522,7 +522,8 @@ export class TSRenderer {
             ['gokceada_wc.json', 'Turkey'],
             ['keldag_wc.json', 'Turkey'],
             ['saros_wc.json', 'Turkey'],
-            // T-MEDNET virtual stations (CMEMS reanalysis placeholders)
+            // Projection stations — coastal virtual sites sampled from CMEMS
+            // reanalysis (now grouped under CIESM TS > Projections > country)
             ['medes_wc.json', 'Spain'],
             ['scandola_wc.json', 'France'],
             ['mljet_wc.json', 'Croatia'],

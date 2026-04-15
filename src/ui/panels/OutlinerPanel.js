@@ -365,11 +365,6 @@ export class OutlinerPanel {
                 color: #66bb6a;
             }
 
-            #outliner-tree .dataspec-group-thermometer::before {
-                content: '\\1F321';
-                color: #ef5350;
-            }
-
             #outliner-tree .dataspec-group-ribbon::before {
                 content: '\\1F380';
                 color: #ab47bc;
@@ -712,7 +707,7 @@ export class OutlinerPanel {
                 // ── Determine node type and add appropriate buttons ──
                 const $title = $span.find('.fancytree-title');
 
-                if (d.isGroup || d.isCountryFolder) {
+                if (d.isGroup || d.isSubgroup || d.isCountryFolder) {
                     const vis = self._getGroupVisibility(node);
                     $title.after(makeEye(vis, 'Toggle group visibility', () => self._toggleGroupVisibility(node)));
                 } else if (d.isCountry) {
@@ -1078,7 +1073,6 @@ export class OutlinerPanel {
             'IHO S-102': 'anchor',
             'IHO S-104': 'anchor',
             'CIESM Tropical Signals': 'palm',
-            'T-MEDNET': 'thermometer',
         };
         const grouped = [];
         const groupMap = {};
