@@ -229,8 +229,8 @@
             "./src/rendering/renderers/DEMTileRenderer.js":"./src/rendering/renderers/DEMTileRenderer.js?v=38",
             "./src/ui/bridges/ControlBridges.js":           "./src/ui/bridges/ControlBridges.js?v=4",
             "./src/data/loaders/TrackingDataLoader.js":     "./src/data/loaders/TrackingDataLoader.js?v=4",
-            "./src/ui/DockManager.js":                       "./src/ui/DockManager.js?v=7",
-            "./src/ui/mixins/DockablePanelMixin.js":        "./src/ui/mixins/DockablePanelMixin.js?v=10",
+            "./src/ui/DockManager.js":                       "./src/ui/DockManager.js?v=9",
+            "./src/ui/mixins/DockablePanelMixin.js":        "./src/ui/mixins/DockablePanelMixin.js?v=11",
             "./src/ui/panels/TimelinePanel.js":             "./src/ui/panels/TimelinePanel.js?v=6",
             "./src/ui/panels/OutlinerPanel.js":             "./src/ui/panels/OutlinerPanel.js?v=15",
             "./src/rendering/renderers/TrackingRenderer.js":"./src/rendering/renderers/TrackingRenderer.js?v=8",
@@ -248,7 +248,9 @@
             "./src/data/loaders/S102Loader.js":               "./src/data/loaders/S102Loader.js?v=1",
             "./src/data/loaders/S104Loader.js":               "./src/data/loaders/S104Loader.js?v=1",
             "./src/ui/components/ControlFactory.js":         "./src/ui/components/ControlFactory.js?v=2",
-            "./src/ui/Formatters.js":                          "./src/ui/Formatters.js?v=2"
+            "./src/ui/Formatters.js":                          "./src/ui/Formatters.js?v=2",
+            "./src/project/ProjectManager.js":              "./src/project/ProjectManager.js?v=2",
+            "./src/utils/PrismStorage.js":                  "./src/utils/PrismStorage.js?v=1"
         }
     }
     </script>
@@ -550,7 +552,10 @@
                 splash.setProgress(98, 'Setting up timeline...');
                 initTimelineComponents();
                 // Restore saved dock layout (overrides defaults if user previously rearranged)
-                if (APP.dockManager) APP.dockManager.restoreLayout();
+                if (APP.dockManager) {
+                    APP.dockManager.restoreLayout();
+                    APP.dockManager.resumeSaving();
+                }
                 await sleep(100);
 
                 splash.setProgress(99, 'Creating Yelkouan datasets...');
@@ -3193,6 +3198,16 @@
         // ====================================================================
         function initDockManager() {
             APP.dockManager = new DockManager('canvas-container', onWindowResize);
+
+            // Suppress saves during init — default dockPanel() calls below would
+            // otherwise overwrite persistence before restoreLayout() runs.
+            APP.dockManager.suspendSaving();
+
+            // Register with ProjectManager so dock layout travels with .prism files (R11)
+            projectManager.registerExtension('dockLayout', {
+                serialize: () => APP.dockManager.getLayoutState(),
+                deserialize: (state) => APP.dockManager.applyLayoutState(state),
+            });
 
             // Register and apply dockable behavior to ControlPanel
             APP.dockManager.registerPanel(APP.controlPanel);

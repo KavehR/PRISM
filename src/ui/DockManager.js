@@ -8,6 +8,7 @@
  */
 
 import { createLogger } from '../utils/Logger.js';
+import { prismStorage } from '../utils/PrismStorage.js';
 
 const log = createLogger('DockManager');
 
@@ -33,7 +34,22 @@ export class DockManager {
         this._createPreviewOverlay();
         this._injectStyles();
 
+        // Save is suspended during init so default dockPanel() calls don't
+        // clobber the persisted layout before restoreLayout() reads from it.
+        this._saveSuspended = false;
+
         log.info('DockManager created');
+    }
+
+    /** Suspend saveLayout() calls (used during app init). */
+    suspendSaving() {
+        this._saveSuspended = true;
+    }
+
+    /** Resume saveLayout() and flush the current state to storage. */
+    resumeSaving() {
+        this._saveSuspended = false;
+        this.saveLayout();
     }
 
     /**
@@ -118,54 +134,70 @@ export class DockManager {
     static STORAGE_KEY = 'prism-dock-layout';
 
     /**
-     * Save current dock layout to localStorage.
-     * Called automatically on dock/undock.
-     * @private
+     * Snapshot the current dock layout as a plain object.
+     * Captures both docked (edge+order) and floating (left/top/width/height)
+     * panel state so a reload restores what the user had on screen.
+     * @returns {Object} serializable layout state keyed by panelId
      */
-    _saveLayout() {
+    getLayoutState() {
+        const parsePx = (v) => {
+            const n = parseFloat(v);
+            return Number.isFinite(n) ? Math.round(n) : undefined;
+        };
         const state = {};
         for (const [id, entry] of this.panels) {
+            const el = entry.panel?.panelElement;
+            const record = {};
             if (entry.edge) {
-                state[id] = { edge: entry.edge, order: entry.order };
+                record.edge = entry.edge;
+                record.order = entry.order;
+            } else if (el) {
+                // Floating — only capture if inline positioning has been set
+                const left = parsePx(el.style.left);
+                const top = parsePx(el.style.top);
+                const width = parsePx(el.style.width);
+                const height = parsePx(el.style.height);
+                if (left !== undefined || top !== undefined || width !== undefined || height !== undefined) {
+                    record.float = { left, top, width, height };
+                }
             }
+            if (Object.keys(record).length > 0) state[id] = record;
         }
-        try {
-            localStorage.setItem(DockManager.STORAGE_KEY, JSON.stringify(state));
-        } catch {
-            /* quota exceeded — silently skip */
-        }
+        return state;
     }
 
     /**
-     * Restore dock layout from localStorage.
-     * Call after all panels are registered.
-     * @returns {boolean} true if a saved layout was restored
+     * Apply a previously captured layout state.
+     * @param {Object} state — shape returned by getLayoutState()
+     * @returns {boolean} true if at least one panel was restored
      */
-    restoreLayout() {
-        let saved;
-        try {
-            const raw = localStorage.getItem(DockManager.STORAGE_KEY);
-            if (!raw) return false;
-            saved = JSON.parse(raw);
-        } catch {
-            return false;
-        }
+    applyLayoutState(state) {
+        if (!state || typeof state !== 'object') return false;
 
-        // Undock all currently docked panels first
-        for (const [, entry] of this.panels) {
-            entry.edge = null;
-        }
+        // Reset all panels to floating before re-applying
+        for (const [, entry] of this.panels) entry.edge = null;
 
-        // Re-dock according to saved state
         let restored = 0;
-        for (const [id, { edge, order }] of Object.entries(saved)) {
+        for (const [id, rec] of Object.entries(state)) {
             const entry = this.panels.get(id);
-            if (entry && ['left', 'right', 'top', 'bottom'].includes(edge)) {
-                entry.edge = edge;
-                entry.order = order;
+            if (!entry) continue;
+            const el = entry.panel?.panelElement;
+
+            if (rec.edge && ['left', 'right', 'top', 'bottom'].includes(rec.edge)) {
+                entry.edge = rec.edge;
+                entry.order = typeof rec.order === 'number' ? rec.order : 0;
                 if (entry.panel.onDockStateChanged) {
-                    entry.panel.onDockStateChanged('docked-' + edge);
+                    entry.panel.onDockStateChanged('docked-' + rec.edge);
                 }
+                restored++;
+            } else if (rec.float && el) {
+                const { left, top, width, height } = rec.float;
+                if (typeof left === 'number') el.style.left = left + 'px';
+                if (typeof top === 'number') el.style.top = top + 'px';
+                if (typeof width === 'number') el.style.width = width + 'px';
+                if (typeof height === 'number') el.style.height = height + 'px';
+                el.style.right = 'auto';
+                el.style.bottom = 'auto';
                 restored++;
             }
         }
@@ -175,6 +207,46 @@ export class DockManager {
             log.info(`Restored dock layout (${restored} panel(s))`);
         }
         return restored > 0;
+    }
+
+    /**
+     * Save current dock layout through the prismStorage fallback chain
+     * (localStorage → sessionStorage → in-memory). Called on dock/undock
+     * and on floating drag/resize end via DockablePanelMixin.
+     */
+    saveLayout() {
+        if (this._saveSuspended) return;
+        try {
+            const state = this.getLayoutState();
+            const tier = prismStorage.setItem(DockManager.STORAGE_KEY, JSON.stringify(state));
+            if (tier !== 'localStorage') {
+                log.debug(`Dock layout persisted to ${tier} (localStorage unavailable)`);
+            }
+        } catch (e) {
+            log.warn('Failed to save dock layout:', e.message);
+        }
+    }
+
+    /** @private kept for callers that still use the old name */
+    _saveLayout() {
+        this.saveLayout();
+    }
+
+    /**
+     * Restore dock layout from the storage cascade.
+     * Call after all panels are registered.
+     * @returns {boolean} true if a saved layout was restored
+     */
+    restoreLayout() {
+        const raw = prismStorage.getItem(DockManager.STORAGE_KEY);
+        if (!raw) return false;
+        let saved;
+        try {
+            saved = JSON.parse(raw);
+        } catch {
+            return false;
+        }
+        return this.applyLayoutState(saved);
     }
 
     /**

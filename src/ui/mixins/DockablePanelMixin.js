@@ -278,6 +278,9 @@ export function applyDockableBehavior(panel, dockManager) {
             dockManager.dockPanel(panel, currentDockZone, currentDockBehind);
             currentDockZone = null;
             currentDockBehind = false;
+        } else if (dockState === 'floating') {
+            // Floating drag landed in open space — persist the new position
+            dockManager.saveLayout();
         }
     });
 
@@ -403,6 +406,7 @@ export function applyDockableBehavior(panel, dockManager) {
     });
 
     document.addEventListener('mouseup', () => {
+        if (resizing) dockManager.saveLayout();
         resizing = false;
         resizeEdge = null;
     });

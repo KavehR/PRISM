@@ -78,6 +78,10 @@ class ProjectManager {
         // Callbacks for scene integration
         this._onClearScene = null;
         this._onLoadDataset = null;
+
+        // Extension hooks — external modules register (key, {serialize, deserialize})
+        // pairs to contribute their own state to the project file (e.g., dock layout).
+        this._extensions = new Map();
     }
 
     /**
@@ -381,11 +385,33 @@ class ProjectManager {
     }
 
     /**
+     * Register a serialization extension. Its `serialize()` output lands
+     * under `data.extensions[key]` in the project file, and `deserialize(value)`
+     * receives the stored value on load.
+     * @param {string} key
+     * @param {{serialize?: () => any, deserialize?: (value: any) => void}} extension
+     */
+    registerExtension(key, extension) {
+        this._extensions.set(key, extension);
+    }
+
+    /**
      * Serialize project to JSON-compatible object
      * @returns {Object}
      */
     serialize() {
-        return {
+        const extensions = {};
+        for (const [key, ext] of this._extensions) {
+            if (typeof ext.serialize === 'function') {
+                try {
+                    const value = ext.serialize();
+                    if (value !== undefined) extensions[key] = value;
+                } catch (e) {
+                    log.warn(`Extension ${key} serialize failed:`, e.message);
+                }
+            }
+        }
+        const data = {
             version: PROJECT_VERSION,
             prismVersion: PRISM_VERSION,
             metadata: { ...this.metadata },
@@ -393,6 +419,8 @@ class ProjectManager {
             view: { ...this.view },
             activeDatasetId: this.activeDatasetId,
         };
+        if (Object.keys(extensions).length > 0) data.extensions = extensions;
+        return data;
     }
 
     /**
@@ -439,6 +467,19 @@ class ProjectManager {
         } else if (this.datasets.size > 0) {
             // Default to first dataset
             this.setActiveDataset(Array.from(this.datasets.keys())[0]);
+        }
+
+        // Apply extension-contributed state (dock layout, etc.)
+        if (data.extensions && typeof data.extensions === 'object') {
+            for (const [key, ext] of this._extensions) {
+                if (typeof ext.deserialize === 'function' && data.extensions[key] !== undefined) {
+                    try {
+                        ext.deserialize(data.extensions[key]);
+                    } catch (e) {
+                        log.warn(`Extension ${key} deserialize failed:`, e.message);
+                    }
+                }
+            }
         }
 
         log.info('Project deserialized:', this.metadata.name);
