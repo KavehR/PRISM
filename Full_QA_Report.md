@@ -11,6 +11,8 @@
 
 **Remediation — Phase 1 (2026-04-14) — COMPLETE:** 9 remarks resolved — R6, R8, R9, R14, R15, R16, R17, R21, R22. Test suite green (68/69, 1 pre-existing skip).
 
+**Remediation — Phase 2 Bedrock (2026-04-15) — COMPLETE:** 8 remarks resolved — R18 (tessellation ceiling), R1/R2/R3 (loading overlay unification + corner-label z-index), R10/R13/R11 (dock persistence fallback chain + project-file extension), R7 (probe graph threshold clamping). Test suite green (68/69) + 8 new regression tests for dock persistence.
+
 ---
 
 ## Test Results
@@ -164,24 +166,24 @@
 
 | # | Source | Issue | Priority |
 |---|--------|-------|----------|
-| R1 | TC#1 | Loading overlay messages overlap each other | Medium |
-| R2 | TC#1 | Corner labels z-index bleeds through loading overlay | Medium |
-| R3 | TC#1 | Consolidate loading into single reusable splash container | Medium |
+| ~~R1~~ | TC#1 | ~~Loading overlay messages overlap each other~~ — FIXED (2026-04-15, Phase 2): legacy `.no-data-message` element removed; `APP.loading` delegates to splash while visible (single container) | Medium |
+| ~~R2~~ | TC#1 | ~~Corner labels z-index bleeds through loading overlay~~ — FIXED (2026-04-15, Phase 2): `#canvas-container` got `isolation: isolate`, labels now stay inside container stacking context | Medium |
+| ~~R3~~ | TC#1 | ~~Consolidate loading into single reusable splash container~~ — FIXED (2026-04-15, Phase 2): splash stays up through auto-loads, `APP.loading.show/update` forwards to `splash.setStatus` | Medium |
 | R4 | TC#2 | Data Analysis panel should show context-aware sections per dataset type | High |
 | R5 | TC#3 | Threshold controls should move to Data Analysis panel (layout TBD) | Medium |
 | ~~R6~~ | TC#3 | ~~BUG: Typing "0" in threshold input snaps to -400 (falsy-value bug)~~ — FIXED (2026-04-14): unit-aware edit input, displays Kelvin/percent; typing "0" stays at 0K | High |
-| R7 | TC#3 | Probe graph should clamp to active threshold range, not full volume (both ISO and MIP modes) | High |
+| ~~R7~~ | TC#3 | ~~Probe graph should clamp to active threshold range, not full volume (both ISO and MIP modes)~~ — FIXED (2026-04-15, Phase 2): segments outside `[rangeMin, rangeMax]` dim to 25% alpha + dashed; horizontal threshold reference lines added; listens to ControlPanel VALUE_CHANGE for live redraw | High |
 | ~~R8~~ | TC#4 | ~~"?" shortcut blocked when Data Analysis probe is active~~ — FIXED (2026-04-14): "?" listener registered in capture phase, cannot be swallowed by bubble-phase listeners | Low |
 | ~~R9~~ | TC#4 | ~~BUG: Escape key doesn't dismiss shortcut overlay (Firefox + Chrome)~~ — FIXED (2026-04-14): Escape listener wired to overlay lifecycle | Medium |
-| R10 | TC#6-7 | **FAIL:** Dock layout persistence not working — panels reset on reload (both browsers) | High |
-| R11 | TC#7 | Dock state should be saved in project files (.prism) and spin-off configs | Medium |
+| ~~R10~~ | TC#6-7 | ~~**FAIL:** Dock layout persistence not working — panels reset on reload (both browsers)~~ — FIXED (2026-04-15, Phase 2): root cause was init dockPanel() overwriting persistence before restoreLayout; suspendSaving/resumeSaving during init + PrismStorage cascade + floating-rect capture | High |
+| ~~R11~~ | TC#7 | ~~Dock state should be saved in project files (.prism) and spin-off configs~~ — FIXED (2026-04-15, Phase 2): ProjectManager.registerExtension hook; DockManager registered as 'dockLayout' extension, round-trips through serialize/deserialize | Medium |
 | R12 | TC#7 | Consider server-side per-IP layout persistence as future strategy | Low |
-| R13 | TC#8 | Root cause TC#6-7: localStorage blocked by browser privacy settings — need fallback | High |
+| ~~R13~~ | TC#8 | ~~Root cause TC#6-7: localStorage blocked by browser privacy settings — need fallback~~ — FIXED (2026-04-15, Phase 2): `src/utils/PrismStorage.js` cascade (localStorage → sessionStorage → in-memory); DockManager uses it, saves never throw | High |
 | ~~R14~~ | TC#8 | ~~`[ProjectManager] initialized` log bypasses Logger WARN level~~ — FIXED (2026-04-14): noise line removed; constructor no longer emits at module-import time | Low |
 | ~~R15~~ | TC#8 | ~~`[ControlSchema Test]` debug output left in production (prism-app.html:3735)~~ — FIXED (2026-04-14): testControlSchema() function and its call-site removed | Medium |
 | ~~R16~~ | TC#9 | ~~Opacity sliders show raw 0.0-1.0 without "%" — missing formatter (all dataset types)~~ — FIXED (2026-04-14): all 6 opacity schema entries now use `unit: '%'` | Low |
 | ~~R17~~ | TC#10 | ~~IHO S-100 groups have redundant intermediate folder — flatten to group → periods directly~~ — FIXED (2026-04-14): IHO S-111/S-102/S-104 anchor groups now flatten when they hold a single dataset | Medium |
-| R18 | TC#12 | Tessellation 7+ in spherical blows 30M vertex budget (201M requested) — add upper-bound guard | High |
+| ~~R18~~ | TC#12 | ~~Tessellation 7+ in spherical blows 30M vertex budget (201M requested) — add upper-bound guard~~ — FIXED (2026-04-15, Phase 2): DEMTileRenderer exposes MAX_SAFE_INDEX_COUNT + index-count math; dropdown marks over-budget levels with ⚠ and opens a PrismDialog offering "Use Level 6 (safe)" vs "Apply anyway" | High |
 | R19 | TC#12 | Verify `webglcontextlost` overlay appears on GPU OOM (not just silent black) | Medium |
 | R20 | TC#12 | Future: Playwright + Spector.js stress test suite for extreme rendering settings | Low |
 | ~~R21~~ | TC#20 | ~~BUG: "Go to layer" unhides dataset + navigates viewport, but Outliner eye icon stays closed (both browsers) — needs UI state re-sync~~ — FIXED (2026-04-14): OutlinerPanel listens for `dataset:visibility:changed` and re-renders eye icon + ancestor tri-state | Medium |

@@ -16,6 +16,8 @@
 import * as THREE from 'three';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { createLogger } from '../../utils/Logger.js';
+import { eventBus } from '../../utils/EventBus.js';
+import { ControlPanelEvents } from '../components/ControlPanel.js';
 
 // Volume constants (mirrored from VolumeRenderer.js to avoid cross-module import)
 const EARTH_RADIUS_KM = 6371.0;
@@ -138,6 +140,20 @@ export class DataAnalysisPanel {
         this._onGizmoUp = this._handleGizmoUp.bind(this);
 
         this._createElement(container);
+
+        // R7: redraw the probe graph when the volume threshold changes so the
+        // clamped zones stay in sync with what the raymarcher is rendering.
+        this._unsubThresholdChange = eventBus.on(ControlPanelEvents.VALUE_CHANGE, ({ name }) => {
+            if (name === 'Threshold Min' || name === 'Threshold Max') {
+                if (!this._graphPending) {
+                    this._graphPending = true;
+                    requestAnimationFrame(() => {
+                        this._graphPending = false;
+                        this._drawGraph();
+                    });
+                }
+            }
+        });
     }
 
     /* ================================================================
@@ -1444,6 +1460,7 @@ export class DataAnalysisPanel {
                 name: sting.name,
                 unit: sting.unit,
                 depthRange: sting.depthRange || null,
+                dataType: sting.dataType,
             });
         }
 
@@ -1454,6 +1471,7 @@ export class DataAnalysisPanel {
                 alpha: 1.0,
                 name: 'Live',
                 unit: this._hoverSamples.unit,
+                dataType: this._hoverSamples.dataType,
             });
         }
 
@@ -1533,9 +1551,71 @@ export class DataAnalysisPanel {
         ctx.lineTo(pad.left + gw, pad.top + gh);
         ctx.stroke();
 
+        // R7: read the volume threshold range so we can dim out-of-range segments.
+        // Probe graph now matches what the raymarcher actually renders.
+        const vr = this.APP?.volumeRenderer;
+        const rangeMin = vr?.params?.rangeMin ?? 0.0;
+        const rangeMax = vr?.params?.rangeMax ?? 1.0;
+        const thresholdActive = rangeMin > 0.0 || rangeMax < 1.0;
+        const inRange = (s) => s.norm >= rangeMin && s.norm <= rangeMax;
+
+        // Threshold reference lines for Volume sets
+        if (thresholdActive && allSets.some((s) => s.dataType === 'Volume')) {
+            const volSet = allSets.find((s) => s.dataType === 'Volume');
+            let minPhys = null,
+                maxPhys = null;
+            for (const s of volSet.samples) {
+                const r = s.norm;
+                if (Math.abs(r - rangeMin) < 0.02 && minPhys === null) minPhys = s.value;
+                if (Math.abs(r - rangeMax) < 0.02 && maxPhys === null) maxPhys = s.value;
+            }
+            // Fall back to linear interp between min/max samples
+            if (minPhys === null || maxPhys === null) {
+                let lo = Infinity,
+                    hi = -Infinity,
+                    loNorm = 0,
+                    hiNorm = 1;
+                for (const s of volSet.samples) {
+                    if (s.value < lo) {
+                        lo = s.value;
+                        loNorm = s.norm;
+                    }
+                    if (s.value > hi) {
+                        hi = s.value;
+                        hiNorm = s.norm;
+                    }
+                }
+                if (hiNorm !== loNorm) {
+                    const slope = (hi - lo) / (hiNorm - loNorm);
+                    if (minPhys === null) minPhys = lo + slope * (rangeMin - loNorm);
+                    if (maxPhys === null) maxPhys = lo + slope * (rangeMax - loNorm);
+                }
+            }
+            const drawRefLine = (phys, label) => {
+                if (phys === null || !isFinite(phys)) return;
+                const y = pad.top + gh - ((phys - globalMin) / valRange) * gh;
+                if (y < pad.top || y > pad.top + gh) return;
+                ctx.strokeStyle = 'rgba(79,195,247,0.35)';
+                ctx.setLineDash([4, 4]);
+                ctx.lineWidth = 1;
+                ctx.beginPath();
+                ctx.moveTo(pad.left, y);
+                ctx.lineTo(pad.left + gw, y);
+                ctx.stroke();
+                ctx.fillStyle = 'rgba(79,195,247,0.7)';
+                ctx.font = '9px Play, monospace';
+                ctx.textAlign = 'right';
+                ctx.fillText(label, pad.left + gw - 4, y - 2);
+            };
+            drawRefLine(minPhys, 'thr min');
+            drawRefLine(maxPhys, 'thr max');
+            ctx.setLineDash([]);
+        }
+
         // Draw each data set
         for (const set of allSets) {
-            const { samples, color, alpha, name, unit, depthRange } = set;
+            const { samples, color, alpha, name, unit, depthRange, dataType } = set;
+            const applyThreshold = thresholdActive && dataType === 'Volume';
             const gradTex = this.APP?.gradientTexture;
             // Use gradient for: live hover (color===null), drag, or TS stings (always gradient)
             const useGradient = (!color || depthRange) && gradTex;
@@ -1562,6 +1642,9 @@ export class DataAnalysisPanel {
                     const gc = sampleGradient(gradTex, s0.norm);
                     ctx.strokeStyle = `rgb(${gc.r},${gc.g},${gc.b})`;
                     ctx.lineWidth = 2;
+                    const bothInside = !applyThreshold || (inRange(s0) && inRange(s1));
+                    ctx.globalAlpha = bothInside ? alpha : alpha * 0.25;
+                    ctx.setLineDash(bothInside ? [] : [3, 3]);
                     ctx.beginPath();
                     ctx.moveTo(x0, y0);
                     if (stepped) {
@@ -1572,8 +1655,38 @@ export class DataAnalysisPanel {
                     lastX = x1;
                     lastY = y1;
                 }
+                ctx.setLineDash([]);
+                ctx.globalAlpha = alpha;
+            } else if (applyThreshold) {
+                // Solid color with per-segment strokes so out-of-range portions dim/dash
+                ctx.strokeStyle = color || '#aaa';
+                ctx.lineWidth = 1.5;
+                let prevY = 0;
+                for (let i = 0; i < samples.length - 1; i++) {
+                    const s0 = samples[i];
+                    const s1 = samples[i + 1];
+                    const x0 = pad.left + s0.depth * gw;
+                    const y0 = pad.top + gh - ((s0.value - globalMin) / valRange) * gh;
+                    const x1 = pad.left + s1.depth * gw;
+                    const y1 = pad.top + gh - ((s1.value - globalMin) / valRange) * gh;
+                    const bothInside = inRange(s0) && inRange(s1);
+                    ctx.globalAlpha = bothInside ? alpha : alpha * 0.25;
+                    ctx.setLineDash(bothInside ? [] : [3, 3]);
+                    ctx.beginPath();
+                    ctx.moveTo(x0, y0);
+                    if (stepped) {
+                        ctx.lineTo(x1, y0);
+                        ctx.lineTo(x1, y1);
+                    } else ctx.lineTo(x1, y1);
+                    ctx.stroke();
+                    lastX = x1;
+                    lastY = y1;
+                    prevY = y1;
+                }
+                ctx.setLineDash([]);
+                ctx.globalAlpha = alpha;
             } else {
-                // Solid color line (pinned stings)
+                // Solid color line (pinned stings) — fast single-stroke path
                 ctx.strokeStyle = color || '#aaa';
                 ctx.lineWidth = 1.5;
                 ctx.beginPath();
