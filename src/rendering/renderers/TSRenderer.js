@@ -35,6 +35,14 @@ export class TSRenderer {
         // Composite timeline state (Operation Cascade Phase 3)
         this._compositeActive = false;
         this._compositeAdapter = null;
+
+        // Ribbon Points layer (Operation Ribbon Wave v2). 336 DVR meshes
+        // choke Firefox's WebGL dispatch path (0.3 FPS); consolidated
+        // Points = 1 draw call, solves it. Real stations keep full DVR.
+        this._ribbonPoints = null;
+        this._ribbonIds = [];
+        this._ribbonPositions = null;
+        this._ribbonTemps = null;
     }
 
     // ── Public accessors ──────────────────────────────────────────────────
@@ -111,6 +119,11 @@ export class TSRenderer {
         tex.wrapS = tex.wrapT = tex.wrapR = THREE.ClampToEdgeWrapping;
         tex.needsUpdate = true;
 
+        // Ribbon stations have tiny 1x1xN textures (N = 8 depths) — 64 rays
+        // oversamples 8× and cripples Firefox at 336 meshes. Cut to 12 for
+        // ribbons; real stations with denser data keep the full budget.
+        const raySteps = meta.ribbonStation ? 12 : 64;
+
         // ShaderMaterial: DVR raymarching
         const mat = new THREE.ShaderMaterial({
             transparent: true,
@@ -120,7 +133,7 @@ export class TSRenderer {
                 volumeTex: { value: tex },
                 rampTexture: { value: app.gradientTexture },
                 opacity: { value: 0.85 },
-                raySteps: { value: 64 },
+                raySteps: { value: raySteps },
             },
             vertexShader: `
                 varying vec3 vOrigin;
@@ -174,9 +187,140 @@ export class TSRenderer {
         mesh.name = 'ts-water-column';
         mesh.frustumCulled = false;
         mesh.visible = false;
-        app.scene.add(mesh);
+        // Ribbon stations are NOT added to the scene — they're rendered
+        // through the consolidated Points layer (see initRibbonPoints).
+        // Real stations keep their full DVR column in-scene.
+        if (!meta.ribbonStation) {
+            app.scene.add(mesh);
+        }
 
         return { meta, mesh, material: mat, texture: tex, periods: [], activePeriodIdx: 0, heightExag: 100 };
+    }
+
+    // ══════════════════════════════════════════════════════════════════════
+    // RIBBON POINTS LAYER (single-draw-call ribbon rendering)
+    // ══════════════════════════════════════════════════════════════════════
+
+    /** Build the consolidated ribbon Points object after autoLoad. */
+    initRibbonPoints() {
+        const ribbonIds = Object.keys(this._stations).filter((id) => this._stations[id].meta?.ribbonStation);
+        if (ribbonIds.length === 0) return;
+
+        const N = ribbonIds.length;
+        const positions = new Float32Array(N * 3);
+        const temps = new Float32Array(N);
+        for (let i = 0; i < N; i++) temps[i] = 0.5;
+
+        const geom = new THREE.BufferGeometry();
+        geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+        geom.setAttribute('aTemp', new THREE.BufferAttribute(temps, 1));
+
+        const mat = new THREE.ShaderMaterial({
+            transparent: true,
+            depthWrite: false,
+            depthTest: true,
+            uniforms: {
+                rampTexture: { value: this._app.gradientTexture },
+                pointSize: { value: 14.0 },
+            },
+            vertexShader: `
+                attribute float aTemp;
+                uniform float pointSize;
+                varying float vTemp;
+                void main() {
+                    vTemp = aTemp;
+                    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+                    gl_Position = projectionMatrix * mvPos;
+                    gl_PointSize = pointSize;
+                }
+            `,
+            fragmentShader: `
+                uniform sampler2D rampTexture;
+                varying float vTemp;
+                void main() {
+                    vec2 c = gl_PointCoord - vec2(0.5);
+                    float d = length(c);
+                    if (d > 0.5) discard;
+                    vec4 color = texture2D(rampTexture, vec2(vTemp, 0.5));
+                    float alpha = smoothstep(0.5, 0.2, d);
+                    gl_FragColor = vec4(color.rgb, alpha * 0.95);
+                }
+            `,
+        });
+
+        const points = new THREE.Points(geom, mat);
+        points.name = 'ts-ribbon-points';
+        points.frustumCulled = false;
+        points.visible = false;
+        points.renderOrder = 5;
+        this._app.scene.add(points);
+
+        this._ribbonPoints = points;
+        this._ribbonIds = ribbonIds;
+        this._ribbonPositions = positions;
+        this._ribbonTemps = temps;
+        log.info(`TS ribbon Points layer: ${N} stations consolidated into 1 draw call`);
+    }
+
+    /** Per-frame update: position + temperature buffers for ribbon Points. */
+    updateRibbonPoints() {
+        if (!this._ribbonPoints) return;
+        const app = this._app;
+        const sr = app.sourceRegion;
+        if (!sr || !app.xToLon || !app.yToLat) return;
+        const lonMin = app.xToLon(sr.offsetX);
+        const lonMax = app.xToLon(sr.offsetX + sr.sizeX - 1);
+        const latMax = app.yToLat(sr.offsetY);
+        const latMin = app.yToLat(sr.offsetY + sr.sizeY - 1);
+        const lonRange = lonMax - lonMin;
+        const latRange = latMax - latMin;
+        if (lonRange <= 0 || latRange <= 0) return;
+
+        const msX = app.volumeRenderer?.meshPlanar?.scale?.x || app.VOLUME_SCALE?.x || 1;
+        const msZ = app.volumeRenderer?.meshPlanar?.scale?.y || app.VOLUME_SCALE?.z || 0.5;
+
+        const pos = this._ribbonPositions;
+        const temps = this._ribbonTemps;
+        let tempDirty = false;
+        for (let i = 0; i < this._ribbonIds.length; i++) {
+            const st = this._stations[this._ribbonIds[i]];
+            if (!st) continue;
+            const normX = (st.meta.station.lon - lonMin) / lonRange;
+            const normY = (latMax - st.meta.station.lat) / latRange;
+            pos[i * 3] = (normX - 0.5) * msX;
+            pos[i * 3 + 1] = 0.253;
+            pos[i * 3 + 2] = (normY - 0.5) * msZ;
+            // Surface temperature — first depth slot in normalized texture
+            const td = st.texture?.image?.data;
+            if (td && td.length > 0) {
+                const t = td[0];
+                if (!Number.isNaN(t) && temps[i] !== t) {
+                    temps[i] = t;
+                    tempDirty = true;
+                }
+            }
+        }
+        this._ribbonPoints.geometry.attributes.position.needsUpdate = true;
+        if (tempDirty) {
+            this._ribbonPoints.geometry.attributes.aTemp.needsUpdate = true;
+        }
+    }
+
+    /** Toggle Points visibility based on ANY ribbon station being visible. */
+    syncRibbonPointsVisibility() {
+        if (!this._ribbonPoints) return;
+        if (this._app.currentProjection === 'spherical') {
+            this._ribbonPoints.visible = false;
+            return;
+        }
+        for (const id of this._ribbonIds) {
+            const st = this._stations[id];
+            if (st?.mesh?.visible) {
+                this._ribbonPoints.visible = true;
+                return;
+            }
+        }
+        this._ribbonPoints.visible = false;
     }
 
     // ══════════════════════════════════════════════════════════════════════
@@ -216,7 +360,14 @@ export class TSRenderer {
     }
 
     updatePositions() {
-        for (const id in this._stations) this._updateStationPosition(this._stations[id]);
+        for (const id in this._stations) {
+            const st = this._stations[id];
+            // Ribbon stations don't have in-scene meshes; skip their
+            // _updateStationPosition work — Points handles their layout.
+            if (st.meta?.ribbonStation) continue;
+            this._updateStationPosition(st);
+        }
+        this.updateRibbonPoints();
     }
 
     // ══════════════════════════════════════════════════════════════════════
@@ -511,7 +662,10 @@ export class TSRenderer {
     async autoLoad() {
         const app = this._app;
         app.loading.show('Loading Tropical Signals stations...');
-        const stations = [
+
+        // Real CIESM stations (10) — loaded first, sequentially, so one
+        // becomes active and the shared timeline adapter registers.
+        const realStations = [
             ['la_spezia_wc.json', 'Italy'],
             ['cavo_greco_wc.json', 'Cyprus'],
             ['qawra_wc.json', 'Malta'],
@@ -522,111 +676,44 @@ export class TSRenderer {
             ['gokceada_wc.json', 'Turkey'],
             ['keldag_wc.json', 'Turkey'],
             ['saros_wc.json', 'Turkey'],
-            // Projection stations — coastal virtual sites sampled from CMEMS
-            // reanalysis (now grouped under CIESM TS > Projections > country)
-            ['medes_wc.json', 'Spain'],
-            ['scandola_wc.json', 'France'],
-            ['mljet_wc.json', 'Croatia'],
-            ['columbretes_wc.json', 'Spain'],
-            ['marseille_wc.json', 'France'],
-            ['zakynthos_wc.json', 'Greece'],
-            ['alexandria_wc.json', 'Egypt'],
-            ['constanta_wc.json', 'Romania'],
-            ['burgas_wc.json', 'Bulgaria'],
-            ['sinop_wc.json', 'Turkey'],
-            // Ribbon Projections — CMEMS monthly reanalysis sampled along
-            // Mediterranean + Black Sea coastlines (75 waypoints). Subgroup
-            // under CIESM Tropical Signals labelled "Projections".
-            // Western Mediterranean
-            ['gibraltar_wc.json', 'Spain'],
-            ['malaga_wc.json', 'Spain'],
-            ['almeria_wc.json', 'Spain'],
-            ['cartagena_wc.json', 'Spain'],
-            ['alicante_wc.json', 'Spain'],
-            ['valencia_wc.json', 'Spain'],
-            ['barcelona_wc.json', 'Spain'],
-            ['roussillon_wc.json', 'France'],
-            ['montpellier_wc.json', 'France'],
-            ['toulon_wc.json', 'France'],
-            ['nice_wc.json', 'France'],
-            ['genova_wc.json', 'Italy'],
-            ['livorno_wc.json', 'Italy'],
-            ['civitavecchia_wc.json', 'Italy'],
-            ['naples_wc.json', 'Italy'],
-            // Sicily + Ionian
-            ['calabria_wc.json', 'Italy'],
-            ['palermo_wc.json', 'Italy'],
-            ['messina_wc.json', 'Italy'],
-            ['syracuse_wc.json', 'Italy'],
-            ['malta_south_wc.json', 'Malta'],
-            ['otranto_wc.json', 'Italy'],
-            ['corfu_wc.json', 'Greece'],
-            ['patras_wc.json', 'Greece'],
-            ['kalamata_wc.json', 'Greece'],
-            ['kithira_wc.json', 'Greece'],
-            // Aegean
-            ['crete_chania_wc.json', 'Greece'],
-            ['crete_heraklion_wc.json', 'Greece'],
-            ['santorini_wc.json', 'Greece'],
-            ['mykonos_wc.json', 'Greece'],
-            ['lesvos_wc.json', 'Greece'],
-            ['limnos_wc.json', 'Greece'],
-            ['dardanelles_wc.json', 'Turkey'],
-            ['izmir_wc.json', 'Turkey'],
-            ['marmaris_wc.json', 'Turkey'],
-            ['antalya_wc.json', 'Turkey'],
-            // Levantine
-            ['cyprus_south_wc.json', 'Cyprus'],
-            ['cyprus_east_wc.json', 'Cyprus'],
-            ['beirut_wc.json', 'Lebanon'],
-            ['haifa_wc.json', 'Israel'],
-            ['tel_aviv_wc.json', 'Israel'],
-            ['gaza_wc.json', 'Palestine'],
-            ['port_said_wc.json', 'Egypt'],
-            ['damietta_wc.json', 'Egypt'],
-            ['alex_west_wc.json', 'Egypt'],
-            ['marsa_matruh_wc.json', 'Egypt'],
-            ['tobruk_wc.json', 'Libya'],
-            ['benghazi_wc.json', 'Libya'],
-            ['sirte_wc.json', 'Libya'],
-            ['tripoli_wc.json', 'Libya'],
-            ['gabes_wc.json', 'Tunisia'],
-            ['sfax_wc.json', 'Tunisia'],
-            ['tunis_wc.json', 'Tunisia'],
-            ['bizerte_wc.json', 'Tunisia'],
-            // N Africa back to Gibraltar
-            ['annaba_wc.json', 'Algeria'],
-            ['algiers_wc.json', 'Algeria'],
-            ['oran_wc.json', 'Algeria'],
-            ['al_hoceima_wc.json', 'Morocco'],
-            // Adriatic
-            ['bari_wc.json', 'Italy'],
-            ['ancona_wc.json', 'Italy'],
-            ['venice_wc.json', 'Italy'],
-            ['split_wc.json', 'Croatia'],
-            ['dubrovnik_wc.json', 'Croatia'],
-            ['durres_wc.json', 'Albania'],
-            // Black Sea
-            ['bosphorus_wc.json', 'Turkey'],
-            ['zonguldak_wc.json', 'Turkey'],
-            ['samsun_wc.json', 'Turkey'],
-            ['trabzon_wc.json', 'Turkey'],
-            ['batumi_wc.json', 'Georgia'],
-            ['sukhumi_wc.json', 'Georgia'],
-            ['sochi_wc.json', 'Russia'],
-            ['novorossiysk_wc.json', 'Russia'],
-            ['kerch_wc.json', 'Russia'],
-            ['yalta_wc.json', 'Ukraine'],
-            ['sevastopol_wc.json', 'Ukraine'],
-            ['odessa_wc.json', 'Ukraine'],
-            ['mangalia_wc.json', 'Romania'],
-            ['varna_wc.json', 'Bulgaria'],
-            ['sozopol_wc.json', 'Bulgaria'],
         ];
-        for (let i = 0; i < stations.length; i++) {
-            app.loading.update(`Loading TS station ${i + 1}/${stations.length}...`);
-            await this.loadStation(stations[i][0], stations[i][1]);
+        for (let i = 0; i < realStations.length; i++) {
+            app.loading.update(`Loading real station ${i + 1}/${realStations.length}...`);
+            await this.loadStation(realStations[i][0], realStations[i][1]);
         }
+
+        // Ribbon Projections — 300+ synthetic/CMEMS stations around the
+        // Med + Black Sea perimeter, discovered via manifest. Loaded in
+        // parallel batches to absorb the fetch cost.
+        let ribbonStations = [];
+        try {
+            const res = await fetch('data/TS/converted/ribbon_manifest.json');
+            if (res.ok) {
+                const manifest = await res.json();
+                ribbonStations = manifest.ribbon || [];
+            }
+        } catch (e) {
+            log.warn('ribbon_manifest.json fetch failed, no ribbon stations loaded:', e);
+        }
+
+        const BATCH = 24; // concurrent fetches (browser-friendly)
+        let loaded = 0;
+        for (let i = 0; i < ribbonStations.length; i += BATCH) {
+            const slice = ribbonStations.slice(i, i + BATCH);
+            app.loading.update(
+                `Loading ribbon ${Math.min(i + BATCH, ribbonStations.length)}/${ribbonStations.length}...`
+            );
+            await Promise.all(slice.map(([f, c]) => this.loadStation(f, c)));
+            loaded += slice.length;
+        }
+
+        log.info(
+            `TS autoLoad: ${realStations.length} real + ${ribbonStations.length} ribbon = ${realStations.length + ribbonStations.length} stations`
+        );
+
+        // Build consolidated Points layer for ribbon stations (1 draw call
+        // vs 336 DVR meshes — critical for Firefox parity).
+        this.initRibbonPoints();
 
         // Trigger MHW graph for the active station
         if (app.dataAnalysisPanel) app.dataAnalysisPanel.updateMHW();
