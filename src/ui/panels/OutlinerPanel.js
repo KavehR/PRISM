@@ -649,10 +649,10 @@ export class OutlinerPanel {
                     if (window.APP?.setTSActivePeriod) {
                         window.APP.setTSActivePeriod(d.datasetId, d.periodIdx);
                     }
-                } else if (d.isGroup || d.isCountryFolder) {
-                    // Group or sub-group clicked — activate group with resolved children
+                } else if (d.isGroup || d.isSubgroup || d.isCountryFolder) {
+                    // Group, sub-group, or country folder clicked — activate with resolved children
                     const childIds = self._resolveChildDatasetIds(node);
-                    const groupKey = d.groupKey || node.title;
+                    const groupKey = d.groupKey || d.subgroupKey || node.title;
                     projectManager.setActiveGroup(groupKey, childIds);
                 } else if (
                     d.datasetId &&
