@@ -4053,18 +4053,23 @@
                 if (tsRenderer.stations[datasetId]?.mesh) {
                     const st = tsRenderer.stations[datasetId];
                     st.mesh.visible = visible && APP.currentProjection !== 'spherical';
-                    if (visible) {
-                        tsRenderer.switchStation(datasetId);
-                        if (APP.timelinePanel) {
-                            const pm = st.periods[st.activePeriodIdx]?.meta;
-                            if (pm) {
-                                APP.timelinePanel.setTimeRange({ min: pm.firstEpoch * 1000, max: pm.lastEpoch * 1000 }, { snapToHour: true });
-                                APP.timelinePanel.setTitle(`Timeline: TS \u2014 ${pm.label}`);
+                    // Composite/ribbon mode owns active-station pointers and timeline panel;
+                    // skip per-station side effects to avoid 88× thrashing when a sub-group
+                    // eye toggle cascades visibility across all ribbon stations.
+                    if (!tsRenderer.compositeActive) {
+                        if (visible) {
+                            tsRenderer.switchStation(datasetId);
+                            if (APP.timelinePanel) {
+                                const pm = st.periods[st.activePeriodIdx]?.meta;
+                                if (pm) {
+                                    APP.timelinePanel.setTimeRange({ min: pm.firstEpoch * 1000, max: pm.lastEpoch * 1000 }, { snapToHour: true });
+                                    APP.timelinePanel.setTitle(`Timeline: TS \u2014 ${pm.label}`);
+                                }
+                                APP.timelinePanel.show();
                             }
-                            APP.timelinePanel.show();
+                        } else if (APP.timelinePanel) {
+                            APP.timelinePanel.hide();
                         }
-                    } else if (APP.timelinePanel) {
-                        APP.timelinePanel.hide();
                     }
                     log.info(`TS ${st.meta.station.name} visibility:`, visible);
                 }
