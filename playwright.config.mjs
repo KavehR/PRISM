@@ -4,6 +4,9 @@ const isCI = !!process.env.CI;
 
 export default defineConfig({
     testDir: './tests',
+    // tests/stress is opt-in via `npm run test:stress` — keep it out of the
+    // default suite so the stress sweep doesn't slow down `npm test`.
+    testIgnore: ['**/stress/**'],
     fullyParallel: true,
     forbidOnly: isCI,
     retries: isCI ? 1 : 0,

@@ -17,6 +17,8 @@
 
 **Remediation — Phase 3b LENS (2026-04-15) — COMPLETE:** R5 resolved — Volume Threshold Min/Max/to-Material relocated from Visualization Controls to a dedicated Threshold subfolder at the top of the Data Analysis panel. Schema gains a `panel: 'analysis'` routing field; ControlFactory filters routed entries; DataAnalysisPanel hosts a native `ControlFolder` so the same Volume bridge wires through (renderer uniforms update + R7 probe-graph clamp listener still fires). Test suite green (82/82 + 3 new R5 regression specs + Volume controls test updated) + dual-browser verification confirmed Volume → Tracking → Volume round-trip rebuilds cleanly with zero stale registry entries on both Chromium + Firefox.
 
+**Remediation — Phase 4 OBSERVATORY (2026-04-15) — COMPLETE:** R19 resolved + R20 scaffolded. Verified the C2 `webglcontextlost` overlay fires correctly under real GL context loss (`WEBGL_lose_context.loseContext()`) on Chromium and Firefox 148 — overlay shown, `APP.running` paused, restore path resumes the render loop. Documented per-browser real-OOM behavior (Chromium tab crash above the 30M index cap; Firefox silent draw rejection or JS-side `RangeError`). Found and fixed a state-divergence bug: `setSphereTessellation` now uses allocate-then-commit (and an extracted `_allocSphereGeometry` test seam) so a Firefox JS-OOM no longer leaves `_sphereTessellation` out of sync with the actual `sphereGeometry`. Dialog copy updated to reflect both Chromium and Firefox failure modes. R20: opt-in stress harness scaffolded under `tests/stress/` with Spector.js boot + sweep specs, dedicated `playwright.stress.config.mjs`, `npm run test:stress`. Test suite green (89/89 + 4 new R19 regression specs).
+
 ---
 
 ## Test Results
@@ -82,8 +84,16 @@
   - Error: `Uncaught out of memory` + `drawElementsInstanced: max indexCount 30,000,000 but 201,277,440 requested`
   - **Firefox:** Rasterization engine destroyed, but coastlines survive (partial loss). Stable up to tessellation ~6.
   - **Chrome:** Full "Aw, Snap!" tab crash at extreme values. Likely stable up to ~8 (GPU-dependent).
-  - `webglcontextlost` overlay behavior under these conditions: TBD — to verify in future rendering debug session.
-- **Future testing note:** Use these extreme settings with Playwright MCP + Spector.js for exhaustive WebGL state inspection. Tessellation/resolution combo is a reliable stress test.
+- **R19 verification (2026-04-15, Phase 4 OBSERVATORY) — overlay confirmed working under real GL context loss on both browsers:**
+  | Browser | Trigger | Outcome |
+  | --- | --- | --- |
+  | Chromium | `WEBGL_lose_context.loseContext()` | `webglcontextlost` fires → `APP.running = false`, overlay shown with full copy, Logger emits warn line. `restoreContext()` hides overlay, `APP.running = true`, render loop resumes (frame counter advances). |
+  | Firefox 148 | `WEBGL_lose_context.loseContext()` | Identical to Chromium — same overlay, same recovery path. |
+  | Chromium | Real OOM via tessellation 7 (50M indices) | Renders without context loss event — Chrome's actual cap is higher than the documented 30M. 16.7M triangles drawn. Overlay never fires (correctly — context not lost). |
+  | Chromium | Real OOM via tessellation 8 (201M indices) | Tab crashes ("Aw, Snap!") immediately. **Overlay impossible** — page dies before listener can fire. Browser-level OOM behavior, not a fixable PRISM issue. The R18 dialog now warns about this outcome. |
+  | Firefox 148 | Real OOM via tessellation 7 (50M indices) | **Silent draw rejection** — Firefox logs `WebGL warning: drawElementsInstanced: Context's max indexCount is 30000000, but 50307072 requested` per frame, returns 0 triangles for the bad draw. Context never lost, page survives, other layers render fine. Overlay correctly does not fire. |
+  | Firefox 148 | Real OOM via tessellation 9 (805M indices) | `setSphereTessellation` throws `RangeError: out of memory` on the JS-side index buffer alloc (3.2GB). **Bug found:** state went inconsistent (`_sphereTessellation = 9` but actual geometry stayed at level 7). **Fixed** by allocate-then-commit refactor — see R19 patch notes. |
+- **Conclusion:** The C2 overlay is correctly implemented and works under real GL context loss events on both browsers. In practice it triggers only on genuine GPU disconnect (driver crash, GPU reset, hardware switch), not on OOM — Chrome kills the tab before the listener can fire and Firefox silently rejects oversize draws or throws JS exceptions. The R18 tessellation guard is the user-facing safety net for over-budget rendering; the C2 overlay is the safety net for genuine context loss.
 
 ### TC#11 — C1: Panel Rapid Open/Close (Listener Leak)
 - **Status:** PASS
@@ -154,6 +164,8 @@
 - 🟡 **MEDIUM (10):** R1, R2, R3, R5, R9, R11, R15, R17, R19, R21
 - 🟢 **LOW (6):** R8, R12, R14, R16, R20, R22
 
+**Closure status (post-Phase 4):** 21 of 22 closed. Only R12 remains open (LOW — server-side per-IP layout persistence, deferred per Boss decision since the local PrismStorage cascade is sufficient).
+
 *End of transmission. Snake out.*
 
 ### TC#9 — M8: Control Sliders Show Formatted Values
@@ -188,8 +200,8 @@
 | ~~R16~~ | TC#9 | ~~Opacity sliders show raw 0.0-1.0 without "%" — missing formatter (all dataset types)~~ — FIXED (2026-04-14): all 6 opacity schema entries now use `unit: '%'` | Low |
 | ~~R17~~ | TC#10 | ~~IHO S-100 groups have redundant intermediate folder — flatten to group → periods directly~~ — FIXED (2026-04-14): IHO S-111/S-102/S-104 anchor groups now flatten when they hold a single dataset | Medium |
 | ~~R18~~ | TC#12 | ~~Tessellation 7+ in spherical blows 30M vertex budget (201M requested) — add upper-bound guard~~ — FIXED (2026-04-15, Phase 2): DEMTileRenderer exposes MAX_SAFE_INDEX_COUNT + index-count math; dropdown marks over-budget levels with ⚠ and opens a PrismDialog offering "Use Level 6 (safe)" vs "Apply anyway" | High |
-| R19 | TC#12 | Verify `webglcontextlost` overlay appears on GPU OOM (not just silent black) | Medium |
-| R20 | TC#12 | Future: Playwright + Spector.js stress test suite for extreme rendering settings | Low |
+| ~~R19~~ | TC#12 | ~~Verify `webglcontextlost` overlay appears on GPU OOM (not just silent black)~~ — VERIFIED + FIXED (2026-04-15, Phase 4 OBSERVATORY): overlay confirmed on Chromium + Firefox via `WEBGL_lose_context`. Real-OOM matrix documented in TC#12 (Chrome tab crash above ~30M indices, Firefox silent draw rejection or JS RangeError). State-divergence bug discovered + fixed: `DEMTileRenderer.setSphereTessellation` now uses allocate-then-commit via extracted `_allocSphereGeometry` seam; dialog copy updated to mention both failure modes; 4 new regression specs in `tests/controls/tessellation-guard.spec.mjs`. | Medium |
+| ~~R20~~ | TC#12 | ~~Future: Playwright + Spector.js stress test suite for extreme rendering settings~~ — SCAFFOLDED (2026-04-15, Phase 4 OBSERVATORY): `tests/stress/` directory + opt-in `npm run test:stress` script + `playwright.stress.config.mjs`. Spector boot smoke test + extreme-rendering sweep (baseline planar, spherical at safe-max tess 6, projection ping-pong, Spector capture round-trip). Per-scenario JSON dumps written to `test-results/stress/`. Excluded from default `npm test` via `testIgnore: ['**/stress/**']`. Future: extend with additional scenarios (multi-dataset stacking, motion-trail max, gradient editor stress). | Low |
 | ~~R21~~ | TC#20 | ~~BUG: "Go to layer" unhides dataset + navigates viewport, but Outliner eye icon stays closed (both browsers) — needs UI state re-sync~~ — FIXED (2026-04-14): OutlinerPanel listens for `dataset:visibility:changed` and re-renders eye icon + ancestor tri-state | Medium |
 | ~~R22~~ | TC#21 | ~~Cosmetic: "Arrows & Trails" checkbox too close to Timeline header — add vertical padding/margin for breathing room~~ — FIXED (2026-04-14): 8px top / 4px bottom padding added to tracking-arrow-toggle container | Low |
 
