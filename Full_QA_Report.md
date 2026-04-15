@@ -15,6 +15,8 @@
 
 **Remediation — Phase 3a LENS (2026-04-15) — COMPLETE:** R4 resolved — Data Analysis panel now context-aware. Sting Ray-Probe shown only for volumetric 3D textures (Volume + TS Water Column); Marine Heat Waves shown only for TS Water Column; placeholder message for unsupported datasets. DEM probe deferred per Boss. Test suite green (76/76 + 6 new R4 regression tests) + dual-browser verification (Chromium + Firefox) confirmed visibility matrix on Volume/DEM/TS/Tracking/Coastlines.
 
+**Remediation — Phase 3b LENS (2026-04-15) — COMPLETE:** R5 resolved — Volume Threshold Min/Max/to-Material relocated from Visualization Controls to a dedicated Threshold subfolder at the top of the Data Analysis panel. Schema gains a `panel: 'analysis'` routing field; ControlFactory filters routed entries; DataAnalysisPanel hosts a native `ControlFolder` so the same Volume bridge wires through (renderer uniforms update + R7 probe-graph clamp listener still fires). Test suite green (82/82 + 3 new R5 regression specs + Volume controls test updated) + dual-browser verification confirmed Volume → Tracking → Volume round-trip rebuilds cleanly with zero stale registry entries on both Chromium + Firefox.
+
 ---
 
 ## Test Results
@@ -172,7 +174,7 @@
 | ~~R2~~ | TC#1 | ~~Corner labels z-index bleeds through loading overlay~~ — FIXED (2026-04-15, Phase 2): `#canvas-container` got `isolation: isolate`, labels now stay inside container stacking context | Medium |
 | ~~R3~~ | TC#1 | ~~Consolidate loading into single reusable splash container~~ — FIXED (2026-04-15, Phase 2): splash stays up through auto-loads, `APP.loading.show/update` forwards to `splash.setStatus` | Medium |
 | ~~R4~~ | TC#2 | ~~Data Analysis panel should show context-aware sections per dataset type~~ — FIXED (2026-04-15, Phase 3a LENS): probe folder shown for Volume + TS Water Column only; MHW folder shown for TS only; group capabilities are union of children; placeholder message for unsupported datasets; probe auto-deactivates if hidden while running. DEM probe deferred per Boss decision. | High |
-| R5 | TC#3 | Threshold controls should move to Data Analysis panel (layout TBD) | Medium |
+| ~~R5~~ | TC#3 | ~~Threshold controls should move to Data Analysis panel (layout TBD)~~ — FIXED (2026-04-15, Phase 3b LENS): three threshold widgets (Min, Max, to-Material) now live in a dedicated Threshold subfolder at the top of the Data Analysis panel (layout option B). Schema-level `panel: 'analysis'` routing keeps ControlPanel + Data Analysis decoupled while the Volume bridge stays unchanged. | Medium |
 | ~~R6~~ | TC#3 | ~~BUG: Typing "0" in threshold input snaps to -400 (falsy-value bug)~~ — FIXED (2026-04-14): unit-aware edit input, displays Kelvin/percent; typing "0" stays at 0K | High |
 | ~~R7~~ | TC#3 | ~~Probe graph should clamp to active threshold range, not full volume (both ISO and MIP modes)~~ — FIXED (2026-04-15, Phase 2): segments outside `[rangeMin, rangeMax]` dim to 25% alpha + dashed; horizontal threshold reference lines added; listens to ControlPanel VALUE_CHANGE for live redraw | High |
 | ~~R8~~ | TC#4 | ~~"?" shortcut blocked when Data Analysis probe is active~~ — FIXED (2026-04-14): "?" listener registered in capture phase, cannot be swallowed by bubble-phase listeners | Low |

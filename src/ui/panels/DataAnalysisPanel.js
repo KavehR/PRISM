@@ -17,9 +17,10 @@ import * as THREE from 'three';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { createLogger } from '../../utils/Logger.js';
 import { eventBus } from '../../utils/EventBus.js';
-import { ControlPanelEvents } from '../components/ControlPanel.js';
+import { ControlPanelEvents, ControlFolder } from '../components/ControlPanel.js';
 import { DataSpec } from '../../project/Dataset.js';
 import { projectManager, ProjectEvents } from '../../project/ProjectManager.js';
+import { createBridgeForDataset } from '../bridges/ControlBridges.js';
 
 // R4: dataset types that support the Sting Ray-Probe (volumetric 3D textures only).
 // DEM is deferred per Boss — probe fallback code retained but UI hidden.
@@ -170,19 +171,18 @@ export class DataAnalysisPanel {
         );
 
         // R4: re-evaluate folder visibility when active dataset or group changes.
-        this._unsubs.push(
-            eventBus.on(ProjectEvents.ACTIVE_DATASET_CHANGED, () => {
-                this._applySectionVisibility();
-            })
-        );
-        this._unsubs.push(
-            eventBus.on(ProjectEvents.ACTIVE_GROUP_CHANGED, () => {
-                this._applySectionVisibility();
-            })
-        );
+        // R5: also rebuild the Threshold subfolder against the new active dataset.
+        const onActiveChange = () => {
+            this._applySectionVisibility();
+            // Defer threshold rebuild so prism-app.html's clearSchemaFolders runs first.
+            queueMicrotask(() => this._rebuildThresholdControls());
+        };
+        this._unsubs.push(eventBus.on(ProjectEvents.ACTIVE_DATASET_CHANGED, onActiveChange));
+        this._unsubs.push(eventBus.on(ProjectEvents.ACTIVE_GROUP_CHANGED, onActiveChange));
 
         // Initial apply — in case a dataset is already active at construction.
         this._applySectionVisibility();
+        queueMicrotask(() => this._rebuildThresholdControls());
     }
 
     /* ================================================================
@@ -232,6 +232,16 @@ export class DataAnalysisPanel {
         const body = document.createElement('div');
         body.style.cssText = 'flex:1; overflow-y:auto; overflow-x:hidden;';
         el.appendChild(body);
+
+        // ━━━ THRESHOLD FOLDER (R5) ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+        // Hosts the Volume threshold controls relocated from Visualization
+        // Controls. Container is reparented from the schema-driven ControlFolder
+        // each time the active dataset is rebuilt.
+        const thresholdContainer = document.createElement('div');
+        thresholdContainer.style.cssText = 'flex-shrink:0;';
+        thresholdContainer.style.display = 'none';
+        body.appendChild(thresholdContainer);
+        this._thresholdContainer = thresholdContainer;
 
         // ━━━ PROBE FOLDER ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
         const probeFolder = this._createFolder('Sting Ray-Probe', body);
@@ -1817,16 +1827,112 @@ export class DataAnalysisPanel {
     _applySectionVisibility() {
         if (!this._probeFolder || !this._mhwFolder) return;
         const { probe, mhw } = this._computeSectionVisibility();
+        const threshold = this._hasThresholdControls();
 
         this._probeFolder.folder.style.display = probe ? '' : 'none';
         this._mhwFolder.folder.style.display = mhw ? '' : 'none';
+        if (this._thresholdContainer) {
+            this._thresholdContainer.style.display = threshold ? '' : 'none';
+        }
         if (this._noToolsPlaceholder) {
-            this._noToolsPlaceholder.style.display = probe || mhw ? 'none' : '';
+            this._noToolsPlaceholder.style.display = probe || mhw || threshold ? 'none' : '';
         }
 
         if (!probe && this._active) {
             this._toggleProbe();
         }
+    }
+
+    /* ================================================================
+     * R5: Threshold subfolder hosted in DataAnalysisPanel
+     * ================================================================ */
+
+    /**
+     * @returns {boolean} true if the active dataset (or any group child) exposes
+     *                    schema entries routed to the analysis panel.
+     */
+    _hasThresholdControls() {
+        const datasets = this._collectActiveDatasets();
+        return datasets.some((ds) => {
+            const schema = ds._inferredSchema || ds.getControlSchema?.() || [];
+            return schema.some((e) => e.panel === 'analysis');
+        });
+    }
+
+    /**
+     * Build (or rebuild) the Threshold subfolder against the currently-active
+     * dataset's schema entries that are routed to this panel. The subfolder
+     * uses native ControlFolder widgets so VALUE_CHANGE events still drive the
+     * volume bridge and the R7 probe-graph clamping listener.
+     */
+    _rebuildThresholdControls() {
+        if (!this._thresholdContainer) return;
+
+        // Tear down previous folder + remove its registered widgets from the
+        // central ControlPanel registry so the next rebuild starts clean.
+        this._teardownThresholdFolder();
+
+        const datasets = this._collectActiveDatasets();
+        // For now only single-dataset Volume gets thresholds; group merge would
+        // need its own bridge and is out of LENS scope.
+        const ds = datasets.length === 1 ? datasets[0] : null;
+        if (!ds || !this.APP?.controlPanel || !this.APP?.controlFactory) {
+            this._applySectionVisibility();
+            return;
+        }
+
+        const schema = ds._inferredSchema || ds.getControlSchema?.() || [];
+        const entries = schema.filter((e) => e.panel === 'analysis');
+        if (entries.length === 0) {
+            this._applySectionVisibility();
+            return;
+        }
+
+        const folder = new ControlFolder(this.APP.controlPanel, 'Threshold', true);
+        this._thresholdContainer.appendChild(folder.element);
+        const bridge = createBridgeForDataset(this.APP, ds);
+        this.APP.controlFactory.buildIntoFolder(entries, ds, bridge, folder);
+        this._thresholdFolder = folder;
+        // ControlFolder.controls is unused by the existing widget builders, so
+        // track our own names to support deterministic teardown.
+        this._thresholdWidgetNames = entries.map((e) => e.label).filter(Boolean);
+
+        this._applySectionVisibility();
+    }
+
+    /**
+     * Detach the Threshold subfolder DOM and unregister its widgets from the
+     * ControlPanel registry so a subsequent rebuild starts from a clean state.
+     */
+    _teardownThresholdFolder() {
+        const cp = this.APP?.controlPanel;
+        if (cp && Array.isArray(this._thresholdWidgetNames)) {
+            for (const name of this._thresholdWidgetNames) {
+                cp.controls.delete(name);
+                delete cp.values[name];
+            }
+        }
+        this._thresholdWidgetNames = [];
+        if (this._thresholdFolder?.element?.parentNode) {
+            this._thresholdFolder.element.parentNode.removeChild(this._thresholdFolder.element);
+        }
+        this._thresholdFolder = null;
+    }
+
+    /**
+     * Resolve the list of dataset(s) the panel is currently looking at —
+     * either a single active dataset or all children of an active group.
+     */
+    _collectActiveDatasets() {
+        const pm = projectManager;
+        if (pm.activeGroupId && Array.isArray(pm.activeGroupChildren) && pm.activeGroupChildren.length) {
+            return pm.activeGroupChildren.map((id) => pm.getDataset(id)).filter(Boolean);
+        }
+        if (pm.activeDatasetId) {
+            const ds = pm.getDataset(pm.activeDatasetId);
+            return ds ? [ds] : [];
+        }
+        return [];
     }
 
     /* ================================================================
@@ -2545,6 +2651,8 @@ export class DataAnalysisPanel {
         if (this._stingGroup && this.APP?.scene) {
             this.APP.scene.remove(this._stingGroup);
         }
+        // R5: tear down threshold folder + unregister its widgets from ControlPanel.
+        this._teardownThresholdFolder();
         if (Array.isArray(this._unsubs)) {
             for (const off of this._unsubs) {
                 try {

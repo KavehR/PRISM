@@ -35,9 +35,13 @@ export class ControlFactory {
     buildFromSchema(schema, dataset, bridge) {
         if (!schema || schema.length === 0) return this._schemaControls;
 
+        // R5: skip entries routed to other panels (e.g., 'analysis' → DataAnalysisPanel).
+        // Default routing (no `panel` field, or `panel: 'controls'`) lands here.
+        const filtered = schema.filter((e) => !e.panel || e.panel === 'controls');
+
         // Group entries by group name
         const groups = new Map();
-        for (const entry of schema) {
+        for (const entry of filtered) {
             if (!groups.has(entry.group)) {
                 groups.set(entry.group, []);
             }
@@ -57,8 +61,28 @@ export class ControlFactory {
             }
         }
 
-        log.info(`Built ${schema.length} controls in ${groups.size} folders from schema`);
+        log.info(
+            `Built ${filtered.length} controls in ${groups.size} folders from schema (${schema.length - filtered.length} routed elsewhere)`
+        );
         return this._schemaControls;
+    }
+
+    /**
+     * Build a list of schema entries into an externally-owned folder.
+     * Used by panels (e.g., DataAnalysisPanel) that own their own folder
+     * lifecycle but still want native widgets backed by the same bridge
+     * dispatch + VALUE_CHANGE event stream.
+     *
+     * @param {Array<Object>} entries - Schema entries (already filtered by caller)
+     * @param {Object} dataset - The Dataset instance
+     * @param {Object} bridge - { applyValue(controlId, value) }
+     * @param {import('./ControlPanel.js').ControlFolder} folder - Target folder
+     */
+    buildIntoFolder(entries, dataset, bridge, folder) {
+        if (!Array.isArray(entries) || !folder) return;
+        for (const entry of entries) {
+            this._buildControl(folder, entry, dataset, bridge);
+        }
     }
 
     /**

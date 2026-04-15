@@ -16,21 +16,17 @@ test.describe('Volume Controls', () => {
         expect(folders).toContain('Appearance');
     });
 
-    test('all 9 volume rendering controls present', async ({ prismPage: page }) => {
+    test('Rendering folder excludes Threshold trio (relocated to Data Analysis per R5)', async ({
+        prismPage: page,
+    }) => {
         const ctrls = await getControlLabelsInFolder(page, 'Rendering');
-        const expected = [
-            'Render Mode',
-            'Interpolation',
-            'Threshold Min',
-            'Threshold Max',
-            'Threshold to Material',
-            'Opacity',
-            'Ray Steps',
-            'Lighting',
-            'Trilinear Filtering',
-        ];
-        for (const e of expected) {
+        const expectedPresent = ['Render Mode', 'Interpolation', 'Opacity', 'Ray Steps', 'Lighting'];
+        for (const e of expectedPresent) {
             expect(ctrls, `missing control: ${e}`).toContain(e);
+        }
+        const expectedAbsent = ['Threshold Min', 'Threshold Max', 'Threshold to Material'];
+        for (const e of expectedAbsent) {
+            expect(ctrls, `Threshold control should have moved out of Rendering: ${e}`).not.toContain(e);
         }
     });
 

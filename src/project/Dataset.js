@@ -387,7 +387,8 @@ export class Dataset {
                         id: 'threshold_min',
                         label: 'Threshold Min',
                         type: 'slider',
-                        group: 'Rendering',
+                        group: 'Threshold',
+                        panel: 'analysis', // R5: routed to Data Analysis panel
                         valueKey: 'visualization.thresholdMin',
                         options: { min: 0, max: 1, step: 0.001, unit: meta.unit || 'K' },
                         lockable: true,
@@ -397,7 +398,8 @@ export class Dataset {
                         id: 'threshold_max',
                         label: 'Threshold Max',
                         type: 'slider',
-                        group: 'Rendering',
+                        group: 'Threshold',
+                        panel: 'analysis', // R5: routed to Data Analysis panel
                         valueKey: 'visualization.thresholdMax',
                         options: { min: 0, max: 1, step: 0.001, unit: meta.unit || 'K' },
                         lockable: true,
@@ -407,7 +409,8 @@ export class Dataset {
                         id: 'threshold_to_material',
                         label: 'Threshold to Material',
                         type: 'checkbox',
-                        group: 'Rendering',
+                        group: 'Threshold',
+                        panel: 'analysis', // R5: routed to Data Analysis panel
                         valueKey: 'visualization.thresholdToMaterial',
                         options: {},
                         lockable: false,

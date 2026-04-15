@@ -85,6 +85,80 @@ test.describe('Data Analysis Context Awareness (R4)', () => {
         expect(v.placeholder).toBe(false);
     });
 
+    test('R5: Volume → Threshold subfolder hosts the three threshold widgets', async ({ prismPage: page }) => {
+        await page.evaluate(() => projectManager.setActiveDataset(APP.volumeDatasetId));
+        // Threshold rebuild is queueMicrotask'd — give it a tick to settle.
+        await page.waitForTimeout(50);
+        const state = await page.evaluate(() => {
+            const p = APP.dataAnalysisPanel;
+            const folder = p?._thresholdFolder;
+            return {
+                folderExists: !!folder,
+                folderTitle: folder?.title,
+                containerVisible: p?._thresholdContainer?.style.display !== 'none',
+                widgetNames: p?._thresholdWidgetNames || [],
+                inControlPanelRegistry: ['Threshold Min', 'Threshold Max', 'Threshold to Material'].map((n) =>
+                    APP.controlPanel.controls.has(n)
+                ),
+            };
+        });
+        expect(state.folderExists).toBe(true);
+        expect(state.folderTitle).toBe('Threshold');
+        expect(state.containerVisible).toBe(true);
+        expect(state.widgetNames).toEqual(
+            expect.arrayContaining(['Threshold Min', 'Threshold Max', 'Threshold to Material'])
+        );
+        expect(state.inControlPanelRegistry).toEqual([true, true, true]);
+    });
+
+    test('R5: Threshold widget drives volumeRenderer + emits VALUE_CHANGE (probe clamping)', async ({
+        prismPage: page,
+    }) => {
+        await page.evaluate(() => projectManager.setActiveDataset(APP.volumeDatasetId));
+        await page.waitForTimeout(50);
+        const result = await page.evaluate(async () => {
+            // Drive the slider via DOM input event, just like a real user drag.
+            const widget = APP.controlPanel.controls.get('Threshold Min');
+            const slider = widget?.element;
+            slider.value = '0.42';
+            slider.dispatchEvent(new Event('input', { bubbles: true }));
+            slider.dispatchEvent(new Event('change', { bubbles: true }));
+            // Defer one tick so any synchronous handlers settle.
+            await new Promise((r) => setTimeout(r, 30));
+            const renderer = APP.volumeRenderer;
+            const rendererMin =
+                renderer?.materialPlanar?.uniforms?.rangeMin?.value ??
+                renderer?.materialSpherical?.uniforms?.rangeMin?.value;
+            return {
+                sliderValue: parseFloat(slider.value),
+                panelValue: APP.controlPanel.values['Threshold Min'],
+                rendererMin,
+            };
+        });
+        expect(result.sliderValue).toBeCloseTo(0.42, 3);
+        expect(result.panelValue).toBeCloseTo(0.42, 3);
+        // Volume bridge wired through ControlFactory must update the renderer uniform.
+        expect(result.rendererMin).toBeCloseTo(0.42, 3);
+    });
+
+    test('R5: switching to Tracking removes Threshold subfolder', async ({ prismPage: page }) => {
+        await page.evaluate(() => projectManager.setActiveDataset(APP.volumeDatasetId));
+        await page.waitForTimeout(50);
+        await page.evaluate(() => projectManager.setActiveDataset(APP.trackingDatasetId));
+        await page.waitForTimeout(50);
+        const state = await page.evaluate(() => {
+            const p = APP.dataAnalysisPanel;
+            return {
+                folderExists: !!p?._thresholdFolder,
+                containerVisible: p?._thresholdContainer?.style.display !== 'none',
+                inRegistry: APP.controlPanel.controls.has('Threshold Min'),
+            };
+        });
+        expect(state.folderExists).toBe(false);
+        expect(state.containerVisible).toBe(false);
+        expect(state.inRegistry).toBe(false);
+    });
+
     test('switching from Volume → Tracking deactivates probe if active', async ({ prismPage: page }) => {
         const result = await page.evaluate(() => {
             projectManager.setActiveDataset(APP.volumeDatasetId);

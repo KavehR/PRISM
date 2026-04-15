@@ -624,7 +624,7 @@ export class ControlPanel {
 // CONTROL FOLDER CLASS
 // ============================================================================
 
-class ControlFolder {
+export class ControlFolder {
     constructor(panel, title, open = true) {
         this.panel = panel;
         this.title = title;
