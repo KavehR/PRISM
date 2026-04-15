@@ -520,6 +520,10 @@ export class TSRenderer {
             ['gokceada_wc.json', 'Turkey'],
             ['keldag_wc.json', 'Turkey'],
             ['saros_wc.json', 'Turkey'],
+            // T-MEDNET virtual stations (CMEMS reanalysis placeholders)
+            ['medes_wc.json', 'Spain'],
+            ['scandola_wc.json', 'France'],
+            ['mljet_wc.json', 'Croatia'],
         ];
         for (let i = 0; i < stations.length; i++) {
             app.loading.update(`Loading TS station ${i + 1}/${stations.length}...`);

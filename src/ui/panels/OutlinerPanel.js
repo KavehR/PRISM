@@ -365,6 +365,11 @@ export class OutlinerPanel {
                 color: #66bb6a;
             }
 
+            #outliner-tree .dataspec-group-thermometer::before {
+                content: '\\1F321';
+                color: #ef5350;
+            }
+
             #outliner-tree .dataspec-group-anchor::before,
             #outliner-tree .dataspec-s102::before,
             #outliner-tree .dataspec-s111::before {
@@ -413,6 +418,15 @@ export class OutlinerPanel {
             }
             #outliner-tree .dataspec-flag-tr::before {
                 content: '\\1F1F9\\1F1F7';
+            }
+            #outliner-tree .dataspec-flag-es::before {
+                content: '\\1F1EA\\1F1F8';
+            }
+            #outliner-tree .dataspec-flag-fr::before {
+                content: '\\1F1EB\\1F1F7';
+            }
+            #outliner-tree .dataspec-flag-hr::before {
+                content: '\\1F1ED\\1F1F7';
             }
 
             #outliner-tree .dataspec-coastlines::before {
@@ -1033,6 +1047,7 @@ export class OutlinerPanel {
             'IHO S-102': 'anchor',
             'IHO S-104': 'anchor',
             'CIESM Tropical Signals': 'palm',
+            'T-MEDNET': 'thermometer',
         };
         const grouped = [];
         const groupMap = {};
@@ -1058,7 +1073,15 @@ export class OutlinerPanel {
         }
 
         // Sub-group by country within groups that have country-tagged datasets
-        const COUNTRY_CODES = { Italy: 'it', Malta: 'mt', Cyprus: 'cy', Turkey: 'tr' };
+        const COUNTRY_CODES = {
+            Italy: 'it',
+            Malta: 'mt',
+            Cyprus: 'cy',
+            Turkey: 'tr',
+            Spain: 'es',
+            France: 'fr',
+            Croatia: 'hr',
+        };
         for (const grp of grouped) {
             if (!grp.data?.isGroup || !grp.children?.length) continue;
             const hasCountry = grp.children.some((c) => c._country);
