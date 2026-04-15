@@ -428,6 +428,18 @@ export class OutlinerPanel {
             #outliner-tree .dataspec-flag-hr::before {
                 content: '\\1F1ED\\1F1F7';
             }
+            #outliner-tree .dataspec-flag-gr::before {
+                content: '\\1F1EC\\1F1F7';
+            }
+            #outliner-tree .dataspec-flag-eg::before {
+                content: '\\1F1EA\\1F1EC';
+            }
+            #outliner-tree .dataspec-flag-ro::before {
+                content: '\\1F1F7\\1F1F4';
+            }
+            #outliner-tree .dataspec-flag-bg::before {
+                content: '\\1F1E7\\1F1EC';
+            }
 
             #outliner-tree .dataspec-coastlines::before {
                 content: '\\2307';
@@ -1081,6 +1093,10 @@ export class OutlinerPanel {
             Spain: 'es',
             France: 'fr',
             Croatia: 'hr',
+            Greece: 'gr',
+            Egypt: 'eg',
+            Romania: 'ro',
+            Bulgaria: 'bg',
         };
         for (const grp of grouped) {
             if (!grp.data?.isGroup || !grp.children?.length) continue;

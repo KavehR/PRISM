@@ -524,6 +524,13 @@ export class TSRenderer {
             ['medes_wc.json', 'Spain'],
             ['scandola_wc.json', 'France'],
             ['mljet_wc.json', 'Croatia'],
+            ['columbretes_wc.json', 'Spain'],
+            ['marseille_wc.json', 'France'],
+            ['zakynthos_wc.json', 'Greece'],
+            ['alexandria_wc.json', 'Egypt'],
+            ['constanta_wc.json', 'Romania'],
+            ['burgas_wc.json', 'Bulgaria'],
+            ['sinop_wc.json', 'Turkey'],
         ];
         for (let i = 0; i < stations.length; i++) {
             app.loading.update(`Loading TS station ${i + 1}/${stations.length}...`);

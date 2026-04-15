@@ -43,38 +43,99 @@ except ImportError:
 # ---------------------------------------------------------------------------
 # Virtual-station catalogue (well-documented T-MEDNET flagship sites)
 # ---------------------------------------------------------------------------
+# CMEMS products per basin
+PRODUCTS = {
+    'med': {
+        'dataset_id': 'cmems_mod_med_phy-temp_my_4.2km_P1D-m',
+        'product_id': 'MEDSEA_MULTIYEAR_PHY_006_004',
+        'resolution_km': 4.2,
+        'basin_label': 'Mediterranean',
+    },
+    'blk': {
+        'dataset_id': 'cmems_mod_blk_phy-temp_my_2.5km_P1D-m',
+        'product_id': 'BLKSEA_MULTIYEAR_PHY_007_004',
+        'resolution_km': 2.5,
+        'basin_label': 'Black Sea',
+    },
+}
+
 STATIONS = [
+    # Mediterranean — T-MEDNET flagship sites
     {
-        'key': 'medes',
+        'key': 'medes', 'basin': 'med',
         'name': 'Medes Islands Water Column',
         'location': 'Medes Islands Marine Reserve, Catalonia, Spain',
-        'lat': 42.045, 'lon': 3.230,
-        'country': 'Spain',
+        'lat': 42.045, 'lon': 3.230, 'country': 'Spain',
     },
     {
-        'key': 'scandola',
+        'key': 'scandola', 'basin': 'med',
         'name': 'Scandola Water Column',
         'location': 'Scandola Nature Reserve, Corsica, France',
-        'lat': 42.370, 'lon': 8.550,
-        'country': 'France',
+        'lat': 42.370, 'lon': 8.550, 'country': 'France',
     },
     {
-        'key': 'mljet',
+        'key': 'mljet', 'basin': 'med',
         'name': 'Mljet Island Water Column',
         'location': 'Mljet National Park, Croatia (Adriatic)',
-        'lat': 42.760, 'lon': 17.380,
-        'country': 'Croatia',
+        'lat': 42.760, 'lon': 17.380, 'country': 'Croatia',
+    },
+    # Additional Mediterranean — broader basin coverage
+    {
+        'key': 'columbretes', 'basin': 'med',
+        'name': 'Columbretes Islands Water Column',
+        'location': 'Columbretes Marine Reserve, Balearic Sea, Spain',
+        'lat': 39.890, 'lon': 0.680, 'country': 'Spain',
+    },
+    {
+        'key': 'marseille', 'basin': 'med',
+        'name': 'Marseille (Riou) Water Column',
+        'location': 'Riou Archipelago, Calanques NP, France',
+        'lat': 43.170, 'lon': 5.390, 'country': 'France',
+    },
+    {
+        'key': 'zakynthos', 'basin': 'med',
+        'name': 'Zakynthos Water Column',
+        'location': 'Zakynthos NMP, Ionian Sea, Greece',
+        'lat': 37.710, 'lon': 20.830, 'country': 'Greece',
+    },
+    {
+        'key': 'alexandria', 'basin': 'med',
+        'name': 'Alexandria Water Column',
+        'location': 'Alexandria coastal waters, Egypt',
+        'lat': 31.250, 'lon': 29.900, 'country': 'Egypt',
+    },
+    # Black Sea
+    {
+        'key': 'constanta', 'basin': 'blk',
+        'name': 'Constanta Water Column',
+        'location': 'Constanta shelf, Romanian Black Sea',
+        'lat': 44.150, 'lon': 28.750, 'country': 'Romania',
+    },
+    {
+        'key': 'burgas', 'basin': 'blk',
+        'name': 'Burgas Water Column',
+        'location': 'Burgas Bay, Bulgarian Black Sea',
+        'lat': 42.450, 'lon': 27.600, 'country': 'Bulgaria',
+    },
+    {
+        'key': 'sinop', 'basin': 'blk',
+        'name': 'Sinop Water Column',
+        'location': 'Sinop Peninsula, Turkish Black Sea',
+        'lat': 42.080, 'lon': 35.200, 'country': 'Turkey',
     },
 ]
 
-DATASET_ID = 'cmems_mod_med_phy-temp_my_4.2km_P1D-m'
-DATASET_PRODUCT = 'MEDSEA_MULTIYEAR_PHY_006_004'
 TARGET_DEPTHS = [5, 10, 15, 20, 25, 30, 35, 40]  # T-MEDNET standard levels
 BBOX_HALF = 0.10  # +/- degrees around station for nearest-valid-cell lookup
-DATA_SOURCE_NOTE = (
-    'CMEMS MEDSEA_MULTIYEAR_PHY_006_004 reanalysis (4.2 km) -- demo placeholder '
-    'at T-MEDNET site coordinates while awaiting in-situ HOBO feeds.'
-)
+
+
+def data_source_note(basin_key):
+    p = PRODUCTS[basin_key]
+    return (
+        f'CMEMS {p["product_id"]} reanalysis ({p["resolution_km"]} km) -- demo '
+        f'placeholder at T-MEDNET-style site coordinates while awaiting '
+        f'in-situ HOBO feeds.'
+    )
 
 
 def pick_nearest_valid_cell(surface_slice, target_lat, target_lon,
@@ -110,11 +171,14 @@ def interp_profile(raw_profile, raw_depths, target_depths):
 def fetch_year_profiles(station, year):
     """Fetch daily depth profiles for one year from CMEMS. Returns (timestamps, matrix)."""
     lat, lon = station['lat'], station['lon']
-    print(f'  [{station["key"]}] {year}: fetching {DATASET_ID} ...',
+    basin = station.get('basin', 'med')
+    product = PRODUCTS[basin]
+    dataset_id = product['dataset_id']
+    print(f'  [{station["key"]}/{basin}] {year}: fetching {dataset_id} ...',
           flush=True)
 
     ds = copernicusmarine.open_dataset(
-        dataset_id=DATASET_ID,
+        dataset_id=dataset_id,
         minimum_longitude=lon - BBOX_HALF,
         maximum_longitude=lon + BBOX_HALF,
         minimum_latitude=lat - BBOX_HALF,
@@ -275,9 +339,10 @@ def process_station(station, years, output_dir):
         },
         'group': 'T-MEDNET',
         'country': station['country'],
-        'dataSource': DATA_SOURCE_NOTE,
-        'dataSourceId': DATASET_ID,
-        'dataSourceProduct': DATASET_PRODUCT,
+        'dataSource': data_source_note(station.get('basin', 'med')),
+        'dataSourceId': PRODUCTS[station.get('basin', 'med')]['dataset_id'],
+        'dataSourceProduct': PRODUCTS[station.get('basin', 'med')]['product_id'],
+        'basin': PRODUCTS[station.get('basin', 'med')]['basin_label'],
         'demoPlaceholder': True,
     }
 
@@ -309,7 +374,9 @@ def main():
     print(f'  output_dir : {args.output_dir}')
     print(f'  years      : {years[0]}..{years[-1]}')
     print(f'  stations   : {[s["key"] for s in stations]}')
-    print(f'  dataset    : {DATASET_ID}')
+    basins_used = sorted({s.get('basin', 'med') for s in stations})
+    for b in basins_used:
+        print(f'  dataset[{b}] : {PRODUCTS[b]["dataset_id"]}')
 
     for station in stations:
         process_station(station, years, args.output_dir)
