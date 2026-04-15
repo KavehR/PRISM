@@ -43,6 +43,7 @@
             right: 0;
             bottom: 24px;
             overflow: hidden;
+            isolation: isolate; /* R2: keep CSS2D corner labels behind loading overlay/splash */
         }
         #status-bar {
             position: fixed;
@@ -65,30 +66,6 @@
         #status-bar .status-value {
             color: #4fc3f7;
         }
-        .no-data-message {
-            position: absolute;
-            top: 50%;
-            left: 50%;
-            transform: translate(-50%, -50%);
-            text-align: center;
-            color: #666;
-        }
-        .no-data-message h2 {
-            color: #4fc3f7;
-            margin-bottom: 15px;
-            font-weight: normal;
-        }
-        .no-data-message p {
-            margin-bottom: 10px;
-            line-height: 1.6;
-        }
-        .no-data-message code {
-            background: #252540;
-            padding: 2px 6px;
-            border-radius: 3px;
-            color: #81d4fa;
-        }
-
         /* Gradient Editor Styles — loaded from shared CSS */
 
         /* Corner labels for coordinates */
@@ -154,12 +131,7 @@
         box-shadow: 0 4px 12px rgba(0,0,0,0.5);
     "></div>
 
-    <div id="canvas-container">
-        <div class="no-data-message" id="no-data-message">
-            <h2>Initializing...</h2>
-            <p>Please wait while PRISM loads</p>
-        </div>
-    </div>
+    <div id="canvas-container"></div>
 
     <div id="status-bar">
         <span class="status-item">FPS: <span class="status-value" id="fps-value">--</span></span>
@@ -254,7 +226,7 @@
             "./src/ui/components/PerformanceMonitor.js":  "./src/ui/components/PerformanceMonitor.js?v=6",
             "./src/rendering/renderers/VolumeRenderer.js":"./src/rendering/renderers/VolumeRenderer.js?v=17",
             "./src/ui/tools/LassoTool.js":                "./src/ui/tools/LassoTool.js?v=42",
-            "./src/rendering/renderers/DEMTileRenderer.js":"./src/rendering/renderers/DEMTileRenderer.js?v=37",
+            "./src/rendering/renderers/DEMTileRenderer.js":"./src/rendering/renderers/DEMTileRenderer.js?v=38",
             "./src/ui/bridges/ControlBridges.js":           "./src/ui/bridges/ControlBridges.js?v=4",
             "./src/data/loaders/TrackingDataLoader.js":     "./src/data/loaders/TrackingDataLoader.js?v=4",
             "./src/ui/DockManager.js":                       "./src/ui/DockManager.js?v=7",
@@ -305,6 +277,7 @@
         import { SpinoffPanel } from './src/ui/panels/SpinoffPanel.js';
         import { DataImportPanel } from './src/ui/panels/DataImportPanel.js';
         import { DataAnalysisPanel } from './src/ui/panels/DataAnalysisPanel.js';
+        import { PrismDialog } from './src/ui/components/PrismDialog.js';
         import { loadS111 } from './src/data/loaders/S111Loader.js';
         import { loadS102 } from './src/data/loaders/S102Loader.js';
         import { loadS104 } from './src/data/loaders/S104Loader.js';
@@ -459,29 +432,6 @@
         });
 
         // ====================================================================
-        // GLOBAL LOADING OVERLAY
-        // ====================================================================
-        {
-            const overlay = document.createElement('div');
-            overlay.className = 'prism-loading-overlay';
-            overlay.innerHTML = '<div class="prism-loading-spinner"></div><div class="prism-loading-message"></div>';
-            document.body.appendChild(overlay);
-            const msgEl = overlay.querySelector('.prism-loading-message');
-            let count = 0;
-            APP.loading = {
-                show(message) {
-                    if (++count === 1) overlay.classList.add('visible');
-                    if (message) msgEl.textContent = message;
-                },
-                update(message) { msgEl.textContent = message; },
-                hide() {
-                    if (count > 0) count--;
-                    if (count === 0) overlay.classList.remove('visible');
-                },
-            };
-        }
-
-        // ====================================================================
         // SPLASH SCREEN
         // ====================================================================
         const splash = new SplashScreen({
@@ -492,6 +442,45 @@
         });
 
         splash.show();
+
+        // ====================================================================
+        // GLOBAL LOADING OVERLAY
+        // While the splash is visible it owns all progress messaging, so
+        // APP.loading.{show,update,hide} delegate to splash.setStatus. Once
+        // the splash has faded out (after all auto-loads complete) the
+        // overlay takes over for user-triggered operations (imports, etc.).
+        // ====================================================================
+        {
+            const overlay = document.createElement('div');
+            overlay.className = 'prism-loading-overlay';
+            overlay.innerHTML = '<div class="prism-loading-spinner"></div><div class="prism-loading-message"></div>';
+            document.body.appendChild(overlay);
+            const msgEl = overlay.querySelector('.prism-loading-message');
+            let count = 0;
+            APP.loading = {
+                show(message) {
+                    if (splash.isVisible()) {
+                        if (message) splash.setStatus(message);
+                        return;
+                    }
+                    if (++count === 1) overlay.classList.add('visible');
+                    if (message) msgEl.textContent = message;
+                },
+                update(message) {
+                    if (splash.isVisible()) {
+                        if (message) splash.setStatus(message);
+                        return;
+                    }
+                    msgEl.textContent = message;
+                },
+                hide() {
+                    // Splash owns its own hide lifecycle — don't touch overlay counter
+                    if (splash.isVisible()) return;
+                    if (count > 0) count--;
+                    if (count === 0) overlay.classList.remove('visible');
+                },
+            };
+        }
 
         // ====================================================================
         // INITIALIZATION
@@ -576,10 +565,6 @@
                     APP.perfMonitor.setWebGLContext(APP.renderer.getContext());
                 }
 
-                splash.setProgress(100, 'Ready!');
-                await sleep(300);
-
-                await splash.hide();
                 startRenderLoop();
 
                 // Initialize corner labels and keyboard controls
@@ -588,7 +573,7 @@
 
                 log.info('PRISM Application initialized');
 
-                // Auto-load test data
+                // Auto-load test data (splash still owns the progress overlay)
                 await autoLoadTestData();
 
                 // ── Auto-load ALL IHO S-100 layers ──
@@ -596,6 +581,10 @@
 
                 // ── Auto-load Tropical Signals water column ──
                 await tsRenderer.autoLoad();
+
+                splash.setProgress(100, 'Ready!');
+                await sleep(300);
+                await splash.hide();
 
             } catch (error) {
                 log.error('Initialization failed:', error);
@@ -2002,8 +1991,6 @@
                     }
                 }
 
-                // Hide "no data" message
-                document.getElementById('no-data-message').style.display = 'none';
                 document.getElementById('data-value').textContent = `sat_world.bin (${dims.x}x${dims.y}x${dims.z})`;
 
                 // Update mesh scale, corner labels, and coastlines with initial viewport
@@ -2082,10 +2069,11 @@
             } catch (error) {
                 log.error('Failed to load test data:', error);
                 document.getElementById('data-value').textContent = 'Error: ' + error.message;
-                document.getElementById('no-data-message').innerHTML = `
-                    <h2>Failed to Load Data</h2>
-                    <p>${error.message}</p>
-                `;
+                PrismDialog.show({
+                    title: 'Failed to Load Data',
+                    message: error.message,
+                    buttons: [{ label: 'OK', value: null, primary: true }],
+                });
             } finally {
                 APP.loading.hide();
             }
@@ -2882,17 +2870,40 @@
                 [64,32], [128,64], [256,128], [512,256], [1024,512],
                 [2048,1024], [4096,2048], [8192,4096], [16384,8192], [32768,16384]
             ];
-            const tessOptions = tessLevels.map((seg, i) => ({
-                value: String(i + 1),
-                label: `Level ${i + 1} (${seg[0]}×${seg[1]})`
-            }));
-            projFolder.addDropdown('Sphere Detail', tessOptions, '3', (value) => {
+            const tessOptions = tessLevels.map((seg, i) => {
+                const level = i + 1;
+                const idx = DEMTileRenderer.getTessellationIndexCount(level);
+                const suffix = idx > DEMTileRenderer.MAX_SAFE_INDEX_COUNT ? '  ⚠' : '';
+                return { value: String(level), label: `Level ${level} (${seg[0]}×${seg[1]})${suffix}` };
+            });
+            const applyTessLevel = (level) => {
+                if (APP.demRendererGEBCO) APP.demRendererGEBCO.setSphereTessellation(level);
+                if (APP.demRendererVGG) APP.demRendererVGG.setSphereTessellation(level);
+            };
+            projFolder.addDropdown('Sphere Detail', tessOptions, '3', async (value) => {
                 const level = parseInt(value);
-                if (APP.demRendererGEBCO) {
-                    APP.demRendererGEBCO.setSphereTessellation(level);
+                const indexCount = DEMTileRenderer.getTessellationIndexCount(level);
+                if (indexCount <= DEMTileRenderer.MAX_SAFE_INDEX_COUNT) {
+                    applyTessLevel(level);
+                    return;
                 }
-                if (APP.demRendererVGG) {
-                    APP.demRendererVGG.setSphereTessellation(level);
+                const [w, h] = tessLevels[level - 1];
+                const safeLevel = DEMTileRenderer.getMaxSafeTessellationLevel();
+                const [sw, sh] = tessLevels[safeLevel - 1];
+                const decision = await PrismDialog.show({
+                    title: 'Tessellation Safety Guard',
+                    message: `Level ${level} (${w}×${h}) needs ~${Math.round(indexCount / 1e6)}M indices — WebGL caps near 30M. This will likely crash the tab. Use the safe maximum Level ${safeLevel} (${sw}×${sh}) instead?`,
+                    buttons: [
+                        { label: `Use Level ${safeLevel} (safe)`, value: 'safe', primary: true },
+                        { label: 'Apply anyway (may crash)', value: 'force' },
+                    ],
+                });
+                if (decision === 'force') {
+                    applyTessLevel(level);
+                } else {
+                    const ctrl = APP.controlPanel.controls.get('Sphere Detail');
+                    if (ctrl) ctrl.update(String(safeLevel));
+                    applyTessLevel(safeLevel);
                 }
             });
 
@@ -4090,15 +4101,7 @@
                 // Note: Scene clearing is handled by ProjectManager's onClearScene callback
                 // This handler is for UI updates only
 
-                // Show no data message with proper content and reset status bar
-                const noDataMsg = document.getElementById('no-data-message');
-                noDataMsg.innerHTML = `
-                    <h2>No Data Loaded</h2>
-                    <p>Use <strong>File → Import Data...</strong> (Ctrl+I) to load a dataset</p>
-                    <p>Or <strong>File → Open Project...</strong> (Ctrl+O) to open a project file</p>
-                `;
-                noDataMsg.style.display = '';
-                document.getElementById('data-value').textContent = 'No data loaded';
+                document.getElementById('data-value').textContent = 'No data — use File → Import Data (Ctrl+I) or Open Project (Ctrl+O)';
 
                 // Re-create Coastlines dataset (renderer is still available)
                 if (APP.coastlineRenderer) {
@@ -4133,7 +4136,6 @@
             // Listen for project loaded
             eventBus.on(ProjectEvents.PROJECT_LOADED, ({ filePath, project }) => {
                 log.info('Project loaded:', filePath);
-                document.getElementById('no-data-message').style.display = 'none';
             });
 
             log.info('Project event listeners initialized');
@@ -4195,7 +4197,6 @@
                     }
                 }
 
-                document.getElementById('no-data-message').style.display = 'none';
                 document.getElementById('data-value').textContent =
                     `${file.name} (${dims.x}x${dims.y}x${dims.z})`;
 

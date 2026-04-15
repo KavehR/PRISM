@@ -545,6 +545,30 @@ export class DEMTileRenderer extends BaseRenderer {
         10: [32768, 16384],
     };
 
+    // WebGL drawElements commonly caps indexCount around 30M on consumer GPUs.
+    // Exceeding it raises "max indexCount" errors and triggers context loss.
+    // We apply a 25M safety budget — level 6 (12.5M) is the highest safe level.
+    static MAX_SAFE_INDEX_COUNT = 25_000_000;
+
+    /** Projected drawElements index count for a tessellation level. */
+    static getTessellationIndexCount(level) {
+        const seg = DEMTileRenderer.TESSELLATION_LEVELS[level];
+        if (!seg) return 0;
+        return seg[0] * seg[1] * 6;
+    }
+
+    /** Highest tessellation level whose index count stays under MAX_SAFE_INDEX_COUNT. */
+    static getMaxSafeTessellationLevel() {
+        let safe = 1;
+        for (const k of Object.keys(DEMTileRenderer.TESSELLATION_LEVELS)) {
+            const lvl = parseInt(k);
+            if (DEMTileRenderer.getTessellationIndexCount(lvl) <= DEMTileRenderer.MAX_SAFE_INDEX_COUNT) {
+                if (lvl > safe) safe = lvl;
+            }
+        }
+        return safe;
+    }
+
     /**
      * Create spherical geometry at the current tessellation level
      * @private

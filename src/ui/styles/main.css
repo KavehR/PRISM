@@ -64,7 +64,7 @@
    ============================================================================ */
 
 .prism-dialog-overlay {
-    position: fixed; inset: 0; z-index: 5000;
+    position: fixed; inset: 0; z-index: 11000; /* above splash (10000) so boot-time errors stay visible */
     display: flex; align-items: center; justify-content: center;
     background: rgba(0, 0, 0, 0.7);
 }
