@@ -575,29 +575,64 @@ export class DEMTileRenderer extends BaseRenderer {
      */
     _createSphericalGeometry() {
         const [w, h] = DEMTileRenderer.TESSELLATION_LEVELS[this._sphereTessellation] || [256, 128];
-        this.sphereGeometry = new THREE.SphereGeometry(this.sphereRadius, w, h);
+        this.sphereGeometry = this._allocSphereGeometry(w, h);
         this.trackDisposable(this.sphereGeometry);
     }
 
     /**
-     * Set sphere tessellation level and rebuild geometry
-     * @param {number} level - Tessellation level (1-5)
+     * Build a SphereGeometry at the given segment counts.
+     * Extracted so tests can override to exercise the alloc-failure path
+     * without the full instance-level singleton dance for the THREE module
+     * namespace (which is frozen and cannot be monkey-patched). Production
+     * code goes straight through.
+     *
+     * @param {number} w - widthSegments
+     * @param {number} h - heightSegments
+     * @returns {THREE.SphereGeometry}
+     */
+    _allocSphereGeometry(w, h) {
+        return new THREE.SphereGeometry(this.sphereRadius, w, h);
+    }
+
+    /**
+     * Set sphere tessellation level and rebuild geometry.
+     *
+     * Allocate-then-commit: the new SphereGeometry is built BEFORE state mutates,
+     * so a JS-side OOM (Firefox throws RangeError when the index buffer alloc
+     * exceeds heap headroom — see R19) leaves the renderer in its previous valid
+     * state instead of a half-applied one where `_sphereTessellation` no longer
+     * matches the actual `sphereGeometry`.
+     *
+     * @param {number} level - Tessellation level (1-10)
+     * @returns {boolean} true if the new geometry committed, false on allocation failure
      */
     setSphereTessellation(level) {
         level = Math.max(1, Math.min(10, level));
-        if (level === this._sphereTessellation) return;
-        this._sphereTessellation = level;
+        if (level === this._sphereTessellation) return true;
 
         const [w, h] = DEMTileRenderer.TESSELLATION_LEVELS[level];
-        const oldGeometry = this.sphereGeometry;
 
-        this.sphereGeometry = new THREE.SphereGeometry(this.sphereRadius, w, h);
+        let newGeometry;
+        try {
+            newGeometry = this._allocSphereGeometry(w, h);
+        } catch (err) {
+            log.error(
+                `Tessellation level ${level} (${w}×${h}) allocation failed — ` +
+                    `state preserved at level ${this._sphereTessellation}: ${err?.message ?? err}`
+            );
+            return false;
+        }
+
+        const oldGeometry = this.sphereGeometry;
+        this.sphereGeometry = newGeometry;
+        this._sphereTessellation = level;
         if (this.sphereMesh) {
-            this.sphereMesh.geometry = this.sphereGeometry;
+            this.sphereMesh.geometry = newGeometry;
         }
         if (oldGeometry) oldGeometry.dispose();
 
         log.info(`Sphere tessellation set to level ${level} (${w}×${h} segments)`);
+        return true;
     }
 
     /**

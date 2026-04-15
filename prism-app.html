@@ -226,7 +226,7 @@
             "./src/ui/components/PerformanceMonitor.js":  "./src/ui/components/PerformanceMonitor.js?v=6",
             "./src/rendering/renderers/VolumeRenderer.js":"./src/rendering/renderers/VolumeRenderer.js?v=17",
             "./src/ui/tools/LassoTool.js":                "./src/ui/tools/LassoTool.js?v=42",
-            "./src/rendering/renderers/DEMTileRenderer.js":"./src/rendering/renderers/DEMTileRenderer.js?v=38",
+            "./src/rendering/renderers/DEMTileRenderer.js":"./src/rendering/renderers/DEMTileRenderer.js?v=39",
             "./src/ui/bridges/ControlBridges.js":           "./src/ui/bridges/ControlBridges.js?v=4",
             "./src/data/loaders/TrackingDataLoader.js":     "./src/data/loaders/TrackingDataLoader.js?v=4",
             "./src/ui/DockManager.js":                       "./src/ui/DockManager.js?v=9",
@@ -2882,9 +2882,17 @@
                 const suffix = idx > DEMTileRenderer.MAX_SAFE_INDEX_COUNT ? '  ⚠' : '';
                 return { value: String(level), label: `Level ${level} (${seg[0]}×${seg[1]})${suffix}` };
             });
+            // Returns true if both renderers committed the new level, false if either
+            // SphereGeometry alloc failed (Firefox JS-OOM at level 9+).
             const applyTessLevel = (level) => {
-                if (APP.demRendererGEBCO) APP.demRendererGEBCO.setSphereTessellation(level);
-                if (APP.demRendererVGG) APP.demRendererVGG.setSphereTessellation(level);
+                let ok = true;
+                if (APP.demRendererGEBCO) {
+                    ok = APP.demRendererGEBCO.setSphereTessellation(level) !== false && ok;
+                }
+                if (APP.demRendererVGG) {
+                    ok = APP.demRendererVGG.setSphereTessellation(level) !== false && ok;
+                }
+                return ok;
             };
             projFolder.addDropdown('Sphere Detail', tessOptions, '3', async (value) => {
                 const level = parseInt(value);
@@ -2898,17 +2906,36 @@
                 const [sw, sh] = tessLevels[safeLevel - 1];
                 const decision = await PrismDialog.show({
                     title: 'Tessellation Safety Guard',
-                    message: `Level ${level} (${w}×${h}) needs ~${Math.round(indexCount / 1e6)}M indices — WebGL caps near 30M. This will likely crash the tab. Use the safe maximum Level ${safeLevel} (${sw}×${sh}) instead?`,
+                    message:
+                        `Level ${level} (${w}×${h}) needs ~${Math.round(indexCount / 1e6)}M indices ` +
+                        `— WebGL caps near 30M. Likely outcome: Chrome crashes the tab; Firefox silently ` +
+                        `refuses the draw. Use the safe maximum Level ${safeLevel} (${sw}×${sh}) instead?`,
                     buttons: [
                         { label: `Use Level ${safeLevel} (safe)`, value: 'safe', primary: true },
                         { label: 'Apply anyway (may crash)', value: 'force' },
                     ],
                 });
-                if (decision === 'force') {
-                    applyTessLevel(level);
-                } else {
+                const setDropdown = (lvl) => {
                     const ctrl = APP.controlPanel.controls.get('Sphere Detail');
-                    if (ctrl) ctrl.update(String(safeLevel));
+                    if (ctrl) ctrl.update(String(lvl));
+                };
+                if (decision === 'force') {
+                    const ok = applyTessLevel(level);
+                    if (!ok) {
+                        // JS-side allocation failed (Firefox OOM at level 9+: 3.2GB index buffer).
+                        // Renderer state stayed valid via allocate-then-commit; fall back to safe level.
+                        await PrismDialog.show({
+                            title: 'Tessellation Allocation Failed',
+                            message:
+                                `Level ${level} (${w}×${h}) exceeded available memory before reaching ` +
+                                `the GPU. Reverting to safe Level ${safeLevel} (${sw}×${sh}).`,
+                            buttons: [{ label: 'OK', value: 'ok', primary: true }],
+                        });
+                        setDropdown(safeLevel);
+                        applyTessLevel(safeLevel);
+                    }
+                } else {
+                    setDropdown(safeLevel);
                     applyTessLevel(safeLevel);
                 }
             });
