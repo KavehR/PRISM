@@ -13,6 +13,8 @@
 
 **Remediation — Phase 2 Bedrock (2026-04-15) — COMPLETE:** 8 remarks resolved — R18 (tessellation ceiling), R1/R2/R3 (loading overlay unification + corner-label z-index), R10/R13/R11 (dock persistence fallback chain + project-file extension), R7 (probe graph threshold clamping). Test suite green (68/69) + 8 new regression tests for dock persistence.
 
+**Remediation — Phase 3a LENS (2026-04-15) — COMPLETE:** R4 resolved — Data Analysis panel now context-aware. Sting Ray-Probe shown only for volumetric 3D textures (Volume + TS Water Column); Marine Heat Waves shown only for TS Water Column; placeholder message for unsupported datasets. DEM probe deferred per Boss. Test suite green (76/76 + 6 new R4 regression tests) + dual-browser verification (Chromium + Firefox) confirmed visibility matrix on Volume/DEM/TS/Tracking/Coastlines.
+
 ---
 
 ## Test Results
@@ -169,7 +171,7 @@
 | ~~R1~~ | TC#1 | ~~Loading overlay messages overlap each other~~ — FIXED (2026-04-15, Phase 2): legacy `.no-data-message` element removed; `APP.loading` delegates to splash while visible (single container) | Medium |
 | ~~R2~~ | TC#1 | ~~Corner labels z-index bleeds through loading overlay~~ — FIXED (2026-04-15, Phase 2): `#canvas-container` got `isolation: isolate`, labels now stay inside container stacking context | Medium |
 | ~~R3~~ | TC#1 | ~~Consolidate loading into single reusable splash container~~ — FIXED (2026-04-15, Phase 2): splash stays up through auto-loads, `APP.loading.show/update` forwards to `splash.setStatus` | Medium |
-| R4 | TC#2 | Data Analysis panel should show context-aware sections per dataset type | High |
+| ~~R4~~ | TC#2 | ~~Data Analysis panel should show context-aware sections per dataset type~~ — FIXED (2026-04-15, Phase 3a LENS): probe folder shown for Volume + TS Water Column only; MHW folder shown for TS only; group capabilities are union of children; placeholder message for unsupported datasets; probe auto-deactivates if hidden while running. DEM probe deferred per Boss decision. | High |
 | R5 | TC#3 | Threshold controls should move to Data Analysis panel (layout TBD) | Medium |
 | ~~R6~~ | TC#3 | ~~BUG: Typing "0" in threshold input snaps to -400 (falsy-value bug)~~ — FIXED (2026-04-14): unit-aware edit input, displays Kelvin/percent; typing "0" stays at 0K | High |
 | ~~R7~~ | TC#3 | ~~Probe graph should clamp to active threshold range, not full volume (both ISO and MIP modes)~~ — FIXED (2026-04-15, Phase 2): segments outside `[rangeMin, rangeMax]` dim to 25% alpha + dashed; horizontal threshold reference lines added; listens to ControlPanel VALUE_CHANGE for live redraw | High |

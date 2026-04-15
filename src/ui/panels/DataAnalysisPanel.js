@@ -18,6 +18,15 @@ import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { createLogger } from '../../utils/Logger.js';
 import { eventBus } from '../../utils/EventBus.js';
 import { ControlPanelEvents } from '../components/ControlPanel.js';
+import { DataSpec } from '../../project/Dataset.js';
+import { projectManager, ProjectEvents } from '../../project/ProjectManager.js';
+
+// R4: dataset types that support the Sting Ray-Probe (volumetric 3D textures only).
+// DEM is deferred per Boss — probe fallback code retained but UI hidden.
+const PROBE_SUPPORTED_SPECS = new Set([DataSpec.VOLUMETRIC_3D, DataSpec.TS_WATER_COLUMN]);
+
+// R4: dataset types that support Marine Heat Waves detection (TS only).
+const MHW_SUPPORTED_SPECS = new Set([DataSpec.TS_WATER_COLUMN]);
 
 // Volume constants (mirrored from VolumeRenderer.js to avoid cross-module import)
 const EARTH_RADIUS_KM = 6371.0;
@@ -139,21 +148,41 @@ export class DataAnalysisPanel {
         this._onGizmoDrag = this._handleGizmoDrag.bind(this);
         this._onGizmoUp = this._handleGizmoUp.bind(this);
 
+        // R4: unsub handles for EventBus listeners — cleared in dispose().
+        this._unsubs = [];
+
         this._createElement(container);
 
         // R7: redraw the probe graph when the volume threshold changes so the
         // clamped zones stay in sync with what the raymarcher is rendering.
-        this._unsubThresholdChange = eventBus.on(ControlPanelEvents.VALUE_CHANGE, ({ name }) => {
-            if (name === 'Threshold Min' || name === 'Threshold Max') {
-                if (!this._graphPending) {
-                    this._graphPending = true;
-                    requestAnimationFrame(() => {
-                        this._graphPending = false;
-                        this._drawGraph();
-                    });
+        this._unsubs.push(
+            eventBus.on(ControlPanelEvents.VALUE_CHANGE, ({ name }) => {
+                if (name === 'Threshold Min' || name === 'Threshold Max') {
+                    if (!this._graphPending) {
+                        this._graphPending = true;
+                        requestAnimationFrame(() => {
+                            this._graphPending = false;
+                            this._drawGraph();
+                        });
+                    }
                 }
-            }
-        });
+            })
+        );
+
+        // R4: re-evaluate folder visibility when active dataset or group changes.
+        this._unsubs.push(
+            eventBus.on(ProjectEvents.ACTIVE_DATASET_CHANGED, () => {
+                this._applySectionVisibility();
+            })
+        );
+        this._unsubs.push(
+            eventBus.on(ProjectEvents.ACTIVE_GROUP_CHANGED, () => {
+                this._applySectionVisibility();
+            })
+        );
+
+        // Initial apply — in case a dataset is already active at construction.
+        this._applySectionVisibility();
     }
 
     /* ================================================================
@@ -206,6 +235,7 @@ export class DataAnalysisPanel {
 
         // ━━━ PROBE FOLDER ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
         const probeFolder = this._createFolder('Sting Ray-Probe', body);
+        this._probeFolder = probeFolder; // R4: retained for section visibility
         const pc = probeFolder.content;
 
         // Toolbar row
@@ -312,6 +342,20 @@ export class DataAnalysisPanel {
 
         // ━━━ MARINE HEAT WAVES FOLDER ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
         this._buildMHWSection(body);
+
+        // R4: placeholder shown when no analysis tools apply to the active dataset.
+        const placeholder = document.createElement('div');
+        placeholder.style.cssText = `
+            display:none;
+            padding:18px 14px;
+            color:#778;
+            font-size:11px;
+            line-height:1.5;
+            text-align:center;
+        `;
+        placeholder.textContent = 'No analysis tools available for the active dataset.';
+        body.appendChild(placeholder);
+        this._noToolsPlaceholder = placeholder;
 
         container.appendChild(el);
         this.element = el;
@@ -1722,6 +1766,70 @@ export class DataAnalysisPanel {
     }
 
     /* ================================================================
+     * R4: Context-aware Section Visibility
+     * ================================================================ */
+
+    /**
+     * Compute which analysis sections apply to the currently-active dataset
+     * (or group). For a multi-child group, capabilities are the union of
+     * children — a TS-only group supports both probe and MHW; a group that
+     * mixes TS with unsupported types still supports whatever its TS children
+     * need.
+     * @returns {{probe: boolean, mhw: boolean}}
+     */
+    _computeSectionVisibility() {
+        // Use the imported singleton — APP.projectManager is unreliably populated.
+        const pm = projectManager;
+        if (!pm) return { probe: false, mhw: false };
+
+        const collect = (ids) => {
+            const specs = new Set();
+            for (const id of ids) {
+                const ds = pm.getDataset(id);
+                if (ds?.dataSpec) specs.add(ds.dataSpec);
+            }
+            return specs;
+        };
+
+        let specs;
+        if (pm.activeGroupId && Array.isArray(pm.activeGroupChildren) && pm.activeGroupChildren.length) {
+            specs = collect(pm.activeGroupChildren);
+        } else if (pm.activeDatasetId) {
+            specs = collect([pm.activeDatasetId]);
+        } else {
+            specs = new Set();
+        }
+
+        let probe = false;
+        let mhw = false;
+        for (const s of specs) {
+            if (PROBE_SUPPORTED_SPECS.has(s)) probe = true;
+            if (MHW_SUPPORTED_SPECS.has(s)) mhw = true;
+        }
+        return { probe, mhw };
+    }
+
+    /**
+     * Apply the computed visibility to the two section folders. Deactivates
+     * the probe if it was running while the probe section is hidden, so the
+     * user never has an invisible probe sampling in the background.
+     */
+    _applySectionVisibility() {
+        if (!this._probeFolder || !this._mhwFolder) return;
+        const { probe, mhw } = this._computeSectionVisibility();
+
+        this._probeFolder.folder.style.display = probe ? '' : 'none';
+        this._mhwFolder.folder.style.display = mhw ? '' : 'none';
+        if (this._noToolsPlaceholder) {
+            this._noToolsPlaceholder.style.display = probe || mhw ? 'none' : '';
+        }
+
+        if (!probe && this._active) {
+            this._toggleProbe();
+        }
+    }
+
+    /* ================================================================
      * Collapsible Folder Helper
      * ================================================================ */
 
@@ -1835,6 +1943,7 @@ export class DataAnalysisPanel {
 
     _buildMHWSection(body) {
         const mhwFolder = this._createFolder('Marine Heat Waves', body, true);
+        this._mhwFolder = mhwFolder; // R4: retained for section visibility
         const mc = mhwFolder.content;
 
         // Depth selector row
@@ -2435,6 +2544,16 @@ export class DataAnalysisPanel {
         if (this._mhwResizeObserver) this._mhwResizeObserver.disconnect();
         if (this._stingGroup && this.APP?.scene) {
             this.APP.scene.remove(this._stingGroup);
+        }
+        if (Array.isArray(this._unsubs)) {
+            for (const off of this._unsubs) {
+                try {
+                    off?.();
+                } catch (_) {
+                    /* noop */
+                }
+            }
+            this._unsubs.length = 0;
         }
         this.element.remove();
     }
