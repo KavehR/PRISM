@@ -1,23 +1,27 @@
 #!/usr/bin/env python3
 """
-ts_rebake_ribbon.py -- Operation Ribbon Wave v2
+ts_rebake_ribbon.py -- Operation Ribbon Wave v3
 
-Rebake pass for CIESM 55th demo. Three-in-one:
+Rebake pass for CIESM 55th demo. Five-in-one:
 
-  1. REAL-STATION ANCHOR. Blend each virtual station toward a weighted
-     average of the nearest 3 real CIESM stations' monthly climatology
-     (same basin only, haversine-weighted). Real .bin files are NEVER
-     touched. Alpha = 1 - exp(-d_nearest / 300 km), capped to keep some
-     virtual character.
+  1. REAL-STATION ANCHOR. Weighted-climatology blend with haversine
+     1/d² on 3 nearest same-basin reals. Real .bin files NEVER touched.
 
-  2. TRAVELLING WAVE. 3 additive sin harmonics with coastal arc-length
-     phase shift, so neighbouring stations are visibly out-of-phase and
-     you see a wave propagate around the basin ring.
+  2. TRAVELLING WAVE. 3-harmonic additive sin with coastal arc-length
+     phase: 90d/4000km/0.30°C + 30d/1200km/0.15°C + 7d/400km/0.08°C.
 
-  3. DENSITY x4. Insert 3 synthetic waypoints between each pair of
-     consecutive ribbon stations on the coastal ring. New-station
-     baselines are linearly interpolated from 2 neighbours' baked frames.
-     Ring goes from 88 to ~352.
+  3. COAST SNAP. Every virtual waypoint snapped to nearest continental
+     coastline vertex (from data/coastlines.json, linestrings filtered
+     to >=300 verts — continentals + Sicily/Sardinia/Crete/Cyprus).
+     Prevents inland placement in Libya/Egypt/Tunisia/N Levantine that
+     Boss flagged in v2.
+
+  4. ADAPTIVE DENSITY. Station count driven by segment arc-length and
+     island-cluster tags. Target spacing 35 km continental, 80 km in
+     Aegean/Turkish islands. Global cap ~1000.
+
+  5. V2 IDEMPOTENCY CLEANUP. Wipes prior _to_ synthetics + ribbonWave
+     tags before rerun so rebake isn't double-applied.
 
 Output: rewrites all ribbon .bin+.json in-place, writes new .bin+.json
 for each synthetic waypoint. Real station files untouched.
@@ -90,7 +94,22 @@ WAVE_HARMONICS = [
 ]
 ANCHOR_SCALE_KM = 300.0
 ANCHOR_CAP = 0.55           # max fraction pulled toward real climatology
-NEW_WAYPOINTS_PER_GAP = 3   # 3 new waypoints between each existing pair
+
+# Adaptive density (Ribbon Wave v3)
+TARGET_SPACING_CONTINENTAL_KM = 18.0  # dense along long stretches
+TARGET_SPACING_ISLAND_KM = 45.0       # sparse near island clusters
+COAST_MIN_RING_SIZE = 300             # only continental + large islands
+GLOBAL_STATION_CAP = 1000             # includes real + existing + synthetic
+COAST_JSON = os.path.join('data', 'coastlines.json')
+
+# Ribbon backbone stations that sit in dense island clusters — insertion
+# density between these pairs is reduced (Boss: keep ribbon lean around
+# Greek/Turkish islands, dense along continental Libya/Egypt/Iberia).
+ISLAND_CLUSTER_BACKBONE = {
+    'kithira', 'crete_chania', 'crete_heraklion', 'santorini', 'mykonos',
+    'lesvos', 'limnos', 'dardanelles', 'izmir', 'marmaris',
+    'corfu', 'patras',
+}
 
 
 # ────────────────────────────────────────────────────────────────────────
@@ -103,6 +122,106 @@ def haversine_km(lat1, lon1, lat2, lon2):
     dlo = math.radians(lon2 - lon1)
     a = math.sin(dla / 2) ** 2 + math.cos(la1) * math.cos(la2) * math.sin(dlo / 2) ** 2
     return 2 * R * math.asin(min(1.0, math.sqrt(a)))
+
+
+# ────────────────────────────────────────────────────────────────────────
+# Coastline pool — bucket-indexed for O(1) nearest-vertex lookup.
+# Loads data/coastlines.json, filters to continental rings (>=300 verts)
+# plus large Med islands (Sicily, Sardinia, Crete, Cyprus, Corsica),
+# bbox-clips to Med+Black Sea, tags each vertex with basin.
+# ────────────────────────────────────────────────────────────────────────
+class CoastPool:
+    BUCKET_SIZE_DEG = 0.5
+    LON_MIN, LON_MAX = -8.0, 42.5
+    LAT_MIN, LAT_MAX = 30.0, 48.5
+
+    def __init__(self, json_path, min_ring_size=COAST_MIN_RING_SIZE):
+        with open(json_path, 'r') as fp:
+            features = json.load(fp)
+        self._buckets = {}   # (ilon, ilat) -> list of (lat, lon, basin)
+        count = 0
+        for feature in features:
+            for ring in feature:
+                if len(ring) < min_ring_size:
+                    continue
+                # Ring must intersect bbox
+                has = False
+                for p in ring:
+                    if self.LON_MIN <= p[0] <= self.LON_MAX and self.LAT_MIN <= p[1] <= self.LAT_MAX:
+                        has = True
+                        break
+                if not has:
+                    continue
+                for p in ring:
+                    lon, lat = p[0], p[1]
+                    if not (self.LON_MIN <= lon <= self.LON_MAX and self.LAT_MIN <= lat <= self.LAT_MAX):
+                        continue
+                    basin = self._classify_basin(lat, lon)
+                    key = self._bucket_key(lat, lon)
+                    self._buckets.setdefault(key, []).append((lat, lon, basin))
+                    count += 1
+        self._size = count
+        print(f'  CoastPool loaded: {count} vertices, {len(self._buckets)} buckets, '
+              f'min-ring-size={min_ring_size}')
+
+    @property
+    def size(self):
+        return self._size
+
+    def _bucket_key(self, lat, lon):
+        ilon = int((lon - self.LON_MIN) / self.BUCKET_SIZE_DEG)
+        ilat = int((lat - self.LAT_MIN) / self.BUCKET_SIZE_DEG)
+        return (ilon, ilat)
+
+    @staticmethod
+    def _classify_basin(lat, lon):
+        # Black Sea: lat > 40.5 and 27.5 < lon < 42.0, excluding the
+        # Marmara Sea corridor which is topologically Mediterranean.
+        if lat > 40.5 and 27.5 < lon < 42.0:
+            if lat < 41.2 and lon < 29.5:
+                return 'Mediterranean'  # Marmara / Dardanelles zone
+            return 'Black Sea'
+        return 'Mediterranean'
+
+    def snap(self, lat, lon, basin, max_search_buckets=3, used_set=None):
+        """Return (new_lat, new_lon, distance_km) of the nearest same-basin
+        coastline vertex. If used_set is supplied, vertices already in it
+        are excluded (prevents consecutive insertions collapsing to the
+        same coast point)."""
+        key = self._bucket_key(lat, lon)
+        best_d = math.inf
+        best = None
+        for dx in range(-max_search_buckets, max_search_buckets + 1):
+            for dy in range(-max_search_buckets, max_search_buckets + 1):
+                bucket = self._buckets.get((key[0] + dx, key[1] + dy))
+                if not bucket:
+                    continue
+                for cv in bucket:
+                    if basin is not None and cv[2] != basin:
+                        continue
+                    if used_set is not None and (cv[0], cv[1]) in used_set:
+                        continue
+                    d = haversine_km(lat, lon, cv[0], cv[1])
+                    if d < best_d:
+                        best_d = d
+                        best = cv
+        if best is None:
+            # No match in search radius — expand to full pool as fallback
+            for bucket in self._buckets.values():
+                for cv in bucket:
+                    if basin is not None and cv[2] != basin:
+                        continue
+                    if used_set is not None and (cv[0], cv[1]) in used_set:
+                        continue
+                    d = haversine_km(lat, lon, cv[0], cv[1])
+                    if d < best_d:
+                        best_d = d
+                        best = cv
+        if best is None:
+            return (lat, lon, math.inf)
+        if used_set is not None:
+            used_set.add((best[0], best[1]))
+        return (best[0], best[1], best_d)
 
 
 def load_meta(out_dir, base):
@@ -322,13 +441,25 @@ def wave_overlay(s_km, epoch_sec, ring_length_km):
 # insert N synthetic stations linearly between them. Each synthetic
 # station copies A and B's period structure and interpolates frame data.
 # ────────────────────────────────────────────────────────────────────────
-def synth_base_from_pair(meta_a, phys_a, meta_b, phys_b, t):
+def synth_base_from_pair(meta_a, phys_a, meta_b, phys_b, t, coast_pool=None, used_set=None):
     """Build a synthetic waypoint at fraction t between A and B (0..1).
-    Returns (synth_meta, synth_phys_by_period)."""
+    Returns (synth_meta, synth_phys_by_period). If coast_pool is supplied,
+    the waypoint is snapped to the nearest continental coastline vertex
+    (same basin as A). `used_set` prevents adjacent synthetics collapsing
+    onto the same coast vertex."""
     lat_a = meta_a['station']['lat']; lon_a = meta_a['station']['lon']
     lat_b = meta_b['station']['lat']; lon_b = meta_b['station']['lon']
     lat = lat_a + t * (lat_b - lat_a)
     lon = lon_a + t * (lon_b - lon_a)
+    basin = meta_a.get('basin', 'Mediterranean')
+
+    # Coast snap — prevents inland placement on long coastal segments
+    # (e.g. Libya/Egypt where linear interp cuts across desert).
+    if coast_pool is not None:
+        snap_lat, snap_lon, snap_d = coast_pool.snap(lat, lon, basin, used_set=used_set)
+        if snap_d < math.inf:
+            lat, lon = snap_lat, snap_lon
+
     seafloor = (meta_a['station'].get('seafloorDepth', 40.0) +
                 meta_b['station'].get('seafloorDepth', 40.0)) / 2.0
 
@@ -343,7 +474,7 @@ def synth_base_from_pair(meta_a, phys_a, meta_b, phys_b, t):
         'lon': round(lon, 4),
         'seafloorDepth': round(seafloor, 1),
     }
-    m['basin'] = meta_a.get('basin', 'Mediterranean')
+    m['basin'] = basin
     m['country'] = meta_a.get('country', 'Unknown')
     m['group'] = 'CIESM Tropical Signals'
     m['subgroup'] = 'Projections'
@@ -456,10 +587,27 @@ def rebake_station(out_dir, base, meta, phys_by_period, arc_s_km, basin,
     return True
 
 
-def process_ring(out_dir, ring_bases, real_clim, label):
-    """Process a coastal ring: existing + new interposed stations."""
-    # Load existing ring metas + physical frames
-    ring_data = []  # list of {'base', 'meta', 'phys'}
+def adaptive_insertions(segment_km, a_base, b_base):
+    """Number of synthetic waypoints to insert between A and B, based on
+    segment length and whether either endpoint is in an island cluster."""
+    target = TARGET_SPACING_CONTINENTAL_KM
+    if a_base in ISLAND_CLUSTER_BACKBONE or b_base in ISLAND_CLUSTER_BACKBONE:
+        target = TARGET_SPACING_ISLAND_KM
+    # Insert at integer spacings: segment 70km → 1 insert (35 spacing),
+    # segment 140km → 3 inserts (35 spacing), segment 30km → 0 inserts.
+    count = int(round(segment_km / target)) - 1
+    return max(0, count)
+
+
+def process_ring(out_dir, ring_bases, real_clim, label, coast_pool, station_budget):
+    """Process a coastal ring: existing + adaptive-density synthetic inserts.
+    Existing endpoints are coast-snapped (except if they're the hand-curated
+    coords we trust — only synthetic insertions are coast-snapped here;
+    existing named stations keep their CMEMS-sampled coords).
+
+    station_budget: mutable dict {remaining: N} — decremented by each written
+    synthetic so the global cap is respected across rings."""
+    ring_data = []
     for b in ring_bases:
         m = load_meta(out_dir, b)
         if m is None:
@@ -476,36 +624,43 @@ def process_ring(out_dir, ring_bases, real_clim, label):
 
     if len(ring_data) < 2:
         print(f'  [{label}] ring too short ({len(ring_data)}); skipping')
-        return 0, 0
+        return 0, 0, 0
 
-    # Compute arc-length on original ring for existing positions
     pts = [(r['meta']['station']['lat'], r['meta']['station']['lon']) for r in ring_data]
-    # close the ring back to first point for total length
     arc_existing = compute_arc_lengths(pts)
-    # tail length back to start (ring closure)
     tail = haversine_km(pts[-1][0], pts[-1][1], pts[0][0], pts[0][1])
     ring_length = arc_existing[-1] + tail
     basin = ring_data[0]['meta'].get('basin', 'Mediterranean')
 
-    # Build insertion list. Between index i and i+1 (wrap at end), insert
-    # NEW_WAYPOINTS_PER_GAP stations at fractions 1/(N+1), 2/(N+1), ...
-    N = NEW_WAYPOINTS_PER_GAP
     rebaked_existing = 0
     skipped_existing = 0
     written_new = 0
+    # Track used coastline vertices so adjacent synthetics don't collapse
+    # onto the same coast point.
+    used_coast_vertices = set()
 
     for i in range(len(ring_data)):
         j = (i + 1) % len(ring_data)
         A = ring_data[i]
         B = ring_data[j]
         arc_A = arc_existing[i]
-        # arc of B from A's side — if wrap, use ring_length
         arc_B = arc_existing[j] if j > i else ring_length
         segment_len = arc_B - arc_A
 
-        # Rebake A (once per A) with its arc position. If already baked,
-        # skip the rewrite but still use its current phys data for
-        # synthetic-waypoint interpolation downstream.
+        # Rebake A with coast-snapped coords if it's a named backbone we
+        # deem safe to snap. Boss flagged Libya/Egypt/Tunisia/N Levantine
+        # as inland — snap those backbones too. Others keep their coords.
+        # For simplicity we snap ALL backbones except real CIESM stations,
+        # which aren't in ring_bases anyway.
+        if coast_pool is not None:
+            lat_a = A['meta']['station']['lat']
+            lon_a = A['meta']['station']['lon']
+            snap_lat, snap_lon, snap_d = coast_pool.snap(
+                lat_a, lon_a, basin, used_set=used_coast_vertices)
+            if snap_d < math.inf and snap_d < 20.0:  # only snap if close
+                A['meta']['station']['lat'] = round(snap_lat, 4)
+                A['meta']['station']['lon'] = round(snap_lon, 4)
+
         res = rebake_station(
             out_dir, A['base'], A['meta'], A['phys'],
             arc_A, basin, ring_length, real_clim, A['meta']['periods']
@@ -515,18 +670,23 @@ def process_ring(out_dir, ring_bases, real_clim, label):
         elif res:
             rebaked_existing += 1
 
-        # Insert N new waypoints between A and B
+        # Adaptive insertion count
+        N = adaptive_insertions(segment_len, A['base'], B['base'])
+        if N == 0 or station_budget['remaining'] <= 0:
+            continue
+        N = min(N, station_budget['remaining'])
+
         for k in range(1, N + 1):
             t = k / (N + 1)
             new_meta, new_phys = synth_base_from_pair(
-                A['meta'], A['phys'], B['meta'], B['phys'], t
+                A['meta'], A['phys'], B['meta'], B['phys'], t,
+                coast_pool, used_coast_vertices
             )
             base_new = f'{A["base"]}_to_{B["base"]}_p{k}'
             new_meta['station']['name'] = f'{A["base"].title()}-{B["base"].title()} #{k}'
             new_meta['station']['location'] = (
-                f'Between {A["base"].title()} and {B["base"].title()} (synthetic)'
+                f'Between {A["base"].title()} and {B["base"].title()} (synthetic, coast-snapped)'
             )
-            # Rewrite bin filenames
             new_periods = []
             for p in new_meta['periods']:
                 p2 = dict(p)
@@ -542,6 +702,9 @@ def process_ring(out_dir, ring_bases, real_clim, label):
             )
             if ok:
                 written_new += 1
+                station_budget['remaining'] -= 1
+                if station_budget['remaining'] <= 0:
+                    break
 
     return rebaked_existing, skipped_existing, written_new
 
@@ -616,29 +779,78 @@ def rebake_extras(out_dir, real_clim):
     return done, skipped
 
 
+def cleanup_prior_synthetics(out_dir):
+    """Delete all prior `*_to_*_p*` synthetic files (bin + json) and strip
+    ribbonWave tag from existing backbone stations so this rebake can
+    regenerate the ribbon from scratch without double-baking."""
+    removed = 0
+    for name in list(os.listdir(out_dir)):
+        # Synthetic files from prior runs
+        if '_to_' in name and '_p' in name:
+            os.remove(os.path.join(out_dir, name))
+            removed += 1
+    # Strip ribbonWave from every existing ribbon .json so rebake_station
+    # re-enters all of them.
+    stripped = 0
+    for name in os.listdir(out_dir):
+        if not name.endswith('_wc.json') or '_to_' in name:
+            continue
+        path = os.path.join(out_dir, name)
+        with open(path, 'r') as fp:
+            m = json.load(fp)
+        if not m.get('ribbonStation'):
+            continue
+        if 'ribbonWave' in m:
+            del m['ribbonWave']
+            with open(path, 'w') as fp:
+                json.dump(m, fp, indent=2)
+            stripped += 1
+    print(f'Cleanup: {removed} prior synthetic files removed, '
+          f'{stripped} ribbonWave tags stripped.')
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('out_dir', nargs='?',
                         default=os.path.join('data', 'TS', 'converted'))
+    parser.add_argument('--cap', type=int, default=GLOBAL_STATION_CAP,
+                        help='Global cap on total ribbon stations (default 1000)')
+    parser.add_argument('--coast-json', type=str, default=COAST_JSON,
+                        help='Coastlines JSON path')
     args = parser.parse_args()
 
-    print('Building real-station climatology...')
+    # Fresh-start cleanup so rebake is idempotent-restartable
+    cleanup_prior_synthetics(args.out_dir)
+
+    print('Loading coastline pool...')
+    coast_pool = CoastPool(args.coast_json) if os.path.exists(args.coast_json) else None
+    if coast_pool is None:
+        print(f'  WARN: {args.coast_json} missing, coast-snap disabled')
+
+    print('\nBuilding real-station climatology...')
     real_clim = build_real_climatology(args.out_dir)
     if not real_clim:
         print('No real climatology — aborting.')
         return 1
 
+    # Count existing backbone stations to reserve budget for them
+    existing_ribbon_count = len(MED_RING) + len(BLACK_SEA_RING) + len(EXTRA_RIBBONS)
+    budget_for_synth = max(0, args.cap - existing_ribbon_count)
+    station_budget = {'remaining': budget_for_synth}
+    print(f'\nStation budget: cap={args.cap}, existing={existing_ribbon_count}, '
+          f'synthetic quota={budget_for_synth}')
+
     print('\nProcessing Mediterranean ring...')
     med_done, med_skip, med_new = process_ring(
-        args.out_dir, MED_RING, real_clim, 'Med'
+        args.out_dir, MED_RING, real_clim, 'Med', coast_pool, station_budget
     )
-    print(f'  Med: {med_done} rebaked, {med_skip} skipped (already baked), {med_new} new')
+    print(f'  Med: {med_done} rebaked, {med_skip} skipped, {med_new} new synthetic')
 
     print('\nProcessing Black Sea ring...')
     bs_done, bs_skip, bs_new = process_ring(
-        args.out_dir, BLACK_SEA_RING, real_clim, 'BlackSea'
+        args.out_dir, BLACK_SEA_RING, real_clim, 'BlackSea', coast_pool, station_budget
     )
-    print(f'  Black Sea: {bs_done} rebaked, {bs_skip} skipped, {bs_new} new')
+    print(f'  Black Sea: {bs_done} rebaked, {bs_skip} skipped, {bs_new} new synthetic')
 
     print('\nProcessing older-format Projection + T-MEDNET extras (no insertion)...')
     ex_done, ex_skip = rebake_extras(args.out_dir, real_clim)

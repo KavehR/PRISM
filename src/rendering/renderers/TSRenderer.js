@@ -35,14 +35,6 @@ export class TSRenderer {
         // Composite timeline state (Operation Cascade Phase 3)
         this._compositeActive = false;
         this._compositeAdapter = null;
-
-        // Ribbon Points layer (Operation Ribbon Wave v2). 336 DVR meshes
-        // choke Firefox's WebGL dispatch path (0.3 FPS); consolidated
-        // Points = 1 draw call, solves it. Real stations keep full DVR.
-        this._ribbonPoints = null;
-        this._ribbonIds = [];
-        this._ribbonPositions = null;
-        this._ribbonTemps = null;
     }
 
     // ── Public accessors ──────────────────────────────────────────────────
@@ -187,140 +179,11 @@ export class TSRenderer {
         mesh.name = 'ts-water-column';
         mesh.frustumCulled = false;
         mesh.visible = false;
-        // Ribbon stations are NOT added to the scene — they're rendered
-        // through the consolidated Points layer (see initRibbonPoints).
-        // Real stations keep their full DVR column in-scene.
-        if (!meta.ribbonStation) {
-            app.scene.add(mesh);
-        }
+        // All stations (real + ribbon) get full DVR in scene so the Data
+        // Analysis Probe can sample any station's depth profile.
+        app.scene.add(mesh);
 
         return { meta, mesh, material: mat, texture: tex, periods: [], activePeriodIdx: 0, heightExag: 100 };
-    }
-
-    // ══════════════════════════════════════════════════════════════════════
-    // RIBBON POINTS LAYER (single-draw-call ribbon rendering)
-    // ══════════════════════════════════════════════════════════════════════
-
-    /** Build the consolidated ribbon Points object after autoLoad. */
-    initRibbonPoints() {
-        const ribbonIds = Object.keys(this._stations).filter((id) => this._stations[id].meta?.ribbonStation);
-        if (ribbonIds.length === 0) return;
-
-        const N = ribbonIds.length;
-        const positions = new Float32Array(N * 3);
-        const temps = new Float32Array(N);
-        for (let i = 0; i < N; i++) temps[i] = 0.5;
-
-        const geom = new THREE.BufferGeometry();
-        geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-        geom.setAttribute('aTemp', new THREE.BufferAttribute(temps, 1));
-
-        const mat = new THREE.ShaderMaterial({
-            transparent: true,
-            depthWrite: false,
-            depthTest: true,
-            uniforms: {
-                rampTexture: { value: this._app.gradientTexture },
-                pointSize: { value: 14.0 },
-            },
-            vertexShader: `
-                attribute float aTemp;
-                uniform float pointSize;
-                varying float vTemp;
-                void main() {
-                    vTemp = aTemp;
-                    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-                    gl_Position = projectionMatrix * mvPos;
-                    gl_PointSize = pointSize;
-                }
-            `,
-            fragmentShader: `
-                uniform sampler2D rampTexture;
-                varying float vTemp;
-                void main() {
-                    vec2 c = gl_PointCoord - vec2(0.5);
-                    float d = length(c);
-                    if (d > 0.5) discard;
-                    vec4 color = texture2D(rampTexture, vec2(vTemp, 0.5));
-                    float alpha = smoothstep(0.5, 0.2, d);
-                    gl_FragColor = vec4(color.rgb, alpha * 0.95);
-                }
-            `,
-        });
-
-        const points = new THREE.Points(geom, mat);
-        points.name = 'ts-ribbon-points';
-        points.frustumCulled = false;
-        points.visible = false;
-        points.renderOrder = 5;
-        this._app.scene.add(points);
-
-        this._ribbonPoints = points;
-        this._ribbonIds = ribbonIds;
-        this._ribbonPositions = positions;
-        this._ribbonTemps = temps;
-        log.info(`TS ribbon Points layer: ${N} stations consolidated into 1 draw call`);
-    }
-
-    /** Per-frame update: position + temperature buffers for ribbon Points. */
-    updateRibbonPoints() {
-        if (!this._ribbonPoints) return;
-        const app = this._app;
-        const sr = app.sourceRegion;
-        if (!sr || !app.xToLon || !app.yToLat) return;
-        const lonMin = app.xToLon(sr.offsetX);
-        const lonMax = app.xToLon(sr.offsetX + sr.sizeX - 1);
-        const latMax = app.yToLat(sr.offsetY);
-        const latMin = app.yToLat(sr.offsetY + sr.sizeY - 1);
-        const lonRange = lonMax - lonMin;
-        const latRange = latMax - latMin;
-        if (lonRange <= 0 || latRange <= 0) return;
-
-        const msX = app.volumeRenderer?.meshPlanar?.scale?.x || app.VOLUME_SCALE?.x || 1;
-        const msZ = app.volumeRenderer?.meshPlanar?.scale?.y || app.VOLUME_SCALE?.z || 0.5;
-
-        const pos = this._ribbonPositions;
-        const temps = this._ribbonTemps;
-        let tempDirty = false;
-        for (let i = 0; i < this._ribbonIds.length; i++) {
-            const st = this._stations[this._ribbonIds[i]];
-            if (!st) continue;
-            const normX = (st.meta.station.lon - lonMin) / lonRange;
-            const normY = (latMax - st.meta.station.lat) / latRange;
-            pos[i * 3] = (normX - 0.5) * msX;
-            pos[i * 3 + 1] = 0.253;
-            pos[i * 3 + 2] = (normY - 0.5) * msZ;
-            // Surface temperature — first depth slot in normalized texture
-            const td = st.texture?.image?.data;
-            if (td && td.length > 0) {
-                const t = td[0];
-                if (!Number.isNaN(t) && temps[i] !== t) {
-                    temps[i] = t;
-                    tempDirty = true;
-                }
-            }
-        }
-        this._ribbonPoints.geometry.attributes.position.needsUpdate = true;
-        if (tempDirty) {
-            this._ribbonPoints.geometry.attributes.aTemp.needsUpdate = true;
-        }
-    }
-
-    /** Toggle Points visibility based on ANY ribbon station being visible. */
-    syncRibbonPointsVisibility() {
-        if (!this._ribbonPoints) return;
-        if (this._app.currentProjection === 'spherical') {
-            this._ribbonPoints.visible = false;
-            return;
-        }
-        for (const id of this._ribbonIds) {
-            const st = this._stations[id];
-            if (st?.mesh?.visible) {
-                this._ribbonPoints.visible = true;
-                return;
-            }
-        }
-        this._ribbonPoints.visible = false;
     }
 
     // ══════════════════════════════════════════════════════════════════════
@@ -360,14 +223,7 @@ export class TSRenderer {
     }
 
     updatePositions() {
-        for (const id in this._stations) {
-            const st = this._stations[id];
-            // Ribbon stations don't have in-scene meshes; skip their
-            // _updateStationPosition work — Points handles their layout.
-            if (st.meta?.ribbonStation) continue;
-            this._updateStationPosition(st);
-        }
-        this.updateRibbonPoints();
+        for (const id in this._stations) this._updateStationPosition(this._stations[id]);
     }
 
     // ══════════════════════════════════════════════════════════════════════
@@ -710,10 +566,6 @@ export class TSRenderer {
         log.info(
             `TS autoLoad: ${realStations.length} real + ${ribbonStations.length} ribbon = ${realStations.length + ribbonStations.length} stations`
         );
-
-        // Build consolidated Points layer for ribbon stations (1 draw call
-        // vs 336 DVR meshes — critical for Firefox parity).
-        this.initRibbonPoints();
 
         // Trigger MHW graph for the active station
         if (app.dataAnalysisPanel) app.dataAnalysisPanel.updateMHW();
