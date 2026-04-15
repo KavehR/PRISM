@@ -370,6 +370,11 @@ export class OutlinerPanel {
                 color: #ef5350;
             }
 
+            #outliner-tree .dataspec-group-ribbon::before {
+                content: '\\1F380';
+                color: #ab47bc;
+            }
+
             #outliner-tree .dataspec-group-anchor::before,
             #outliner-tree .dataspec-s102::before,
             #outliner-tree .dataspec-s111::before {
@@ -440,6 +445,17 @@ export class OutlinerPanel {
             #outliner-tree .dataspec-flag-bg::before {
                 content: '\\1F1E7\\1F1EC';
             }
+            #outliner-tree .dataspec-flag-lb::before { content: '\\1F1F1\\1F1E7'; }
+            #outliner-tree .dataspec-flag-il::before { content: '\\1F1EE\\1F1F1'; }
+            #outliner-tree .dataspec-flag-ps::before { content: '\\1F1F5\\1F1F8'; }
+            #outliner-tree .dataspec-flag-ly::before { content: '\\1F1F1\\1F1FE'; }
+            #outliner-tree .dataspec-flag-tn::before { content: '\\1F1F9\\1F1F3'; }
+            #outliner-tree .dataspec-flag-dz::before { content: '\\1F1E9\\1F1FF'; }
+            #outliner-tree .dataspec-flag-ma::before { content: '\\1F1F2\\1F1E6'; }
+            #outliner-tree .dataspec-flag-al::before { content: '\\1F1E6\\1F1F1'; }
+            #outliner-tree .dataspec-flag-ge::before { content: '\\1F1EC\\1F1EA'; }
+            #outliner-tree .dataspec-flag-ru::before { content: '\\1F1F7\\1F1FA'; }
+            #outliner-tree .dataspec-flag-ua::before { content: '\\1F1FA\\1F1E6'; }
 
             #outliner-tree .dataspec-coastlines::before {
                 content: '\\2307';
@@ -591,6 +607,8 @@ export class OutlinerPanel {
                     return false; // no icon for metadata lines
                 } else if (node.data.isGroup) {
                     return node.data.groupIcon ? `dataspec-group-${node.data.groupIcon}` : 'dataspec-group';
+                } else if (node.data.isSubgroup) {
+                    return node.data.subgroupIcon ? `dataspec-group-${node.data.subgroupIcon}` : 'dataspec-group';
                 } else if (node.data.isCountry) {
                     return 'dataspec-country';
                 } else if (node.data.isIndividual) {
@@ -1000,7 +1018,7 @@ export class OutlinerPanel {
                     title: dataset.name,
                     key: dataset.id,
                     active: dataset.id === activeId,
-                    expanded: true,
+                    expanded: !dataset.dataMetadata?.ribbonStation,
                     folder: true,
                     data: {
                         datasetId: dataset.id,
@@ -1009,6 +1027,7 @@ export class OutlinerPanel {
                     },
                     children: [...tsChildren, ...metaChildren],
                     _group: dataset.dataMetadata?.group || null,
+                    _subgroup: dataset.dataMetadata?.subgroup || null,
                     _country: dataset.dataMetadata?.country || null,
                 };
             }
@@ -1084,6 +1103,44 @@ export class OutlinerPanel {
             }
         }
 
+        // Sub-group by subgroup (e.g. "Projections" ribbon within CIESM TS)
+        // — done before country pivoting so ribbon stations get their own
+        // country folders under the Projections sub-group rather than mixing
+        // with real-data stations.
+        for (const grp of grouped) {
+            if (!grp.data?.isGroup || !grp.children?.length) continue;
+            const hasSubgroup = grp.children.some((c) => c._subgroup);
+            if (!hasSubgroup) continue;
+
+            const subgroupMap = {};
+            const newChildren = [];
+            for (const child of grp.children) {
+                const sg = child._subgroup;
+                delete child._subgroup;
+                if (sg) {
+                    if (!subgroupMap[sg]) {
+                        subgroupMap[sg] = {
+                            title: sg,
+                            key: `${grp.key}_sub_${sg}`,
+                            expanded: false,
+                            folder: true,
+                            data: {
+                                isSubgroup: true,
+                                subgroupKey: `${grp.data.groupKey}/${sg}`,
+                                subgroupIcon: 'ribbon',
+                            },
+                            children: [],
+                        };
+                        newChildren.push(subgroupMap[sg]);
+                    }
+                    subgroupMap[sg].children.push(child);
+                } else {
+                    newChildren.push(child);
+                }
+            }
+            grp.children = newChildren;
+        }
+
         // Sub-group by country within groups that have country-tagged datasets
         const COUNTRY_CODES = {
             Italy: 'it',
@@ -1097,28 +1154,39 @@ export class OutlinerPanel {
             Egypt: 'eg',
             Romania: 'ro',
             Bulgaria: 'bg',
+            Lebanon: 'lb',
+            Israel: 'il',
+            Palestine: 'ps',
+            Libya: 'ly',
+            Tunisia: 'tn',
+            Algeria: 'dz',
+            Morocco: 'ma',
+            Albania: 'al',
+            Georgia: 'ge',
+            Russia: 'ru',
+            Ukraine: 'ua',
         };
-        for (const grp of grouped) {
-            if (!grp.data?.isGroup || !grp.children?.length) continue;
-            const hasCountry = grp.children.some((c) => c._country);
-            if (!hasCountry) continue;
+        const pivotCountries = (parent) => {
+            if (!parent.children?.length) return;
+            const hasCountry = parent.children.some((c) => c._country);
+            if (!hasCountry) return;
 
             const countryMap = {};
             const newChildren = [];
-            for (const child of grp.children) {
+            for (const child of parent.children) {
                 const country = child._country;
                 delete child._country;
                 if (country) {
                     if (!countryMap[country]) {
                         countryMap[country] = {
                             title: country,
-                            key: `${grp.key}_country_${country}`,
-                            expanded: true,
+                            key: `${parent.key}_country_${country}`,
+                            expanded: !parent.data?.isSubgroup,
                             folder: true,
                             data: {
                                 isCountryFolder: true,
                                 countryCode: COUNTRY_CODES[country] || null,
-                                groupKey: `${grp.data.groupKey}/${country}`,
+                                groupKey: `${parent.data.groupKey || parent.data.subgroupKey || parent.key}/${country}`,
                             },
                             children: [],
                         };
@@ -1129,7 +1197,17 @@ export class OutlinerPanel {
                     newChildren.push(child);
                 }
             }
-            grp.children = newChildren;
+            parent.children = newChildren;
+        };
+
+        for (const grp of grouped) {
+            if (!grp.data?.isGroup || !grp.children?.length) continue;
+            // First pivot countries inside any subgroup folders (e.g. Projections)
+            for (const child of grp.children) {
+                if (child.data?.isSubgroup) pivotCountries(child);
+            }
+            // Then pivot countries among remaining direct children of the group
+            pivotCountries(grp);
         }
 
         // Flatten redundant intermediate dataset folders in the IHO S-100
