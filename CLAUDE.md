@@ -3,6 +3,9 @@
 ## Project Overview
 PRISM (Platform for Real-time Interactive Scientific Multi-dimensional visualization) is a WebGL-based 3D volumetric data visualization application built with Three.js.
 
+## Instruction Journal
+**IMPORTANT**: Append every user instruction/request to `Kaveh_instructions.md` (project root). Log the date, the user's input (verbatim or concise summary), and which code areas / files were mentioned. Do NOT log exhaustive code manipulations — only the user's intent and context pointers. This journal helps resume work across sessions by recalling what was requested and where.
+
 ## Testing Protocol
 
 ### Automated Test Suite (`@playwright/test`)
@@ -18,6 +21,14 @@ npm run test:report       # Open HTML test report
 ```
 
 **Prerequisites**: XAMPP Apache must be running (serves app at `http://localhost/prism/`). Chromium browser installed via `npx playwright install chromium`.
+
+### Playwright MCP Cleanup
+**IMPORTANT**: After MCP browser testing or when the system gets sluggish (fans, high memory), clean up stale Playwright temp dirs and orphan browser processes:
+```bash
+powershell -ExecutionPolicy Bypass -File tools/cleanup-playwright.ps1          # safe mid-session
+powershell -ExecutionPolicy Bypass -File tools/cleanup-playwright.ps1 -Kill     # between sessions (kills MCP servers)
+```
+SessionStart/SessionEnd hooks in `.claude/settings.local.json` auto-clean temp dirs, but manual cleanup handles process kills. Prefer `npm test` over MCP browser tools for structural checks — only use MCP browsers for visual/rendering verification.
 
 ### Test Directory Structure
 ```
