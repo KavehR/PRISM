@@ -93,8 +93,8 @@
     </style>
 </head>
 <body>
-    <!-- S-111 arrow hover tooltip -->
-    <div id="s111-tooltip" style="
+    <!-- Unified hover tooltip (M9: replaces per-dataset s111-tooltip + tracking-tooltip) -->
+    <div id="prism-tooltip" style="
         display: none;
         position: fixed;
         pointer-events: none;
@@ -108,25 +108,6 @@
         font-size: 12px;
         line-height: 1.6;
         max-width: 360px;
-        white-space: nowrap;
-        box-shadow: 0 4px 12px rgba(0,0,0,0.5);
-    "></div>
-
-    <!-- Tracking point hover tooltip -->
-    <div id="tracking-tooltip" style="
-        display: none;
-        position: fixed;
-        pointer-events: none;
-        z-index: 10000;
-        background: rgba(12, 12, 29, 0.94);
-        border: 1px solid #4fc3f7;
-        border-radius: 6px;
-        padding: 10px 14px;
-        color: #e0e0e0;
-        font-family: 'Play', monospace;
-        font-size: 12px;
-        line-height: 1.6;
-        max-width: 340px;
         white-space: nowrap;
         box-shadow: 0 4px 12px rgba(0,0,0,0.5);
     "></div>
@@ -253,7 +234,10 @@
             "./src/project/ProjectManager.js":              "./src/project/ProjectManager.js?v=2",
             "./src/project/Dataset.js":                     "./src/project/Dataset.js?v=1",
             "./src/utils/PrismStorage.js":                  "./src/utils/PrismStorage.js?v=1",
-            "./src/ui/TooltipManager.js":                    "./src/ui/TooltipManager.js?v=1"
+            "./src/ui/TooltipManager.js":                    "./src/ui/TooltipManager.js?v=1",
+            "./src/ui/TooltipDispatcher.js":                 "./src/ui/TooltipDispatcher.js?v=1",
+            "./src/ui/providers/TrackingTooltipProvider.js": "./src/ui/providers/TrackingTooltipProvider.js?v=1",
+            "./src/ui/providers/S111TooltipProvider.js":     "./src/ui/providers/S111TooltipProvider.js?v=1"
         }
     }
     </script>
@@ -289,7 +273,7 @@
         import { loadTSMetadata, loadTSPeriodBin } from './src/data/loaders/TSLoader.js';
         import { DockManager } from './src/ui/DockManager.js';
         import { applyDockableBehavior } from './src/ui/mixins/DockablePanelMixin.js';
-        import { createBridgeForDataset, createMergedBridge, syncGlobalControls } from './src/ui/bridges/ControlBridges.js';
+        import { createBridgeForDataset, createMergedBridge, mergeGroupSchemas, syncGlobalControls } from './src/ui/bridges/ControlBridges.js';
         import { ViewportManager } from './src/app/ViewportManager.js';
         import { createScene } from './src/app/SceneFactory.js';
         import { ClippingManager } from './src/app/ClippingManager.js';
@@ -318,7 +302,9 @@
         import { TrackingRenderer } from './src/rendering/renderers/TrackingRenderer.js';
         import { TSRenderer } from './src/rendering/renderers/TSRenderer.js';
         import { S111Renderer } from './src/rendering/renderers/S111Renderer.js';
-        import { TooltipManager } from './src/ui/TooltipManager.js';
+        import { TooltipDispatcher } from './src/ui/TooltipDispatcher.js';
+        import { createTrackingTooltipProvider } from './src/ui/providers/TrackingTooltipProvider.js';
+        import { createS111TooltipProvider } from './src/ui/providers/S111TooltipProvider.js';
         import { TimelinePanel, TimelineEvents } from './src/ui/panels/TimelinePanel.js';
         import { TimelineAnimator, AnimatorEvents } from './src/rendering/controllers/TimelineAnimator.js';
 
@@ -525,8 +511,10 @@
 
                 splash.setProgress(97, 'Loading tracking data...');
                 await initTrackingRenderer();
-                initTrackingTooltip();
-                s111Renderer.initTooltip();
+                // M9: Unified tooltip dispatcher — single mousemove, single raycaster
+                APP.tooltipDispatcher = new TooltipDispatcher(APP, 'prism-tooltip');
+                APP.tooltipDispatcher.register(createS111TooltipProvider(APP, s111Renderer));
+                APP.tooltipDispatcher.register(createTrackingTooltipProvider(APP));
                 await sleep(100);
 
                 splash.setProgress(98, 'Setting up timeline...');
@@ -3355,146 +3343,6 @@
         }
 
         /**
-         * Initialize hover tooltip for tracking position dots.
-         * Raycasts against visible THREE.Points on mousemove, shows record data.
-         */
-        function initTrackingTooltip() {
-            const raycaster = new THREE.Raycaster();
-            raycaster.params.Points.threshold = 0.008;
-
-            const mouse = new THREE.Vector2();
-            const tooltip = new TooltipManager('tracking-tooltip');
-            let lastHoveredKey = null;
-            let lastHoveredIndex = -1;
-            let throttleTimer = null;
-
-            function getVisibleTrackingPoints() {
-                const tr = APP.trackingRenderer;
-                if (!tr || !tr.dataLoaded || !tr.root || !tr.root.visible) return [];
-                const pts = [];
-                for (const key in tr.positionDots) {
-                    const d = tr.positionDots[key];
-                    if (d.points.visible && d.geometry.drawRange.count > 0) {
-                        d.points.userData.individualKey = key;
-                        pts.push(d.points);
-                    }
-                }
-                return pts;
-            }
-
-            function showTooltip(individualKey, pointIndex, cx, cy) {
-                const individual = APP.trackingRenderer.dataLoader.dataByIndividual[individualKey];
-                if (!individual || pointIndex >= individual.records.length) {
-                    hideTooltip();
-                    return;
-                }
-                const rec = individual.records[pointIndex];
-                const color = APP.trackingRenderer.dataLoader.individualColors[individualKey] || '#4fc3f7';
-
-                let html = `
-                    <div style="color:${color}; font-weight:bold; margin-bottom:4px; font-size:13px;">
-                        ${individual.dataset} &mdash; ${individual.deviceId}
-                    </div>
-                    <div><span style="color:#4fc3f7">Time:</span> ${rec.datetime}</div>
-                    <div><span style="color:#4fc3f7">Lat:</span> ${rec.lat.toFixed(5)}°</div>
-                    <div><span style="color:#4fc3f7">Lon:</span> ${rec.lon.toFixed(5)}°</div>
-                    <div><span style="color:#4fc3f7">Alt:</span> ${rec.alt.toFixed(1)} m</div>
-                    <div><span style="color:#4fc3f7">Speed:</span> ${rec.speed.toFixed(1)} km/h</div>
-                    <div><span style="color:#4fc3f7">Dir:</span> ${rec.direction.toFixed(1)}°</div>
-                `;
-                // Append extra fields from CSV
-                if (rec.extra) {
-                    for (const [key, val] of Object.entries(rec.extra)) {
-                        html += `<div><span style="color:#666">${key}:</span> ${val}</div>`;
-                    }
-                }
-                tooltip.show(html, cx, cy);
-            }
-
-            function hideTooltip() {
-                tooltip.hide();
-                lastHoveredKey = null;
-                lastHoveredIndex = -1;
-            }
-
-            function onMouseMove(e) {
-                if (throttleTimer) return;
-                throttleTimer = setTimeout(() => { throttleTimer = null; }, 50);
-
-                // Skip during lasso or orbit drag
-                if (APP.lassoTool && APP.lassoTool.isActive && APP.lassoTool.isActive()) {
-                    hideTooltip();
-                    return;
-                }
-
-                const tr = APP.trackingRenderer;
-                const rect = APP.renderer.domElement.getBoundingClientRect();
-                mouse.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-                mouse.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
-                raycaster.setFromCamera(mouse, APP.camera);
-
-                // ── Arrow mode: raycast against LineSegments arrow mesh ──
-                if (tr?.arrowMode && tr._arrowMesh?.visible) {
-                    const camDist = APP.camera.position.length();
-                    raycaster.params.Line.threshold = 0.005 * camDist;
-
-                    const intersects = raycaster.intersectObjects([tr._arrowMesh], false);
-                    if (intersects.length > 0) {
-                        const info = tr.getArrowBirdInfo(intersects[0].index);
-                        if (info) {
-                            const recIdx = info.numPoints - 1;
-                            if (info.key !== lastHoveredKey || recIdx !== lastHoveredIndex) {
-                                lastHoveredKey = info.key;
-                                lastHoveredIndex = recIdx;
-                                showTooltip(info.key, recIdx, e.clientX, e.clientY);
-                            } else {
-                                tooltip.position(e.clientX, e.clientY);
-                            }
-                            return;
-                        }
-                    }
-                    hideTooltip();
-                    return;
-                }
-
-                // ── Normal mode: raycast against Points ──
-                const pointObjects = getVisibleTrackingPoints();
-                if (pointObjects.length === 0) {
-                    hideTooltip();
-                    return;
-                }
-
-                // Adaptive threshold based on camera distance
-                const camDist = APP.camera.position.length();
-                raycaster.params.Points.threshold = 0.004 * camDist;
-
-                const intersects = raycaster.intersectObjects(pointObjects, false);
-
-                if (intersects.length > 0) {
-                    const hit = intersects[0];
-                    const key = hit.object.userData.individualKey;
-                    const idx = hit.index;
-
-                    if (key !== lastHoveredKey || idx !== lastHoveredIndex) {
-                        lastHoveredKey = key;
-                        lastHoveredIndex = idx;
-                        showTooltip(key, idx, e.clientX, e.clientY);
-                    } else {
-                        tooltip.position(e.clientX, e.clientY);
-                    }
-                } else {
-                    hideTooltip();
-                }
-            }
-
-            APP.renderer.domElement.addEventListener('mousemove', onMouseMove);
-            APP.renderer.domElement.addEventListener('mouseleave', hideTooltip);
-
-            log.info('Tracking tooltip initialized');
-        }
-
-
-        /**
          * Initialize timeline panel and animator for tracking playback
          */
         function initTimelineComponents() {
@@ -3752,7 +3600,7 @@
                 // Phase 2: Build merged controls for multi-child groups
                 if (childDatasets.length > 0 && APP.controlFactory) {
                     const firstChild = childDatasets[0];
-                    const schema = firstChild._inferredSchema || firstChild.getControlSchema();
+                    const schema = mergeGroupSchemas(childDatasets);
                     const mergedBridge = createMergedBridge(APP, childDatasets);
                     APP.controlFactory.buildFromSchema(schema, firstChild, mergedBridge);
                     _showGroupHeader(groupKey, childDatasets.length);

@@ -105,7 +105,7 @@ export class SpinoffGenerator {
 
         let html = '<body>\n';
 
-        // Tracking tooltip — created dynamically by AppInitializer via GradientManager.ensureTrackingTooltipDOM()
+        // Unified tooltip — created dynamically by AppInitializer via GradientManager.ensureTooltipDOM()
 
         // Menu bar (skip if section excluded)
         if (config.sections?.menus !== false) {
@@ -232,6 +232,8 @@ export class SpinoffGenerator {
             `${P}ui/panels/OutlinerPanel.js`,
             `${P}ui/mixins/DockablePanelMixin.js`,
             `${P}ui/bridges/ControlBridges.js`,
+            `${P}ui/TooltipManager.js`,
+            `${P}ui/TooltipDispatcher.js`,
         ];
 
         if (this._has(config, DataSpec.DEM_TILED)) {
@@ -240,12 +242,14 @@ export class SpinoffGenerator {
         if (this._has(config, DataSpec.TRACKING_DATA)) {
             modulePaths.push(`${P}rendering/renderers/TrackingRenderer.js`);
             modulePaths.push(`${P}data/loaders/TrackingDataLoader.js`);
+            modulePaths.push(`${P}ui/providers/TrackingTooltipProvider.js`);
         }
         if (this._has(config, DataSpec.VOLUMETRIC_3D)) {
             modulePaths.push(`${P}rendering/renderers/VolumeRenderer.js`);
         }
         if (this._has(config, DataSpec.S111_CURRENT)) {
             modulePaths.push(`${P}rendering/renderers/S111Renderer.js`);
+            modulePaths.push(`${P}ui/providers/S111TooltipProvider.js`);
         }
         if (this._has(config, DataSpec.S102_BATHYMETRY)) {
             modulePaths.push(`${P}data/loaders/S102Loader.js`);

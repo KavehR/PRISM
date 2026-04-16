@@ -35,18 +35,19 @@ export class GradientManager {
     }
 
     /**
-     * Create tracking tooltip DOM element if it doesn't exist.
+     * Create unified tooltip DOM element if it doesn't exist.
+     * Used by spin-offs (prism-app.html has the element in static HTML).
      */
-    static ensureTrackingTooltipDOM() {
-        if (document.getElementById('tracking-tooltip')) return;
+    static ensureTooltipDOM() {
+        if (document.getElementById('prism-tooltip')) return;
         const tooltip = document.createElement('div');
-        tooltip.id = 'tracking-tooltip';
+        tooltip.id = 'prism-tooltip';
         tooltip.style.cssText =
             'display:none; position:fixed; pointer-events:none; z-index:10000; ' +
             'background:rgba(12,12,29,0.94); border:1px solid #4fc3f7; ' +
             'border-radius:6px; padding:10px 14px; color:#e0e0e0; ' +
             "font-family:'Play',monospace; font-size:12px; line-height:1.6; " +
-            'max-width:340px; white-space:nowrap; box-shadow:0 4px 12px rgba(0,0,0,0.5);';
+            'max-width:360px; white-space:nowrap; box-shadow:0 4px 12px rgba(0,0,0,0.5);';
         document.body.appendChild(tooltip);
     }
 

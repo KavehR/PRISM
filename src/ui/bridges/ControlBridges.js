@@ -217,8 +217,50 @@ export function createTSBridge(app, datasetId) {
 }
 
 /**
- * Create a merged (fan-out) bridge that applies control values to ALL children
- * in a group simultaneously. All children share the same DataSpec (Phase 1 policy).
+ * Merge control schemas from all children in a group into a union schema.
+ * - Homogeneous groups (all same DataSpec): returns first child's schema with
+ *   slider ranges widened to min-of-mins / max-of-maxes across children.
+ * - Heterogeneous groups (mixed DataSpec): returns union of all unique control
+ *   IDs, with duplicate-ID sliders merged by range.
+ * @param {Object[]} childDatasets - Array of Dataset instances in the group
+ * @returns {Array<Object>} Merged control schema
+ */
+export function mergeGroupSchemas(childDatasets) {
+    if (!childDatasets || childDatasets.length === 0) return [];
+    if (childDatasets.length === 1) {
+        return childDatasets[0]._inferredSchema || childDatasets[0].getControlSchema();
+    }
+
+    // Collect all schemas
+    const allSchemas = childDatasets.map((d) => d._inferredSchema || d.getControlSchema());
+
+    // Build union: first occurrence wins structure, sliders get range-merged
+    const seen = new Map(); // controlId → schema entry (cloned)
+
+    for (const schema of allSchemas) {
+        for (const entry of schema) {
+            if (!seen.has(entry.id)) {
+                seen.set(entry.id, { ...entry, options: { ...entry.options } });
+            } else if (entry.type === 'slider') {
+                // Widen slider range: min-of-mins, max-of-maxes
+                const existing = seen.get(entry.id);
+                if (existing.type === 'slider' && entry.options && existing.options) {
+                    existing.options.min = Math.min(existing.options.min ?? 0, entry.options.min ?? 0);
+                    existing.options.max = Math.max(existing.options.max ?? 1, entry.options.max ?? 1);
+                }
+            }
+        }
+    }
+
+    return Array.from(seen.values());
+}
+
+/**
+ * Create a merged (fan-out) bridge that applies control values to children
+ * in a group simultaneously.
+ * - Homogeneous groups: fan-out to all children (TS uses applyTSValueAll).
+ * - Heterogeneous groups: per-control routing — each controlId only fans out
+ *   to children whose schema actually contains that control.
  * @param {Object} app - APP global object
  * @param {Object[]} childDatasets - Array of Dataset instances in the group
  * @returns {{ applyValue(controlId: string, value: any): void }}
@@ -235,37 +277,62 @@ export function createMergedBridge(app, childDatasets) {
         return createBridgeForDataset(app, firstChild);
     }
 
-    // Defensive check: groups must be homogeneous (all children share same DataSpec)
     const firstSpec = firstChild.dataSpec;
-    if (childDatasets.some((d) => d.dataSpec !== firstSpec)) {
-        console.warn("createMergedBridge: group contains mixed DataSpec types — only first child's schema applies");
+    const isHomogeneous = childDatasets.every((d) => d.dataSpec === firstSpec);
+
+    if (isHomogeneous) {
+        // All children share the same DataSpec — simple fan-out
+        switch (firstSpec) {
+            case DataSpec.TS_WATER_COLUMN: {
+                // TS stations need direct registry iteration via APP.applyTSValueAll
+                const childIds = childDatasets.map((d) => d.id);
+                return {
+                    applyValue(controlId, value) {
+                        if (typeof app.applyTSValueAll === 'function') {
+                            app.applyTSValueAll(childIds, controlId, value);
+                        }
+                    },
+                };
+            }
+            default: {
+                // Generic fan-out: create per-child bridges, call each
+                const bridges = childDatasets.map((d) => createBridgeForDataset(app, d));
+                return {
+                    applyValue(controlId, value) {
+                        for (const bridge of bridges) {
+                            bridge.applyValue(controlId, value);
+                        }
+                    },
+                };
+            }
+        }
     }
 
-    // Multi-child fan-out by DataSpec
-    switch (firstChild.dataSpec) {
-        case DataSpec.TS_WATER_COLUMN: {
-            // TS stations need direct registry iteration via APP.applyTSValueAll
-            const childIds = childDatasets.map((d) => d.id);
-            return {
-                applyValue(controlId, value) {
-                    if (typeof app.applyTSValueAll === 'function') {
-                        app.applyTSValueAll(childIds, controlId, value);
-                    }
-                },
-            };
-        }
-        default: {
-            // Generic fan-out: create per-child bridges, call each
-            const bridges = childDatasets.map((d) => createBridgeForDataset(app, d));
-            return {
-                applyValue(controlId, value) {
-                    for (const bridge of bridges) {
-                        bridge.applyValue(controlId, value);
-                    }
-                },
-            };
+    // Heterogeneous group: per-control routing
+    // Build map of controlId → [bridges that support it]
+    const routingMap = new Map();
+
+    for (const dataset of childDatasets) {
+        const schema = dataset._inferredSchema || dataset.getControlSchema();
+        const controlIds = new Set(schema.map((e) => e.id));
+        const bridge = createBridgeForDataset(app, dataset);
+
+        for (const cid of controlIds) {
+            if (!routingMap.has(cid)) routingMap.set(cid, []);
+            routingMap.get(cid).push(bridge);
         }
     }
+
+    return {
+        applyValue(controlId, value) {
+            const bridges = routingMap.get(controlId);
+            if (bridges) {
+                for (const bridge of bridges) {
+                    bridge.applyValue(controlId, value);
+                }
+            }
+        },
+    };
 }
 
 export function createBridgeForDataset(app, dataset) {

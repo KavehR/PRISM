@@ -112,7 +112,7 @@ Automated tests verify structural correctness (folders, controls, panels exist w
 - `src/rendering/renderers/VolumeRenderer.js` - Volume rendering
 - `src/rendering/renderers/CoastlineRenderer.js` - Coastline overlay
 - `src/rendering/renderers/DEMTileRenderer.js` - DEM tiled renderer (GEBCO, VGG)
-- `src/rendering/renderers/S111Renderer.js` - S-111 surface current arrows, trails, tooltip, coordinate helpers
+- `src/rendering/renderers/S111Renderer.js` - S-111 surface current arrows, trails, coordinate helpers
 - `src/rendering/renderers/TSRenderer.js` - Tropical Signals DVR water column, multi-station registry
 - `src/ui/components/ControlPanel.js` - Visualization controls (global + dataset zones)
 - `src/ui/components/ControlFactory.js` - Schema-to-UI factory (per-dataset controls)
@@ -203,7 +203,7 @@ Automated tests verify structural correctness (folders, controls, panels exist w
 - **Filename parsing**: `_s111ParseFilename()` extracts tier + period from `s111_111FR00_START_END_AREACODE_dcf2` pattern (hardcoded for June 2025 IHO data)
 - **Screen-space arrows**: Fixed 15px size via `worldPerPx = f(distToArrowGridCenter)` — MUST use distance to arrows, not orbit target. Render loop calls `updateS111Positions()` every frame for camera tracking.
 - **Motion trails**: Curved wake behind each arrow using direction history ring buffer (4 slots). ShaderMaterial with per-vertex alpha (depthTest:false, renderOrder:999). "Motion Trails" slider in Timeline panel: 0-200px (10x).
-- **Arrow tooltip**: `initS111Tooltip()` — raycasts LineSegments, maps hit vertex to grid cell, shows speed/direction/time/position. 200ms live refresh during animation. `computeBoundingSphere()` after each redraw.
+- **Arrow tooltip**: `S111TooltipProvider` registered with `TooltipDispatcher` — raycasts LineSegments, maps hit vertex to grid cell, shows speed/direction/time/position. 200ms live refresh during animation. `computeBoundingSphere()` after each redraw.
 - **Auto-load**: One S-111 file auto-loads during init for dev testing (after `autoLoadTestData()`)
 - **Visibility events**: `s111:visibility:changed` for sub-layer toggles, `dataset:visibility:changed` for top-level
 - Dataset ID stored as `APP.s111DatasetId`
@@ -275,10 +275,21 @@ Automated tests verify structural correctness (folders, controls, panels exist w
 - **Arrow mesh**: Single `THREE.LineSegments` with ShaderMaterial (per-vertex `color` + `alpha` attributes), 204 verts per bird (4 arrow + 200 trail)
 - **Screen-space arrows**: Fixed pixel size via `worldPerPx` (same approach as S-111), `_arrowScale` multiplier
 - **Motion trails**: Last N actual GPS waypoints as fading line segments (alpha 0.7→0), `_trailLength` controls visible count (0-100)
-- **Tooltip**: `initTrackingTooltip()` handles both modes — arrow mode raycasts `_arrowMesh`, maps vertex via `getArrowBirdInfo(vertexIndex)` → bird data
+- **Tooltip**: `TrackingTooltipProvider` handles both modes — arrow mode raycasts `_arrowMesh`, maps vertex via `getArrowBirdInfo(vertexIndex)` → bird data
 - **Timeline UI**: "Arrows & Trails" checkbox + Trail/Size sliders in timeline header, shown only when tracking dataset is active
 - **Per-frame**: `refreshArrows()` called from animate loop for camera-dependent sizing; zero-allocation inner loop (colors cached in `_birdRGB`)
 - `_syncTimelineForDataset()` manages widget visibility (S-111 trail slider vs tracking arrow toggle)
+
+## Unified Tooltip System (M9)
+- `src/ui/TooltipDispatcher.js` — single mousemove handler, single raycaster, 50ms throttle, priority-ordered provider registry
+- `src/ui/TooltipManager.js` — shared DOM show/hide/position (used internally by dispatcher)
+- `src/ui/providers/TrackingTooltipProvider.js` — tracking points + arrow mode hover
+- `src/ui/providers/S111TooltipProvider.js` — S-111 arrow hover with 200ms live-refresh during animation
+- **Single tooltip DOM element**: `#prism-tooltip` in prism-app.html (replaces per-dataset elements)
+- **Provider contract**: `{ id, priority, isActive(), getTargets(raycaster, camDist), onHit(hit, event), onMiss(), onRefresh?() }`
+- **Priority order**: S-111 (10) → Tracking (20) — lower number = tested first
+- **To add a new tooltip**: create provider in `src/ui/providers/`, register with `APP.tooltipDispatcher.register(provider)`
+- `APP.tooltipDispatcher` exposed on APP object
 
 ## Curtain Clipping Mode
 - `ClippingManager.setCurtainEnabled(datasetId, enabled)` — toggle per-dataset curtain participation (max 2)

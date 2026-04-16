@@ -20,6 +20,9 @@ import { projectManager, ProjectEvents } from '../project/ProjectManager.js';
 import { Dataset, DataSpec, DatasetEvents } from '../project/Dataset.js';
 import { GradientManager } from './GradientManager.js';
 import { CLIP_CONTROL_LABELS } from './ClippingManager.js';
+import { TooltipDispatcher } from '../ui/TooltipDispatcher.js';
+import { createTrackingTooltipProvider } from '../ui/providers/TrackingTooltipProvider.js';
+import { createS111TooltipProvider } from '../ui/providers/S111TooltipProvider.js';
 
 const log = createLogger('AppInitializer');
 
@@ -285,54 +288,20 @@ export class AppInitializer {
         }
     }
 
-    initTrackingTooltip() {
+    /**
+     * Create the unified TooltipDispatcher and register active providers.
+     */
+    initTooltipDispatcher(hasTracking, hasS111) {
         const APP = this.APP;
-        const raycaster = new THREE.Raycaster();
-        raycaster.params.Points.threshold = 0.008;
-        const mouse = new THREE.Vector2();
-        const tooltip = document.getElementById('tracking-tooltip');
-        if (!tooltip) return;
-
-        let lastHover = 0;
-        document.addEventListener('mousemove', (e) => {
-            const now = Date.now();
-            if (now - lastHover < 50) return;
-            lastHover = now;
-            if (!APP.trackingRenderer?.root?.visible) {
-                tooltip.style.display = 'none';
-                return;
-            }
-
-            mouse.x = (e.clientX / window.innerWidth) * 2 - 1;
-            mouse.y = -(e.clientY / window.innerHeight) * 2 + 1;
-            raycaster.setFromCamera(mouse, APP.camera);
-            raycaster.params.Points.threshold = 0.004 * APP.camera.position.length();
-
-            const pointObjects = [];
-            APP.trackingRenderer.root.traverse((c) => {
-                if (c.isPoints && c.visible) pointObjects.push(c);
-            });
-            const intersects = raycaster.intersectObjects(pointObjects, false);
-
-            if (intersects.length === 0) {
-                tooltip.style.display = 'none';
-                return;
-            }
-            const hit = intersects[0];
-            const individual = APP.trackingRenderer._individuals?.find((ind) => ind.dotsMesh === hit.object);
-            if (!individual?.records?.[hit.index]) {
-                tooltip.style.display = 'none';
-                return;
-            }
-
-            const rec = individual.records[hit.index];
-            tooltip.innerHTML = `<b style="color:#4fc3f7">${individual.key}</b><br>
-                ${rec.datetime ? new Date(rec.datetime).toLocaleString() : ''}<br>
-                Lat: ${rec.lat?.toFixed(4)} Lon: ${rec.lon?.toFixed(4)}`;
-            tooltip.style.display = 'block';
-            tooltip.style.left = e.clientX + 15 + 'px';
-            tooltip.style.top = e.clientY + 15 + 'px';
-        });
+        if (!APP.renderer) return;
+        APP.tooltipDispatcher = new TooltipDispatcher(APP, 'prism-tooltip');
+        if (hasS111 && APP.s111Renderer) {
+            APP.tooltipDispatcher.register(createS111TooltipProvider(APP, APP.s111Renderer));
+        }
+        if (hasTracking && APP.trackingRenderer) {
+            APP.tooltipDispatcher.register(createTrackingTooltipProvider(APP));
+        }
+        log.info('Tooltip dispatcher initialized');
     }
 
     async initTimelineComponents() {
@@ -420,7 +389,6 @@ export class AppInitializer {
                     candidate: { name: l.candidateName },
                 }))
             );
-            s111.initTooltip();
             log.info(`S-111 loaded: ${s111.layers.length} layers`);
         } catch (e) {
             log.error('S-111 init failed:', e);
@@ -1220,7 +1188,7 @@ export class AppInitializer {
 
         // Ensure DOM elements exist (created by generator HTML or dynamically here)
         if (hasDEM || hasVolume) GradientManager.ensureDOM();
-        if (hasTracking) GradientManager.ensureTrackingTooltipDOM();
+        GradientManager.ensureTooltipDOM();
 
         this.initControlPanel();
         if (hasDEM || hasVolume) {
@@ -1249,7 +1217,6 @@ export class AppInitializer {
         if (hasDEM) await this.initDEMRenderers();
         if (hasTracking) {
             await this.initTrackingRenderer();
-            this.initTrackingTooltip();
         }
         // Timeline components — needed by tracking, S-111, S-104, TS
         if (needsTimeline) await this.initTimelineComponents();
@@ -1260,6 +1227,9 @@ export class AppInitializer {
         if (hasS102) await this.initS102Surface();
         if (hasS104) await this.initS104Surface();
         if (hasTS) await this.initTSRenderer();
+
+        // M9: Unified tooltip dispatcher (after all renderers are ready)
+        this.initTooltipDispatcher(hasTracking, hasS111);
 
         this.createDatasets();
         this.initEventListeners();
