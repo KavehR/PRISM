@@ -89,8 +89,8 @@ test.describe('R20 stress — extreme rendering sweep', () => {
             () =>
                 typeof APP !== 'undefined' &&
                 APP.controlPanel != null &&
-                APP.volumeDatasetId != null &&
-                APP.gebcoDatasetId != null,
+                projectManager.volumeDatasetId != null &&
+                projectManager.gebcoDatasetId != null,
             { timeout: 30000 }
         );
         // Inject Spector after app boot — addInitScript with the 15MB bundle

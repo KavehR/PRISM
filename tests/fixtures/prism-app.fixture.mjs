@@ -18,10 +18,10 @@ export const test = base.extend({
     prismPage: async ({ page }, use) => {
         const consoleErrors = [];
 
-        page.on('console', msg => {
+        page.on('console', (msg) => {
             if (msg.type() === 'error') consoleErrors.push(msg.text());
         });
-        page.on('pageerror', err => consoleErrors.push(`PAGE: ${err.message}`));
+        page.on('pageerror', (err) => consoleErrors.push(`PAGE: ${err.message}`));
 
         // Navigate
         try {
@@ -31,12 +31,13 @@ export const test = base.extend({
         }
 
         // Wait for all datasets to be registered
-        await page.waitForFunction(() =>
-            typeof APP !== 'undefined' &&
-            APP.controlPanel != null &&
-            APP.volumeDatasetId != null &&
-            APP.trackingDatasetId != null &&
-            APP.gebcoDatasetId != null,
+        await page.waitForFunction(
+            () =>
+                typeof APP !== 'undefined' &&
+                APP.controlPanel != null &&
+                projectManager.volumeDatasetId != null &&
+                projectManager.trackingDatasetId != null &&
+                projectManager.gebcoDatasetId != null,
             { timeout: 30000 }
         );
         await page.waitForTimeout(1000);

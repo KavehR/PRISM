@@ -56,20 +56,20 @@ export class CornerLabels {
         APP.cornerLabels.forEach((l) => (l.visible = true));
 
         // Viewport geographic bounds
-        const viewportLonMin = this.vm.xToLon(APP.sourceRegion.offsetX);
-        const viewportLonMax = this.vm.xToLon(APP.sourceRegion.offsetX + APP.sourceRegion.sizeX - 1);
-        const viewportLatMax = this.vm.yToLat(APP.sourceRegion.offsetY);
-        const viewportLatMin = this.vm.yToLat(APP.sourceRegion.offsetY + APP.sourceRegion.sizeY - 1);
+        const viewportLonMin = this.vm.xToLon(this.vm.sourceRegion.offsetX);
+        const viewportLonMax = this.vm.xToLon(this.vm.sourceRegion.offsetX + this.vm.sourceRegion.sizeX - 1);
+        const viewportLatMax = this.vm.yToLat(this.vm.sourceRegion.offsetY);
+        const viewportLatMin = this.vm.yToLat(this.vm.sourceRegion.offsetY + this.vm.sourceRegion.sizeY - 1);
 
         const lonRangeDeg = viewportLonMax - viewportLonMin;
         const latRangeDeg = viewportLatMax - viewportLatMin;
-        const pixelSizeLon = lonRangeDeg / APP.sourceRegion.sizeX;
-        const pixelSizeLat = latRangeDeg / APP.sourceRegion.sizeY;
+        const pixelSizeLon = lonRangeDeg / this.vm.sourceRegion.sizeX;
+        const pixelSizeLat = latRangeDeg / this.vm.sourceRegion.sizeY;
 
-        const displayedLonMin = viewportLonMin + APP.fractionalOffsetX * pixelSizeLon;
-        const displayedLonMax = viewportLonMax + APP.fractionalOffsetX * pixelSizeLon;
-        const displayedLatMin = viewportLatMin + APP.fractionalOffsetY * pixelSizeLat;
-        const displayedLatMax = viewportLatMax + APP.fractionalOffsetY * pixelSizeLat;
+        const displayedLonMin = viewportLonMin + this.vm.fractionalOffsetX * pixelSizeLon;
+        const displayedLonMax = viewportLonMax + this.vm.fractionalOffsetX * pixelSizeLon;
+        const displayedLatMin = viewportLatMin + this.vm.fractionalOffsetY * pixelSizeLat;
+        const displayedLatMax = viewportLatMax + this.vm.fractionalOffsetY * pixelSizeLat;
 
         // Mesh scaling
         const geoAR = lonRangeDeg / latRangeDeg;

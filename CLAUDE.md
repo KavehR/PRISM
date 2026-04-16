@@ -86,7 +86,7 @@ tests/
 
 ### Shared Fixture (`prismPage`)
 - Navigates to `/prism/prism-app.html`
-- Waits for `APP.controlPanel`, `APP.volumeDatasetId`, `APP.trackingDatasetId`, `APP.gebcoDatasetId` to exist (30s timeout)
+- Waits for `APP.controlPanel`, `projectManager.volumeDatasetId`, `projectManager.trackingDatasetId`, `projectManager.gebcoDatasetId` to exist (30s timeout)
 - Collects console errors into `page._prismConsoleErrors`
 - After each test, logs unexpected errors (filtered through `known-errors.mjs`)
 
@@ -155,6 +155,7 @@ Automated tests verify structural correctness (folders, controls, panels exist w
    - `src/rendering/shaders/coastline.vert/.frag` - Coastline shaders
 
 ## Architecture Notes
+- **APP object state**: Dataset IDs live on `projectManager` (not APP). Viewport state (sourceRegion, viewportSize, fractionalOffset, keys, moveSpeed) lives on `viewportManager` (not APP). Both managers are exposed as `APP.projectManager` and `APP.viewportManager` for cross-module access. Volume textures (volumeTexture, sphericalTexture, worldData) still live on APP.
 - **Dataset visibility** is controlled exclusively via the Outliner panel's eye toggle. There is no separate Display folder — the Outliner is the single authority for show/hide.
 - VolumeRenderer visibility is controlled via `setProjection()`, not `.visible`
 - CoastlineRenderer visibility is controlled via `setVisible()` method

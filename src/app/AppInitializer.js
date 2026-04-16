@@ -840,7 +840,7 @@ export class AppInitializer {
 
             this.vm.setViewportFromGeo(vp.lonMin ?? 29, vp.lonMax ?? 37, vp.latMin ?? 32, vp.latMax ?? 37);
             const vpData = this.vm.extractViewportData();
-            const dims = APP.viewportSize;
+            const dims = this.vm.viewportSize;
 
             APP.volumeTexture = new THREE.Data3DTexture(vpData, dims.x, dims.y, dims.z);
             APP.volumeTexture.format = THREE.RedFormat;
@@ -1002,13 +1002,13 @@ export class AppInitializer {
         });
 
         eventBus.on(DatasetEvents.VISIBILITY_CHANGED, ({ datasetId, visible }) => {
-            if (datasetId === APP.volumeDatasetId && APP.volumeRenderer) {
+            if (datasetId === projectManager.volumeDatasetId && APP.volumeRenderer) {
                 APP.volumeRenderer.setDatasetVisible(visible);
             }
-            if (datasetId === APP.coastlineDatasetId && APP.coastlineRenderer) {
+            if (datasetId === projectManager.coastlineDatasetId && APP.coastlineRenderer) {
                 APP.coastlineRenderer.setVisible(visible);
             }
-            if (datasetId === APP.gebcoDatasetId && APP.demRendererGEBCO) {
+            if (datasetId === projectManager.gebcoDatasetId && APP.demRendererGEBCO) {
                 APP.demRendererGEBCO._datasetVisible = visible;
                 if (!visible) {
                     if (APP.demRendererGEBCO.planeMesh) APP.demRendererGEBCO.planeMesh.visible = false;
@@ -1017,7 +1017,7 @@ export class AppInitializer {
                     APP.demRendererGEBCO.renderTiles();
                 }
             }
-            if (datasetId === APP.trackingDatasetId && APP.trackingRenderer?.root) {
+            if (datasetId === projectManager.trackingDatasetId && APP.trackingRenderer?.root) {
                 APP.trackingRenderer.root.visible = visible;
                 if (APP.timelinePanel) {
                     if (visible) APP.timelinePanel.show();
@@ -1127,7 +1127,7 @@ export class AppInitializer {
                     visualization: { visible: true, projection: 'planar', opacity: 0.8 },
                 });
                 projectManager.addDataset(d);
-                APP.coastlineDatasetId = d.id;
+                projectManager.coastlineDatasetId = d.id;
             } else if (ds.dataSpec === DataSpec.DEM_TILED) {
                 const d = new Dataset({
                     name: ds.name,
@@ -1140,7 +1140,7 @@ export class AppInitializer {
                     visualization: { visible: true, projection: 'planar' },
                 });
                 projectManager.addDataset(d);
-                APP.gebcoDatasetId = d.id;
+                projectManager.gebcoDatasetId = d.id;
             } else if (ds.dataSpec === DataSpec.TRACKING_DATA && APP.trackingRenderer) {
                 const hierarchy = APP.trackingRenderer.dataLoader?.getHierarchy() || {};
                 const colors = APP.trackingRenderer.dataLoader?.individualColors || {};
@@ -1152,7 +1152,7 @@ export class AppInitializer {
                     visualization: { visible: true, projection: 'planar' },
                 });
                 projectManager.addDataset(d);
-                APP.trackingDatasetId = d.id;
+                projectManager.trackingDatasetId = d.id;
             } else if (ds.dataSpec === DataSpec.VOLUMETRIC_3D && APP.volumeRenderer) {
                 const d = new Dataset({
                     name: ds.name,
@@ -1161,7 +1161,7 @@ export class AppInitializer {
                     visualization: { visible: true, projection: 'planar' },
                 });
                 projectManager.addDataset(d);
-                APP.volumeDatasetId = d.id;
+                projectManager.volumeDatasetId = d.id;
             }
         }
 

@@ -39,7 +39,7 @@ test.describe('Data Analysis Context Awareness (R4)', () => {
     });
 
     test('Volume dataset → probe ON, MHW OFF, no placeholder', async ({ prismPage: page }) => {
-        await page.evaluate(() => projectManager.setActiveDataset(APP.volumeDatasetId));
+        await page.evaluate(() => projectManager.setActiveDataset(projectManager.volumeDatasetId));
         const v = await readSectionVisibility(page);
         expect(v.probe).toBe(true);
         expect(v.mhw).toBe(false);
@@ -47,7 +47,7 @@ test.describe('Data Analysis Context Awareness (R4)', () => {
     });
 
     test('DEM dataset → probe OFF (deferred), MHW OFF, placeholder shown', async ({ prismPage: page }) => {
-        await page.evaluate(() => projectManager.setActiveDataset(APP.gebcoDatasetId));
+        await page.evaluate(() => projectManager.setActiveDataset(projectManager.gebcoDatasetId));
         const v = await readSectionVisibility(page);
         expect(v.probe).toBe(false);
         expect(v.mhw).toBe(false);
@@ -55,7 +55,7 @@ test.describe('Data Analysis Context Awareness (R4)', () => {
     });
 
     test('Tracking dataset → both OFF, placeholder shown', async ({ prismPage: page }) => {
-        await page.evaluate(() => projectManager.setActiveDataset(APP.trackingDatasetId));
+        await page.evaluate(() => projectManager.setActiveDataset(projectManager.trackingDatasetId));
         const v = await readSectionVisibility(page);
         expect(v.probe).toBe(false);
         expect(v.mhw).toBe(false);
@@ -86,7 +86,7 @@ test.describe('Data Analysis Context Awareness (R4)', () => {
     });
 
     test('R5: Volume → Threshold subfolder hosts the three threshold widgets', async ({ prismPage: page }) => {
-        await page.evaluate(() => projectManager.setActiveDataset(APP.volumeDatasetId));
+        await page.evaluate(() => projectManager.setActiveDataset(projectManager.volumeDatasetId));
         // Threshold rebuild is queueMicrotask'd — give it a tick to settle.
         await page.waitForTimeout(50);
         const state = await page.evaluate(() => {
@@ -114,7 +114,7 @@ test.describe('Data Analysis Context Awareness (R4)', () => {
     test('R5: Threshold widget drives volumeRenderer + emits VALUE_CHANGE (probe clamping)', async ({
         prismPage: page,
     }) => {
-        await page.evaluate(() => projectManager.setActiveDataset(APP.volumeDatasetId));
+        await page.evaluate(() => projectManager.setActiveDataset(projectManager.volumeDatasetId));
         await page.waitForTimeout(50);
         const result = await page.evaluate(async () => {
             // Drive the slider via DOM input event, just like a real user drag.
@@ -142,9 +142,9 @@ test.describe('Data Analysis Context Awareness (R4)', () => {
     });
 
     test('R5: switching to Tracking removes Threshold subfolder', async ({ prismPage: page }) => {
-        await page.evaluate(() => projectManager.setActiveDataset(APP.volumeDatasetId));
+        await page.evaluate(() => projectManager.setActiveDataset(projectManager.volumeDatasetId));
         await page.waitForTimeout(50);
-        await page.evaluate(() => projectManager.setActiveDataset(APP.trackingDatasetId));
+        await page.evaluate(() => projectManager.setActiveDataset(projectManager.trackingDatasetId));
         await page.waitForTimeout(50);
         const state = await page.evaluate(() => {
             const p = APP.dataAnalysisPanel;
@@ -161,13 +161,13 @@ test.describe('Data Analysis Context Awareness (R4)', () => {
 
     test('switching from Volume → Tracking deactivates probe if active', async ({ prismPage: page }) => {
         const result = await page.evaluate(() => {
-            projectManager.setActiveDataset(APP.volumeDatasetId);
+            projectManager.setActiveDataset(projectManager.volumeDatasetId);
             // Force-activate the probe (without simulating button click)
             const p = APP.dataAnalysisPanel;
             if (!p._active) p._toggleProbe();
             const wasActive = p._active;
             // Switch to a non-probe dataset
-            projectManager.setActiveDataset(APP.trackingDatasetId);
+            projectManager.setActiveDataset(projectManager.trackingDatasetId);
             return { wasActive, isActive: p._active };
         });
         expect(result.wasActive).toBe(true);

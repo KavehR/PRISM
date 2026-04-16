@@ -24,11 +24,11 @@ test.describe('App Loads', () => {
 
     test('all 6 datasets registered', async ({ prismPage: page }) => {
         const info = await page.evaluate(() => ({
-            volume: !!APP.volumeDatasetId,
-            tracking: !!APP.trackingDatasetId,
-            gebco: !!APP.gebcoDatasetId,
-            vgg: !!APP.vggDatasetId,
-            coast: !!APP.coastlineDatasetId,
+            volume: !!projectManager.volumeDatasetId,
+            tracking: !!projectManager.trackingDatasetId,
+            gebco: !!projectManager.gebcoDatasetId,
+            vgg: !!projectManager.vggDatasetId,
+            coast: !!projectManager.coastlineDatasetId,
             coastHD: !!APP.coastlineHDDatasetId,
         }));
         expect(info.volume).toBe(true);

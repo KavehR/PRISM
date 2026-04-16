@@ -20,6 +20,22 @@ export class ViewportManager {
     constructor(APP) {
         this.APP = APP;
 
+        // ── Viewport state (previously on APP, now owned here) ──
+        this.sourceRegion = APP.sourceRegion || {
+            offsetX: 0,
+            offsetY: 0,
+            offsetZ: 0,
+            sizeX: 720,
+            sizeY: 360,
+            sizeZ: 29,
+        };
+        this.viewportSize = APP.viewportSize || { x: 720, y: 360, z: 29 };
+        this.fractionalOffsetX = APP.fractionalOffsetX ?? 0.0;
+        this.fractionalOffsetY = APP.fractionalOffsetY ?? 0.0;
+        this.keys = APP.keys || {};
+        this.moveSpeed = APP.moveSpeed ?? 0.5;
+        this._zoomCenter = APP._zoomCenter ?? null;
+
         // Expose coordinate helpers on APP for external access
         APP.xToLon = (x) => this.xToLon(x);
         APP.yToLat = (y) => this.yToLat(y);
@@ -67,10 +83,9 @@ export class ViewportManager {
      * Set viewport from geographic bounds. Resets fractional offsets.
      */
     setViewportFromGeo(lonMin, lonMax, latMin, latMax) {
-        const APP = this.APP;
-        APP.fractionalOffsetX = 0.0;
-        APP.fractionalOffsetY = 0.0;
-        APP._zoomCenter = null; // new viewport resets zoom center
+        this.fractionalOffsetX = 0.0;
+        this.fractionalOffsetY = 0.0;
+        this._zoomCenter = null; // new viewport resets zoom center
 
         const x0 = this.lonToX(lonMin);
         const x1 = this.lonToX(lonMax);
@@ -81,22 +96,22 @@ export class ViewportManager {
         const yMin = Math.min(yTop, yBottom);
         const yMax = Math.max(yTop, yBottom);
 
-        APP.sourceRegion.offsetX = xMin;
-        APP.sourceRegion.offsetY = yMin;
-        APP.sourceRegion.offsetZ = 0;
-        APP.sourceRegion.sizeX = Math.max(1, xMax - xMin);
-        APP.sourceRegion.sizeY = Math.max(1, yMax - yMin);
-        APP.sourceRegion.sizeZ = APP.WORLD_SIZE.z;
+        this.sourceRegion.offsetX = xMin;
+        this.sourceRegion.offsetY = yMin;
+        this.sourceRegion.offsetZ = 0;
+        this.sourceRegion.sizeX = Math.max(1, xMax - xMin);
+        this.sourceRegion.sizeY = Math.max(1, yMax - yMin);
+        this.sourceRegion.sizeZ = this.APP.WORLD_SIZE.z;
 
-        APP.viewportSize.x = APP.sourceRegion.sizeX;
-        APP.viewportSize.y = APP.sourceRegion.sizeY;
-        APP.viewportSize.z = APP.sourceRegion.sizeZ;
+        this.viewportSize.x = this.sourceRegion.sizeX;
+        this.viewportSize.y = this.sourceRegion.sizeY;
+        this.viewportSize.z = this.sourceRegion.sizeZ;
 
         log.info('Viewport set:', {
             lon: [lonMin, lonMax],
             lat: [latMin, latMax],
-            offset: [APP.sourceRegion.offsetX, APP.sourceRegion.offsetY],
-            size: [APP.viewportSize.x, APP.viewportSize.y, APP.viewportSize.z],
+            offset: [this.sourceRegion.offsetX, this.sourceRegion.offsetY],
+            size: [this.viewportSize.x, this.viewportSize.y, this.viewportSize.z],
         });
     }
 
@@ -108,7 +123,7 @@ export class ViewportManager {
         const APP = this.APP;
         if (!APP.worldData) return null;
 
-        const { offsetX, offsetY, offsetZ, sizeX, sizeY, sizeZ } = APP.sourceRegion;
+        const { offsetX, offsetY, offsetZ, sizeX, sizeY, sizeZ } = this.sourceRegion;
         const data = new Float32Array(sizeX * sizeY * sizeZ);
 
         for (let z = 0; z < sizeZ; z++) {
@@ -143,9 +158,9 @@ export class ViewportManager {
 
         APP.volumeTexture = new THREE.Data3DTexture(
             viewportData,
-            APP.viewportSize.x,
-            APP.viewportSize.y,
-            APP.viewportSize.z
+            this.viewportSize.x,
+            this.viewportSize.y,
+            this.viewportSize.z
         );
         APP.volumeTexture.format = THREE.RedFormat;
         APP.volumeTexture.type = THREE.FloatType;
@@ -160,7 +175,7 @@ export class ViewportManager {
         this.updateMeshScale();
         if (this.onViewportChanged) this.onViewportChanged();
 
-        log.info('Texture recreated:', APP.viewportSize);
+        log.info('Texture recreated:', this.viewportSize);
     }
 
     // ====================================================================
@@ -174,10 +189,10 @@ export class ViewportManager {
         const APP = this.APP;
         if (!APP.volumeRenderer || !APP.volumeRenderer.meshPlanar) return;
 
-        const currentLonMin = this.xToLon(APP.sourceRegion.offsetX);
-        const currentLonMax = this.xToLon(APP.sourceRegion.offsetX + APP.sourceRegion.sizeX - 1);
-        const currentLatMax = this.yToLat(APP.sourceRegion.offsetY);
-        const currentLatMin = this.yToLat(APP.sourceRegion.offsetY + APP.sourceRegion.sizeY - 1);
+        const currentLonMin = this.xToLon(this.sourceRegion.offsetX);
+        const currentLonMax = this.xToLon(this.sourceRegion.offsetX + this.sourceRegion.sizeX - 1);
+        const currentLatMax = this.yToLat(this.sourceRegion.offsetY);
+        const currentLatMin = this.yToLat(this.sourceRegion.offsetY + this.sourceRegion.sizeY - 1);
         const lonRangeDeg = currentLonMax - currentLonMin;
         const latRangeDeg = currentLatMax - currentLatMin;
         const geoAspectRatio = lonRangeDeg / latRangeDeg;
@@ -207,20 +222,20 @@ export class ViewportManager {
 
         // Use stored zoom center if available (survives offset clamping),
         // otherwise compute from current viewport. Panning resets this.
-        if (!APP._zoomCenter) {
-            APP._zoomCenter = {
-                x: APP.sourceRegion.offsetX + APP.sourceRegion.sizeX / 2,
-                y: APP.sourceRegion.offsetY + APP.sourceRegion.sizeY / 2,
+        if (!this._zoomCenter) {
+            this._zoomCenter = {
+                x: this.sourceRegion.offsetX + this.sourceRegion.sizeX / 2,
+                y: this.sourceRegion.offsetY + this.sourceRegion.sizeY / 2,
             };
         }
-        const cx = APP._zoomCenter.x;
-        const cy = APP._zoomCenter.y;
+        const cx = this._zoomCenter.x;
+        const cy = this._zoomCenter.y;
 
         // Preserve current aspect ratio through zoom
-        const aspect = APP.sourceRegion.sizeX / APP.sourceRegion.sizeY;
+        const aspect = this.sourceRegion.sizeX / this.sourceRegion.sizeY;
 
-        let newSizeX = Math.round(APP.sourceRegion.sizeX * factor);
-        let newSizeY = Math.round(APP.sourceRegion.sizeY * factor);
+        let newSizeX = Math.round(this.sourceRegion.sizeX * factor);
+        let newSizeY = Math.round(this.sourceRegion.sizeY * factor);
 
         // Clamp both axes
         newSizeX = Math.max(8, Math.min(APP.WORLD_SIZE.x, newSizeX));
@@ -243,15 +258,15 @@ export class ViewportManager {
         newOffsetX = Math.max(0, Math.min(APP.WORLD_SIZE.x - newSizeX, newOffsetX));
         newOffsetY = Math.max(0, Math.min(APP.WORLD_SIZE.y - newSizeY, newOffsetY));
 
-        APP.sourceRegion.offsetX = newOffsetX;
-        APP.sourceRegion.offsetY = newOffsetY;
-        APP.sourceRegion.sizeX = newSizeX;
-        APP.sourceRegion.sizeY = newSizeY;
-        APP.viewportSize.x = newSizeX;
-        APP.viewportSize.y = newSizeY;
+        this.sourceRegion.offsetX = newOffsetX;
+        this.sourceRegion.offsetY = newOffsetY;
+        this.sourceRegion.sizeX = newSizeX;
+        this.sourceRegion.sizeY = newSizeY;
+        this.viewportSize.x = newSizeX;
+        this.viewportSize.y = newSizeY;
 
-        APP.fractionalOffsetX = 0;
-        APP.fractionalOffsetY = 0;
+        this.fractionalOffsetX = 0;
+        this.fractionalOffsetY = 0;
 
         log.info('Zoom applied:', { factor, size: [newSizeX, newSizeY], aspect: aspect.toFixed(2) });
     }
@@ -270,10 +285,10 @@ export class ViewportManager {
             const tag = document.activeElement?.tagName;
             if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || document.activeElement?.isContentEditable)
                 return;
-            this.APP.keys[e.key] = true;
+            this.keys[e.key] = true;
         });
         document.addEventListener('keyup', (e) => {
-            this.APP.keys[e.key] = false;
+            this.keys[e.key] = false;
         });
     }
 
@@ -286,55 +301,55 @@ export class ViewportManager {
         const APP = this.APP;
         let needsUpdate = false;
 
-        if (APP.keys['ArrowRight']) {
-            APP.fractionalOffsetX += APP.moveSpeed;
-            APP.keys['ArrowRight'] = false;
-            APP._zoomCenter = null; // panning resets zoom center
+        if (this.keys['ArrowRight']) {
+            this.fractionalOffsetX += this.moveSpeed;
+            this.keys['ArrowRight'] = false;
+            this._zoomCenter = null; // panning resets zoom center
         }
-        if (APP.keys['ArrowLeft']) {
-            APP.fractionalOffsetX -= APP.moveSpeed;
-            APP.keys['ArrowLeft'] = false;
-            APP._zoomCenter = null;
+        if (this.keys['ArrowLeft']) {
+            this.fractionalOffsetX -= this.moveSpeed;
+            this.keys['ArrowLeft'] = false;
+            this._zoomCenter = null;
         }
-        if (APP.keys['ArrowUp']) {
-            APP.fractionalOffsetY += APP.moveSpeed;
-            APP.keys['ArrowUp'] = false;
-            APP._zoomCenter = null;
+        if (this.keys['ArrowUp']) {
+            this.fractionalOffsetY += this.moveSpeed;
+            this.keys['ArrowUp'] = false;
+            this._zoomCenter = null;
         }
-        if (APP.keys['ArrowDown']) {
-            APP.fractionalOffsetY -= APP.moveSpeed;
-            APP.keys['ArrowDown'] = false;
-            APP._zoomCenter = null;
+        if (this.keys['ArrowDown']) {
+            this.fractionalOffsetY -= this.moveSpeed;
+            this.keys['ArrowDown'] = false;
+            this._zoomCenter = null;
         }
 
-        if (Math.abs(APP.fractionalOffsetX) >= 1.0) {
-            const integerOffset = Math.floor(Math.abs(APP.fractionalOffsetX)) * Math.sign(APP.fractionalOffsetX);
-            APP.sourceRegion.offsetX = Math.max(
+        if (Math.abs(this.fractionalOffsetX) >= 1.0) {
+            const integerOffset = Math.floor(Math.abs(this.fractionalOffsetX)) * Math.sign(this.fractionalOffsetX);
+            this.sourceRegion.offsetX = Math.max(
                 0,
-                Math.min(APP.WORLD_SIZE.x - APP.sourceRegion.sizeX, APP.sourceRegion.offsetX + integerOffset)
+                Math.min(APP.WORLD_SIZE.x - this.sourceRegion.sizeX, this.sourceRegion.offsetX + integerOffset)
             );
-            APP.fractionalOffsetX -= integerOffset;
+            this.fractionalOffsetX -= integerOffset;
             needsUpdate = true;
         }
 
-        if (Math.abs(APP.fractionalOffsetY) >= 1.0) {
-            const integerOffset = Math.floor(Math.abs(APP.fractionalOffsetY)) * Math.sign(APP.fractionalOffsetY);
-            APP.sourceRegion.offsetY = Math.max(
+        if (Math.abs(this.fractionalOffsetY) >= 1.0) {
+            const integerOffset = Math.floor(Math.abs(this.fractionalOffsetY)) * Math.sign(this.fractionalOffsetY);
+            this.sourceRegion.offsetY = Math.max(
                 0,
-                Math.min(APP.WORLD_SIZE.y - APP.sourceRegion.sizeY, APP.sourceRegion.offsetY + integerOffset)
+                Math.min(APP.WORLD_SIZE.y - this.sourceRegion.sizeY, this.sourceRegion.offsetY + integerOffset)
             );
-            APP.fractionalOffsetY -= integerOffset;
+            this.fractionalOffsetY -= integerOffset;
             needsUpdate = true;
         }
 
-        if (APP.keys['+'] || APP.keys['='] || APP.keys['NumpadAdd']) {
+        if (this.keys['+'] || this.keys['='] || this.keys['NumpadAdd']) {
             this.zoomViewport(0.8);
-            APP.keys['+'] = APP.keys['='] = APP.keys['NumpadAdd'] = false;
+            this.keys['+'] = this.keys['='] = this.keys['NumpadAdd'] = false;
             needsUpdate = true;
         }
-        if (APP.keys['-'] || APP.keys['_'] || APP.keys['NumpadSubtract']) {
+        if (this.keys['-'] || this.keys['_'] || this.keys['NumpadSubtract']) {
             this.zoomViewport(1.25);
-            APP.keys['-'] = APP.keys['_'] = APP.keys['NumpadSubtract'] = false;
+            this.keys['-'] = this.keys['_'] = this.keys['NumpadSubtract'] = false;
             needsUpdate = true;
         }
 

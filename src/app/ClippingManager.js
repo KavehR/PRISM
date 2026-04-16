@@ -109,10 +109,10 @@ export class ClippingManager {
         const clip = APP.clipping;
 
         if (APP.currentProjection === 'planar') {
-            const lonMin = this.vm.xToLon(APP.sourceRegion.offsetX);
-            const lonMax = this.vm.xToLon(APP.sourceRegion.offsetX + APP.sourceRegion.sizeX - 1);
-            const latMax = this.vm.yToLat(APP.sourceRegion.offsetY);
-            const latMin = this.vm.yToLat(APP.sourceRegion.offsetY + APP.sourceRegion.sizeY - 1);
+            const lonMin = this.vm.xToLon(this.vm.sourceRegion.offsetX);
+            const lonMax = this.vm.xToLon(this.vm.sourceRegion.offsetX + this.vm.sourceRegion.sizeX - 1);
+            const latMax = this.vm.yToLat(this.vm.sourceRegion.offsetY);
+            const latMin = this.vm.yToLat(this.vm.sourceRegion.offsetY + this.vm.sourceRegion.sizeY - 1);
 
             clip.values[0] = Math.max(0, Math.min(1, (clip.west - lonMin) / (lonMax - lonMin)));
             clip.values[3] = Math.max(0, Math.min(1, (clip.east - lonMin) / (lonMax - lonMin)));
@@ -191,10 +191,10 @@ export class ClippingManager {
     _geoToNormalized(state) {
         const APP = this.APP;
         if (APP.currentProjection === 'planar') {
-            const lonMin = this.vm.xToLon(APP.sourceRegion.offsetX);
-            const lonMax = this.vm.xToLon(APP.sourceRegion.offsetX + APP.sourceRegion.sizeX - 1);
-            const latMax = this.vm.yToLat(APP.sourceRegion.offsetY);
-            const latMin = this.vm.yToLat(APP.sourceRegion.offsetY + APP.sourceRegion.sizeY - 1);
+            const lonMin = this.vm.xToLon(this.vm.sourceRegion.offsetX);
+            const lonMax = this.vm.xToLon(this.vm.sourceRegion.offsetX + this.vm.sourceRegion.sizeX - 1);
+            const latMax = this.vm.yToLat(this.vm.sourceRegion.offsetY);
+            const latMin = this.vm.yToLat(this.vm.sourceRegion.offsetY + this.vm.sourceRegion.sizeY - 1);
             state.values[0] = Math.max(0, Math.min(1, (state.west - lonMin) / (lonMax - lonMin)));
             state.values[3] = Math.max(0, Math.min(1, (state.east - lonMin) / (lonMax - lonMin)));
             state.values[1] = Math.max(0, Math.min(1, (latMax - state.north) / (latMax - latMin)));
@@ -225,13 +225,13 @@ export class ClippingManager {
             { id: c.followerId, state: c.stateB },
         ];
         for (const { id, state } of pairs) {
-            if (id === APP.volumeDatasetId && APP.volumeRenderer) {
+            if (id === APP.projectManager?.volumeDatasetId && APP.volumeRenderer) {
                 const v = APP.clipping.enableVolume ? state.values : NO_CLIP;
                 [APP.volumeRenderer.materialPlanar, APP.volumeRenderer.materialSpherical].forEach((mat) => {
                     if (mat?.uniforms?.clippingValues) mat.uniforms.clippingValues.value = v;
                 });
             }
-            if (id === APP.gebcoDatasetId && APP.demRendererGEBCO) {
+            if (id === APP.projectManager?.gebcoDatasetId && APP.demRendererGEBCO) {
                 APP.demRendererGEBCO.setGeoClipping({
                     west: state.userWest,
                     east: state.userEast,
@@ -239,7 +239,7 @@ export class ClippingManager {
                     north: state.userNorth,
                 });
             }
-            if (id === APP.vggDatasetId && APP.demRendererVGG) {
+            if (id === APP.projectManager?.vggDatasetId && APP.demRendererVGG) {
                 APP.demRendererVGG.setGeoClipping({
                     west: state.userWest,
                     east: state.userEast,
@@ -435,10 +435,10 @@ export class ClippingManager {
         const APP = this.APP;
         if (APP.currentProjection !== 'planar') return;
 
-        const lonMin = this.vm.xToLon(APP.sourceRegion.offsetX);
-        const lonMax = this.vm.xToLon(APP.sourceRegion.offsetX + APP.sourceRegion.sizeX - 1);
-        const latMax = this.vm.yToLat(APP.sourceRegion.offsetY);
-        const latMin = this.vm.yToLat(APP.sourceRegion.offsetY + APP.sourceRegion.sizeY - 1);
+        const lonMin = this.vm.xToLon(this.vm.sourceRegion.offsetX);
+        const lonMax = this.vm.xToLon(this.vm.sourceRegion.offsetX + this.vm.sourceRegion.sizeX - 1);
+        const latMax = this.vm.yToLat(this.vm.sourceRegion.offsetY);
+        const latMin = this.vm.yToLat(this.vm.sourceRegion.offsetY + this.vm.sourceRegion.sizeY - 1);
 
         APP.clipping.west = lonMin;
         APP.clipping.east = lonMax;
@@ -529,10 +529,10 @@ export class ClippingManager {
 
     syncSphericalFromPlanarViewport() {
         const APP = this.APP;
-        const lonMin = this.vm.xToLon(APP.sourceRegion.offsetX);
-        const lonMax = this.vm.xToLon(APP.sourceRegion.offsetX + APP.sourceRegion.sizeX - 1);
-        const latMax = this.vm.yToLat(APP.sourceRegion.offsetY);
-        const latMin = this.vm.yToLat(APP.sourceRegion.offsetY + APP.sourceRegion.sizeY - 1);
+        const lonMin = this.vm.xToLon(this.vm.sourceRegion.offsetX);
+        const lonMax = this.vm.xToLon(this.vm.sourceRegion.offsetX + this.vm.sourceRegion.sizeX - 1);
+        const latMax = this.vm.yToLat(this.vm.sourceRegion.offsetY);
+        const latMin = this.vm.yToLat(this.vm.sourceRegion.offsetY + this.vm.sourceRegion.sizeY - 1);
 
         const cache = APP.projectionCache.spherical;
         cache.clippingWest = Math.max(-180, Math.min(180, lonMin));
@@ -579,15 +579,15 @@ export class ClippingManager {
             const activeId =
                 APP.projectManager?.activeDatasetId ??
                 (typeof projectManager !== 'undefined' ? projectManager.activeDatasetId : null);
-            if (activeId === APP.volumeDatasetId) {
+            if (activeId === APP.projectManager?.volumeDatasetId) {
                 clip.enableVolume = checked;
-            } else if (activeId === APP.gebcoDatasetId) {
+            } else if (activeId === APP.projectManager?.gebcoDatasetId) {
                 clip.enableGEBCO = checked;
                 if (APP.demRendererGEBCO?.setGeoClippingEnabled) APP.demRendererGEBCO.setGeoClippingEnabled(checked);
-            } else if (activeId === APP.vggDatasetId) {
+            } else if (activeId === APP.projectManager?.vggDatasetId) {
                 clip.enableVGG = checked;
                 if (APP.demRendererVGG?.setGeoClippingEnabled) APP.demRendererVGG.setGeoClippingEnabled(checked);
-            } else if (activeId === APP.coastlineDatasetId) {
+            } else if (activeId === APP.projectManager?.coastlineDatasetId) {
                 clip.enableCoastlines = checked;
             }
             self.updateUniforms();

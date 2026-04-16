@@ -24,8 +24,8 @@ async function bootWithSpector(page) {
         () =>
             typeof APP !== 'undefined' &&
             APP.controlPanel != null &&
-            APP.volumeDatasetId != null &&
-            APP.gebcoDatasetId != null,
+            projectManager.volumeDatasetId != null &&
+            projectManager.gebcoDatasetId != null,
         { timeout: 30000 }
     );
     await page.addScriptTag({ url: SPECTOR_URL });

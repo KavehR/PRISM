@@ -56,6 +56,13 @@ class ProjectManager {
         this.activeGroupId = null;
         this.activeGroupChildren = [];
 
+        // Well-known dataset IDs (set once during init, cleared on newProject)
+        this.volumeDatasetId = null;
+        this.coastlineDatasetId = null;
+        this.gebcoDatasetId = null;
+        this.vggDatasetId = null;
+        this.trackingDatasetId = null;
+
         // Project file path (null for unsaved projects)
         this.filePath = null;
 
@@ -110,6 +117,11 @@ class ProjectManager {
         this.activeDatasetId = null;
         this.activeGroupId = null;
         this.activeGroupChildren = [];
+        this.volumeDatasetId = null;
+        this.coastlineDatasetId = null;
+        this.gebcoDatasetId = null;
+        this.vggDatasetId = null;
+        this.trackingDatasetId = null;
         this.filePath = null;
         this.isDirty = false;
 

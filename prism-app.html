@@ -333,6 +333,7 @@
         const APP = window.APP;
         // Expose projectManager globally for testing/debugging
         window.projectManager = projectManager;
+        APP.projectManager = projectManager;
         // ──────────────────────────────────────────────────────────────
         // APP object — central state container.
         //
@@ -340,6 +341,11 @@
         //   [REF]   Stable reference, set once during init (scene, renderer, panels)
         //   [STATE] Mutable runtime state, changed by user actions / data loads
         //   [CONST] Immutable constants (world size, data extents)
+        //
+        // EXTRACTED STATE (M6 Phase 2):
+        //   Dataset IDs → projectManager.{volume,coastline,gebco,vgg,tracking}DatasetId
+        //   Viewport    → viewportManager.{sourceRegion,viewportSize,fractionalOffset*,keys,moveSpeed}
+        //   APP.projectManager and APP.viewportManager hold stable [REF] to these managers.
         //
         // Methods are added later via APP.foo = () => {...} throughout init.
         // See AUDIT_REPORT.md M6 for full refactoring roadmap.
@@ -374,13 +380,6 @@
             // ── [REF] Data infrastructure (set once) ──
             dataLoader: new VolumetricDataLoader(),
 
-            // ── [STATE] Dataset IDs (managed by ProjectManager, cached here for fast access) ──
-            volumeDatasetId: null,
-            coastlineDatasetId: null,
-            gebcoDatasetId: null,
-            vggDatasetId: null,
-            trackingDatasetId: null,
-
             // ── [STATE] Volume data & textures (change on import/viewport) ──
             worldData: null,
             volumeData: null,
@@ -392,14 +391,6 @@
             running: false,
             frameCount: 0,
             lastFpsUpdate: 0,
-
-            // ── [STATE] Viewport / navigation (change on pan/zoom) ──
-            sourceRegion: { offsetX: 0, offsetY: 0, offsetZ: 0, sizeX: 720, sizeY: 360, sizeZ: 29 },
-            viewportSize: { x: 720, y: 360, z: 29 },
-            fractionalOffsetX: 0.0,
-            fractionalOffsetY: 0.0,
-            keys: {},
-            moveSpeed: 0.5,
 
             // ── [STATE] Threshold / gradient (change via control panel) ──
             rangeMin: 0.1,
@@ -611,7 +602,7 @@
 
         /** Return the 3D world-space center of a dataset's mesh, or null */
         function _getDataset3DCenter(datasetId) {
-            if (datasetId === APP.volumeDatasetId) {
+            if (datasetId === projectManager.volumeDatasetId) {
                 const m = APP.volumeRenderer?.meshPlanar;
                 return m ? new THREE.Vector3().setFromMatrixPosition(m.matrixWorld) : null;
             }
@@ -630,7 +621,7 @@
             if (tsRenderer.stations[datasetId]?.mesh) {
                 return tsRenderer.stations[datasetId].mesh.position.clone();
             }
-            if (datasetId === APP.trackingDatasetId) {
+            if (datasetId === projectManager.trackingDatasetId) {
                 const tr = APP.trackingRenderer;
                 if (tr?._positionMesh) return new THREE.Vector3().setFromMatrixPosition(tr._positionMesh.matrixWorld);
                 return new THREE.Vector3(0, 0.25, 0);
@@ -641,7 +632,7 @@
 
         /** Return approximate 3D world-space bounding radius of a dataset */
         function _getDataset3DRadius(datasetId) {
-            if (datasetId === APP.volumeDatasetId) {
+            if (datasetId === projectManager.volumeDatasetId) {
                 const m = APP.volumeRenderer?.meshPlanar;
                 if (!m) return 0.5;
                 return Math.max(m.scale.x, m.scale.y, m.scale.z) * 0.5;
@@ -741,7 +732,7 @@
                 }
                 return { label: `S-104 Water Level — ${_s104Layers.length} layer(s)`, bounds: { west: w, east: e, south: s, north: n } };
             }
-            if (datasetId === APP.trackingDatasetId) {
+            if (datasetId === projectManager.trackingDatasetId) {
                 // Full Yelkouan campaign: Adriatic + Tunisia coast (W) to Black Sea + Levantine basin (E)
                 return { label: 'Yelkouan Tracking', bounds: { west: 10, east: 42, south: 30, north: 47 } };
             }
@@ -1567,7 +1558,7 @@
             }
 
             // Yelkouan Tracking
-            if (dataset.id === APP.trackingDatasetId) {
+            if (dataset.id === projectManager.trackingDatasetId) {
                 const tr = dataset.trackingMetadata?.timeRange;
                 if (tr?.max > 0) APP.timelinePanel.setTimeRange(tr);
                 APP.timelinePanel.setTitle('Timeline: Yelkouan Tracking');
@@ -1801,9 +1792,9 @@
                 // Extract viewport data for initial display
                 const viewportData = extractViewportData();
                 const dims = {
-                    x: APP.viewportSize.x,
-                    y: APP.viewportSize.y,
-                    z: APP.viewportSize.z
+                    x: viewportManager.viewportSize.x,
+                    y: viewportManager.viewportSize.y,
+                    z: viewportManager.viewportSize.z
                 };
                 log.info('Viewport dimensions:', dims);
 
@@ -1875,7 +1866,7 @@
                     APP.coastlineRenderer.setVisible(true);
 
                     // Sync coastline Dataset visibility
-                    const coastlineDataset = projectManager.getDataset(APP.coastlineDatasetId);
+                    const coastlineDataset = projectManager.getDataset(projectManager.coastlineDatasetId);
                     if (coastlineDataset) {
                         coastlineDataset.visualization.visible = true;
                     }
@@ -1942,7 +1933,7 @@
 
                 // Add to project
                 projectManager.addDataset(volumeDataset);
-                APP.volumeDatasetId = volumeDataset.id;
+                projectManager.volumeDatasetId = volumeDataset.id;
                 projectManager.setProjectName('UU-P07 Sample');
 
                 // Make volume the active dataset so controls are built on load.
@@ -1973,6 +1964,7 @@
         // VIEWPORT MANAGER (shared module — used by prism-app and spin-offs)
         // ====================================================================
         const viewportManager = new ViewportManager(APP);
+        APP.viewportManager = viewportManager;
         const clippingManager = new ClippingManager(APP, viewportManager);
         APP.clippingManager = clippingManager;
         const gradientManager = new GradientManager(APP);
@@ -2480,7 +2472,7 @@
                 });
 
                 projectManager.addDataset(coastlineDataset);
-                APP.coastlineDatasetId = coastlineDataset.id;
+                projectManager.coastlineDatasetId = coastlineDataset.id;
                 log.info('Coastlines Dataset created:', coastlineDataset.id);
             }
 
@@ -2672,7 +2664,7 @@
 
                     APP.volumeRenderer.setProjection(mode);
                     // Set mesh visibility respecting the dataset's current visibility state
-                    const volDataset = projectManager.getDataset(APP.volumeDatasetId);
+                    const volDataset = projectManager.getDataset(projectManager.volumeDatasetId);
                     const volVisible = volDataset ? volDataset.visualization.visible : true;
                     if (APP.volumeRenderer.meshPlanar) {
                         APP.volumeRenderer.meshPlanar.visible = volVisible && mode === 'planar';
@@ -3613,7 +3605,7 @@
                 }
             });
             projectManager.addDataset(gebcoDataset);
-            APP.gebcoDatasetId = gebcoDataset.id;
+            projectManager.gebcoDatasetId = gebcoDataset.id;
             log.info('GEBCO_2024 Dataset created:', gebcoDataset.id);
 
             // Create SWOT - VGGA 2025 Dataset (formerly vgg_smooth_Oct16)
@@ -3635,7 +3627,7 @@
                 }
             });
             projectManager.addDataset(vggDataset);
-            APP.vggDatasetId = vggDataset.id;
+            projectManager.vggDatasetId = vggDataset.id;
             log.info('vgg_smooth_Oct16 Dataset created:', vggDataset.id);
 
             // Create Yelkouan Tracking Dataset with hierarchy
@@ -3663,7 +3655,7 @@
                 }
             });
             projectManager.addDataset(trackingDataset);
-            APP.trackingDatasetId = trackingDataset.id;
+            projectManager.trackingDatasetId = trackingDataset.id;
             log.info('Yelkouan Tracking Dataset created:', trackingDataset.id);
         }
 
@@ -3815,13 +3807,13 @@
             // Listen for dataset visibility changes
             eventBus.on(DatasetEvents.VISIBILITY_CHANGED, ({ datasetId, visible }) => {
                 // Handle UU-P07 Volume visibility
-                if (datasetId === APP.volumeDatasetId && APP.volumeRenderer) {
+                if (datasetId === projectManager.volumeDatasetId && APP.volumeRenderer) {
                     APP.volumeRenderer.setDatasetVisible(visible);
                     log.info('UU-P07 Volume visibility changed:', visible);
                 }
 
                 // Handle Coastlines visibility
-                if (datasetId === APP.coastlineDatasetId && APP.coastlineRenderer) {
+                if (datasetId === projectManager.coastlineDatasetId && APP.coastlineRenderer) {
                     APP.coastlineRenderer.setVisible(visible);
                     log.info('Coastlines visibility changed:', visible);
                 }
@@ -3833,21 +3825,21 @@
                 }
 
                 // Handle GEBCO_2024 DEM visibility
-                if (datasetId === APP.gebcoDatasetId && APP.demRendererGEBCO) {
+                if (datasetId === projectManager.gebcoDatasetId && APP.demRendererGEBCO) {
                     APP.demRendererGEBCO.setVisible(visible);
                     if (visible && APP.currentProjection !== 'spherical') APP.demRendererGEBCO.renderTiles();
                     log.info('GEBCO_2024 visibility changed:', visible);
                 }
 
                 // Handle vgg_smooth_Oct16 DEM visibility
-                if (datasetId === APP.vggDatasetId && APP.demRendererVGG) {
+                if (datasetId === projectManager.vggDatasetId && APP.demRendererVGG) {
                     APP.demRendererVGG.setVisible(visible);
                     if (visible && APP.currentProjection !== 'spherical') APP.demRendererVGG.renderTiles();
                     log.info('vgg_smooth_Oct16 visibility changed:', visible);
                 }
 
                 // Handle Yelkouan Tracking visibility
-                if (datasetId === APP.trackingDatasetId && APP.trackingRenderer) {
+                if (datasetId === projectManager.trackingDatasetId && APP.trackingRenderer) {
                     if (APP.trackingRenderer.root) {
                         APP.trackingRenderer.root.visible = visible;
                     }
@@ -3973,12 +3965,12 @@
             eventBus.on('dataset:render-order', ({ orderedIds }) => {
                 // Map dataset IDs to their Three.js root objects
                 const idToRoot = {};
-                if (APP.volumeDatasetId && APP.volumeRenderer?.root) idToRoot[APP.volumeDatasetId] = APP.volumeRenderer.root;
-                if (APP.coastlineDatasetId && APP.coastlineRenderer?.root) idToRoot[APP.coastlineDatasetId] = APP.coastlineRenderer.root;
+                if (projectManager.volumeDatasetId && APP.volumeRenderer?.root) idToRoot[projectManager.volumeDatasetId] = APP.volumeRenderer.root;
+                if (projectManager.coastlineDatasetId && APP.coastlineRenderer?.root) idToRoot[projectManager.coastlineDatasetId] = APP.coastlineRenderer.root;
                 if (APP.coastlineHDDatasetId && APP.coastlineTileRenderer?.root) idToRoot[APP.coastlineHDDatasetId] = APP.coastlineTileRenderer.root;
-                if (APP.gebcoDatasetId && APP.demRendererGEBCO?.root) idToRoot[APP.gebcoDatasetId] = APP.demRendererGEBCO.root;
-                if (APP.vggDatasetId && APP.demRendererVGG?.root) idToRoot[APP.vggDatasetId] = APP.demRendererVGG.root;
-                if (APP.trackingDatasetId && APP.trackingRenderer?.root) idToRoot[APP.trackingDatasetId] = APP.trackingRenderer.root;
+                if (projectManager.gebcoDatasetId && APP.demRendererGEBCO?.root) idToRoot[projectManager.gebcoDatasetId] = APP.demRendererGEBCO.root;
+                if (projectManager.vggDatasetId && APP.demRendererVGG?.root) idToRoot[projectManager.vggDatasetId] = APP.demRendererVGG.root;
+                if (projectManager.trackingDatasetId && APP.trackingRenderer?.root) idToRoot[projectManager.trackingDatasetId] = APP.trackingRenderer.root;
                 // S-111 layers (all share same dataset ID)
                 if (APP.s111DatasetId) {
                     idToRoot[APP.s111DatasetId] = { _s111: true };
@@ -4044,7 +4036,7 @@
                     });
 
                     projectManager.addDataset(coastlineDataset);
-                    APP.coastlineDatasetId = coastlineDataset.id;
+                    projectManager.coastlineDatasetId = coastlineDataset.id;
                     log.info('Coastlines Dataset re-created:', coastlineDataset.id);
                 }
 
@@ -4110,7 +4102,7 @@
                     APP.coastlineTileRenderer.setProjection(APP.volumeRenderer.projection || 'planar');
 
                     // Sync coastline Dataset visibility
-                    const coastlineDataset = projectManager.getDataset(APP.coastlineDatasetId);
+                    const coastlineDataset = projectManager.getDataset(projectManager.coastlineDatasetId);
                     if (coastlineDataset) {
                         coastlineDataset.visualization.visible = true;
                     }
@@ -4431,10 +4423,10 @@
          */
         window.recenterDEM = function() {
             // Get current viewport bounds
-            const lonMin = xToLon(APP.sourceRegion.offsetX);
-            const lonMax = xToLon(APP.sourceRegion.offsetX + APP.sourceRegion.sizeX - 1);
-            const latMax = yToLat(APP.sourceRegion.offsetY);
-            const latMin = yToLat(APP.sourceRegion.offsetY + APP.sourceRegion.sizeY - 1);
+            const lonMin = xToLon(viewportManager.sourceRegion.offsetX);
+            const lonMax = xToLon(viewportManager.sourceRegion.offsetX + viewportManager.sourceRegion.sizeX - 1);
+            const latMax = yToLat(viewportManager.sourceRegion.offsetY);
+            const latMin = yToLat(viewportManager.sourceRegion.offsetY + viewportManager.sourceRegion.sizeY - 1);
 
             const viewportCenterLon = (lonMin + lonMax) / 2;
             const viewportCenterLat = (latMin + latMax) / 2;

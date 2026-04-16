@@ -218,7 +218,7 @@ export class GradientManager {
             fullMax = 400,
             unit = 'K';
         const pm = APP.projectManager;
-        const volId = APP.volumeDatasetId;
+        const volId = pm?.volumeDatasetId;
         if (pm && volId) {
             const ds = pm.getDataset(volId);
             const vr = ds?.dataMetadata?.valueRange;

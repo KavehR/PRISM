@@ -63,7 +63,7 @@ function sampleGradient(gradientTexture, t) {
  */
 function getVolumeUnitInfo(APP) {
     const pm = APP.projectManager;
-    const id = APP.volumeDatasetId;
+    const id = pm?.volumeDatasetId;
     if (pm && id) {
         const ds = pm.getDataset(id);
         const meta = ds?.dataMetadata;
@@ -1005,7 +1005,7 @@ export class DataAnalysisPanel {
         const u = local.x + 0.5,
             v = local.y + 0.5,
             w = local.z + 0.5;
-        const sr = APP.sourceRegion;
+        const sr = APP.viewportManager?.sourceRegion;
         if (!sr || !APP.xToLon) return { lon: 0, lat: 0, depthKm: 0 };
         const lonMin = APP.xToLon(sr.offsetX);
         const lonMax = APP.xToLon(sr.offsetX + sr.sizeX - 1);

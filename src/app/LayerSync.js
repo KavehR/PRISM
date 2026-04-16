@@ -31,10 +31,10 @@ export class LayerSync {
      */
     _computeViewportScale() {
         const APP = this.APP;
-        const lonMin = this.vm.xToLon(APP.sourceRegion.offsetX);
-        const lonMax = this.vm.xToLon(APP.sourceRegion.offsetX + APP.sourceRegion.sizeX - 1);
-        const latMax = this.vm.yToLat(APP.sourceRegion.offsetY);
-        const latMin = this.vm.yToLat(APP.sourceRegion.offsetY + APP.sourceRegion.sizeY - 1);
+        const lonMin = this.vm.xToLon(this.vm.sourceRegion.offsetX);
+        const lonMax = this.vm.xToLon(this.vm.sourceRegion.offsetX + this.vm.sourceRegion.sizeX - 1);
+        const latMax = this.vm.yToLat(this.vm.sourceRegion.offsetY);
+        const latMin = this.vm.yToLat(this.vm.sourceRegion.offsetY + this.vm.sourceRegion.sizeY - 1);
         const lonRange = lonMax - lonMin;
         const latRange = latMax - latMin;
         const geoAR = lonRange / latRange;

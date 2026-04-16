@@ -124,7 +124,7 @@ test.describe('Camera Stability — No-Move Actions', () => {
         const before = await getCameraState(page);
 
         await page.evaluate(() => {
-            const ds = projectManager.getDataset(APP.volumeDatasetId);
+            const ds = projectManager.getDataset(projectManager.volumeDatasetId);
             if (ds) ds.setVisible(false);
         });
         await page.waitForTimeout(100);
@@ -137,7 +137,7 @@ test.describe('Camera Stability — No-Move Actions', () => {
 
         // Restore visibility
         await page.evaluate(() => {
-            const ds = projectManager.getDataset(APP.volumeDatasetId);
+            const ds = projectManager.getDataset(projectManager.volumeDatasetId);
             if (ds) ds.setVisible(true);
         });
         await page.waitForTimeout(100);
@@ -153,7 +153,7 @@ test.describe('Camera Stability — No-Move Actions', () => {
         const before = await getCameraState(page);
 
         await page.evaluate(() => {
-            const ds = projectManager.getDataset(APP.gebcoDatasetId);
+            const ds = projectManager.getDataset(projectManager.gebcoDatasetId);
             if (ds) ds.setVisible(false);
         });
         await page.waitForTimeout(100);
@@ -164,7 +164,7 @@ test.describe('Camera Stability — No-Move Actions', () => {
 
         // Restore
         await page.evaluate(() => {
-            const ds = projectManager.getDataset(APP.gebcoDatasetId);
+            const ds = projectManager.getDataset(projectManager.gebcoDatasetId);
             if (ds) ds.setVisible(true);
         });
     });
@@ -173,7 +173,7 @@ test.describe('Camera Stability — No-Move Actions', () => {
         const before = await getCameraState(page);
 
         await page.evaluate(() => {
-            const ds = projectManager.getDataset(APP.trackingDatasetId);
+            const ds = projectManager.getDataset(projectManager.trackingDatasetId);
             if (ds) ds.setVisible(false);
         });
         await page.waitForTimeout(100);
@@ -184,7 +184,7 @@ test.describe('Camera Stability — No-Move Actions', () => {
 
         // Restore
         await page.evaluate(() => {
-            const ds = projectManager.getDataset(APP.trackingDatasetId);
+            const ds = projectManager.getDataset(projectManager.trackingDatasetId);
             if (ds) ds.setVisible(true);
         });
     });
@@ -271,7 +271,7 @@ test.describe('Camera Transitions — Smooth, Not Instant', () => {
         const before = await getCameraState(page);
 
         // Switch active dataset — camera must stay put
-        await page.evaluate(() => projectManager.setActiveDataset(APP.trackingDatasetId));
+        await page.evaluate(() => projectManager.setActiveDataset(projectManager.trackingDatasetId));
         await page.waitForTimeout(500);
         const after = await getCameraState(page);
 
