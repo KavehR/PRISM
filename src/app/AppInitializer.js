@@ -1021,6 +1021,43 @@ export class AppInitializer {
     }
 
     // ====================================================================
+    // OPTIONAL PANELS (Data Analysis, History, Performance Monitor)
+    // ====================================================================
+
+    async initDataAnalysisPanel() {
+        const APP = this.APP;
+        const { DataAnalysisPanel } = await import('../ui/panels/DataAnalysisPanel.js');
+        APP.dataAnalysisPanel = new DataAnalysisPanel(document.body, { APP });
+        if (APP.dockManager) {
+            APP.dataAnalysisPanel._dockManager = APP.dockManager;
+            APP.dockManager.registerPanel(APP.dataAnalysisPanel);
+            applyDockableBehavior(APP.dataAnalysisPanel, APP.dockManager);
+        }
+        log.info('DataAnalysisPanel initialized');
+    }
+
+    async initHistoryPanel() {
+        const APP = this.APP;
+        const { HistoryPanel } = await import('../ui/panels/HistoryPanel.js');
+        APP.historyPanel = new HistoryPanel(document.body);
+        log.info('HistoryPanel initialized');
+    }
+
+    async initPerformanceMonitor() {
+        const APP = this.APP;
+        const { PerformanceMonitor } = await import('../ui/components/PerformanceMonitor.js');
+        APP.perfMonitor = new PerformanceMonitor({ position: 'top-right', mode: 'all' });
+        APP.perfMonitor.mount(document.body);
+        APP.perfMonitor.hide();
+        if (APP.dockManager) {
+            APP.perfMonitor._dockManager = APP.dockManager;
+            APP.dockManager.registerPanel(APP.perfMonitor);
+            applyDockableBehavior(APP.perfMonitor, APP.dockManager);
+        }
+        log.info('PerformanceMonitor initialized');
+    }
+
+    // ====================================================================
     // MENU HANDLERS
     // ====================================================================
 
@@ -1047,6 +1084,15 @@ export class AppInitializer {
                         break;
                     case 'window:gradient':
                         if (this.APP.restoreVolumeGradient) this.APP.restoreVolumeGradient();
+                        break;
+                    case 'window:performance':
+                        if (this.APP.perfMonitor) this.APP.perfMonitor.toggle();
+                        break;
+                    case 'window:history':
+                        if (this.APP.historyPanel) this.APP.historyPanel.toggle();
+                        break;
+                    case 'window:analysis':
+                        if (this.APP.dataAnalysisPanel) this.APP.dataAnalysisPanel.toggle();
                         break;
                     case 'create:spinoff':
                         if (this.APP.spinoffPanel) this.APP.spinoffPanel.show();
@@ -1230,6 +1276,12 @@ export class AppInitializer {
 
         // M9: Unified tooltip dispatcher (after all renderers are ready)
         this.initTooltipDispatcher(hasTracking, hasS111);
+
+        // M2: Optional panels (opt-in via config.panels, default: all included)
+        const panels = config.panels || { dataAnalysis: true, history: true, perfMonitor: true };
+        if (panels.dataAnalysis) await this.initDataAnalysisPanel();
+        if (panels.history) await this.initHistoryPanel();
+        if (panels.perfMonitor) await this.initPerformanceMonitor();
 
         this.createDatasets();
         this.initEventListeners();

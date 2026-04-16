@@ -271,6 +271,18 @@ export class SpinoffGenerator {
             modulePaths.push(`${P}ui/panels/TimelinePanel.js`);
         }
 
+        // Optional panels (M2) — opt-in via config.panels
+        const panels = config.panels || { dataAnalysis: true, history: true, perfMonitor: true };
+        if (panels.dataAnalysis) {
+            modulePaths.push(`${P}ui/panels/DataAnalysisPanel.js`);
+        }
+        if (panels.history) {
+            modulePaths.push(`${P}ui/panels/HistoryPanel.js`);
+        }
+        if (panels.perfMonitor) {
+            modulePaths.push(`${P}ui/components/PerformanceMonitor.js`);
+        }
+
         for (const path of modulePaths) {
             imports[path] = `${path}?${cb}`;
         }
@@ -364,6 +376,7 @@ export class SpinoffGenerator {
             about: config.about,
             menus: config.menus,
             sections: config.sections,
+            panels: config.panels,
             gradientStops: config.gradientStops,
             volumeGradient: config.volumeGradient,
             timeline: config.timeline,

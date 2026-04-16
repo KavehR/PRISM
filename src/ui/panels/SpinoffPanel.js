@@ -102,6 +102,11 @@ export class SpinoffPanel {
                 globalSettings: true,
                 about: true,
             },
+            panels: {
+                dataAnalysis: true,
+                history: true,
+                perfMonitor: true,
+            },
         };
 
         // Per-dataset bridges (created on refresh)
@@ -587,6 +592,7 @@ export class SpinoffPanel {
         this._buildLivePreviewToggle();
         this._buildMenusSection();
         this._buildDatasetsSection();
+        this._buildPanelsSection();
         this._buildGlobalSettingsSection();
         this._buildAboutSection();
 
@@ -788,6 +794,53 @@ export class SpinoffPanel {
                     arrow.style.transform = 'rotate(0deg)';
                 }
             });
+        }
+    }
+
+    // ========================================================================
+    // PANELS SECTION (M2: opt-in panels for spin-offs)
+    // ========================================================================
+
+    _buildPanelsSection() {
+        const { body } = this._createExpandableSection('PANELS', false);
+
+        const panelDefs = [
+            { key: 'dataAnalysis', label: 'Data Analysis', icon: '\u{1F4CA}', desc: 'Sting Ray-Probe depth profiler' },
+            { key: 'history', label: 'History', icon: '\u23F3', desc: 'Undo/redo history panel' },
+            { key: 'perfMonitor', label: 'Performance Monitor', icon: '\u{1F4C8}', desc: 'FPS, memory, GPU stats' },
+        ];
+
+        for (const def of panelDefs) {
+            const row = document.createElement('div');
+            row.className = 'spinoff-dataset-row';
+            row.style.cssText += 'padding: 6px 4px;';
+
+            const cb = document.createElement('input');
+            cb.type = 'checkbox';
+            cb.checked = this._selections.panels[def.key] !== false;
+            cb.className = 'spinoff-checkbox';
+            cb.title = `Include "${def.label}" panel in spin-off`;
+            cb.addEventListener('change', () => {
+                this._selections.panels[def.key] = cb.checked;
+            });
+            row.appendChild(cb);
+
+            const icon = document.createElement('span');
+            icon.style.cssText = 'margin: 0 6px; font-size: 13px;';
+            icon.textContent = def.icon;
+            row.appendChild(icon);
+
+            const nameSpan = document.createElement('span');
+            nameSpan.style.cssText = 'color: #ccc; font-size: 13px;';
+            nameSpan.textContent = def.label;
+            row.appendChild(nameSpan);
+
+            const descSpan = document.createElement('span');
+            descSpan.style.cssText = 'color: #666; font-size: 10px; margin-left: 8px; font-style: italic;';
+            descSpan.textContent = def.desc;
+            row.appendChild(descSpan);
+
+            body.appendChild(row);
         }
     }
 
@@ -2006,6 +2059,7 @@ export class SpinoffPanel {
             about: { ...this._selections.about },
             menus: this._selections.menus || {},
             sections: { ...this._selections.sections },
+            panels: { ...this._selections.panels },
             viewport: {
                 offsetX: this.appRef?.sourceRegion?.offsetX || 0,
                 offsetY: this.appRef?.sourceRegion?.offsetY || 0,
