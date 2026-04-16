@@ -4,7 +4,11 @@
 PRISM (Platform for Real-time Interactive Scientific Multi-dimensional visualization) is a WebGL-based 3D volumetric data visualization application built with Three.js.
 
 ## Instruction Journal
-**IMPORTANT**: At the start of every session, read `Kaveh_instructions.md` (project root) to understand prior work context and user intent. Append every new user instruction/request to it. Log the date, the user's input (verbatim or concise summary), and which code areas / files were mentioned. Do NOT log exhaustive code manipulations — only the user's intent and context pointers. This journal helps resume work across sessions by recalling what was requested and where.
+**IMPORTANT**: At the start of every session, read `Kaveh_instructions.md` (project root) to understand prior work context and user intent. After **EVERY single user prompt** during the session, append a log entry with:
+- Timestamp (approximate `[HH:MM]`)
+- The user's actual input — verbatim if short, concise faithful summary if long
+- Which code areas / files were mentioned
+Do NOT log your own code manipulations — only the user's words and intent. Every prompt matters, not just operation-level summaries. This journal is the user's voice across sessions.
 
 ## Session Splitting
 When a task is too large for one session, split it and write a self-contained restart prompt to `Kaveh_instructions.md` under a `### RESTART PROMPT` heading. The prompt must include: (1) what was done, (2) what remains, (3) which files/lines to touch, and (4) any gotchas discovered. Start the next session with `/effort max` then paste the prompt.
