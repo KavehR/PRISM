@@ -155,7 +155,7 @@ Automated tests verify structural correctness (folders, controls, panels exist w
    - `src/rendering/shaders/coastline.vert/.frag` - Coastline shaders
 
 ## Architecture Notes
-- **APP object state**: Dataset IDs live on `projectManager` (not APP). Viewport state (sourceRegion, viewportSize, fractionalOffset, keys, moveSpeed) lives on `viewportManager` (not APP). Both managers are exposed as `APP.projectManager` and `APP.viewportManager` for cross-module access. Volume textures (volumeTexture, sphericalTexture, worldData) still live on APP.
+- **APP object state**: Dataset IDs live on `projectManager` (not APP). Viewport state (sourceRegion, viewportSize, fractionalOffset, keys, moveSpeed) lives on `viewportManager` (not APP). Volume textures: `volumeTexture` and `sphericalTexture` live on `VolumeRenderer` (use `createPlanarTexture()`, `createSphericalTexture()`, `applyProjectionTexture(mode)`). Raw world data (`worldData`) lives on `viewportManager`. Both managers are exposed as `APP.projectManager` and `APP.viewportManager` for cross-module access.
 - **Dataset visibility** is controlled exclusively via the Outliner panel's eye toggle. There is no separate Display folder — the Outliner is the single authority for show/hide.
 - VolumeRenderer visibility is controlled via `setProjection()`, not `.visible`
 - CoastlineRenderer visibility is controlled via `setVisible()` method

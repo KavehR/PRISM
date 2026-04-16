@@ -557,7 +557,7 @@ export class DataAnalysisPanel {
         const isSph = APP.currentProjection === 'spherical';
         const mesh = isSph ? APP.volumeRenderer?.meshSpherical : APP.volumeRenderer?.meshPlanar;
         if (!mesh?.visible) return null;
-        const tex = APP.volumeTexture;
+        const tex = APP.volumeRenderer?.volumeTexture;
         if (!tex?.image?.data) return null;
         const hits = this._raycaster.intersectObject(mesh, false);
         if (hits.length < 2) return null;
@@ -1319,7 +1319,7 @@ export class DataAnalysisPanel {
         const APP = this.APP;
         // Use TS mesh/texture if the sting was created on the TS volume
         const isTS = sting?.dataType === 'TS Water Column';
-        const tex = isTS ? APP._tsTexture : APP.volumeTexture;
+        const tex = isTS ? APP._tsTexture : APP.volumeRenderer?.volumeTexture;
         const targetMesh = isTS ? APP._tsMesh : null;
         if (!tex?.image?.data) return null;
 

@@ -1782,9 +1782,9 @@
                     log.warn('Data has near-zero range, using as-is');
                 }
 
-                // Store full world data for navigation
-                APP.worldData = normalizedData;
-                log.info('World data stored for navigation');
+                // Store full world data on ViewportManager for navigation
+                viewportManager.worldData = normalizedData;
+                log.info('World data stored on ViewportManager');
 
                 // Set initial viewport to Cyprus area (29°E-37°E, 32°N-37°N)
                 setViewportFromGeo(29, 37, 32, 37);
@@ -1798,46 +1798,30 @@
                 };
                 log.info('Viewport dimensions:', dims);
 
-                // Create 3D texture with viewport data
-                APP.volumeTexture = new THREE.Data3DTexture(viewportData, dims.x, dims.y, dims.z);
-                APP.volumeTexture.format = THREE.RedFormat;
-                APP.volumeTexture.type = THREE.FloatType;
-                APP.volumeTexture.minFilter = THREE.LinearFilter;
-                APP.volumeTexture.magFilter = THREE.LinearFilter;
-                APP.volumeTexture.unpackAlignment = 1;
-                APP.volumeTexture.needsUpdate = true;
-
-                log.info('3D texture created:', {
-                    format: APP.volumeTexture.format,
-                    type: APP.volumeTexture.type,
-                    width: APP.volumeTexture.image.width,
-                    height: APP.volumeTexture.image.height,
-                    depth: APP.volumeTexture.image.depth
+                // Create planar + spherical textures on VolumeRenderer
+                const planarTex = APP.volumeRenderer.createPlanarTexture(viewportData, dims.x, dims.y, dims.z);
+                log.info('Planar texture created:', {
+                    format: planarTex.format,
+                    type: planarTex.type,
+                    width: planarTex.image.width,
+                    height: planarTex.image.height,
+                    depth: planarTex.image.depth
                 });
 
-                // Create full-world spherical texture (720x360x29)
-                // This is used when switching to spherical mode to show the entire globe
-                APP.sphericalTexture = new THREE.Data3DTexture(
-                    APP.worldData,
+                APP.volumeRenderer.createSphericalTexture(
+                    viewportManager.worldData,
                     APP.WORLD_SIZE.x,
                     APP.WORLD_SIZE.y,
                     APP.WORLD_SIZE.z
                 );
-                APP.sphericalTexture.format = THREE.RedFormat;
-                APP.sphericalTexture.type = THREE.FloatType;
-                APP.sphericalTexture.minFilter = THREE.LinearFilter;
-                APP.sphericalTexture.magFilter = THREE.LinearFilter;
-                APP.sphericalTexture.unpackAlignment = 1;
-                APP.sphericalTexture.needsUpdate = true;
                 log.info('Spherical texture created (full world):', {
                     width: APP.WORLD_SIZE.x,
                     height: APP.WORLD_SIZE.y,
                     depth: APP.WORLD_SIZE.z
                 });
 
-                // Apply to volume renderer
+                // Configure volume renderer
                 if (APP.volumeRenderer) {
-                    APP.volumeRenderer.setVolumeTexture(APP.volumeTexture);
 
                     // CRITICAL: Set root group visible first (this was the bug!)
                     if (APP.volumeRenderer.root) {
@@ -1929,7 +1913,7 @@
                 });
 
                 // Store runtime data in dataset
-                volumeDataset.setVolumeData(APP.worldData, APP.volumeTexture);
+                volumeDataset.setVolumeData(viewportManager.worldData, APP.volumeRenderer.volumeTexture);
 
                 // Add to project
                 projectManager.addDataset(volumeDataset);
@@ -2651,16 +2635,9 @@
                 }
 
                 if (APP.volumeRenderer) {
-                    // Switch texture based on projection mode
-                    // Spherical mode uses full world data (720x360x29)
-                    // Planar mode uses current viewport subset
-                    if (mode === 'spherical' && APP.sphericalTexture) {
-                        APP.volumeRenderer.setVolumeTexture(APP.sphericalTexture);
-                        log.info('Switched to full world texture for spherical mode');
-                    } else if (mode === 'planar' && APP.volumeTexture) {
-                        APP.volumeRenderer.setVolumeTexture(APP.volumeTexture);
-                        log.info('Switched to viewport texture for planar mode');
-                    }
+                    // Switch texture: spherical uses full world, planar uses viewport subset
+                    APP.volumeRenderer.applyProjectionTexture(mode);
+                    log.info('Applied', mode, 'projection texture');
 
                     APP.volumeRenderer.setProjection(mode);
                     // Set mesh visibility respecting the dataset's current visibility state
@@ -3698,7 +3675,11 @@
                         APP.timelinePanel.hide();
                     }
                     APP.volumeData = null;
-                    APP.volumeTexture = null;
+                    if (APP.volumeRenderer) {
+                        APP.volumeRenderer.volumeTexture = null;
+                        APP.volumeRenderer.sphericalTexture = null;
+                    }
+                    viewportManager.worldData = null;
                 },
                 onLoadDataset: async (dataset) => {
                     // Load dataset from file when project is opened
@@ -4076,19 +4057,7 @@
                 APP.volumeData = await APP.dataLoader.loadFromFile(file);
 
                 const dims = APP.volumeData.dimensions;
-                APP.volumeTexture = new THREE.Data3DTexture(
-                    APP.volumeData.data,
-                    dims.x,
-                    dims.y,
-                    dims.z
-                );
-                APP.volumeTexture.format = THREE.RedFormat;
-                APP.volumeTexture.type = THREE.FloatType;
-                APP.volumeTexture.minFilter = THREE.LinearFilter;
-                APP.volumeTexture.magFilter = THREE.LinearFilter;
-                APP.volumeTexture.needsUpdate = true;
-
-                APP.volumeRenderer.setVolumeTexture(APP.volumeTexture);
+                APP.volumeRenderer.createPlanarTexture(APP.volumeData.data, dims.x, dims.y, dims.z);
 
                 // Make volume visible (setProjection controls mesh visibility)
                 APP.volumeRenderer.setProjection(APP.volumeRenderer.projection || 'planar');
@@ -4153,7 +4122,7 @@
                 });
 
                 // Store runtime data in dataset
-                dataset.setVolumeData(APP.volumeData.data, APP.volumeTexture);
+                dataset.setVolumeData(APP.volumeData.data, APP.volumeRenderer.volumeTexture);
 
                 // Add to project
                 projectManager.addDataset(dataset);

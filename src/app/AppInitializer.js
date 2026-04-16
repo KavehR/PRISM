@@ -831,26 +831,18 @@ export class AppInitializer {
                 if (data[i] > max) max = data[i];
             }
             const range = max - min;
-            APP.worldData = new Float32Array(data.length);
+            this.vm.worldData = new Float32Array(data.length);
             if (range > 0.001) {
-                for (let i = 0; i < data.length; i++) APP.worldData[i] = (data[i] - min) / range;
+                for (let i = 0; i < data.length; i++) this.vm.worldData[i] = (data[i] - min) / range;
             } else {
-                APP.worldData.set(data);
+                this.vm.worldData.set(data);
             }
 
             this.vm.setViewportFromGeo(vp.lonMin ?? 29, vp.lonMax ?? 37, vp.latMin ?? 32, vp.latMax ?? 37);
             const vpData = this.vm.extractViewportData();
             const dims = this.vm.viewportSize;
 
-            APP.volumeTexture = new THREE.Data3DTexture(vpData, dims.x, dims.y, dims.z);
-            APP.volumeTexture.format = THREE.RedFormat;
-            APP.volumeTexture.type = THREE.FloatType;
-            APP.volumeTexture.minFilter = THREE.LinearFilter;
-            APP.volumeTexture.magFilter = THREE.LinearFilter;
-            APP.volumeTexture.unpackAlignment = 1;
-            APP.volumeTexture.needsUpdate = true;
-
-            APP.volumeRenderer.setVolumeTexture(APP.volumeTexture);
+            APP.volumeRenderer.createPlanarTexture(vpData, dims.x, dims.y, dims.z);
             if (APP.volumeRenderer.root) APP.volumeRenderer.root.visible = true;
             if (APP.volumeRenderer.meshPlanar) {
                 APP.volumeRenderer.meshPlanar.visible = true;
@@ -862,18 +854,12 @@ export class AppInitializer {
             APP.volumeRenderer.setProjection('planar');
 
             // Spherical texture (full world for projection switching)
-            APP.sphericalTexture = new THREE.Data3DTexture(
-                APP.worldData,
+            APP.volumeRenderer.createSphericalTexture(
+                this.vm.worldData,
                 APP.WORLD_SIZE.x,
                 APP.WORLD_SIZE.y,
                 APP.WORLD_SIZE.z
             );
-            APP.sphericalTexture.format = THREE.RedFormat;
-            APP.sphericalTexture.type = THREE.FloatType;
-            APP.sphericalTexture.minFilter = THREE.LinearFilter;
-            APP.sphericalTexture.magFilter = THREE.LinearFilter;
-            APP.sphericalTexture.unpackAlignment = 1;
-            APP.sphericalTexture.needsUpdate = true;
 
             this.vm.updateMeshScale();
             log.info('Volume data loaded:', dims);
@@ -915,11 +901,7 @@ export class AppInitializer {
                 const mode = val.toLowerCase();
                 APP.currentProjection = mode;
                 if (APP.volumeRenderer) {
-                    if (mode === 'spherical' && APP.sphericalTexture) {
-                        APP.volumeRenderer.setVolumeTexture(APP.sphericalTexture);
-                    } else if (mode === 'planar' && APP.volumeTexture) {
-                        APP.volumeRenderer.setVolumeTexture(APP.volumeTexture);
-                    }
+                    APP.volumeRenderer.applyProjectionTexture(mode);
                     APP.volumeRenderer.setProjection(mode);
                 }
                 if (APP.coastlineRenderer) APP.coastlineRenderer.setProjection(mode);

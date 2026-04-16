@@ -147,10 +147,16 @@ export class VolumeRenderer extends BaseRenderer {
         this.materialSpherical = null;
 
         /**
-         * Volume 3D texture
+         * Volume 3D texture (planar viewport subset)
          * @type {THREE.Data3DTexture|null}
          */
         this.volumeTexture = null;
+
+        /**
+         * Spherical 3D texture (full world data for spherical projection)
+         * @type {THREE.Data3DTexture|null}
+         */
+        this.sphericalTexture = null;
 
         /**
          * Gradient color texture
@@ -1320,15 +1326,34 @@ export class VolumeRenderer extends BaseRenderer {
     }
 
     // ========================================================================
-    // CONFIGURATION
+    // TEXTURE MANAGEMENT
     // ========================================================================
 
     /**
-     * Set volume 3D texture
-     * @param {THREE.Data3DTexture} texture - 3D texture
+     * Create a Data3DTexture with standard volume settings.
+     * @param {Float32Array} data - Raw float data
+     * @param {number} width
+     * @param {number} height
+     * @param {number} depth
+     * @returns {THREE.Data3DTexture}
      */
-    setVolumeTexture(texture) {
-        this.volumeTexture = texture;
+    static _create3DTexture(data, width, height, depth) {
+        const tex = new THREE.Data3DTexture(data, width, height, depth);
+        tex.format = THREE.RedFormat;
+        tex.type = THREE.FloatType;
+        tex.minFilter = THREE.LinearFilter;
+        tex.magFilter = THREE.LinearFilter;
+        tex.unpackAlignment = 1;
+        tex.needsUpdate = true;
+        return tex;
+    }
+
+    /**
+     * Apply a texture to both materials without changing stored references.
+     * @param {THREE.Data3DTexture} texture
+     * @private
+     */
+    _applyTextureToMaterials(texture) {
         if (this.materialPlanar) {
             this.materialPlanar.uniforms.map.value = texture;
         }
@@ -1337,6 +1362,59 @@ export class VolumeRenderer extends BaseRenderer {
         }
         eventBus.emit(VolumeRendererEvents.TEXTURE_UPDATE, { type: 'volume' });
     }
+
+    /**
+     * Set volume 3D texture (stores as planar texture + applies to materials)
+     * @param {THREE.Data3DTexture} texture - 3D texture
+     */
+    setVolumeTexture(texture) {
+        this.volumeTexture = texture;
+        this._applyTextureToMaterials(texture);
+    }
+
+    /**
+     * Create and store the planar viewport texture. Also applies to materials.
+     * @param {Float32Array} data - Viewport subset data
+     * @param {number} width
+     * @param {number} height
+     * @param {number} depth
+     * @returns {THREE.Data3DTexture}
+     */
+    createPlanarTexture(data, width, height, depth) {
+        const tex = VolumeRenderer._create3DTexture(data, width, height, depth);
+        this.setVolumeTexture(tex);
+        return tex;
+    }
+
+    /**
+     * Create and store the spherical (full-world) texture. Does NOT apply to materials.
+     * @param {Float32Array} data - Full world data
+     * @param {number} width
+     * @param {number} height
+     * @param {number} depth
+     * @returns {THREE.Data3DTexture}
+     */
+    createSphericalTexture(data, width, height, depth) {
+        this.sphericalTexture = VolumeRenderer._create3DTexture(data, width, height, depth);
+        return this.sphericalTexture;
+    }
+
+    /**
+     * Apply the correct stored texture for the given projection mode.
+     * Does NOT change this.volumeTexture — only switches which texture is active on materials.
+     * @param {string} mode - 'planar' or 'spherical'
+     */
+    applyProjectionTexture(mode) {
+        if (mode === 'spherical' && this.sphericalTexture) {
+            this._applyTextureToMaterials(this.sphericalTexture);
+        } else if (mode === 'planar' && this.volumeTexture) {
+            this._applyTextureToMaterials(this.volumeTexture);
+        }
+    }
+
+    // ========================================================================
+    // CONFIGURATION
+    // ========================================================================
 
     /**
      * Set gradient color texture
@@ -1619,6 +1697,7 @@ export class VolumeRenderer extends BaseRenderer {
      */
     dispose() {
         this.volumeTexture = null;
+        this.sphericalTexture = null;
         this.gradientTexture = null;
         this.camera = null;
         super.dispose();

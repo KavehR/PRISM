@@ -8,7 +8,6 @@
  * @license MIT
  */
 
-import * as THREE from 'three';
 import { createLogger } from '../utils/Logger.js';
 
 const log = createLogger('ViewportManager');
@@ -35,6 +34,9 @@ export class ViewportManager {
         this.keys = APP.keys || {};
         this.moveSpeed = APP.moveSpeed ?? 0.5;
         this._zoomCenter = APP._zoomCenter ?? null;
+
+        // ── Volume world data (normalized Float32Array, previously APP.worldData) ──
+        this.worldData = null;
 
         // Expose coordinate helpers on APP for external access
         APP.xToLon = (x) => this.xToLon(x);
@@ -120,10 +122,11 @@ export class ViewportManager {
      * @returns {Float32Array|null}
      */
     extractViewportData() {
-        const APP = this.APP;
-        if (!APP.worldData) return null;
+        if (!this.worldData) return null;
 
         const { offsetX, offsetY, offsetZ, sizeX, sizeY, sizeZ } = this.sourceRegion;
+        const worldW = this.APP.WORLD_SIZE.x;
+        const worldH = this.APP.WORLD_SIZE.y;
         const data = new Float32Array(sizeX * sizeY * sizeZ);
 
         for (let z = 0; z < sizeZ; z++) {
@@ -132,9 +135,9 @@ export class ViewportManager {
                     const srcX = offsetX + x;
                     const srcY = offsetY + y;
                     const srcZ = offsetZ + z;
-                    const srcIdx = srcZ * APP.WORLD_SIZE.x * APP.WORLD_SIZE.y + srcY * APP.WORLD_SIZE.x + srcX;
+                    const srcIdx = srcZ * worldW * worldH + srcY * worldW + srcX;
                     const dstIdx = z * sizeX * sizeY + y * sizeX + x;
-                    data[dstIdx] = APP.worldData[srcIdx] || 0;
+                    data[dstIdx] = this.worldData[srcIdx] || 0;
                 }
             }
         }
@@ -150,26 +153,17 @@ export class ViewportManager {
      * Recreate the volume 3D texture from current viewport and sync all layers.
      */
     recreateTexture() {
-        const APP = this.APP;
-        if (!APP.worldData || !APP.volumeRenderer) return;
+        if (!this.worldData || !this.APP.volumeRenderer) return;
 
         const viewportData = this.extractViewportData();
         if (!viewportData) return;
 
-        APP.volumeTexture = new THREE.Data3DTexture(
+        this.APP.volumeRenderer.createPlanarTexture(
             viewportData,
             this.viewportSize.x,
             this.viewportSize.y,
             this.viewportSize.z
         );
-        APP.volumeTexture.format = THREE.RedFormat;
-        APP.volumeTexture.type = THREE.FloatType;
-        APP.volumeTexture.minFilter = THREE.LinearFilter;
-        APP.volumeTexture.magFilter = THREE.LinearFilter;
-        APP.volumeTexture.unpackAlignment = 1;
-        APP.volumeTexture.needsUpdate = true;
-
-        APP.volumeRenderer.setVolumeTexture(APP.volumeTexture);
 
         // Scale volume mesh and sync dependent layers
         this.updateMeshScale();
