@@ -283,7 +283,8 @@ M14 fixed (smooth camera animations via animateCameraTo/switchCameraView in AppI
 M4 verified correct (false positive — Go-to-layer already works for S-102/S-104). M5 verified correct (false positive — saveToCache is for clipping, not mesh positioning). M7 fixed (4 dead events removed). M8 fixed (FORMATTERS extracted to shared module). M10 fixed (dock layout persists to localStorage). L1 fixed (depth range naming). L2 fixed (play button color). L3 fixed (panel header style). L4 fixed (log level → WARN). L5 verified correct (false positive — edge clamping exists). L6 fixed (keyboard shortcut help overlay). L8 fixed ("+0K" → "0K"). L7 intentionally deferred (spin-off-from-spin-off is by design).
 
 ### Phase 8 — Deferred
-M2 (spin-off panels), M3 (Data Analysis sampling), M6 (APP refactor), M9 (tooltip unification), M11 (auto-load config), M12 (external shaders), M15 (multi-child schema merge), M1 remainder (Coastlines HD).
+M2 (spin-off panels), M3 (Data Analysis sampling), M6 remainder (full APP decomposition), M1 remainder (Coastlines HD).
+~~M9~~ (tooltip unification — done d0fbf674), ~~M11~~ (auto-load config — done 245b8b27), ~~M12~~ (external shaders — done 5a637f6c), ~~M15~~ (multi-child schema merge — done d0fbf674).
 
 ---
 
