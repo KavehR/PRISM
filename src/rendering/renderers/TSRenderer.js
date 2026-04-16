@@ -515,13 +515,12 @@ export class TSRenderer {
     // AUTO-LOAD ALL STATIONS
     // ══════════════════════════════════════════════════════════════════════
 
-    async autoLoad() {
+    async autoLoad(tsConfig) {
         const app = this._app;
         app.loading.show('Loading Tropical Signals stations...');
 
-        // Real CIESM stations (10) — loaded first, sequentially, so one
-        // becomes active and the shared timeline adapter registers.
-        const realStations = [
+        // Real CIESM stations — from config or default list
+        const realStations = tsConfig?.stations || [
             ['la_spezia_wc.json', 'Italy'],
             ['cavo_greco_wc.json', 'Cyprus'],
             ['qawra_wc.json', 'Malta'],

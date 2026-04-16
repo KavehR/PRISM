@@ -14,6 +14,7 @@
 import * as THREE from 'three';
 import { createLogger } from '../../utils/Logger.js';
 import { projectManager } from '../../project/ProjectManager.js';
+import { TooltipManager } from '../../ui/TooltipManager.js';
 import { Dataset, DataSpec } from '../../project/Dataset.js';
 
 const log = createLogger('S111Renderer');
@@ -715,7 +716,7 @@ export class S111Renderer {
         const raycaster = new THREE.Raycaster();
         raycaster.params.Line.threshold = 0.01;
         const mouse = new THREE.Vector2();
-        const tooltipEl = document.getElementById('s111-tooltip');
+        const tooltip = new TooltipManager('s111-tooltip');
         let lastCellIdx = -1;
         let lastLayerIdx = -1;
         let lastMouseX = 0,
@@ -789,25 +790,11 @@ export class S111Renderer {
             if (data.org) html += `<div><span style="color:#666">Source:</span> ${data.org}</div>`;
             if (data.period) html += `<div><span style="color:#666">Period:</span> ${data.period}</div>`;
 
-            tooltipEl.innerHTML = html;
-            tooltipEl.style.display = 'block';
-            positionTooltip(cx, cy);
-        }
-
-        function positionTooltip(cx, cy) {
-            const off = 15;
-            let x = cx + off,
-                y = cy + off;
-            const w = tooltipEl.offsetWidth,
-                h = tooltipEl.offsetHeight;
-            if (x + w > window.innerWidth) x = cx - w - off;
-            if (y + h > window.innerHeight) y = cy - h - off;
-            tooltipEl.style.left = x + 'px';
-            tooltipEl.style.top = y + 'px';
+            tooltip.show(html, cx, cy);
         }
 
         function hideTooltip() {
-            tooltipEl.style.display = 'none';
+            tooltip.hide();
             lastCellIdx = -1;
             lastLayerIdx = -1;
             lastHitVertex = -1;
@@ -815,7 +802,7 @@ export class S111Renderer {
 
         // Live refresh: update tooltip content every 200ms while visible (animation values change)
         setInterval(() => {
-            if (lastHitVertex < 0 || tooltipEl.style.display === 'none') return;
+            if (lastHitVertex < 0 || tooltip.el.style.display === 'none') return;
             const layer = self._layers.find((l) => l.layerIndex === lastLayerIdx);
             if (layer) showTooltip(layer, lastHitVertex, lastMouseX, lastMouseY);
         }, 200);

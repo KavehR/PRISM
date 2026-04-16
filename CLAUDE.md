@@ -6,6 +6,9 @@ PRISM (Platform for Real-time Interactive Scientific Multi-dimensional visualiza
 ## Instruction Journal
 **IMPORTANT**: At the start of every session, read `Kaveh_instructions.md` (project root) to understand prior work context and user intent. Append every new user instruction/request to it. Log the date, the user's input (verbatim or concise summary), and which code areas / files were mentioned. Do NOT log exhaustive code manipulations — only the user's intent and context pointers. This journal helps resume work across sessions by recalling what was requested and where.
 
+## Session Splitting
+When a task is too large for one session, split it and write a self-contained restart prompt to `Kaveh_instructions.md` under a `### RESTART PROMPT` heading. The prompt must include: (1) what was done, (2) what remains, (3) which files/lines to touch, and (4) any gotchas discovered. Start the next session with `/effort max` then paste the prompt.
+
 ## Testing Protocol
 
 ### Automated Test Suite (`@playwright/test`)
@@ -21,6 +24,13 @@ npm run test:report       # Open HTML test report
 ```
 
 **Prerequisites**: XAMPP Apache must be running (serves app at `http://localhost/prism/`). Chromium browser installed via `npx playwright install chromium`.
+
+**CRITICAL — Test Process Discipline (Windows 11):**
+- **NEVER** launch `npx playwright test` multiple times concurrently or in background without waiting for each to finish. Each run spawns chrome-headless-shell + node processes that accumulate and cause severe memory/handle leaks, fan spin, and system instability.
+- Always wait for one test run to complete before starting another. If you must run tests, use a single foreground call.
+- If the system becomes sluggish: `powershell -Command "Get-Process -Name 'chrome-headless-shell','node' -ErrorAction SilentlyContinue | Stop-Process -Force"`
+- The 2 persistent Node.js processes that relaunch after kill are MCP servers managed by the Claude Code harness — they are expected and harmless.
+- Under heavy load, use `--workers=1` to reduce parallel browser instances.
 
 ### Playwright MCP Cleanup
 **IMPORTANT**: After MCP browser testing or when the system gets sluggish (fans, high memory), clean up stale Playwright temp dirs and orphan browser processes:

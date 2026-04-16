@@ -227,13 +227,13 @@
             "./src/rendering/renderers/VolumeRenderer.js":"./src/rendering/renderers/VolumeRenderer.js?v=17",
             "./src/ui/tools/LassoTool.js":                "./src/ui/tools/LassoTool.js?v=42",
             "./src/rendering/renderers/DEMTileRenderer.js":"./src/rendering/renderers/DEMTileRenderer.js?v=39",
-            "./src/ui/bridges/ControlBridges.js":           "./src/ui/bridges/ControlBridges.js?v=4",
+            "./src/ui/bridges/ControlBridges.js":           "./src/ui/bridges/ControlBridges.js?v=5",
             "./src/data/loaders/TrackingDataLoader.js":     "./src/data/loaders/TrackingDataLoader.js?v=4",
             "./src/ui/DockManager.js":                       "./src/ui/DockManager.js?v=9",
             "./src/ui/mixins/DockablePanelMixin.js":        "./src/ui/mixins/DockablePanelMixin.js?v=11",
             "./src/ui/panels/TimelinePanel.js":             "./src/ui/panels/TimelinePanel.js?v=6",
             "./src/ui/panels/OutlinerPanel.js":             "./src/ui/panels/OutlinerPanel.js?v=19",
-            "./src/rendering/renderers/TSRenderer.js":      "./src/rendering/renderers/TSRenderer.js?v=7",
+            "./src/rendering/renderers/TSRenderer.js":      "./src/rendering/renderers/TSRenderer.js?v=8",
             "./src/rendering/renderers/TrackingRenderer.js":"./src/rendering/renderers/TrackingRenderer.js?v=8",
             "./src/ui/panels/SpinoffPanel.js":              "./src/ui/panels/SpinoffPanel.js?v=16",
             "./src/app/ViewportManager.js":                 "./src/app/ViewportManager.js?v=1",
@@ -252,7 +252,8 @@
             "./src/ui/Formatters.js":                          "./src/ui/Formatters.js?v=2",
             "./src/project/ProjectManager.js":              "./src/project/ProjectManager.js?v=2",
             "./src/project/Dataset.js":                     "./src/project/Dataset.js?v=1",
-            "./src/utils/PrismStorage.js":                  "./src/utils/PrismStorage.js?v=1"
+            "./src/utils/PrismStorage.js":                  "./src/utils/PrismStorage.js?v=1",
+            "./src/ui/TooltipManager.js":                    "./src/ui/TooltipManager.js?v=1"
         }
     }
     </script>
@@ -317,6 +318,7 @@
         import { TrackingRenderer } from './src/rendering/renderers/TrackingRenderer.js';
         import { TSRenderer } from './src/rendering/renderers/TSRenderer.js';
         import { S111Renderer } from './src/rendering/renderers/S111Renderer.js';
+        import { TooltipManager } from './src/ui/TooltipManager.js';
         import { TimelinePanel, TimelineEvents } from './src/ui/panels/TimelinePanel.js';
         import { TimelineAnimator, AnimatorEvents } from './src/rendering/controllers/TimelineAnimator.js';
 
@@ -331,108 +333,93 @@
         const APP = window.APP;
         // Expose projectManager globally for testing/debugging
         window.projectManager = projectManager;
+        // ──────────────────────────────────────────────────────────────
+        // APP object — central state container.
+        //
+        // CATEGORIES:
+        //   [REF]   Stable reference, set once during init (scene, renderer, panels)
+        //   [STATE] Mutable runtime state, changed by user actions / data loads
+        //   [CONST] Immutable constants (world size, data extents)
+        //
+        // Methods are added later via APP.foo = () => {...} throughout init.
+        // See AUDIT_REPORT.md M6 for full refactoring roadmap.
+        // ──────────────────────────────────────────────────────────────
         Object.assign(APP, {
+            // ── [REF] Three.js core (set once by SceneFactory) ──
             renderer: null,
             scene: null,
             camera: null,
             controls: null,
+            labelRenderer: null,
+
+            // ── [REF] Renderers (set once during init) ──
             volumeRenderer: null,
             coastlineRenderer: null,
-            coastlineDatasetId: null, // ID of coastline Dataset in ProjectManager
-            volumeDatasetId: null, // ID of volume Dataset in ProjectManager
-            lassoTool: null,
-
-            // Yelkouan Tracking
             demRendererGEBCO: null,
             demRendererVGG: null,
             trackingRenderer: null,
-            timelinePanel: null,
-            timelineAnimator: null,
-            gebcoDatasetId: null,
-            vggDatasetId: null,
-            trackingDatasetId: null,
+            lassoTool: null,
+
+            // ── [REF] UI panels & managers (set once during init) ──
             controlPanel: null,
             menuBar: null,
             historyPanel: null,
             outlinerPanel: null,
+            timelinePanel: null,
+            timelineAnimator: null,
             dockManager: null,
             perfMonitor: null,
+            cornerLabels: [],
+
+            // ── [REF] Data infrastructure (set once) ──
             dataLoader: new VolumetricDataLoader(),
+
+            // ── [STATE] Dataset IDs (managed by ProjectManager, cached here for fast access) ──
+            volumeDatasetId: null,
+            coastlineDatasetId: null,
+            gebcoDatasetId: null,
+            vggDatasetId: null,
+            trackingDatasetId: null,
+
+            // ── [STATE] Volume data & textures (change on import/viewport) ──
+            worldData: null,
             volumeData: null,
             volumeTexture: null,
+            sphericalTexture: null,
             gradientTexture: null,
+
+            // ── [STATE] Rendering loop ──
             running: false,
             frameCount: 0,
             lastFpsUpdate: 0,
 
-            // CSS2D Renderer for labels
-            labelRenderer: null,
-            cornerLabels: [],
-
-            // World data constants
-            WORLD_SIZE: { x: 720, y: 360, z: 29 },
-            DATA_EXTENTS: {
-                lonMin: -179.75,
-                lonMax: 179.75,
-                latMin: -89.75,
-                latMax: 89.75
-            },
-
-            // Volume mesh scale (matches mesh dimensions)
-            VOLUME_SCALE: { x: 1.0, y: 0.5, z: 0.5 },
-
-            // Viewport/navigation state
-            sourceRegion: {
-                offsetX: 0,
-                offsetY: 0,
-                offsetZ: 0,
-                sizeX: 720,
-                sizeY: 360,
-                sizeZ: 29
-            },
+            // ── [STATE] Viewport / navigation (change on pan/zoom) ──
+            sourceRegion: { offsetX: 0, offsetY: 0, offsetZ: 0, sizeX: 720, sizeY: 360, sizeZ: 29 },
             viewportSize: { x: 720, y: 360, z: 29 },
             fractionalOffsetX: 0.0,
             fractionalOffsetY: 0.0,
-
-            // Keyboard state
             keys: {},
             moveSpeed: 0.5,
 
-            // Full world data reference
-            worldData: null,
-
-            // Full world texture for spherical mode (720x360x29)
-            sphericalTexture: null,
-
-            // Threshold/gradient state
+            // ── [STATE] Threshold / gradient (change via control panel) ──
             rangeMin: 0.1,
             rangeMax: 0.9,
             thresholdToMaterial: false,
 
-            // View and projection state
-            currentView: 'persp',  // persp, top, bottom, front, rear, left, right
+            // ── [STATE] View & projection (change via camera controls) ──
+            currentView: 'persp',
             currentProjection: 'planar',
-            isOrthographic: false,  // True when using orthographic camera
+            isOrthographic: false,
             projectionCache: {
-                planar: {
-                    clippingWest: -180.0,
-                    clippingEast: 180.0,
-                    clippingNorth: 90.0,
-                    clippingSouth: -90.0,
-                    clippingTopDepth: 0,
-                    clippingBottomDepth: 2815
-                },
-                spherical: {
-                    clippingWest: -180.0,
-                    clippingEast: 180.0,
-                    clippingNorth: 90.0,
-                    clippingSouth: -90.0,
-                    clippingTopDepth: 0,
-                    clippingBottomDepth: 2815
-                }
+                planar:    { clippingWest: -180.0, clippingEast: 180.0, clippingNorth: 90.0, clippingSouth: -90.0, clippingTopDepth: 0, clippingBottomDepth: 2815 },
+                spherical: { clippingWest: -180.0, clippingEast: 180.0, clippingNorth: 90.0, clippingSouth: -90.0, clippingTopDepth: 0, clippingBottomDepth: 2815 }
             },
-            // Clipping state (current values in degrees/km for UI)
-            clipping: null  // Will be initialized in initControlPanel
+            clipping: null,  // initialized in initControlPanel
+
+            // ── [CONST] World data dimensions ──
+            WORLD_SIZE: { x: 720, y: 360, z: 29 },
+            DATA_EXTENTS: { lonMin: -179.75, lonMax: 179.75, latMin: -89.75, latMax: 89.75 },
+            VOLUME_SCALE: { x: 1.0, y: 0.5, z: 0.5 },
         });
 
         // ====================================================================
@@ -580,15 +567,29 @@
 
                 log.info('PRISM Application initialized');
 
-                // Auto-load test data (splash still owns the progress overlay)
-                await autoLoadTestData();
+                // ── Auto-load datasets from config (skip with ?autoload=false) ──
+                const _urlParams = new URLSearchParams(window.location.search);
+                const _autoloadEnabled = _urlParams.get('autoload') !== 'false';
+                if (_autoloadEnabled) {
+                    let _autoloadCfg = {};
+                    try {
+                        const _cfgRes = await fetch('data/autoload.json');
+                        if (_cfgRes.ok) _autoloadCfg = await _cfgRes.json();
+                    } catch (e) { log.warn('autoload.json not found, using defaults'); }
 
-                // ── Load IHO shaders + Auto-load ALL IHO S-100 layers ──
-                await _ensureIHOShaders();
-                await autoLoadIHO();
-
-                // ── Auto-load Tropical Signals water column ──
-                await tsRenderer.autoLoad();
+                    if (_autoloadCfg.volume?.enabled !== false) {
+                        await autoLoadTestData(_autoloadCfg.volume?.path);
+                    }
+                    if (_autoloadCfg.iho?.enabled !== false) {
+                        await _ensureIHOShaders();
+                        await autoLoadIHO(_autoloadCfg.iho);
+                    }
+                    if (_autoloadCfg.tropicalSignals?.enabled !== false) {
+                        await tsRenderer.autoLoad(_autoloadCfg.tropicalSignals);
+                    }
+                } else {
+                    log.info('Auto-load disabled via ?autoload=false');
+                }
 
                 splash.setProgress(100, 'Ready!');
                 await sleep(300);
@@ -1670,82 +1671,12 @@
         // AUTO-LOAD IHO S-100 LAYERS
         // ====================================================================
 
-        /** All 111 S-111 filenames (without extension), generated from data/IHO/converted/ */
-        const _IHO_S111_FILES = [
-            's111_111FR00_20250601_20250601_2GFIO000_dcf2','s111_111FR00_20250601_20250601_2GGIN000_dcf2',
-            's111_111FR00_20250601_20250601_2GGIO000_dcf2','s111_111FR00_20250601_20250601_3GGIOG00_dcf2',
-            's111_111FR00_20250601_20250604_2GGIN000_dcf2','s111_111FR00_20250601_20250604_3GGIOG00_dcf2',
-            's111_111FR00_20250601_20250604_3GGIOK00_dcf2','s111_111FR00_20250601_20250604_3GGIOO00_dcf2',
-            's111_111FR00_20250601_20250604_3GGIOP00_dcf2','s111_111FR00_20250601_20250604_3GHINB00_dcf2',
-            's111_111FR00_20250601_20250604_3GHINC00_dcf2','s111_111FR00_20250601_20250604_3GHIND00_dcf2',
-            's111_111FR00_20250601_20250604_3GHINF00_dcf2','s111_111FR00_20250601_20250604_3GHING00_dcf2',
-            's111_111FR00_20250601_20250604_3GHINH00_dcf2','s111_111FR00_20250601_20250604_3GHINJ00_dcf2',
-            's111_111FR00_20250601_20250604_3GHINK00_dcf2','s111_111FR00_20250601_20250604_3GHINL00_dcf2',
-            's111_111FR00_20250601_20250604_3GHINO00_dcf2','s111_111FR00_20250601_20250604_3GHIOC00_dcf2',
-            's111_111FR00_20250601_20250604_3GHIOD00_dcf2','s111_111FR00_20250601_20250604_3GHIOE00_dcf2',
-            's111_111FR00_20250601_20250604_3GHIOF00_dcf2','s111_111FR00_20250601_20250604_3GHIOG00_dcf2',
-            's111_111FR00_20250601_20250604_3GHIOH00_dcf2','s111_111FR00_20250601_20250604_3GHIOI00_dcf2',
-            's111_111FR00_20250601_20250604_3GHIOJ00_dcf2','s111_111FR00_20250601_20250604_3GHIOK00_dcf2',
-            's111_111FR00_20250601_20250604_3GHIOL00_dcf2','s111_111FR00_20250602_20250602_2GFIO000_dcf2',
-            's111_111FR00_20250602_20250602_2GGIN000_dcf2','s111_111FR00_20250602_20250602_2GGIO000_dcf2',
-            's111_111FR00_20250602_20250602_3GGIOG00_dcf2','s111_111FR00_20250603_20250603_2GFIO000_dcf2',
-            's111_111FR00_20250603_20250603_2GGIN000_dcf2','s111_111FR00_20250603_20250603_2GGIO000_dcf2',
-            's111_111FR00_20250603_20250603_3GGIOG00_dcf2','s111_111FR00_20250604_20250604_2GFIO000_dcf2',
-            's111_111FR00_20250604_20250604_2GGIN000_dcf2','s111_111FR00_20250604_20250604_2GGIO000_dcf2',
-            's111_111FR00_20250604_20250604_3GGIOG00_dcf2','s111_111FR00_20250605_20250605_2GFIO000_dcf2',
-            's111_111FR00_20250605_20250605_2GGIN000_dcf2','s111_111FR00_20250605_20250605_2GGIO000_dcf2',
-            's111_111FR00_20250605_20250605_3GGIOG00_dcf2','s111_111FR00_20250605_20250608_2GGIN000_dcf2',
-            's111_111FR00_20250605_20250608_3GGIOG00_dcf2','s111_111FR00_20250605_20250608_3GGIOK00_dcf2',
-            's111_111FR00_20250605_20250608_3GGIOO00_dcf2','s111_111FR00_20250605_20250608_3GGIOP00_dcf2',
-            's111_111FR00_20250605_20250608_3GHINB00_dcf2','s111_111FR00_20250605_20250608_3GHINC00_dcf2',
-            's111_111FR00_20250605_20250608_3GHIND00_dcf2','s111_111FR00_20250605_20250608_3GHINF00_dcf2',
-            's111_111FR00_20250605_20250608_3GHING00_dcf2','s111_111FR00_20250605_20250608_3GHINH00_dcf2',
-            's111_111FR00_20250605_20250608_3GHINJ00_dcf2','s111_111FR00_20250605_20250608_3GHINK00_dcf2',
-            's111_111FR00_20250605_20250608_3GHINL00_dcf2','s111_111FR00_20250605_20250608_3GHINO00_dcf2',
-            's111_111FR00_20250605_20250608_3GHIOC00_dcf2','s111_111FR00_20250605_20250608_3GHIOD00_dcf2',
-            's111_111FR00_20250605_20250608_3GHIOE00_dcf2','s111_111FR00_20250605_20250608_3GHIOF00_dcf2',
-            's111_111FR00_20250605_20250608_3GHIOG00_dcf2','s111_111FR00_20250605_20250608_3GHIOH00_dcf2',
-            's111_111FR00_20250605_20250608_3GHIOI00_dcf2','s111_111FR00_20250605_20250608_3GHIOJ00_dcf2',
-            's111_111FR00_20250605_20250608_3GHIOK00_dcf2','s111_111FR00_20250605_20250608_3GHIOL00_dcf2',
-            's111_111FR00_20250606_20250606_2GFIO000_dcf2','s111_111FR00_20250606_20250606_2GGIN000_dcf2',
-            's111_111FR00_20250606_20250606_2GGIO000_dcf2','s111_111FR00_20250606_20250606_3GGIOG00_dcf2',
-            's111_111FR00_20250607_20250607_2GFIO000_dcf2','s111_111FR00_20250607_20250607_2GGIN000_dcf2',
-            's111_111FR00_20250607_20250607_2GGIO000_dcf2','s111_111FR00_20250607_20250607_3GGIOG00_dcf2',
-            's111_111FR00_20250608_20250608_2GFIO000_dcf2','s111_111FR00_20250608_20250608_2GGIN000_dcf2',
-            's111_111FR00_20250608_20250608_2GGIO000_dcf2','s111_111FR00_20250608_20250608_3GGIOG00_dcf2',
-            's111_111FR00_20250609_20250609_2GFIO000_dcf2','s111_111FR00_20250609_20250609_2GGIN000_dcf2',
-            's111_111FR00_20250609_20250609_2GGIO000_dcf2','s111_111FR00_20250609_20250609_3GGIOG00_dcf2',
-            's111_111FR00_20250609_20250612_2GGIN000_dcf2','s111_111FR00_20250609_20250612_3GGIOG00_dcf2',
-            's111_111FR00_20250609_20250612_3GGIOK00_dcf2','s111_111FR00_20250609_20250612_3GGIOO00_dcf2',
-            's111_111FR00_20250609_20250612_3GGIOP00_dcf2','s111_111FR00_20250609_20250612_3GHINB00_dcf2',
-            's111_111FR00_20250609_20250612_3GHINC00_dcf2','s111_111FR00_20250609_20250612_3GHIND00_dcf2',
-            's111_111FR00_20250609_20250612_3GHINF00_dcf2','s111_111FR00_20250609_20250612_3GHING00_dcf2',
-            's111_111FR00_20250609_20250612_3GHINH00_dcf2','s111_111FR00_20250609_20250612_3GHINJ00_dcf2',
-            's111_111FR00_20250609_20250612_3GHINK00_dcf2','s111_111FR00_20250609_20250612_3GHINL00_dcf2',
-            's111_111FR00_20250609_20250612_3GHINO00_dcf2','s111_111FR00_20250609_20250612_3GHIOC00_dcf2',
-            's111_111FR00_20250609_20250612_3GHIOD00_dcf2','s111_111FR00_20250609_20250612_3GHIOE00_dcf2',
-            's111_111FR00_20250609_20250612_3GHIOF00_dcf2','s111_111FR00_20250609_20250612_3GHIOG00_dcf2',
-            's111_111FR00_20250609_20250612_3GHIOH00_dcf2','s111_111FR00_20250609_20250612_3GHIOI00_dcf2',
-            's111_111FR00_20250609_20250612_3GHIOJ00_dcf2','s111_111FR00_20250609_20250612_3GHIOK00_dcf2',
-            's111_111FR00_20250609_20250612_3GHIOL00_dcf2',
-        ];
-
-        /** All S-104 filenames */
-        const _IHO_S104_FILES = [
-            's104_104FR00_20251201-20251205_2GGIO000_Pred',
-            's104_104FR00_20251201-20251205_2GHIN000_Pred',
-            's104_104FR00_20251201-20251205_2GHIO000_Pred',
-            's104_104FR00_20251205-20251209_2GGIO000_Pred',
-            's104_104FR00_20251205-20251209_2GHIN000_Pred',
-            's104_104FR00_20251205-20251209_2GHIO000_Pred',
-            's104_104FR00_20251209-20251212_2GGIO000_Pred',
-            's104_104FR00_20251209-20251212_2GHIN000_Pred',
-            's104_104FR00_20251209-20251212_2GHIO000_Pred',
-        ];
-
-        async function autoLoadIHO() {
-            const BASE = 'data/IHO/converted/';
-            log.info(`Auto-loading IHO S-100: ${_IHO_S111_FILES.length} S-111, 1 S-102, ${_IHO_S104_FILES.length} S-104`);
+        async function autoLoadIHO(ihoConfig) {
+            const BASE = ihoConfig?.basePath || 'data/IHO/converted/';
+            const s111Files = ihoConfig?.s111 || [];
+            const s104Files = ihoConfig?.s104 || [];
+            const s102Name = ihoConfig?.s102 || 's102_bathy';
+            log.info(`Auto-loading IHO S-100: ${s111Files.length} S-111, 1 S-102, ${s104Files.length} S-104`);
             APP.loading.show('Loading IHO S-100 datasets...');
 
             // ── S-111 Surface Currents (load in parallel batches of 10) ──
@@ -1753,8 +1684,8 @@
                 s111Renderer.clearLayers();
                 APP.loading.update('Loading S-111 surface currents...');
                 const BATCH = 10;
-                for (let i = 0; i < _IHO_S111_FILES.length; i += BATCH) {
-                    const batch = _IHO_S111_FILES.slice(i, i + BATCH);
+                for (let i = 0; i < s111Files.length; i += BATCH) {
+                    const batch = s111Files.slice(i, i + BATCH);
                     const results = await Promise.all(batch.map(async (f) => {
                         const [meta, buf] = await Promise.all([
                             fetch(BASE + f + '.json').then(r => r.json()),
@@ -1775,7 +1706,7 @@
             // ── S-102 Bathymetry ──
             try {
                 APP.loading.update('Loading S-102 bathymetry...');
-                const s102 = await loadS102({ jsonUrl: BASE + 's102_bathy.json' });
+                const s102 = await loadS102({ jsonUrl: BASE + s102Name + '.json' });
                 visualizeS102(s102.meta, s102.data);
                 finalizeS102Import(s102.meta);
                 log.info('S-102 auto-loaded');
@@ -1785,7 +1716,7 @@
             try {
                 APP.loading.update('Loading S-104 water level...');
                 clearS104Layers();
-                for (const f of _IHO_S104_FILES) {
+                for (const f of s104Files) {
                     const result = await loadS104({ jsonUrl: BASE + f + '.json' });
                     visualizeS104(result.meta, result.data, f);
                 }
@@ -1812,13 +1743,14 @@
 
         // AUTO-LOAD TEST DATA
         // ====================================================================
-        async function autoLoadTestData() {
-            log.info('Auto-loading test data: data/sat_world.bin');
+        async function autoLoadTestData(volumePath) {
+            const binPath = volumePath || 'data/sat_world.bin';
+            log.info('Auto-loading test data:', binPath);
             document.getElementById('data-value').textContent = 'Loading...';
             APP.loading.show('Loading volume data...');
 
             try {
-                const response = await fetch('data/sat_world.bin');
+                const response = await fetch(binPath);
                 if (!response.ok) {
                     throw new Error(`HTTP ${response.status}: ${response.statusText}`);
                 }
@@ -3462,7 +3394,7 @@
             raycaster.params.Points.threshold = 0.008;
 
             const mouse = new THREE.Vector2();
-            const tooltipEl = document.getElementById('tracking-tooltip');
+            const tooltip = new TooltipManager('tracking-tooltip');
             let lastHoveredKey = null;
             let lastHoveredIndex = -1;
             let throttleTimer = null;
@@ -3507,26 +3439,11 @@
                         html += `<div><span style="color:#666">${key}:</span> ${val}</div>`;
                     }
                 }
-                tooltipEl.innerHTML = html;
-                tooltipEl.style.display = 'block';
-                positionTooltip(cx, cy);
-            }
-
-            function positionTooltip(cx, cy) {
-                const off = 15;
-                let x = cx + off;
-                let y = cy + off;
-                // Keep within viewport
-                const w = tooltipEl.offsetWidth;
-                const h = tooltipEl.offsetHeight;
-                if (x + w > window.innerWidth) x = cx - w - off;
-                if (y + h > window.innerHeight) y = cy - h - off;
-                tooltipEl.style.left = x + 'px';
-                tooltipEl.style.top = y + 'px';
+                tooltip.show(html, cx, cy);
             }
 
             function hideTooltip() {
-                tooltipEl.style.display = 'none';
+                tooltip.hide();
                 lastHoveredKey = null;
                 lastHoveredIndex = -1;
             }
@@ -3562,7 +3479,7 @@
                                 lastHoveredIndex = recIdx;
                                 showTooltip(info.key, recIdx, e.clientX, e.clientY);
                             } else {
-                                positionTooltip(e.clientX, e.clientY);
+                                tooltip.position(e.clientX, e.clientY);
                             }
                             return;
                         }
@@ -3594,7 +3511,7 @@
                         lastHoveredIndex = idx;
                         showTooltip(key, idx, e.clientX, e.clientY);
                     } else {
-                        positionTooltip(e.clientX, e.clientY);
+                        tooltip.position(e.clientX, e.clientY);
                     }
                 } else {
                     hideTooltip();

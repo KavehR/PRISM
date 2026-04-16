@@ -235,6 +235,12 @@ export function createMergedBridge(app, childDatasets) {
         return createBridgeForDataset(app, firstChild);
     }
 
+    // Defensive check: groups must be homogeneous (all children share same DataSpec)
+    const firstSpec = firstChild.dataSpec;
+    if (childDatasets.some((d) => d.dataSpec !== firstSpec)) {
+        console.warn("createMergedBridge: group contains mixed DataSpec types — only first child's schema applies");
+    }
+
     // Multi-child fan-out by DataSpec
     switch (firstChild.dataSpec) {
         case DataSpec.TS_WATER_COLUMN: {
