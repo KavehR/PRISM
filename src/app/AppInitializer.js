@@ -445,6 +445,7 @@ export class AppInitializer {
         const jsonUrl = basePath + (src.jsonUrl || 'data/IHO/converted/s102_bathy.json');
 
         try {
+            await this._loadIHOShaders();
             const { loadS102 } = await import('../data/loaders/S102Loader.js');
             const result = await loadS102({ jsonUrl });
             this._visualizeS102(result.meta, result.data);
@@ -477,9 +478,10 @@ export class AppInitializer {
                 rescaleY: { value: 0.02 },
                 noDataValue: { value: noData },
                 texSize: { value: new THREE.Vector2(nLon, nLat) },
+                alphaMultiplier: { value: 1.0 },
             },
-            vertexShader: this._ihoVertexShader(),
-            fragmentShader: this._ihoFragmentShader(1.0),
+            vertexShader: this._ihoVert,
+            fragmentShader: this._ihoFrag,
             side: THREE.DoubleSide,
             transparent: true,
             depthWrite: true,
@@ -544,6 +546,7 @@ export class AppInitializer {
         }
 
         try {
+            await this._loadIHOShaders();
             const { loadS104 } = await import('../data/loaders/S104Loader.js');
             const gradTex = this._createWaterLevelGradientTexture();
 
@@ -597,9 +600,10 @@ export class AppInitializer {
                 rescaleY: { value: 0.02 },
                 noDataValue: { value: noData },
                 texSize: { value: new THREE.Vector2(nLon, nLat) },
+                alphaMultiplier: { value: 0.85 },
             },
-            vertexShader: this._ihoVertexShader(),
-            fragmentShader: this._ihoFragmentShader(0.85),
+            vertexShader: this._ihoVert,
+            fragmentShader: this._ihoFrag,
             side: THREE.DoubleSide,
             transparent: true,
             depthWrite: true,
@@ -691,54 +695,15 @@ export class AppInitializer {
     // IHO SHARED HELPERS (shaders + gradient textures)
     // ====================================================================
 
-    _ihoVertexShader() {
-        return `
-            uniform sampler2D elevationMap;
-            uniform float elevMin, elevMax, rescaleY, noDataValue;
-            uniform vec2 texSize;
-            varying float vElevation;
-            varying vec3 vNormal;
-            varying vec2 vUv;
-            void main() {
-                vUv = uv;
-                float elev = texture2D(elevationMap, uv).r;
-                bool isNoData = elev < (noDataValue + 1.0);
-                float clamped = clamp(elev, elevMin, elevMax);
-                vElevation = isNoData ? -1.0 : (clamped - elevMin) / (elevMax - elevMin);
-                vec3 pos = position;
-                pos.z = isNoData ? 0.0 : clamped * rescaleY;
-                float dx = 1.0 / texSize.x, dy = 1.0 / texSize.y;
-                float l = texture2D(elevationMap, uv - vec2(dx, 0.0)).r;
-                float r = texture2D(elevationMap, uv + vec2(dx, 0.0)).r;
-                float u = texture2D(elevationMap, uv - vec2(0.0, dy)).r;
-                float d = texture2D(elevationMap, uv + vec2(0.0, dy)).r;
-                if (l < noDataValue + 1.0) l = elev;
-                if (r < noDataValue + 1.0) r = elev;
-                if (u < noDataValue + 1.0) u = elev;
-                if (d < noDataValue + 1.0) d = elev;
-                vNormal = normalMatrix * normalize(vec3((l - r) * rescaleY, 2.0, (u - d) * rescaleY));
-                gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
-            }`;
-    }
-
-    _ihoFragmentShader(alphaMultiplier = 1.0) {
-        const alphaLine =
-            alphaMultiplier < 1.0
-                ? `gl_FragColor = vec4(color.rgb, color.a * ${alphaMultiplier.toFixed(2)});`
-                : 'gl_FragColor = color;';
-        return `
-            uniform sampler2D rampTexture;
-            varying float vElevation;
-            varying vec3 vNormal;
-            varying vec2 vUv;
-            void main() {
-                if (vElevation < 0.0) discard;
-                vec4 color = texture2D(rampTexture, vec2(vElevation, 0.5));
-                vec3 lightDir = normalize(vec3(0.5, 1.0, 0.3));
-                float diffuse = max(dot(normalize(vNormal), lightDir), 0.0);
-                color.rgb *= 0.3 + diffuse * 0.7;
-                ${alphaLine}
-            }`;
+    async _loadIHOShaders() {
+        if (this._ihoVert) return;
+        const basePath = this.config._basePath || '/prism/';
+        const [vert, frag] = await Promise.all([
+            fetch(basePath + 'src/rendering/shaders/iho/surface.vert.glsl').then((r) => r.text()),
+            fetch(basePath + 'src/rendering/shaders/iho/surface.frag.glsl').then((r) => r.text()),
+        ]);
+        this._ihoVert = vert;
+        this._ihoFrag = frag;
     }
 
     _createBathyGradientTexture() {

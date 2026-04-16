@@ -583,7 +583,8 @@
                 // Auto-load test data (splash still owns the progress overlay)
                 await autoLoadTestData();
 
-                // ── Auto-load ALL IHO S-100 layers ──
+                // ── Load IHO shaders + Auto-load ALL IHO S-100 layers ──
+                await _ensureIHOShaders();
                 await autoLoadIHO();
 
                 // ── Auto-load Tropical Signals water column ──
@@ -1049,58 +1050,19 @@
             return tex;
         }
 
-        const _S102_VERTEX = `
-            uniform sampler2D elevationMap;
-            uniform float elevMin;
-            uniform float elevMax;
-            uniform float rescaleY;
-            uniform float noDataValue;
-            uniform vec2 texSize;
-            varying float vElevation;
-            varying vec3 vNormal;
-            varying vec2 vUv;
-            void main() {
-                vUv = uv;
-                float elev = texture2D(elevationMap, uv).r;
-                bool isNoData = elev < (noDataValue + 1.0);
-                float clamped = clamp(elev, elevMin, elevMax);
-                vElevation = isNoData ? -1.0 : (clamped - elevMin) / (elevMax - elevMin);
-                vec3 pos = position;
-                pos.z = isNoData ? 0.0 : clamped * rescaleY;
-                // Normal from neighboring samples
-                float dx = 1.0 / texSize.x;
-                float dy = 1.0 / texSize.y;
-                float l = texture2D(elevationMap, uv - vec2(dx, 0.0)).r;
-                float r = texture2D(elevationMap, uv + vec2(dx, 0.0)).r;
-                float u = texture2D(elevationMap, uv - vec2(0.0, dy)).r;
-                float d = texture2D(elevationMap, uv + vec2(0.0, dy)).r;
-                if (l < noDataValue + 1.0) l = elev;
-                if (r < noDataValue + 1.0) r = elev;
-                if (u < noDataValue + 1.0) u = elev;
-                if (d < noDataValue + 1.0) d = elev;
-                vec3 normal = normalize(vec3(
-                    (l - r) * rescaleY,
-                    2.0,
-                    (u - d) * rescaleY
-                ));
-                vNormal = normalMatrix * normal;
-                gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
-            }
-        `;
-        const _S102_FRAGMENT = `
-            uniform sampler2D rampTexture;
-            varying float vElevation;
-            varying vec3 vNormal;
-            varying vec2 vUv;
-            void main() {
-                if (vElevation < 0.0) discard;
-                vec4 color = texture2D(rampTexture, vec2(vElevation, 0.5));
-                vec3 lightDir = normalize(vec3(0.5, 1.0, 0.3));
-                float diffuse = max(dot(normalize(vNormal), lightDir), 0.0);
-                color.rgb *= 0.3 + diffuse * 0.7;
-                gl_FragColor = color;
-            }
-        `;
+        // IHO surface shaders — loaded from external .glsl files (M12)
+        let _ihoVertexShader = null;
+        let _ihoFragmentShader = null;
+
+        async function _ensureIHOShaders() {
+            if (_ihoVertexShader) return;
+            const [vert, frag] = await Promise.all([
+                fetch('src/rendering/shaders/iho/surface.vert.glsl').then(r => r.text()),
+                fetch('src/rendering/shaders/iho/surface.frag.glsl').then(r => r.text()),
+            ]);
+            _ihoVertexShader = vert;
+            _ihoFragmentShader = frag;
+        }
 
         function visualizeS102(meta, data) {
             const { nLon, nLat } = meta.grid;
@@ -1127,16 +1089,17 @@
 
             _s102Material = new THREE.ShaderMaterial({
                 uniforms: {
-                    elevationMap:  { value: elevTex },
-                    rampTexture:   { value: _s102GradientTex },
-                    elevMin:       { value: meta.depth.min },
-                    elevMax:       { value: meta.depth.max },
-                    rescaleY:      { value: 0.02 },
-                    noDataValue:   { value: noData },
-                    texSize:       { value: new THREE.Vector2(nLon, nLat) },
+                    elevationMap:     { value: elevTex },
+                    rampTexture:      { value: _s102GradientTex },
+                    elevMin:          { value: meta.depth.min },
+                    elevMax:          { value: meta.depth.max },
+                    rescaleY:         { value: 0.02 },
+                    noDataValue:      { value: noData },
+                    texSize:          { value: new THREE.Vector2(nLon, nLat) },
+                    alphaMultiplier:  { value: 1.0 },
                 },
-                vertexShader: _S102_VERTEX,
-                fragmentShader: _S102_FRAGMENT,
+                vertexShader: _ihoVertexShader,
+                fragmentShader: _ihoFragmentShader,
                 side: THREE.DoubleSide,
                 transparent: true,
                 depthWrite: true,
@@ -1297,29 +1260,17 @@
 
             const material = new THREE.ShaderMaterial({
                 uniforms: {
-                    elevationMap: { value: elevTex },
-                    rampTexture:  { value: _s104GradientTex },
-                    elevMin:      { value: hMin },
-                    elevMax:      { value: hMax },
-                    rescaleY:     { value: 0.02 },
-                    noDataValue:  { value: noData },
-                    texSize:      { value: new THREE.Vector2(nLon, nLat) },
+                    elevationMap:    { value: elevTex },
+                    rampTexture:     { value: _s104GradientTex },
+                    elevMin:         { value: hMin },
+                    elevMax:         { value: hMax },
+                    rescaleY:        { value: 0.02 },
+                    noDataValue:     { value: noData },
+                    texSize:         { value: new THREE.Vector2(nLon, nLat) },
+                    alphaMultiplier: { value: 0.85 },
                 },
-                vertexShader: _S102_VERTEX,   // reuse same shader
-                fragmentShader: `
-                    uniform sampler2D rampTexture;
-                    varying float vElevation;
-                    varying vec3 vNormal;
-                    varying vec2 vUv;
-                    void main() {
-                        if (vElevation < 0.0) discard;
-                        vec4 color = texture2D(rampTexture, vec2(vElevation, 0.5));
-                        vec3 lightDir = normalize(vec3(0.5, 1.0, 0.3));
-                        float diffuse = max(dot(normalize(vNormal), lightDir), 0.0);
-                        color.rgb *= 0.3 + diffuse * 0.7;
-                        gl_FragColor = vec4(color.rgb, color.a * 0.85);
-                    }
-                `,
+                vertexShader: _ihoVertexShader,
+                fragmentShader: _ihoFragmentShader,
                 side: THREE.DoubleSide,
                 transparent: true,
                 depthWrite: true,
@@ -3280,7 +3231,9 @@
 
             // Data Import Panel
             APP.dataImportPanel = new DataImportPanel(document.body, {
-                onImport: (results) => {
+                onImport: async (results) => {
+                    await _ensureIHOShaders();
+
                     // Clear previous S-111 layers before batch import
                     const hasS111 = results.some((r) => r.meta?.format === 's111');
                     if (hasS111) s111Renderer.clearLayers();
