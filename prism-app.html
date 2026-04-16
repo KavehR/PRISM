@@ -23,7 +23,7 @@
         .spinoff-panel,
         #outliner-panel,
         #history-panel,
-        #erddap-panel,
+        #erddap-connector-panel,
         .performance-monitor {
             font-size: 14px !important;
         }
@@ -38,7 +38,7 @@
         .prism-control-panel .prism-panel-header,
         .spinoff-panel .spinoff-panel-header,
         #outliner-panel > div:first-child,
-        #erddap-panel > div:first-child {
+        #erddap-connector-panel > div:first-child {
             font-size: 16px !important;
         }
         #canvas-container {
@@ -242,7 +242,10 @@
             "./src/ui/TooltipManager.js":                    "./src/ui/TooltipManager.js?v=1",
             "./src/ui/TooltipDispatcher.js":                 "./src/ui/TooltipDispatcher.js?v=1",
             "./src/ui/providers/TrackingTooltipProvider.js": "./src/ui/providers/TrackingTooltipProvider.js?v=1",
-            "./src/ui/providers/S111TooltipProvider.js":     "./src/ui/providers/S111TooltipProvider.js?v=1"
+            "./src/ui/providers/S111TooltipProvider.js":     "./src/ui/providers/S111TooltipProvider.js?v=1",
+            "./src/ui/panels/RemoteDataPanel.js":            "./src/ui/panels/RemoteDataPanel.js?v=1",
+            "./src/data/adapters/ProtocolAdapter.js":        "./src/data/adapters/ProtocolAdapter.js?v=1",
+            "./src/data/adapters/ERDDAPAdapter.js":          "./src/data/adapters/ERDDAPAdapter.js?v=1"
         }
     }
     </script>
@@ -267,7 +270,7 @@
         import { PerformanceMonitor } from './src/ui/components/PerformanceMonitor.js';
         import { HistoryPanel } from './src/ui/panels/HistoryPanel.js';
         import { OutlinerPanel } from './src/ui/panels/OutlinerPanel.js';
-        import { ERDDAPConnectorPanel, ERDDAPConnectorEvents } from './src/ui/panels/ERDDAPConnectorPanel.js';
+        import { RemoteDataPanel, RemoteDataEvents } from './src/ui/panels/RemoteDataPanel.js';
         import { SpinoffPanel } from './src/ui/panels/SpinoffPanel.js';
         import { DataImportPanel } from './src/ui/panels/DataImportPanel.js';
         import { DataAnalysisPanel } from './src/ui/panels/DataAnalysisPanel.js';
@@ -2021,11 +2024,11 @@
                 'Digit1': () => APP.outlinerPanel && APP.outlinerPanel.toggle(),
                 'Digit2': () => APP.historyPanel && APP.historyPanel.toggle(),
                 'Digit3': () => APP.perfMonitor && APP.perfMonitor.toggle(),
-                'Digit4': () => APP.erddapPanel && APP.erddapPanel.toggle(),
+                'Digit4': () => APP.remoteDataPanel && APP.remoteDataPanel.toggle(),
                 'Numpad1': () => APP.outlinerPanel && APP.outlinerPanel.toggle(),
                 'Numpad2': () => APP.historyPanel && APP.historyPanel.toggle(),
                 'Numpad3': () => APP.perfMonitor && APP.perfMonitor.toggle(),
-                'Numpad4': () => APP.erddapPanel && APP.erddapPanel.toggle(),
+                'Numpad4': () => APP.remoteDataPanel && APP.remoteDataPanel.toggle(),
                 'Digit6': () => APP.dataAnalysisPanel && APP.dataAnalysisPanel.toggle(),
                 'Numpad6': () => APP.dataAnalysisPanel && APP.dataAnalysisPanel.toggle(),
             };
@@ -2119,7 +2122,7 @@
                     ['1', 'Outliner'],
                     ['2', 'History'],
                     ['3', 'Performance Monitor'],
-                    ['4', 'ERDDAP Connector'],
+                    ['4', 'Remote Data Stream'],
                     ['5', 'Gradient Editor'],
                     ['6', 'Data Analysis'],
                     [`${mod}+Shift+1\u20136`, 'Same (works in input fields)'],
@@ -2895,9 +2898,9 @@
                     if (APP.dataImportPanel) APP.dataImportPanel.show();
                     break;
 
-                case 'file:erddap':
-                    if (APP.erddapPanel) {
-                        APP.erddapPanel.toggle();
+                case 'file:remote-data':
+                    if (APP.remoteDataPanel) {
+                        APP.remoteDataPanel.toggle();
                     }
                     break;
 
@@ -2951,6 +2954,10 @@
 
                 case 'window:analysis':
                     if (APP.dataAnalysisPanel) APP.dataAnalysisPanel.toggle();
+                    break;
+
+                case 'window:remote-data':
+                    if (APP.remoteDataPanel) APP.remoteDataPanel.toggle();
                     break;
 
                 case 'edit:undo':
@@ -3101,20 +3108,21 @@
             applyDockableBehavior(APP.outlinerPanel, APP.dockManager);
             // Outliner starts floating (not docked)
 
-            // Initialize ERDDAP Connector Panel
-            APP.erddapPanel = new ERDDAPConnectorPanel(document.body, {
+            // Initialize Remote Data Stream Panel (replaces ERDDAP Connector)
+            APP.remoteDataPanel = new RemoteDataPanel(document.body, {
                 onImport: (dataset, schema) => {
                     // Add imported dataset to project
                     if (projectManager) {
                         projectManager.addDataset(dataset);
                         projectManager.setActiveDataset(dataset.id);
-                        log.info('ERDDAP dataset added to project:', dataset.name);
+                        log.info('Remote data imported to project:', dataset.name);
                     }
                 }
             });
-            APP.dockManager.registerPanel(APP.erddapPanel);
-            applyDockableBehavior(APP.erddapPanel, APP.dockManager);
-            // ERDDAP panel starts hidden (floating)
+            APP.erddapPanel = APP.remoteDataPanel;   // backward compat alias
+            APP.dockManager.registerPanel(APP.remoteDataPanel);
+            applyDockableBehavior(APP.remoteDataPanel, APP.dockManager);
+            // Remote Data panel starts hidden (floating)
 
             // Initialize Spin-off Panel
             APP.spinoffPanel = new SpinoffPanel(document.body, {

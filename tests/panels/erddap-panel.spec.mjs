@@ -1,9 +1,9 @@
 /**
- * Test: ERDDAP Connector Panel UI.
+ * Test: Remote Data Stream Panel UI (formerly ERDDAP Connector).
  */
 import { test, expect } from '../fixtures/prism-app.fixture.mjs';
 
-test.describe('ERDDAP Connector Panel', () => {
+test.describe('Remote Data Stream Panel', () => {
     test('panel exists and is initially hidden', async ({ prismPage: page }) => {
         const exists = await page.evaluate(() => {
             return document.getElementById('erddap-connector-panel') !== null;
@@ -18,7 +18,7 @@ test.describe('ERDDAP Connector Panel', () => {
 
     test('panel has correct dockable interface', async ({ prismPage: page }) => {
         const info = await page.evaluate(() => {
-            const panel = APP.erddapPanel;
+            const panel = APP.erddapPanel; // backward compat alias
             if (!panel) return null;
             return {
                 panelId: panel.panelId,
@@ -32,7 +32,7 @@ test.describe('ERDDAP Connector Panel', () => {
         });
         expect(info).not.toBeNull();
         expect(info.panelId).toBe('erddap-connector');
-        expect(info.dockWidth).toBe(350);
+        expect(info.dockWidth).toBe(370);
         expect(info.hasPanelElement).toBe(true);
         expect(info.hasHeaderElement).toBe(true);
     });
@@ -54,22 +54,23 @@ test.describe('ERDDAP Connector Panel', () => {
         expect(hidden).toBe(true);
     });
 
-    test('panel contains server URL input and preset dropdown', async ({ prismPage: page }) => {
+    test('panel contains cascading dropdowns', async ({ prismPage: page }) => {
         await page.evaluate(() => APP.erddapPanel.show());
 
-        const hasInput = await page.evaluate(() => {
+        const dropdowns = await page.evaluate(() => {
             const panel = document.getElementById('erddap-connector-panel');
-            return panel.querySelector('input[type="text"]') !== null;
+            const selects = panel.querySelectorAll('select');
+            return {
+                count: selects.length,
+                // First dropdown is Protocol with multiple options
+                firstOptions: selects[0] ? selects[0].options.length : 0,
+                // Has a text input (custom URL)
+                hasInput: panel.querySelector('input[type="text"]') !== null,
+            };
         });
-        expect(hasInput).toBe(true);
-
-        const hasPresets = await page.evaluate(() => {
-            const panel = document.getElementById('erddap-connector-panel');
-            const select = panel.querySelector('select');
-            if (!select) return false;
-            return select.options.length > 1; // "Custom URL..." + presets
-        });
-        expect(hasPresets).toBe(true);
+        expect(dropdowns.count).toBeGreaterThanOrEqual(4); // protocol, server, dataset, parameter
+        expect(dropdowns.firstOptions).toBeGreaterThan(1); // "Choose protocol..." + protocols
+        expect(dropdowns.hasInput).toBe(true);
 
         await page.evaluate(() => APP.erddapPanel.hide());
     });
@@ -79,7 +80,7 @@ test.describe('ERDDAP Connector Panel', () => {
 
         const buttons = await page.evaluate(() => {
             const panel = document.getElementById('erddap-connector-panel');
-            return Array.from(panel.querySelectorAll('button')).map(b => b.textContent.trim());
+            return Array.from(panel.querySelectorAll('button')).map((b) => b.textContent.trim());
         });
         expect(buttons).toContain('Connect');
         expect(buttons).toContain('Import Dataset');
@@ -87,10 +88,10 @@ test.describe('ERDDAP Connector Panel', () => {
         await page.evaluate(() => APP.erddapPanel.hide());
     });
 
-    test('header shows ERDDAP Connector title', async ({ prismPage: page }) => {
+    test('header shows Remote Data Stream title', async ({ prismPage: page }) => {
         const title = await page.evaluate(() => {
             return APP.erddapPanel.headerElement.textContent.trim();
         });
-        expect(title).toContain('ERDDAP Connector');
+        expect(title).toContain('Remote Data Stream');
     });
 });

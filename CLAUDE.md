@@ -98,7 +98,7 @@ Automated tests verify structural correctness (folders, controls, panels exist w
 - Import Data (File > Import Data or Ctrl+I) with `data/sat_world.bin`
 - Outliner panel (1 or Ctrl+Shift+1) for dataset management
 - History panel (2 or Ctrl+Shift+2) for undo/redo
-- Performance Monitor (3 or Ctrl+Shift+3), ERDDAP Connector (4 or Ctrl+Shift+4), Gradient Editor (5 or Ctrl+Shift+5), Data Analysis (6 or Ctrl+Shift+6)
+- Performance Monitor (3 or Ctrl+Shift+3), Remote Data Stream (4 or Ctrl+Shift+4), Gradient Editor (5 or Ctrl+Shift+5), Data Analysis (6 or Ctrl+Shift+6)
 - Panel shortcuts use `e.code` (physical key) — both alpha and numpad digits work
 - Plain digit shortcuts are skipped in input fields; Ctrl+Shift always fires
 - NEVER use F-keys or Ctrl+H for shortcuts — they conflict with browser defaults (F5=reload, Ctrl+H=history)
@@ -122,8 +122,10 @@ Automated tests verify structural correctness (folders, controls, panels exist w
 - `src/ui/panels/HistoryPanel.js` - Undo/redo history panel
 - `src/ui/panels/SpinoffPanel.js` - Create Spin-off dialog (Phase 5: precision controls)
 - `src/ui/panels/TimelinePanel.js` - Animation timeline (dockable, auto-docks bottom)
-- `src/ui/panels/ERDDAPConnectorPanel.js` - ERDDAP server browser panel
+- `src/ui/panels/RemoteDataPanel.js` - Remote Data Stream panel (multi-protocol, replaces ERDDAPConnectorPanel)
 - `src/ui/panels/DataAnalysisPanel.js` - Sting Ray-Probe Profiler (volume/DEM depth sampling)
+- `src/data/adapters/ProtocolAdapter.js` - Abstract protocol adapter interface
+- `src/data/adapters/ERDDAPAdapter.js` - ERDDAP protocol adapter (wraps ERDDAPLoader)
 - `src/data/loaders/ERDDAPLoader.js` - ERDDAP API client
 - `playwright.config.mjs` - Test configuration
 - `tests/fixtures/prism-app.fixture.mjs` - Shared test fixture
@@ -301,6 +303,19 @@ Automated tests verify structural correctness (folders, controls, panels exist w
 - **Bridge sync**: `ControlBridges.syncGlobalControls()` syncs curtain toggle + slider values on dataset switch
 - `APP.clippingManager` exposed on APP object for bridge access
 - **TODO**: Improvements needed for consistency/clarity of curtain mode UX (see roadmap.md)
+
+## Remote Data Stream (Operation DATA STREAMS)
+- `src/ui/panels/RemoteDataPanel.js` — Multi-protocol cascading panel (Protocol → Server → Dataset → Parameter → Extents → Time)
+- `src/data/adapters/ProtocolAdapter.js` — Abstract adapter interface: fetchServers, fetchDatasets, fetchParameters, getExtents, abort
+- `src/data/adapters/ERDDAPAdapter.js` — ERDDAP adapter wrapping `ERDDAPLoader.js` (first protocol, others coming)
+- **Panel ID**: `erddap-connector` (backward compat), DOM ID: `erddap-connector-panel`
+- **APP references**: `APP.remoteDataPanel` (primary), `APP.erddapPanel` (backward compat alias)
+- **Events**: `RemoteDataEvents.DATASET_IMPORTED` = `'erddap:dataset:imported'` (same event name for compat)
+- **Protocol registry**: ERDDAP (active), OPeNDAP/THREDDS/WMS/WFS/WCS/SOS/Copernicus Marine (stubs)
+- **Menu**: File > "Remote Data Stream..." (`file:remote-data`), Windows > "Remote Data Stream" (`window:remote-data`), shortcut 4
+- **Cascade flow**: each dropdown enables the next on selection; spinners during fetch; "Custom URL..." option in server dropdown
+- **Extents**: lat/lon/depth sliders + date pickers appear dynamically based on dataset dimensions
+- `ERDDAPLoader.js` preserved unchanged — adapter wraps it
 
 ## Spin-off Pipeline
 - Phases 1-5: DONE. Metadata-only architecture with precision per-dataset controls.
