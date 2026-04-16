@@ -4,7 +4,7 @@
 PRISM (Platform for Real-time Interactive Scientific Multi-dimensional visualization) is a WebGL-based 3D volumetric data visualization application built with Three.js.
 
 ## Instruction Journal
-**IMPORTANT**: Append every user instruction/request to `Kaveh_instructions.md` (project root). Log the date, the user's input (verbatim or concise summary), and which code areas / files were mentioned. Do NOT log exhaustive code manipulations — only the user's intent and context pointers. This journal helps resume work across sessions by recalling what was requested and where.
+**IMPORTANT**: At the start of every session, read `Kaveh_instructions.md` (project root) to understand prior work context and user intent. Append every new user instruction/request to it. Log the date, the user's input (verbatim or concise summary), and which code areas / files were mentioned. Do NOT log exhaustive code manipulations — only the user's intent and context pointers. This journal helps resume work across sessions by recalling what was requested and where.
 
 ## Testing Protocol
 
