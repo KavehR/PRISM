@@ -1103,6 +1103,9 @@
             _s102Mesh.name = 's102-bathymetry';
 
             APP.scene.add(_s102Mesh);
+            APP._s102Mesh = _s102Mesh;
+            APP._s102Meta = _s102Meta;
+            APP._s102Material = _s102Material;
             updateS102Position();
             _s102Mesh.visible = false; // hidden by default (IHO S-100 starts hidden)
             log.info('S-102 bathymetry 3D surface added');
@@ -1158,6 +1161,9 @@
             }
             if (_s102Material) { _s102Material.dispose(); _s102Material = null; }
             _s102Meta = null;
+            APP._s102Mesh = null;
+            APP._s102Meta = null;
+            APP._s102Material = null;
             if (APP.s102DatasetId) {
                 projectManager.removeDataset(APP.s102DatasetId);
                 APP.s102DatasetId = null;
@@ -1185,6 +1191,7 @@
         // S-104 WATER LEVEL VISUALIZATION (animated displacement surface)
         // ====================================================================
         const _s104Layers = [];
+        APP._s104Layers = _s104Layers; // expose for DataAnalysisPanel sampling
         APP.s104DatasetId = null;
         let _s104GradientTex = null;
 

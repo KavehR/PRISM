@@ -471,16 +471,30 @@ export class DataAnalysisPanel {
     _handleMouseMove(e) {
         if (!this._updateMouseNDC(e)) return;
 
-        // Try volume first, then DEM
-        const result = this._sampleVolumeAtMouse() || this._sampleDEMAtMouse();
+        // Try each dataset type in priority order
+        const result =
+            this._sampleVolumeAtMouse() ||
+            this._sampleDEMAtMouse() ||
+            this._sampleS102AtMouse() ||
+            this._sampleS104AtMouse() ||
+            this._sampleS111AtMouse() ||
+            this._sampleTrackingAtMouse();
         if (result && result.samples.length > 0) {
             this._hoverSamples = result;
-            const vals = result.samples.map((s) => s.value);
-            const minV = Math.min(...vals);
-            const maxV = Math.max(...vals);
-            this._readout.textContent =
-                `${result.dataType} | Min ${formatValue(minV, result.unit)} | ` +
-                `Max ${formatValue(maxV, result.unit)}`;
+            if (result.samples.length === 1) {
+                // Single-value types: show value + optional extra info
+                const v = result.samples[0].value;
+                let text = result.unit ? `${result.dataType} | ${formatValue(v, result.unit)}` : result.dataType;
+                if (result.extra) text += ` | ${result.extra}`;
+                this._readout.textContent = text;
+            } else {
+                const vals = result.samples.map((s) => s.value);
+                const minV = Math.min(...vals);
+                const maxV = Math.max(...vals);
+                this._readout.textContent =
+                    `${result.dataType} | Min ${formatValue(minV, result.unit)} | ` +
+                    `Max ${formatValue(maxV, result.unit)}`;
+            }
         } else {
             this._hoverSamples = null;
             this._readout.textContent = 'No data under cursor';
@@ -694,6 +708,208 @@ export class DataAnalysisPanel {
             unit: 'm',
             dataType: 'DEM',
         };
+    }
+
+    /* ================================================================
+     * S-102 Bathymetry Sampling (CPU-side, from ShaderMaterial elevationMap)
+     * Returns {samples, unit, dataType} with depth in meters.
+     * ================================================================ */
+
+    _sampleS102AtMouse() {
+        const APP = this.APP;
+        const mesh = APP._s102Mesh;
+        if (!mesh?.visible) return null;
+
+        const mat = APP._s102Material;
+        const elevTex = mat?.uniforms?.elevationMap?.value;
+        if (!elevTex?.image?.data) return null;
+
+        this._raycaster.setFromCamera(this._mouse, APP.camera);
+        const hits = this._raycaster.intersectObject(mesh, false);
+        if (hits.length === 0) return null;
+
+        const uv = hits[0].uv;
+        if (!uv) return null;
+
+        const data = elevTex.image.data;
+        const w = elevTex.image.width;
+        const h = elevTex.image.height;
+        const col = Math.max(0, Math.min(w - 1, Math.floor(uv.x * w)));
+        const row = Math.max(0, Math.min(h - 1, Math.floor((1 - uv.y) * h)));
+        const elevation = data[row * w + col];
+
+        const noData = mat.uniforms.noDataValue?.value ?? -9999;
+        if (isNaN(elevation) || elevation <= noData + 1) return null;
+
+        return {
+            samples: [{ depth: 0, value: elevation, norm: 0, u: uv.x, v: uv.y, w: 0 }],
+            unit: 'm',
+            dataType: 'S-102',
+        };
+    }
+
+    /* ================================================================
+     * S-104 Water Level Sampling (CPU-side, from current-frame elevationMap)
+     * Returns {samples, unit, dataType, extra} with height in meters.
+     * ================================================================ */
+
+    _sampleS104AtMouse() {
+        const APP = this.APP;
+        const layers = APP._s104Layers;
+        if (!layers || layers.length === 0) return null;
+
+        this._raycaster.setFromCamera(this._mouse, APP.camera);
+
+        for (const layer of layers) {
+            if (!layer.mesh.visible) continue;
+
+            const hits = this._raycaster.intersectObject(layer.mesh, false);
+            if (hits.length === 0) continue;
+
+            const uv = hits[0].uv;
+            if (!uv) continue;
+
+            const data = layer.elevTex.image.data;
+            const w = layer.meta.grid.nLon;
+            const h = layer.meta.grid.nLat;
+            const col = Math.max(0, Math.min(w - 1, Math.floor(uv.x * w)));
+            const row = Math.max(0, Math.min(h - 1, Math.floor((1 - uv.y) * h)));
+            const height = data[row * w + col];
+
+            const noData = layer.meta.noDataValue ?? -9999;
+            if (isNaN(height) || height <= noData + 1) continue;
+
+            return {
+                samples: [{ depth: 0, value: height, norm: 0, u: uv.x, v: uv.y, w: 0 }],
+                unit: 'm',
+                dataType: 'S-104',
+                extra: `Step ${layer.currentStep + 1}/${layer.steps}`,
+            };
+        }
+        return null;
+    }
+
+    /* ================================================================
+     * S-111 Surface Current Sampling (raycast LineSegments → arrow data)
+     * Returns {samples, unit, dataType, extra} with speed in m/s.
+     * ================================================================ */
+
+    _sampleS111AtMouse() {
+        const APP = this.APP;
+        const renderer = APP.s111Renderer;
+        if (!renderer?.layers?.length) return null;
+
+        this._raycaster.setFromCamera(this._mouse, APP.camera);
+
+        // Set line threshold proportional to camera distance (matches S111TooltipProvider)
+        const camDist = APP.camera.position.length();
+        this._raycaster.params.Line.threshold = 0.005 * camDist;
+
+        for (const layer of renderer.layers) {
+            if (!layer.mesh.visible) continue;
+
+            const hits = this._raycaster.intersectObject(layer.mesh, false);
+            if (hits.length === 0) continue;
+
+            const data = layer.getArrowData(hits[0].index);
+            if (!data) continue;
+
+            const compass = this._compassDir(data.direction);
+
+            return {
+                samples: [{ depth: 0, value: data.speed, norm: 0 }],
+                unit: 'm/s',
+                dataType: 'S-111',
+                extra: `${data.direction.toFixed(0)}° ${compass}`,
+            };
+        }
+        return null;
+    }
+
+    /** Convert degrees to compass direction string */
+    _compassDir(deg) {
+        const dirs = [
+            'N',
+            'NNE',
+            'NE',
+            'ENE',
+            'E',
+            'ESE',
+            'SE',
+            'SSE',
+            'S',
+            'SSW',
+            'SW',
+            'WSW',
+            'W',
+            'WNW',
+            'NW',
+            'NNW',
+        ];
+        return dirs[Math.round(deg / 22.5) % 16];
+    }
+
+    /* ================================================================
+     * Tracking Data Sampling (raycast Points or arrow LineSegments)
+     * Returns {samples, unit, dataType, extra} with bird info.
+     * ================================================================ */
+
+    _sampleTrackingAtMouse() {
+        const APP = this.APP;
+        const tr = APP.trackingRenderer;
+        if (!tr?.dataLoaded) return null;
+
+        this._raycaster.setFromCamera(this._mouse, APP.camera);
+
+        // Arrow mode: raycast the shared LineSegments mesh
+        if (tr.arrowMode && tr._arrowMesh?.visible) {
+            this._raycaster.params.Line.threshold = 0.005 * APP.camera.position.length();
+            const hits = this._raycaster.intersectObject(tr._arrowMesh, false);
+            if (hits.length > 0) {
+                const info = tr.getArrowBirdInfo(hits[0].index);
+                if (info) {
+                    const rec = info.record;
+                    const ts = rec.timestamp
+                        ? new Date(rec.timestamp)
+                              .toISOString()
+                              .replace('T', ' ')
+                              .replace(/\.\d+Z$/, ' UTC')
+                        : '';
+                    return {
+                        samples: [{ depth: 0, value: 0, norm: 0 }],
+                        unit: '',
+                        dataType: 'Tracking',
+                        extra: `${info.key} | ${ts}`,
+                    };
+                }
+            }
+        }
+
+        // Point mode: raycast each individual's Points object
+        this._raycaster.params.Points.threshold = 0.01 * APP.camera.position.length();
+        for (const key in tr.positionDots) {
+            const dotData = tr.positionDots[key];
+            if (!dotData.points.visible) continue;
+            const hits = this._raycaster.intersectObject(dotData.points, false);
+            if (hits.length > 0) {
+                const individual = tr.dataLoader?.dataByIndividual?.[key];
+                const idx = hits[0].index;
+                const rec = individual?.records?.[idx];
+                const ts = rec?.timestamp
+                    ? new Date(rec.timestamp)
+                          .toISOString()
+                          .replace('T', ' ')
+                          .replace(/\.\d+Z$/, ' UTC')
+                    : '';
+                return {
+                    samples: [{ depth: 0, value: 0, norm: 0 }],
+                    unit: '',
+                    dataType: 'Tracking',
+                    extra: `${key} | ${ts}`,
+                };
+            }
+        }
+        return null;
     }
 
     /* ================================================================
