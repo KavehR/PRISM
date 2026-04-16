@@ -2223,15 +2223,39 @@ export class DataAnalysisPanel {
      * @returns {{threshold:number, mean:number, events:Array}}
      */
     _detectMHW(series) {
-        if (series.length < 120) return { threshold: NaN, mean: NaN, events: [] };
+        if (series.length < 30) return { threshold: NaN, mean: NaN, events: [], resolution: '' };
 
         const sorted = series.map((s) => s.temp).sort((a, b) => a - b);
         const mean = sorted.reduce((s, t) => s + t, 0) / sorted.length;
         const threshold = sorted[Math.floor(sorted.length * 0.9)];
 
-        // Hobday et al. 2016: ≥5 days above P90, gaps ≤2 days tolerated
-        const GAP_TOLERANCE = 2 * 86400; // 2 days in seconds (epochs are seconds)
-        const MIN_DURATION = 5 * 86400; // 5 days in seconds
+        // Detect temporal resolution from median inter-frame interval
+        const deltas = [];
+        for (let i = 1; i < Math.min(series.length, 200); i++) {
+            const d = series[i].epoch - series[i - 1].epoch;
+            if (d > 0) deltas.push(d);
+        }
+        deltas.sort((a, b) => a - b);
+        const medianDelta = deltas.length > 0 ? deltas[Math.floor(deltas.length / 2)] : 86400;
+
+        // Classify: hourly (<2h), daily (2h-3d), monthly (>3d)
+        let resolution, minFrames, gapFrames;
+        if (medianDelta < 7200) {
+            resolution = 'hourly';
+            minFrames = Math.round((5 * 86400) / medianDelta); // 5 days worth of frames
+            gapFrames = Math.round((2 * 86400) / medianDelta); // 2 days tolerance
+        } else if (medianDelta < 259200) {
+            resolution = 'daily';
+            minFrames = 5; // 5 consecutive daily frames = 5 days
+            gapFrames = 2; // 2-day gap tolerance
+        } else {
+            resolution = 'monthly';
+            minFrames = 1; // any single month above P90 is an event
+            gapFrames = 0; // no gap tolerance at monthly scale
+        }
+
+        const MIN_DURATION = minFrames * medianDelta;
+        const GAP_TOLERANCE = gapFrames * medianDelta;
         const events = [];
         let cur = null;
         let gapStart = 0; // epoch (seconds) when current below-threshold gap began
@@ -2263,7 +2287,7 @@ export class DataAnalysisPanel {
         }
         if (cur && cur.endEpoch - cur.startEpoch >= MIN_DURATION) events.push(cur);
 
-        return { threshold, mean, events };
+        return { threshold, mean, events, resolution };
     }
 
     /**
@@ -2295,8 +2319,9 @@ export class DataAnalysisPanel {
             return;
         }
 
-        // Detect MHW
-        const { threshold, mean, events } = this._detectMHW(series);
+        // Detect MHW (resolution-aware: adjusts thresholds for hourly/daily/monthly)
+        const mhwResult = this._detectMHW(series);
+        const { threshold, mean, events } = mhwResult;
 
         // Graph layout
         const pad = { left: 42, right: 8, top: 14, bottom: 30 };
@@ -2499,10 +2524,16 @@ export class DataAnalysisPanel {
             const groupStations = this._mhwGroupStations;
             const depths = (groupStations ? groupStations[0]?.meta : this.APP._tsMeta)?.depths;
             const depthStr = depthVal === 'avg' ? 'all depths' : `\u2212${depths?.[depthIdx] || '?'}m`;
+            const resCriteria =
+                mhwResult.resolution === 'monthly'
+                    ? '\u22651 month above P90'
+                    : mhwResult.resolution === 'daily'
+                      ? '\u22655 days above P90'
+                      : '\u22655 days above P90';
             const evStr =
                 events.length === 0
                     ? 'No MHW detected'
-                    : `${events.length} MHW event${events.length > 1 ? 's' : ''} (\u22655 days above P90)`;
+                    : `${events.length} MHW event${events.length > 1 ? 's' : ''} (${resCriteria})`;
             let peakStr = '';
             if (events.length > 0) {
                 const peak = Math.max(...events.map((e) => e.peakTemp));
