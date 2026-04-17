@@ -82,7 +82,7 @@ export class ERDDAPStreamLoader {
             const body = await res.text().catch(() => '<unreadable>');
             throw this._enrichError(
                 new Error(`fetchCoordinate(${dimName}) HTTP ${res.status}: ${res.statusText}`),
-                { url, httpStatus: res.status, responseBody: body }
+                { url, httpStatus: res.status, responseBody: body, contentType: res.headers.get('content-type') }
             );
         }
         const json = await res.json();
@@ -100,13 +100,25 @@ export class ERDDAPStreamLoader {
      *
      * Pattern (NCOM example, dimension order time/depth/latitude/longitude):
      *   {server}/griddap/{datasetId}.json?
-     *     {variable}[(time):1:(time)][depthIdx:1:depthIdx]
-     *               [(latMin):latStride:(latMax)][(lonMin):lonStride:(lonMax)]
+     *     {variable}[(time):1:(time)][(depthValue):1:(depthValue)]
+     *               [(latStart):latStride:(latEnd)][(lonStart):lonStride:(lonEnd)]
      *
-     * Time uses ISO-8601 with parens. Depth uses an INDEX (we iterate slices).
-     * Lat/lon use parens+stride for geographic range + voxel density.
+     * Time uses ISO-8601 with parens. Depth uses the VALUE form with parens
+     * (matches the URL shape ERDDAP's human web form emits — an integer-index
+     * form is accepted by most servers but some reject it). Lat/lon use
+     * parens+stride for geographic range + voxel density.
+     *
+     * Native-ordering rule: lat/lon start/end are written in the axis's
+     * native storage order. If `latAscending === false`, the URL emits
+     * `[(latMax):stride:(latMin)]` so start > end, matching how ERDDAP stores
+     * the axis. Same for lon. Our `latMin`/`latMax` inputs are always numeric
+     * min/max (ascending), so the swap happens here in one place.
      *
      * @param {Object} args
+     * @param {number} [args.depthValue] - Preferred: physical depth value (value form)
+     * @param {number} [args.depthIdx]   - Fallback: integer index form [idx:1:idx]
+     * @param {boolean} [args.latAscending=true]
+     * @param {boolean} [args.lonAscending=true]
      * @returns {string} griddap query URL
      */
     buildSliceUrl({
@@ -115,23 +127,32 @@ export class ERDDAPStreamLoader {
         variable,
         timeISO,
         depthIdx,
+        depthValue,
         latMin,
         latMax,
         lonMin,
         lonMax,
         latStride,
         lonStride,
+        latAscending = true,
+        lonAscending = true,
     }) {
         const base = serverUrl.replace(/\/$/, '');
         const t = `[(${timeISO}):1:(${timeISO})]`;
-        const d = `[${depthIdx}:1:${depthIdx}]`;
-        const lat = `[(${latMin}):${latStride}:(${latMax})]`;
-        const lon = `[(${lonMin}):${lonStride}:(${lonMax})]`;
+        const d =
+            depthValue !== undefined && depthValue !== null
+                ? `[(${depthValue}):1:(${depthValue})]`
+                : `[${depthIdx}:1:${depthIdx}]`;
+        const [latStart, latEnd] = latAscending ? [latMin, latMax] : [latMax, latMin];
+        const [lonStart, lonEnd] = lonAscending ? [lonMin, lonMax] : [lonMax, lonMin];
+        const lat = `[(${latStart}):${latStride}:(${latEnd})]`;
+        const lon = `[(${lonStart}):${lonStride}:(${lonEnd})]`;
         return `${base}/griddap/${datasetId}.json?${variable}${t}${d}${lat}${lon}`;
     }
 
     /**
      * Build a 2D griddap URL (no depth dimension) — for surface datasets.
+     * Honors native lat/lon ordering the same way `buildSliceUrl` does.
      * @param {Object} args
      * @returns {string}
      */
@@ -146,11 +167,15 @@ export class ERDDAPStreamLoader {
         lonMax,
         latStride,
         lonStride,
+        latAscending = true,
+        lonAscending = true,
     }) {
         const base = serverUrl.replace(/\/$/, '');
         const t = `[(${timeISO}):1:(${timeISO})]`;
-        const lat = `[(${latMin}):${latStride}:(${latMax})]`;
-        const lon = `[(${lonMin}):${lonStride}:(${lonMax})]`;
+        const [latStart, latEnd] = latAscending ? [latMin, latMax] : [latMax, latMin];
+        const [lonStart, lonEnd] = lonAscending ? [lonMin, lonMax] : [lonMax, lonMin];
+        const lat = `[(${latStart}):${latStride}:(${latEnd})]`;
+        const lon = `[(${lonStart}):${lonStride}:(${lonEnd})]`;
         return `${base}/griddap/${datasetId}.json?${variable}${t}${lat}${lon}`;
     }
 
@@ -192,6 +217,8 @@ export class ERDDAPStreamLoader {
         lonMax,
         latStride,
         lonStride,
+        latAscending = true,
+        lonAscending = true,
         onSliceReady,
         onProgress,
     }) {
@@ -215,12 +242,15 @@ export class ERDDAPStreamLoader {
                 variable,
                 timeISO,
                 depthIdx,
+                depthValue,
                 latMin,
                 latMax,
                 lonMin,
                 lonMax,
                 latStride,
                 lonStride,
+                latAscending,
+                lonAscending,
             });
 
             onProgress?.(completed, total, `Slice ${completed + 1}/${total} — depth ${depthValue?.toFixed?.(0) ?? depthValue} m`);
@@ -321,7 +351,7 @@ export class ERDDAPStreamLoader {
                         const body = await res.text().catch(() => '<unreadable>');
                         throw this._enrichError(
                             new Error(`Server unavailable after ${attempt} retries (HTTP ${res.status})`),
-                            { url, httpStatus: res.status, responseBody: body }
+                            { url, httpStatus: res.status, responseBody: body, contentType: res.headers.get('content-type') }
                         );
                     }
                     const wait = this.backoffBaseMs * Math.pow(2, attempt - 1);
@@ -336,6 +366,7 @@ export class ERDDAPStreamLoader {
                         url,
                         httpStatus: res.status,
                         responseBody: body,
+                        contentType: res.headers.get('content-type'),
                     });
                 }
                 return res;
@@ -355,14 +386,24 @@ export class ERDDAPStreamLoader {
     }
 
     /**
-     * Attach debugging context (queryUrl, httpStatus, responseBody) to an Error
-     * so the UI can surface it in an error dialog.
+     * Attach debugging context (queryUrl, httpStatus, responseBody, contentType)
+     * to an Error so the UI can surface it in an error dialog. If the response
+     * body is HTML (per Content-Type), duplicate it onto `responseBodyHTML` so
+     * the dialog can render it in a sandboxed iframe instead of a raw `<pre>`.
      * @private
      */
-    _enrichError(err, { url, httpStatus, responseBody } = {}) {
+    _enrichError(err, { url, httpStatus, responseBody, contentType } = {}) {
         if (url !== undefined) err.queryUrl = url;
         if (httpStatus !== undefined) err.httpStatus = httpStatus;
         if (responseBody !== undefined) err.responseBody = responseBody;
+        if (contentType !== undefined) err.contentType = contentType;
+        if (
+            typeof responseBody === 'string' &&
+            typeof contentType === 'string' &&
+            /text\/html/i.test(contentType)
+        ) {
+            err.responseBodyHTML = responseBody;
+        }
         return err;
     }
 

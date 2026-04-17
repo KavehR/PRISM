@@ -63,6 +63,7 @@ export class RemoteDataPanel {
         this._datasets = [];
         this._parameters = [];
         this._extents = {};
+        this._canonicalInfo = null; // .das parse result: { axes: {lat,lon,depth,time}, variables, global }
         this._selectedServer = null;
         this._selectedDataset = null;
         this._selectedParameter = null;
@@ -441,6 +442,7 @@ export class RemoteDataPanel {
     async _onDatasetChanged() {
         const id = this._datasetSection.select.value;
         this._resetFrom('parameter');
+        this._canonicalInfo = null;
 
         if (!id) {
             this._selectedDataset = null;
@@ -458,8 +460,24 @@ export class RemoteDataPanel {
             this._paramSection.select.disabled = false;
             this._setStatus(`${this._parameters.length} parameters available`, 'success');
 
-            // Also extract extents now (they apply to the dataset, not a specific parameter)
-            this._extents = this._adapter.getExtents();
+            // Pre-flight canonical info (.das) for authoritative axis ranges +
+            // native storage ordering. The .info/index.json extents are a
+            // fallback if canonical fetch fails.
+            let canonical = null;
+            try {
+                canonical = await this._adapter.fetchCanonicalInfo(this._selectedServer, id);
+                this._canonicalInfo = canonical;
+                log.info(
+                    `Canonical axes: ${Object.keys(canonical.axes).join(', ')}` +
+                        (canonical.axes.lat ? ` — lat ascending=${canonical.axes.lat.ascending}` : '') +
+                        (canonical.axes.lon ? `, lon ascending=${canonical.axes.lon.ascending}` : '')
+                );
+            } catch (err) {
+                log.warn('Canonical .das fetch failed; using .info fallback:', err.message);
+            }
+
+            // Extents: prefer canonical actual_range; fall back to .info extents.
+            this._extents = this._mergeExtents(this._adapter.getExtents(), canonical);
             this._buildExtentSliders();
             this._buildTimeControls();
             this._updateVoxelEstimate();
@@ -468,6 +486,42 @@ export class RemoteDataPanel {
             log.error('Failed to fetch parameters:', err);
         }
         this._showSpinner(this._paramSection, false);
+    }
+
+    /**
+     * Merge canonical .das axis ranges into the coarser .info-derived extents.
+     * When both are present, canonical wins (it's parsed from the authoritative
+     * actual_range tuple). Time bounds are serialized to ISO for consistency
+     * with the .info fallback shape.
+     * @private
+     */
+    _mergeExtents(fallbackExtents, canonical) {
+        const out = { ...(fallbackExtents || {}) };
+        if (!canonical || !canonical.axes) return out;
+
+        if (canonical.axes.lat) {
+            out.lat = { min: canonical.axes.lat.actual_range[0], max: canonical.axes.lat.actual_range[1] };
+        }
+        if (canonical.axes.lon) {
+            out.lon = { min: canonical.axes.lon.actual_range[0], max: canonical.axes.lon.actual_range[1] };
+        }
+        if (canonical.axes.depth) {
+            out.depth = { min: canonical.axes.depth.actual_range[0], max: canonical.axes.depth.actual_range[1] };
+        }
+        if (canonical.axes.time) {
+            const t = canonical.axes.time;
+            // Time comes back as "seconds since epoch" by convention; convert to ISO.
+            const toIso = (v) => {
+                const n = Number(v);
+                if (!Number.isFinite(n)) return String(v);
+                // Heuristic: values > 1e12 look like milliseconds; otherwise seconds.
+                const ms = Math.abs(n) > 1e12 ? n : n * 1000;
+                const d = new Date(ms);
+                return Number.isFinite(d.getTime()) ? d.toISOString() : String(v);
+            };
+            out.time = { min: toIso(t.actual_range[0]), max: toIso(t.actual_range[1]) };
+        }
+        return out;
     }
 
     // ───────────────────────────────────────────────────────────────────
@@ -800,14 +854,53 @@ export class RemoteDataPanel {
         const startDate = parseTime(ext.time.min);
         const endDate = parseTime(ext.time.max);
 
-        this._timeStart = this._createDateInput('Start', startDate);
+        // Bounds for date validation (HTML5 min/max + explicit out-of-range warning).
+        const minBound = parseTime(ext.time.min);
+        const maxBound = parseTime(ext.time.max);
+
+        this._timeStart = this._createDateInput('Start', startDate, { min: minBound, max: maxBound });
         this._timeContainer.appendChild(this._timeStart.container);
 
-        this._timeEnd = this._createDateInput('End', endDate);
+        this._timeEnd = this._createDateInput('End', endDate, { min: minBound, max: maxBound });
         this._timeContainer.appendChild(this._timeEnd.container);
+
+        // Wire validation: any change that leaves the dataset's native time
+        // range fires a light-orange warning and reverts to the bound.
+        this._wireDateValidation(this._timeStart, 'Start', minBound, maxBound);
+        this._wireDateValidation(this._timeEnd, 'End', minBound, maxBound);
     }
 
-    _createDateInput(label, value) {
+    /**
+     * Attach change-time validation to a date input. Out-of-range values fire
+     * a warning dialog and revert to the nearest bound. Invalid dates revert
+     * to the dataset min.
+     * @private
+     */
+    _wireDateValidation(dateEntry, label, minBound, maxBound) {
+        const input = dateEntry.input;
+        let lastGood = input.value;
+        const check = () => {
+            const v = input.value;
+            if (!v) {
+                lastGood = v;
+                return;
+            }
+            if (v < minBound || v > maxBound) {
+                PrismDialog.showWarning(
+                    'Date Outside Dataset Extent',
+                    `${label} date ${v} is outside the dataset's native time range ` +
+                        `[${minBound}, ${maxBound}]. Reverting to ${lastGood || minBound}.`
+                );
+                input.value = lastGood || minBound;
+                return;
+            }
+            lastGood = v;
+        };
+        input.addEventListener('change', check);
+        input.addEventListener('blur', check);
+    }
+
+    _createDateInput(label, value, bounds) {
         const container = document.createElement('div');
         container.style.cssText = 'display: flex; align-items: center; gap: 8px; margin: 4px 0;';
 
@@ -819,6 +912,8 @@ export class RemoteDataPanel {
         const input = document.createElement('input');
         input.type = 'date';
         input.value = value;
+        if (bounds?.min) input.min = bounds.min;
+        if (bounds?.max) input.max = bounds.max;
         input.style.cssText = `
             flex: 1; padding: 4px 6px; background: #252540; border: 1px solid #333355;
             border-radius: 3px; color: #e0e0e0; font-family: monospace; font-size: 11px;
@@ -963,6 +1058,11 @@ export class RemoteDataPanel {
 
             this._streamState = { texture, array, nLon, nLat, nDepth, dimsLocked: false };
 
+            // Axis storage ordering from canonical .das (defaults to ascending).
+            const axes = this._canonicalInfo?.axes || {};
+            const latAscending = axes.lat ? axes.lat.ascending : true;
+            const lonAscending = axes.lon ? axes.lon.ascending : true;
+
             // ── Per-slice ingest ──
             await loader.stream({
                 serverUrl,
@@ -977,6 +1077,8 @@ export class RemoteDataPanel {
                 lonMax: lon.max,
                 latStride: this._strides.lat,
                 lonStride: this._strides.lon,
+                latAscending,
+                lonAscending,
                 onSliceReady: (sliceOrdinal, values, info) => {
                     this._ingestSlice(sliceOrdinal, values, info, param);
                 },
@@ -1010,19 +1112,32 @@ export class RemoteDataPanel {
     }
 
     /**
-     * Build a detail string for the error dialog from an enriched Error
-     * (queryUrl / httpStatus / responseBody attached by ERDDAPStreamLoader).
+     * Build a detail payload for the error dialog from an enriched Error
+     * (queryUrl / httpStatus / responseBody / responseBodyHTML attached by
+     * ERDDAPStreamLoader). If the server returned HTML, render it in the
+     * sandboxed iframe path; otherwise fall back to the plain-text block.
+     *
      * @private
+     * @returns {null | {text?: string, html?: string}}
      */
     _formatErrorDetails(err) {
-        const parts = [];
-        if (err.queryUrl) parts.push(`Query URL:\n${err.queryUrl}`);
-        if (err.httpStatus) parts.push(`HTTP Status: ${err.httpStatus}`);
+        const textParts = [];
+        if (err.queryUrl) textParts.push(`Query URL:\n${err.queryUrl}`);
+        if (err.httpStatus) textParts.push(`HTTP Status: ${err.httpStatus}`);
+
+        // HTML response: put the body in the iframe path, keep URL/status as text context.
+        if (err.responseBodyHTML) {
+            return {
+                text: textParts.length ? textParts.join('\n\n') : undefined,
+                html: String(err.responseBodyHTML),
+            };
+        }
+
         if (err.responseBody) {
             const body = String(err.responseBody).slice(0, 2000);
-            parts.push(`Server Response:\n${body}`);
+            textParts.push(`Server Response:\n${body}`);
         }
-        return parts.length ? parts.join('\n\n') : null;
+        return textParts.length ? { text: textParts.join('\n\n') } : null;
     }
 
     /**

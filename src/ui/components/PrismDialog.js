@@ -21,9 +21,14 @@ export class PrismDialog {
      * @param {Array<{label: string, value: any, primary?: boolean}>} opts.buttons
      * @param {string} [opts.variant] - 'error' | 'warning' | undefined (default)
      * @param {string} [opts.details] - Optional preformatted text block (query URL, stack trace)
+     * @param {string} [opts.detailsHTML] - Optional HTML body (e.g. an ERDDAP error page).
+     *   Rendered inside a sandboxed iframe with `srcdoc`, no `allow-scripts`, so
+     *   script/form execution is blocked. Takes priority over `details` when both
+     *   are provided (details is still appended below as a plain-text block —
+     *   useful for showing the failing query URL alongside the HTML body).
      * @returns {Promise<any>} Resolves with the clicked button's value (ESC → null)
      */
-    static show({ title, message, buttons, variant, details }) {
+    static show({ title, message, buttons, variant, details, detailsHTML }) {
         return new Promise((resolve) => {
             // Overlay
             const overlay = document.createElement('div');
@@ -44,6 +49,17 @@ export class PrismDialog {
             msgEl.className = 'prism-dialog-message';
             msgEl.textContent = message;
             box.appendChild(msgEl);
+
+            // Optional HTML details block (e.g., ERDDAP error page) — rendered
+            // inside a sandboxed iframe so inline scripts/forms cannot execute.
+            if (detailsHTML) {
+                const frame = document.createElement('iframe');
+                frame.className = 'prism-dialog-details-html';
+                frame.setAttribute('sandbox', ''); // Empty sandbox attr = maximum restriction
+                frame.setAttribute('srcdoc', detailsHTML);
+                frame.setAttribute('title', 'Error response body');
+                box.appendChild(frame);
+            }
 
             // Optional preformatted details block (e.g., failing query URL + response body)
             if (details) {
@@ -88,13 +104,26 @@ export class PrismDialog {
      * Pastel-red error dialog for streaming / HTTP / JSON failures.
      * @param {string} title - e.g. 'ERDDAP Stream Error'
      * @param {string} message - human-readable summary
-     * @param {string} [details] - failing URL, response body, stack trace
+     * @param {string | {text?: string, html?: string}} [details] -
+     *   Either a preformatted text block (legacy string form) or a rich object:
+     *     - `text` → preformatted `<pre>` block (query URL, stack trace, etc.)
+     *     - `html` → sandboxed iframe showing the server's HTML error page
+     *   Both fields may be supplied — the iframe renders first, then the text
+     *   block below it.
      */
     static showError(title, message, details) {
+        let textBlock, htmlBlock;
+        if (details && typeof details === 'object') {
+            textBlock = details.text;
+            htmlBlock = details.html;
+        } else if (typeof details === 'string') {
+            textBlock = details;
+        }
         return PrismDialog.show({
             title,
             message,
-            details,
+            details: textBlock,
+            detailsHTML: htmlBlock,
             variant: 'error',
             buttons: [{ label: 'Close', value: null, primary: true }],
         });

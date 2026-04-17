@@ -10,11 +10,13 @@
 
 import { ProtocolAdapter } from './ProtocolAdapter.js';
 import { ERDDAPLoader, ERDDAP_PRESETS } from '../loaders/ERDDAPLoader.js';
+import { ERDDAPCanonicalInfo } from './ERDDAPCanonicalInfo.js';
 
 export class ERDDAPAdapter extends ProtocolAdapter {
     constructor() {
         super();
         this._loader = new ERDDAPLoader();
+        this._canonical = new ERDDAPCanonicalInfo();
         this._lastDatasetInfo = null;
     }
 
@@ -113,6 +115,27 @@ export class ERDDAPAdapter extends ProtocolAdapter {
      */
     getLastDatasetInfo() {
         return this._lastDatasetInfo;
+    }
+
+    /**
+     * Fetch canonical per-axis metadata (storage order + actual_range) from
+     * the dataset's `.das` document. Results cached per-(server, dataset) for
+     * the adapter's lifetime. Used by RemoteDataPanel to:
+     *   - populate extent sliders from authoritative ranges,
+     *   - validate date pickers against the time axis,
+     *   - build griddap URLs in the axis's native storage order.
+     * @param {string} serverUrl
+     * @param {string} datasetId
+     * @param {AbortSignal} [signal]
+     * @returns {Promise<Object>} see ERDDAPCanonicalInfo for shape
+     */
+    fetchCanonicalInfo(serverUrl, datasetId, signal) {
+        return this._canonical.fetch(serverUrl, datasetId, signal);
+    }
+
+    /** Return cached canonical info without fetching. */
+    getCachedCanonicalInfo(serverUrl, datasetId) {
+        return this._canonical.getCached(serverUrl, datasetId);
     }
 
     abort() {
