@@ -26,6 +26,19 @@ const DEFAULT_MAX_RETRIES = 5;
 /** Base for exponential backoff: 2s, 4s, 8s, 16s, 32s. */
 const DEFAULT_BACKOFF_BASE_MS = 2000;
 
+/**
+ * Encode the `[` and `]` delimiters that griddap queries use to bracket each
+ * axis. Chrome's `fetch()` leaves brackets raw, and some ERDDAP servers run
+ * behind Tomcat configurations that reject raw `[`/`]` in the query string
+ * with a bare 400 (no ERDDAP error body). curl survives because it encodes
+ * them to `%5B`/`%5D`; browsers need the same explicit encoding. Parens,
+ * colons, and commas in griddap syntax are all safe to leave as-is.
+ * @private
+ */
+function _encodeGriddapBrackets(url) {
+    return url.replace(/\[/g, '%5B').replace(/\]/g, '%5D');
+}
+
 export class ERDDAPStreamLoader {
     constructor(options = {}) {
         this.requestDelayMs = options.requestDelayMs ?? DEFAULT_REQUEST_DELAY_MS;
@@ -147,7 +160,7 @@ export class ERDDAPStreamLoader {
         const [lonStart, lonEnd] = lonAscending ? [lonMin, lonMax] : [lonMax, lonMin];
         const lat = `[(${latStart}):${latStride}:(${latEnd})]`;
         const lon = `[(${lonStart}):${lonStride}:(${lonEnd})]`;
-        return `${base}/griddap/${datasetId}.json?${variable}${t}${d}${lat}${lon}`;
+        return _encodeGriddapBrackets(`${base}/griddap/${datasetId}.json?${variable}${t}${d}${lat}${lon}`);
     }
 
     /**
@@ -176,7 +189,7 @@ export class ERDDAPStreamLoader {
         const [lonStart, lonEnd] = lonAscending ? [lonMin, lonMax] : [lonMax, lonMin];
         const lat = `[(${latStart}):${latStride}:(${latEnd})]`;
         const lon = `[(${lonStart}):${lonStride}:(${lonEnd})]`;
-        return `${base}/griddap/${datasetId}.json?${variable}${t}${lat}${lon}`;
+        return _encodeGriddapBrackets(`${base}/griddap/${datasetId}.json?${variable}${t}${lat}${lon}`);
     }
 
     // ───────────────────────────────────────────────────────────────────
