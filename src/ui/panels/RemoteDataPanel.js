@@ -832,6 +832,9 @@ export class RemoteDataPanel {
 
     _buildTimeControls() {
         this._timeContainer.innerHTML = '';
+        this._timeDensity = null;
+        this._timeDensityWidget = null;
+
         const ext = this._extents;
         if (!ext.time) {
             this._timeContainer.style.display = 'none';
@@ -844,6 +847,12 @@ export class RemoteDataPanel {
             'color: #aaaaff; font-size: 10px; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 6px;';
         title.textContent = 'Time Range';
         this._timeContainer.appendChild(title);
+
+        // Rainbow density graph with draggable min/max handles — sits BETWEEN
+        // the title and the Start/End calendars so the user sees where the
+        // data actually lives before picking dates.
+        this._timeDensityWidget = this._buildTimeDensityWidget();
+        this._timeContainer.appendChild(this._timeDensityWidget.container);
 
         // Try to parse ERDDAP time values (could be ISO string or epoch)
         const parseTime = (v) => {
@@ -868,6 +877,306 @@ export class RemoteDataPanel {
         // range fires a light-orange warning and reverts to the bound.
         this._wireDateValidation(this._timeStart, 'Start', minBound, maxBound);
         this._wireDateValidation(this._timeEnd, 'End', minBound, maxBound);
+
+        // Sync handles ↔ date inputs. Input 'change' → reposition handles.
+        // Handle drag → updates inputs directly (wired inside the widget).
+        const syncHandles = () => this._positionTimeHandles();
+        this._timeStart.input.addEventListener('change', syncHandles);
+        this._timeEnd.input.addEventListener('change', syncHandles);
+        this._wireTimeDensityHandles();
+
+        // Kick off async fetch of the actual time coordinate — the widget
+        // shows a "Loading…" overlay until bins are computed.
+        this._loadTimeCoordinateForGraph();
+    }
+
+    // ───────────────────────────────────────────────────────────────────
+    // Time-Density Graph (zoom-through-time + draggable min/max handles)
+    // ───────────────────────────────────────────────────────────────────
+
+    /**
+     * Create the DOM scaffold for the rainbow density graph:
+     *   [canvas (bins)] + [min handle] + [max handle] + [status overlay]
+     * Widget is self-contained — the caller just appends container into flow.
+     * @private
+     */
+    _buildTimeDensityWidget() {
+        const container = document.createElement('div');
+        container.className = 'rds-tdg-container';
+
+        const canvas = document.createElement('canvas');
+        canvas.className = 'rds-tdg-canvas';
+        container.appendChild(canvas);
+
+        const minHandle = document.createElement('div');
+        minHandle.className = 'rds-tdg-handle rds-tdg-handle-min';
+        minHandle.title = 'Drag to set start date';
+        container.appendChild(minHandle);
+
+        const maxHandle = document.createElement('div');
+        maxHandle.className = 'rds-tdg-handle rds-tdg-handle-max';
+        maxHandle.title = 'Drag to set end date';
+        container.appendChild(maxHandle);
+
+        const status = document.createElement('div');
+        status.className = 'rds-tdg-status';
+        status.textContent = 'Loading time axis…';
+        container.appendChild(status);
+
+        return { container, canvas, minHandle, maxHandle, status };
+    }
+
+    /**
+     * Async fetch the dataset's full time coordinate and bin it into an array
+     * of counts that drives the rainbow graph. Bins with count=0 are marked
+     * as gaps (dark band); these trigger a warning in the stream-validator
+     * path.
+     * @private
+     */
+    async _loadTimeCoordinateForGraph() {
+        const widget = this._timeDensityWidget;
+        if (!widget || !this._selectedDataset || !this._selectedServer) return;
+
+        const datasetId = this._selectedDataset.id;
+        const serverUrl = this._selectedServer;
+
+        widget.status.textContent = 'Loading time axis…';
+        widget.status.style.display = 'flex';
+
+        // Abort any prior in-flight time-coord fetch before starting a new one.
+        if (this._timeCoordLoader) this._timeCoordLoader.abort();
+
+        let timestamps;
+        try {
+            const loader = new ERDDAPStreamLoader();
+            this._timeCoordLoader = loader;
+            const raw = await loader.fetchCoordinate(serverUrl, datasetId, 'time');
+            timestamps = raw.map((v) => new Date(v).getTime()).filter(Number.isFinite);
+        } catch (err) {
+            if (err.name === 'AbortError') return; // cascade reset; stay silent
+            log.warn('Time coordinate fetch failed:', err.message);
+            widget.status.textContent = 'Time axis unavailable — using extent only';
+            return;
+        } finally {
+            if (this._timeCoordLoader && !this._timeCoordLoader._abortController) {
+                this._timeCoordLoader = null;
+            }
+        }
+
+        // Verify this fetch is still relevant (user might have changed dataset).
+        if (this._timeDensityWidget !== widget) return;
+
+        if (!timestamps.length) {
+            widget.status.textContent = 'No timestamps returned by server';
+            return;
+        }
+
+        const tMin = timestamps[0];
+        const tMax = timestamps[timestamps.length - 1];
+        if (!(tMax > tMin)) {
+            widget.status.textContent = 'Single-timestamp dataset';
+            return;
+        }
+
+        const nBins = 120;
+        const bins = new Uint32Array(nBins);
+        const span = tMax - tMin;
+        for (const t of timestamps) {
+            let b = Math.floor(((t - tMin) / span) * nBins);
+            if (b < 0) b = 0;
+            else if (b >= nBins) b = nBins - 1;
+            bins[b]++;
+        }
+
+        this._timeDensity = { timestamps, tMin, tMax, bins, nBins, count: timestamps.length };
+        widget.status.style.display = 'none';
+        this._renderTimeDensityGraph();
+        this._positionTimeHandles();
+    }
+
+    /**
+     * Paint the canvas with one rainbow bar per bin — hue = density (violet at
+     * rare, red at dense), height = density. Empty bins render as a darker
+     * band so the user can see gaps at a glance.
+     * @private
+     */
+    _renderTimeDensityGraph() {
+        const widget = this._timeDensityWidget;
+        const d = this._timeDensity;
+        if (!widget || !d) return;
+
+        const canvas = widget.canvas;
+        const dpr = window.devicePixelRatio || 1;
+        const cw = canvas.clientWidth || 400;
+        const ch = canvas.clientHeight || 56;
+        canvas.width = Math.round(cw * dpr);
+        canvas.height = Math.round(ch * dpr);
+        const ctx = canvas.getContext('2d');
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+        ctx.fillStyle = '#141428';
+        ctx.fillRect(0, 0, cw, ch);
+
+        let maxCount = 0;
+        for (let i = 0; i < d.bins.length; i++) {
+            if (d.bins[i] > maxCount) maxCount = d.bins[i];
+        }
+        if (!maxCount) return;
+
+        const binW = cw / d.nBins;
+        for (let i = 0; i < d.nBins; i++) {
+            const count = d.bins[i];
+            const x = i * binW;
+            if (count === 0) {
+                // Gap band — dark purple so gaps stand out visually.
+                ctx.fillStyle = '#231530';
+                ctx.fillRect(x, 0, Math.max(1, binW), ch);
+                continue;
+            }
+            // Log-scale normalization so a single sparse year doesn't wash out
+            // the detail in a densely-packed decade.
+            const norm = Math.log(1 + count) / Math.log(1 + maxCount);
+            const barH = Math.max(2, norm * ch);
+            // Rainbow: violet at low density, red at high density.
+            const hue = 280 - norm * 280;
+            ctx.fillStyle = `hsl(${hue.toFixed(0)}, 80%, 55%)`;
+            ctx.fillRect(x, ch - barH, Math.max(1, binW), barH);
+        }
+    }
+
+    /**
+     * Position the draggable min/max handles to reflect the current date
+     * input values. Called on every input change, rebuild, or drag-release.
+     * @private
+     */
+    _positionTimeHandles() {
+        const widget = this._timeDensityWidget;
+        const d = this._timeDensity;
+        if (!widget) return;
+
+        const minVal = this._timeStart?.input.value;
+        const maxVal = this._timeEnd?.input.value;
+        if (!minVal || !maxVal) {
+            widget.minHandle.style.left = '0%';
+            widget.maxHandle.style.left = '100%';
+            return;
+        }
+
+        // When density data isn't loaded yet, fall back to the extent bounds
+        // so the handles still anchor in reasonable positions.
+        let tMin, tMax;
+        if (d) {
+            tMin = d.tMin;
+            tMax = d.tMax;
+        } else {
+            const ext = this._extents.time;
+            tMin = ext ? new Date(ext.min).getTime() : NaN;
+            tMax = ext ? new Date(ext.max).getTime() : NaN;
+        }
+        if (!Number.isFinite(tMin) || !Number.isFinite(tMax) || tMax <= tMin) return;
+
+        const tStart = new Date(minVal + 'T00:00:00Z').getTime();
+        const tEnd = new Date(maxVal + 'T23:59:59Z').getTime();
+        const span = tMax - tMin;
+        const pctMin = Math.max(0, Math.min(1, (tStart - tMin) / span));
+        const pctMax = Math.max(0, Math.min(1, (tEnd - tMin) / span));
+
+        widget.minHandle.style.left = (pctMin * 100).toFixed(3) + '%';
+        widget.maxHandle.style.left = (pctMax * 100).toFixed(3) + '%';
+    }
+
+    /**
+     * Wire up pointer-drag behavior on each handle. Drag updates the date
+     * input in real time; handles cannot cross (hard clamp, no dialog —
+     * matches the paired-slider UX for geographic extents).
+     * @private
+     */
+    _wireTimeDensityHandles() {
+        const widget = this._timeDensityWidget;
+        if (!widget) return;
+
+        const pxToISO = (clientX) => {
+            const rect = widget.container.getBoundingClientRect();
+            if (rect.width <= 0) return null;
+            let pct = (clientX - rect.left) / rect.width;
+            pct = Math.max(0, Math.min(1, pct));
+            const d = this._timeDensity;
+            const ext = this._extents.time;
+            const tMin = d ? d.tMin : ext ? new Date(ext.min).getTime() : NaN;
+            const tMax = d ? d.tMax : ext ? new Date(ext.max).getTime() : NaN;
+            if (!Number.isFinite(tMin) || !Number.isFinite(tMax) || tMax <= tMin) return null;
+            return new Date(tMin + pct * (tMax - tMin)).toISOString().slice(0, 10);
+        };
+
+        const makeDrag = (handle, isMin) => {
+            handle.addEventListener('mousedown', (e) => {
+                e.preventDefault();
+                const onMove = (ev) => {
+                    const iso = pxToISO(ev.clientX);
+                    if (!iso) return;
+                    if (isMin) {
+                        const endVal = this._timeEnd?.input.value;
+                        if (endVal && iso > endVal) return; // clamp: cannot cross max
+                        this._timeStart.input.value = iso;
+                    } else {
+                        const startVal = this._timeStart?.input.value;
+                        if (startVal && iso < startVal) return; // clamp: cannot cross min
+                        this._timeEnd.input.value = iso;
+                    }
+                    this._positionTimeHandles();
+                };
+                const onUp = () => {
+                    document.removeEventListener('mousemove', onMove);
+                    document.removeEventListener('mouseup', onUp);
+                };
+                document.addEventListener('mousemove', onMove);
+                document.addEventListener('mouseup', onUp);
+            });
+        };
+
+        makeDrag(widget.minHandle, true);
+        makeDrag(widget.maxHandle, false);
+    }
+
+    /**
+     * Gap check — true if the selected [start, end] range overlaps at least
+     * one bin with zero count. Returns `{ ok: boolean, reason?: string }`.
+     * Safe to call before density data has loaded (ok=true fallback).
+     * @private
+     */
+    _validateTimeRangeForStream() {
+        const d = this._timeDensity;
+        if (!d) return { ok: true };
+
+        const startVal = this._timeStart?.input.value;
+        const endVal = this._timeEnd?.input.value;
+        if (!startVal || !endVal) return { ok: true };
+
+        const tStart = new Date(startVal + 'T00:00:00Z').getTime();
+        const tEnd = new Date(endVal + 'T23:59:59Z').getTime();
+        if (!(tEnd > tStart)) return { ok: true };
+
+        const span = d.tMax - d.tMin || 1;
+        const binStart = Math.max(0, Math.floor(((tStart - d.tMin) / span) * d.nBins));
+        const binEnd = Math.min(d.nBins, Math.ceil(((tEnd - d.tMin) / span) * d.nBins));
+
+        let anyFilled = false;
+        for (let i = binStart; i < binEnd; i++) {
+            if (d.bins[i] > 0) {
+                anyFilled = true;
+                break;
+            }
+        }
+
+        if (!anyFilled) {
+            return {
+                ok: false,
+                reason:
+                    `Selected range ${startVal} → ${endVal} falls in a gap of the ` +
+                    `dataset's time axis — no timestamps available in this window.`,
+            };
+        }
+        return { ok: true };
     }
 
     /**
@@ -1001,6 +1310,17 @@ export class RemoteDataPanel {
         }
 
         if (this._streaming) return;
+
+        // Pre-flight gap check: if the selected time range falls entirely in
+        // a gap of the dataset's time axis, refuse with a warning instead of
+        // queuing 40 doomed slice GETs.
+        const gapCheck = this._validateTimeRangeForStream();
+        if (!gapCheck.ok) {
+            PrismDialog.showWarning('Time Range in Gap', gapCheck.reason);
+            this._setStatus('Stream aborted — time range in gap', 'error');
+            return;
+        }
+
         this._streaming = true;
         this._showStreamingUI(true);
 
@@ -1263,9 +1583,7 @@ export class RemoteDataPanel {
 
         // Reposition the planar viewport + mesh onto the streamed dataset's
         // geographic bounds so it aligns with coastlines/DEM (per Session 2
-        // caveat #1). Spherical texture is not rebuilt here — switching to
-        // spherical projection with this dataset will still show the previous
-        // full-world texture; that's a future-session concern.
+        // caveat #1).
         if (APP.viewportManager?.setViewportFromGeo) {
             APP.viewportManager.setViewportFromGeo(lonMin, lonMax, latMin, latMax);
         }
@@ -1273,10 +1591,26 @@ export class RemoteDataPanel {
             APP.viewportManager.updateMeshScale();
         }
 
+        // Build the spherical Data3DTexture by embedding the streamed region
+        // into a full-world WORLD_SIZE grid. Cells outside the streamed box
+        // stay zero (transparent in the DVR shader), so switching to spherical
+        // projection shows the streamed region positioned on the globe rather
+        // than the previous dataset's stale texture.
+        this._buildSphericalTextureFromStream();
+
         // Hand the completed texture to the live renderer (only now — the
         // texture was detached throughout the stream so any prior active
         // dataset's volume remained untouched).
         APP.volumeRenderer.setVolumeTexture(s.texture);
+
+        // Re-apply the currently-active projection's texture: setVolumeTexture
+        // unconditionally pushes the planar texture to materials, so if the
+        // user is in spherical projection we need to re-route to the just-built
+        // spherical texture.
+        if (APP.volumeRenderer.applyProjectionTexture && APP.currentProjection) {
+            APP.volumeRenderer.applyProjectionTexture(APP.currentProjection);
+        }
+
         if (APP.volumeRenderer.root) APP.volumeRenderer.root.visible = true;
         if (APP.volumeRenderer.meshPlanar) {
             APP.volumeRenderer.meshPlanar.visible = APP.volumeRenderer.projection === 'planar';
@@ -1300,6 +1634,90 @@ export class RemoteDataPanel {
 
         eventBus.emit(RemoteDataEvents.DATASET_IMPORTED, { dataset, schema });
         if (this.onImport) this.onImport(dataset, schema);
+    }
+
+    /**
+     * Build the spherical Data3DTexture by embedding the streamed region into
+     * a full-world WORLD_SIZE grid. The streamed region is nearest-neighbor
+     * upsampled into the world grid's bounding box; cells outside stay 0.
+     *
+     * Depth mapping: streamed depth indices 0..nDepth-1 are stretched linearly
+     * across all world z-slots, giving a radial band on the sphere that spans
+     * the full depth range. Arguably the user's streamed depth range should
+     * map to a proportional world-depth band, but WORLD_SIZE.z=29 is a soft
+     * constant (UU-P07 fixture) rather than a physical depth axis, so stretch
+     * is the cleaner default until we have a per-dataset world depth model.
+     *
+     * @private
+     */
+    _buildSphericalTextureFromStream() {
+        const APP = window.APP;
+        if (!APP?.WORLD_SIZE || !APP?.DATA_EXTENTS || !APP?.volumeRenderer) return;
+
+        const s = this._streamState;
+        if (!s?.array || !s?.lats || !s?.lons) return;
+
+        const wW = APP.WORLD_SIZE.x;
+        const wH = APP.WORLD_SIZE.y;
+        const wD = APP.WORLD_SIZE.z;
+        const { lonMin, lonMax, latMin, latMax } = APP.DATA_EXTENTS;
+        const lonRange = lonMax - lonMin || 1;
+        const latRange = latMax - latMin || 1;
+
+        const { nLon, nLat, nDepth, array, lats, lons } = s;
+        if (nLon < 1 || nLat < 1 || nDepth < 1) return;
+
+        const sphArray = new Float32Array(wW * wH * wD);
+        const sliceSize = wW * wH;
+
+        // Streamed lat/lon range (handles ascending/descending natively).
+        const sLatFirst = lats[0];
+        const sLatLast = lats[nLat - 1];
+        const sLonFirst = lons[0];
+        const sLonLast = lons[nLon - 1];
+        const sLatMin = Math.min(sLatFirst, sLatLast);
+        const sLatMax = Math.max(sLatFirst, sLatLast);
+        const sLonMin = Math.min(sLonFirst, sLonLast);
+        const sLonMax = Math.max(sLonFirst, sLonLast);
+
+        // World bounding-box cells that fall inside the streamed region.
+        const wxStart = Math.max(0, Math.floor(((sLonMin - lonMin) / lonRange) * wW));
+        const wxEnd = Math.min(wW, Math.ceil(((sLonMax - lonMin) / lonRange) * wW) + 1);
+        const wyStart = Math.max(0, Math.floor(((latMax - sLatMax) / latRange) * wH));
+        const wyEnd = Math.min(wH, Math.ceil(((latMax - sLatMin) / latRange) * wH) + 1);
+
+        const latSpan = sLatLast - sLatFirst || 1; // signed (ascending vs descending)
+        const lonSpan = sLonLast - sLonFirst || 1;
+
+        for (let wz = 0; wz < wD; wz++) {
+            // Map world z [0..wD-1] linearly to streamed z [0..nDepth-1].
+            let sz = Math.floor((wz / Math.max(1, wD - 1)) * (nDepth - 1));
+            if (sz < 0) sz = 0;
+            else if (sz >= nDepth) sz = nDepth - 1;
+            const srcSlice = sz * nLon * nLat;
+            const dstSlice = wz * sliceSize;
+
+            for (let wy = wyStart; wy < wyEnd; wy++) {
+                // Invert world y → lat, then normalize to streamed sy index.
+                const lat = latMax - (wy + 0.5) * (latRange / wH);
+                let sy = Math.round(((lat - sLatFirst) / latSpan) * (nLat - 1));
+                if (sy < 0) sy = 0;
+                else if (sy >= nLat) sy = nLat - 1;
+                const srcRow = srcSlice + sy * nLon;
+                const dstRow = dstSlice + wy * wW;
+
+                for (let wx = wxStart; wx < wxEnd; wx++) {
+                    const lon = lonMin + (wx + 0.5) * (lonRange / wW);
+                    let sx = Math.round(((lon - sLonFirst) / lonSpan) * (nLon - 1));
+                    if (sx < 0) sx = 0;
+                    else if (sx >= nLon) sx = nLon - 1;
+                    sphArray[dstRow + wx] = array[srcRow + sx];
+                }
+            }
+        }
+
+        APP.volumeRenderer.createSphericalTexture(sphArray, wW, wH, wD);
+        log.info(`Spherical texture built from streamed region: ${wW}×${wH}×${wD}`);
     }
 
     /** Cancel an in-flight stream. */
@@ -1439,8 +1857,9 @@ export class RemoteDataPanel {
         this._importBtn.textContent = 'Import Dataset';
         this._extentValues = {};
         this._extents = {};
-        // Cancel any in-flight stream when the cascade resets
+        // Cancel any in-flight stream or time-coord fetch when cascade resets
         if (this._streamLoader) this._streamLoader.abort();
+        if (this._timeCoordLoader) this._timeCoordLoader.abort();
     }
 
     _showSpinner(section, show) {
@@ -1564,6 +1983,48 @@ export class RemoteDataPanel {
             }
             .erddap-connector-panel .rds-slider-max::-moz-range-thumb {
                 background: #29b6f6;
+            }
+
+            /* Time-density graph (rainbow bars + draggable min/max handles) */
+            .erddap-connector-panel .rds-tdg-container {
+                position: relative; width: 100%; height: 56px;
+                background: #141428; border: 1px solid #333355; border-radius: 3px;
+                margin: 4px 0 10px; overflow: hidden;
+                user-select: none;
+            }
+            .erddap-connector-panel .rds-tdg-canvas {
+                position: absolute; inset: 0; width: 100%; height: 100%;
+                display: block; pointer-events: none;
+            }
+            .erddap-connector-panel .rds-tdg-handle {
+                position: absolute; top: -2px; bottom: -2px; width: 2px;
+                background: #4fc3f7; cursor: ew-resize;
+                box-shadow: 0 0 4px rgba(79, 195, 247, 0.6);
+                transform: translateX(-1px);
+                z-index: 2;
+            }
+            .erddap-connector-panel .rds-tdg-handle::before {
+                content: ''; position: absolute; top: 0; bottom: 0;
+                left: -5px; right: -5px; /* enlarge hit area */
+            }
+            .erddap-connector-panel .rds-tdg-handle::after {
+                content: ''; position: absolute; left: -4px; right: -4px;
+                top: 50%; height: 10px; transform: translateY(-50%);
+                background: #4fc3f7; border-radius: 2px;
+                box-shadow: 0 1px 3px rgba(0,0,0,0.6);
+            }
+            .erddap-connector-panel .rds-tdg-handle-max {
+                background: #29b6f6;
+            }
+            .erddap-connector-panel .rds-tdg-handle-max::after {
+                background: #29b6f6;
+            }
+            .erddap-connector-panel .rds-tdg-status {
+                position: absolute; inset: 0; display: flex;
+                align-items: center; justify-content: center;
+                font-size: 10px; color: #8a8ab0; font-style: italic;
+                pointer-events: none;
+                background: rgba(20, 20, 40, 0.75);
             }
 
             /* Inline stride control (one per extent row) */

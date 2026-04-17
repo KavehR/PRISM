@@ -370,6 +370,11 @@ export class OutlinerPanel {
                 color: #ab47bc;
             }
 
+            #outliner-tree .dataspec-group-stream::before {
+                content: '\\1F4E1';
+                color: #4fc3f7;
+            }
+
             #outliner-tree .dataspec-group-anchor::before,
             #outliner-tree .dataspec-s102::before,
             #outliner-tree .dataspec-s111::before {
@@ -1073,6 +1078,7 @@ export class OutlinerPanel {
             'IHO S-102': 'anchor',
             'IHO S-104': 'anchor',
             'CIESM Tropical Signals': 'palm',
+            'Remote Streams': 'stream',
         };
         const grouped = [];
         const groupMap = {};
