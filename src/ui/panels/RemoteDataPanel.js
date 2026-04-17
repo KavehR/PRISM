@@ -9,9 +9,11 @@
  * @license MIT
  */
 
+import * as THREE from 'three';
 import { eventBus } from '../../utils/EventBus.js';
 import { createLogger } from '../../utils/Logger.js';
 import { ERDDAPAdapter } from '../../data/adapters/ERDDAPAdapter.js';
+import { ERDDAPStreamLoader } from '../../data/loaders/ERDDAPStreamLoader.js';
 import { Dataset, DataSpec } from '../../project/Dataset.js';
 
 const log = createLogger('RemoteDataPanel');
@@ -64,6 +66,12 @@ export class RemoteDataPanel {
         this._selectedDataset = null;
         this._selectedParameter = null;
         this._customServerUrl = '';
+
+        // Stride / streaming state
+        this._strides = { lat: 4, lon: 4, depth: 1 };
+        this._streamLoader = null;
+        this._streaming = false;
+        this._streamState = null; // { dataset, texture, array, dims }
 
         this._createPanel();
         this._injectStyles();
@@ -191,18 +199,53 @@ export class RemoteDataPanel {
         this._timeContainer.style.cssText = 'margin: 6px 0; display: none;';
         content.appendChild(this._timeContainer);
 
+        // ── Row 7: Stride / Resolution (dynamic, griddap only) ──
+        this._strideContainer = document.createElement('div');
+        this._strideContainer.style.cssText = 'margin: 6px 0; display: none;';
+        content.appendChild(this._strideContainer);
+
+        // ── Row 8: Voxel-count estimate ──
+        this._voxelEstEl = document.createElement('div');
+        this._voxelEstEl.style.cssText =
+            'padding: 4px 6px; margin: 4px 0; font-size: 10px; color: #4fc3f7; ' +
+            'background: rgba(79, 195, 247, 0.08); border-radius: 3px; display: none; font-family: monospace;';
+        content.appendChild(this._voxelEstEl);
+
         // ── Status line ──
         this._statusEl = document.createElement('div');
         this._statusEl.style.cssText = 'padding: 6px 0; font-size: 10px; color: #888; min-height: 16px;';
         content.appendChild(this._statusEl);
 
-        // ── Import button ──
+        // ── Progress bar (streaming) ──
+        this._progressContainer = document.createElement('div');
+        this._progressContainer.style.cssText = 'margin: 4px 0; display: none;';
+        const progressBg = document.createElement('div');
+        progressBg.style.cssText =
+            'width: 100%; height: 6px; background: #1a1a30; border-radius: 3px; overflow: hidden;';
+        this._progressBar = document.createElement('div');
+        this._progressBar.style.cssText =
+            'width: 0%; height: 100%; background: linear-gradient(90deg, #4fc3f7, #29b6f6); transition: width 0.2s;';
+        progressBg.appendChild(this._progressBar);
+        this._progressContainer.appendChild(progressBg);
+        content.appendChild(this._progressContainer);
+
+        // ── Import / Stream button + Cancel button ──
+        const btnRow = document.createElement('div');
+        btnRow.style.cssText = 'display: flex; gap: 6px; margin-top: 6px;';
         this._importBtn = document.createElement('button');
         this._importBtn.className = 'prism-button primary';
         this._importBtn.textContent = 'Import Dataset';
-        this._importBtn.style.cssText = 'width: 100%; margin-top: 6px; display: none;';
+        this._importBtn.style.cssText = 'flex: 1; display: none;';
         this._importBtn.addEventListener('click', () => this._importDataset());
-        content.appendChild(this._importBtn);
+        btnRow.appendChild(this._importBtn);
+
+        this._cancelBtn = document.createElement('button');
+        this._cancelBtn.className = 'prism-button';
+        this._cancelBtn.textContent = 'Cancel';
+        this._cancelBtn.style.cssText = 'flex: 0 0 auto; display: none;';
+        this._cancelBtn.addEventListener('click', () => this._cancelStream());
+        btnRow.appendChild(this._cancelBtn);
+        content.appendChild(btnRow);
 
         this.container.appendChild(this.panel);
     }
@@ -423,6 +466,8 @@ export class RemoteDataPanel {
             this._extents = this._adapter.getExtents();
             this._buildExtentSliders();
             this._buildTimeControls();
+            this._buildStrideControls();
+            this._updateVoxelEstimate();
         } catch (err) {
             this._setStatus(`Failed to load variables: ${err.message}`, 'error');
             log.error('Failed to fetch parameters:', err);
@@ -456,6 +501,25 @@ export class RemoteDataPanel {
         }
         this._selectedParameter = this._parameters.find((p) => p.id === id) || null;
         this._importBtn.style.display = 'block';
+        this._refreshActionLabel();
+        this._updateVoxelEstimate();
+    }
+
+    /** Detect whether the current selection can be streamed as gridded data. */
+    _isStreamable() {
+        if (!this._selectedParameter || !this._extents) return false;
+        const hasLat = !!this._extents.lat;
+        const hasLon = !!this._extents.lon;
+        if (!hasLat || !hasLon) return false;
+        return this._extents.depth ? 'volume' : 'surface';
+    }
+
+    /** Update the action button label based on streamability. */
+    _refreshActionLabel() {
+        const kind = this._isStreamable();
+        if (kind === 'volume') this._importBtn.textContent = 'Stream Volume';
+        else if (kind === 'surface') this._importBtn.textContent = 'Stream Surface';
+        else this._importBtn.textContent = 'Import Dataset';
     }
 
     // ───────────────────────────────────────────────────────────────────
@@ -523,6 +587,7 @@ export class RemoteDataPanel {
             const hi = parseFloat(maxSlider.input.value);
             this._extentValues[key] = { min: lo, max: hi };
             valueSpan.textContent = `${lo.toFixed(2)}${unit} \u2013 ${hi.toFixed(2)}${unit}`;
+            this._updateVoxelEstimate();
         };
         minSlider.input.addEventListener('input', updateLabel);
         maxSlider.input.addEventListener('input', updateLabel);
@@ -604,11 +669,413 @@ export class RemoteDataPanel {
     }
 
     // ───────────────────────────────────────────────────────────────────
+    // Stride / Resolution Controls
+    // ───────────────────────────────────────────────────────────────────
+
+    _buildStrideControls() {
+        this._strideContainer.innerHTML = '';
+        const ext = this._extents || {};
+        // Only show stride if at least lat/lon are present (gridded data).
+        if (!ext.lat || !ext.lon) {
+            this._strideContainer.style.display = 'none';
+            this._voxelEstEl.style.display = 'none';
+            return;
+        }
+
+        this._strideContainer.style.display = 'block';
+
+        const title = document.createElement('div');
+        title.style.cssText =
+            'color: #aaaaff; font-size: 10px; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 6px;';
+        title.textContent = 'Resolution (stride)';
+        this._strideContainer.appendChild(title);
+
+        const help = document.createElement('div');
+        help.style.cssText = 'font-size: 10px; color: #888; margin-bottom: 6px; line-height: 1.3;';
+        help.textContent =
+            'Stride = voxel density. 1 = full resolution, 4 = quarter. Volume size stays fixed; only voxel count changes.';
+        this._strideContainer.appendChild(help);
+
+        if (ext.lat) this._addStrideSlider(this._strideContainer, 'Lat', 'lat');
+        if (ext.lon) this._addStrideSlider(this._strideContainer, 'Lon', 'lon');
+        if (ext.depth) this._addStrideSlider(this._strideContainer, 'Depth', 'depth');
+    }
+
+    _addStrideSlider(parent, label, key) {
+        const row = document.createElement('div');
+        row.style.cssText = 'display: flex; align-items: center; gap: 8px; margin: 4px 0; font-size: 11px;';
+
+        const labelEl = document.createElement('span');
+        labelEl.style.cssText = 'color: #ccc; width: 40px;';
+        labelEl.textContent = label;
+        row.appendChild(labelEl);
+
+        const input = document.createElement('input');
+        input.type = 'range';
+        input.min = 1;
+        input.max = 16;
+        input.step = 1;
+        input.value = this._strides[key] ?? 1;
+        input.style.cssText = 'flex: 1; accent-color: #4fc3f7;';
+        row.appendChild(input);
+
+        const valueSpan = document.createElement('span');
+        valueSpan.style.cssText =
+            'color: #4fc3f7; font-family: monospace; font-size: 10px; width: 28px; text-align: right;';
+        valueSpan.textContent = String(input.value);
+        row.appendChild(valueSpan);
+
+        input.addEventListener('input', () => {
+            this._strides[key] = parseInt(input.value, 10);
+            valueSpan.textContent = input.value;
+            this._updateVoxelEstimate();
+        });
+
+        parent.appendChild(row);
+    }
+
+    /**
+     * Estimate the 3D-texture dimensions implied by the current extents +
+     * strides + dataset native resolution. Updates the voxel-count display.
+     */
+    _updateVoxelEstimate() {
+        if (!this._isStreamable()) {
+            this._voxelEstEl.style.display = 'none';
+            return;
+        }
+
+        const dims = this._estimateTextureDims();
+        if (!dims) {
+            this._voxelEstEl.style.display = 'none';
+            return;
+        }
+
+        const total = dims.nLon * dims.nLat * Math.max(1, dims.nDepth);
+        const fmt = (n) => (n >= 1e6 ? (n / 1e6).toFixed(2) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'K' : String(n));
+
+        const bytes = total * 4; // Float32
+        const size = bytes >= 1e6 ? (bytes / 1e6).toFixed(1) + ' MB' : (bytes / 1024).toFixed(0) + ' KB';
+
+        const depthStr = dims.nDepth > 1 ? ` × ${dims.nDepth}` : '';
+        this._voxelEstEl.textContent = `Texture: ${dims.nLon} × ${dims.nLat}${depthStr} = ${fmt(total)} voxels (${size})`;
+        this._voxelEstEl.style.display = 'block';
+    }
+
+    /**
+     * Compute approximate 3D texture dimensions from the current geographic
+     * extents + strides. The dataset's native cell size is inferred from the
+     * full coordinate range and an assumed grid (defaults to 0.125° if unknown).
+     */
+    _estimateTextureDims() {
+        const ev = this._extentValues || {};
+        const ext = this._extents || {};
+        if (!ext.lat || !ext.lon) return null;
+
+        const latLo = ev.lat?.min ?? ext.lat.min;
+        const latHi = ev.lat?.max ?? ext.lat.max;
+        const lonLo = ev.lon?.min ?? ext.lon.min;
+        const lonHi = ev.lon?.max ?? ext.lon.max;
+        const dpLo = ev.depth?.min ?? ext.depth?.min ?? 0;
+        const dpHi = ev.depth?.max ?? ext.depth?.max ?? 0;
+
+        // Native cell size — use 0.125° as a reasonable default (matches NCOM).
+        const nativeDeg = 0.125;
+        const nLat = Math.max(1, Math.round(Math.abs(latHi - latLo) / (nativeDeg * this._strides.lat)));
+        const nLon = Math.max(1, Math.round(Math.abs(lonHi - lonLo) / (nativeDeg * this._strides.lon)));
+        // Depth is intrinsically uneven — assume 40 levels native (NCOM).
+        const nDepthRaw = ext.depth ? 40 : 0;
+        const nDepth = nDepthRaw > 0 ? Math.max(1, Math.ceil(nDepthRaw / this._strides.depth)) : 0;
+
+        return { nLat, nLon, nDepth, latLo, latHi, lonLo, lonHi, dpLo, dpHi };
+    }
+
+    // ───────────────────────────────────────────────────────────────────
+    // Streaming
+    // ───────────────────────────────────────────────────────────────────
+
+    /**
+     * Pre-allocate Float32Array + Data3DTexture, apply to APP.volumeRenderer,
+     * then stream depth slices, copying each into the array as it arrives.
+     */
+    async _streamVolumeDataset() {
+        const APP = (typeof window !== 'undefined' && window.APP) || null;
+        if (!APP || !APP.volumeRenderer) {
+            this._setStatus('Volume renderer not available', 'error');
+            return;
+        }
+
+        if (this._streaming) return;
+        this._streaming = true;
+        this._showStreamingUI(true);
+
+        const param = this._selectedParameter;
+        const datasetId = this._selectedDataset.id;
+        const serverUrl = this._selectedServer;
+        const ev = this._extentValues || {};
+        const lat = ev.lat || this._extents.lat;
+        const lon = ev.lon || this._extents.lon;
+        const depth = ev.depth || this._extents.depth;
+        const timeISO = this._timeStart?.input.value
+            ? `${this._timeStart.input.value}T00:00:00Z`
+            : this._extents.time?.min || new Date().toISOString();
+
+        const loader = new ERDDAPStreamLoader();
+        this._streamLoader = loader;
+
+        try {
+            // ── Discovery: get the actual depth values for this dataset ──
+            this._setStatus('Discovering depth coordinate...', 'info');
+            const depthValues = await loader.fetchCoordinate(serverUrl, datasetId, 'depth');
+            log.info(
+                `Depth dimension has ${depthValues.length} levels: [${depthValues[0]}..${depthValues[depthValues.length - 1]}]`
+            );
+
+            // Pick depth indices that fall in [depth.min, depth.max] and respect stride
+            const depthIndices = [];
+            for (let i = 0; i < depthValues.length; i += this._strides.depth) {
+                const v = depthValues[i];
+                if (v >= depth.min && v <= depth.max) depthIndices.push(i);
+            }
+            if (depthIndices.length === 0) {
+                throw new Error('No depth levels match the selected range');
+            }
+
+            const totalSlices = depthIndices.length;
+            this._setStatus(`Streaming ${totalSlices} slices...`, 'info');
+
+            // ── Pre-allocate texture using estimated dims ──
+            // Adjust nLon/nLat after we get the first slice (server may round).
+            const est = this._estimateTextureDims();
+            let nLon = est.nLon;
+            let nLat = est.nLat;
+            const nDepth = totalSlices;
+
+            let array = new Float32Array(nLon * nLat * nDepth);
+            let texture = new THREE.Data3DTexture(array, nLon, nLat, nDepth);
+            texture.format = THREE.RedFormat;
+            texture.type = THREE.FloatType;
+            texture.minFilter = THREE.LinearFilter;
+            texture.magFilter = THREE.LinearFilter;
+            texture.unpackAlignment = 1;
+            texture.needsUpdate = true;
+
+            // Apply immediately so the user sees the empty volume mesh while we fill it.
+            APP.volumeRenderer.setVolumeTexture(texture);
+            if (APP.volumeRenderer.root) APP.volumeRenderer.root.visible = true;
+            if (APP.volumeRenderer.meshPlanar) {
+                APP.volumeRenderer.meshPlanar.visible = APP.volumeRenderer.projection === 'planar';
+            }
+            APP.volumeRenderer.setRangeMin(0.0);
+            APP.volumeRenderer.setRangeMax(1.0);
+
+            this._streamState = { texture, array, nLon, nLat, nDepth, dimsLocked: false };
+
+            // ── Per-slice ingest ──
+            await loader.stream({
+                serverUrl,
+                datasetId,
+                variable: param.id,
+                timeISO,
+                depthValues,
+                depthIndices,
+                latMin: lat.min,
+                latMax: lat.max,
+                lonMin: lon.min,
+                lonMax: lon.max,
+                latStride: this._strides.lat,
+                lonStride: this._strides.lon,
+                onSliceReady: (sliceOrdinal, values, info) => {
+                    this._ingestSlice(sliceOrdinal, values, info, param);
+                },
+                onProgress: (completed, total, msg) => {
+                    const pct = total > 0 ? Math.round((completed / total) * 100) : 0;
+                    this._progressBar.style.width = `${pct}%`;
+                    this._setStatus(msg, 'info');
+                },
+            });
+
+            // ── Finalize: register dataset in ProjectManager ──
+            this._finalizeStream(param);
+            this._setStatus(`Stream complete: ${this._selectedDataset.title}`, 'success');
+        } catch (err) {
+            if (err.name === 'AbortError') {
+                this._setStatus('Stream cancelled', 'info');
+            } else {
+                log.error('Stream failed:', err);
+                this._setStatus(`Stream failed: ${err.message}`, 'error');
+            }
+        } finally {
+            this._streaming = false;
+            this._streamLoader = null;
+            this._showStreamingUI(false);
+        }
+    }
+
+    /**
+     * Copy one slice into the pre-allocated 3D array. If the server returned
+     * a different lat/lon size than estimated, re-allocate once on the first
+     * slice.
+     */
+    _ingestSlice(sliceOrdinal, values, info, param) {
+        const APP = window.APP;
+        let { texture, array, nLon, nLat, nDepth, dimsLocked } = this._streamState;
+
+        // Lock to the server's actual lat/lon size on slice 0 (re-allocate).
+        if (!dimsLocked) {
+            nLon = info.nLon;
+            nLat = info.nLat;
+            const newSize = nLon * nLat * nDepth;
+            if (array.length !== newSize) {
+                log.info(`Re-allocating texture: ${nLon}×${nLat}×${nDepth} (estimate was off)`);
+                array = new Float32Array(newSize);
+                texture = new THREE.Data3DTexture(array, nLon, nLat, nDepth);
+                texture.format = THREE.RedFormat;
+                texture.type = THREE.FloatType;
+                texture.minFilter = THREE.LinearFilter;
+                texture.magFilter = THREE.LinearFilter;
+                texture.unpackAlignment = 1;
+                APP.volumeRenderer.setVolumeTexture(texture);
+            }
+            this._streamState.texture = texture;
+            this._streamState.array = array;
+            this._streamState.nLon = nLon;
+            this._streamState.nLat = nLat;
+            this._streamState.dimsLocked = true;
+            // Save for later finalize
+            this._streamState.lats = info.lats;
+            this._streamState.lons = info.lons;
+            this._streamState.param = param;
+        }
+
+        const sliceSize = nLon * nLat;
+        const offset = sliceOrdinal * sliceSize;
+        if (values.length !== sliceSize) {
+            log.warn(`Slice ${sliceOrdinal}: size mismatch (got ${values.length}, expected ${sliceSize})`);
+        }
+
+        // Normalize to [0,1] using the parameter's actual_range (or fall back to slice range).
+        const range = param.range && param.range.length === 2 ? param.range : null;
+        const lo = range ? range[0] : -2;
+        const hi = range ? range[1] : 30;
+        const span = hi - lo > 1e-9 ? hi - lo : 1;
+        const writeLen = Math.min(values.length, sliceSize);
+        for (let i = 0; i < writeLen; i++) {
+            const v = values[i];
+            // Clamp to [0,1]; outside-range values just saturate.
+            const t = (v - lo) / span;
+            array[offset + i] = t < 0 ? 0 : t > 1 ? 1 : t;
+        }
+
+        texture.needsUpdate = true;
+    }
+
+    /**
+     * After streaming completes, register the new Dataset and activate it.
+     */
+    _finalizeStream(param) {
+        const s = this._streamState;
+        if (!s || !s.texture) return;
+
+        const ds = this._selectedDataset;
+        const range = param.range && param.range.length === 2 ? param.range : [-2, 30];
+
+        const dataset = new Dataset({
+            name: `${ds.title || ds.id} — ${param.longName || param.id}`,
+            dataSpec: DataSpec.VOLUMETRIC_3D,
+            dataSource: {
+                type: 'erddap-stream',
+                path: `${this._selectedServer}/griddap/${ds.id}`,
+                format: 'erddap',
+                serverUrl: this._selectedServer,
+                datasetId: ds.id,
+                parameter: param.id,
+                extents: this._extentValues || {},
+                strides: { ...this._strides },
+            },
+            dataMetadata: {
+                dimensions: { x: s.nLon, y: s.nLat, z: s.nDepth },
+                bounds: {
+                    lon: [
+                        this._extentValues?.lon?.min ?? this._extents.lon.min,
+                        this._extentValues?.lon?.max ?? this._extents.lon.max,
+                    ],
+                    lat: [
+                        this._extentValues?.lat?.min ?? this._extents.lat.min,
+                        this._extentValues?.lat?.max ?? this._extents.lat.max,
+                    ],
+                    depth: [
+                        this._extentValues?.depth?.min ?? this._extents.depth?.min ?? 0,
+                        this._extentValues?.depth?.max ?? this._extents.depth?.max ?? 0,
+                    ],
+                },
+                valueRange: { min: range[0], max: range[1] },
+                unit: param.units || '',
+                description: `Streamed from ${this._selectedServer}`,
+                group: 'Remote Streams',
+            },
+            visualization: {
+                visible: true,
+                projection: 'planar',
+                renderMode: 'iso',
+                thresholdMin: 0.0,
+                thresholdMax: 1.0,
+                opacity: 0.8,
+                lighting: 1.0,
+                raySteps: 300,
+            },
+        });
+
+        const APP = window.APP;
+        if (typeof dataset.setVolumeData === 'function') {
+            dataset.setVolumeData(s.array, s.texture);
+        }
+
+        if (APP.projectManager) {
+            APP.projectManager.addDataset(dataset);
+            APP.projectManager.volumeDatasetId = dataset.id;
+            APP.projectManager.setActiveDataset(dataset.id);
+        }
+
+        const schema = Dataset.inferControlSchema
+            ? Dataset.inferControlSchema({
+                  variables: [{ name: param.id, longName: param.longName, units: param.units, range }],
+                  dimensions: { x: true, y: true, z: true, time: true },
+                  globalAttributes: {},
+              })
+            : null;
+
+        eventBus.emit(RemoteDataEvents.DATASET_IMPORTED, { dataset, schema });
+        if (this.onImport) this.onImport(dataset, schema);
+    }
+
+    /** Cancel an in-flight stream. */
+    _cancelStream() {
+        if (this._streamLoader) this._streamLoader.abort();
+        this._setStatus('Cancelling stream...', 'info');
+    }
+
+    /** Toggle the streaming UI (progress bar + cancel button). */
+    _showStreamingUI(streaming) {
+        this._progressContainer.style.display = streaming ? 'block' : 'none';
+        this._cancelBtn.style.display = streaming ? 'block' : 'none';
+        this._importBtn.disabled = streaming;
+        if (!streaming) this._progressBar.style.width = '0%';
+    }
+
+    // ───────────────────────────────────────────────────────────────────
     // Import
     // ───────────────────────────────────────────────────────────────────
 
     _importDataset() {
         if (!this._selectedDataset || !this._selectedParameter) return;
+
+        // Streamable griddap → progressive 3D volume fill
+        const streamKind = this._isStreamable();
+        if (streamKind === 'volume') {
+            this._streamVolumeDataset();
+            return;
+        }
+        // Future: streamKind === 'surface' would call _streamSurfaceDataset()
 
         const info = this._adapter.getLastDatasetInfo ? this._adapter.getLastDatasetInfo() : null;
         if (!info) {
@@ -713,9 +1180,15 @@ export class RemoteDataPanel {
         this._extentsContainer.style.display = 'none';
         this._timeContainer.innerHTML = '';
         this._timeContainer.style.display = 'none';
+        this._strideContainer.innerHTML = '';
+        this._strideContainer.style.display = 'none';
+        this._voxelEstEl.style.display = 'none';
         this._importBtn.style.display = 'none';
+        this._importBtn.textContent = 'Import Dataset';
         this._extentValues = {};
         this._extents = {};
+        // Cancel any in-flight stream when the cascade resets
+        if (this._streamLoader) this._streamLoader.abort();
     }
 
     _showSpinner(section, show) {

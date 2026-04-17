@@ -17,6 +17,10 @@ const log = createLogger('ERDDAPLoader');
  */
 export const ERDDAP_PRESETS = [
     {
+        name: 'NOAA NCEI',
+        url: 'https://www.ncei.noaa.gov/erddap'
+    },
+    {
         name: 'NOAA CoastWatch',
         url: 'https://coastwatch.pfeg.noaa.gov/erddap'
     },

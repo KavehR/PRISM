@@ -1,0 +1,414 @@
+/**
+ * ERDDAPStreamLoader.js - Streaming griddap loader for progressive 3D texture fill
+ *
+ * Builds griddap URLs and fetches volumetric data one depth-slice at a time,
+ * applying throttling and exponential backoff so public ERDDAP servers are not
+ * overloaded. Each slice arrives as a 2D lat×lon grid that the caller copies
+ * into a pre-allocated 3D Float32Array.
+ *
+ * Workflow:
+ *   1. fetchCoordinate() — discover dimension values (e.g. 40 depth levels)
+ *   2. stream() — sequential per-depth-slice GETs, each invokes onSliceReady()
+ *
+ * Cancellation: abort() stops any in-flight fetch and the throttling sleep.
+ *
+ * @license MIT
+ */
+
+import { createLogger } from '../../utils/Logger.js';
+
+const log = createLogger('ERDDAPStreamLoader');
+
+/** Default throttle: ~1 req/s to be courteous to public ERDDAP servers. */
+const DEFAULT_REQUEST_DELAY_MS = 1100;
+/** Max retries before giving up on a slice. */
+const DEFAULT_MAX_RETRIES = 5;
+/** Base for exponential backoff: 2s, 4s, 8s, 16s, 32s. */
+const DEFAULT_BACKOFF_BASE_MS = 2000;
+
+export class ERDDAPStreamLoader {
+    constructor(options = {}) {
+        this.requestDelayMs = options.requestDelayMs ?? DEFAULT_REQUEST_DELAY_MS;
+        this.maxRetries = options.maxRetries ?? DEFAULT_MAX_RETRIES;
+        this.backoffBaseMs = options.backoffBaseMs ?? DEFAULT_BACKOFF_BASE_MS;
+        this._abortController = null;
+    }
+
+    /** Cancel any in-flight fetch + sleep. */
+    abort() {
+        if (this._abortController) {
+            this._abortController.abort();
+            this._abortController = null;
+        }
+    }
+
+    /** Ensure we own an active AbortController (used for both discovery and stream). */
+    _ensureController() {
+        if (!this._abortController || this._abortController.signal.aborted) {
+            this._abortController = new AbortController();
+        }
+        return this._abortController;
+    }
+
+    // ───────────────────────────────────────────────────────────────────
+    // Discovery: fetch a single dimension's coordinate values
+    // ───────────────────────────────────────────────────────────────────
+
+    /**
+     * Fetch a 1D coordinate variable (e.g. all depth values).
+     * Returns the actual numeric values along the dimension.
+     * Time values come back as ISO strings — the caller decides whether to
+     * parse them.
+     *
+     * @param {string} serverUrl
+     * @param {string} datasetId
+     * @param {string} dimName - 'depth', 'latitude', 'longitude', 'time', etc.
+     * @returns {Promise<Array<number|string>>}
+     */
+    async fetchCoordinate(serverUrl, datasetId, dimName) {
+        const ctrl = this._ensureController();
+        const base = serverUrl.replace(/\/$/, '');
+        const url = `${base}/griddap/${datasetId}.json?${encodeURIComponent(dimName)}`;
+        log.info(`Fetching coordinate: ${dimName}`);
+
+        const res = await fetch(url, { signal: ctrl.signal });
+        if (!res.ok) {
+            throw new Error(`fetchCoordinate(${dimName}) HTTP ${res.status}: ${res.statusText}`);
+        }
+        const json = await res.json();
+        const rows = json?.table?.rows || [];
+        // Each row is [value]; values may be numeric or ISO time strings.
+        return rows.map((r) => (typeof r[0] === 'string' ? r[0] : Number(r[0])));
+    }
+
+    // ───────────────────────────────────────────────────────────────────
+    // URL construction
+    // ───────────────────────────────────────────────────────────────────
+
+    /**
+     * Build a griddap URL for a single depth slice.
+     *
+     * Pattern (NCOM example, dimension order time/depth/latitude/longitude):
+     *   {server}/griddap/{datasetId}.json?
+     *     {variable}[(time):1:(time)][depthIdx:1:depthIdx]
+     *               [(latMin):latStride:(latMax)][(lonMin):lonStride:(lonMax)]
+     *
+     * Time uses ISO-8601 with parens. Depth uses an INDEX (we iterate slices).
+     * Lat/lon use parens+stride for geographic range + voxel density.
+     *
+     * @param {Object} args
+     * @returns {string} griddap query URL
+     */
+    buildSliceUrl({
+        serverUrl,
+        datasetId,
+        variable,
+        timeISO,
+        depthIdx,
+        latMin,
+        latMax,
+        lonMin,
+        lonMax,
+        latStride,
+        lonStride,
+    }) {
+        const base = serverUrl.replace(/\/$/, '');
+        const t = `[(${timeISO}):1:(${timeISO})]`;
+        const d = `[${depthIdx}:1:${depthIdx}]`;
+        const lat = `[(${latMin}):${latStride}:(${latMax})]`;
+        const lon = `[(${lonMin}):${lonStride}:(${lonMax})]`;
+        return `${base}/griddap/${datasetId}.json?${variable}${t}${d}${lat}${lon}`;
+    }
+
+    /**
+     * Build a 2D griddap URL (no depth dimension) — for surface datasets.
+     * @param {Object} args
+     * @returns {string}
+     */
+    buildSurfaceUrl({
+        serverUrl,
+        datasetId,
+        variable,
+        timeISO,
+        latMin,
+        latMax,
+        lonMin,
+        lonMax,
+        latStride,
+        lonStride,
+    }) {
+        const base = serverUrl.replace(/\/$/, '');
+        const t = `[(${timeISO}):1:(${timeISO})]`;
+        const lat = `[(${latMin}):${latStride}:(${latMax})]`;
+        const lon = `[(${lonMin}):${lonStride}:(${lonMax})]`;
+        return `${base}/griddap/${datasetId}.json?${variable}${t}${lat}${lon}`;
+    }
+
+    // ───────────────────────────────────────────────────────────────────
+    // Streaming: one fetch per depth slice with throttle + backoff
+    // ───────────────────────────────────────────────────────────────────
+
+    /**
+     * Stream a 3D volume slice-by-slice.
+     *
+     * @param {Object} args
+     * @param {string} args.serverUrl
+     * @param {string} args.datasetId
+     * @param {string} args.variable          - parameter name (e.g. 'water_temp')
+     * @param {string} args.timeISO           - single ISO timestamp
+     * @param {Array<number>} args.depthValues - all depth coord values (from fetchCoordinate)
+     * @param {Array<number>} args.depthIndices - which depth indices to actually fetch
+     * @param {number} args.latMin
+     * @param {number} args.latMax
+     * @param {number} args.lonMin
+     * @param {number} args.lonMax
+     * @param {number} args.latStride
+     * @param {number} args.lonStride
+     * @param {Function} [args.onSliceReady]  - (sliceOrdinal, valuesFlat, sliceInfo) => void
+     *                                          sliceInfo = {nLat, nLon, lats, lons, depthValue, depthIdx, totalSlices}
+     * @param {Function} [args.onProgress]    - (completed, total, message) => void
+     * @returns {Promise<{slicesCompleted: number, totalSlices: number, aborted: boolean}>}
+     */
+    async stream({
+        serverUrl,
+        datasetId,
+        variable,
+        timeISO,
+        depthValues,
+        depthIndices,
+        latMin,
+        latMax,
+        lonMin,
+        lonMax,
+        latStride,
+        lonStride,
+        onSliceReady,
+        onProgress,
+    }) {
+        // Fresh controller for this stream — abort() invalidates the old one.
+        this.abort();
+        const ctrl = this._ensureController();
+        const signal = ctrl.signal;
+
+        const total = depthIndices.length;
+        let completed = 0;
+
+        for (let i = 0; i < depthIndices.length; i++) {
+            if (signal.aborted) break;
+
+            const depthIdx = depthIndices[i];
+            const depthValue = depthValues[depthIdx];
+
+            const url = this.buildSliceUrl({
+                serverUrl,
+                datasetId,
+                variable,
+                timeISO,
+                depthIdx,
+                latMin,
+                latMax,
+                lonMin,
+                lonMax,
+                latStride,
+                lonStride,
+            });
+
+            onProgress?.(completed, total, `Slice ${completed + 1}/${total} — depth ${depthValue?.toFixed?.(0) ?? depthValue} m`);
+
+            let response;
+            try {
+                response = await this._fetchWithRetry(url, signal);
+            } catch (err) {
+                if (err.name === 'AbortError') {
+                    log.info('Stream aborted by user');
+                    break;
+                }
+                log.error(`Slice ${depthIdx} failed permanently:`, err);
+                throw err;
+            }
+
+            let json;
+            try {
+                json = await response.json();
+            } catch (err) {
+                log.error(`Slice ${depthIdx}: failed to parse JSON`, err);
+                throw err;
+            }
+
+            const parsed = this._parseSlice(json, variable);
+            onSliceReady?.(i, parsed.values, {
+                nLat: parsed.nLat,
+                nLon: parsed.nLon,
+                lats: parsed.lats,
+                lons: parsed.lons,
+                depthValue,
+                depthIdx,
+                totalSlices: total,
+            });
+
+            completed++;
+
+            // Throttle: wait between requests (skip after the last one)
+            if (completed < total && !signal.aborted) {
+                try {
+                    await this._sleep(this.requestDelayMs, signal);
+                } catch (err) {
+                    if (err.name === 'AbortError') break;
+                    throw err;
+                }
+            }
+        }
+
+        const aborted = signal.aborted;
+        onProgress?.(completed, total, aborted ? 'Cancelled' : 'Done');
+
+        return { slicesCompleted: completed, totalSlices: total, aborted };
+    }
+
+    // ───────────────────────────────────────────────────────────────────
+    // Surface streaming (single 2D fetch, no chunking)
+    // ───────────────────────────────────────────────────────────────────
+
+    /**
+     * Fetch a single 2D surface (no depth dimension). One request total.
+     * @returns {Promise<{values: Float32Array, nLat: number, nLon: number, lats: number[], lons: number[]}>}
+     */
+    async fetchSurface(args) {
+        const ctrl = this._ensureController();
+        const url = this.buildSurfaceUrl(args);
+        log.info('Fetching 2D surface:', url);
+        const res = await this._fetchWithRetry(url, ctrl.signal);
+        const json = await res.json();
+        return this._parseSlice(json, args.variable);
+    }
+
+    // ───────────────────────────────────────────────────────────────────
+    // Internals
+    // ───────────────────────────────────────────────────────────────────
+
+    /**
+     * Fetch with exponential backoff on 429 (Too Many Requests) and 503 (Service Unavailable).
+     * Network errors also trigger backoff. Returns the Response on success.
+     * @private
+     */
+    async _fetchWithRetry(url, signal) {
+        let attempt = 0;
+        while (true) {
+            if (signal.aborted) {
+                throw new DOMException('Aborted', 'AbortError');
+            }
+            try {
+                const res = await fetch(url, { signal });
+                if (res.status === 429 || res.status === 503) {
+                    attempt++;
+                    if (attempt > this.maxRetries) {
+                        throw new Error(`Server unavailable after ${attempt} retries (HTTP ${res.status})`);
+                    }
+                    const wait = this.backoffBaseMs * Math.pow(2, attempt - 1);
+                    log.warn(`HTTP ${res.status}; backing off ${wait}ms (attempt ${attempt}/${this.maxRetries})`);
+                    await this._sleep(wait, signal);
+                    continue;
+                }
+                if (!res.ok) {
+                    throw new Error(`HTTP ${res.status}: ${res.statusText}`);
+                }
+                return res;
+            } catch (err) {
+                if (err.name === 'AbortError') throw err;
+                attempt++;
+                if (attempt > this.maxRetries) throw err;
+                const wait = this.backoffBaseMs * Math.pow(2, attempt - 1);
+                log.warn(`Network error: ${err.message}; retrying in ${wait}ms (attempt ${attempt}/${this.maxRetries})`);
+                await this._sleep(wait, signal);
+            }
+        }
+    }
+
+    /**
+     * Parse one ERDDAP griddap JSON response into a flat lat-major Float32Array.
+     * Response shape: { table: { columnNames, rows: [[time, depth, lat, lon, value], ...] } }
+     * The lat/lon dimensions are inferred from distinct values in column order.
+     *
+     * @private
+     */
+    _parseSlice(json, variable) {
+        const table = json?.table;
+        if (!table || !Array.isArray(table.rows) || !Array.isArray(table.columnNames)) {
+            throw new Error('Invalid griddap JSON: missing table.rows or table.columnNames');
+        }
+        const cols = table.columnNames;
+        const idxLat = this._findColumn(cols, ['latitude', 'lat', 'y']);
+        const idxLon = this._findColumn(cols, ['longitude', 'lon', 'x']);
+        const idxVar = cols.indexOf(variable);
+
+        if (idxLat === -1 || idxLon === -1 || idxVar === -1) {
+            throw new Error(`Missing expected columns in [${cols.join(',')}]; need latitude, longitude, ${variable}`);
+        }
+
+        // Rows arrive in row-major order (lat-major, lon innermost). Build distinct
+        // coordinate lists by walking rows; each new value gets a sequential index.
+        const latSet = new Map();
+        const lonSet = new Map();
+        for (const row of table.rows) {
+            const lat = Number(row[idxLat]);
+            const lon = Number(row[idxLon]);
+            if (!latSet.has(lat)) latSet.set(lat, latSet.size);
+            if (!lonSet.has(lon)) lonSet.set(lon, lonSet.size);
+        }
+        const lats = [...latSet.keys()];
+        const lons = [...lonSet.keys()];
+        const nLat = lats.length;
+        const nLon = lons.length;
+
+        const values = new Float32Array(nLat * nLon);
+        for (const row of table.rows) {
+            const lat = Number(row[idxLat]);
+            const lon = Number(row[idxLon]);
+            const v = Number(row[idxVar]);
+            const i = latSet.get(lat);
+            const j = lonSet.get(lon);
+            // NaN/fill values become 0 — the DVR shader treats 0 as transparent
+            values[i * nLon + j] = Number.isFinite(v) ? v : 0;
+        }
+
+        return { values, lats, lons, nLat, nLon };
+    }
+
+    _findColumn(cols, candidates) {
+        for (const c of candidates) {
+            const i = cols.indexOf(c);
+            if (i !== -1) return i;
+        }
+        // Try case-insensitive fallback
+        const lc = cols.map((c) => c.toLowerCase());
+        for (const c of candidates) {
+            const i = lc.indexOf(c.toLowerCase());
+            if (i !== -1) return i;
+        }
+        return -1;
+    }
+
+    /** Cancellable sleep — rejects with AbortError if the signal aborts. */
+    _sleep(ms, signal) {
+        return new Promise((resolve, reject) => {
+            const t = setTimeout(resolve, ms);
+            if (signal) {
+                if (signal.aborted) {
+                    clearTimeout(t);
+                    reject(new DOMException('Aborted', 'AbortError'));
+                    return;
+                }
+                signal.addEventListener(
+                    'abort',
+                    () => {
+                        clearTimeout(t);
+                        reject(new DOMException('Aborted', 'AbortError'));
+                    },
+                    { once: true }
+                );
+            }
+        });
+    }
+}
+
+export default ERDDAPStreamLoader;
