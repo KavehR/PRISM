@@ -32,7 +32,7 @@ test.describe('Remote Data Stream Panel', () => {
         });
         expect(info).not.toBeNull();
         expect(info.panelId).toBe('erddap-connector');
-        expect(info.dockWidth).toBe(370);
+        expect(info.dockWidth).toBe(480);
         expect(info.hasPanelElement).toBe(true);
         expect(info.hasHeaderElement).toBe(true);
     });
