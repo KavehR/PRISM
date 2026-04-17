@@ -1542,9 +1542,13 @@ export class RemoteDataPanel {
     }
 
     /**
-     * After streaming completes: hand the fully-populated detached texture
-     * over to the live VolumeRenderer, reposition the viewport/mesh onto the
-     * streamed dataset's bounds, then register + activate the Dataset.
+     * After streaming completes: attach the fully-populated planar + spherical
+     * textures to a new Dataset, reposition the viewport/mesh onto the streamed
+     * bounds, then register + activate the Dataset. The ACTIVE_DATASET_CHANGED
+     * handler in prism-app.html performs the actual texture swap into
+     * VolumeRenderer — _finalizeStream never touches the live renderer's
+     * texture slots, so any previously-active dataset (e.g. Prof. Spakman's
+     * UU-P07) keeps its own textures intact.
      */
     _finalizeStream(param) {
         const s = this._streamState;
@@ -1557,6 +1561,17 @@ export class RemoteDataPanel {
         const lonMax = this._extentValues?.lon?.max ?? this._extents.lon.max;
         const latMin = this._extentValues?.lat?.min ?? this._extents.lat.min;
         const latMax = this._extentValues?.lat?.max ?? this._extents.lat.max;
+
+        // Depth bounds — normalize to km so ViewportManager._depthScaleForActiveDataset
+        // can compare against UU-P07's 2820 km reference. ERDDAP depth axes
+        // commonly carry units of 'm' (NCOM, HYCOM) which would be 1000×
+        // too large if compared directly.
+        const depthUnits = (this._canonicalInfo?.axes?.depth?.units || '').toLowerCase().trim();
+        const depthMinRaw = this._extentValues?.depth?.min ?? this._extents.depth?.min ?? 0;
+        const depthMaxRaw = this._extentValues?.depth?.max ?? this._extents.depth?.max ?? 0;
+        const mToKm = depthUnits === 'm' || depthUnits === 'meters' || depthUnits === 'meter' ? 1 / 1000 : 1;
+        const depthMinKm = depthMinRaw * mToKm;
+        const depthMaxKm = depthMaxRaw * mToKm;
 
         const dataset = new Dataset({
             name: `${ds.title || ds.id} — ${param.longName || param.id}`,
@@ -1576,10 +1591,8 @@ export class RemoteDataPanel {
                 bounds: {
                     lon: [lonMin, lonMax],
                     lat: [latMin, latMax],
-                    depth: [
-                        this._extentValues?.depth?.min ?? this._extents.depth?.min ?? 0,
-                        this._extentValues?.depth?.max ?? this._extents.depth?.max ?? 0,
-                    ],
+                    // Always km — ViewportManager treats bounds.depth range as km.
+                    depth: [depthMinKm, depthMaxKm],
                 },
                 valueRange: { min: range[0], max: range[1] },
                 unit: param.units || '',
@@ -1599,58 +1612,52 @@ export class RemoteDataPanel {
         });
 
         const APP = window.APP;
+
+        // Build the spherical Data3DTexture by embedding the streamed region
+        // into a full-world WORLD_SIZE grid. Cells outside the streamed box
+        // stay zero (transparent in the DVR shader), so switching to spherical
+        // projection shows the streamed region positioned on the globe rather
+        // than the previous dataset's stale texture. Returns a detached
+        // texture — we park it on the Dataset, not on the renderer.
+        const sphericalTex = this._buildSphericalTextureFromStream();
+
+        // Attach BOTH textures to the Dataset. The ACTIVE_DATASET_CHANGED
+        // handler (prism-app.html) picks them up and swaps them into
+        // VolumeRenderer's slots when the dataset activates below.
         if (typeof dataset.setVolumeData === 'function') {
             dataset.setVolumeData(s.array, s.texture);
+        }
+        if (sphericalTex && typeof dataset.setSphericalVolumeTexture === 'function') {
+            dataset.setSphericalVolumeTexture(sphericalTex);
         }
 
         // Reposition the planar viewport + mesh onto the streamed dataset's
         // geographic bounds so it aligns with coastlines/DEM (per Session 2
         // caveat #1). Also nudge the layer-sync chain — coastlines, DEM
         // tiles, corner labels — so they snap to the new ROI the same way
-        // autoLoadTestData does on the startup path.
+        // autoLoadTestData does on the startup path. Mesh scale (including
+        // per-dataset depth) runs inside the ACTIVE_DATASET_CHANGED handler
+        // triggered by setActiveDataset below.
         if (APP.viewportManager?.setViewportFromGeo) {
             APP.viewportManager.setViewportFromGeo(lonMin, lonMax, latMin, latMax);
-        }
-        if (APP.viewportManager?.updateMeshScale) {
-            APP.viewportManager.updateMeshScale();
-        }
-        if (APP.cornerLabels?.update) {
-            APP.cornerLabels.update();
         }
         if (APP.layerSync?.updateCoastlines) {
             APP.layerSync.updateCoastlines();
         }
 
-        // Build the spherical Data3DTexture by embedding the streamed region
-        // into a full-world WORLD_SIZE grid. Cells outside the streamed box
-        // stay zero (transparent in the DVR shader), so switching to spherical
-        // projection shows the streamed region positioned on the globe rather
-        // than the previous dataset's stale texture.
-        this._buildSphericalTextureFromStream();
-
-        // Hand the completed texture to the live renderer (only now — the
-        // texture was detached throughout the stream so any prior active
-        // dataset's volume remained untouched).
-        APP.volumeRenderer.setVolumeTexture(s.texture);
-
-        // Re-apply the currently-active projection's texture: setVolumeTexture
-        // unconditionally pushes the planar texture to materials, so if the
-        // user is in spherical projection we need to re-route to the just-built
-        // spherical texture.
-        if (APP.volumeRenderer.applyProjectionTexture && APP.currentProjection) {
-            APP.volumeRenderer.applyProjectionTexture(APP.currentProjection);
-        }
-
-        if (APP.volumeRenderer.root) APP.volumeRenderer.root.visible = true;
-        if (APP.volumeRenderer.meshPlanar) {
+        if (APP.volumeRenderer?.root) APP.volumeRenderer.root.visible = true;
+        if (APP.volumeRenderer?.meshPlanar) {
             APP.volumeRenderer.meshPlanar.visible = APP.volumeRenderer.projection === 'planar';
         }
-        APP.volumeRenderer.setRangeMin(0.0);
-        APP.volumeRenderer.setRangeMax(1.0);
+        if (APP.volumeRenderer?.setRangeMin) APP.volumeRenderer.setRangeMin(0.0);
+        if (APP.volumeRenderer?.setRangeMax) APP.volumeRenderer.setRangeMax(1.0);
 
         if (APP.projectManager) {
             APP.projectManager.addDataset(dataset);
             APP.projectManager.volumeDatasetId = dataset.id;
+            // setActiveDataset fires ACTIVE_DATASET_CHANGED → the prism-app
+            // handler swaps planar + spherical textures into VolumeRenderer
+            // and re-scales the mesh for this dataset's depth bounds.
             APP.projectManager.setActiveDataset(dataset.id);
         }
 
@@ -1678,14 +1685,19 @@ export class RemoteDataPanel {
      * constant (UU-P07 fixture) rather than a physical depth axis, so stretch
      * is the cleaner default until we have a per-dataset world depth model.
      *
+     * Session 5: returns the built Data3DTexture instead of binding it to
+     * VolumeRenderer, so _finalizeStream can attach it to the new Dataset
+     * without clobbering whatever texture the active dataset currently owns.
+     *
      * @private
+     * @returns {THREE.Data3DTexture|null}
      */
     _buildSphericalTextureFromStream() {
         const APP = window.APP;
-        if (!APP?.WORLD_SIZE || !APP?.DATA_EXTENTS || !APP?.volumeRenderer) return;
+        if (!APP?.WORLD_SIZE || !APP?.DATA_EXTENTS || !APP?.volumeRenderer) return null;
 
         const s = this._streamState;
-        if (!s?.array || !s?.lats || !s?.lons) return;
+        if (!s?.array || !s?.lats || !s?.lons) return null;
 
         const wW = APP.WORLD_SIZE.x;
         const wH = APP.WORLD_SIZE.y;
@@ -1746,8 +1758,19 @@ export class RemoteDataPanel {
             }
         }
 
-        APP.volumeRenderer.createSphericalTexture(sphArray, wW, wH, wD);
+        // Build a detached Data3DTexture — do NOT bind it to the renderer.
+        // The caller (usually _finalizeStream) attaches it to the new Dataset
+        // and the ACTIVE_DATASET_CHANGED handler swaps it into the renderer
+        // when the dataset becomes active.
+        const tex = new THREE.Data3DTexture(sphArray, wW, wH, wD);
+        tex.format = THREE.RedFormat;
+        tex.type = THREE.FloatType;
+        tex.minFilter = THREE.LinearFilter;
+        tex.magFilter = THREE.LinearFilter;
+        tex.unpackAlignment = 1;
+        tex.needsUpdate = true;
         log.info(`Spherical texture built from streamed region: ${wW}×${wH}×${wD}`);
+        return tex;
     }
 
     /** Cancel an in-flight stream. */

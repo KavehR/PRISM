@@ -210,7 +210,7 @@
             "three/addons/": "./libs/three.js-master/examples/jsm/",
             "./src/ui/components/ControlPanel.js":        "./src/ui/components/ControlPanel.js?v=10",
             "./src/ui/components/PerformanceMonitor.js":  "./src/ui/components/PerformanceMonitor.js?v=6",
-            "./src/rendering/renderers/VolumeRenderer.js":"./src/rendering/renderers/VolumeRenderer.js?v=17",
+            "./src/rendering/renderers/VolumeRenderer.js":"./src/rendering/renderers/VolumeRenderer.js?v=18",
             "./src/ui/tools/LassoTool.js":                "./src/ui/tools/LassoTool.js?v=42",
             "./src/rendering/renderers/DEMTileRenderer.js":"./src/rendering/renderers/DEMTileRenderer.js?v=39",
             "./src/ui/bridges/ControlBridges.js":           "./src/ui/bridges/ControlBridges.js?v=5",
@@ -222,12 +222,12 @@
             "./src/rendering/renderers/TSRenderer.js":      "./src/rendering/renderers/TSRenderer.js?v=8",
             "./src/rendering/renderers/TrackingRenderer.js":"./src/rendering/renderers/TrackingRenderer.js?v=8",
             "./src/ui/panels/SpinoffPanel.js":              "./src/ui/panels/SpinoffPanel.js?v=16",
-            "./src/app/ViewportManager.js":                 "./src/app/ViewportManager.js?v=1",
+            "./src/app/ViewportManager.js":                 "./src/app/ViewportManager.js?v=2",
             "./src/app/SceneFactory.js":                    "./src/app/SceneFactory.js?v=3",
             "./src/app/ClippingManager.js":                 "./src/app/ClippingManager.js?v=3",
             "./src/ui/components/PrismDialog.js":           "./src/ui/components/PrismDialog.js?v=3",
             "./src/app/GradientManager.js":                 "./src/app/GradientManager.js?v=6",
-            "./src/app/CornerLabels.js":                    "./src/app/CornerLabels.js?v=1",
+            "./src/app/CornerLabels.js":                    "./src/app/CornerLabels.js?v=2",
             "./src/app/AppInitializer.js":                  "./src/app/AppInitializer.js?v=5",
             "./src/app/LayerSync.js":                       "./src/app/LayerSync.js?v=3",
             "./src/ui/panels/DataAnalysisPanel.js":          "./src/ui/panels/DataAnalysisPanel.js?v=10",
@@ -237,13 +237,13 @@
             "./src/ui/components/ControlFactory.js":         "./src/ui/components/ControlFactory.js?v=3",
             "./src/ui/Formatters.js":                          "./src/ui/Formatters.js?v=2",
             "./src/project/ProjectManager.js":              "./src/project/ProjectManager.js?v=2",
-            "./src/project/Dataset.js":                     "./src/project/Dataset.js?v=1",
+            "./src/project/Dataset.js":                     "./src/project/Dataset.js?v=2",
             "./src/utils/PrismStorage.js":                  "./src/utils/PrismStorage.js?v=1",
             "./src/ui/TooltipManager.js":                    "./src/ui/TooltipManager.js?v=1",
             "./src/ui/TooltipDispatcher.js":                 "./src/ui/TooltipDispatcher.js?v=1",
             "./src/ui/providers/TrackingTooltipProvider.js": "./src/ui/providers/TrackingTooltipProvider.js?v=1",
             "./src/ui/providers/S111TooltipProvider.js":     "./src/ui/providers/S111TooltipProvider.js?v=1",
-            "./src/ui/panels/RemoteDataPanel.js":            "./src/ui/panels/RemoteDataPanel.js?v=6",
+            "./src/ui/panels/RemoteDataPanel.js":            "./src/ui/panels/RemoteDataPanel.js?v=7",
             "./src/data/adapters/ProtocolAdapter.js":        "./src/data/adapters/ProtocolAdapter.js?v=1",
             "./src/data/adapters/ERDDAPAdapter.js":          "./src/data/adapters/ERDDAPAdapter.js?v=2",
             "./src/data/adapters/ERDDAPCanonicalInfo.js":    "./src/data/adapters/ERDDAPCanonicalInfo.js?v=1",
@@ -1918,8 +1918,11 @@
                     }
                 });
 
-                // Store runtime data in dataset
+                // Store runtime data in dataset — BOTH planar + spherical
+                // textures, so the ACTIVE_DATASET_CHANGED handler can restore
+                // UU-P07 when the user switches back from a streamed dataset.
                 volumeDataset.setVolumeData(viewportManager.worldData, APP.volumeRenderer.volumeTexture);
+                volumeDataset.setSphericalVolumeTexture(APP.volumeRenderer.sphericalTexture);
 
                 // Add to project
                 projectManager.addDataset(volumeDataset);
@@ -1960,7 +1963,10 @@
         const gradientManager = new GradientManager(APP);
         APP.gradientManager = gradientManager;
         const cornerLabels = new CornerLabels(APP, viewportManager);
-        APP.cornerLabels = cornerLabels;
+        // NOTE: do NOT overwrite APP.cornerLabels here — the CornerLabels
+        // class methods read/write APP.cornerLabels as an array of
+        // CSS2DObject labels (forEach/push/length). Leave the initial
+        // `cornerLabels: []` from the APP object definition intact.
         const layerSync = new LayerSync(APP, viewportManager);
         APP.layerSync = layerSync;
 
@@ -3563,6 +3569,27 @@
                 }
             });
 
+            // Per-dataset planar + spherical texture swap (Session 5).
+            // Called from both ACTIVE_DATASET_CHANGED and the single-child
+            // branch of ACTIVE_GROUP_CHANGED so a volumetric dataset that
+            // lives inside a group (e.g. UU-P07 in "CIESM C1") restores
+            // its own textures when that group is activated from another
+            // volumetric dataset's viewport.
+            const _swapVolumeTexturesForDataset = (dataset) => {
+                if (!dataset || dataset.dataSpec !== DataSpec.VOLUMETRIC_3D || !APP.volumeRenderer) return;
+                const planarTex = dataset.getPlanarVolumeTexture?.();
+                const sphericalTex = dataset.getSphericalVolumeTexture?.();
+                if (planarTex) APP.volumeRenderer.setVolumeTexture(planarTex);
+                if (sphericalTex) APP.volumeRenderer.setSphericalTexture(sphericalTex);
+                if (APP.volumeRenderer.applyProjectionTexture && APP.currentProjection) {
+                    APP.volumeRenderer.applyProjectionTexture(APP.currentProjection);
+                }
+                // Re-scale the mesh for the incoming dataset's depth bounds —
+                // Spakman's 2820 km mantle vs. NCOM's 5 km sea-surface slab.
+                APP.viewportManager?.updateMeshScale?.();
+                updateCornerLabels();
+            };
+
             // Listen for active dataset change to update UI (schema-driven)
             eventBus.on(ProjectEvents.ACTIVE_DATASET_CHANGED, ({ datasetId }) => {
                 log.info('Active dataset changed:', datasetId);
@@ -3572,6 +3599,12 @@
 
                 const dataset = projectManager.getDataset(datasetId);
                 if (!dataset) return;
+
+                // Per-dataset volume texture swap (Session 5). Each VOLUMETRIC_3D
+                // dataset owns its own planar + spherical Data3DTextures, so
+                // switching active datasets restores the correct pair without
+                // one dataset clobbering VolumeRenderer's single slots.
+                _swapVolumeTexturesForDataset(dataset);
 
                 // Schema-driven: rebuild per-dataset controls
                 if (APP.controlFactory) {
@@ -3611,6 +3644,7 @@
                 // Single-child group — delegate to per-dataset paths (no group header)
                 if (childDatasets.length === 1) {
                     const child = childDatasets[0];
+                    _swapVolumeTexturesForDataset(child);
                     if (APP.controlFactory) {
                         const schema = child._inferredSchema || child.getControlSchema();
                         const bridge = createBridgeForDataset(APP, child);

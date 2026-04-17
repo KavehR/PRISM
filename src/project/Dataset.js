@@ -179,7 +179,8 @@ export class Dataset {
 
         // Runtime data (not serialized to project file)
         this._volumeData = null; // Float32Array
-        this._volumeTexture = null; // THREE.Data3DTexture
+        this._volumeTexture = null; // THREE.Data3DTexture (planar viewport subset)
+        this._sphericalVolumeTexture = null; // THREE.Data3DTexture (full-world spherical)
         this._isLoaded = false;
 
         log.info(`Dataset created: ${this.name} (${this.id})`);
@@ -867,9 +868,10 @@ export class Dataset {
     }
 
     /**
-     * Set volume data (runtime, not serialized)
+     * Set volume data + planar viewport texture (runtime, not serialized).
+     * Spherical texture is set separately via setSphericalVolumeTexture().
      * @param {Float32Array} data - Volume data array
-     * @param {THREE.Data3DTexture} texture - GPU texture
+     * @param {THREE.Data3DTexture} texture - Planar GPU texture
      */
     setVolumeData(data, texture) {
         this._volumeData = data;
@@ -877,6 +879,24 @@ export class Dataset {
         this._isLoaded = true;
         log.info(`Volume data set for dataset: ${this.name}`);
         eventBus.emit(DatasetEvents.DATA_LOADED, { datasetId: this.id });
+    }
+
+    /**
+     * Set the planar viewport volume texture without touching _volumeData.
+     * @param {THREE.Data3DTexture} texture
+     */
+    setPlanarVolumeTexture(texture) {
+        this._volumeTexture = texture;
+    }
+
+    /**
+     * Set the spherical (full-world) volume texture. Owned per-dataset so
+     * switching active datasets restores each one's spherical data without
+     * clobbering the previous one in VolumeRenderer's single slot.
+     * @param {THREE.Data3DTexture} texture
+     */
+    setSphericalVolumeTexture(texture) {
+        this._sphericalVolumeTexture = texture;
     }
 
     /**
@@ -888,11 +908,27 @@ export class Dataset {
     }
 
     /**
-     * Get volume texture
+     * Get volume texture (alias: planar viewport subset).
      * @returns {THREE.Data3DTexture|null}
      */
     getVolumeTexture() {
         return this._volumeTexture;
+    }
+
+    /**
+     * Get the planar viewport volume texture.
+     * @returns {THREE.Data3DTexture|null}
+     */
+    getPlanarVolumeTexture() {
+        return this._volumeTexture;
+    }
+
+    /**
+     * Get the spherical full-world volume texture.
+     * @returns {THREE.Data3DTexture|null}
+     */
+    getSphericalVolumeTexture() {
+        return this._sphericalVolumeTexture;
     }
 
     /**
@@ -973,6 +1009,7 @@ export class Dataset {
         // Copy runtime data reference (not cloned)
         cloned._volumeData = this._volumeData;
         cloned._volumeTexture = this._volumeTexture;
+        cloned._sphericalVolumeTexture = this._sphericalVolumeTexture;
         cloned._isLoaded = this._isLoaded;
 
         return cloned;
@@ -985,6 +1022,10 @@ export class Dataset {
         if (this._volumeTexture) {
             this._volumeTexture.dispose();
             this._volumeTexture = null;
+        }
+        if (this._sphericalVolumeTexture) {
+            this._sphericalVolumeTexture.dispose();
+            this._sphericalVolumeTexture = null;
         }
         this._volumeData = null;
         this._isLoaded = false;

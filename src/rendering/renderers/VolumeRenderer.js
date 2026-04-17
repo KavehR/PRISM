@@ -1373,6 +1373,23 @@ export class VolumeRenderer extends BaseRenderer {
     }
 
     /**
+     * Set the spherical 3D texture slot. Applies to materials only when the
+     * current projection is spherical — in planar mode it stays parked so
+     * switching projections picks it up via applyProjectionTexture().
+     *
+     * Symmetric to setVolumeTexture(). Used by the active-dataset handler
+     * when swapping textures between volumetric datasets (Session 5).
+     *
+     * @param {THREE.Data3DTexture} texture
+     */
+    setSphericalTexture(texture) {
+        this.sphericalTexture = texture;
+        if (this.projection === ProjectionMode.SPHERICAL) {
+            this._applyTextureToMaterials(texture);
+        }
+    }
+
+    /**
      * Create and store the planar viewport texture. Also applies to materials.
      * @param {Float32Array} data - Viewport subset data
      * @param {number} width

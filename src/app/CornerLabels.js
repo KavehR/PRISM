@@ -83,7 +83,12 @@ export class CornerLabels {
             scaleX = scaleZ * geoAR;
         }
 
-        const topY = APP.VOLUME_SCALE.y / 2;
+        // Follow the active mesh's Y extent (world Y == local Z after the
+        // PI/2 X-rotation). ViewportManager.updateMeshScale writes per-dataset
+        // depth scaling there, so reading the mesh keeps corner labels aligned
+        // with whichever volumetric dataset is currently active.
+        const meshZ = APP.volumeRenderer?.meshPlanar?.scale?.z;
+        const topY = (typeof meshZ === 'number' ? meshZ : APP.VOLUME_SCALE.y) / 2;
 
         APP.cornerLabels.forEach((label) => {
             const c = label.userData.corner;
