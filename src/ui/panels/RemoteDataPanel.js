@@ -908,6 +908,17 @@ export class RemoteDataPanel {
         canvas.className = 'rds-tdg-canvas';
         container.appendChild(canvas);
 
+        // Semi-transparent dark-purple overlays flanking the handles —
+        // communicate "this portion of the time axis is outside your selection"
+        // so the selected window stands out visually.
+        const leftOverlay = document.createElement('div');
+        leftOverlay.className = 'rds-tdg-overlay rds-tdg-overlay-left';
+        container.appendChild(leftOverlay);
+
+        const rightOverlay = document.createElement('div');
+        rightOverlay.className = 'rds-tdg-overlay rds-tdg-overlay-right';
+        container.appendChild(rightOverlay);
+
         const minHandle = document.createElement('div');
         minHandle.className = 'rds-tdg-handle rds-tdg-handle-min';
         minHandle.title = 'Drag to set start date';
@@ -923,7 +934,7 @@ export class RemoteDataPanel {
         status.textContent = 'Loading time axis…';
         container.appendChild(status);
 
-        return { container, canvas, minHandle, maxHandle, status };
+        return { container, canvas, leftOverlay, rightOverlay, minHandle, maxHandle, status };
     }
 
     /**
@@ -1028,9 +1039,10 @@ export class RemoteDataPanel {
             const count = d.bins[i];
             const x = i * binW;
             if (count === 0) {
-                // Gap band — dark purple so gaps stand out visually.
-                ctx.fillStyle = '#231530';
-                ctx.fillRect(x, 0, Math.max(1, binW), ch);
+                // Genuine data gap — neutral grey bar, subtle so the violet
+                // "out-of-selection" overlay stays the dominant signal.
+                ctx.fillStyle = '#2a2a3a';
+                ctx.fillRect(x, ch - 3, Math.max(1, binW), 3);
                 continue;
             }
             // Log-scale normalization so a single sparse year doesn't wash out
@@ -1059,6 +1071,9 @@ export class RemoteDataPanel {
         if (!minVal || !maxVal) {
             widget.minHandle.style.left = '0%';
             widget.maxHandle.style.left = '100%';
+            widget.leftOverlay.style.width = '0%';
+            widget.rightOverlay.style.left = '100%';
+            widget.rightOverlay.style.width = '0%';
             return;
         }
 
@@ -1083,6 +1098,13 @@ export class RemoteDataPanel {
 
         widget.minHandle.style.left = (pctMin * 100).toFixed(3) + '%';
         widget.maxHandle.style.left = (pctMax * 100).toFixed(3) + '%';
+
+        // Overlays: shade the portions OUTSIDE the [min, max] selection so
+        // the included window stands out. Left overlay spans [0, minHandle];
+        // right overlay spans [maxHandle, 100].
+        widget.leftOverlay.style.width = (pctMin * 100).toFixed(3) + '%';
+        widget.rightOverlay.style.left = (pctMax * 100).toFixed(3) + '%';
+        widget.rightOverlay.style.width = ((1 - pctMax) * 100).toFixed(3) + '%';
     }
 
     /**
@@ -1583,12 +1605,20 @@ export class RemoteDataPanel {
 
         // Reposition the planar viewport + mesh onto the streamed dataset's
         // geographic bounds so it aligns with coastlines/DEM (per Session 2
-        // caveat #1).
+        // caveat #1). Also nudge the layer-sync chain — coastlines, DEM
+        // tiles, corner labels — so they snap to the new ROI the same way
+        // autoLoadTestData does on the startup path.
         if (APP.viewportManager?.setViewportFromGeo) {
             APP.viewportManager.setViewportFromGeo(lonMin, lonMax, latMin, latMax);
         }
         if (APP.viewportManager?.updateMeshScale) {
             APP.viewportManager.updateMeshScale();
+        }
+        if (APP.cornerLabels?.update) {
+            APP.cornerLabels.update();
+        }
+        if (APP.layerSync?.updateCoastlines) {
+            APP.layerSync.updateCoastlines();
         }
 
         // Build the spherical Data3DTexture by embedding the streamed region
@@ -1995,6 +2025,18 @@ export class RemoteDataPanel {
             .erddap-connector-panel .rds-tdg-canvas {
                 position: absolute; inset: 0; width: 100%; height: 100%;
                 display: block; pointer-events: none;
+            }
+            .erddap-connector-panel .rds-tdg-overlay {
+                position: absolute; top: 0; bottom: 0;
+                background: rgba(35, 21, 48, 0.6);
+                pointer-events: none;
+                z-index: 1;
+            }
+            .erddap-connector-panel .rds-tdg-overlay-left {
+                left: 0; width: 0;
+            }
+            .erddap-connector-panel .rds-tdg-overlay-right {
+                left: 100%; width: 0;
             }
             .erddap-connector-panel .rds-tdg-handle {
                 position: absolute; top: -2px; bottom: -2px; width: 2px;
