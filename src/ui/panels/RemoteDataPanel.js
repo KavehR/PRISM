@@ -15,6 +15,7 @@ import { createLogger } from '../../utils/Logger.js';
 import { ERDDAPAdapter } from '../../data/adapters/ERDDAPAdapter.js';
 import { ERDDAPStreamLoader } from '../../data/loaders/ERDDAPStreamLoader.js';
 import { Dataset, DataSpec } from '../../project/Dataset.js';
+import { PrismDialog } from '../components/PrismDialog.js';
 
 const log = createLogger('RemoteDataPanel');
 
@@ -51,10 +52,10 @@ export class RemoteDataPanel {
 
         // Dockable panel interface
         this.panelId = 'erddap-connector'; // keep for backward compat with tests + DockManager
-        this.dockWidth = 370;
-        this.dockHeight = 500;
-        this.minWidth = 300;
-        this.minHeight = 250;
+        this.dockWidth = 480;
+        this.dockHeight = 620;
+        this.minWidth = 420;
+        this.minHeight = 340;
 
         // State
         this._adapter = null;
@@ -95,7 +96,7 @@ export class RemoteDataPanel {
             top: 100px;
             left: 100px;
             width: ${this.dockWidth}px;
-            height: 560px;
+            height: ${this.dockHeight}px;
             background: rgba(20, 20, 35, 0.95);
             border: 1px solid #333355;
             border-radius: 4px;
@@ -134,7 +135,7 @@ export class RemoteDataPanel {
 
         // ── Content area (scrollable) ──
         const content = document.createElement('div');
-        content.style.cssText = 'flex: 1; overflow-y: auto; padding: 12px;';
+        content.style.cssText = 'flex: 1; overflow-y: auto; padding: 16px 18px;';
         this.panel.appendChild(content);
         this._content = content;
 
@@ -196,15 +197,10 @@ export class RemoteDataPanel {
 
         // ── Row 6: Time Range (dynamic) ──
         this._timeContainer = document.createElement('div');
-        this._timeContainer.style.cssText = 'margin: 6px 0; display: none;';
+        this._timeContainer.style.cssText = 'margin: 10px 0; display: none;';
         content.appendChild(this._timeContainer);
 
-        // ── Row 7: Stride / Resolution (dynamic, griddap only) ──
-        this._strideContainer = document.createElement('div');
-        this._strideContainer.style.cssText = 'margin: 6px 0; display: none;';
-        content.appendChild(this._strideContainer);
-
-        // ── Row 8: Voxel-count estimate ──
+        // ── Row 7: Voxel-count estimate ──
         this._voxelEstEl = document.createElement('div');
         this._voxelEstEl.style.cssText =
             'padding: 4px 6px; margin: 4px 0; font-size: 10px; color: #4fc3f7; ' +
@@ -256,15 +252,15 @@ export class RemoteDataPanel {
      */
     _createCascadeRow(parent, labelText, placeholder) {
         const container = document.createElement('div');
-        container.style.cssText = 'margin-bottom: 10px;';
+        container.style.cssText = 'margin-bottom: 14px;';
 
         const label = document.createElement('label');
-        label.style.cssText = 'color: #aaaaff; font-size: 10px; text-transform: uppercase; letter-spacing: 1px;';
+        label.style.cssText = 'color: #aaaaff; font-size: 11px; text-transform: uppercase; letter-spacing: 1px;';
         label.textContent = labelText;
         container.appendChild(label);
 
         const row = document.createElement('div');
-        row.style.cssText = 'display: flex; align-items: center; gap: 6px; margin-top: 4px;';
+        row.style.cssText = 'display: flex; align-items: center; gap: 8px; margin-top: 6px;';
 
         const select = document.createElement('select');
         select.className = 'prism-dropdown';
@@ -466,7 +462,6 @@ export class RemoteDataPanel {
             this._extents = this._adapter.getExtents();
             this._buildExtentSliders();
             this._buildTimeControls();
-            this._buildStrideControls();
             this._updateVoxelEstimate();
         } catch (err) {
             this._setStatus(`Failed to load variables: ${err.message}`, 'error');
@@ -537,79 +532,244 @@ export class RemoteDataPanel {
         this._extentsContainer.style.display = 'block';
         const title = document.createElement('div');
         title.style.cssText =
-            'color: #aaaaff; font-size: 10px; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 6px;';
-        title.textContent = 'Geographic Extents';
+            'color: #aaaaff; font-size: 11px; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 8px;';
+        title.textContent = 'Geographic Extents / Strides';
         this._extentsContainer.appendChild(title);
 
         this._extentValues = {};
 
-        if (ext.lat)
-            this._addRangeSlider(this._extentsContainer, 'Latitude', 'lat', ext.lat.min, ext.lat.max, '\u00b0');
-        if (ext.lon)
-            this._addRangeSlider(this._extentsContainer, 'Longitude', 'lon', ext.lon.min, ext.lon.max, '\u00b0');
-        if (ext.depth)
-            this._addRangeSlider(this._extentsContainer, 'Depth', 'depth', ext.depth.min, ext.depth.max, 'm');
+        if (ext.lat) this._addExtentRow(this._extentsContainer, 'Latitude', 'lat', ext.lat.min, ext.lat.max, '\u00b0');
+        if (ext.lon) this._addExtentRow(this._extentsContainer, 'Longitude', 'lon', ext.lon.min, ext.lon.max, '\u00b0');
+        if (ext.depth) this._addExtentRow(this._extentsContainer, 'Depth', 'depth', ext.depth.min, ext.depth.max, 'm');
     }
 
     /**
-     * Add a min/max range slider pair.
+     * Add one extent row: label + value readout + paired range slider
+     * (two handles that cannot cross) + editable Min/Max text inputs bounded
+     * by the dataset's native extent + an inline stride integer input.
+     *
+     * Out-of-extent typed values are rejected with a light-orange warning
+     * dialog; handle-crossing is blocked with a hard clamp (no dialog).
+     *
      * @private
      */
-    _addRangeSlider(parent, label, key, min, max, unit) {
+    _addExtentRow(parent, label, key, extentMin, extentMax, unit) {
+        this._extentValues[key] = { min: extentMin, max: extentMax };
+
         const row = document.createElement('div');
-        row.style.cssText = 'margin-bottom: 8px;';
+        row.className = 'rds-extent-row';
 
+        // Header: label on the left, live "lo – hi" readout on the right.
         const header = document.createElement('div');
-        header.style.cssText =
-            'display: flex; justify-content: space-between; font-size: 11px; color: #ccc; margin-bottom: 2px;';
-
+        header.className = 'rds-extent-header';
         const labelSpan = document.createElement('span');
+        labelSpan.className = 'rds-extent-label';
         labelSpan.textContent = label;
-        header.appendChild(labelSpan);
-
         const valueSpan = document.createElement('span');
-        valueSpan.style.cssText = 'color: #4fc3f7; font-family: monospace; font-size: 10px;';
+        valueSpan.className = 'rds-extent-value';
+        header.appendChild(labelSpan);
         header.appendChild(valueSpan);
         row.appendChild(header);
 
-        // Min slider
-        const minSlider = this._createSlider(min, max, min, unit);
-        row.appendChild(minSlider.container);
+        // Controls: Min input | dual-handle slider | Max input | Stride input
+        const controls = document.createElement('div');
+        controls.className = 'rds-extent-controls';
 
-        // Max slider
-        const maxSlider = this._createSlider(min, max, max, unit);
-        row.appendChild(maxSlider.container);
+        const minInput = document.createElement('input');
+        minInput.type = 'text';
+        minInput.className = 'rds-extent-input';
+        controls.appendChild(minInput);
 
-        // Store values and wire update
-        this._extentValues[key] = { min, max };
-        const updateLabel = () => {
-            const lo = parseFloat(minSlider.input.value);
-            const hi = parseFloat(maxSlider.input.value);
-            this._extentValues[key] = { min: lo, max: hi };
-            valueSpan.textContent = `${lo.toFixed(2)}${unit} \u2013 ${hi.toFixed(2)}${unit}`;
+        const sliderWrap = document.createElement('div');
+        sliderWrap.className = 'rds-extent-slider-wrap';
+        const track = document.createElement('div');
+        track.className = 'rds-extent-track';
+        const rangeFill = document.createElement('div');
+        rangeFill.className = 'rds-extent-range-fill';
+        const minSlider = document.createElement('input');
+        minSlider.type = 'range';
+        minSlider.className = 'rds-extent-slider rds-slider-min';
+        const maxSlider = document.createElement('input');
+        maxSlider.type = 'range';
+        maxSlider.className = 'rds-extent-slider rds-slider-max';
+        const step = (extentMax - extentMin) / 500 || 0.01;
+        for (const s of [minSlider, maxSlider]) {
+            s.min = String(extentMin);
+            s.max = String(extentMax);
+            s.step = String(step);
+        }
+        minSlider.value = String(extentMin);
+        maxSlider.value = String(extentMax);
+        sliderWrap.appendChild(track);
+        sliderWrap.appendChild(rangeFill);
+        sliderWrap.appendChild(minSlider);
+        sliderWrap.appendChild(maxSlider);
+        controls.appendChild(sliderWrap);
+
+        const maxInput = document.createElement('input');
+        maxInput.type = 'text';
+        maxInput.className = 'rds-extent-input';
+        controls.appendChild(maxInput);
+
+        // Inline stride — integer only, 1..16, per-row (B3).
+        const strideWrap = document.createElement('div');
+        strideWrap.className = 'rds-stride-wrap';
+        const strideLabel = document.createElement('span');
+        strideLabel.className = 'rds-stride-label';
+        strideLabel.textContent = 'Stride';
+        const strideInput = document.createElement('input');
+        strideInput.type = 'text';
+        strideInput.className = 'rds-stride-input';
+        strideInput.value = String(this._strides[key] ?? 1);
+        strideInput.title = 'Integer 1–16. Voxel density; 1 = full resolution.';
+        strideWrap.appendChild(strideLabel);
+        strideWrap.appendChild(strideInput);
+        controls.appendChild(strideWrap);
+
+        row.appendChild(controls);
+        parent.appendChild(row);
+
+        // Formatters: compact number display (trim trailing zeros).
+        const fmt = (n) => {
+            const abs = Math.abs(n);
+            const digits = abs >= 100 ? 2 : abs >= 10 ? 2 : 3;
+            return parseFloat(n.toFixed(digits)).toString();
+        };
+
+        // Paint the slider fill + readouts + input values from current state.
+        const refresh = () => {
+            const lo = this._extentValues[key].min;
+            const hi = this._extentValues[key].max;
+            const span = extentMax - extentMin || 1;
+            const pctLo = ((lo - extentMin) / span) * 100;
+            const pctHi = ((hi - extentMin) / span) * 100;
+            rangeFill.style.left = pctLo + '%';
+            rangeFill.style.width = pctHi - pctLo + '%';
+            minSlider.value = String(lo);
+            maxSlider.value = String(hi);
+            minInput.value = fmt(lo);
+            maxInput.value = fmt(hi);
+            valueSpan.textContent = `${fmt(lo)}${unit} \u2013 ${fmt(hi)}${unit}`;
             this._updateVoxelEstimate();
         };
-        minSlider.input.addEventListener('input', updateLabel);
-        maxSlider.input.addEventListener('input', updateLabel);
-        updateLabel();
 
-        parent.appendChild(row);
-    }
+        // Slider handles: block crossing with a hard clamp (no dialog — this
+        // is a normal interaction, not a validation failure).
+        const minStep = step;
+        minSlider.addEventListener('input', () => {
+            let v = parseFloat(minSlider.value);
+            const hi = this._extentValues[key].max;
+            if (v > hi - minStep) v = hi - minStep;
+            this._extentValues[key].min = v;
+            refresh();
+        });
+        maxSlider.addEventListener('input', () => {
+            let v = parseFloat(maxSlider.value);
+            const lo = this._extentValues[key].min;
+            if (v < lo + minStep) v = lo + minStep;
+            this._extentValues[key].max = v;
+            refresh();
+        });
 
-    _createSlider(min, max, value, unit) {
-        const container = document.createElement('div');
-        container.style.cssText = 'display: flex; align-items: center; gap: 4px; margin: 2px 0;';
+        // Text inputs: validate on commit (blur + Enter). Out-of-extent or
+        // non-numeric values fire the light-orange validation warning and
+        // revert. Crossing the opposite handle also reverts + warns.
+        const commitMin = () => {
+            const raw = minInput.value.trim();
+            const v = parseFloat(raw);
+            if (!Number.isFinite(v)) {
+                PrismDialog.showWarning(
+                    'Invalid Value',
+                    `"${raw}" is not a number. Reverting ${label} min to ${fmt(this._extentValues[key].min)}${unit}.`
+                );
+                refresh();
+                return;
+            }
+            if (v < extentMin || v > extentMax) {
+                PrismDialog.showWarning(
+                    'Value Outside Dataset Extent',
+                    `${label} min = ${fmt(v)}${unit} is outside the dataset's native range ` +
+                        `[${fmt(extentMin)}${unit}, ${fmt(extentMax)}${unit}]. Reverting.`
+                );
+                refresh();
+                return;
+            }
+            const hi = this._extentValues[key].max;
+            if (v >= hi) {
+                PrismDialog.showWarning(
+                    'Handles Cannot Cross',
+                    `${label} min (${fmt(v)}${unit}) must be less than max (${fmt(hi)}${unit}). Reverting.`
+                );
+                refresh();
+                return;
+            }
+            this._extentValues[key].min = v;
+            refresh();
+        };
+        const commitMax = () => {
+            const raw = maxInput.value.trim();
+            const v = parseFloat(raw);
+            if (!Number.isFinite(v)) {
+                PrismDialog.showWarning(
+                    'Invalid Value',
+                    `"${raw}" is not a number. Reverting ${label} max to ${fmt(this._extentValues[key].max)}${unit}.`
+                );
+                refresh();
+                return;
+            }
+            if (v < extentMin || v > extentMax) {
+                PrismDialog.showWarning(
+                    'Value Outside Dataset Extent',
+                    `${label} max = ${fmt(v)}${unit} is outside the dataset's native range ` +
+                        `[${fmt(extentMin)}${unit}, ${fmt(extentMax)}${unit}]. Reverting.`
+                );
+                refresh();
+                return;
+            }
+            const lo = this._extentValues[key].min;
+            if (v <= lo) {
+                PrismDialog.showWarning(
+                    'Handles Cannot Cross',
+                    `${label} max (${fmt(v)}${unit}) must be greater than min (${fmt(lo)}${unit}). Reverting.`
+                );
+                refresh();
+                return;
+            }
+            this._extentValues[key].max = v;
+            refresh();
+        };
 
-        const input = document.createElement('input');
-        input.type = 'range';
-        input.min = min;
-        input.max = max;
-        input.value = value;
-        input.step = (max - min) / 500 || 0.01;
-        input.style.cssText = 'flex: 1; accent-color: #4fc3f7;';
-        container.appendChild(input);
+        minInput.addEventListener('change', commitMin);
+        minInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') commitMin();
+        });
+        maxInput.addEventListener('change', commitMax);
+        maxInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') commitMax();
+        });
 
-        return { container, input };
+        // Stride input: integer 1..16, revert + warn on invalid.
+        const commitStride = () => {
+            const raw = strideInput.value.trim();
+            const v = parseInt(raw, 10);
+            if (!Number.isInteger(v) || v < 1 || v > 16 || String(v) !== raw) {
+                PrismDialog.showWarning(
+                    'Invalid Stride',
+                    `"${raw}" is not a valid ${label.toLowerCase()} stride. ` +
+                        `Please enter an integer between 1 and 16. Reverting.`
+                );
+                strideInput.value = String(this._strides[key] ?? 1);
+                return;
+            }
+            this._strides[key] = v;
+            this._updateVoxelEstimate();
+        };
+        strideInput.addEventListener('change', commitStride);
+        strideInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') commitStride();
+        });
+
+        refresh();
     }
 
     // ───────────────────────────────────────────────────────────────────
@@ -669,70 +829,8 @@ export class RemoteDataPanel {
     }
 
     // ───────────────────────────────────────────────────────────────────
-    // Stride / Resolution Controls
+    // Voxel-count estimate (strides are now inline in each extent row)
     // ───────────────────────────────────────────────────────────────────
-
-    _buildStrideControls() {
-        this._strideContainer.innerHTML = '';
-        const ext = this._extents || {};
-        // Only show stride if at least lat/lon are present (gridded data).
-        if (!ext.lat || !ext.lon) {
-            this._strideContainer.style.display = 'none';
-            this._voxelEstEl.style.display = 'none';
-            return;
-        }
-
-        this._strideContainer.style.display = 'block';
-
-        const title = document.createElement('div');
-        title.style.cssText =
-            'color: #aaaaff; font-size: 10px; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 6px;';
-        title.textContent = 'Resolution (stride)';
-        this._strideContainer.appendChild(title);
-
-        const help = document.createElement('div');
-        help.style.cssText = 'font-size: 10px; color: #888; margin-bottom: 6px; line-height: 1.3;';
-        help.textContent =
-            'Stride = voxel density. 1 = full resolution, 4 = quarter. Volume size stays fixed; only voxel count changes.';
-        this._strideContainer.appendChild(help);
-
-        if (ext.lat) this._addStrideSlider(this._strideContainer, 'Lat', 'lat');
-        if (ext.lon) this._addStrideSlider(this._strideContainer, 'Lon', 'lon');
-        if (ext.depth) this._addStrideSlider(this._strideContainer, 'Depth', 'depth');
-    }
-
-    _addStrideSlider(parent, label, key) {
-        const row = document.createElement('div');
-        row.style.cssText = 'display: flex; align-items: center; gap: 8px; margin: 4px 0; font-size: 11px;';
-
-        const labelEl = document.createElement('span');
-        labelEl.style.cssText = 'color: #ccc; width: 40px;';
-        labelEl.textContent = label;
-        row.appendChild(labelEl);
-
-        const input = document.createElement('input');
-        input.type = 'range';
-        input.min = 1;
-        input.max = 16;
-        input.step = 1;
-        input.value = this._strides[key] ?? 1;
-        input.style.cssText = 'flex: 1; accent-color: #4fc3f7;';
-        row.appendChild(input);
-
-        const valueSpan = document.createElement('span');
-        valueSpan.style.cssText =
-            'color: #4fc3f7; font-family: monospace; font-size: 10px; width: 28px; text-align: right;';
-        valueSpan.textContent = String(input.value);
-        row.appendChild(valueSpan);
-
-        input.addEventListener('input', () => {
-            this._strides[key] = parseInt(input.value, 10);
-            valueSpan.textContent = input.value;
-            this._updateVoxelEstimate();
-        });
-
-        parent.appendChild(row);
-    }
 
     /**
      * Estimate the 3D-texture dimensions implied by the current extents +
@@ -794,8 +892,11 @@ export class RemoteDataPanel {
     // ───────────────────────────────────────────────────────────────────
 
     /**
-     * Pre-allocate Float32Array + Data3DTexture, apply to APP.volumeRenderer,
-     * then stream depth slices, copying each into the array as it arrives.
+     * Stream the full 3D volume into a detached Float32Array / Data3DTexture,
+     * without touching the currently-rendered volume. Only on _finalizeStream()
+     * do we hand the completed texture over to the VolumeRenderer — so any
+     * active dataset (e.g. Prof. Spakman's UU-P07) stays intact during the
+     * stream and cannot be clobbered by a partially-filled blue texture.
      */
     async _streamVolumeDataset() {
         const APP = (typeof window !== 'undefined' && window.APP) || null;
@@ -843,7 +944,7 @@ export class RemoteDataPanel {
             const totalSlices = depthIndices.length;
             this._setStatus(`Streaming ${totalSlices} slices...`, 'info');
 
-            // ── Pre-allocate texture using estimated dims ──
+            // ── Pre-allocate a DETACHED texture (not bound to the live renderer) ──
             // Adjust nLon/nLat after we get the first slice (server may round).
             const est = this._estimateTextureDims();
             let nLon = est.nLon;
@@ -857,16 +958,8 @@ export class RemoteDataPanel {
             texture.minFilter = THREE.LinearFilter;
             texture.magFilter = THREE.LinearFilter;
             texture.unpackAlignment = 1;
-            texture.needsUpdate = true;
-
-            // Apply immediately so the user sees the empty volume mesh while we fill it.
-            APP.volumeRenderer.setVolumeTexture(texture);
-            if (APP.volumeRenderer.root) APP.volumeRenderer.root.visible = true;
-            if (APP.volumeRenderer.meshPlanar) {
-                APP.volumeRenderer.meshPlanar.visible = APP.volumeRenderer.projection === 'planar';
-            }
-            APP.volumeRenderer.setRangeMin(0.0);
-            APP.volumeRenderer.setRangeMax(1.0);
+            // NOTE: no setVolumeTexture() here — the active dataset keeps rendering
+            // untouched. The texture stays detached until _finalizeStream().
 
             this._streamState = { texture, array, nLon, nLat, nDepth, dimsLocked: false };
 
@@ -903,6 +996,11 @@ export class RemoteDataPanel {
             } else {
                 log.error('Stream failed:', err);
                 this._setStatus(`Stream failed: ${err.message}`, 'error');
+                PrismDialog.showError(
+                    'ERDDAP Stream Error',
+                    err.message || 'Stream failed with an unknown error.',
+                    this._formatErrorDetails(err)
+                );
             }
         } finally {
             this._streaming = false;
@@ -912,12 +1010,27 @@ export class RemoteDataPanel {
     }
 
     /**
-     * Copy one slice into the pre-allocated 3D array. If the server returned
-     * a different lat/lon size than estimated, re-allocate once on the first
-     * slice.
+     * Build a detail string for the error dialog from an enriched Error
+     * (queryUrl / httpStatus / responseBody attached by ERDDAPStreamLoader).
+     * @private
+     */
+    _formatErrorDetails(err) {
+        const parts = [];
+        if (err.queryUrl) parts.push(`Query URL:\n${err.queryUrl}`);
+        if (err.httpStatus) parts.push(`HTTP Status: ${err.httpStatus}`);
+        if (err.responseBody) {
+            const body = String(err.responseBody).slice(0, 2000);
+            parts.push(`Server Response:\n${body}`);
+        }
+        return parts.length ? parts.join('\n\n') : null;
+    }
+
+    /**
+     * Copy one slice into the detached 3D array. If the server returned a
+     * different lat/lon size than estimated, re-allocate once on the first
+     * slice — still detached from the live renderer.
      */
     _ingestSlice(sliceOrdinal, values, info, param) {
-        const APP = window.APP;
         let { texture, array, nLon, nLat, nDepth, dimsLocked } = this._streamState;
 
         // Lock to the server's actual lat/lon size on slice 0 (re-allocate).
@@ -934,7 +1047,7 @@ export class RemoteDataPanel {
                 texture.minFilter = THREE.LinearFilter;
                 texture.magFilter = THREE.LinearFilter;
                 texture.unpackAlignment = 1;
-                APP.volumeRenderer.setVolumeTexture(texture);
+                // Still detached — no setVolumeTexture here.
             }
             this._streamState.texture = texture;
             this._streamState.array = array;
@@ -966,11 +1079,15 @@ export class RemoteDataPanel {
             array[offset + i] = t < 0 ? 0 : t > 1 ? 1 : t;
         }
 
+        // Texture is detached, so needsUpdate is harmless — leaves it ready
+        // for the finalize-time setVolumeTexture() binding + GPU upload.
         texture.needsUpdate = true;
     }
 
     /**
-     * After streaming completes, register the new Dataset and activate it.
+     * After streaming completes: hand the fully-populated detached texture
+     * over to the live VolumeRenderer, reposition the viewport/mesh onto the
+     * streamed dataset's bounds, then register + activate the Dataset.
      */
     _finalizeStream(param) {
         const s = this._streamState;
@@ -978,6 +1095,11 @@ export class RemoteDataPanel {
 
         const ds = this._selectedDataset;
         const range = param.range && param.range.length === 2 ? param.range : [-2, 30];
+
+        const lonMin = this._extentValues?.lon?.min ?? this._extents.lon.min;
+        const lonMax = this._extentValues?.lon?.max ?? this._extents.lon.max;
+        const latMin = this._extentValues?.lat?.min ?? this._extents.lat.min;
+        const latMax = this._extentValues?.lat?.max ?? this._extents.lat.max;
 
         const dataset = new Dataset({
             name: `${ds.title || ds.id} — ${param.longName || param.id}`,
@@ -995,14 +1117,8 @@ export class RemoteDataPanel {
             dataMetadata: {
                 dimensions: { x: s.nLon, y: s.nLat, z: s.nDepth },
                 bounds: {
-                    lon: [
-                        this._extentValues?.lon?.min ?? this._extents.lon.min,
-                        this._extentValues?.lon?.max ?? this._extents.lon.max,
-                    ],
-                    lat: [
-                        this._extentValues?.lat?.min ?? this._extents.lat.min,
-                        this._extentValues?.lat?.max ?? this._extents.lat.max,
-                    ],
+                    lon: [lonMin, lonMax],
+                    lat: [latMin, latMax],
                     depth: [
                         this._extentValues?.depth?.min ?? this._extents.depth?.min ?? 0,
                         this._extentValues?.depth?.max ?? this._extents.depth?.max ?? 0,
@@ -1029,6 +1145,29 @@ export class RemoteDataPanel {
         if (typeof dataset.setVolumeData === 'function') {
             dataset.setVolumeData(s.array, s.texture);
         }
+
+        // Reposition the planar viewport + mesh onto the streamed dataset's
+        // geographic bounds so it aligns with coastlines/DEM (per Session 2
+        // caveat #1). Spherical texture is not rebuilt here — switching to
+        // spherical projection with this dataset will still show the previous
+        // full-world texture; that's a future-session concern.
+        if (APP.viewportManager?.setViewportFromGeo) {
+            APP.viewportManager.setViewportFromGeo(lonMin, lonMax, latMin, latMax);
+        }
+        if (APP.viewportManager?.updateMeshScale) {
+            APP.viewportManager.updateMeshScale();
+        }
+
+        // Hand the completed texture to the live renderer (only now — the
+        // texture was detached throughout the stream so any prior active
+        // dataset's volume remained untouched).
+        APP.volumeRenderer.setVolumeTexture(s.texture);
+        if (APP.volumeRenderer.root) APP.volumeRenderer.root.visible = true;
+        if (APP.volumeRenderer.meshPlanar) {
+            APP.volumeRenderer.meshPlanar.visible = APP.volumeRenderer.projection === 'planar';
+        }
+        APP.volumeRenderer.setRangeMin(0.0);
+        APP.volumeRenderer.setRangeMax(1.0);
 
         if (APP.projectManager) {
             APP.projectManager.addDataset(dataset);
@@ -1180,8 +1319,6 @@ export class RemoteDataPanel {
         this._extentsContainer.style.display = 'none';
         this._timeContainer.innerHTML = '';
         this._timeContainer.style.display = 'none';
-        this._strideContainer.innerHTML = '';
-        this._strideContainer.style.display = 'none';
         this._voxelEstEl.style.display = 'none';
         this._importBtn.style.display = 'none';
         this._importBtn.textContent = 'Import Dataset';
@@ -1246,8 +1383,88 @@ export class RemoteDataPanel {
                 opacity: 0.5;
                 cursor: not-allowed;
             }
-            .erddap-connector-panel input[type="range"] {
-                height: 4px;
+
+            /* Paired range slider rows (Geographic Extents / Strides) */
+            .erddap-connector-panel .rds-extent-row {
+                margin-bottom: 12px;
+            }
+            .erddap-connector-panel .rds-extent-header {
+                display: flex; justify-content: space-between; align-items: baseline;
+                font-size: 11px; color: #ccc; margin-bottom: 4px;
+            }
+            .erddap-connector-panel .rds-extent-label {
+                font-weight: 500;
+            }
+            .erddap-connector-panel .rds-extent-value {
+                color: #4fc3f7; font-family: 'Consolas', 'Monaco', monospace; font-size: 10px;
+            }
+            .erddap-connector-panel .rds-extent-controls {
+                display: flex; align-items: center; gap: 8px;
+            }
+            .erddap-connector-panel .rds-extent-input {
+                width: 56px; box-sizing: border-box;
+                padding: 4px 6px;
+                background: #252540; border: 1px solid #333355; border-radius: 3px;
+                color: #e0e0e0; font-family: 'Consolas', 'Monaco', monospace; font-size: 11px;
+                text-align: center;
+            }
+            .erddap-connector-panel .rds-extent-slider-wrap {
+                position: relative; flex: 1; height: 22px;
+            }
+            .erddap-connector-panel .rds-extent-track {
+                position: absolute; top: 10px; left: 0; right: 0; height: 3px;
+                background: #1a1a30; border-radius: 2px;
+            }
+            .erddap-connector-panel .rds-extent-range-fill {
+                position: absolute; top: 10px; height: 3px;
+                background: #4fc3f7; border-radius: 2px;
+                pointer-events: none;
+            }
+            .erddap-connector-panel .rds-extent-slider {
+                position: absolute; top: 0; left: 0; width: 100%; height: 22px;
+                background: transparent; appearance: none; -webkit-appearance: none;
+                margin: 0; padding: 0; pointer-events: none;
+            }
+            .erddap-connector-panel .rds-extent-slider::-webkit-slider-thumb {
+                appearance: none; -webkit-appearance: none;
+                width: 14px; height: 14px; border-radius: 50%;
+                background: #4fc3f7; border: 2px solid #0a0a1a;
+                cursor: grab; pointer-events: auto;
+                box-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
+            }
+            .erddap-connector-panel .rds-extent-slider::-moz-range-thumb {
+                width: 14px; height: 14px; border-radius: 50%;
+                background: #4fc3f7; border: 2px solid #0a0a1a;
+                cursor: grab; pointer-events: auto;
+                box-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
+            }
+            .erddap-connector-panel .rds-extent-slider::-webkit-slider-runnable-track {
+                background: transparent; height: 3px; border: none;
+            }
+            .erddap-connector-panel .rds-extent-slider::-moz-range-track {
+                background: transparent; height: 3px; border: none;
+            }
+            .erddap-connector-panel .rds-slider-max::-webkit-slider-thumb {
+                background: #29b6f6;
+            }
+            .erddap-connector-panel .rds-slider-max::-moz-range-thumb {
+                background: #29b6f6;
+            }
+
+            /* Inline stride control (one per extent row) */
+            .erddap-connector-panel .rds-stride-wrap {
+                display: flex; align-items: center; gap: 4px; flex-shrink: 0;
+                padding-left: 8px; border-left: 1px solid #333355;
+            }
+            .erddap-connector-panel .rds-stride-label {
+                font-size: 10px; color: #888; text-transform: uppercase; letter-spacing: 0.5px;
+            }
+            .erddap-connector-panel .rds-stride-input {
+                width: 34px; box-sizing: border-box;
+                padding: 4px 4px;
+                background: #252540; border: 1px solid #333355; border-radius: 3px;
+                color: #e0e0e0; font-family: 'Consolas', 'Monaco', monospace; font-size: 11px;
+                text-align: center;
             }
         `;
         document.head.appendChild(style);

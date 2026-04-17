@@ -97,6 +97,24 @@
 .prism-dialog-btn.primary { background: #4fc3f7; color: #0a0a1a; font-weight: bold; }
 .prism-dialog-btn.primary:hover { background: #81d4fa; }
 
+/* Error variant — pastel red for HTTP/JSON/stream failures */
+.prism-dialog-content.error { border-color: #e57373; }
+.prism-dialog-content.error .prism-dialog-title { color: #ef9a9a; }
+
+/* Warning variant — light orange for input validation rejections */
+.prism-dialog-content.warning { border-color: #ffb74d; }
+.prism-dialog-content.warning .prism-dialog-title { color: #ffcc80; }
+
+/* Optional preformatted detail block (failing URL, response body, stack trace) */
+.prism-dialog-details {
+    background: #0f0f20; border: 1px solid #252540; border-radius: 4px;
+    padding: 8px 10px; margin-bottom: 16px;
+    font-family: 'Consolas', 'Monaco', monospace; font-size: 11px;
+    color: #aabbdd; line-height: 1.4;
+    max-height: 180px; overflow: auto;
+    white-space: pre-wrap; word-break: break-all;
+}
+
 /* ============================================================================
    GLOBAL LOADING OVERLAY
    ============================================================================ */

@@ -71,9 +71,19 @@ export class ERDDAPStreamLoader {
         const url = `${base}/griddap/${datasetId}.json?${encodeURIComponent(dimName)}`;
         log.info(`Fetching coordinate: ${dimName}`);
 
-        const res = await fetch(url, { signal: ctrl.signal });
+        let res;
+        try {
+            res = await fetch(url, { signal: ctrl.signal });
+        } catch (err) {
+            if (err.name === 'AbortError') throw err;
+            throw this._enrichError(new Error(`Network error fetching ${dimName}: ${err.message}`), { url });
+        }
         if (!res.ok) {
-            throw new Error(`fetchCoordinate(${dimName}) HTTP ${res.status}: ${res.statusText}`);
+            const body = await res.text().catch(() => '<unreadable>');
+            throw this._enrichError(
+                new Error(`fetchCoordinate(${dimName}) HTTP ${res.status}: ${res.statusText}`),
+                { url, httpStatus: res.status, responseBody: body }
+            );
         }
         const json = await res.json();
         const rows = json?.table?.rows || [];
@@ -232,10 +242,16 @@ export class ERDDAPStreamLoader {
                 json = await response.json();
             } catch (err) {
                 log.error(`Slice ${depthIdx}: failed to parse JSON`, err);
-                throw err;
+                throw this._enrichError(new Error(`Slice ${depthIdx}: invalid JSON — ${err.message}`), { url });
             }
 
-            const parsed = this._parseSlice(json, variable);
+            let parsed;
+            try {
+                parsed = this._parseSlice(json, variable);
+            } catch (err) {
+                const snippet = JSON.stringify(json).slice(0, 500);
+                throw this._enrichError(err, { url, responseBody: snippet });
+            }
             onSliceReady?.(i, parsed.values, {
                 nLat: parsed.nLat,
                 nLon: parsed.nLon,
@@ -302,7 +318,11 @@ export class ERDDAPStreamLoader {
                 if (res.status === 429 || res.status === 503) {
                     attempt++;
                     if (attempt > this.maxRetries) {
-                        throw new Error(`Server unavailable after ${attempt} retries (HTTP ${res.status})`);
+                        const body = await res.text().catch(() => '<unreadable>');
+                        throw this._enrichError(
+                            new Error(`Server unavailable after ${attempt} retries (HTTP ${res.status})`),
+                            { url, httpStatus: res.status, responseBody: body }
+                        );
                     }
                     const wait = this.backoffBaseMs * Math.pow(2, attempt - 1);
                     log.warn(`HTTP ${res.status}; backing off ${wait}ms (attempt ${attempt}/${this.maxRetries})`);
@@ -310,18 +330,40 @@ export class ERDDAPStreamLoader {
                     continue;
                 }
                 if (!res.ok) {
-                    throw new Error(`HTTP ${res.status}: ${res.statusText}`);
+                    // Non-retriable HTTP error — capture body for debugging and stop.
+                    const body = await res.text().catch(() => '<unreadable>');
+                    throw this._enrichError(new Error(`HTTP ${res.status}: ${res.statusText}`), {
+                        url,
+                        httpStatus: res.status,
+                        responseBody: body,
+                    });
                 }
                 return res;
             } catch (err) {
                 if (err.name === 'AbortError') throw err;
+                // Already-enriched HTTP errors (queryUrl present) are terminal — don't retry.
+                if (err.queryUrl) throw err;
                 attempt++;
-                if (attempt > this.maxRetries) throw err;
+                if (attempt > this.maxRetries) {
+                    throw this._enrichError(new Error(`Network error: ${err.message}`), { url });
+                }
                 const wait = this.backoffBaseMs * Math.pow(2, attempt - 1);
                 log.warn(`Network error: ${err.message}; retrying in ${wait}ms (attempt ${attempt}/${this.maxRetries})`);
                 await this._sleep(wait, signal);
             }
         }
+    }
+
+    /**
+     * Attach debugging context (queryUrl, httpStatus, responseBody) to an Error
+     * so the UI can surface it in an error dialog.
+     * @private
+     */
+    _enrichError(err, { url, httpStatus, responseBody } = {}) {
+        if (url !== undefined) err.queryUrl = url;
+        if (httpStatus !== undefined) err.httpStatus = httpStatus;
+        if (responseBody !== undefined) err.responseBody = responseBody;
+        return err;
     }
 
     /**

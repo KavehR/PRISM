@@ -19,9 +19,11 @@ export class PrismDialog {
      * @param {string} opts.title
      * @param {string} opts.message
      * @param {Array<{label: string, value: any, primary?: boolean}>} opts.buttons
+     * @param {string} [opts.variant] - 'error' | 'warning' | undefined (default)
+     * @param {string} [opts.details] - Optional preformatted text block (query URL, stack trace)
      * @returns {Promise<any>} Resolves with the clicked button's value (ESC → null)
      */
-    static show({ title, message, buttons }) {
+    static show({ title, message, buttons, variant, details }) {
         return new Promise((resolve) => {
             // Overlay
             const overlay = document.createElement('div');
@@ -29,7 +31,7 @@ export class PrismDialog {
 
             // Content box
             const box = document.createElement('div');
-            box.className = 'prism-dialog-content';
+            box.className = 'prism-dialog-content' + (variant ? ' ' + variant : '');
 
             // Title
             const titleEl = document.createElement('div');
@@ -42,6 +44,14 @@ export class PrismDialog {
             msgEl.className = 'prism-dialog-message';
             msgEl.textContent = message;
             box.appendChild(msgEl);
+
+            // Optional preformatted details block (e.g., failing query URL + response body)
+            if (details) {
+                const detailsEl = document.createElement('pre');
+                detailsEl.className = 'prism-dialog-details';
+                detailsEl.textContent = details;
+                box.appendChild(detailsEl);
+            }
 
             // Buttons
             const btnRow = document.createElement('div');
@@ -71,6 +81,36 @@ export class PrismDialog {
             // Focus first primary button (or first button)
             const firstBtn = btnRow.querySelector('.primary') || btnRow.querySelector('button');
             if (firstBtn) firstBtn.focus();
+        });
+    }
+
+    /**
+     * Pastel-red error dialog for streaming / HTTP / JSON failures.
+     * @param {string} title - e.g. 'ERDDAP Stream Error'
+     * @param {string} message - human-readable summary
+     * @param {string} [details] - failing URL, response body, stack trace
+     */
+    static showError(title, message, details) {
+        return PrismDialog.show({
+            title,
+            message,
+            details,
+            variant: 'error',
+            buttons: [{ label: 'Close', value: null, primary: true }],
+        });
+    }
+
+    /**
+     * Light-orange warning dialog for input validation rejections.
+     * @param {string} title - e.g. 'Value Out of Range'
+     * @param {string} message - why the value was rejected
+     */
+    static showWarning(title, message) {
+        return PrismDialog.show({
+            title,
+            message,
+            variant: 'warning',
+            buttons: [{ label: 'OK', value: null, primary: true }],
         });
     }
 
