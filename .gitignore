@@ -102,6 +102,21 @@ world_temp_v6_optimized_step1.html
 world_temp_v6_optimized_fixed.html
 world_temp_v6_final.html
 
+# Ephemeral MCP screenshots + session scratch files at repo root
+/*.png
+/*.yml
+/SESSION*_RESTART_PROMPT.md
+/PHASE*_RESTART_PROMPT.md
+/*_RESUME_PROMPT.md
+/*_SESSION_STATUS.md
+/*_IMPROVEMENTS_STATUS.md
+/S*_RESTART_PROMPT.md
+
+# Playwright artifacts
+test-results/
+test-report*/
+playwright-report/
+
 # ============================================================================
 # Keep these files
 # ============================================================================
