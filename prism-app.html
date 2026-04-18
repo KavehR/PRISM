@@ -222,7 +222,7 @@
             "./src/rendering/renderers/TSRenderer.js":      "./src/rendering/renderers/TSRenderer.js?v=9",
             "./src/rendering/renderers/TrackingRenderer.js":"./src/rendering/renderers/TrackingRenderer.js?v=8",
             "./src/ui/panels/SpinoffPanel.js":              "./src/ui/panels/SpinoffPanel.js?v=16",
-            "./src/app/ViewportManager.js":                 "./src/app/ViewportManager.js?v=5",
+            "./src/app/ViewportManager.js":                 "./src/app/ViewportManager.js?v=6",
             "./src/app/SceneFactory.js":                    "./src/app/SceneFactory.js?v=3",
             "./src/app/ClippingManager.js":                 "./src/app/ClippingManager.js?v=6",
             "./src/ui/components/PrismDialog.js":           "./src/ui/components/PrismDialog.js?v=3",
@@ -243,12 +243,13 @@
             "./src/ui/TooltipDispatcher.js":                 "./src/ui/TooltipDispatcher.js?v=1",
             "./src/ui/providers/TrackingTooltipProvider.js": "./src/ui/providers/TrackingTooltipProvider.js?v=1",
             "./src/ui/providers/S111TooltipProvider.js":     "./src/ui/providers/S111TooltipProvider.js?v=1",
-            "./src/ui/panels/RemoteDataPanel.js":            "./src/ui/panels/RemoteDataPanel.js?v=12",
+            "./src/ui/panels/RemoteDataPanel.js":            "./src/ui/panels/RemoteDataPanel.js?v=14",
             "./src/data/adapters/ProtocolAdapter.js":        "./src/data/adapters/ProtocolAdapter.js?v=1",
             "./src/data/adapters/ERDDAPAdapter.js":          "./src/data/adapters/ERDDAPAdapter.js?v=2",
             "./src/data/adapters/ERDDAPCanonicalInfo.js":    "./src/data/adapters/ERDDAPCanonicalInfo.js?v=2",
             "./src/data/loaders/ERDDAPLoader.js":            "./src/data/loaders/ERDDAPLoader.js?v=2",
-            "./src/data/loaders/ERDDAPStreamLoader.js":      "./src/data/loaders/ERDDAPStreamLoader.js?v=5",
+            "./src/data/loaders/ERDDAPStreamLoader.js":      "./src/data/loaders/ERDDAPStreamLoader.js?v=7",
+            "./src/data/cache/ERDDAPResponseCache.js":       "./src/data/cache/ERDDAPResponseCache.js?v=1",
             "./src/rendering/renderers/S111Renderer.js":      "./src/rendering/renderers/S111Renderer.js?v=2",
             "./src/rendering/renderers/CoastlineRenderer.js":       "./src/rendering/renderers/CoastlineRenderer.js?v=2",
             "./src/rendering/renderers/CoastlineTileRenderer.js":   "./src/rendering/renderers/CoastlineTileRenderer.js?v=2",
@@ -437,6 +438,26 @@
          *  altitudeMetres < 0 → below sea level. */
         APP.metersToWorldY = (altitudeMetres) =>
             (altitudeMetres || 0) * APP.WORLD_Y_PER_METER;
+
+        // Unified elevation exaggeration (S9 Secondary B). `ViewportManager.
+        // updateMeshScale` multiplies the depth scale + world-Y of any slot
+        // whose altitude range is within ±50 km of sea level by this factor,
+        // so GEBCO / VGG / S-102 / S-104 / streamed NCOM all thicken in
+        // lockstep when raised. UU-P07 (2815 km mantle) is excluded by the
+        // gate. Call `APP.setElevationExaggeration(mult)` to update — it
+        // refreshes the mesh scale + both DEM renderers in one shot.
+        APP.elevationExaggeration = 1;
+        APP.setElevationExaggeration = (mult) => {
+            const m = Math.max(1, Number(mult) || 1);
+            APP.elevationExaggeration = m;
+            // Refresh every volumetric slot's depth scale via the gate.
+            APP.viewportManager?.updateMeshScale?.();
+            // Sync the two DEM renderers so terrain thickens alongside the
+            // volume slab. DEMTileRenderer internally multiplies its own
+            // `_baseRescaleY` by the supplied factor.
+            APP.demRendererGEBCO?.setElevationExaggeration?.(m);
+            APP.demRendererVGG?.setElevationExaggeration?.(m);
+        };
 
         // ====================================================================
         // SPLASH SCREEN

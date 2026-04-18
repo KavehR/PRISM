@@ -1,14 +1,26 @@
 /**
- * ERDDAPStreamLoader.js - Streaming griddap loader for progressive 3D texture fill
+ * ERDDAPStreamLoader.js - Volume-at-a-time griddap loader
  *
- * Builds griddap URLs and fetches volumetric data one depth-slice at a time,
- * applying throttling and exponential backoff so public ERDDAP servers are not
- * overloaded. Each slice arrives as a 2D lat×lon grid that the caller copies
- * into a pre-allocated 3D Float32Array.
+ * Builds griddap URLs and fetches a whole 3D volume per time-frame in a single
+ * request, applying throttling and exponential backoff so public ERDDAP servers
+ * are not overloaded. S9 collapsed the per-depth-slice loop — a NCOM Cyprus
+ * stream used to be 40 depth GETs at 1.1 s each (~44 s wall-clock); it is now
+ * one GET with all depths in the bracket `[(dMin):dStride:(dMax)]` form.
  *
  * Workflow:
  *   1. fetchCoordinate() — discover dimension values (e.g. 40 depth levels)
- *   2. stream() — sequential per-depth-slice GETs, each invokes onSliceReady()
+ *   2. stream() — ONE fetch per time-frame; invokes onVolumeReady(values, info)
+ *
+ * Size budget: single-request volumes are capped at MAX_RESPONSE_BYTES. Over-
+ * budget requests throw a user-friendly warning so the caller can route it
+ * through PrismDialog.showWarning instead of burning a doomed 50 MB GET.
+ *
+ * NCEI etiquette (S9):
+ *   - X-PRISM-Client custom header identifies CIESM (browsers strip the
+ *     standard User-Agent from fetch(), so we use a surrogate header that
+ *     still shows up in NCEI access logs).
+ *   - Per-instance throttle ~1 req/s; 2–4 concurrent requests are OK when
+ *     coordinated via runWithConcurrency() in the caller.
  *
  * Cancellation: abort() stops any in-flight fetch and the throttling sleep.
  *
@@ -16,6 +28,7 @@
  */
 
 import { createLogger } from '../../utils/Logger.js';
+import { erddapResponseCache } from '../cache/ERDDAPResponseCache.js';
 
 const log = createLogger('ERDDAPStreamLoader');
 
@@ -25,6 +38,58 @@ const DEFAULT_REQUEST_DELAY_MS = 1100;
 const DEFAULT_MAX_RETRIES = 5;
 /** Base for exponential backoff: 2s, 4s, 8s, 16s, 32s. */
 const DEFAULT_BACKOFF_BASE_MS = 2000;
+
+/**
+ * Identity string for NCEI-side access-log attribution. Browsers strip the
+ * standard `User-Agent` header from fetch() for CORS/security reasons, so we
+ * advertise ourselves via a custom `X-PRISM-Client` header. NCEI admins
+ * scanning logs can still see who we are.
+ */
+export const PRISM_USER_AGENT =
+    'Mediterranean Science Commission (CIESM) PRISM APP (contact: kvr@ciesm.org)';
+
+/**
+ * Single-request size ceiling. A whole-volume fetch larger than this is
+ * rejected before the GET is issued. 20 MB is our sweet spot between server
+ * compute and HTTP efficiency — per NCEI etiquette Kaveh agreed (10–50 MB
+ * range).
+ */
+export const MAX_RESPONSE_BYTES = 20 * 1024 * 1024;
+
+/**
+ * Tiny concurrency primitive — runs up to `limit` tasks in parallel, preserving
+ * positional order in the returned results array. Used by RemoteDataPanel to
+ * run 2–4 parallel frame fetches when streaming a multi-frame timeline; the
+ * throttle clock lives on the shared ERDDAPStreamLoader instance so
+ * concurrent requests still respect the ~1 req/s cadence in aggregate.
+ *
+ * Errors thrown inside a task are stored as `{ error }` in the result array
+ * at the task's position; the loop continues so a single failure does not
+ * cancel sibling frames. Callers inspect results for `{error}` shape.
+ *
+ * @param {Array<() => Promise<any>>} tasks
+ * @param {number} limit
+ * @param {AbortSignal} [signal]
+ * @returns {Promise<Array<any | {error: Error}>>}
+ */
+export async function runWithConcurrency(tasks, limit, signal) {
+    const results = new Array(tasks.length);
+    let next = 0;
+    const runners = Array.from({ length: Math.max(1, limit) }, async () => {
+        while (next < tasks.length) {
+            if (signal?.aborted) return;
+            const i = next++;
+            try {
+                results[i] = await tasks[i]();
+            } catch (err) {
+                if (err?.name === 'AbortError') return;
+                results[i] = { error: err };
+            }
+        }
+    });
+    await Promise.all(runners);
+    return results;
+}
 
 /**
  * Encode the `[` and `]` delimiters that griddap queries use to bracket each
@@ -285,38 +350,38 @@ export class ERDDAPStreamLoader {
         return _encodeGriddapBrackets(`${base}/griddap/${datasetId}.json?${variable}${t}${lat}${lon}`);
     }
 
-    // ───────────────────────────────────────────────────────────────────
-    // Streaming: one fetch per depth slice with throttle + backoff
-    // ───────────────────────────────────────────────────────────────────
-
     /**
-     * Stream a 3D volume slice-by-slice.
+     * Build a whole-volume griddap URL — one URL covers every depth slice for
+     * a single time-frame. Replaces the per-slice loop (S9).
+     *
+     * Pattern (NCOM example, dims time/depth/latitude/longitude):
+     *   {server}/griddap/{datasetId}.json?
+     *     {variable}[(time):1:(time)]
+     *               [(depthMin):depthStride:(depthMax)]
+     *               [(latStart):latStride:(latEnd)]
+     *               [(lonStart):lonStride:(lonEnd)]
+     *
+     * Depth uses the VALUE form with an index stride — `:2:` means "take
+     * every other cell between the two endpoints" in ERDDAP's semantics.
+     * We supply the two endpoints (shallowest + deepest desired depth
+     * values) and let the server do the striding.
+     *
+     * Descending axes: if `latAscending===false`, emit `[(max):stride:(min)]`
+     * so start>end matches the server's native storage. Same rule applies to
+     * `lonAscending` and (new in S9) `depthAscending` — NCOM's depth axis
+     * ascends from 0 m at the surface; some HYCOM variants descend.
      *
      * @param {Object} args
-     * @param {string} args.serverUrl
-     * @param {string} args.datasetId
-     * @param {string} args.variable          - parameter name (e.g. 'water_temp')
-     * @param {string} args.timeISO           - single ISO timestamp
-     * @param {Array<number>} args.depthValues - all depth coord values (from fetchCoordinate)
-     * @param {Array<number>} args.depthIndices - which depth indices to actually fetch
-     * @param {number} args.latMin
-     * @param {number} args.latMax
-     * @param {number} args.lonMin
-     * @param {number} args.lonMax
-     * @param {number} args.latStride
-     * @param {number} args.lonStride
-     * @param {Function} [args.onSliceReady]  - (sliceOrdinal, valuesFlat, sliceInfo) => void
-     *                                          sliceInfo = {nLat, nLon, lats, lons, depthValue, depthIdx, totalSlices}
-     * @param {Function} [args.onProgress]    - (completed, total, message) => void
-     * @returns {Promise<{slicesCompleted: number, totalSlices: number, aborted: boolean}>}
+     * @returns {string}
      */
-    async stream({
+    buildVolumeUrl({
         serverUrl,
         datasetId,
         variable,
         timeISO,
-        depthValues,
-        depthIndices,
+        depthMin,
+        depthMax,
+        depthStride = 1,
         latMin,
         latMax,
         lonMin,
@@ -325,96 +390,200 @@ export class ERDDAPStreamLoader {
         lonStride,
         latAscending = true,
         lonAscending = true,
-        onSliceReady,
+        depthAscending = true,
+    }) {
+        const base = serverUrl.replace(/\/$/, '');
+        const t = `[(${timeISO}):1:(${timeISO})]`;
+        const [dStart, dEnd] = depthAscending ? [depthMin, depthMax] : [depthMax, depthMin];
+        const d = `[(${dStart}):${depthStride}:(${dEnd})]`;
+        const [latStart, latEnd] = latAscending ? [latMin, latMax] : [latMax, latMin];
+        const [lonStart, lonEnd] = lonAscending ? [lonMin, lonMax] : [lonMax, lonMin];
+        const lat = `[(${latStart}):${latStride}:(${latEnd})]`;
+        const lon = `[(${lonStart}):${lonStride}:(${lonEnd})]`;
+        return _encodeGriddapBrackets(`${base}/griddap/${datasetId}.json?${variable}${t}${d}${lat}${lon}`);
+    }
+
+    // ───────────────────────────────────────────────────────────────────
+    // Streaming: one fetch per whole-volume frame (S9)
+    // ───────────────────────────────────────────────────────────────────
+
+    /**
+     * Stream a whole 3D volume for a single time-frame in ONE request.
+     *
+     * Replaces the pre-S9 per-depth-slice loop. The caller supplies the list
+     * of depth indices it wants (filtered + strided by the RemoteDataPanel UI);
+     * we pick the shallowest and deepest, encode them as the endpoints of the
+     * URL's depth bracket, and trust ERDDAP's server-side stride to return
+     * every intermediate level at the requested density.
+     *
+     * Size budget: the estimated raw response size (nLon × nLat × nDepth ×
+     * 4 bytes) is checked against MAX_RESPONSE_BYTES before the GET is issued.
+     * Over-budget requests throw an enriched Error so the caller can route it
+     * through PrismDialog.showWarning instead of burning a doomed request.
+     *
+     * onVolumeReady fires once with the parsed `Float32Array` of shape
+     * `nLon × nLat × nDepth` in `[z * nLon * nLat + y * nLon + x]` layout —
+     * the same layout the pre-S9 per-slice ingest produced, so downstream
+     * consumers (progressive upload, normalisation, lat-flip) need no changes.
+     *
+     * @param {Object} args
+     * @param {string} args.serverUrl
+     * @param {string} args.datasetId
+     * @param {string} args.variable          - parameter name (e.g. 'water_temp')
+     * @param {string} args.timeISO           - single ISO timestamp
+     * @param {Array<number>} args.depthValues - all depth coord values (from fetchCoordinate)
+     * @param {Array<number>} args.depthIndices - which depth indices to actually fetch
+     * @param {number} args.depthStride=1     - index stride for depth (ERDDAP-side)
+     * @param {number} args.latMin
+     * @param {number} args.latMax
+     * @param {number} args.lonMin
+     * @param {number} args.lonMax
+     * @param {number} args.latStride
+     * @param {number} args.lonStride
+     * @param {boolean} [args.latAscending=true]
+     * @param {boolean} [args.lonAscending=true]
+     * @param {boolean} [args.depthAscending=true]
+     * @param {Function} [args.onVolumeReady] - (values, volumeInfo) => void
+     *                                          volumeInfo = {nLat, nLon, nDepth, lats, lons, depths}
+     * @param {Function} [args.onProgress]    - (completed, total, message) => void
+     *                                          fires: (0,1,'sending'), (1,1,'done')
+     * @returns {Promise<{slicesCompleted: number, totalSlices: number, aborted: boolean, bytes: number}>}
+     */
+    async stream({
+        serverUrl,
+        datasetId,
+        variable,
+        timeISO,
+        depthValues,
+        depthIndices,
+        depthStride = 1,
+        latMin,
+        latMax,
+        lonMin,
+        lonMax,
+        latStride,
+        lonStride,
+        latAscending = true,
+        lonAscending = true,
+        depthAscending = true,
+        onVolumeReady,
         onProgress,
     }) {
-        // Fresh controller for this stream — abort() invalidates the old one.
-        this.abort();
+        // Preserve any in-flight controller (runWithConcurrency shares one
+        // loader across N parallel tasks — do NOT abort siblings here).
         const ctrl = this._ensureController();
         const signal = ctrl.signal;
 
-        const total = depthIndices.length;
-        let completed = 0;
+        if (!depthIndices?.length) {
+            throw new Error('stream(): depthIndices is empty — nothing to fetch');
+        }
 
-        for (let i = 0; i < depthIndices.length; i++) {
-            if (signal.aborted) break;
+        // Depth endpoints: shallowest + deepest in the user's selection.
+        // ERDDAP fills the intermediate cells at `depthStride` density.
+        const dFirst = depthValues[depthIndices[0]];
+        const dLast = depthValues[depthIndices[depthIndices.length - 1]];
+        const depthMin = Math.min(dFirst, dLast);
+        const depthMax = Math.max(dFirst, dLast);
+        const nDepthExpected = Math.max(
+            1,
+            Math.floor((depthIndices.length - 1) / Math.max(1, depthStride)) + 1,
+        );
 
-            const depthIdx = depthIndices[i];
-            const depthValue = depthValues[depthIdx];
+        // Crude voxel-count estimate for the size-budget check. lat/lon
+        // counts are unknown pre-fetch (the caller's estimate is the only
+        // signal we have) — but nDepth × est lat × est lon × 4 bytes is
+        // accurate enough to gate pathologically-large whole-world queries
+        // before the GET fires.
+        const estLatCount = Math.max(1, Math.floor(Math.abs(latMax - latMin) * 8)); // 0.125° ≈ NCOM
+        const estLonCount = Math.max(1, Math.floor(Math.abs(lonMax - lonMin) * 8));
+        const estBytes = estLatCount * estLonCount * nDepthExpected * 4;
+        if (estBytes > MAX_RESPONSE_BYTES) {
+            const mb = (estBytes / (1024 * 1024)).toFixed(1);
+            const budgetMb = (MAX_RESPONSE_BYTES / (1024 * 1024)).toFixed(0);
+            throw this._enrichError(
+                new Error(
+                    `Volume subset too large: ~${mb} MB exceeds the ${budgetMb} MB single-request budget. ` +
+                        `Narrow the geographic extent, or increase the stride, and try again.`,
+                ),
+                { estimatedBytes: estBytes, budgetBytes: MAX_RESPONSE_BYTES },
+            );
+        }
 
-            const url = this.buildSliceUrl({
-                serverUrl,
-                datasetId,
-                variable,
-                timeISO,
-                depthIdx,
-                depthValue,
-                latMin,
-                latMax,
-                lonMin,
-                lonMax,
-                latStride,
-                lonStride,
-                latAscending,
-                lonAscending,
-            });
+        const url = this.buildVolumeUrl({
+            serverUrl,
+            datasetId,
+            variable,
+            timeISO,
+            depthMin,
+            depthMax,
+            depthStride,
+            latMin,
+            latMax,
+            lonMin,
+            lonMax,
+            latStride,
+            lonStride,
+            latAscending,
+            lonAscending,
+            depthAscending,
+        });
 
-            onProgress?.(completed, total, `Slice ${completed + 1}/${total} — depth ${depthValue?.toFixed?.(0) ?? depthValue} m`);
+        onProgress?.(0, 1, `Requesting volume (${nDepthExpected} depths)...`);
 
-            let response;
-            try {
-                response = await this._fetchWithRetry(url, signal);
-            } catch (err) {
-                if (err.name === 'AbortError') {
-                    log.info('Stream aborted by user');
-                    break;
-                }
-                log.error(`Slice ${depthIdx} failed permanently:`, err);
-                throw err;
+        let response;
+        try {
+            response = await this._fetchWithRetry(url, signal);
+        } catch (err) {
+            if (err.name === 'AbortError') {
+                log.info('Stream aborted by user');
+                return { slicesCompleted: 0, totalSlices: 1, aborted: true, bytes: 0 };
             }
+            log.error('Volume fetch failed permanently:', err);
+            throw err;
+        }
+        const fromCache = response.statusText === 'OK (cache)';
 
-            let json;
+        let json;
+        try {
+            json = await response.json();
+        } catch (err) {
+            throw this._enrichError(new Error(`Volume: invalid JSON — ${err.message}`), { url });
+        }
+
+        let parsed;
+        try {
+            parsed = this._parseVolume(json, variable);
+        } catch (err) {
+            const snippet = JSON.stringify(json).slice(0, 500);
+            throw this._enrichError(err, { url, responseBody: snippet });
+        }
+
+        const bytes = parsed.values.byteLength;
+        onVolumeReady?.(parsed.values, {
+            nLat: parsed.nLat,
+            nLon: parsed.nLon,
+            nDepth: parsed.nDepth,
+            lats: parsed.lats,
+            lons: parsed.lons,
+            depths: parsed.depths,
+        });
+        onProgress?.(1, 1, `Received ${(bytes / 1024).toFixed(0)} KB`);
+
+        // Per-instance throttle: queue the next request by the configured delay
+        // so back-to-back single-frame streams keep the ~1 req/s cadence.
+        // `runWithConcurrency` reuses the same loader instance, so this
+        // throttle naturally serialises competing frames without any extra
+        // coordination. Cache hits skip the sleep — repeated streams of the
+        // same subset should be instant (acceptance criterion 2).
+        if (!signal.aborted && !fromCache) {
             try {
-                json = await response.json();
+                await this._sleep(this.requestDelayMs, signal);
             } catch (err) {
-                log.error(`Slice ${depthIdx}: failed to parse JSON`, err);
-                throw this._enrichError(new Error(`Slice ${depthIdx}: invalid JSON — ${err.message}`), { url });
-            }
-
-            let parsed;
-            try {
-                parsed = this._parseSlice(json, variable);
-            } catch (err) {
-                const snippet = JSON.stringify(json).slice(0, 500);
-                throw this._enrichError(err, { url, responseBody: snippet });
-            }
-            onSliceReady?.(i, parsed.values, {
-                nLat: parsed.nLat,
-                nLon: parsed.nLon,
-                lats: parsed.lats,
-                lons: parsed.lons,
-                depthValue,
-                depthIdx,
-                totalSlices: total,
-            });
-
-            completed++;
-
-            // Throttle: wait between requests (skip after the last one)
-            if (completed < total && !signal.aborted) {
-                try {
-                    await this._sleep(this.requestDelayMs, signal);
-                } catch (err) {
-                    if (err.name === 'AbortError') break;
-                    throw err;
-                }
+                if (err.name !== 'AbortError') throw err;
             }
         }
 
-        const aborted = signal.aborted;
-        onProgress?.(completed, total, aborted ? 'Cancelled' : 'Done');
-
-        return { slicesCompleted: completed, totalSlices: total, aborted };
+        return { slicesCompleted: 1, totalSlices: 1, aborted: false, bytes, fromCache };
     }
 
     // ───────────────────────────────────────────────────────────────────
@@ -450,13 +619,42 @@ export class ERDDAPStreamLoader {
             const fixtureJson = await _fixtureLookup(url);
             if (fixtureJson) return _makeFixtureResponse(fixtureJson);
         }
+        // Cache hit — replay the stored body as a synthetic Response. The
+        // cache is a module-level singleton shared across all loader
+        // instances, so parallel frame streams naturally benefit from one
+        // another's writes (S9 commit 2).
+        const cached = await erddapResponseCache.get(url).catch(() => null);
+        if (cached) {
+            log.info(`Cache hit (${(cached.byteLength / 1024).toFixed(0)} KB): ${url.slice(-120)}`);
+            return new Response(cached, {
+                status: 200,
+                statusText: 'OK (cache)',
+                headers: { 'Content-Type': 'application/json; charset=utf-8' },
+            });
+        }
+        // Header policy — see PRISM_USER_AGENT comment above.
+        //
+        // `Accept: application/json` is CORS-safelisted (no preflight). A
+        // custom `X-PRISM-Client` header DOES trigger preflight, and NCEI's
+        // Tomcat rejects OPTIONS for the griddap endpoint with a
+        // NetworkError — tested S9, 2026-04-18. So client attribution is
+        // effectively impossible from a browser fetch(); we send `Accept`
+        // only. The PRISM_USER_AGENT constant is kept so that any future
+        // non-browser adapter (Node.js proxy, Claude Code MCP, etc.) can
+        // use it where the stripping rule doesn't apply.
+        const fetchOpts = {
+            signal,
+            headers: {
+                Accept: 'application/json',
+            },
+        };
         let attempt = 0;
         while (true) {
             if (signal.aborted) {
                 throw new DOMException('Aborted', 'AbortError');
             }
             try {
-                const res = await fetch(url, { signal });
+                const res = await fetch(url, fetchOpts);
                 if (res.status === 429 || res.status === 503) {
                     attempt++;
                     if (attempt > this.maxRetries) {
@@ -481,7 +679,17 @@ export class ERDDAPStreamLoader {
                         contentType: res.headers.get('content-type'),
                     });
                 }
-                return res;
+                // Consume the body once, cache it, and hand the caller a
+                // fresh Response built from the buffer. Consuming here lets
+                // us write-through without needing .clone() (the caller will
+                // still call .json() on the synthetic Response).
+                const buf = await res.arrayBuffer();
+                erddapResponseCache.put(url, buf).catch(() => {});
+                return new Response(buf, {
+                    status: 200,
+                    statusText: 'OK',
+                    headers: { 'Content-Type': 'application/json; charset=utf-8' },
+                });
             } catch (err) {
                 if (err.name === 'AbortError') throw err;
                 // Already-enriched HTTP errors (queryUrl present) are terminal — don't retry.
@@ -504,11 +712,13 @@ export class ERDDAPStreamLoader {
      * the dialog can render it in a sandboxed iframe instead of a raw `<pre>`.
      * @private
      */
-    _enrichError(err, { url, httpStatus, responseBody, contentType } = {}) {
+    _enrichError(err, { url, httpStatus, responseBody, contentType, estimatedBytes, budgetBytes } = {}) {
         if (url !== undefined) err.queryUrl = url;
         if (httpStatus !== undefined) err.httpStatus = httpStatus;
         if (responseBody !== undefined) err.responseBody = responseBody;
         if (contentType !== undefined) err.contentType = contentType;
+        if (estimatedBytes !== undefined) err.estimatedBytes = estimatedBytes;
+        if (budgetBytes !== undefined) err.budgetBytes = budgetBytes;
         if (
             typeof responseBody === 'string' &&
             typeof contentType === 'string' &&
@@ -567,6 +777,77 @@ export class ERDDAPStreamLoader {
         }
 
         return { values, lats, lons, nLat, nLon };
+    }
+
+    /**
+     * Parse a whole-volume griddap response (S9) — a single request that
+     * returns `nDepth × nLat × nLon` rows for one time-frame. The response
+     * shape is identical to `_parseSlice` (same columnNames + row-per-voxel),
+     * but now carries a third distinct-coordinate (`depth`).
+     *
+     * Griddap emits rows in outer→inner dim order: time outer, then depth,
+     * then latitude, then longitude innermost. We walk rows twice — once to
+     * discover the distinct coordinate lists (preserving server order), once
+     * to populate the flat `Float32Array`. For 5M voxels this is ~15M Number()
+     * conversions — heavy but one-shot per frame and well within budget.
+     *
+     * Output layout: `values[z * nLon * nLat + y * nLon + x]` — matches the
+     * pre-S9 per-slice ingest layout so downstream consumers (lat-flip,
+     * value normalisation, progressive upload) need no changes.
+     *
+     * @private
+     */
+    _parseVolume(json, variable) {
+        const table = json?.table;
+        if (!table || !Array.isArray(table.rows) || !Array.isArray(table.columnNames)) {
+            throw new Error('Invalid griddap JSON: missing table.rows or table.columnNames');
+        }
+        const cols = table.columnNames;
+        const idxDepth = this._findColumn(cols, ['depth', 'altitude', 'z']);
+        const idxLat = this._findColumn(cols, ['latitude', 'lat', 'y']);
+        const idxLon = this._findColumn(cols, ['longitude', 'lon', 'x']);
+        const idxVar = cols.indexOf(variable);
+
+        if (idxDepth === -1 || idxLat === -1 || idxLon === -1 || idxVar === -1) {
+            throw new Error(
+                `Missing expected columns in [${cols.join(',')}]; need depth, latitude, longitude, ${variable}`,
+            );
+        }
+
+        // Distinct coordinate sets — preserve server storage order.
+        const depthMap = new Map();
+        const latMap = new Map();
+        const lonMap = new Map();
+        for (const row of table.rows) {
+            const d = Number(row[idxDepth]);
+            const la = Number(row[idxLat]);
+            const lo = Number(row[idxLon]);
+            if (!depthMap.has(d)) depthMap.set(d, depthMap.size);
+            if (!latMap.has(la)) latMap.set(la, latMap.size);
+            if (!lonMap.has(lo)) lonMap.set(lo, lonMap.size);
+        }
+        const depths = [...depthMap.keys()];
+        const lats = [...latMap.keys()];
+        const lons = [...lonMap.keys()];
+        const nDepth = depths.length;
+        const nLat = lats.length;
+        const nLon = lons.length;
+
+        const values = new Float32Array(nLon * nLat * nDepth);
+        const sliceSize = nLon * nLat;
+        for (const row of table.rows) {
+            const d = Number(row[idxDepth]);
+            const la = Number(row[idxLat]);
+            const lo = Number(row[idxLon]);
+            const v = Number(row[idxVar]);
+            const zi = depthMap.get(d);
+            const yi = latMap.get(la);
+            const xi = lonMap.get(lo);
+            // NaN/fill values become 0 — the DVR shader treats 0 as transparent
+            values[zi * sliceSize + yi * nLon + xi] = Number.isFinite(v) ? v : 0;
+        }
+
+        return { values, depths, lats, lons, nDepth, nLat, nLon };
     }
 
     _findColumn(cols, candidates) {

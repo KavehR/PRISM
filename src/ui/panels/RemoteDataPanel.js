@@ -13,7 +13,7 @@ import * as THREE from 'three';
 import { eventBus } from '../../utils/EventBus.js';
 import { createLogger } from '../../utils/Logger.js';
 import { ERDDAPAdapter } from '../../data/adapters/ERDDAPAdapter.js';
-import { ERDDAPStreamLoader } from '../../data/loaders/ERDDAPStreamLoader.js';
+import { ERDDAPStreamLoader, runWithConcurrency } from '../../data/loaders/ERDDAPStreamLoader.js';
 import { Dataset, DataSpec } from '../../project/Dataset.js';
 import { PrismDialog } from '../components/PrismDialog.js';
 
@@ -74,6 +74,12 @@ export class RemoteDataPanel {
         this._streamLoader = null;
         this._streaming = false;
         this._streamState = null; // { dataset, texture, array, dims }
+        // S9: concurrency for multi-frame timelines (2–4 per NCEI etiquette).
+        this._concurrentFrameRequests = 3;
+        // S9: client-side progressive-upload chunk count for frame 0. 8 slices
+        // per chunk → ~5 visual updates for a 40-depth NCOM volume (~80 ms),
+        // matching pre-S9's perceived slice-by-slice UX.
+        this._progressiveUploadChunks = 8;
 
         this._createPanel();
         this._injectStyles();
@@ -1502,46 +1508,84 @@ export class RemoteDataPanel {
                 throw new Error('No depth levels match the selected range');
             }
 
-            const totalSlices = depthIndices.length;
-
             // ── Resolve the timestamp list ─────────────────────────────────
             // Single-instant picks → 1 frame. Ranges → walk the dataset's
             // native time axis and pick all timestamps in [start, end],
             // capped at MAX_TIME_FRAMES (subsampled evenly when too many).
             const timeFrames = await this._resolveTimeFrameList(loader, serverUrl, datasetId);
             const frameCount = timeFrames.length;
-            this._setStatus(`Streaming ${frameCount} frame(s) × ${totalSlices} slices...`, 'info');
+            this._setStatus(`Streaming ${frameCount} frame(s)...`, 'info');
 
             // Axis storage ordering from canonical .das (defaults to ascending).
             const axes = this._canonicalInfo?.axes || {};
             const latAscending = axes.lat ? axes.lat.ascending : true;
             const lonAscending = axes.lon ? axes.lon.ascending : true;
+            const depthAscending = axes.depth ? axes.depth.ascending : true;
 
-            // ── Per-frame stream loop ──────────────────────────────────────
+            // ── Per-frame stream — runs 2-4 concurrent fetches ────────────
+            // S9 commit 2: wraps the per-frame loop in runWithConcurrency so
+            // up to `_concurrentFrameRequests` frames stream in parallel.
+            // Throttling interaction: the per-instance ~1.1 s sleep inside
+            // `loader.stream()` is the only cadence clock — 3 concurrent
+            // runners each post-throttle, giving ~1.7-2 req/s sustained
+            // plus overlap of CPU parsing with sibling network fetches.
+            let sharedProgress = 0;
+            const updateProgress = () => {
+                const pct = Math.round((sharedProgress / Math.max(1, frameCount)) * 100);
+                this._progressBar.style.width = `${pct}%`;
+                this._setStatus(`Streaming ${sharedProgress}/${frameCount} frames...`, 'info');
+            };
+            const tasks = timeFrames.map(
+                (tf, f) => () =>
+                    this._streamOneFrame({
+                        loader,
+                        serverUrl,
+                        datasetId,
+                        param,
+                        tf,
+                        depthValues,
+                        depthIndices,
+                        depthStride: this._strides.depth,
+                        latMin: lat.min,
+                        latMax: lat.max,
+                        lonMin: lon.min,
+                        lonMax: lon.max,
+                        latStride: this._strides.lat,
+                        lonStride: this._strides.lon,
+                        latAscending,
+                        lonAscending,
+                        depthAscending,
+                        frameIndex: f,
+                        frameCount,
+                    }).then((frame) => {
+                        sharedProgress++;
+                        updateProgress();
+                        return frame;
+                    })
+            );
+            const concurrency = this._concurrentFrameRequests || 3;
+            // Pre-seed the loader's shared controller so runWithConcurrency's
+            // outer `signal?.aborted` gate reacts to Cancel before a runner
+            // fires a yet-to-start task's fetch.
+            const sharedSignal = loader._ensureController().signal;
+            const results = await runWithConcurrency(tasks, concurrency, sharedSignal);
+            // Unwrap — results may contain {error} tokens for individual
+            // frame failures; surface the first real error so the UX matches
+            // the pre-concurrent behaviour (one failure cancels the stream).
             const completedFrames = [];
-            for (let f = 0; f < frameCount; f++) {
-                const tf = timeFrames[f];
-                const frame = await this._streamOneFrame({
-                    loader,
-                    serverUrl,
-                    datasetId,
-                    param,
-                    tf,
-                    depthValues,
-                    depthIndices,
-                    latMin: lat.min,
-                    latMax: lat.max,
-                    lonMin: lon.min,
-                    lonMax: lon.max,
-                    latStride: this._strides.lat,
-                    lonStride: this._strides.lon,
-                    latAscending,
-                    lonAscending,
-                    frameIndex: f,
-                    frameCount,
-                    sliceTotal: totalSlices,
-                });
-                completedFrames.push(frame);
+            for (const r of results) {
+                if (!r) continue;
+                if (r.error) throw r.error;
+                completedFrames.push(r);
+            }
+            // Preserve time-order (runWithConcurrency fills results positionally
+            // so it's already time-ordered; guard against any missing slots).
+            completedFrames.sort((a, b) => (a.timeMs || 0) - (b.timeMs || 0));
+
+            if (!completedFrames.length) {
+                // Aborted before any frame completed
+                this._setStatus('Stream cancelled', 'info');
+                return;
             }
 
             // ── Finalize: register dataset in ProjectManager ──
@@ -1550,6 +1594,11 @@ export class RemoteDataPanel {
         } catch (err) {
             if (err.name === 'AbortError') {
                 this._setStatus('Stream cancelled', 'info');
+            } else if (err.budgetBytes && err.estimatedBytes) {
+                // Size-budget rejection — surface as a friendly warning so the
+                // user knows to narrow the extent, not a scary error dialog.
+                this._setStatus('Stream aborted — volume too large', 'error');
+                PrismDialog.showWarning('Volume Subset Too Large', err.message);
             } else {
                 log.error('Stream failed:', err);
                 this._setStatus(`Stream failed: ${err.message}`, 'error');
@@ -1567,11 +1616,15 @@ export class RemoteDataPanel {
     }
 
     /**
-     * Stream a single time frame's worth of depth slices into a detached
-     * Float32Array + Data3DTexture and return the frame record. Mirrors the
-     * pre-S7 single-frame loop but writes into per-frame buffers so the
-     * caller can accumulate a multi-frame timeline without clobbering each
-     * one's data.
+     * Stream one time-frame's whole volume in a single request (S9). Returns
+     * a frame record whose `planarArray` holds the fully-processed (lat-flipped
+     * + value-normalised) voxel data, and whose `planarTexture` is a detached
+     * zero-filled Data3DTexture placeholder — the progressive-upload pass in
+     * `_finalizeStream` chunks the data into the texture's `image.data`
+     * after the dataset activates, giving the visible fill effect without
+     * clobbering the active volume during the network fetch.
+     *
+     * Returns `null` if the stream aborted before the volume arrived.
      *
      * @private
      */
@@ -1583,6 +1636,7 @@ export class RemoteDataPanel {
         tf,
         depthValues,
         depthIndices,
+        depthStride,
         latMin,
         latMax,
         lonMin,
@@ -1591,37 +1645,19 @@ export class RemoteDataPanel {
         lonStride,
         latAscending,
         lonAscending,
+        depthAscending,
         frameIndex,
         frameCount,
-        sliceTotal,
     }) {
-        // Pre-allocate a DETACHED texture (not bound to the live renderer).
-        // Lat/lon dims may be re-allocated after slice 0 if the server
-        // rounds to a different grid than _estimateTextureDims expected.
-        const est = this._estimateTextureDims();
-        const nLon = est.nLon;
-        const nLat = est.nLat;
-        const nDepth = depthIndices.length;
+        // Physical-value → [0,1] normalisation bounds. Fall back to
+        // temperature-ish defaults when the parameter lacks actual_range.
+        const range = param.range && param.range.length === 2 ? param.range : null;
+        const lo = range ? range[0] : -2;
+        const hi = range ? range[1] : 30;
+        const span = hi - lo > 1e-9 ? hi - lo : 1;
 
-        const array = new Float32Array(nLon * nLat * nDepth);
-        const texture = new THREE.Data3DTexture(array, nLon, nLat, nDepth);
-        texture.format = THREE.RedFormat;
-        texture.type = THREE.FloatType;
-        texture.minFilter = THREE.LinearFilter;
-        texture.magFilter = THREE.LinearFilter;
-        texture.unpackAlignment = 1;
-
-        // Reset shared per-frame state. _ingestSlice + _buildSphericalTexture
-        // FromStream both consume this.
-        this._streamState = {
-            texture,
-            array,
-            nLon,
-            nLat,
-            nDepth,
-            dimsLocked: false,
-            latAscending,
-        };
+        let processedArray = null;
+        let volumeInfo = null;
 
         await loader.stream({
             serverUrl,
@@ -1630,6 +1666,7 @@ export class RemoteDataPanel {
             timeISO: tf.iso,
             depthValues,
             depthIndices,
+            depthStride,
             latMin,
             latMax,
             lonMin,
@@ -1638,30 +1675,48 @@ export class RemoteDataPanel {
             lonStride,
             latAscending,
             lonAscending,
-            onSliceReady: (sliceOrdinal, values, info) => {
-                this._ingestSlice(sliceOrdinal, values, info, param);
+            depthAscending,
+            onVolumeReady: (values, info) => {
+                processedArray = this._processVolumeData(values, info, lo, span, latAscending);
+                volumeInfo = info;
             },
             onProgress: (completed, total, msg) => {
-                // Combine per-frame slice progress with overall frame progress.
-                const denom = Math.max(1, frameCount * sliceTotal);
-                const numer = frameIndex * sliceTotal + completed;
-                const pct = Math.round((numer / denom) * 100);
+                const frameFrac = completed / Math.max(1, total);
+                const pct = Math.round(((frameIndex + frameFrac) / Math.max(1, frameCount)) * 100);
                 this._progressBar.style.width = `${pct}%`;
                 const prefix = frameCount > 1 ? `Frame ${frameIndex + 1}/${frameCount} — ` : '';
                 this._setStatus(prefix + msg, 'info');
             },
         });
 
-        const s = this._streamState;
+        if (!processedArray || !volumeInfo) {
+            // Stream aborted before onVolumeReady fired
+            return null;
+        }
+
+        const { nLon, nLat, nDepth, lats, lons } = volumeInfo;
+
+        // Build the detached Data3DTexture. Commit 1 fills it immediately;
+        // commit 2's progressive-upload pass will swap in a zero-filled
+        // placeholder for frame 0 and chunk-copy `processedArray` into it
+        // over rAF for the visual-fill effect.
+        const texture = new THREE.Data3DTexture(processedArray, nLon, nLat, nDepth);
+        texture.format = THREE.RedFormat;
+        texture.type = THREE.FloatType;
+        texture.minFilter = THREE.LinearFilter;
+        texture.magFilter = THREE.LinearFilter;
+        texture.unpackAlignment = 1;
+        texture.needsUpdate = true;
+
         return {
-            planarTexture: s.texture,
-            planarArray: s.array,
-            lats: s.lats,
-            lons: s.lons,
-            nLon: s.nLon,
-            nLat: s.nLat,
-            nDepth: s.nDepth,
-            latAscending: s.latAscending,
+            planarTexture: texture,
+            planarArray: processedArray,
+            lats,
+            lons,
+            nLon,
+            nLat,
+            nDepth,
+            latAscending,
             timeMs: tf.ms,
             timeISO: tf.iso,
         };
@@ -1765,83 +1820,48 @@ export class RemoteDataPanel {
     }
 
     /**
-     * Copy one slice into the detached 3D array. If the server returned a
-     * different lat/lon size than estimated, re-allocate once on the first
-     * slice — still detached from the live renderer.
+     * Normalise a whole-volume buffer to shader [0,1] space and apply the
+     * row-flip rule so `output[row=0]` is always the northernmost row,
+     * regardless of the source server's storage order. Returns a fresh
+     * `Float32Array` of the same length — does not mutate `values`.
+     *
+     * Row orientation: ERDDAP ascending-lat datasets (NCOM, HYCOM) return
+     * row 0 = min lat (south). The PRISM volume mesh convention places
+     * texture v=0 at the mesh's north edge (matches the `normY = (latMax -
+     * lat) / latRange` inversion used by the planar coastline + S-111
+     * renderers). Flip rows on write to align. Descending sources already
+     * start with row 0 = north; write linearly.
+     *
+     * @private
      */
-    _ingestSlice(sliceOrdinal, values, info, param) {
-        let { texture, array, nLon, nLat, nDepth, dimsLocked } = this._streamState;
-
-        // Lock to the server's actual lat/lon size on slice 0 (re-allocate).
-        if (!dimsLocked) {
-            nLon = info.nLon;
-            nLat = info.nLat;
-            const newSize = nLon * nLat * nDepth;
-            if (array.length !== newSize) {
-                log.info(`Re-allocating texture: ${nLon}×${nLat}×${nDepth} (estimate was off)`);
-                array = new Float32Array(newSize);
-                texture = new THREE.Data3DTexture(array, nLon, nLat, nDepth);
-                texture.format = THREE.RedFormat;
-                texture.type = THREE.FloatType;
-                texture.minFilter = THREE.LinearFilter;
-                texture.magFilter = THREE.LinearFilter;
-                texture.unpackAlignment = 1;
-                // Still detached — no setVolumeTexture here.
-            }
-            this._streamState.texture = texture;
-            this._streamState.array = array;
-            this._streamState.nLon = nLon;
-            this._streamState.nLat = nLat;
-            this._streamState.dimsLocked = true;
-            // Save for later finalize
-            this._streamState.lats = info.lats;
-            this._streamState.lons = info.lons;
-            this._streamState.param = param;
-        }
-
+    _processVolumeData(values, info, lo, span, latAscending) {
+        const { nLon, nLat, nDepth } = info;
+        const total = nLon * nLat * nDepth;
+        const out = new Float32Array(total);
         const sliceSize = nLon * nLat;
-        const offset = sliceOrdinal * sliceSize;
-        if (values.length !== sliceSize) {
-            log.warn(`Slice ${sliceOrdinal}: size mismatch (got ${values.length}, expected ${sliceSize})`);
-        }
+        const flipRows = !!latAscending;
 
-        // Normalize to [0,1] using the parameter's actual_range (or fall back to slice range).
-        const range = param.range && param.range.length === 2 ? param.range : null;
-        const lo = range ? range[0] : -2;
-        const hi = range ? range[1] : 30;
-        const span = hi - lo > 1e-9 ? hi - lo : 1;
-        const writeLen = Math.min(values.length, sliceSize);
-
-        // Row orientation. ERDDAP ascending-lat datasets (NCOM, HYCOM) return
-        // row 0 = min lat (south). The PRISM volume mesh convention places
-        // texture v=0 at the mesh's north edge (matches the
-        // `normY = (latMax - lat) / latRange` inversion used by the planar
-        // coastline + S-111 renderers). Flip rows on write to align.
-        // Descending sources already start with row 0 = north; write linearly.
-        const flipRows = !!this._streamState.latAscending;
         if (flipRows) {
-            for (let row = 0; row < nLat; row++) {
-                const srcRow = nLat - 1 - row;
-                const srcBase = srcRow * nLon;
-                const dstBase = row * nLon;
-                const rowEnd = Math.min(nLon, writeLen - srcBase);
-                for (let col = 0; col < rowEnd; col++) {
-                    const v = values[srcBase + col];
-                    const t = (v - lo) / span;
-                    array[offset + dstBase + col] = t < 0 ? 0 : t > 1 ? 1 : t;
+            for (let z = 0; z < nDepth; z++) {
+                const sliceOff = z * sliceSize;
+                for (let row = 0; row < nLat; row++) {
+                    const srcBase = sliceOff + (nLat - 1 - row) * nLon;
+                    const dstBase = sliceOff + row * nLon;
+                    for (let col = 0; col < nLon; col++) {
+                        const v = values[srcBase + col];
+                        const t = (v - lo) / span;
+                        out[dstBase + col] = t < 0 ? 0 : t > 1 ? 1 : t;
+                    }
                 }
             }
         } else {
-            for (let i = 0; i < writeLen; i++) {
+            for (let i = 0; i < total; i++) {
                 const v = values[i];
                 const t = (v - lo) / span;
-                array[offset + i] = t < 0 ? 0 : t > 1 ? 1 : t;
+                out[i] = t < 0 ? 0 : t > 1 ? 1 : t;
             }
         }
-
-        // Texture is detached, so needsUpdate is harmless — leaves it ready
-        // for the finalize-time setVolumeTexture() binding + GPU upload.
-        texture.needsUpdate = true;
+        return out;
     }
 
     /**
@@ -1955,11 +1975,34 @@ export class RemoteDataPanel {
         // texture — we park it on the Dataset, not on the renderer.
         const sphericalTex = this._buildSphericalTextureFromStream();
 
+        // S9 commit 2: swap frame 0's ready-filled texture for a ZERO-filled
+        // placeholder. The dataset activates with the empty slab, then
+        // _progressiveFillTexture copies `planarArray` into the placeholder's
+        // image.data over rAF — the user sees the volume fill in ~80 ms,
+        // matching pre-S9's perceived slice-by-slice UX without the 40×
+        // HTTP overhead. Store the original filled texture in `_filledTexture`
+        // so the timeline adapter can still route to it after the fill
+        // completes (adapter uses `planarTexture`, so no change there for
+        // frames 1..N which skip the placeholder swap).
+        const zeroArr = new Float32Array(frame0.nLon * frame0.nLat * frame0.nDepth);
+        const zeroTex = new THREE.Data3DTexture(zeroArr, frame0.nLon, frame0.nLat, frame0.nDepth);
+        zeroTex.format = THREE.RedFormat;
+        zeroTex.type = THREE.FloatType;
+        zeroTex.minFilter = THREE.LinearFilter;
+        zeroTex.magFilter = THREE.LinearFilter;
+        zeroTex.unpackAlignment = 1;
+        zeroTex.needsUpdate = true;
+        const frame0FilledTexture = frame0.planarTexture; // original (data-filled)
+        frame0.planarTexture = zeroTex;
+        frame0._progressiveTarget = zeroTex;
+
         // Attach BOTH textures to the Dataset. The ACTIVE_DATASET_CHANGED
         // handler (prism-app.html) picks them up and swaps them into
         // VolumeRenderer's slots when the dataset activates below.
         if (typeof dataset.setVolumeData === 'function') {
-            dataset.setVolumeData(s.array, s.texture);
+            // Pass the ZERO placeholder — the mesh activates with an empty
+            // slab and fills in progressively below.
+            dataset.setVolumeData(s.array, zeroTex);
         }
         if (sphericalTex && typeof dataset.setSphericalVolumeTexture === 'function') {
             dataset.setSphericalVolumeTexture(sphericalTex);
@@ -2022,6 +2065,27 @@ export class RemoteDataPanel {
             APP.projectManager.setActiveDataset(dataset.id);
         }
 
+        // S9 commit 2: after activation (→ zero-placeholder bound to the
+        // volume slot), progressively chunk-copy `planarArray` into the
+        // placeholder's image.data. Each chunk flips `needsUpdate = true`
+        // and awaits rAF — the user sees the slab fill in ~80 ms. Fire-and-
+        // forget; cancellation is a no-op if the dataset is removed.
+        void this._progressiveFillTexture(
+            zeroTex,
+            frame0.planarArray,
+            frame0.nLon,
+            frame0.nLat,
+            frame0.nDepth,
+            this._progressiveUploadChunks
+        );
+        // Once the placeholder fills in, frame 0's planarTexture is the
+        // zeroTex (now filled). The original filled texture becomes redundant;
+        // drop its backing array so it's GC'd. Skipped if the original is
+        // already the same texture (defensive).
+        if (frame0FilledTexture && frame0FilledTexture !== zeroTex) {
+            frame0FilledTexture.dispose?.();
+        }
+
         const schema = Dataset.inferControlSchema
             ? Dataset.inferControlSchema({
                   variables: [{ name: param.id, longName: param.longName, units: param.units, range }],
@@ -2032,6 +2096,50 @@ export class RemoteDataPanel {
 
         eventBus.emit(RemoteDataEvents.DATASET_IMPORTED, { dataset, schema });
         if (this.onImport) this.onImport(dataset, schema);
+    }
+
+    /**
+     * Copy `sourceArray` into `texture.image.data` in depth-slice chunks
+     * spaced one rAF apart. Flips `needsUpdate = true` after each chunk so
+     * Three.js re-uploads the texture to the GPU — the user sees the volume
+     * fill progressively.
+     *
+     * Chunks are sized in depth slices so the visual progression is axis-
+     * aligned (bottom→top fill). 8 slices/chunk on NCOM (40 depths) = 5
+     * rAF ticks ≈ 80 ms at 60 fps. On larger volumes the chunk count
+     * stays the same; each chunk is proportionally larger.
+     *
+     * @param {THREE.Data3DTexture} texture — the target texture (backing
+     *   array must be pre-allocated and the same length as `sourceArray`)
+     * @param {Float32Array} sourceArray — processed voxel data in layout
+     *   `[z * nLon * nLat + y * nLon + x]`
+     * @param {number} nLon
+     * @param {number} nLat
+     * @param {number} nDepth
+     * @param {number} chunks — number of rAF-paced update passes
+     * @private
+     */
+    async _progressiveFillTexture(texture, sourceArray, nLon, nLat, nDepth, chunks = 8) {
+        const sliceSize = nLon * nLat;
+        const target = texture?.image?.data;
+        if (!target || target.length !== sourceArray.length) {
+            // Dim mismatch — just snap the fill in one go.
+            if (target && target.length === sourceArray.length) {
+                target.set(sourceArray);
+                texture.needsUpdate = true;
+            }
+            return;
+        }
+        const slicesPerChunk = Math.max(1, Math.ceil(nDepth / Math.max(1, chunks)));
+        for (let zStart = 0; zStart < nDepth; zStart += slicesPerChunk) {
+            const zEnd = Math.min(nDepth, zStart + slicesPerChunk);
+            const srcOffset = zStart * sliceSize;
+            const len = (zEnd - zStart) * sliceSize;
+            target.set(sourceArray.subarray(srcOffset, srcOffset + len), srcOffset);
+            texture.needsUpdate = true;
+            // Yield to the renderer so the GPU sees the partial fill.
+            await new Promise((resolve) => requestAnimationFrame(resolve));
+        }
     }
 
     /**
@@ -2075,7 +2183,7 @@ export class RemoteDataPanel {
 
         // ── Geographic bounds of the streamed region ──────────────────────
         // `lats` / `lons` come from the SERVER in native storage order; the
-        // pixel order in `array` may differ for lat because _ingestSlice
+        // pixel order in `array` may differ for lat because _processVolumeData
         // flips ascending-lat datasets so that array row 0 = north (matches
         // PRISM's planar mesh convention). lon is never flipped — column 0
         // is always lons[0] regardless of ascending/descending.

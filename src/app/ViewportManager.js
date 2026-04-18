@@ -243,6 +243,20 @@ export class ViewportManager {
             scaleX = scaleZ * geoAspectRatio;
         }
 
+        // Unified elevation exaggeration (S9 Secondary B). Shallow datasets
+        // (altitude range within ±50 km of sea level — GEBCO, VGG, S-102,
+        // S-104, streamed NCOM) multiply their depth scale + world-Y by the
+        // global `APP.elevationExaggeration`. Deep datasets like UU-P07
+        // (2815 km mantle) are excluded so the exaggeration doesn't shoot
+        // them past the scene envelope. Gate runs per-slot so Spakman stays
+        // grounded while NCOM thickens on the same slider move.
+        const SHALLOW_CUTOFF_M = 50_000;
+        const globalExag = Number.isFinite(APP.elevationExaggeration) ? APP.elevationExaggeration : 1;
+        const applyExag = (alt) => {
+            const absMax = Math.max(Math.abs(alt.topM), Math.abs(alt.bottomM));
+            return absMax < SHALLOW_CUTOFF_M ? globalExag : 1;
+        };
+
         // S8.2 slot pool: every registered volumetric dataset gets its
         // X/Z scale from the shared viewport aspect, but its local-Z
         // depth scale + world-Y position from its OWN altBounds. So
@@ -254,8 +268,9 @@ export class ViewportManager {
             for (const slot of slots.values()) {
                 if (!slot.meshPlanar) continue;
                 const alt = slot.altBounds || this._depthAltBoundsForActiveDataset();
-                const depthScale = Math.abs(alt.topM - alt.bottomM) * APP.WORLD_Y_PER_METER;
-                const midWorldY = ((alt.topM + alt.bottomM) / 2) * APP.WORLD_Y_PER_METER;
+                const exag = applyExag(alt);
+                const depthScale = Math.abs(alt.topM - alt.bottomM) * APP.WORLD_Y_PER_METER * exag;
+                const midWorldY = ((alt.topM + alt.bottomM) / 2) * APP.WORLD_Y_PER_METER * exag;
                 slot.meshPlanar.scale.set(scaleX, scaleZ, depthScale || APP.VOLUME_SCALE.y);
                 slot.meshPlanar.position.y = midWorldY;
             }
@@ -266,8 +281,9 @@ export class ViewportManager {
         // through the top-level meshPlanar pointer.
         if (!APP.volumeRenderer.meshPlanar) return;
         const alt = this._depthAltBoundsForActiveDataset();
-        const depthScale = Math.abs(alt.topM - alt.bottomM) * APP.WORLD_Y_PER_METER;
-        const midWorldY = ((alt.topM + alt.bottomM) / 2) * APP.WORLD_Y_PER_METER;
+        const exag = applyExag(alt);
+        const depthScale = Math.abs(alt.topM - alt.bottomM) * APP.WORLD_Y_PER_METER * exag;
+        const midWorldY = ((alt.topM + alt.bottomM) / 2) * APP.WORLD_Y_PER_METER * exag;
         APP.volumeRenderer.meshPlanar.scale.set(scaleX, scaleZ, depthScale || APP.VOLUME_SCALE.y);
         APP.volumeRenderer.meshPlanar.position.y = midWorldY;
     }
