@@ -243,7 +243,7 @@
             "./src/ui/TooltipDispatcher.js":                 "./src/ui/TooltipDispatcher.js?v=1",
             "./src/ui/providers/TrackingTooltipProvider.js": "./src/ui/providers/TrackingTooltipProvider.js?v=1",
             "./src/ui/providers/S111TooltipProvider.js":     "./src/ui/providers/S111TooltipProvider.js?v=1",
-            "./src/ui/panels/RemoteDataPanel.js":            "./src/ui/panels/RemoteDataPanel.js?v=9",
+            "./src/ui/panels/RemoteDataPanel.js":            "./src/ui/panels/RemoteDataPanel.js?v=10",
             "./src/data/adapters/ProtocolAdapter.js":        "./src/data/adapters/ProtocolAdapter.js?v=1",
             "./src/data/adapters/ERDDAPAdapter.js":          "./src/data/adapters/ERDDAPAdapter.js?v=2",
             "./src/data/adapters/ERDDAPCanonicalInfo.js":    "./src/data/adapters/ERDDAPCanonicalInfo.js?v=2",
@@ -601,7 +601,11 @@
 
         /** Return the 3D world-space center of a dataset's mesh, or null */
         function _getDataset3DCenter(datasetId) {
-            if (datasetId === projectManager.volumeDatasetId) {
+            // Any VOLUMETRIC_3D dataset (UU-P07 or a streamed volume from
+            // Remote Data Stream) shares the single VolumeRenderer mesh —
+            // match on dataSpec, not the legacy `volumeDatasetId` slot.
+            const ds = projectManager.getDataset(datasetId);
+            if (ds?.dataSpec === DataSpec.VOLUMETRIC_3D) {
                 const m = APP.volumeRenderer?.meshPlanar;
                 return m ? new THREE.Vector3().setFromMatrixPosition(m.matrixWorld) : null;
             }
@@ -631,7 +635,10 @@
 
         /** Return approximate 3D world-space bounding radius of a dataset */
         function _getDataset3DRadius(datasetId) {
-            if (datasetId === projectManager.volumeDatasetId) {
+            // Same rationale as _getDataset3DCenter — any VOLUMETRIC_3D
+            // dataset uses the shared volumeRenderer mesh.
+            const ds = projectManager.getDataset(datasetId);
+            if (ds?.dataSpec === DataSpec.VOLUMETRIC_3D) {
                 const m = APP.volumeRenderer?.meshPlanar;
                 if (!m) return 0.5;
                 return Math.max(m.scale.x, m.scale.y, m.scale.z) * 0.5;
@@ -2676,8 +2683,16 @@
                     log.info('Applied', mode, 'projection texture');
 
                     APP.volumeRenderer.setProjection(mode);
-                    // Set mesh visibility respecting the dataset's current visibility state
-                    const volDataset = projectManager.getDataset(projectManager.volumeDatasetId);
+                    // Set mesh visibility respecting the current volumetric
+                    // dataset's visibility state. Prefer the active dataset
+                    // when it's volumetric (covers streamed NCOM etc.);
+                    // fall back to the auto-loaded UU-P07 so first-paint
+                    // projection toggles before setActiveDataset fires
+                    // still resolve correctly.
+                    const activeDs = projectManager.getActiveDataset?.();
+                    const volDataset = (activeDs?.dataSpec === DataSpec.VOLUMETRIC_3D)
+                        ? activeDs
+                        : projectManager.getDataset(projectManager.volumeDatasetId);
                     const volVisible = volDataset ? volDataset.visualization.visible : true;
                     if (APP.volumeRenderer.meshPlanar) {
                         APP.volumeRenderer.meshPlanar.visible = volVisible && mode === 'planar';
@@ -3625,6 +3640,17 @@
                     APP.volumeRenderer.applyProjectionTexture(APP.currentProjection);
                 }
 
+                // Sync the shared renderer's _datasetVisible flag to the
+                // incoming dataset's own visibility. Multiple volumetric
+                // datasets can coexist now, and the VISIBILITY_CHANGED
+                // handler only syncs the renderer when the toggled dataset
+                // is currently active — so toggles that landed on a
+                // different volumetric while this one was inactive must
+                // apply now that it's activating.
+                if (APP.volumeRenderer.setDatasetVisible) {
+                    APP.volumeRenderer.setDatasetVisible(dataset.visualization?.visible !== false);
+                }
+
                 // Restore this dataset's last-known viewport (Cyprus for
                 // UU-P07; Mediterranean for a streamed NCOM). Without this
                 // the viewport sticks on whoever set it most recently, so
@@ -3768,10 +3794,18 @@
 
             // Listen for dataset visibility changes
             eventBus.on(DatasetEvents.VISIBILITY_CHANGED, ({ datasetId, visible }) => {
-                // Handle UU-P07 Volume visibility
-                if (datasetId === projectManager.volumeDatasetId && APP.volumeRenderer) {
-                    APP.volumeRenderer.setDatasetVisible(visible);
-                    log.info('UU-P07 Volume visibility changed:', visible);
+                // Handle volumetric-dataset visibility (UU-P07 or a streamed
+                // volume from Remote Data Stream). Only sync the shared
+                // VolumeRenderer when the toggled dataset is currently
+                // active — non-active volumetric toggles land on their own
+                // stored flag and apply on the next ACTIVE_DATASET_CHANGED
+                // swap via _swapVolumeTexturesForDataset.
+                const volDs = projectManager.getDataset(datasetId);
+                if (volDs?.dataSpec === DataSpec.VOLUMETRIC_3D && APP.volumeRenderer) {
+                    if (projectManager.activeDatasetId === datasetId) {
+                        APP.volumeRenderer.setDatasetVisible(visible);
+                    }
+                    log.info(`Volume visibility changed (${volDs.name}):`, visible);
                 }
 
                 // Handle Coastlines visibility
@@ -3925,9 +3959,20 @@
 
             // Listen for dataset render order changes (Outliner drag-and-drop)
             eventBus.on('dataset:render-order', ({ orderedIds }) => {
-                // Map dataset IDs to their Three.js root objects
+                // Map dataset IDs to their Three.js root objects. Every
+                // VOLUMETRIC_3D dataset shares the single volumeRenderer.root,
+                // so map them all — UU-P07 + any streamed volumes — to the
+                // same root. The last one in the ordered tree wins the
+                // renderOrder value (which is fine: only one volumetric is
+                // actively displayed at a time).
                 const idToRoot = {};
-                if (projectManager.volumeDatasetId && APP.volumeRenderer?.root) idToRoot[projectManager.volumeDatasetId] = APP.volumeRenderer.root;
+                if (APP.volumeRenderer?.root) {
+                    for (const ds of projectManager.getAllDatasets()) {
+                        if (ds.dataSpec === DataSpec.VOLUMETRIC_3D) {
+                            idToRoot[ds.id] = APP.volumeRenderer.root;
+                        }
+                    }
+                }
                 if (projectManager.coastlineDatasetId && APP.coastlineRenderer?.root) idToRoot[projectManager.coastlineDatasetId] = APP.coastlineRenderer.root;
                 if (APP.coastlineHDDatasetId && APP.coastlineTileRenderer?.root) idToRoot[APP.coastlineHDDatasetId] = APP.coastlineTileRenderer.root;
                 if (projectManager.gebcoDatasetId && APP.demRendererGEBCO?.root) idToRoot[projectManager.gebcoDatasetId] = APP.demRendererGEBCO.root;

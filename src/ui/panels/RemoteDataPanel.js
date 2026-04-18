@@ -2015,7 +2015,16 @@ export class RemoteDataPanel {
 
         if (APP.projectManager) {
             APP.projectManager.addDataset(dataset);
-            APP.projectManager.volumeDatasetId = dataset.id;
+            // Do NOT reassign projectManager.volumeDatasetId — that slot is
+            // the canonical pointer to the auto-loaded UU-P07 volume and is
+            // used by five handlers in prism-app.html (go-to-layer center +
+            // radius, setProjection visibility check, VISIBILITY_CHANGED
+            // routing, dataset render-order map) as the identity test for
+            // "the" primary volumetric dataset. With per-dataset textures
+            // (S5), every streamed volumetric dataset coexists with UU-P07;
+            // they're distinguished by dataSpec === VOLUMETRIC_3D, not by
+            // this legacy ID slot. Hijacking it made those five handlers
+            // misfire on UU-P07 after a stream — the "Spakman strike".
             // setActiveDataset fires ACTIVE_DATASET_CHANGED → the prism-app
             // handler swaps planar + spherical textures into VolumeRenderer,
             // re-scales the mesh for this dataset's depth bounds, and
