@@ -128,6 +128,13 @@ export const DEFAULT_MENUS = {
             { id: 'window-reset', label: 'Reset Layout', action: 'window:reset-layout' },
         ],
     },
+    // Examples menu (S8.1): between Windows and About. Triggers the full
+    // dataset-group hydration on demand — minimal boot + opt-in expansion.
+    examples: {
+        id: 'examples',
+        label: 'Examples',
+        items: [{ id: 'examples-all-datasets', label: 'All dataset types', action: 'examples:all-datasets' }],
+    },
     about: {
         id: 'about',
         label: 'About',
@@ -136,7 +143,7 @@ export const DEFAULT_MENUS = {
             { type: 'separator' },
             { id: 'documentation', label: 'Documentation', action: 'about:docs' },
             { id: 'tutorials', label: 'Tutorials', action: 'about:tutorials' },
-            { id: 'examples', label: 'Example Projects', action: 'about:examples' },
+            { id: 'example-projects', label: 'Example Projects', action: 'about:examples' },
             { type: 'separator' },
             { id: 'github', label: 'GitHub Repository', action: 'about:github' },
             { id: 'report-issue', label: 'Report Issue...', action: 'about:report-issue' },
@@ -202,7 +209,7 @@ export class MenuBar {
         this.element.className = 'prism-menubar';
 
         const menus = this.options.menus;
-        const menuOrder = ['logo', 'file', 'edit', 'create', 'windows', 'about'];
+        const menuOrder = ['logo', 'file', 'edit', 'create', 'windows', 'examples', 'about'];
 
         for (const menuId of menuOrder) {
             const menu = menus[menuId];

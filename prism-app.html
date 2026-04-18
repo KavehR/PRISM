@@ -251,7 +251,8 @@
             "./src/data/loaders/ERDDAPStreamLoader.js":      "./src/data/loaders/ERDDAPStreamLoader.js?v=4",
             "./src/rendering/renderers/S111Renderer.js":      "./src/rendering/renderers/S111Renderer.js?v=2",
             "./src/rendering/renderers/CoastlineRenderer.js":       "./src/rendering/renderers/CoastlineRenderer.js?v=2",
-            "./src/rendering/renderers/CoastlineTileRenderer.js":   "./src/rendering/renderers/CoastlineTileRenderer.js?v=2"
+            "./src/rendering/renderers/CoastlineTileRenderer.js":   "./src/rendering/renderers/CoastlineTileRenderer.js?v=2",
+            "./src/ui/components/MenuBar.js":                  "./src/ui/components/MenuBar.js?v=2"
         }
     }
     </script>
@@ -490,6 +491,24 @@
         // ====================================================================
         // INITIALIZATION
         // ====================================================================
+        // ── AUTOLOAD_MODE (S8.1) ────────────────────────────────────────────
+        // Controls how many dataset groups auto-load on startup. Quickly
+        // iterate on a specific bug (e.g. Spakman shader kill) without
+        // waiting for 100+ IHO files + 10 TS stations + Yelkouan CSV.
+        //
+        //   'minimal' (DEFAULT): Coastlines + GEBCO_2024 + UU-P07 only.
+        //     Everything else is loadable on-demand via the Examples menu.
+        //   'full': Full auto-load — matches the pre-S8.1 behaviour. Use
+        //     for broad Playwright coverage (pass ?autoload=full).
+        //   'none': Skip every auto-load (existing `?autoload=false` path).
+        const _urlParamsAutoload = new URLSearchParams(window.location.search);
+        const _autoloadRaw = _urlParamsAutoload.get('autoload');
+        const AUTOLOAD_MODE =
+            _autoloadRaw === 'full' ? 'full' :
+            (_autoloadRaw === 'false' || _autoloadRaw === 'none') ? 'none' :
+            'minimal';
+        APP.autoloadMode = AUTOLOAD_MODE;
+
         async function initialize() {
             try {
                 splash.setProgress(10, 'Loading Three.js...');
@@ -543,16 +562,27 @@
 
                 // Initialize Yelkouan Tracking components
                 splash.setProgress(96, 'Loading DEM renderers...');
-                await initDEMRenderers();
+                // S8.1: pass autoload mode so DEM init can skip VGG in
+                // minimal mode (GEBCO_2024 stays — it's a core layer).
+                await initDEMRenderers(AUTOLOAD_MODE);
                 await sleep(100);
 
-                splash.setProgress(97, 'Loading tracking data...');
-                await initTrackingRenderer();
+                // S8.1: tracking renderer init + CSV load + Yelkouan dataset
+                // registration all skipped in minimal mode. Examples menu →
+                // "All dataset types" kicks them in on demand.
+                if (AUTOLOAD_MODE === 'full') {
+                    splash.setProgress(97, 'Loading tracking data...');
+                    await initTrackingRenderer();
+                    await sleep(100);
+                } else {
+                    log.info('AUTOLOAD_MODE=' + AUTOLOAD_MODE + ': skipping tracking renderer');
+                }
                 // M9: Unified tooltip dispatcher — single mousemove, single raycaster
+                // Register regardless of AUTOLOAD_MODE so the dispatcher is
+                // wired for any datasets loaded on-demand later.
                 APP.tooltipDispatcher = new TooltipDispatcher(APP, 'prism-tooltip');
                 APP.tooltipDispatcher.register(createS111TooltipProvider(APP, s111Renderer));
                 APP.tooltipDispatcher.register(createTrackingTooltipProvider(APP));
-                await sleep(100);
 
                 splash.setProgress(98, 'Setting up timeline...');
                 initTimelineComponents();
@@ -563,9 +593,13 @@
                 }
                 await sleep(100);
 
-                splash.setProgress(99, 'Creating Yelkouan datasets...');
-                createYelkouanDatasets();
-                await sleep(100);
+                if (AUTOLOAD_MODE === 'full') {
+                    splash.setProgress(99, 'Creating Yelkouan datasets...');
+                    createYelkouanDatasets();
+                    await sleep(100);
+                } else {
+                    log.info('AUTOLOAD_MODE=' + AUTOLOAD_MODE + ': skipping Yelkouan datasets');
+                }
 
                 // Setup project event listeners
                 initProjectEventListeners();
@@ -583,29 +617,80 @@
 
                 log.info('PRISM Application initialized');
 
-                // ── Auto-load datasets from config (skip with ?autoload=false) ──
-                const _urlParams = new URLSearchParams(window.location.search);
-                const _autoloadEnabled = _urlParams.get('autoload') !== 'false';
-                if (_autoloadEnabled) {
+                // ── Auto-load datasets (S8.1: AUTOLOAD_MODE-gated) ───────
+                // 'none'    → skip everything (useful for bare-init tests)
+                // 'minimal' → Coastlines + GEBCO + UU-P07 only.
+                //             IHO / TS skipped; load via Examples menu.
+                // 'full'    → honour autoload.json fully (legacy behaviour).
+                if (AUTOLOAD_MODE !== 'none') {
                     let _autoloadCfg = {};
                     try {
                         const _cfgRes = await fetch('data/autoload.json');
                         if (_cfgRes.ok) _autoloadCfg = await _cfgRes.json();
                     } catch (e) { log.warn('autoload.json not found, using defaults'); }
+                    APP._autoloadCfg = _autoloadCfg;
 
                     if (_autoloadCfg.volume?.enabled !== false) {
                         await autoLoadTestData(_autoloadCfg.volume?.path);
                     }
-                    if (_autoloadCfg.iho?.enabled !== false) {
-                        await _ensureIHOShaders();
-                        await autoLoadIHO(_autoloadCfg.iho);
-                    }
-                    if (_autoloadCfg.tropicalSignals?.enabled !== false) {
-                        await tsRenderer.autoLoad(_autoloadCfg.tropicalSignals);
+                    if (AUTOLOAD_MODE === 'full') {
+                        if (_autoloadCfg.iho?.enabled !== false) {
+                            await _ensureIHOShaders();
+                            await autoLoadIHO(_autoloadCfg.iho);
+                        }
+                        if (_autoloadCfg.tropicalSignals?.enabled !== false) {
+                            await tsRenderer.autoLoad(_autoloadCfg.tropicalSignals);
+                        }
+                    } else {
+                        log.info('AUTOLOAD_MODE=minimal: IHO + TS skipped (Examples menu to load on demand)');
                     }
                 } else {
-                    log.info('Auto-load disabled via ?autoload=false');
+                    log.info('Auto-load disabled via ?autoload=none|false');
                 }
+
+                // Expose a "load everything" entry point for the Examples
+                // menu + any code that needs to hydrate the scene from
+                // minimal → full on demand. Idempotent: re-entries fall
+                // through the per-group guards above.
+                APP.loadAllDatasetTypes = async function loadAllDatasetTypes() {
+                    if (APP._fullLoadInProgress) return;
+                    APP._fullLoadInProgress = true;
+                    try {
+                        log.info('Examples → All dataset types: hydrating full scene...');
+                        APP.loading.show('Loading all dataset types...');
+                        const cfg = APP._autoloadCfg || {};
+
+                        if (!APP.trackingRenderer) {
+                            await initTrackingRenderer();
+                            createYelkouanDatasets();
+                        }
+                        if (!APP.demRendererVGG || !APP.demRendererVGG.metadata) {
+                            await _initVggDemRenderer();
+                        }
+                        if (!APP._ihoAutoLoaded) {
+                            await _ensureIHOShaders();
+                            await autoLoadIHO(cfg.iho || {
+                                basePath: 'data/IHO/converted/',
+                            });
+                            APP._ihoAutoLoaded = true;
+                        }
+                        if (!APP._tsAutoLoaded) {
+                            await tsRenderer.autoLoad(cfg.tropicalSignals || {});
+                            APP._tsAutoLoaded = true;
+                        }
+                        log.info('Examples → All dataset types: done');
+                    } catch (err) {
+                        log.error('Examples full-load failed:', err);
+                        PrismDialog.show({
+                            title: 'Load Failed',
+                            message: err.message || 'Failed to load all dataset types.',
+                            buttons: [{ label: 'OK', value: null, primary: true }],
+                        });
+                    } finally {
+                        APP.loading.hide();
+                        APP._fullLoadInProgress = false;
+                    }
+                };
 
                 splash.setProgress(100, 'Ready!');
                 await sleep(300);
@@ -3062,6 +3147,15 @@
                     projectManager.redo();
                     break;
 
+                case 'examples:all-datasets':
+                    // S8.1: hydrate minimal boot → full dataset set on demand.
+                    if (typeof APP.loadAllDatasetTypes === 'function') {
+                        APP.loadAllDatasetTypes();
+                    } else {
+                        log.warn('loadAllDatasetTypes not wired yet');
+                    }
+                    break;
+
                 default:
                     log.debug('Unhandled action:', action);
             }
@@ -3308,7 +3402,7 @@
             }
         }
 
-        async function initDEMRenderers() {
+        async function initDEMRenderers(mode) {
             // Coordinate scale to align DEM/Tracking with VolumeRenderer coordinates
             const coordinateScale = 1 / 1024;
 
@@ -3360,49 +3454,13 @@
                 APP.demRendererGEBCO.planeMesh.frustumCulled = false;
             }
 
-            // Create vgg_smooth_Oct16 DEM renderer
-            APP.demRendererVGG = new DEMTileRenderer(APP.scene, {
-                planeSize: 1024,
-                tileSize: 256,
-                initialZoom: 3,
-                folder: 'data/vgg_smooth_Oct16_tile_lz4',
-                coordinateScale: coordinateScale
-            });
-            APP.demRendererVGG.init(APP.camera);
-
-            // Load VGG metadata
-            try {
-                await APP.demRendererVGG.loadMetadata('data/vgg_smooth_Oct16_metadata.json');
-                // Override rescaleY for scaled coordinates
-                APP.demRendererVGG.settings.rescaleY = 0.005;
-                APP.demRendererVGG.planeMaterial.uniforms.rescaleY.value = 0.005;
-                APP.demRendererVGG.settings.sphericalRescaleY = 0.000005;
-                APP.demRendererVGG._baseRescaleY = 0.005;
-                APP.demRendererVGG._baseSphericalRescaleY = 0.000005;
-
-                // Center on Cyprus area — VGG tiles go up to zoom 7 (not 8 like GEBCO)
-                APP.demRendererVGG.centerOnLatLon(34.5, 33.0, 7);
-                APP.demRendererVGG._userZoom = 7;
-                // Hide mesh until first onDEMTilesRendered (prevents Firefox position jump)
-                if (APP.demRendererVGG.planeMesh) APP.demRendererVGG.planeMesh.visible = false;
-
-                // Apply alignment offset for consistency with GEBCO
-                // Half-pixel compensation in both directions
-                APP.demRendererVGG.setAlignmentOffset(-1, -1);
-
-                log.info('vgg_smooth_Oct16 DEM metadata loaded and centered on Cyprus');
-            } catch (error) {
-                log.warn('Failed to load vgg_smooth_Oct16 metadata:', error.message);
-            }
-
-            // Wire callback to reset mesh position after tiles finish rendering
-            APP.demRendererVGG.onTilesRendered = onDEMTilesRendered;
-
-            // Initially hide VGG renderer (outliner eyes start closed) and disable frustum culling
-            APP.demRendererVGG._datasetVisible = false;
-            APP.demRendererVGG.setVisible(false);
-            if (APP.demRendererVGG.planeMesh) {
-                APP.demRendererVGG.planeMesh.frustumCulled = false;
+            // S8.1: VGG (SWOT - VGGA 2025) loaded only in 'full' mode.
+            // Moved to _initVggDemRenderer below so the Examples menu can
+            // pull it in on demand.
+            if (mode === 'full') {
+                await _initVggDemRenderer(coordinateScale);
+            } else {
+                log.info('AUTOLOAD_MODE=' + mode + ': skipping VGG DEM renderer');
             }
 
             // Position DEM renderers to align with current viewport
@@ -3418,6 +3476,54 @@
             if (APP.demRendererVGG) APP.demRendererVGG.camera = APP.camera;
 
             log.info('DEM renderers initialized');
+        }
+
+        /**
+         * S8.1: factored VGG DEM init so Examples → "All dataset types" can
+         * add SWOT VGGA on demand after a minimal boot. Safe to call more
+         * than once — subsequent calls no-op when the renderer already
+         * carries loaded metadata.
+         */
+        async function _initVggDemRenderer(coordinateScale) {
+            if (APP.demRendererVGG?.metadata) return;
+            const scale = coordinateScale ?? (1 / 1024);
+
+            APP.demRendererVGG = new DEMTileRenderer(APP.scene, {
+                planeSize: 1024,
+                tileSize: 256,
+                initialZoom: 3,
+                folder: 'data/vgg_smooth_Oct16_tile_lz4',
+                coordinateScale: scale,
+            });
+            APP.demRendererVGG.init(APP.camera);
+
+            try {
+                await APP.demRendererVGG.loadMetadata('data/vgg_smooth_Oct16_metadata.json');
+                APP.demRendererVGG.settings.rescaleY = 0.005;
+                APP.demRendererVGG.planeMaterial.uniforms.rescaleY.value = 0.005;
+                APP.demRendererVGG.settings.sphericalRescaleY = 0.000005;
+                APP.demRendererVGG._baseRescaleY = 0.005;
+                APP.demRendererVGG._baseSphericalRescaleY = 0.000005;
+
+                APP.demRendererVGG.centerOnLatLon(34.5, 33.0, 7);
+                APP.demRendererVGG._userZoom = 7;
+                if (APP.demRendererVGG.planeMesh) APP.demRendererVGG.planeMesh.visible = false;
+
+                APP.demRendererVGG.setAlignmentOffset(-1, -1);
+
+                log.info('vgg_smooth_Oct16 DEM metadata loaded and centered on Cyprus');
+            } catch (error) {
+                log.warn('Failed to load vgg_smooth_Oct16 metadata:', error.message);
+            }
+
+            APP.demRendererVGG.onTilesRendered = onDEMTilesRendered;
+            APP.demRendererVGG._datasetVisible = false;
+            APP.demRendererVGG.setVisible(false);
+            if (APP.demRendererVGG.planeMesh) APP.demRendererVGG.planeMesh.frustumCulled = false;
+
+            const glCtx = APP.renderer?.getContext();
+            if (glCtx) APP.demRendererVGG.setGLContext(glCtx);
+            APP.demRendererVGG.camera = APP.camera;
         }
 
         /**
