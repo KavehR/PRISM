@@ -83,26 +83,57 @@ export class ViewportManager {
 
     /**
      * Set viewport from geographic bounds. Resets fractional offsets.
+     *
+     * The viewport covers every world-grid cell that OVERLAPS the
+     * requested [lonMin, lonMax] × [latMin, latMax] rectangle. We can't
+     * use `lonToX(lonMax) - lonToX(lonMin)` as the size because
+     * `lonToX` uses Math.floor — when `lonMax` falls mid-cell (e.g. 36.70°
+     * on a 0.5° grid), the east-most cell containing 36.70° is dropped,
+     * visually shifting any streamed texture westward by up to a cell.
+     * Use a fractional-index formulation with Math.ceil on the upper
+     * bound so mid-cell uppers still include their containing cell, but
+     * exact-boundary uppers (e.g. 37.00°) don't overshoot into the next
+     * cell.
      */
     setViewportFromGeo(lonMin, lonMax, latMin, latMax) {
         this.fractionalOffsetX = 0.0;
         this.fractionalOffsetY = 0.0;
         this._zoomCenter = null; // new viewport resets zoom center
 
-        const x0 = this.lonToX(lonMin);
-        const x1 = this.lonToX(lonMax);
-        const yTop = this.latToY(latMax);
-        const yBottom = this.latToY(latMin);
-        const xMin = Math.min(x0, x1);
-        const xMax = Math.max(x0, x1);
-        const yMin = Math.min(yTop, yBottom);
-        const yMax = Math.max(yTop, yBottom);
+        const {
+            lonMin: dataLonMin,
+            lonMax: dataLonMax,
+            latMin: dataLatMin,
+            latMax: dataLatMax,
+        } = this.APP.DATA_EXTENTS;
+        const lonRangeFull = dataLonMax - dataLonMin || 1;
+        const latRangeFull = dataLatMax - dataLatMin || 1;
+        const W = this.APP.WORLD_SIZE.x;
+        const H = this.APP.WORLD_SIZE.y;
+
+        const xf0 = ((lonMin - dataLonMin) / lonRangeFull) * W;
+        const xf1 = ((lonMax - dataLonMin) / lonRangeFull) * W;
+        const yfTop = ((dataLatMax - latMax) / latRangeFull) * H;
+        const yfBottom = ((dataLatMax - latMin) / latRangeFull) * H;
+        const xfMin = Math.min(xf0, xf1);
+        const xfMax = Math.max(xf0, xf1);
+        const yfMin = Math.min(yfTop, yfBottom);
+        const yfMax = Math.max(yfTop, yfBottom);
+
+        // Clamp to valid grid indices and derive inclusive-cell coverage.
+        // Math.ceil on the upper bound + subtraction gives the count of cells
+        // that overlap the requested region — mid-cell uppers gain one over
+        // plain subtraction, boundary uppers stay aligned.
+        const xMin = Math.max(0, Math.floor(xfMin));
+        const xMaxExcl = Math.min(W, Math.ceil(xfMax));
+        const yMin = Math.max(0, Math.floor(yfMin));
+        const yMaxExcl = Math.min(H, Math.ceil(yfMax));
 
         this.sourceRegion.offsetX = xMin;
         this.sourceRegion.offsetY = yMin;
         this.sourceRegion.offsetZ = 0;
-        this.sourceRegion.sizeX = Math.max(1, xMax - xMin);
-        this.sourceRegion.sizeY = Math.max(1, yMax - yMin);
+        this.sourceRegion.sizeX = Math.max(1, xMaxExcl - xMin);
+        this.sourceRegion.sizeY = Math.max(1, yMaxExcl - yMin);
         this.sourceRegion.sizeZ = this.APP.WORLD_SIZE.z;
 
         this.viewportSize.x = this.sourceRegion.sizeX;
