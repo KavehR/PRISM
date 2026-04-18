@@ -11,9 +11,14 @@ import { createLogger } from '../utils/Logger.js';
 
 const log = createLogger('LayerSync');
 
-/** Y positions for DEM layers */
-const GEBCO_Y = 0.251;
-const VGG_Y = 0.252; // just above GEBCO, both above volume top (0.25)
+/** Y positions for DEM layers — S8 sea-level datum.
+ * GEBCO/VGG are bathymetric DEMs whose elevation texture displaces
+ * vertices up (land) or down (ocean). Baseline sits at Y=0 (sea level)
+ * so the displacement renders above/below sea level naturally. A tiny
+ * positive offset keeps the mesh out of z-fight with the volume top. */
+const _baseMetersY = (APP) => (APP?.metersToWorldY ? APP.metersToWorldY(0) : 0);
+const _gebcoMetersY = (APP) => (APP?.metersToWorldY ? APP.metersToWorldY(0.5) : 0.251);
+const _vggMetersY = (APP) => (APP?.metersToWorldY ? APP.metersToWorldY(1.0) : 0.252);
 
 export class LayerSync {
     /**
@@ -92,7 +97,7 @@ export class LayerSync {
             viewportCenterLat,
             viewportCenterLon,
             centerChanged,
-            GEBCO_Y
+            _gebcoMetersY(APP)
         );
         this._syncDEM(
             APP.demRendererVGG,
@@ -103,7 +108,7 @@ export class LayerSync {
             viewportCenterLat,
             viewportCenterLon,
             centerChanged,
-            VGG_Y
+            _vggMetersY(APP)
         );
 
         if (centerChanged) {

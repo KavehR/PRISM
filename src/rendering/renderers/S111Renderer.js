@@ -129,8 +129,12 @@ export class S111Renderer {
         const lats = new Float32Array(nLat);
         for (let c = 0; c < nLon; c++) lons[c] = west + (c / Math.max(nLon - 1, 1)) * (east - west);
         for (let r = 0; r < nLat; r++) lats[r] = south + (r / Math.max(nLat - 1, 1)) * (north - south);
-        // Match coastline surface Y (volume top = 0.25, coastlines at 0.251)
-        const yLayer = self._app.coastlineRenderer?.planarYOffset ?? 0.251;
+        // S8 sea-level datum: park S-111 arrow grid at sea level + 2 m
+        // (one meter above the coastlines for draw order). Fall back to
+        // the coastline Y if the datum helper isn't available.
+        const yLayer = self._app.metersToWorldY
+            ? self._app.metersToWorldY(2)
+            : (self._app.coastlineRenderer?.planarYOffset ?? 0.251);
 
         const count = nLon * nLat;
         const TRAIL_SEGS = 4; // number of fading trail segments behind each arrow

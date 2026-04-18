@@ -451,11 +451,13 @@ export class ClippingManager {
         }
 
         // ── Per-dataset depth slider range ──────────────────────────────
-        // Read bounds.depth, normalize ordering ([min, max] regardless of
-        // whether the source carries it shallow-first or deep-first), then
-        // reconfigure both depth sliders. Live values are clamped to the
-        // new range so a UU-P07 → NCOM switch doesn't leave the slider
-        // pointing at 2000 km on a 0–5 km axis.
+        // S8: `bounds.depth` is signed altitude in METRES, ordered
+        // [topAltM, bottomAltM]. The slider UI still works in positive km
+        // depth ("Top Depth (km)" / "Bottom Depth (km)"), so convert on the
+        // way in: depth_km = -altitude_m / 1000. UU-P07's [5000, -2815000]
+        // → slider range [-5, 2815]. NCOM's [0, -5000] → slider range
+        // [0, 5]. Ordering is normalised to [min, max] so the slider
+        // doesn't flip regardless of how the source authored its array.
         const depthArr = dataset?.dataMetadata?.bounds?.depth;
         if (
             Array.isArray(depthArr) &&
@@ -463,8 +465,10 @@ export class ClippingManager {
             Number.isFinite(depthArr[0]) &&
             Number.isFinite(depthArr[1])
         ) {
-            const minD = Math.min(depthArr[0], depthArr[1]);
-            const maxD = Math.max(depthArr[0], depthArr[1]);
+            const depth0Km = -depthArr[0] / 1000;
+            const depth1Km = -depthArr[1] / 1000;
+            const minD = Math.min(depth0Km, depth1Km);
+            const maxD = Math.max(depth0Km, depth1Km);
             this._activeDepthRange = { min: minD, max: maxD };
 
             const clip = this.APP.clipping;

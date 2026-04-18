@@ -83,12 +83,16 @@ export class CornerLabels {
             scaleX = scaleZ * geoAR;
         }
 
-        // Follow the active mesh's Y extent (world Y == local Z after the
-        // PI/2 X-rotation). ViewportManager.updateMeshScale writes per-dataset
-        // depth scaling there, so reading the mesh keeps corner labels aligned
-        // with whichever volumetric dataset is currently active.
-        const meshZ = APP.volumeRenderer?.meshPlanar?.scale?.z;
-        const topY = (typeof meshZ === 'number' ? meshZ : APP.VOLUME_SCALE.y) / 2;
+        // Follow the active mesh's top Y (world-space). Since Operation
+        // Sea Level Datum (S8), the mesh is centered at a non-zero Y
+        // position (midAlt * WORLD_Y_PER_METER) so the top is at
+        // position.y + scale.z/2 (scale.z is the altitude-range in world
+        // units). For UU-P07, top ≈ 0 (sea level); for NCOM ≈ 0 (sea
+        // level again — both are bounded by sea level on top).
+        const mesh = APP.volumeRenderer?.meshPlanar;
+        const meshZ = mesh?.scale?.z;
+        const meshPosY = mesh?.position?.y ?? 0;
+        const topY = (typeof meshZ === 'number' ? meshZ : APP.VOLUME_SCALE.y) / 2 + meshPosY;
 
         APP.cornerLabels.forEach((label) => {
             const c = label.userData.corner;

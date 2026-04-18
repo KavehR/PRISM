@@ -174,7 +174,8 @@ export class AppInitializer {
         }
         APP.coastlineRenderer.init(APP.camera);
         APP.coastlineRenderer.setMeshScale(APP.VOLUME_SCALE.x, APP.VOLUME_SCALE.z);
-        APP.coastlineRenderer.setPlanarYOffset(0.251);
+        // S8 sea-level datum: sea level + 1 m z-fighting offset.
+        APP.coastlineRenderer.setPlanarYOffset(APP.metersToWorldY?.(1) ?? 0.251);
         APP.coastlineRenderer.setVisible(true);
     }
 
@@ -273,7 +274,9 @@ export class AppInitializer {
         const path = trackDs.dataSource?.path || 'data/tracking.csv';
 
         const { TrackingRenderer } = await import('../rendering/renderers/TrackingRenderer.js');
-        APP.trackingRenderer = new TrackingRenderer(APP.scene, { yOffset: 0.252 });
+        APP.trackingRenderer = new TrackingRenderer(APP.scene, {
+            yOffset: APP.metersToWorldY?.(3) ?? 0.252,
+        });
         APP.trackingRenderer.init();
         try {
             const loaded = await APP.trackingRenderer.loadData(basePath + path);

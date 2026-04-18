@@ -212,14 +212,20 @@ export class TSRenderer {
         const sceneX = (normX - 0.5) * msX;
         const sceneZ = (normY - 0.5) * msZ;
 
-        const volY = app.VOLUME_SCALE?.y || 0.5;
-        const baseHeight = ((st.meta.station.seafloorDepth || 20.9) / 2815000) * volY;
-        const colHeight = baseHeight * st.heightExag;
+        // S8 sea-level datum: water column spans from sea level (Y=0) down
+        // to -seafloorDepth metres. heightExag multiplies the world-Y span
+        // for visibility (the real seafloor at 20 m is a fraction of a
+        // pixel otherwise). Column CENTER = mid-altitude * k = -seaFloorM/2.
+        const seafloorDepthM = st.meta.station.seafloorDepth || 20.9;
+        const colHeight = seafloorDepthM * (app.WORLD_Y_PER_METER || 0.5 / 6_000_000) * st.heightExag;
+        const midAltM = -seafloorDepthM / 2;
+        const colCenterY =
+            (app.metersToWorldY ? app.metersToWorldY(midAltM) : (midAltM * 0.5) / 6_000_000) * st.heightExag;
         const colWidth = 0.008;
 
         st.mesh.rotation.x = Math.PI / 2;
         st.mesh.scale.set(colWidth, colWidth, colHeight);
-        st.mesh.position.set(sceneX, 0.251 - colHeight / 2, sceneZ);
+        st.mesh.position.set(sceneX, colCenterY, sceneZ);
     }
 
     updatePositions() {

@@ -1889,16 +1889,22 @@ export class RemoteDataPanel {
         const latMin = this._extentValues?.lat?.min ?? this._extents.lat.min;
         const latMax = this._extentValues?.lat?.max ?? this._extents.lat.max;
 
-        // Depth bounds — normalize to km so ViewportManager._depthScaleForActiveDataset
-        // can compare against UU-P07's 2820 km reference. ERDDAP depth axes
-        // commonly carry units of 'm' (NCOM, HYCOM) which would be 1000×
-        // too large if compared directly.
+        // Depth bounds — convert to signed altitude in METRES (Operation Sea
+        // Level Datum, S8). ERDDAP depth axes are positive-downward (standard
+        // oceanographic convention); altitude is positive-upward, so
+        // altitude = -depth. Units in the source file may be metres (NCOM,
+        // HYCOM) or already kilometres; normalise to metres before flipping
+        // sign so ViewportManager places the mesh correctly against the
+        // sea-level datum.
         const depthUnits = (this._canonicalInfo?.axes?.depth?.units || '').toLowerCase().trim();
         const depthMinRaw = this._extentValues?.depth?.min ?? this._extents.depth?.min ?? 0;
         const depthMaxRaw = this._extentValues?.depth?.max ?? this._extents.depth?.max ?? 0;
-        const mToKm = depthUnits === 'm' || depthUnits === 'meters' || depthUnits === 'meter' ? 1 / 1000 : 1;
-        const depthMinKm = depthMinRaw * mToKm;
-        const depthMaxKm = depthMaxRaw * mToKm;
+        const kmToM = depthUnits === 'km' || depthUnits === 'kilometers' || depthUnits === 'kilometer' ? 1000 : 1;
+        // Altitude convention: top = shallowest (most negative depth flipped
+        // → largest altitude); bottom = deepest (most positive depth flipped
+        // → most negative altitude).
+        const topAltM = -Math.min(depthMinRaw, depthMaxRaw) * kmToM;
+        const bottomAltM = -Math.max(depthMinRaw, depthMaxRaw) * kmToM;
 
         const dataset = new Dataset({
             name: `${ds.title || ds.id} — ${param.longName || param.id}`,
@@ -1918,8 +1924,9 @@ export class RemoteDataPanel {
                 bounds: {
                     lon: [lonMin, lonMax],
                     lat: [latMin, latMax],
-                    // Always km — ViewportManager treats bounds.depth range as km.
-                    depth: [depthMinKm, depthMaxKm],
+                    // Signed altitude in METRES, [topAltM, bottomAltM].
+                    // For NCOM's 0..5 km depth: [0, -5000]. S8 convention.
+                    depth: [topAltM, bottomAltM],
                 },
                 valueRange: { min: range[0], max: range[1] },
                 unit: param.units || '',

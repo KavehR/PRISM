@@ -177,14 +177,18 @@ export class ViewportManager {
     // ====================================================================
 
     /**
-     * Scale volume mesh based on viewport geographic aspect ratio.
+     * Scale + position the volume mesh so its altitude range sits in the
+     * world's new sea-level-anchored Y axis (Operation Sea Level Datum, S8).
      *
-     * Depth axis (world Y after the mesh's PI/2 X-rotation, passed as the
-     * third arg of scale.set() = local Z) is derived from the active
-     * dataset's dataMetadata.bounds.depth range — UU-P07's ~2820 km spans
-     * APP.VOLUME_SCALE.y by convention; every other volumetric dataset gets
-     * a proportional slice. NCOM's 0–5 km Mediterranean subset renders as a
-     * thin surface slab instead of being stretched across Earth's mantle.
+     * The X/Z scale still derives from the viewport's geographic aspect
+     * ratio (unchanged). The mesh's depth axis (local Z, world Y after
+     * the PI/2 X-rotation) AND its world-Y position now both derive from
+     * the active dataset's `dataMetadata.bounds.depth = [topAltM, bottomAltM]`:
+     *   scale-on-depth-axis = |topAlt - bottomAlt| * WORLD_Y_PER_METER
+     *   position.y          = midAlt               * WORLD_Y_PER_METER
+     * so the mesh's top lands at Y=topAlt*k and bottom at Y=bottomAlt*k.
+     * UU-P07 ([5000, -2815000] m) sits almost entirely below Y=0 with its
+     * top at ~Y=0; NCOM ([0, -5000] m) is a thin slab hugging Y=0.
      */
     updateMeshScale() {
         const APP = this.APP;
@@ -208,40 +212,53 @@ export class ViewportManager {
             scaleX = scaleZ * geoAspectRatio;
         }
 
-        APP.volumeRenderer.meshPlanar.scale.set(scaleX, scaleZ, this._depthScaleForActiveDataset());
+        const alt = this._depthAltBoundsForActiveDataset();
+        const depthScale = Math.abs(alt.topM - alt.bottomM) * APP.WORLD_Y_PER_METER;
+        const midWorldY = ((alt.topM + alt.bottomM) / 2) * APP.WORLD_Y_PER_METER;
+
+        APP.volumeRenderer.meshPlanar.scale.set(scaleX, scaleZ, depthScale || APP.VOLUME_SCALE.y);
+        APP.volumeRenderer.meshPlanar.position.y = midWorldY;
     }
 
     /**
-     * Compute the mesh's local-Z scale (world-Y after rotation) based on
-     * the active dataset's bounds.depth. Falls back to APP.VOLUME_SCALE.y
-     * — UU-P07's reference depth — when no active dataset has depth bounds.
+     * Resolve the active dataset's signed altitude bounds in metres.
+     * `dataMetadata.bounds.depth` is authored as [topAltM, bottomAltM]
+     * where positive = above sea level and negative = below.
      *
-     * @returns {number}
+     * Falls back to a UU-P07-shaped default ([5000, -2815000]) so the
+     * mesh always renders something reasonable during startup before
+     * `setActiveDataset` fires.
+     *
+     * @returns {{topM:number, bottomM:number}}
      * @private
      */
-    _depthScaleForActiveDataset() {
+    _depthAltBoundsForActiveDataset() {
         const APP = this.APP;
-        const fallback = APP.VOLUME_SCALE.y;
         const pm = APP.projectManager;
+        const fallback = { topM: 5000, bottomM: -2_815_000 };
         if (!pm) return fallback;
 
-        // Prefer the currently active dataset; fall back to the registered
-        // volume dataset so initialisation paths (before setActiveDataset)
-        // still scale correctly.
         const ds =
             (pm.activeDatasetId && pm.getDataset(pm.activeDatasetId)) ||
             (pm.volumeDatasetId && pm.getDataset(pm.volumeDatasetId)) ||
             null;
         const depth = ds?.dataMetadata?.bounds?.depth;
         if (!Array.isArray(depth) || depth.length !== 2) return fallback;
+        if (!Number.isFinite(depth[0]) || !Number.isFinite(depth[1])) return fallback;
 
-        const dsRange = Math.abs(depth[1] - depth[0]);
-        if (!(dsRange > 0)) return fallback;
+        return { topM: depth[0], bottomM: depth[1] };
+    }
 
-        // Reference range: UU-P07 spans MAX_DEPTH_KM (2815.5) + ~5 km surface
-        // pad. Any dataset with a shorter depth range shrinks proportionally.
-        const referenceRange = APP.REFERENCE_DEPTH_KM || 2820;
-        return fallback * (dsRange / referenceRange);
+    /**
+     * @deprecated S8: kept as a thin wrapper so any lingering caller still
+     * resolves to the post-altitude scale. Prefer `updateMeshScale()` which
+     * now handles both scale and position in one pass.
+     */
+    _depthScaleForActiveDataset() {
+        const APP = this.APP;
+        const alt = this._depthAltBoundsForActiveDataset();
+        const span = Math.abs(alt.topM - alt.bottomM) * APP.WORLD_Y_PER_METER;
+        return span || APP.VOLUME_SCALE.y;
     }
 
     // ====================================================================
