@@ -145,28 +145,36 @@ export class ERDDAPCanonicalInfo {
                 continue;
             }
 
-            // Attribute line inside a variable block:  Attributes > s > <varName>
-            if (
-                stack.length >= 3 &&
-                stack[0] === 'Attributes' &&
-                stack[1] === 's'
-            ) {
-                const varName = stack[2];
-                const attr = this._parseAttrLine(line);
-                if (attr) {
-                    if (!result.variables[varName]) result.variables[varName] = {};
-                    result.variables[varName][attr.name] = attr.value;
-                }
-                continue;
-            }
-            // Attribute line inside NC_GLOBAL
-            if (
-                stack.length >= 2 &&
-                stack[0] === 'Attributes' &&
-                stack[1] === 'NC_GLOBAL'
-            ) {
+            // Identify the current containing block.
+            //
+            // ERDDAP emits two DAS layouts in the wild:
+            //   (A) `Attributes { <varName> { ... } NC_GLOBAL { ... } }`       ← NCOM, most gridded datasets
+            //   (B) `Attributes { s { <varName> { ... } } NC_GLOBAL { ... } }` ← DAP2 DDS-style, some tabledap
+            // We accept both. NC_GLOBAL is always 1 level under Attributes; any
+            // other direct or s-wrapped child is a variable block.
+            if (stack.length < 2 || stack[0] !== 'Attributes') continue;
+            const parent = stack[stack.length - 1];
+
+            if (parent === 'NC_GLOBAL') {
                 const attr = this._parseAttrLine(line);
                 if (attr) result.global[attr.name] = attr.value;
+                continue;
+            }
+            if (parent === 's' || parent === 'Attributes') {
+                // Attribute line sits directly in a wrapper — skip (no var context).
+                continue;
+            }
+            // Must be a variable block (layout A: depth 2, or layout B: depth 3 under `s`).
+            const inVariableBlock =
+                stack.length === 2 ||
+                (stack.length === 3 && stack[1] === 's');
+            if (!inVariableBlock) continue;
+
+            const varName = parent;
+            const attr = this._parseAttrLine(line);
+            if (attr) {
+                if (!result.variables[varName]) result.variables[varName] = {};
+                result.variables[varName][attr.name] = attr.value;
             }
         }
 
@@ -187,6 +195,17 @@ export class ERDDAPCanonicalInfo {
                 ascending,
                 units: typeof attrs.units === 'string' ? attrs.units : null,
             };
+        }
+
+        // Observability: parsing returning zero axes almost always means the
+        // DAS layout was unrecognized, not that the dataset has no coords.
+        // Cascades silently into broken depth units, lat-flip, empty-bracket
+        // date dialogs. Surface it.
+        if (Object.keys(result.axes).length === 0) {
+            log.warn(
+                `DAS parse yielded 0 coordinate axes (${Object.keys(result.variables).length} variables seen). ` +
+                    `Downstream code will use .info fallback extents without unit/ordering info.`
+            );
         }
 
         return result;

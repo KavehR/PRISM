@@ -243,10 +243,10 @@
             "./src/ui/TooltipDispatcher.js":                 "./src/ui/TooltipDispatcher.js?v=1",
             "./src/ui/providers/TrackingTooltipProvider.js": "./src/ui/providers/TrackingTooltipProvider.js?v=1",
             "./src/ui/providers/S111TooltipProvider.js":     "./src/ui/providers/S111TooltipProvider.js?v=1",
-            "./src/ui/panels/RemoteDataPanel.js":            "./src/ui/panels/RemoteDataPanel.js?v=7",
+            "./src/ui/panels/RemoteDataPanel.js":            "./src/ui/panels/RemoteDataPanel.js?v=8",
             "./src/data/adapters/ProtocolAdapter.js":        "./src/data/adapters/ProtocolAdapter.js?v=1",
             "./src/data/adapters/ERDDAPAdapter.js":          "./src/data/adapters/ERDDAPAdapter.js?v=2",
-            "./src/data/adapters/ERDDAPCanonicalInfo.js":    "./src/data/adapters/ERDDAPCanonicalInfo.js?v=1",
+            "./src/data/adapters/ERDDAPCanonicalInfo.js":    "./src/data/adapters/ERDDAPCanonicalInfo.js?v=2",
             "./src/data/loaders/ERDDAPLoader.js":            "./src/data/loaders/ERDDAPLoader.js?v=2",
             "./src/data/loaders/ERDDAPStreamLoader.js":      "./src/data/loaders/ERDDAPStreamLoader.js?v=4"
         }
@@ -1924,6 +1924,13 @@
                 volumeDataset.setVolumeData(viewportManager.worldData, APP.volumeRenderer.volumeTexture);
                 volumeDataset.setSphericalVolumeTexture(APP.volumeRenderer.sphericalTexture);
 
+                // Remember Spakman's initial viewport (Cyprus) so the
+                // active-switch handler can restore it after the user
+                // streams a dataset that retargets the viewport elsewhere.
+                // Plain lon/lat tuple — read by _swapVolumeTexturesForDataset
+                // in the event handler.
+                volumeDataset._viewportGeo = { lon: [29, 37], lat: [32, 37] };
+
                 // Add to project
                 projectManager.addDataset(volumeDataset);
                 projectManager.volumeDatasetId = volumeDataset.id;
@@ -3584,9 +3591,26 @@
                 if (APP.volumeRenderer.applyProjectionTexture && APP.currentProjection) {
                     APP.volumeRenderer.applyProjectionTexture(APP.currentProjection);
                 }
-                // Re-scale the mesh for the incoming dataset's depth bounds —
-                // Spakman's 2820 km mantle vs. NCOM's 5 km sea-surface slab.
+
+                // Restore this dataset's last-known viewport (Cyprus for
+                // UU-P07; Mediterranean for a streamed NCOM). Without this
+                // the viewport sticks on whoever set it most recently, so
+                // switching back to Spakman after streaming NCOM rendered
+                // Spakman's texture through NCOM's tiny Mediterranean lens.
+                // `_viewportGeo` is written at dataset-creation time in
+                // autoLoadTestData + RemoteDataPanel._finalizeStream.
+                const vg = dataset._viewportGeo;
+                if (vg?.lon && vg?.lat && APP.viewportManager?.setViewportFromGeo) {
+                    APP.viewportManager.setViewportFromGeo(vg.lon[0], vg.lon[1], vg.lat[0], vg.lat[1]);
+                }
+
+                // Re-scale the mesh for the incoming dataset's depth bounds
+                // (and the just-restored sourceRegion for lon/lat).
                 APP.viewportManager?.updateMeshScale?.();
+
+                // Nudge the layer-sync chain so coastlines + DEM tiles track
+                // the restored viewport the same way they follow an import.
+                if (typeof updateCoastlines === 'function') updateCoastlines();
                 updateCornerLabels();
             };
 

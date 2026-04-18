@@ -478,6 +478,13 @@ export class RemoteDataPanel {
 
             // Extents: prefer canonical actual_range; fall back to .info extents.
             this._extents = this._mergeExtents(this._adapter.getExtents(), canonical);
+
+            // Prefill the ROI with the caller's current viewport so the first
+            // stream can target whatever region the user is already looking at
+            // (e.g. Cyprus for UU-P07). Derived from viewportManager's source
+            // region via xToLon/yToLat — same math updateMeshScale uses.
+            this._viewportRoi = this._deriveViewportRoi();
+
             this._buildExtentSliders();
             this._buildTimeControls();
             this._updateVoxelEstimate();
@@ -592,9 +599,94 @@ export class RemoteDataPanel {
 
         this._extentValues = {};
 
-        if (ext.lat) this._addExtentRow(this._extentsContainer, 'Latitude', 'lat', ext.lat.min, ext.lat.max, '\u00b0');
-        if (ext.lon) this._addExtentRow(this._extentsContainer, 'Longitude', 'lon', ext.lon.min, ext.lon.max, '\u00b0');
-        if (ext.depth) this._addExtentRow(this._extentsContainer, 'Depth', 'depth', ext.depth.min, ext.depth.max, 'm');
+        // Prefill lat/lon with the current viewport ROI (clipped to the
+        // dataset's native extents). Depth stays at full extent — the user
+        // picks a depth range independently of the 2D viewport. When the
+        // viewport isn't available (e.g. headless boot), initMin/initMax
+        // fall through to the dataset's full extent.
+        const roiLat = this._clipRoi(this._viewportRoi?.lat, ext.lat);
+        const roiLon = this._clipRoi(this._viewportRoi?.lon, ext.lon);
+
+        // Auto-tune default strides based on ROI fraction of the full extent.
+        // A tiny ROI (Cyprus ≈5° × 5°) deserves stride=1 (full res) so the
+        // user doesn't get a coarse texture by default; a wide ROI keeps the
+        // existing defaults (lat:4, lon:4). Hook runs BEFORE _addExtentRow
+        // reads this._strides[key] for the stride-input initial value.
+        this._autoTuneStrides(roiLat, ext.lat, 'lat');
+        this._autoTuneStrides(roiLon, ext.lon, 'lon');
+
+        if (ext.lat) {
+            this._addExtentRow(
+                this._extentsContainer,
+                'Latitude',
+                'lat',
+                ext.lat.min,
+                ext.lat.max,
+                '\u00b0',
+                roiLat ? { initMin: roiLat[0], initMax: roiLat[1] } : null
+            );
+        }
+        if (ext.lon) {
+            this._addExtentRow(
+                this._extentsContainer,
+                'Longitude',
+                'lon',
+                ext.lon.min,
+                ext.lon.max,
+                '\u00b0',
+                roiLon ? { initMin: roiLon[0], initMax: roiLon[1] } : null
+            );
+        }
+        if (ext.depth) {
+            this._addExtentRow(this._extentsContainer, 'Depth', 'depth', ext.depth.min, ext.depth.max, 'm', null);
+        }
+    }
+
+    /**
+     * Read the caller's current viewport geographic bounds. Returns
+     * `{ lon: [min,max], lat: [min,max] }` or null if the viewport isn't
+     * available (e.g. panel opened before init completes).
+     * @private
+     */
+    _deriveViewportRoi() {
+        const vm = window.APP?.viewportManager;
+        if (!vm?.sourceRegion || typeof vm.xToLon !== 'function') return null;
+        const sr = vm.sourceRegion;
+        if (!Number.isFinite(sr.sizeX) || !Number.isFinite(sr.sizeY)) return null;
+        // Match updateMeshScale's convention: yToLat(offsetY) is the MAX lat.
+        const lonMin = vm.xToLon(sr.offsetX);
+        const lonMax = vm.xToLon(sr.offsetX + sr.sizeX - 1);
+        const latMax = vm.yToLat(sr.offsetY);
+        const latMin = vm.yToLat(sr.offsetY + sr.sizeY - 1);
+        if (![lonMin, lonMax, latMin, latMax].every(Number.isFinite)) return null;
+        return { lon: [lonMin, lonMax], lat: [latMin, latMax] };
+    }
+
+    /** Clip an ROI tuple to the dataset's extent; null if no overlap. */
+    _clipRoi(roi, ext) {
+        if (!roi || !ext) return null;
+        const lo = Math.max(ext.min, Math.min(roi[0], roi[1]));
+        const hi = Math.min(ext.max, Math.max(roi[0], roi[1]));
+        if (hi <= lo) return null; // no overlap — let user pick from full extent
+        return [lo, hi];
+    }
+
+    /**
+     * Lower the default stride for a given axis when the ROI covers a small
+     * fraction of the full extent. Rationale: the "4 4 1" defaults target a
+     * full-world NCOM subset; requesting Cyprus at stride=4 would produce a
+     * ~10×10 voxel slab which loses all fine structure. When the ROI is
+     * <25% of the extent, we drop to stride=1 for that axis.
+     * @private
+     */
+    _autoTuneStrides(roi, ext, key) {
+        if (!roi || !ext) return;
+        const roiSpan = Math.abs(roi[1] - roi[0]);
+        const extSpan = Math.abs(ext.max - ext.min);
+        if (extSpan <= 0) return;
+        if (roiSpan / extSpan < 0.25) {
+            this._strides[key] = 1;
+        }
     }
 
     /**
@@ -607,8 +699,10 @@ export class RemoteDataPanel {
      *
      * @private
      */
-    _addExtentRow(parent, label, key, extentMin, extentMax, unit) {
-        this._extentValues[key] = { min: extentMin, max: extentMax };
+    _addExtentRow(parent, label, key, extentMin, extentMax, unit, initial) {
+        const initMin = Number.isFinite(initial?.initMin) ? initial.initMin : extentMin;
+        const initMax = Number.isFinite(initial?.initMax) ? initial.initMax : extentMax;
+        this._extentValues[key] = { min: initMin, max: initMax };
 
         const row = document.createElement('div');
         row.className = 'rds-extent-row';
@@ -652,8 +746,8 @@ export class RemoteDataPanel {
             s.max = String(extentMax);
             s.step = String(step);
         }
-        minSlider.value = String(extentMin);
-        maxSlider.value = String(extentMax);
+        minSlider.value = String(initMin);
+        maxSlider.value = String(initMax);
         sliderWrap.appendChild(track);
         sliderWrap.appendChild(rangeFill);
         sliderWrap.appendChild(minSlider);
@@ -860,7 +954,12 @@ export class RemoteDataPanel {
             return isNaN(d.getTime()) ? '' : d.toISOString().slice(0, 10);
         };
 
-        const startDate = parseTime(ext.time.min);
+        // Default to a SINGLE INSTANT at the dataset's latest available date.
+        // The full time range is usually years (NCOM: 2010–2013, ~8000
+        // timesteps) and requesting a single frame is almost always what the
+        // user wants for the first stream. Dragging the handles on the
+        // density graph exposes the full range when needed.
+        const startDate = parseTime(ext.time.max);
         const endDate = parseTime(ext.time.max);
 
         // Bounds for date validation (HTML5 min/max + explicit out-of-range warning).
@@ -1066,19 +1165,8 @@ export class RemoteDataPanel {
         const d = this._timeDensity;
         if (!widget) return;
 
-        const minVal = this._timeStart?.input.value;
-        const maxVal = this._timeEnd?.input.value;
-        if (!minVal || !maxVal) {
-            widget.minHandle.style.left = '0%';
-            widget.maxHandle.style.left = '100%';
-            widget.leftOverlay.style.width = '0%';
-            widget.rightOverlay.style.left = '100%';
-            widget.rightOverlay.style.width = '0%';
-            return;
-        }
-
-        // When density data isn't loaded yet, fall back to the extent bounds
-        // so the handles still anchor in reasonable positions.
+        // Need a valid time range to map dates → percent. When density data
+        // hasn't loaded yet, fall back to the extent bounds.
         let tMin, tMax;
         if (d) {
             tMin = d.tMin;
@@ -1088,20 +1176,31 @@ export class RemoteDataPanel {
             tMin = ext ? new Date(ext.min).getTime() : NaN;
             tMax = ext ? new Date(ext.max).getTime() : NaN;
         }
-        if (!Number.isFinite(tMin) || !Number.isFinite(tMax) || tMax <= tMin) return;
+        if (!Number.isFinite(tMin) || !Number.isFinite(tMax) || tMax <= tMin) {
+            widget.minHandle.style.left = '0%';
+            widget.maxHandle.style.left = '100%';
+            widget.leftOverlay.style.width = '0%';
+            widget.rightOverlay.style.left = '100%';
+            widget.rightOverlay.style.width = '0%';
+            return;
+        }
 
-        const tStart = new Date(minVal + 'T00:00:00Z').getTime();
-        const tEnd = new Date(maxVal + 'T23:59:59Z').getTime();
+        // Compute each handle independently. An unset date defaults its handle
+        // to the corresponding extreme so the OTHER handle still redraws at
+        // its correct position. The old early-return on empty-input blanked
+        // BOTH handles when only one side was set, which hid the effect of a
+        // right-handle drag until a subsequent left-handle drag forced a full
+        // redraw.
         const span = tMax - tMin;
-        const pctMin = Math.max(0, Math.min(1, (tStart - tMin) / span));
-        const pctMax = Math.max(0, Math.min(1, (tEnd - tMin) / span));
+        const minVal = this._timeStart?.input.value;
+        const maxVal = this._timeEnd?.input.value;
+        const pctMin = minVal ? Math.max(0, Math.min(1, (new Date(minVal + 'T00:00:00Z').getTime() - tMin) / span)) : 0;
+        const pctMax = maxVal ? Math.max(0, Math.min(1, (new Date(maxVal + 'T23:59:59Z').getTime() - tMin) / span)) : 1;
 
         widget.minHandle.style.left = (pctMin * 100).toFixed(3) + '%';
         widget.maxHandle.style.left = (pctMax * 100).toFixed(3) + '%';
 
-        // Overlays: shade the portions OUTSIDE the [min, max] selection so
-        // the included window stands out. Left overlay spans [0, minHandle];
-        // right overlay spans [maxHandle, 100].
+        // Overlays shade the portions OUTSIDE the [min, max] selection.
         widget.leftOverlay.style.width = (pctMin * 100).toFixed(3) + '%';
         widget.rightOverlay.style.left = (pctMax * 100).toFixed(3) + '%';
         widget.rightOverlay.style.width = ((1 - pctMax) * 100).toFixed(3) + '%';
@@ -1213,6 +1312,14 @@ export class RemoteDataPanel {
         const check = () => {
             const v = input.value;
             if (!v) {
+                lastGood = v;
+                return;
+            }
+            // Skip validation entirely when bounds are unknown (canonical .das
+            // parse miss). The old path produced "outside [, ]. Reverting to ."
+            // dialogs that reverted good dates to empty. Let the server reject
+            // downstream if the range is truly invalid.
+            if (!minBound || !maxBound) {
                 lastGood = v;
                 return;
             }
@@ -1398,12 +1505,26 @@ export class RemoteDataPanel {
             // NOTE: no setVolumeTexture() here — the active dataset keeps rendering
             // untouched. The texture stays detached until _finalizeStream().
 
-            this._streamState = { texture, array, nLon, nLat, nDepth, dimsLocked: false };
-
             // Axis storage ordering from canonical .das (defaults to ascending).
             const axes = this._canonicalInfo?.axes || {};
             const latAscending = axes.lat ? axes.lat.ascending : true;
             const lonAscending = axes.lon ? axes.lon.ascending : true;
+
+            // latAscending → server returns row 0 = south (min lat). PRISM's
+            // volume mesh expects row 0 = north (texture v=0 at the mesh's
+            // northern edge per CoastlineRenderer/S-111 convention). When the
+            // source is ascending we flip rows on write in _ingestSlice; see
+            // the loop there for the reversal. Stored on streamState so the
+            // ingest callback can read it without re-walking canonical info.
+            this._streamState = {
+                texture,
+                array,
+                nLon,
+                nLat,
+                nDepth,
+                dimsLocked: false,
+                latAscending,
+            };
 
             // ── Per-slice ingest ──
             await loader.stream({
@@ -1529,11 +1650,32 @@ export class RemoteDataPanel {
         const hi = range ? range[1] : 30;
         const span = hi - lo > 1e-9 ? hi - lo : 1;
         const writeLen = Math.min(values.length, sliceSize);
-        for (let i = 0; i < writeLen; i++) {
-            const v = values[i];
-            // Clamp to [0,1]; outside-range values just saturate.
-            const t = (v - lo) / span;
-            array[offset + i] = t < 0 ? 0 : t > 1 ? 1 : t;
+
+        // Row orientation. ERDDAP ascending-lat datasets (NCOM, HYCOM) return
+        // row 0 = min lat (south). The PRISM volume mesh convention places
+        // texture v=0 at the mesh's north edge (matches the
+        // `normY = (latMax - lat) / latRange` inversion used by the planar
+        // coastline + S-111 renderers). Flip rows on write to align.
+        // Descending sources already start with row 0 = north; write linearly.
+        const flipRows = !!this._streamState.latAscending;
+        if (flipRows) {
+            for (let row = 0; row < nLat; row++) {
+                const srcRow = nLat - 1 - row;
+                const srcBase = srcRow * nLon;
+                const dstBase = row * nLon;
+                const rowEnd = Math.min(nLon, writeLen - srcBase);
+                for (let col = 0; col < rowEnd; col++) {
+                    const v = values[srcBase + col];
+                    const t = (v - lo) / span;
+                    array[offset + dstBase + col] = t < 0 ? 0 : t > 1 ? 1 : t;
+                }
+            }
+        } else {
+            for (let i = 0; i < writeLen; i++) {
+                const v = values[i];
+                const t = (v - lo) / span;
+                array[offset + i] = t < 0 ? 0 : t > 1 ? 1 : t;
+            }
         }
 
         // Texture is detached, so needsUpdate is harmless — leaves it ready
@@ -1630,6 +1772,12 @@ export class RemoteDataPanel {
         if (sphericalTex && typeof dataset.setSphericalVolumeTexture === 'function') {
             dataset.setSphericalVolumeTexture(sphericalTex);
         }
+
+        // Remember the streamed dataset's viewport so that switching back
+        // to it later (after e.g. activating UU-P07 in between) restores
+        // the correct lon/lat window without the user having to re-stream.
+        // Read by _swapVolumeTexturesForDataset in prism-app.html.
+        dataset._viewportGeo = { lon: [lonMin, lonMax], lat: [latMin, latMax] };
 
         // Reposition the planar viewport + mesh onto the streamed dataset's
         // geographic bounds so it aligns with coastlines/DEM (per Session 2
