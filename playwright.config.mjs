@@ -10,7 +10,11 @@ export default defineConfig({
     fullyParallel: true,
     forbidOnly: isCI,
     retries: isCI ? 1 : 0,
-    workers: isCI ? 2 : 3,
+    // Local default: 6 workers. 64 GB RAM / 24 logical cores on this box
+    // absorb 6 × chrome-headless-shell (≈100–500 MB each) with ~10 GB
+    // peak headroom. The PostToolUse watchdog still reaps orphans after
+    // every Bash tool call — parallel *commands* remain banned.
+    workers: isCI ? 2 : 6,
     timeout: 60000,
 
     reporter: [
