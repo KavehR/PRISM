@@ -248,7 +248,7 @@
             "./src/data/adapters/ERDDAPAdapter.js":          "./src/data/adapters/ERDDAPAdapter.js?v=2",
             "./src/data/adapters/ERDDAPCanonicalInfo.js":    "./src/data/adapters/ERDDAPCanonicalInfo.js?v=2",
             "./src/data/loaders/ERDDAPLoader.js":            "./src/data/loaders/ERDDAPLoader.js?v=2",
-            "./src/data/loaders/ERDDAPStreamLoader.js":      "./src/data/loaders/ERDDAPStreamLoader.js?v=4",
+            "./src/data/loaders/ERDDAPStreamLoader.js":      "./src/data/loaders/ERDDAPStreamLoader.js?v=5",
             "./src/rendering/renderers/S111Renderer.js":      "./src/rendering/renderers/S111Renderer.js?v=2",
             "./src/rendering/renderers/CoastlineRenderer.js":       "./src/rendering/renderers/CoastlineRenderer.js?v=2",
             "./src/rendering/renderers/CoastlineTileRenderer.js":   "./src/rendering/renderers/CoastlineTileRenderer.js?v=2",
@@ -278,6 +278,7 @@
         import { HistoryPanel } from './src/ui/panels/HistoryPanel.js';
         import { OutlinerPanel } from './src/ui/panels/OutlinerPanel.js';
         import { RemoteDataPanel, RemoteDataEvents } from './src/ui/panels/RemoteDataPanel.js';
+        import { ERDDAPStreamLoader } from './src/data/loaders/ERDDAPStreamLoader.js';
         import { SpinoffPanel } from './src/ui/panels/SpinoffPanel.js';
         import { DataImportPanel } from './src/ui/panels/DataImportPanel.js';
         import { DataAnalysisPanel } from './src/ui/panels/DataAnalysisPanel.js';
@@ -508,6 +509,14 @@
             (_autoloadRaw === 'false' || _autoloadRaw === 'none') ? 'none' :
             'minimal';
         APP.autoloadMode = AUTOLOAD_MODE;
+
+        // Fixture-replay switch: ?fixture=<key> replays recorded ERDDAP
+        // responses from data/fixtures/<key>/ without touching the network.
+        // Use `tools/record_ncom_fixture.html` to capture a fresh set.
+        const _fixtureKeyUrl = _urlParamsAutoload.get('fixture');
+        if (_fixtureKeyUrl) {
+            ERDDAPStreamLoader.enableFixture(_fixtureKeyUrl);
+        }
 
         async function initialize() {
             try {

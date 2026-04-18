@@ -39,12 +39,94 @@ function _encodeGriddapBrackets(url) {
     return url.replace(/\[/g, '%5B').replace(/\]/g, '%5D');
 }
 
+// ─────────────────────────────────────────────────────────────────────────
+// Fixture replay (S8.1 — offline debug harness)
+//
+// When `?fixture=<key>` is present in the page URL (or
+// `ERDDAPStreamLoader.enableFixture(key)` is called manually), griddap
+// fetches check a local manifest `data/fixtures/<key>/manifest.json` first
+// and, on a URL hit, return the recorded response instead of hitting the
+// remote server. This lets us replay the exact Spakman-kills-itself repro
+// against a captured NCOM Cyprus query without waiting on NCEI.
+//
+// Manifest shape:
+//   { "entries": [ { "url": "<full griddap URL>", "file": "<relative path>" }, ... ] }
+// Each response file is plain JSON captured from a real ERDDAP response.
+// ─────────────────────────────────────────────────────────────────────────
+
+const _FIXTURE_CACHE = new Map(); // url → parsed JSON (loaded lazily)
+let _fixtureManifest = null;       // { key, entries: [{url, file}] }
+let _fixtureKey = null;
+
+async function _loadFixtureManifest(key) {
+    if (_fixtureManifest && _fixtureKey === key) return _fixtureManifest;
+    const base = `data/fixtures/${encodeURIComponent(key)}/`;
+    try {
+        const res = await fetch(base + 'manifest.json');
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const manifest = await res.json();
+        _fixtureManifest = { key, base, entries: manifest.entries || [] };
+        _fixtureKey = key;
+        log.info(`Fixture "${key}" loaded — ${_fixtureManifest.entries.length} entries`);
+        return _fixtureManifest;
+    } catch (err) {
+        log.warn(`Fixture "${key}" manifest missing or unreadable (${err.message}); falling through to network`);
+        _fixtureManifest = { key, base, entries: [] };
+        _fixtureKey = key;
+        return _fixtureManifest;
+    }
+}
+
+async function _fixtureLookup(url) {
+    if (!_fixtureKey) return null;
+    const manifest = await _loadFixtureManifest(_fixtureKey);
+    // Exact match against recorded URLs (already-encoded form).
+    const hit = manifest.entries.find((e) => e.url === url);
+    if (!hit) return null;
+    if (_FIXTURE_CACHE.has(url)) return _FIXTURE_CACHE.get(url);
+    const fileUrl = manifest.base + hit.file;
+    const res = await fetch(fileUrl);
+    if (!res.ok) {
+        log.warn(`Fixture file ${hit.file} missing for ${url}`);
+        return null;
+    }
+    const json = await res.json();
+    _FIXTURE_CACHE.set(url, json);
+    return json;
+}
+
+function _makeFixtureResponse(json) {
+    return new Response(JSON.stringify(json), {
+        status: 200,
+        statusText: 'OK (fixture)',
+        headers: { 'Content-Type': 'application/json; charset=utf-8' },
+    });
+}
+
 export class ERDDAPStreamLoader {
     constructor(options = {}) {
         this.requestDelayMs = options.requestDelayMs ?? DEFAULT_REQUEST_DELAY_MS;
         this.maxRetries = options.maxRetries ?? DEFAULT_MAX_RETRIES;
         this.backoffBaseMs = options.backoffBaseMs ?? DEFAULT_BACKOFF_BASE_MS;
         this._abortController = null;
+    }
+
+    /**
+     * Enable fixture replay for subsequent fetches. `key` selects a folder
+     * under `data/fixtures/`. Pass null to disable.
+     */
+    static enableFixture(key) {
+        if (_fixtureKey !== key) {
+            _fixtureManifest = null;
+            _FIXTURE_CACHE.clear();
+        }
+        _fixtureKey = key || null;
+        log.info(`Fixture replay: ${_fixtureKey || 'DISABLED'}`);
+    }
+
+    /** True if the loader is currently replaying from a fixture. */
+    static isFixtureActive() {
+        return _fixtureKey != null;
     }
 
     /** Cancel any in-flight fetch + sleep. */
@@ -83,6 +165,17 @@ export class ERDDAPStreamLoader {
         const base = serverUrl.replace(/\/$/, '');
         const url = `${base}/griddap/${datasetId}.json?${encodeURIComponent(dimName)}`;
         log.info(`Fetching coordinate: ${dimName}`);
+
+        // Fixture replay short-circuit — return the recorded JSON before
+        // touching the network. Only active when enableFixture(key) has been
+        // called (typically from prism-app's ?fixture=<key> URL param).
+        if (_fixtureKey) {
+            const fixtureJson = await _fixtureLookup(url);
+            if (fixtureJson) {
+                const rows = fixtureJson?.table?.rows || [];
+                return rows.map((r) => (typeof r[0] === 'string' ? r[0] : Number(r[0])));
+            }
+        }
 
         let res;
         try {
@@ -351,6 +444,12 @@ export class ERDDAPStreamLoader {
      * @private
      */
     async _fetchWithRetry(url, signal) {
+        // Fixture replay — return a fake Response wrapping the recorded JSON
+        // before any retry logic runs. Skips throttle + backoff entirely.
+        if (_fixtureKey) {
+            const fixtureJson = await _fixtureLookup(url);
+            if (fixtureJson) return _makeFixtureResponse(fixtureJson);
+        }
         let attempt = 0;
         while (true) {
             if (signal.aborted) {

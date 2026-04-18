@@ -1,0 +1,44 @@
+{
+  "key": "ncom_cyprus",
+  "recordedAt": "2026-04-18T12:18:13.691Z",
+  "params": {
+    "serverUrl": "https://www.ncei.noaa.gov/erddap",
+    "datasetId": "NCOM_Region2_3D_agg",
+    "variable": "water_temp",
+    "timeISO": "2011-10-11T00:00:00Z",
+    "depthValues": [
+      0,
+      2
+    ],
+    "depthIndices": [
+      0,
+      1
+    ],
+    "lonMin": 29.209375,
+    "lonMax": 37.198264,
+    "latMin": 32.160417,
+    "latMax": 37.146528,
+    "latStride": 1,
+    "lonStride": 1,
+    "latAscending": true,
+    "lonAscending": true
+  },
+  "entries": [
+    {
+      "url": "https://www.ncei.noaa.gov/erddap/griddap/NCOM_Region2_3D_agg.json?time",
+      "file": "coord_time.json"
+    },
+    {
+      "url": "https://www.ncei.noaa.gov/erddap/griddap/NCOM_Region2_3D_agg.json?depth",
+      "file": "coord_depth.json"
+    },
+    {
+      "url": "https://www.ncei.noaa.gov/erddap/griddap/NCOM_Region2_3D_agg.json?water_temp%5B(2011-10-11T00:00:00Z):1:(2011-10-11T00:00:00Z)%5D%5B(0):1:(0)%5D%5B(32.160417):1:(37.146528)%5D%5B(29.209375):1:(37.198264)%5D",
+      "file": "slice_000_depth0.json"
+    },
+    {
+      "url": "https://www.ncei.noaa.gov/erddap/griddap/NCOM_Region2_3D_agg.json?water_temp%5B(2011-10-11T00:00:00Z):1:(2011-10-11T00:00:00Z)%5D%5B(2):1:(2)%5D%5B(32.160417):1:(37.146528)%5D%5B(29.209375):1:(37.198264)%5D",
+      "file": "slice_001_depth2.json"
+    }
+  ]
+}
