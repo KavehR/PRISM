@@ -563,19 +563,48 @@ export class DataAnalysisPanel {
                         min: APP._tsMeta?.temperature?.normMin ?? 0,
                         max: APP._tsMeta?.temperature?.normMax ?? 1,
                     },
+                    datasetId: null,
                 };
             }
         }
 
-        // Fall back to main volume
+        // S8.2: iterate every volumetric slot and pick the CLOSEST hit so
+        // clicking on NCOM's thin slab at sea level selects NCOM (not the
+        // Spakman mantle below). Spherical projection only renders the
+        // active slot; in that case iteration collapses to one candidate.
+        return this._raycastVolumeSlots(APP);
+    }
+
+    /**
+     * Iterate every visible volumetric slot's projection-appropriate mesh,
+     * raycast, and return the slot with the closest front-hit. Returns
+     * null if no slot is hit.
+     * @param {Object} APP
+     * @returns {Object|null}
+     * @private
+     */
+    _raycastVolumeSlots(APP) {
+        const slots = APP.volumeRenderer?._datasetSlots;
+        if (!slots || slots.size === 0) return null;
+
         const isSph = APP.currentProjection === 'spherical';
-        const mesh = isSph ? APP.volumeRenderer?.meshSpherical : APP.volumeRenderer?.meshPlanar;
-        if (!mesh?.visible) return null;
-        const tex = APP.volumeRenderer?.volumeTexture;
-        if (!tex?.image?.data) return null;
-        const hits = this._raycaster.intersectObject(mesh, false);
-        if (hits.length < 2) return null;
-        return { mesh, tex, hits, dataType: 'Volume', unitInfo: null };
+        let best = null;
+        let bestDist = Infinity;
+
+        for (const slot of slots.values()) {
+            const mesh = isSph ? slot.meshSpherical : slot.meshPlanar;
+            if (!mesh?.visible) continue;
+            const tex = isSph ? slot.sphericalTex || slot.planarTex : slot.planarTex;
+            if (!tex?.image?.data) continue;
+            const hits = this._raycaster.intersectObject(mesh, false);
+            if (hits.length < 2) continue;
+            if (hits[0].distance < bestDist) {
+                bestDist = hits[0].distance;
+                best = { mesh, tex, hits, dataType: 'Volume', unitInfo: null, datasetId: slot.id };
+            }
+        }
+
+        return best;
     }
 
     _sampleVolumeAtMouse() {
@@ -937,17 +966,18 @@ export class DataAnalysisPanel {
             }
         }
 
-        // Fall back to main volume mesh
-        const isSph = APP.currentProjection === 'spherical';
-        const mesh = isSph ? APP.volumeRenderer?.meshSpherical : APP.volumeRenderer?.meshPlanar;
-        if (!mesh) return;
+        // S8.2: raycast every volumetric slot and pick the closest hit
+        // so the sting pins to the correct slab (NCOM vs Spakman). The
+        // winning slot's id is saved on the sting so re-sampling
+        // (_sampleVolumeAtRay) and coordinate conversion (_posToGeo) can
+        // walk its specific mesh + texture.
+        const found = this._raycastVolumeSlots(APP);
+        if (!found) return;
 
-        const hits = this._raycaster.intersectObject(mesh, false);
-        if (hits.length < 2) return;
-
-        sting.entry = hits[0].point.clone();
-        sting.exit = hits[hits.length - 1].point.clone();
+        sting.entry = found.hits[0].point.clone();
+        sting.exit = found.hits[found.hits.length - 1].point.clone();
         sting.rayDir = new THREE.Vector3().subVectors(sting.exit, sting.entry).normalize();
+        sting.volumeDatasetId = found.datasetId || null;
 
         this._buildStingMeshes(sting);
     }
@@ -1212,7 +1242,13 @@ export class DataAnalysisPanel {
             };
         }
         // Planar: world → local → texture UV → geographic
-        const mesh = APP.volumeRenderer?.meshPlanar;
+        // S8.2: resolve the mesh of the selected sting's own slot so the
+        // label reflects lon/lat relative to that dataset's specific
+        // mesh scale. Falls back to the active slot when no sting is
+        // selected (e.g. hover-mode readouts).
+        const selectedId = this._selectedSting?.volumeDatasetId;
+        const slot = selectedId ? APP.volumeRenderer?._datasetSlots?.get?.(selectedId) : null;
+        const mesh = slot?.meshPlanar || APP.volumeRenderer?.meshPlanar;
         if (!mesh) return { lon: 0, lat: 0, depthKm: 0 };
         mesh.updateWorldMatrix(true, false); // ensure matrix is current during drag
         const inv = this._invMatrix.copy(mesh.matrixWorld).invert();
@@ -1535,8 +1571,29 @@ export class DataAnalysisPanel {
         const APP = this.APP;
         // Use TS mesh/texture if the sting was created on the TS volume
         const isTS = sting?.dataType === 'TS Water Column';
-        const tex = isTS ? APP._tsTexture : APP.volumeRenderer?.volumeTexture;
-        const targetMesh = isTS ? APP._tsMesh : null;
+
+        // S8.2: if the sting was pinned on a specific volumetric slot
+        // (e.g. NCOM when Spakman is also visible), re-sample that
+        // slot's texture + mesh rather than the currently-active slot's.
+        // Falls back to the active slot when volumeDatasetId is missing
+        // (pre-S8.2 sting) or the slot has since been unregistered.
+        let tex,
+            targetMesh = null;
+        if (isTS) {
+            tex = APP._tsTexture;
+            targetMesh = APP._tsMesh;
+        } else if (sting?.volumeDatasetId) {
+            const slot = APP.volumeRenderer?._datasetSlots?.get?.(sting.volumeDatasetId);
+            if (slot) {
+                const isSph = APP.currentProjection === 'spherical';
+                tex = isSph ? slot.sphericalTex || slot.planarTex : slot.planarTex;
+                targetMesh = isSph ? slot.meshSpherical : slot.meshPlanar;
+            } else {
+                tex = APP.volumeRenderer?.volumeTexture;
+            }
+        } else {
+            tex = APP.volumeRenderer?.volumeTexture;
+        }
         if (!tex?.image?.data) return null;
 
         const data = tex.image.data;

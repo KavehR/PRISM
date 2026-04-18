@@ -1967,30 +1967,12 @@ export class RemoteDataPanel {
 
         // Remember the streamed dataset's viewport so that switching back
         // to it later (after e.g. activating UU-P07 in between) restores
-        // the correct lon/lat window without the user having to re-stream.
-        // Read by _swapVolumeTexturesForDataset in prism-app.html.
+        // the correct lon/lat window. Read by _swapVolumeTexturesForDataset
+        // in prism-app.html — which handles the viewport reposition +
+        // layer-sync chain + mesh scale itself.
         dataset._viewportGeo = { lon: [lonMin, lonMax], lat: [latMin, latMax] };
 
-        // Reposition the planar viewport + mesh onto the streamed dataset's
-        // geographic bounds so it aligns with coastlines/DEM (per Session 2
-        // caveat #1). Also nudge the layer-sync chain — coastlines, DEM
-        // tiles, corner labels — so they snap to the new ROI the same way
-        // autoLoadTestData does on the startup path. Mesh scale (including
-        // per-dataset depth) runs inside the ACTIVE_DATASET_CHANGED handler
-        // triggered by setActiveDataset below.
-        if (APP.viewportManager?.setViewportFromGeo) {
-            APP.viewportManager.setViewportFromGeo(lonMin, lonMax, latMin, latMax);
-        }
-        if (APP.layerSync?.updateCoastlines) {
-            APP.layerSync.updateCoastlines();
-        }
-
         if (APP.volumeRenderer?.root) APP.volumeRenderer.root.visible = true;
-        if (APP.volumeRenderer?.meshPlanar) {
-            APP.volumeRenderer.meshPlanar.visible = APP.volumeRenderer.projection === 'planar';
-        }
-        if (APP.volumeRenderer?.setRangeMin) APP.volumeRenderer.setRangeMin(0.0);
-        if (APP.volumeRenderer?.setRangeMax) APP.volumeRenderer.setRangeMax(1.0);
 
         // ── Multi-frame: wire timeline adapter for setProgress(0..1) ─────
         // Single-frame stays single-texture (no timeline). Multi-frame

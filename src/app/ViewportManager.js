@@ -223,7 +223,7 @@ export class ViewportManager {
      */
     updateMeshScale() {
         const APP = this.APP;
-        if (!APP.volumeRenderer || !APP.volumeRenderer.meshPlanar) return;
+        if (!APP.volumeRenderer) return;
 
         const currentLonMin = this.xToLon(this.sourceRegion.offsetX);
         const currentLonMax = this.xToLon(this.sourceRegion.offsetX + this.sourceRegion.sizeX - 1);
@@ -243,10 +243,31 @@ export class ViewportManager {
             scaleX = scaleZ * geoAspectRatio;
         }
 
+        // S8.2 slot pool: every registered volumetric dataset gets its
+        // X/Z scale from the shared viewport aspect, but its local-Z
+        // depth scale + world-Y position from its OWN altBounds. So
+        // Spakman's 2820 km mantle and NCOM's 5 km slab coexist with
+        // accurate sea-level anchoring. Falls back to the active-dataset
+        // path when there are no registered slots yet (e.g. pre-boot).
+        const slots = APP.volumeRenderer._datasetSlots;
+        if (slots && slots.size > 0) {
+            for (const slot of slots.values()) {
+                if (!slot.meshPlanar) continue;
+                const alt = slot.altBounds || this._depthAltBoundsForActiveDataset();
+                const depthScale = Math.abs(alt.topM - alt.bottomM) * APP.WORLD_Y_PER_METER;
+                const midWorldY = ((alt.topM + alt.bottomM) / 2) * APP.WORLD_Y_PER_METER;
+                slot.meshPlanar.scale.set(scaleX, scaleZ, depthScale || APP.VOLUME_SCALE.y);
+                slot.meshPlanar.position.y = midWorldY;
+            }
+            return;
+        }
+
+        // Legacy fallback — pre-S8.2 call sites still expect scaling
+        // through the top-level meshPlanar pointer.
+        if (!APP.volumeRenderer.meshPlanar) return;
         const alt = this._depthAltBoundsForActiveDataset();
         const depthScale = Math.abs(alt.topM - alt.bottomM) * APP.WORLD_Y_PER_METER;
         const midWorldY = ((alt.topM + alt.bottomM) / 2) * APP.WORLD_Y_PER_METER;
-
         APP.volumeRenderer.meshPlanar.scale.set(scaleX, scaleZ, depthScale || APP.VOLUME_SCALE.y);
         APP.volumeRenderer.meshPlanar.position.y = midWorldY;
     }

@@ -165,12 +165,27 @@ export class ClippingManager {
         const APP = this.APP;
         const vals = APP.clipping.values;
 
-        // Volume renderer
+        // Volume renderer — clipping is GLOBAL (broadcast to every slot)
+        // in S8.2: UU-P07 + any streamed NCOM coexist and share the
+        // user's single clipping window. Per-dataset clipping windows
+        // are deferred.
         if (APP.volumeRenderer) {
             const vvals = APP.clipping.enableVolume ? vals : NO_CLIP;
-            [APP.volumeRenderer.materialPlanar, APP.volumeRenderer.materialSpherical].forEach((mat) => {
-                if (mat?.uniforms?.clippingValues) mat.uniforms.clippingValues.value = vvals;
-            });
+            const slots = APP.volumeRenderer._datasetSlots;
+            if (slots && slots.size > 0) {
+                for (const slot of slots.values()) {
+                    [slot.materialPlanar, slot.materialSpherical].forEach((mat) => {
+                        if (mat?.uniforms?.clippingValues) mat.uniforms.clippingValues.value = vvals;
+                    });
+                }
+            } else {
+                // Legacy: renderer still exists but slot pool not yet
+                // populated (bootstrap window). Fall back to top-level
+                // pointers so any stale test harness keeps working.
+                [APP.volumeRenderer.materialPlanar, APP.volumeRenderer.materialSpherical].forEach((mat) => {
+                    if (mat?.uniforms?.clippingValues) mat.uniforms.clippingValues.value = vvals;
+                });
+            }
         }
 
         // DEM renderers — absolute geographic bounds
@@ -245,7 +260,17 @@ export class ClippingManager {
             { id: c.followerId, state: c.stateB },
         ];
         for (const { id, state } of pairs) {
-            if (id === APP.projectManager?.volumeDatasetId && APP.volumeRenderer) {
+            // S8.2: curtain participants may be any VOLUMETRIC_3D slot
+            // (UU-P07, NCOM, etc.) — match the slot directly instead of
+            // the legacy volumeDatasetId identity check.
+            const volumeSlot = APP.volumeRenderer?._datasetSlots?.get?.(id);
+            if (volumeSlot) {
+                const v = APP.clipping.enableVolume ? state.values : NO_CLIP;
+                [volumeSlot.materialPlanar, volumeSlot.materialSpherical].forEach((mat) => {
+                    if (mat?.uniforms?.clippingValues) mat.uniforms.clippingValues.value = v;
+                });
+            } else if (id === APP.projectManager?.volumeDatasetId && APP.volumeRenderer) {
+                // Legacy fallback for pre-slot callers.
                 const v = APP.clipping.enableVolume ? state.values : NO_CLIP;
                 [APP.volumeRenderer.materialPlanar, APP.volumeRenderer.materialSpherical].forEach((mat) => {
                     if (mat?.uniforms?.clippingValues) mat.uniforms.clippingValues.value = v;

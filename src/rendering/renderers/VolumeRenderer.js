@@ -123,40 +123,60 @@ export class VolumeRenderer extends BaseRenderer {
         this.projection = options.projection || ProjectionMode.PLANAR;
 
         /**
-         * Planar mesh
+         * Per-dataset slot pool. Every VOLUMETRIC_3D Dataset owns an entry
+         * here with its own meshes + cloned materials so multiple volumes
+         * coexist (S8.2). Top-level .meshPlanar / .materialPlanar / etc.
+         * below mirror the active slot's fields for legacy compatibility.
+         * @type {Map<string, Object>}
+         */
+        this._datasetSlots = new Map();
+
+        /** Currently active slot id (drives the top-level pointers) */
+        this._activeDatasetId = null;
+
+        /**
+         * Active-slot planar mesh. Re-pointed by setActiveDataset.
          * @type {THREE.Mesh|null}
          */
         this.meshPlanar = null;
 
         /**
-         * Spherical mesh
+         * Active-slot spherical mesh.
          * @type {THREE.Mesh|null}
          */
         this.meshSpherical = null;
 
         /**
-         * Planar material
+         * Active-slot planar material (clone of template).
          * @type {THREE.RawShaderMaterial|null}
          */
         this.materialPlanar = null;
 
         /**
-         * Spherical material
+         * Active-slot spherical material (clone of template).
          * @type {THREE.RawShaderMaterial|null}
          */
         this.materialSpherical = null;
 
         /**
-         * Volume 3D texture (planar viewport subset)
+         * Active-slot planar 3D texture.
          * @type {THREE.Data3DTexture|null}
          */
         this.volumeTexture = null;
 
         /**
-         * Spherical 3D texture (full world data for spherical projection)
+         * Active-slot spherical 3D texture.
          * @type {THREE.Data3DTexture|null}
          */
         this.sphericalTexture = null;
+
+        /** Template materials (never rendered — slots clone from these) */
+        this._templateMaterialPlanar = null;
+        this._templateMaterialSpherical = null;
+
+        /** Shared geometries (one instance, reused by every slot) */
+        this._boxGeometry = null;
+        this._sphereGeometry = null;
 
         /**
          * Gradient color texture
@@ -224,38 +244,26 @@ export class VolumeRenderer extends BaseRenderer {
         this.camera = camera;
         this.initBase();
 
-        // Create geometries
-        const boxGeometry = new THREE.BoxGeometry(1, 1, 1);
-        const sphereGeometry = new THREE.SphereGeometry(1.0, 64, 64);
+        // Create SHARED geometries — reused by every slot's mesh.
+        // Three.js handles internal buffer sharing; one instance is enough.
+        this._boxGeometry = new THREE.BoxGeometry(1, 1, 1);
+        this._sphereGeometry = new THREE.SphereGeometry(1.0, 64, 64);
 
-        // Create materials (shaders will be loaded separately)
+        // Build the TEMPLATE material pair. Slots clone these so each
+        // volumetric dataset carries its own per-slot uniforms (map,
+        // rangeMin/Max, opacity, gradient, steps, etc.) while global
+        // uniforms (clippingValues, sdfClip*) are broadcast to every
+        // slot by ClippingManager + setSDFClipping.
         this.createMaterials();
 
-        // Create meshes
-        this.meshPlanar = new THREE.Mesh(boxGeometry, this.materialPlanar);
-        this.meshPlanar.name = 'volume-planar';
-        // Scale to match world_temp_v7.html: (1.0, 0.5, 0.5)
-        // After rotation, this gives: X=1.0 (width), Z=0.5 (depth), Y=0.5 (height)
-        this.meshPlanar.scale.set(1.0, 0.5, 0.5);
-        // Rotate 90° around X-axis so depth layers (Z) become vertical (Y)
-        // This orients the data as a horizontal slab with depth stacking vertically
-        this.meshPlanar.rotation.x = Math.PI / 2.0;
-        this.meshPlanar.visible = this.projection === ProjectionMode.PLANAR;
+        // Slots own the meshes. No first mesh is created at init() — the
+        // host (autoLoadTestData / _finalizeStream) registers a slot per
+        // dataset, which adds the slot's meshes to the scene.
 
-        this.meshSpherical = new THREE.Mesh(sphereGeometry, this.materialSpherical);
-        this.meshSpherical.name = 'volume-spherical';
-        this.meshSpherical.visible = this.projection === ProjectionMode.SPHERICAL;
-        this.meshSpherical.frustumCulled = false;
-
-        // Add to scene
-        this.addToScene(this.meshPlanar);
-        this.addToScene(this.meshSpherical);
-
-        // Track for disposal
-        this.trackDisposable(boxGeometry);
-        this.trackDisposable(sphereGeometry);
-        this.trackDisposable(this.materialPlanar);
-        this.trackDisposable(this.materialSpherical);
+        this.trackDisposable(this._boxGeometry);
+        this.trackDisposable(this._sphereGeometry);
+        this.trackDisposable(this._templateMaterialPlanar);
+        this.trackDisposable(this._templateMaterialSpherical);
 
         this.state = RendererState.READY;
         log.timeEnd('init');
@@ -307,8 +315,8 @@ export class VolumeRenderer extends BaseRenderer {
             simpleClipPlaneConstant: { value: 0.0 },
         };
 
-        // Planar material with additional uniforms
-        this.materialPlanar = new THREE.RawShaderMaterial({
+        // TEMPLATE planar material — slots clone this.
+        this._templateMaterialPlanar = new THREE.RawShaderMaterial({
             glslVersion: THREE.GLSL3,
             side: THREE.DoubleSide,
             transparent: true,
@@ -322,8 +330,8 @@ export class VolumeRenderer extends BaseRenderer {
             fragmentShader: this.getPlanarFragmentShader(),
         });
 
-        // Spherical material with additional uniforms
-        this.materialSpherical = new THREE.RawShaderMaterial({
+        // TEMPLATE spherical material — slots clone this.
+        this._templateMaterialSpherical = new THREE.RawShaderMaterial({
             glslVersion: THREE.GLSL3,
             side: THREE.DoubleSide,
             transparent: true,
@@ -338,6 +346,242 @@ export class VolumeRenderer extends BaseRenderer {
             vertexShader: this.getSphericalVertexShader(),
             fragmentShader: this.getSphericalFragmentShader(),
         });
+    }
+
+    // ========================================================================
+    // DATASET SLOT POOL (S8.2)
+    // ========================================================================
+
+    /**
+     * Clone a template material so every slot owns independent per-slot
+     * uniforms (map, rangeMin/Max, opacity, gradient, etc.). The default
+     * `.clone()` on RawShaderMaterial shares the uniforms object — we
+     * deep-copy via THREE.UniformsUtils.clone() to break that sharing.
+     * @param {THREE.RawShaderMaterial} template
+     * @returns {THREE.RawShaderMaterial}
+     * @private
+     */
+    _cloneTemplateMaterial(template) {
+        const mat = template.clone();
+        mat.uniforms = THREE.UniformsUtils.clone(template.uniforms);
+        return mat;
+    }
+
+    /**
+     * Register a new volumetric dataset slot. Creates cloned materials
+     * (from the template pair) and meshes (sharing the cached geometries),
+     * adds them to the scene, and stores the slot in _datasetSlots.
+     *
+     * Does NOT activate the slot — call setActiveDataset(id) separately.
+     *
+     * @param {string} datasetId
+     * @param {Object} opts
+     * @param {{topM:number,bottomM:number}} opts.altBounds — signed altitude
+     *   metres for ViewportManager.updateMeshScale
+     * @param {THREE.Data3DTexture} [opts.planarTex]
+     * @param {THREE.Data3DTexture} [opts.sphericalTex]
+     * @param {boolean} [opts.visible=true]
+     * @returns {Object} The created slot
+     */
+    registerDataset(datasetId, opts = {}) {
+        if (!datasetId) {
+            log.warn('registerDataset: missing datasetId');
+            return null;
+        }
+        if (this._datasetSlots.has(datasetId)) {
+            log.warn('registerDataset: slot already exists, replacing:', datasetId);
+            this.unregisterDataset(datasetId);
+        }
+
+        const materialPlanar = this._cloneTemplateMaterial(this._templateMaterialPlanar);
+        const materialSpherical = this._cloneTemplateMaterial(this._templateMaterialSpherical);
+
+        // Propagate current shared state (gradient, raycast mode, trilinear,
+        // etc.) from the active slot into the new slot so the new dataset
+        // picks up the user's current visualization settings on first frame.
+        if (this.gradientTexture) {
+            materialPlanar.uniforms.gradientMap.value = this.gradientTexture;
+            materialSpherical.uniforms.gradientMap.value = this.gradientTexture;
+        }
+
+        // Apply textures
+        if (opts.planarTex) {
+            materialPlanar.uniforms.map.value = opts.planarTex;
+            // Route to spherical too when no separate spherical texture —
+            // mirrors legacy setVolumeTexture behaviour.
+            if (!opts.sphericalTex) {
+                materialSpherical.uniforms.map.value = opts.planarTex;
+            }
+        }
+        if (opts.sphericalTex) {
+            if (this.projection === ProjectionMode.SPHERICAL) {
+                materialSpherical.uniforms.map.value = opts.sphericalTex;
+            } else {
+                // Park for projection switch; planar continues using planarTex
+                materialSpherical.uniforms.map.value = opts.sphericalTex;
+            }
+        }
+
+        const meshPlanar = new THREE.Mesh(this._boxGeometry, materialPlanar);
+        meshPlanar.name = `volume-planar-${datasetId}`;
+        meshPlanar.scale.set(1.0, 0.5, 0.5);
+        meshPlanar.rotation.x = Math.PI / 2.0;
+        meshPlanar.visible = opts.visible !== false && this.projection === ProjectionMode.PLANAR;
+
+        const meshSpherical = new THREE.Mesh(this._sphereGeometry, materialSpherical);
+        meshSpherical.name = `volume-spherical-${datasetId}`;
+        meshSpherical.frustumCulled = false;
+        meshSpherical.visible = opts.visible !== false && this.projection === ProjectionMode.SPHERICAL;
+
+        const slot = {
+            id: datasetId,
+            meshPlanar,
+            meshSpherical,
+            materialPlanar,
+            materialSpherical,
+            planarTex: opts.planarTex || null,
+            sphericalTex: opts.sphericalTex || null,
+            visible: opts.visible !== false,
+            altBounds: opts.altBounds || { topM: 5000, bottomM: -2_815_000 },
+        };
+        this._datasetSlots.set(datasetId, slot);
+
+        this.addToScene(meshPlanar);
+        this.addToScene(meshSpherical);
+        this.trackDisposable(materialPlanar);
+        this.trackDisposable(materialSpherical);
+
+        log.info('Slot registered:', datasetId, {
+            altBounds: slot.altBounds,
+            visible: slot.visible,
+            slotCount: this._datasetSlots.size,
+        });
+        return slot;
+    }
+
+    /**
+     * Tear down a slot: remove meshes from scene, dispose cloned materials.
+     * Does NOT dispose textures — the Dataset owns those.
+     * @param {string} datasetId
+     */
+    unregisterDataset(datasetId) {
+        const slot = this._datasetSlots.get(datasetId);
+        if (!slot) return;
+
+        if (slot.meshPlanar) {
+            if (this.root) this.root.remove(slot.meshPlanar);
+            if (slot.meshPlanar.parent) slot.meshPlanar.parent.remove(slot.meshPlanar);
+        }
+        if (slot.meshSpherical) {
+            if (this.root) this.root.remove(slot.meshSpherical);
+            if (slot.meshSpherical.parent) slot.meshSpherical.parent.remove(slot.meshSpherical);
+        }
+        slot.materialPlanar?.dispose?.();
+        slot.materialSpherical?.dispose?.();
+
+        this._datasetSlots.delete(datasetId);
+
+        // If this was the active slot, clear the top-level pointers so
+        // nothing stale reads through them until the next setActiveDataset.
+        if (this._activeDatasetId === datasetId) {
+            this._activeDatasetId = null;
+            this.meshPlanar = null;
+            this.meshSpherical = null;
+            this.materialPlanar = null;
+            this.materialSpherical = null;
+            this.volumeTexture = null;
+            this.sphericalTexture = null;
+        }
+
+        log.info('Slot unregistered:', datasetId, { slotCount: this._datasetSlots.size });
+    }
+
+    /**
+     * Activate a slot — rebinds the top-level pointers (meshPlanar,
+     * materialPlanar, volumeTexture, etc.) so legacy call sites reading
+     * through `APP.volumeRenderer.meshPlanar` see the active slot's
+     * fields. Does NOT change mesh visibility of other slots.
+     *
+     * @param {string} datasetId
+     */
+    setActiveDataset(datasetId) {
+        const slot = this._datasetSlots.get(datasetId);
+        if (!slot) {
+            log.warn('setActiveDataset: no slot for', datasetId);
+            return;
+        }
+        const prevActive = this._activeDatasetId;
+        this._activeDatasetId = datasetId;
+        this.meshPlanar = slot.meshPlanar;
+        this.meshSpherical = slot.meshSpherical;
+        this.materialPlanar = slot.materialPlanar;
+        this.materialSpherical = slot.materialSpherical;
+        this.volumeTexture = slot.planarTex;
+        this.sphericalTexture = slot.sphericalTex;
+
+        // In spherical mode, only the active slot renders (full-world
+        // textures overlap). Re-compute spherical mesh visibility for
+        // BOTH the outgoing and incoming active slots.
+        if (this.projection === ProjectionMode.SPHERICAL) {
+            if (prevActive && prevActive !== datasetId) {
+                const prev = this._datasetSlots.get(prevActive);
+                if (prev?.meshSpherical) prev.meshSpherical.visible = false;
+            }
+            if (slot.meshSpherical) {
+                slot.meshSpherical.visible = this._shouldSlotSphericalRender(slot);
+            }
+        }
+    }
+
+    /**
+     * Update a specific slot's textures. Pass `undefined` to leave a
+     * texture slot unchanged; pass `null` to clear.
+     *
+     * @param {string} datasetId
+     * @param {THREE.Data3DTexture|null|undefined} planarTex
+     * @param {THREE.Data3DTexture|null|undefined} sphericalTex
+     */
+    setDatasetTexture(datasetId, planarTex, sphericalTex) {
+        const slot = this._datasetSlots.get(datasetId);
+        if (!slot) return;
+
+        if (planarTex !== undefined) {
+            slot.planarTex = planarTex;
+            if (slot.materialPlanar) slot.materialPlanar.uniforms.map.value = planarTex;
+            // Mirror the legacy `setVolumeTexture` side effect: when no
+            // separate spherical texture is stored, the spherical material
+            // also tracks the planar texture so both projections render
+            // the same data slab.
+            if (slot.materialSpherical && !slot.sphericalTex && this.projection === ProjectionMode.PLANAR) {
+                slot.materialSpherical.uniforms.map.value = planarTex;
+            }
+        }
+        if (sphericalTex !== undefined) {
+            slot.sphericalTex = sphericalTex;
+            if (slot.materialSpherical && this.projection === ProjectionMode.SPHERICAL) {
+                slot.materialSpherical.uniforms.map.value = sphericalTex;
+            }
+        }
+
+        if (datasetId === this._activeDatasetId) {
+            if (planarTex !== undefined) this.volumeTexture = planarTex;
+            if (sphericalTex !== undefined) this.sphericalTexture = sphericalTex;
+        }
+
+        eventBus.emit(VolumeRendererEvents.TEXTURE_UPDATE, { type: 'volume', datasetId });
+    }
+
+    /**
+     * Helper to iterate every slot's material pair, e.g. to broadcast
+     * global uniforms (clippingValues, SDF state).
+     * @returns {Iterable<{mat: THREE.RawShaderMaterial, mesh: THREE.Mesh}>}
+     * @private
+     */
+    *_iterMaterials() {
+        for (const slot of this._datasetSlots.values()) {
+            if (slot.materialPlanar) yield { mat: slot.materialPlanar, mesh: slot.meshPlanar };
+            if (slot.materialSpherical) yield { mat: slot.materialSpherical, mesh: slot.meshSpherical };
+        }
     }
 
     // ========================================================================
@@ -1300,29 +1544,24 @@ export class VolumeRenderer extends BaseRenderer {
     update(deltaTime) {
         if (!this.camera || !this.isReady()) return;
 
-        // Update camera uniforms
         const cameraPos = this.camera.position;
         const cameraDir = new THREE.Vector3();
         this.camera.getWorldDirection(cameraDir);
         const isOrtho = this.camera.isOrthographicCamera;
 
-        // Update both materials with their respective mesh's modelMatrix
-        const meshMaterialPairs = [
-            { mesh: this.meshPlanar, mat: this.materialPlanar },
-            { mesh: this.meshSpherical, mat: this.materialSpherical },
-        ];
-
-        meshMaterialPairs.forEach(({ mesh, mat }) => {
-            if (mat && mesh) {
-                mat.uniforms.cameraPos.value.copy(cameraPos);
-                mat.uniforms.cameraDirection.value.copy(cameraDir);
-                mat.uniforms.isOrthographic.value = isOrtho;
-                mat.uniforms.sdfCameraPosition.value.copy(cameraPos);
-                // Update modelMatrix for fragment shader (for local-to-world transform in clipping)
-                mesh.updateMatrixWorld(true);
-                mat.uniforms.modelMatrix.value.copy(mesh.matrixWorld);
-            }
-        });
+        // Iterate every slot — camera + modelMatrix uniforms must stay
+        // fresh on ALL slots, not just the active one, so an inactive
+        // slot whose mesh is currently visible still raymarches against
+        // the correct camera.
+        for (const { mesh, mat } of this._iterMaterials()) {
+            if (!mat || !mesh) continue;
+            mat.uniforms.cameraPos.value.copy(cameraPos);
+            mat.uniforms.cameraDirection.value.copy(cameraDir);
+            mat.uniforms.isOrthographic.value = isOrtho;
+            mat.uniforms.sdfCameraPosition.value.copy(cameraPos);
+            mesh.updateMatrixWorld(true);
+            mat.uniforms.modelMatrix.value.copy(mesh.matrixWorld);
+        }
     }
 
     // ========================================================================
@@ -1349,44 +1588,35 @@ export class VolumeRenderer extends BaseRenderer {
     }
 
     /**
-     * Apply a texture to both materials without changing stored references.
+     * Legacy API: set the ACTIVE slot's planar volume texture.
+     * Routes to `setDatasetTexture(_activeDatasetId, ...)` so every caller
+     * that still reaches through `APP.volumeRenderer.setVolumeTexture()`
+     * (e.g. timeline-animation adapters that swap per-frame textures)
+     * continues to work against the slot pool.
+     *
      * @param {THREE.Data3DTexture} texture
-     * @private
-     */
-    _applyTextureToMaterials(texture) {
-        if (this.materialPlanar) {
-            this.materialPlanar.uniforms.map.value = texture;
-        }
-        if (this.materialSpherical) {
-            this.materialSpherical.uniforms.map.value = texture;
-        }
-        eventBus.emit(VolumeRendererEvents.TEXTURE_UPDATE, { type: 'volume' });
-    }
-
-    /**
-     * Set volume 3D texture (stores as planar texture + applies to materials)
-     * @param {THREE.Data3DTexture} texture - 3D texture
      */
     setVolumeTexture(texture) {
-        this.volumeTexture = texture;
-        this._applyTextureToMaterials(texture);
+        if (!this._activeDatasetId) {
+            // No active slot yet — stash on top-level pointer so legacy
+            // bootstrap paths (_createPlanarTexture in autoLoadTestData
+            // before registerDataset fires) don't drop the reference.
+            this.volumeTexture = texture;
+            return;
+        }
+        this.setDatasetTexture(this._activeDatasetId, texture, undefined);
     }
 
     /**
-     * Set the spherical 3D texture slot. Applies to materials only when the
-     * current projection is spherical — in planar mode it stays parked so
-     * switching projections picks it up via applyProjectionTexture().
-     *
-     * Symmetric to setVolumeTexture(). Used by the active-dataset handler
-     * when swapping textures between volumetric datasets (Session 5).
-     *
+     * Legacy API: set the ACTIVE slot's spherical 3D texture.
      * @param {THREE.Data3DTexture} texture
      */
     setSphericalTexture(texture) {
-        this.sphericalTexture = texture;
-        if (this.projection === ProjectionMode.SPHERICAL) {
-            this._applyTextureToMaterials(texture);
+        if (!this._activeDatasetId) {
+            this.sphericalTexture = texture;
+            return;
         }
+        this.setDatasetTexture(this._activeDatasetId, undefined, texture);
     }
 
     /**
@@ -1404,28 +1634,48 @@ export class VolumeRenderer extends BaseRenderer {
     }
 
     /**
-     * Create and store the spherical (full-world) texture. Does NOT apply to materials.
-     * @param {Float32Array} data - Full world data
+     * Create a detached spherical (full-world) Data3DTexture. Does not
+     * route it into any material — caller typically attaches it to a
+     * Dataset and/or passes it to registerDataset/setDatasetTexture.
+     * @param {Float32Array} data
      * @param {number} width
      * @param {number} height
      * @param {number} depth
      * @returns {THREE.Data3DTexture}
      */
     createSphericalTexture(data, width, height, depth) {
-        this.sphericalTexture = VolumeRenderer._create3DTexture(data, width, height, depth);
-        return this.sphericalTexture;
+        const tex = VolumeRenderer._create3DTexture(data, width, height, depth);
+        if (!this._activeDatasetId) {
+            // Legacy fallback: stash on top-level pointer for pre-register
+            // bootstrap paths.
+            this.sphericalTexture = tex;
+        } else {
+            this.setDatasetTexture(this._activeDatasetId, undefined, tex);
+        }
+        return tex;
     }
 
     /**
-     * Apply the correct stored texture for the given projection mode.
-     * Does NOT change this.volumeTexture — only switches which texture is active on materials.
+     * Re-point every slot's material `map` uniform to whichever stored
+     * texture (planar or spherical) matches the requested projection. No
+     * effect on slots missing the relevant texture.
      * @param {string} mode - 'planar' or 'spherical'
      */
     applyProjectionTexture(mode) {
-        if (mode === 'spherical' && this.sphericalTexture) {
-            this._applyTextureToMaterials(this.sphericalTexture);
-        } else if (mode === 'planar' && this.volumeTexture) {
-            this._applyTextureToMaterials(this.volumeTexture);
+        for (const slot of this._datasetSlots.values()) {
+            if (mode === 'spherical') {
+                const tex = slot.sphericalTex || slot.planarTex;
+                if (tex) {
+                    if (slot.materialPlanar) slot.materialPlanar.uniforms.map.value = tex;
+                    if (slot.materialSpherical) slot.materialSpherical.uniforms.map.value = tex;
+                }
+            } else {
+                // planar
+                if (slot.planarTex) {
+                    if (slot.materialPlanar) slot.materialPlanar.uniforms.map.value = slot.planarTex;
+                    if (slot.materialSpherical) slot.materialSpherical.uniforms.map.value = slot.planarTex;
+                }
+            }
         }
     }
 
@@ -1434,7 +1684,10 @@ export class VolumeRenderer extends BaseRenderer {
     // ========================================================================
 
     /**
-     * Set gradient color texture
+     * Set gradient color texture. S8.2: applies to the ACTIVE slot only —
+     * the gradient editor binds to whichever dataset the user is
+     * currently editing. Other slots keep whatever gradient they last
+     * received (per-slot gradient storage is deferred to S8.3).
      * @param {THREE.Texture} texture - 1D gradient texture
      */
     setGradientTexture(texture) {
@@ -1449,31 +1702,68 @@ export class VolumeRenderer extends BaseRenderer {
     }
 
     /**
-     * Set projection mode
-     * @param {ProjectionMode} mode - Projection mode
+     * Compute whether a slot's spherical mesh should currently be visible.
+     * Spherical textures cover the full world, so overlapping spherical
+     * meshes would self-z-fight. For S8.2, the spherical projection only
+     * renders the ACTIVE slot's spherical mesh; inactive slots are hidden
+     * in spherical mode regardless of their per-slot visibility flag.
+     *
+     * @param {Object} slot
+     * @returns {boolean}
+     * @private
      */
+    _shouldSlotSphericalRender(slot) {
+        if (this.projection !== ProjectionMode.SPHERICAL) return false;
+        if (!slot.visible) return false;
+        return slot.id === this._activeDatasetId;
+    }
+
     /**
-     * Set dataset visibility flag (called from app visibility handler)
-     * @param {boolean} visible
+     * Set per-slot visibility. S8.2: if `datasetId` is provided, affects
+     * only that slot — multiple slots can coexist with independent eye
+     * toggles. Called without an id, treats the ACTIVE slot (legacy
+     * single-volume semantics).
+     *
+     * @param {string|boolean} datasetIdOrVisible
+     * @param {boolean} [visible]
      */
-    setDatasetVisible(visible) {
-        this._datasetVisible = visible;
-        if (this.meshPlanar) {
-            this.meshPlanar.visible = visible && this.projection === ProjectionMode.PLANAR;
+    setDatasetVisible(datasetIdOrVisible, visible) {
+        let datasetId, vis;
+        if (typeof datasetIdOrVisible === 'boolean') {
+            datasetId = this._activeDatasetId;
+            vis = datasetIdOrVisible;
+        } else {
+            datasetId = datasetIdOrVisible;
+            vis = visible;
         }
-        if (this.meshSpherical) {
-            this.meshSpherical.visible = visible && this.projection === ProjectionMode.SPHERICAL;
+        const slot = this._datasetSlots.get(datasetId);
+        if (!slot) return;
+
+        slot.visible = vis;
+        if (slot.meshPlanar) {
+            slot.meshPlanar.visible = vis && this.projection === ProjectionMode.PLANAR;
+        }
+        if (slot.meshSpherical) {
+            slot.meshSpherical.visible = this._shouldSlotSphericalRender(slot);
         }
     }
 
+    /**
+     * Set projection mode. Every slot's planar mesh visibility follows
+     * its per-slot `visible` flag. Spherical mesh visibility is gated to
+     * the ACTIVE slot only (see `_shouldSlotSphericalRender` for the why).
+     *
+     * @param {ProjectionMode} mode
+     */
     setProjection(mode) {
         this.projection = mode;
-        const vis = this._datasetVisible !== false; // default true if not set
-        if (this.meshPlanar) {
-            this.meshPlanar.visible = vis && mode === ProjectionMode.PLANAR;
-        }
-        if (this.meshSpherical) {
-            this.meshSpherical.visible = vis && mode === ProjectionMode.SPHERICAL;
+        for (const slot of this._datasetSlots.values()) {
+            if (slot.meshPlanar) {
+                slot.meshPlanar.visible = slot.visible && mode === ProjectionMode.PLANAR;
+            }
+            if (slot.meshSpherical) {
+                slot.meshSpherical.visible = this._shouldSlotSphericalRender(slot);
+            }
         }
         eventBus.emit(VolumeRendererEvents.PROJECTION_CHANGE, { mode });
         log.info('Projection changed', { mode });
@@ -1626,37 +1916,26 @@ export class VolumeRenderer extends BaseRenderer {
         this.sdfClip.planePoint = planePoint;
         this.sdfClip.depthMax = depthMax;
 
-        // Get the meshes and their associated materials
-        const meshMaterialPairs = [
-            { mesh: this.meshPlanar, mat: this.materialPlanar },
-            { mesh: this.meshSpherical, mat: this.materialSpherical },
-        ];
-
-        meshMaterialPairs.forEach(({ mesh, mat }) => {
-            if (!mat || !mesh) return;
+        // SDF clipping is GLOBAL — broadcast to every slot's materials so
+        // a lasso selection clips every visible volumetric dataset.
+        for (const { mesh, mat } of this._iterMaterials()) {
+            if (!mat || !mesh) continue;
 
             mat.uniforms.sdfClipEnabled.value = this.sdfClip.enabled;
             mat.uniforms.sdfClipCount.value = Math.min(this.sdfClip.vertices.length, this._sdfMaxVertices);
             mat.uniforms.sdfClipDepthMax.value = depthMax;
-            // CRITICAL: Set real vertex count for proper centroid calculation in shader
             mat.uniforms.sdfClipRealVertexCount.value = realVertexCount;
 
             if (this.sdfClip.enabled) {
-                // Ensure matrix is up to date
                 mesh.updateMatrixWorld(true);
-
-                // Pass world coordinates directly to shader
-                // The shader will transform sample points to world space for polygon testing
                 mat.uniforms.sdfClipPlanePoint.value.copy(planePoint);
                 mat.uniforms.sdfClipPlaneNormal.value.copy(planeNormal);
-
-                // Copy vertices to uniform array (in world space)
                 const uniformVertices = mat.uniforms.sdfClipVertices.value;
                 for (let i = 0; i < Math.min(vertices.length, this._sdfMaxVertices); i++) {
                     uniformVertices[i].copy(vertices[i]);
                 }
             }
-        });
+        }
 
         eventBus.emit(VolumeRendererEvents.CLIPPING_UPDATE, {
             enabled: this.sdfClip.enabled,
@@ -1666,24 +1945,24 @@ export class VolumeRenderer extends BaseRenderer {
     }
 
     /**
-     * Set SDF clip mode
+     * Set SDF clip mode — global, applied to every slot.
      * @param {ClipMode} mode - Clip mode (subtract or add)
      */
     setSDFClipMode(mode) {
         this.sdfClip.mode = mode;
-        [this.materialPlanar, this.materialSpherical].forEach((mat) => {
+        for (const { mat } of this._iterMaterials()) {
             if (mat) mat.uniforms.sdfClipMode.value = mode;
-        });
+        }
     }
 
     /**
-     * Clear SDF clipping
+     * Clear SDF clipping — global, applied to every slot.
      */
     clearSDFClipping() {
         this.sdfClip.enabled = false;
-        [this.materialPlanar, this.materialSpherical].forEach((mat) => {
+        for (const { mat } of this._iterMaterials()) {
             if (mat) mat.uniforms.sdfClipEnabled.value = false;
-        });
+        }
         eventBus.emit(VolumeRendererEvents.CLIPPING_UPDATE, { enabled: false });
     }
 
@@ -1713,9 +1992,22 @@ export class VolumeRenderer extends BaseRenderer {
      * Dispose of renderer resources
      */
     dispose() {
+        // Tear down every slot's materials (geometries + templates are
+        // handled by BaseRenderer.trackDisposable).
+        for (const slot of this._datasetSlots.values()) {
+            slot.materialPlanar?.dispose?.();
+            slot.materialSpherical?.dispose?.();
+        }
+        this._datasetSlots.clear();
+        this._activeDatasetId = null;
+
         this.volumeTexture = null;
         this.sphericalTexture = null;
         this.gradientTexture = null;
+        this.meshPlanar = null;
+        this.meshSpherical = null;
+        this.materialPlanar = null;
+        this.materialSpherical = null;
         this.camera = null;
         super.dispose();
         log.info('Volume renderer disposed');

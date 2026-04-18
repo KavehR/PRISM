@@ -210,7 +210,7 @@
             "three/addons/": "./libs/three.js-master/examples/jsm/",
             "./src/ui/components/ControlPanel.js":        "./src/ui/components/ControlPanel.js?v=10",
             "./src/ui/components/PerformanceMonitor.js":  "./src/ui/components/PerformanceMonitor.js?v=6",
-            "./src/rendering/renderers/VolumeRenderer.js":"./src/rendering/renderers/VolumeRenderer.js?v=18",
+            "./src/rendering/renderers/VolumeRenderer.js":"./src/rendering/renderers/VolumeRenderer.js?v=19",
             "./src/ui/tools/LassoTool.js":                "./src/ui/tools/LassoTool.js?v=42",
             "./src/rendering/renderers/DEMTileRenderer.js":"./src/rendering/renderers/DEMTileRenderer.js?v=39",
             "./src/ui/bridges/ControlBridges.js":           "./src/ui/bridges/ControlBridges.js?v=6",
@@ -218,19 +218,19 @@
             "./src/ui/DockManager.js":                       "./src/ui/DockManager.js?v=9",
             "./src/ui/mixins/DockablePanelMixin.js":        "./src/ui/mixins/DockablePanelMixin.js?v=11",
             "./src/ui/panels/TimelinePanel.js":             "./src/ui/panels/TimelinePanel.js?v=6",
-            "./src/ui/panels/OutlinerPanel.js":             "./src/ui/panels/OutlinerPanel.js?v=20",
+            "./src/ui/panels/OutlinerPanel.js":             "./src/ui/panels/OutlinerPanel.js?v=21",
             "./src/rendering/renderers/TSRenderer.js":      "./src/rendering/renderers/TSRenderer.js?v=9",
             "./src/rendering/renderers/TrackingRenderer.js":"./src/rendering/renderers/TrackingRenderer.js?v=8",
             "./src/ui/panels/SpinoffPanel.js":              "./src/ui/panels/SpinoffPanel.js?v=16",
-            "./src/app/ViewportManager.js":                 "./src/app/ViewportManager.js?v=4",
+            "./src/app/ViewportManager.js":                 "./src/app/ViewportManager.js?v=5",
             "./src/app/SceneFactory.js":                    "./src/app/SceneFactory.js?v=3",
-            "./src/app/ClippingManager.js":                 "./src/app/ClippingManager.js?v=5",
+            "./src/app/ClippingManager.js":                 "./src/app/ClippingManager.js?v=6",
             "./src/ui/components/PrismDialog.js":           "./src/ui/components/PrismDialog.js?v=3",
             "./src/app/GradientManager.js":                 "./src/app/GradientManager.js?v=6",
             "./src/app/CornerLabels.js":                    "./src/app/CornerLabels.js?v=3",
             "./src/app/AppInitializer.js":                  "./src/app/AppInitializer.js?v=6",
             "./src/app/LayerSync.js":                       "./src/app/LayerSync.js?v=4",
-            "./src/ui/panels/DataAnalysisPanel.js":          "./src/ui/panels/DataAnalysisPanel.js?v=10",
+            "./src/ui/panels/DataAnalysisPanel.js":          "./src/ui/panels/DataAnalysisPanel.js?v=11",
             "./src/data/loaders/TSLoader.js":               "./src/data/loaders/TSLoader.js?v=1",
             "./src/data/loaders/S102Loader.js":               "./src/data/loaders/S102Loader.js?v=1",
             "./src/data/loaders/S104Loader.js":               "./src/data/loaders/S104Loader.js?v=1",
@@ -243,7 +243,7 @@
             "./src/ui/TooltipDispatcher.js":                 "./src/ui/TooltipDispatcher.js?v=1",
             "./src/ui/providers/TrackingTooltipProvider.js": "./src/ui/providers/TrackingTooltipProvider.js?v=1",
             "./src/ui/providers/S111TooltipProvider.js":     "./src/ui/providers/S111TooltipProvider.js?v=1",
-            "./src/ui/panels/RemoteDataPanel.js":            "./src/ui/panels/RemoteDataPanel.js?v=11",
+            "./src/ui/panels/RemoteDataPanel.js":            "./src/ui/panels/RemoteDataPanel.js?v=12",
             "./src/data/adapters/ProtocolAdapter.js":        "./src/data/adapters/ProtocolAdapter.js?v=1",
             "./src/data/adapters/ERDDAPAdapter.js":          "./src/data/adapters/ERDDAPAdapter.js?v=2",
             "./src/data/adapters/ERDDAPCanonicalInfo.js":    "./src/data/adapters/ERDDAPCanonicalInfo.js?v=2",
@@ -721,12 +721,16 @@
 
         /** Return the 3D world-space center of a dataset's mesh, or null */
         function _getDataset3DCenter(datasetId) {
-            // Any VOLUMETRIC_3D dataset (UU-P07 or a streamed volume from
-            // Remote Data Stream) shares the single VolumeRenderer mesh —
-            // match on dataSpec, not the legacy `volumeDatasetId` slot.
             const ds = projectManager.getDataset(datasetId);
             if (ds?.dataSpec === DataSpec.VOLUMETRIC_3D) {
-                const m = APP.volumeRenderer?.meshPlanar;
+                // S8.2: resolve the slot for THIS specific volumetric
+                // dataset — each slot has its own mesh + world-Y
+                // position from its altBounds (so Spakman's mantle
+                // center sits well below Y=0, NCOM's slab at ~Y=0).
+                // Falls back to the top-level meshPlanar (active slot)
+                // when the slot pool is empty (legacy pre-register).
+                const slot = APP.volumeRenderer?._datasetSlots?.get?.(datasetId);
+                const m = slot?.meshPlanar || APP.volumeRenderer?.meshPlanar;
                 return m ? new THREE.Vector3().setFromMatrixPosition(m.matrixWorld) : null;
             }
             if (datasetId === APP.s102DatasetId && _s102Mesh) {
@@ -755,11 +759,10 @@
 
         /** Return approximate 3D world-space bounding radius of a dataset */
         function _getDataset3DRadius(datasetId) {
-            // Same rationale as _getDataset3DCenter — any VOLUMETRIC_3D
-            // dataset uses the shared volumeRenderer mesh.
             const ds = projectManager.getDataset(datasetId);
             if (ds?.dataSpec === DataSpec.VOLUMETRIC_3D) {
-                const m = APP.volumeRenderer?.meshPlanar;
+                const slot = APP.volumeRenderer?._datasetSlots?.get?.(datasetId);
+                const m = slot?.meshPlanar || APP.volumeRenderer?.meshPlanar;
                 if (!m) return 0.5;
                 return Math.max(m.scale.x, m.scale.y, m.scale.z) * 0.5;
             }
@@ -1957,8 +1960,11 @@
                 };
                 log.info('Viewport dimensions:', dims);
 
-                // Create planar + spherical textures on VolumeRenderer
-                const planarTex = APP.volumeRenderer.createPlanarTexture(viewportData, dims.x, dims.y, dims.z);
+                // Build detached 3D textures for UU-P07. Pre-S8.2 we would
+                // bind them directly to VolumeRenderer; the slot pool
+                // inverts that — the Dataset owns the textures, and
+                // `registerDataset` creates a slot that references them.
+                const planarTex = VolumeRenderer._create3DTexture(viewportData, dims.x, dims.y, dims.z);
                 log.info('Planar texture created:', {
                     format: planarTex.format,
                     type: planarTex.type,
@@ -1967,7 +1973,7 @@
                     depth: planarTex.image.depth
                 });
 
-                APP.volumeRenderer.createSphericalTexture(
+                const sphericalTex = VolumeRenderer._create3DTexture(
                     viewportManager.worldData,
                     APP.WORLD_SIZE.x,
                     APP.WORLD_SIZE.y,
@@ -1979,30 +1985,7 @@
                     depth: APP.WORLD_SIZE.z
                 });
 
-                // Configure volume renderer
-                if (APP.volumeRenderer) {
-
-                    // CRITICAL: Set root group visible first (this was the bug!)
-                    if (APP.volumeRenderer.root) {
-                        APP.volumeRenderer.root.visible = true;
-                    }
-
-                    // Set mesh visibility based on current projection
-                    if (APP.volumeRenderer.meshPlanar) {
-                        APP.volumeRenderer.meshPlanar.visible = APP.volumeRenderer.projection === 'planar';
-                        // Mesh centered at origin (like world_temp_v7.html)
-                        APP.volumeRenderer.meshPlanar.position.set(0, 0, 0);
-                    }
-                    if (APP.volumeRenderer.meshSpherical) {
-                        APP.volumeRenderer.meshSpherical.visible = APP.volumeRenderer.projection === 'spherical';
-                    }
-
-                    // Set initial range to show all data
-                    APP.volumeRenderer.setRangeMin(0.0);
-                    APP.volumeRenderer.setRangeMax(1.0);
-
-                    log.info('Volume texture applied, root and meshes made visible');
-                }
+                if (APP.volumeRenderer?.root) APP.volumeRenderer.root.visible = true;
 
                 // Make coastlines visible and sync dataset visibility
                 if (APP.coastlineRenderer) {
@@ -2017,26 +2000,12 @@
 
                 document.getElementById('data-value').textContent = `sat_world.bin (${dims.x}x${dims.y}x${dims.z})`;
 
-                // Update mesh scale, corner labels, and coastlines with initial viewport
-                updateMeshScale();
-                updateCornerLabels();
-                updateCoastlines();
-
-                // Set clipping slider ranges to match initial viewport
-                setPlanarClippingToViewport();
-
-                // Update LassoTool with actual mesh dimensions after scaling
-                if (APP.lassoTool && APP.volumeRenderer) {
-                    const meshScale = APP.volumeRenderer.meshPlanar.scale;
-                    // Mesh scale is (scaleX, scaleZ, VOLUME_SCALE.y) - see applySliceMesh()
-                    // After -90° X rotation: local X->world X, local Z->world Y, local Y->world -Z
-                    const volumeHalfSize = new THREE.Vector3(
-                        meshScale.x / 2,    // World X half-extent
-                        meshScale.z / 2,    // World Y half-extent (mesh Z -> world Y after rotation)
-                        meshScale.y / 2     // World Z half-extent (mesh Y -> world Z after rotation)
-                    );
-                    APP.lassoTool.setVolumeHalfSize(volumeHalfSize);
-                }
+                // S8.2: updateMeshScale / LassoTool / corner labels all
+                // require a registered slot. Defer them to the
+                // ACTIVE_DATASET_CHANGED handler below — it runs
+                // _swapVolumeTexturesForDataset which lazily registers
+                // the slot, activates it, and calls every layer-sync
+                // helper in the right order.
 
                 // Create Dataset for the volume and add to ProjectManager
                 const volumeDataset = new Dataset({
@@ -2076,17 +2045,17 @@
                     }
                 });
 
-                // Store runtime data in dataset — BOTH planar + spherical
-                // textures, so the ACTIVE_DATASET_CHANGED handler can restore
-                // UU-P07 when the user switches back from a streamed dataset.
-                volumeDataset.setVolumeData(viewportManager.worldData, APP.volumeRenderer.volumeTexture);
-                volumeDataset.setSphericalVolumeTexture(APP.volumeRenderer.sphericalTexture);
+                // Attach both textures to the Dataset. The
+                // ACTIVE_DATASET_CHANGED handler picks them up via
+                // _swapVolumeTexturesForDataset → registerDataset(slot)
+                // below, so neither texture is ever rooted in a global
+                // VolumeRenderer slot — they live with the Dataset.
+                volumeDataset.setVolumeData(viewportManager.worldData, planarTex);
+                volumeDataset.setSphericalVolumeTexture(sphericalTex);
 
                 // Remember Spakman's initial viewport (Cyprus) so the
                 // active-switch handler can restore it after the user
                 // streams a dataset that retargets the viewport elsewhere.
-                // Plain lon/lat tuple — read by _swapVolumeTexturesForDataset
-                // in the event handler.
                 volumeDataset._viewportGeo = { lon: [29, 37], lat: [32, 37] };
 
                 // Add to project
@@ -2094,10 +2063,17 @@
                 projectManager.volumeDatasetId = volumeDataset.id;
                 projectManager.setProjectName('UU-P07 Sample');
 
-                // Make volume the active dataset so controls are built on load.
-                // The event handler (registered in initProjectEventListeners, which
-                // runs before autoLoadTestData) will build schema controls.
+                // Setting the active dataset fires ACTIVE_DATASET_CHANGED
+                // → _swapVolumeTexturesForDataset → registerDataset(slot) +
+                // setActiveDataset(renderer) + updateMeshScale + LassoTool
+                // refresh + layer sync. Schema-driven controls rebuild in
+                // the same handler.
                 projectManager.setActiveDataset(volumeDataset.id);
+
+                // Now that a slot exists, snap the clipping window to the
+                // viewport — setPlanarClippingToViewport pushes uniforms to
+                // every registered slot via ClippingManager.updateUniforms.
+                setPlanarClippingToViewport();
 
                 log.info('Volume Dataset created:', volumeDataset.name, 'id:', volumeDataset.id);
                 log.info('Test data loaded successfully');
@@ -2683,22 +2659,19 @@
         // LASSO TOOL
         // ====================================================================
         function initLassoTool() {
-            // Calculate volumeHalfSize from the ACTUAL mesh scale, not theoretical VOLUME_SCALE
-            // The mesh uses a unit box (-0.5 to 0.5) scaled by mesh.scale
-            // The mesh scale may differ from VOLUME_SCALE due to aspect ratio calculations
-            // After mesh rotation, world bounds are: mesh.scale * 0.5 for each axis
-            const meshScale = APP.volumeRenderer.meshPlanar.scale;
-            // Note: meshPlanar has rotation, but scale still gives us the pre-rotation dimensions
-            // Mesh scale is (scaleX, scaleZ, VOLUME_SCALE.y) - see applySliceMesh()
-            // World half-extents after rotation are approximately:
-            // X: meshScale.x / 2, Y: meshScale.z / 2 (due to rotation), Z: meshScale.y / 2
-            const volumeHalfSize = new THREE.Vector3(
-                meshScale.x / 2,    // World X half-extent
-                meshScale.z / 2,    // World Y half-extent (mesh Y becomes world Z after rotation)
-                meshScale.y / 2     // World Z half-extent (mesh Z becomes world Y after rotation)
-            );
+            // S8.2: no slots are registered at this point (they get
+            // registered once a volumetric Dataset activates). Use the
+            // theoretical VOLUME_SCALE for the initial half-size —
+            // _swapVolumeTexturesForDataset refreshes the LassoTool with
+            // the active slot's real mesh scale as soon as the first
+            // dataset activates.
+            const meshScale = APP.volumeRenderer?.meshPlanar?.scale;
+            const halfX = meshScale ? meshScale.x / 2 : APP.VOLUME_SCALE.x / 2;
+            const halfY = meshScale ? meshScale.z / 2 : APP.VOLUME_SCALE.y / 2;
+            const halfZ = meshScale ? meshScale.y / 2 : APP.VOLUME_SCALE.z / 2;
+            const volumeHalfSize = new THREE.Vector3(halfX, halfY, halfZ);
             log.info('LassoTool volumeHalfSize from actual mesh scale:', {
-                meshScale: meshScale.toArray(),
+                meshScale: meshScale ? meshScale.toArray() : 'default (no slot yet)',
                 volumeHalfSize: volumeHalfSize.toArray()
             });
 
@@ -2822,24 +2795,11 @@
                     APP.volumeRenderer.applyProjectionTexture(mode);
                     log.info('Applied', mode, 'projection texture');
 
+                    // S8.2: setProjection iterates every registered slot
+                    // and respects each slot's own visibility flag, so
+                    // UU-P07 + streamed NCOM each retain their Outliner
+                    // eye state across projection switches.
                     APP.volumeRenderer.setProjection(mode);
-                    // Set mesh visibility respecting the current volumetric
-                    // dataset's visibility state. Prefer the active dataset
-                    // when it's volumetric (covers streamed NCOM etc.);
-                    // fall back to the auto-loaded UU-P07 so first-paint
-                    // projection toggles before setActiveDataset fires
-                    // still resolve correctly.
-                    const activeDs = projectManager.getActiveDataset?.();
-                    const volDataset = (activeDs?.dataSpec === DataSpec.VOLUMETRIC_3D)
-                        ? activeDs
-                        : projectManager.getDataset(projectManager.volumeDatasetId);
-                    const volVisible = volDataset ? volDataset.visualization.visible : true;
-                    if (APP.volumeRenderer.meshPlanar) {
-                        APP.volumeRenderer.meshPlanar.visible = volVisible && mode === 'planar';
-                    }
-                    if (APP.volumeRenderer.meshSpherical) {
-                        APP.volumeRenderer.meshSpherical.visible = volVisible && mode === 'spherical';
-                    }
                 }
                 if (APP.coastlineRenderer) APP.coastlineRenderer.setProjection(mode);
                 if (APP.coastlineTileRenderer) APP.coastlineTileRenderer.setProjection(mode);
@@ -3722,10 +3682,13 @@
             // Set up ProjectManager callbacks for scene integration
             projectManager.setCallbacks({
                 onClearScene: () => {
-                    // Clear scene when new project is created
-                    if (APP.volumeRenderer) {
-                        if (APP.volumeRenderer.meshPlanar) APP.volumeRenderer.meshPlanar.visible = false;
-                        if (APP.volumeRenderer.meshSpherical) APP.volumeRenderer.meshSpherical.visible = false;
+                    // Clear scene when new project is created. S8.2:
+                    // hide every registered volumetric slot's meshes.
+                    if (APP.volumeRenderer?._datasetSlots) {
+                        for (const slot of APP.volumeRenderer._datasetSlots.values()) {
+                            if (slot.meshPlanar) slot.meshPlanar.visible = false;
+                            if (slot.meshSpherical) slot.meshSpherical.visible = false;
+                        }
                     }
                     if (APP.coastlineRenderer) {
                         APP.coastlineRenderer.setVisible(false);
@@ -3782,36 +3745,70 @@
                 // Always unregister the prior streamed adapter — switching
                 // from a 4D streamed dataset to anything else (including
                 // single-frame UU-P07) must stop TimelineAnimator from
-                // pumping setProgress into a dead frame list.
+                // pumping setProgress into a dead frame list. Adapter
+                // registration + initial setProgress(0) runs AFTER
+                // setActiveDataset below so the adapter's setVolumeTexture
+                // lands on the new slot, not the previously-active one.
                 if (APP._activeStreamedTimelineAdapter) {
                     APP.timelineAnimator?.unregisterRenderer(APP._activeStreamedTimelineAdapter);
                     APP._activeStreamedTimelineAdapter = null;
                 }
                 const streamedAdapter = dataset.getStreamedTimelineAdapter?.();
-                if (streamedAdapter && APP.timelineAnimator?.registerRenderer) {
-                    APP.timelineAnimator.registerRenderer(streamedAdapter);
-                    APP._activeStreamedTimelineAdapter = streamedAdapter;
-                    // Show frame 0 immediately (timeline progress starts at 0).
-                    streamedAdapter.setProgress(0);
-                }
 
                 const planarTex = dataset.getPlanarVolumeTexture?.();
                 const sphericalTex = dataset.getSphericalVolumeTexture?.();
-                if (planarTex) APP.volumeRenderer.setVolumeTexture(planarTex);
-                if (sphericalTex) APP.volumeRenderer.setSphericalTexture(sphericalTex);
+
+                // S8.2: every volumetric dataset owns a per-dataset slot in
+                // VolumeRenderer. First activation registers the slot;
+                // subsequent activations just refresh textures and rebind
+                // the active-slot pointers.
+                const slots = APP.volumeRenderer._datasetSlots;
+                if (slots && !slots.has(dataset.id)) {
+                    const depth = dataset.dataMetadata?.bounds?.depth;
+                    const altBounds = Array.isArray(depth) && depth.length === 2
+                        && Number.isFinite(depth[0]) && Number.isFinite(depth[1])
+                        ? { topM: depth[0], bottomM: depth[1] }
+                        : { topM: 5000, bottomM: -2_815_000 };
+                    APP.volumeRenderer.registerDataset(dataset.id, {
+                        altBounds,
+                        planarTex: planarTex || undefined,
+                        sphericalTex: sphericalTex || undefined,
+                        visible: dataset.visualization?.visible !== false,
+                    });
+                } else if (slots) {
+                    // Slot exists — refresh its texture references in case
+                    // the Dataset rebuilt them (timeline scrubs, reloads).
+                    APP.volumeRenderer.setDatasetTexture(
+                        dataset.id,
+                        planarTex ?? undefined,
+                        sphericalTex ?? undefined
+                    );
+                }
+
+                // Rebind top-level pointers so legacy call sites
+                // (_getDataset3DCenter, CornerLabels, etc.) read the
+                // active slot's meshes + textures.
+                APP.volumeRenderer.setActiveDataset(dataset.id);
+
                 if (APP.volumeRenderer.applyProjectionTexture && APP.currentProjection) {
                     APP.volumeRenderer.applyProjectionTexture(APP.currentProjection);
                 }
 
-                // Sync the shared renderer's _datasetVisible flag to the
-                // incoming dataset's own visibility. Multiple volumetric
-                // datasets can coexist now, and the VISIBILITY_CHANGED
-                // handler only syncs the renderer when the toggled dataset
-                // is currently active — so toggles that landed on a
-                // different volumetric while this one was inactive must
-                // apply now that it's activating.
+                // Apply this slot's own visibility (multiple volumetric
+                // slots coexist with independent eye toggles in the
+                // Outliner).
                 if (APP.volumeRenderer.setDatasetVisible) {
-                    APP.volumeRenderer.setDatasetVisible(dataset.visualization?.visible !== false);
+                    APP.volumeRenderer.setDatasetVisible(dataset.id, dataset.visualization?.visible !== false);
+                }
+
+                // Wire the streamed 4D timeline adapter now that the new
+                // slot is active — setProgress(0) calls setVolumeTexture
+                // which routes to _activeDatasetId, so this has to happen
+                // AFTER setActiveDataset above.
+                if (streamedAdapter && APP.timelineAnimator?.registerRenderer) {
+                    APP.timelineAnimator.registerRenderer(streamedAdapter);
+                    APP._activeStreamedTimelineAdapter = streamedAdapter;
+                    streamedAdapter.setProgress(0);
                 }
 
                 // Restore this dataset's last-known viewport (Cyprus for
@@ -3957,17 +3954,14 @@
 
             // Listen for dataset visibility changes
             eventBus.on(DatasetEvents.VISIBILITY_CHANGED, ({ datasetId, visible }) => {
-                // Handle volumetric-dataset visibility (UU-P07 or a streamed
-                // volume from Remote Data Stream). Only sync the shared
-                // VolumeRenderer when the toggled dataset is currently
-                // active — non-active volumetric toggles land on their own
-                // stored flag and apply on the next ACTIVE_DATASET_CHANGED
-                // swap via _swapVolumeTexturesForDataset.
+                // Handle volumetric-dataset visibility. S8.2: every
+                // VOLUMETRIC_3D dataset has its own slot, so visibility
+                // toggles apply directly to that slot — no "only active"
+                // guard, and inactive slots can be hidden/shown while
+                // another volumetric is active.
                 const volDs = projectManager.getDataset(datasetId);
                 if (volDs?.dataSpec === DataSpec.VOLUMETRIC_3D && APP.volumeRenderer) {
-                    if (projectManager.activeDatasetId === datasetId) {
-                        APP.volumeRenderer.setDatasetVisible(visible);
-                    }
+                    APP.volumeRenderer.setDatasetVisible(datasetId, visible);
                     log.info(`Volume visibility changed (${volDs.name}):`, visible);
                 }
 
@@ -4122,18 +4116,15 @@
 
             // Listen for dataset render order changes (Outliner drag-and-drop)
             eventBus.on('dataset:render-order', ({ orderedIds }) => {
-                // Map dataset IDs to their Three.js root objects. Every
-                // VOLUMETRIC_3D dataset shares the single volumeRenderer.root,
-                // so map them all — UU-P07 + any streamed volumes — to the
-                // same root. The last one in the ordered tree wins the
-                // renderOrder value (which is fine: only one volumetric is
-                // actively displayed at a time).
+                // Map dataset IDs to their Three.js root objects. S8.2:
+                // every VOLUMETRIC_3D dataset owns its own slot (per-slot
+                // meshPlanar + meshSpherical), so each gets an independent
+                // renderOrder value — two volumetric slabs can stack in the
+                // order chosen by the user in the Outliner tree.
                 const idToRoot = {};
-                if (APP.volumeRenderer?.root) {
-                    for (const ds of projectManager.getAllDatasets()) {
-                        if (ds.dataSpec === DataSpec.VOLUMETRIC_3D) {
-                            idToRoot[ds.id] = APP.volumeRenderer.root;
-                        }
+                if (APP.volumeRenderer?._datasetSlots) {
+                    for (const slot of APP.volumeRenderer._datasetSlots.values()) {
+                        idToRoot[slot.id] = { _volumeSlot: slot };
                     }
                 }
                 if (projectManager.coastlineDatasetId && APP.coastlineRenderer?.root) idToRoot[projectManager.coastlineDatasetId] = APP.coastlineRenderer.root;
@@ -4160,7 +4151,14 @@
                     const root = idToRoot[id];
                     if (!root) return;
 
-                    if (root._s111) {
+                    if (root._volumeSlot) {
+                        // Volumetric slot — set renderOrder on BOTH planar
+                        // and spherical meshes so the chosen order applies
+                        // regardless of which projection is currently active.
+                        const slot = root._volumeSlot;
+                        if (slot.meshPlanar) slot.meshPlanar.renderOrder = order;
+                        if (slot.meshSpherical) slot.meshSpherical.renderOrder = order;
+                    } else if (root._s111) {
                         // S-111: set on all layer meshes
                         for (const layer of s111Renderer.layers) {
                             layer.mesh.renderOrder = order;
