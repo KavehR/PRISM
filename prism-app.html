@@ -213,7 +213,7 @@
             "./src/rendering/renderers/VolumeRenderer.js":"./src/rendering/renderers/VolumeRenderer.js?v=18",
             "./src/ui/tools/LassoTool.js":                "./src/ui/tools/LassoTool.js?v=42",
             "./src/rendering/renderers/DEMTileRenderer.js":"./src/rendering/renderers/DEMTileRenderer.js?v=39",
-            "./src/ui/bridges/ControlBridges.js":           "./src/ui/bridges/ControlBridges.js?v=5",
+            "./src/ui/bridges/ControlBridges.js":           "./src/ui/bridges/ControlBridges.js?v=6",
             "./src/data/loaders/TrackingDataLoader.js":     "./src/data/loaders/TrackingDataLoader.js?v=4",
             "./src/ui/DockManager.js":                       "./src/ui/DockManager.js?v=9",
             "./src/ui/mixins/DockablePanelMixin.js":        "./src/ui/mixins/DockablePanelMixin.js?v=11",
@@ -224,7 +224,7 @@
             "./src/ui/panels/SpinoffPanel.js":              "./src/ui/panels/SpinoffPanel.js?v=16",
             "./src/app/ViewportManager.js":                 "./src/app/ViewportManager.js?v=2",
             "./src/app/SceneFactory.js":                    "./src/app/SceneFactory.js?v=3",
-            "./src/app/ClippingManager.js":                 "./src/app/ClippingManager.js?v=3",
+            "./src/app/ClippingManager.js":                 "./src/app/ClippingManager.js?v=4",
             "./src/ui/components/PrismDialog.js":           "./src/ui/components/PrismDialog.js?v=3",
             "./src/app/GradientManager.js":                 "./src/app/GradientManager.js?v=6",
             "./src/app/CornerLabels.js":                    "./src/app/CornerLabels.js?v=2",
@@ -237,13 +237,13 @@
             "./src/ui/components/ControlFactory.js":         "./src/ui/components/ControlFactory.js?v=3",
             "./src/ui/Formatters.js":                          "./src/ui/Formatters.js?v=2",
             "./src/project/ProjectManager.js":              "./src/project/ProjectManager.js?v=2",
-            "./src/project/Dataset.js":                     "./src/project/Dataset.js?v=2",
+            "./src/project/Dataset.js":                     "./src/project/Dataset.js?v=3",
             "./src/utils/PrismStorage.js":                  "./src/utils/PrismStorage.js?v=1",
             "./src/ui/TooltipManager.js":                    "./src/ui/TooltipManager.js?v=1",
             "./src/ui/TooltipDispatcher.js":                 "./src/ui/TooltipDispatcher.js?v=1",
             "./src/ui/providers/TrackingTooltipProvider.js": "./src/ui/providers/TrackingTooltipProvider.js?v=1",
             "./src/ui/providers/S111TooltipProvider.js":     "./src/ui/providers/S111TooltipProvider.js?v=1",
-            "./src/ui/panels/RemoteDataPanel.js":            "./src/ui/panels/RemoteDataPanel.js?v=8",
+            "./src/ui/panels/RemoteDataPanel.js":            "./src/ui/panels/RemoteDataPanel.js?v=9",
             "./src/data/adapters/ProtocolAdapter.js":        "./src/data/adapters/ProtocolAdapter.js?v=1",
             "./src/data/adapters/ERDDAPAdapter.js":          "./src/data/adapters/ERDDAPAdapter.js?v=2",
             "./src/data/adapters/ERDDAPCanonicalInfo.js":    "./src/data/adapters/ERDDAPCanonicalInfo.js?v=2",
@@ -1572,6 +1572,21 @@
                 // Show "Arrows & Trails" checkbox
                 const toggle = _ensureTrackingArrowToggle();
                 if (toggle) toggle.style.display = 'flex';
+                return;
+            }
+
+            // Streamed VOLUMETRIC_3D with multiple time frames (S7).
+            // Set the panel's time range to the streamed [tMin, tMax] and
+            // label the title with the frame count so the user can see
+            // immediately how many frames the scrubber will walk through.
+            const streamedTr = dataset.getStreamedTimeRange?.();
+            const streamedFrames = dataset.getStreamedFrames?.();
+            if (streamedTr && streamedFrames?.length > 1) {
+                APP.timelinePanel.setTimeRange(streamedTr);
+                APP.timelinePanel.setTitle(
+                    `Timeline: ${dataset.name} \u2014 ${streamedFrames.length} frames`
+                );
+                APP.timelinePanel.show();
                 return;
             }
 
@@ -3584,6 +3599,24 @@
             // volumetric dataset's viewport.
             const _swapVolumeTexturesForDataset = (dataset) => {
                 if (!dataset || dataset.dataSpec !== DataSpec.VOLUMETRIC_3D || !APP.volumeRenderer) return;
+
+                // ── Streamed 4D timeline adapter (S7) ──────────────────────
+                // Always unregister the prior streamed adapter — switching
+                // from a 4D streamed dataset to anything else (including
+                // single-frame UU-P07) must stop TimelineAnimator from
+                // pumping setProgress into a dead frame list.
+                if (APP._activeStreamedTimelineAdapter) {
+                    APP.timelineAnimator?.unregisterRenderer(APP._activeStreamedTimelineAdapter);
+                    APP._activeStreamedTimelineAdapter = null;
+                }
+                const streamedAdapter = dataset.getStreamedTimelineAdapter?.();
+                if (streamedAdapter && APP.timelineAnimator?.registerRenderer) {
+                    APP.timelineAnimator.registerRenderer(streamedAdapter);
+                    APP._activeStreamedTimelineAdapter = streamedAdapter;
+                    // Show frame 0 immediately (timeline progress starts at 0).
+                    streamedAdapter.setProgress(0);
+                }
+
                 const planarTex = dataset.getPlanarVolumeTexture?.();
                 const sphericalTex = dataset.getSphericalVolumeTexture?.();
                 if (planarTex) APP.volumeRenderer.setVolumeTexture(planarTex);
@@ -3607,6 +3640,23 @@
                 // Re-scale the mesh for the incoming dataset's depth bounds
                 // (and the just-restored sourceRegion for lon/lat).
                 APP.viewportManager?.updateMeshScale?.();
+
+                // Refresh LassoTool with the new mesh's actual world-space
+                // half-extents. Without this the lasso stays calibrated to
+                // whichever dataset the tool was last initialised with —
+                // typically Spakman's 0.5×0.5×0.5 cube — and a thin streamed
+                // slab (e.g. NCOM at ~0.000886 world units in Z) would be
+                // clipped against a phantom ±0.5 km depth volume. Mirror the
+                // setup pattern from autoLoadTestData.
+                if (APP.lassoTool && APP.volumeRenderer?.meshPlanar) {
+                    const meshScale = APP.volumeRenderer.meshPlanar.scale;
+                    const volumeHalfSize = new THREE.Vector3(
+                        meshScale.x / 2,    // World X
+                        meshScale.z / 2,    // World Y (mesh Z after -90° X rotation)
+                        meshScale.y / 2     // World Z (mesh Y after -90° X rotation)
+                    );
+                    APP.lassoTool.setVolumeHalfSize(volumeHalfSize);
+                }
 
                 // Nudge the layer-sync chain so coastlines + DEM tiles track
                 // the restored viewport the same way they follow an import.

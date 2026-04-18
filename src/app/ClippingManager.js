@@ -13,7 +13,9 @@ import { PrismDialog } from '../ui/components/PrismDialog.js';
 
 const log = createLogger('ClippingManager');
 
-/** Depth range constants for UU-P07 */
+/** Depth range defaults — UU-P07 reference. Per-dataset ranges are tracked
+ * on `this._activeDepthRange` and override these when an active dataset
+ * carries its own `dataMetadata.bounds.depth`. */
 const DEPTH_MIN = -5;
 const DEPTH_MAX = 2815;
 const DEPTH_RANGE = DEPTH_MAX - DEPTH_MIN; // 2820
@@ -89,8 +91,24 @@ export class ClippingManager {
             enabledSets: new Set(),
         };
 
+        // Per-dataset depth slider range. Populated by syncSlidersForDataset
+        // from the active dataset's dataMetadata.bounds.depth, so a streamed
+        // NCOM (~0..5 km) gets a 0..5 km depth slider while UU-P07 keeps its
+        // -5..2815 km range. Falls back to the module-level DEPTH_MIN/MAX
+        // constants when no active dataset advertises depth bounds.
+        this._activeDepthRange = { min: DEPTH_MIN, max: DEPTH_MAX };
+
         // Expose on APP for external access
         APP.updateClippingUniforms = () => this.updateUniforms();
+    }
+
+    /** Read the current normalized-to-physical depth range. Used by
+     * updateFromGeo + _geoToNormalized to keep clip.values[2]/[5] aligned
+     * with whichever dataset is currently active. */
+    _depthBounds() {
+        const r = this._activeDepthRange || { min: DEPTH_MIN, max: DEPTH_MAX };
+        const span = r.max - r.min;
+        return { min: r.min, max: r.max, range: span > 0 ? span : 1 };
     }
 
     // ====================================================================
@@ -125,8 +143,9 @@ export class ClippingManager {
             clip.values[4] = (90 - clip.south) / 180;
         }
 
-        clip.values[2] = (clip.topDepth - DEPTH_MIN) / DEPTH_RANGE;
-        clip.values[5] = (clip.bottomDepth - DEPTH_MIN) / DEPTH_RANGE;
+        const db = this._depthBounds();
+        clip.values[2] = (clip.topDepth - db.min) / db.range;
+        clip.values[5] = (clip.bottomDepth - db.min) / db.range;
 
         this.updateUniforms();
     }
@@ -205,8 +224,9 @@ export class ClippingManager {
             state.values[1] = (90 - state.north) / 180;
             state.values[4] = (90 - state.south) / 180;
         }
-        state.values[2] = (state.topDepth - DEPTH_MIN) / DEPTH_RANGE;
-        state.values[5] = (state.bottomDepth - DEPTH_MIN) / DEPTH_RANGE;
+        const db = this._depthBounds();
+        state.values[2] = (state.topDepth - db.min) / db.range;
+        state.values[5] = (state.bottomDepth - db.min) / db.range;
     }
 
     /** Recompute normalized values for both curtain states and push to renderers */
@@ -403,12 +423,70 @@ export class ClippingManager {
     }
 
     /**
-     * Update slider UI to show the active dataset's curtain clipping values.
-     * @param {string} datasetId
+     * Reconfigure the depth slider range from the active dataset's
+     * `dataMetadata.bounds.depth` and (when curtain is active) push the
+     * matching curtain-state values into the lon/lat/depth sliders.
+     *
+     * Accepts either a Dataset instance or a datasetId string — callers in
+     * ControlBridges pass `dataset.id` (string) while internal recovery
+     * paths (curtain replace, _restoreFromState) pass an id resolved via
+     * activeDatasetId. The Dataset shape is needed only for reading the
+     * depth bounds; if it's missing, the slider keeps its prior range.
+     *
+     * @param {string|Object} datasetOrId
      */
-    syncSlidersForDataset(datasetId) {
+    syncSlidersForDataset(datasetOrId) {
         const cp = this.APP.controlPanel;
-        if (!cp || !this.curtain.active) return;
+        if (!cp) return;
+
+        // Resolve to a Dataset instance + id. Tolerate either input form.
+        let dataset = null;
+        let datasetId = null;
+        if (datasetOrId && typeof datasetOrId === 'object') {
+            dataset = datasetOrId;
+            datasetId = datasetOrId.id;
+        } else if (typeof datasetOrId === 'string') {
+            datasetId = datasetOrId;
+            dataset = this.APP.projectManager?.getDataset?.(datasetId) || null;
+        }
+
+        // ── Per-dataset depth slider range ──────────────────────────────
+        // Read bounds.depth, normalize ordering ([min, max] regardless of
+        // whether the source carries it shallow-first or deep-first), then
+        // reconfigure both depth sliders. Live values are clamped to the
+        // new range so a UU-P07 → NCOM switch doesn't leave the slider
+        // pointing at 2000 km on a 0–5 km axis.
+        const depthArr = dataset?.dataMetadata?.bounds?.depth;
+        if (
+            Array.isArray(depthArr) &&
+            depthArr.length === 2 &&
+            Number.isFinite(depthArr[0]) &&
+            Number.isFinite(depthArr[1])
+        ) {
+            const minD = Math.min(depthArr[0], depthArr[1]);
+            const maxD = Math.max(depthArr[0], depthArr[1]);
+            this._activeDepthRange = { min: minD, max: maxD };
+
+            const clip = this.APP.clipping;
+            const newTop = Math.max(minD, Math.min(maxD, clip.topDepth));
+            const newBottom = Math.max(minD, Math.min(maxD, clip.bottomDepth));
+            // If clamping collapsed the window or moved entirely outside the
+            // prior range, snap to full extent of the new dataset — matches
+            // the lon/lat reset behaviour in setPlanarClippingToViewport.
+            const tooNarrow = newBottom - newTop < (maxD - minD) * 0.001;
+            clip.topDepth = tooNarrow ? minD : newTop;
+            clip.bottomDepth = tooNarrow ? maxD : newBottom;
+
+            cp.setSliderRange('Top Depth (km)', minD, maxD, clip.topDepth);
+            cp.setSliderRange('Bottom Depth (km)', minD, maxD, clip.bottomDepth);
+
+            // Re-derive normalized clip values + re-push to renderers using
+            // the freshly-installed depth bounds.
+            this.updateFromGeo();
+        }
+
+        // ── Curtain-mode value sync (legacy behaviour) ──────────────────
+        if (!this.curtain.active) return;
         const state =
             datasetId === this.curtain.referenceId
                 ? this.curtain.stateA

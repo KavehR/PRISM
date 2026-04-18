@@ -954,13 +954,17 @@ export class RemoteDataPanel {
             return isNaN(d.getTime()) ? '' : d.toISOString().slice(0, 10);
         };
 
-        // Default to a SINGLE INSTANT at the dataset's latest available date.
-        // The full time range is usually years (NCOM: 2010–2013, ~8000
-        // timesteps) and requesting a single frame is almost always what the
-        // user wants for the first stream. Dragging the handles on the
-        // density graph exposes the full range when needed.
-        const startDate = parseTime(ext.time.max);
-        const endDate = parseTime(ext.time.max);
+        // Default to a SINGLE INSTANT at the MIDPOINT of [tMin..tMax].
+        // The latest-date default biased every test stream toward the end of
+        // the time axis, which on NCOM happens to fall in a sparse zone with
+        // gappy timestamps. Midpoint is the safer "show me a representative
+        // frame" pick — the user can drag handles to expand or relocate.
+        const tMinMs = new Date(ext.time.min).getTime();
+        const tMaxMs = new Date(ext.time.max).getTime();
+        const tMidMs = Number.isFinite(tMinMs) && Number.isFinite(tMaxMs) ? (tMinMs + tMaxMs) / 2 : NaN;
+        const midDate = Number.isFinite(tMidMs) ? parseTime(new Date(tMidMs)) : '';
+        const startDate = midDate || parseTime(ext.time.max);
+        const endDate = startDate;
 
         // Bounds for date validation (HTML5 min/max + explicit out-of-range warning).
         const minBound = parseTime(ext.time.min);
@@ -1277,6 +1281,17 @@ export class RemoteDataPanel {
         const tEnd = new Date(endVal + 'T23:59:59Z').getTime();
         if (!(tEnd > tStart)) return { ok: true };
 
+        // Single-instant pick (start == end). Bin-checking a single day on a
+        // sparse axis (e.g. monthly observations) can land on an empty bin
+        // even though the dataset trivially has a nearest-neighbor timestamp;
+        // accept any single-instant pick that lies inside the dataset's
+        // overall time extent and let the loader's URL-build path snap to the
+        // nearest available timestamp.
+        if (startVal === endVal) {
+            const inExtent = tStart >= d.tMin && tStart <= d.tMax;
+            if (inExtent) return { ok: true };
+        }
+
         const span = d.tMax - d.tMin || 1;
         const binStart = Math.max(0, Math.floor(((tStart - d.tMin) / span) * d.nBins));
         const binEnd = Math.min(d.nBins, Math.ceil(((tEnd - d.tMin) / span) * d.nBins));
@@ -1430,6 +1445,11 @@ export class RemoteDataPanel {
      * do we hand the completed texture over to the VolumeRenderer — so any
      * active dataset (e.g. Prof. Spakman's UU-P07) stays intact during the
      * stream and cannot be clobbered by a partially-filled blue texture.
+     *
+     * S7: a stream can now span multiple timestamps. Single-instant picks
+     * (start === end) still produce one frame; ranges produce up to
+     * MAX_TIME_FRAMES detached textures wired to a TimelineAnimator adapter
+     * so the timeline panel can scrub through them.
      */
     async _streamVolumeDataset() {
         const APP = (typeof window !== 'undefined' && window.APP) || null;
@@ -1460,9 +1480,6 @@ export class RemoteDataPanel {
         const lat = ev.lat || this._extents.lat;
         const lon = ev.lon || this._extents.lon;
         const depth = ev.depth || this._extents.depth;
-        const timeISO = this._timeStart?.input.value
-            ? `${this._timeStart.input.value}T00:00:00Z`
-            : this._extents.time?.min || new Date().toISOString();
 
         const loader = new ERDDAPStreamLoader();
         this._streamLoader = loader;
@@ -1486,74 +1503,49 @@ export class RemoteDataPanel {
             }
 
             const totalSlices = depthIndices.length;
-            this._setStatus(`Streaming ${totalSlices} slices...`, 'info');
 
-            // ── Pre-allocate a DETACHED texture (not bound to the live renderer) ──
-            // Adjust nLon/nLat after we get the first slice (server may round).
-            const est = this._estimateTextureDims();
-            let nLon = est.nLon;
-            let nLat = est.nLat;
-            const nDepth = totalSlices;
-
-            let array = new Float32Array(nLon * nLat * nDepth);
-            let texture = new THREE.Data3DTexture(array, nLon, nLat, nDepth);
-            texture.format = THREE.RedFormat;
-            texture.type = THREE.FloatType;
-            texture.minFilter = THREE.LinearFilter;
-            texture.magFilter = THREE.LinearFilter;
-            texture.unpackAlignment = 1;
-            // NOTE: no setVolumeTexture() here — the active dataset keeps rendering
-            // untouched. The texture stays detached until _finalizeStream().
+            // ── Resolve the timestamp list ─────────────────────────────────
+            // Single-instant picks → 1 frame. Ranges → walk the dataset's
+            // native time axis and pick all timestamps in [start, end],
+            // capped at MAX_TIME_FRAMES (subsampled evenly when too many).
+            const timeFrames = await this._resolveTimeFrameList(loader, serverUrl, datasetId);
+            const frameCount = timeFrames.length;
+            this._setStatus(`Streaming ${frameCount} frame(s) × ${totalSlices} slices...`, 'info');
 
             // Axis storage ordering from canonical .das (defaults to ascending).
             const axes = this._canonicalInfo?.axes || {};
             const latAscending = axes.lat ? axes.lat.ascending : true;
             const lonAscending = axes.lon ? axes.lon.ascending : true;
 
-            // latAscending → server returns row 0 = south (min lat). PRISM's
-            // volume mesh expects row 0 = north (texture v=0 at the mesh's
-            // northern edge per CoastlineRenderer/S-111 convention). When the
-            // source is ascending we flip rows on write in _ingestSlice; see
-            // the loop there for the reversal. Stored on streamState so the
-            // ingest callback can read it without re-walking canonical info.
-            this._streamState = {
-                texture,
-                array,
-                nLon,
-                nLat,
-                nDepth,
-                dimsLocked: false,
-                latAscending,
-            };
-
-            // ── Per-slice ingest ──
-            await loader.stream({
-                serverUrl,
-                datasetId,
-                variable: param.id,
-                timeISO,
-                depthValues,
-                depthIndices,
-                latMin: lat.min,
-                latMax: lat.max,
-                lonMin: lon.min,
-                lonMax: lon.max,
-                latStride: this._strides.lat,
-                lonStride: this._strides.lon,
-                latAscending,
-                lonAscending,
-                onSliceReady: (sliceOrdinal, values, info) => {
-                    this._ingestSlice(sliceOrdinal, values, info, param);
-                },
-                onProgress: (completed, total, msg) => {
-                    const pct = total > 0 ? Math.round((completed / total) * 100) : 0;
-                    this._progressBar.style.width = `${pct}%`;
-                    this._setStatus(msg, 'info');
-                },
-            });
+            // ── Per-frame stream loop ──────────────────────────────────────
+            const completedFrames = [];
+            for (let f = 0; f < frameCount; f++) {
+                const tf = timeFrames[f];
+                const frame = await this._streamOneFrame({
+                    loader,
+                    serverUrl,
+                    datasetId,
+                    param,
+                    tf,
+                    depthValues,
+                    depthIndices,
+                    latMin: lat.min,
+                    latMax: lat.max,
+                    lonMin: lon.min,
+                    lonMax: lon.max,
+                    latStride: this._strides.lat,
+                    lonStride: this._strides.lon,
+                    latAscending,
+                    lonAscending,
+                    frameIndex: f,
+                    frameCount,
+                    sliceTotal: totalSlices,
+                });
+                completedFrames.push(frame);
+            }
 
             // ── Finalize: register dataset in ProjectManager ──
-            this._finalizeStream(param);
+            this._finalizeStream(param, completedFrames);
             this._setStatus(`Stream complete: ${this._selectedDataset.title}`, 'success');
         } catch (err) {
             if (err.name === 'AbortError') {
@@ -1572,6 +1564,175 @@ export class RemoteDataPanel {
             this._streamLoader = null;
             this._showStreamingUI(false);
         }
+    }
+
+    /**
+     * Stream a single time frame's worth of depth slices into a detached
+     * Float32Array + Data3DTexture and return the frame record. Mirrors the
+     * pre-S7 single-frame loop but writes into per-frame buffers so the
+     * caller can accumulate a multi-frame timeline without clobbering each
+     * one's data.
+     *
+     * @private
+     */
+    async _streamOneFrame({
+        loader,
+        serverUrl,
+        datasetId,
+        param,
+        tf,
+        depthValues,
+        depthIndices,
+        latMin,
+        latMax,
+        lonMin,
+        lonMax,
+        latStride,
+        lonStride,
+        latAscending,
+        lonAscending,
+        frameIndex,
+        frameCount,
+        sliceTotal,
+    }) {
+        // Pre-allocate a DETACHED texture (not bound to the live renderer).
+        // Lat/lon dims may be re-allocated after slice 0 if the server
+        // rounds to a different grid than _estimateTextureDims expected.
+        const est = this._estimateTextureDims();
+        const nLon = est.nLon;
+        const nLat = est.nLat;
+        const nDepth = depthIndices.length;
+
+        const array = new Float32Array(nLon * nLat * nDepth);
+        const texture = new THREE.Data3DTexture(array, nLon, nLat, nDepth);
+        texture.format = THREE.RedFormat;
+        texture.type = THREE.FloatType;
+        texture.minFilter = THREE.LinearFilter;
+        texture.magFilter = THREE.LinearFilter;
+        texture.unpackAlignment = 1;
+
+        // Reset shared per-frame state. _ingestSlice + _buildSphericalTexture
+        // FromStream both consume this.
+        this._streamState = {
+            texture,
+            array,
+            nLon,
+            nLat,
+            nDepth,
+            dimsLocked: false,
+            latAscending,
+        };
+
+        await loader.stream({
+            serverUrl,
+            datasetId,
+            variable: param.id,
+            timeISO: tf.iso,
+            depthValues,
+            depthIndices,
+            latMin,
+            latMax,
+            lonMin,
+            lonMax,
+            latStride,
+            lonStride,
+            latAscending,
+            lonAscending,
+            onSliceReady: (sliceOrdinal, values, info) => {
+                this._ingestSlice(sliceOrdinal, values, info, param);
+            },
+            onProgress: (completed, total, msg) => {
+                // Combine per-frame slice progress with overall frame progress.
+                const denom = Math.max(1, frameCount * sliceTotal);
+                const numer = frameIndex * sliceTotal + completed;
+                const pct = Math.round((numer / denom) * 100);
+                this._progressBar.style.width = `${pct}%`;
+                const prefix = frameCount > 1 ? `Frame ${frameIndex + 1}/${frameCount} — ` : '';
+                this._setStatus(prefix + msg, 'info');
+            },
+        });
+
+        const s = this._streamState;
+        return {
+            planarTexture: s.texture,
+            planarArray: s.array,
+            lats: s.lats,
+            lons: s.lons,
+            nLon: s.nLon,
+            nLat: s.nLat,
+            nDepth: s.nDepth,
+            latAscending: s.latAscending,
+            timeMs: tf.ms,
+            timeISO: tf.iso,
+        };
+    }
+
+    /**
+     * Resolve the list of timestamps to stream from the user's time pickers.
+     *
+     *   Single-instant pick (start === end)    → exactly 1 frame at start.
+     *   Range pick (start < end)               → all native timestamps in
+     *                                            [start, end], subsampled
+     *                                            evenly to MAX_TIME_FRAMES.
+     *
+     * Reuses the time coordinate already cached by _loadTimeCoordinateForGraph
+     * when present; otherwise fetches it on demand.
+     *
+     * @private
+     * @returns {Promise<Array<{iso: string, ms: number}>>}
+     */
+    async _resolveTimeFrameList(loader, serverUrl, datasetId) {
+        const MAX_TIME_FRAMES = 32;
+
+        const startVal = this._timeStart?.input.value;
+        const endVal = this._timeEnd?.input.value;
+
+        // Defensive defaults — if neither input is set, fall back to the
+        // dataset's earliest extent (matches pre-S7 behaviour).
+        const startISO = startVal ? `${startVal}T00:00:00Z` : this._extents.time?.min || new Date().toISOString();
+        const endISO = endVal ? `${endVal}T23:59:59Z` : startISO;
+
+        const startMs = new Date(startISO).getTime();
+        const endMs = new Date(endISO).getTime();
+
+        // Single-instant pick → one frame at start.
+        if (!startVal || !endVal || startVal === endVal || !(endMs > startMs)) {
+            return [{ iso: startISO, ms: startMs }];
+        }
+
+        // Multi-frame: enumerate native timestamps in range.
+        let timestamps = this._timeDensity?.timestamps;
+        if (!timestamps?.length) {
+            try {
+                const raw = await loader.fetchCoordinate(serverUrl, datasetId, 'time');
+                timestamps = raw.map((v) => new Date(v).getTime()).filter(Number.isFinite);
+            } catch (err) {
+                log.warn('Time coordinate fetch failed mid-stream — falling back to single frame', err);
+                return [{ iso: startISO, ms: startMs }];
+            }
+        }
+
+        const inRange = [];
+        for (const ms of timestamps) {
+            if (ms >= startMs && ms <= endMs) inRange.push(ms);
+        }
+        if (inRange.length === 0) {
+            return [{ iso: startISO, ms: startMs }];
+        }
+
+        // Subsample evenly when the range is huge — 32 keeps the GPU
+        // texture pool + per-frame ingest cost manageable for an MVP.
+        let picks = inRange;
+        if (inRange.length > MAX_TIME_FRAMES) {
+            picks = [];
+            const stride = (inRange.length - 1) / (MAX_TIME_FRAMES - 1);
+            for (let i = 0; i < MAX_TIME_FRAMES; i++) {
+                picks.push(inRange[Math.round(i * stride)]);
+            }
+            log.info(`Time range yielded ${inRange.length} timestamps — subsampled to ${MAX_TIME_FRAMES}`);
+        }
+
+        return picks.map((ms) => ({ iso: new Date(ms).toISOString(), ms }));
     }
 
     /**
@@ -1691,11 +1852,35 @@ export class RemoteDataPanel {
      * VolumeRenderer — _finalizeStream never touches the live renderer's
      * texture slots, so any previously-active dataset (e.g. Prof. Spakman's
      * UU-P07) keeps its own textures intact.
+     *
+     * S7: `frames` is always an array of length ≥ 1. Frame 0 supplies the
+     * initial texture / data array binding; frames.length > 1 wires a
+     * TimelineAnimator adapter that swaps planar textures via
+     * VolumeRenderer.setVolumeTexture without rebuilding the renderer.
+     *
+     * @param {Object} param  — selected ERDDAP parameter descriptor
+     * @param {Array<Object>} frames — output of _streamOneFrame, length ≥ 1
      */
-    _finalizeStream(param) {
-        const s = this._streamState;
-        if (!s || !s.texture) return;
+    _finalizeStream(param, frames) {
+        if (!frames?.length) return;
+        const frame0 = frames[0];
+        if (!frame0?.planarTexture) return;
 
+        // Anchor _streamState on frame 0 for downstream helpers
+        // (_buildSphericalTextureFromStream reads .array / .lats / .lons).
+        this._streamState = {
+            texture: frame0.planarTexture,
+            array: frame0.planarArray,
+            nLon: frame0.nLon,
+            nLat: frame0.nLat,
+            nDepth: frame0.nDepth,
+            lats: frame0.lats,
+            lons: frame0.lons,
+            latAscending: frame0.latAscending,
+            dimsLocked: true,
+        };
+
+        const s = this._streamState;
         const ds = this._selectedDataset;
         const range = param.range && param.range.length === 2 ? param.range : [-2, 30];
 
@@ -1800,12 +1985,42 @@ export class RemoteDataPanel {
         if (APP.volumeRenderer?.setRangeMin) APP.volumeRenderer.setRangeMin(0.0);
         if (APP.volumeRenderer?.setRangeMax) APP.volumeRenderer.setRangeMax(1.0);
 
+        // ── Multi-frame: wire timeline adapter for setProgress(0..1) ─────
+        // Single-frame stays single-texture (no timeline). Multi-frame
+        // attaches all per-frame planar textures + an adapter that swaps
+        // VolumeRenderer.setVolumeTexture per scrub. Pattern mirrors
+        // _createS104TimelineAdapter in prism-app.html. Spherical playback
+        // is deferred — frame[0] is the displayed spherical texture.
+        if (frames.length > 1 && typeof dataset.setStreamedFrames === 'function') {
+            const tMin = frames[0].timeMs;
+            const tMax = frames[frames.length - 1].timeMs;
+            const adapter = {
+                setProgress(progress) {
+                    if (!APP.volumeRenderer?.setVolumeTexture) return;
+                    let idx = Math.floor(progress * frames.length);
+                    if (idx < 0) idx = 0;
+                    else if (idx >= frames.length) idx = frames.length - 1;
+                    const frame = frames[idx];
+                    if (frame?.planarTexture) {
+                        APP.volumeRenderer.setVolumeTexture(frame.planarTexture);
+                    }
+                },
+            };
+            dataset.setStreamedFrames(frames, { min: tMin, max: tMax }, adapter);
+            log.info(
+                `Streamed timeline ready: ${frames.length} frames, ` +
+                    `${new Date(tMin).toISOString()} → ${new Date(tMax).toISOString()}`
+            );
+        }
+
         if (APP.projectManager) {
             APP.projectManager.addDataset(dataset);
             APP.projectManager.volumeDatasetId = dataset.id;
             // setActiveDataset fires ACTIVE_DATASET_CHANGED → the prism-app
-            // handler swaps planar + spherical textures into VolumeRenderer
-            // and re-scales the mesh for this dataset's depth bounds.
+            // handler swaps planar + spherical textures into VolumeRenderer,
+            // re-scales the mesh for this dataset's depth bounds, and
+            // (when present) registers the streamed timeline adapter with
+            // TimelineAnimator.
             APP.projectManager.setActiveDataset(dataset.id);
         }
 
@@ -1854,13 +2069,18 @@ export class RemoteDataPanel {
         const lonRange = lonMax - lonMin || 1;
         const latRange = latMax - latMin || 1;
 
-        const { nLon, nLat, nDepth, array, lats, lons } = s;
+        const { nLon, nLat, nDepth, array, lats, lons, latAscending } = s;
         if (nLon < 1 || nLat < 1 || nDepth < 1) return;
 
         const sphArray = new Float32Array(wW * wH * wD);
         const sliceSize = wW * wH;
 
-        // Streamed lat/lon range (handles ascending/descending natively).
+        // ── Geographic bounds of the streamed region ──────────────────────
+        // `lats` / `lons` come from the SERVER in native storage order; the
+        // pixel order in `array` may differ for lat because _ingestSlice
+        // flips ascending-lat datasets so that array row 0 = north (matches
+        // PRISM's planar mesh convention). lon is never flipped — column 0
+        // is always lons[0] regardless of ascending/descending.
         const sLatFirst = lats[0];
         const sLatLast = lats[nLat - 1];
         const sLonFirst = lons[0];
@@ -1870,13 +2090,23 @@ export class RemoteDataPanel {
         const sLonMin = Math.min(sLonFirst, sLonLast);
         const sLonMax = Math.max(sLonFirst, sLonLast);
 
+        // The lat that lives at array row 0 (and at row nLat-1) — always
+        // expressed as "the north edge of the array data" / "the south
+        // edge", regardless of source ordering. Used to map world lat →
+        // array sy. S6 fix: pre-S7 this read `lats[0]` directly which on
+        // NCOM (ascending lat, rows flipped) inverted the sphere texture
+        // — Mediterranean rendered with north and south swapped.
+        const arrayLatNorth = latAscending ? sLatMax : sLatFirst;
+        const arrayLatSouth = latAscending ? sLatMin : sLatLast;
+        const arrayLatRange = arrayLatNorth - arrayLatSouth || 1; // > 0
+
         // World bounding-box cells that fall inside the streamed region.
         const wxStart = Math.max(0, Math.floor(((sLonMin - lonMin) / lonRange) * wW));
         const wxEnd = Math.min(wW, Math.ceil(((sLonMax - lonMin) / lonRange) * wW) + 1);
         const wyStart = Math.max(0, Math.floor(((latMax - sLatMax) / latRange) * wH));
         const wyEnd = Math.min(wH, Math.ceil(((latMax - sLatMin) / latRange) * wH) + 1);
 
-        const latSpan = sLatLast - sLatFirst || 1; // signed (ascending vs descending)
+        // Lon stays signed: lons[0] is always at column 0.
         const lonSpan = sLonLast - sLonFirst || 1;
 
         for (let wz = 0; wz < wD; wz++) {
@@ -1888,9 +2118,12 @@ export class RemoteDataPanel {
             const dstSlice = wz * sliceSize;
 
             for (let wy = wyStart; wy < wyEnd; wy++) {
-                // Invert world y → lat, then normalize to streamed sy index.
+                // Invert world y → lat. The world Y axis runs north (wy=0)
+                // to south (wy=wH-1), so larger wy = lower lat.
                 const lat = latMax - (wy + 0.5) * (latRange / wH);
-                let sy = Math.round(((lat - sLatFirst) / latSpan) * (nLat - 1));
+                // Map lat → array sy: sy=0 lives at arrayLatNorth, sy=nLat-1
+                // at arrayLatSouth, regardless of source storage order.
+                let sy = Math.round(((arrayLatNorth - lat) / arrayLatRange) * (nLat - 1));
                 if (sy < 0) sy = 0;
                 else if (sy >= nLat) sy = nLat - 1;
                 const srcRow = srcSlice + sy * nLon;

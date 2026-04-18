@@ -390,13 +390,15 @@ export function syncGlobalControls(app, dataset) {
         else if (datasetId === app.coastlineDatasetId) checked = app.clipping.enableCoastlines;
         clipFolder.setHeaderCheckboxValue(checked);
 
-        // Sync curtain toggle + slider values
+        // Sync curtain toggle + slider values + per-dataset depth slider range.
+        // syncSlidersForDataset reconfigures the Top/Bottom Depth sliders
+        // from the active dataset's dataMetadata.bounds.depth (NCOM 0..5,
+        // UU-P07 -5..2815) and clamps the live values; the curtain-state
+        // value push runs only when curtain mode is active.
         const cm = app.clippingManager;
         if (cm) {
             app.controlPanel.setValue('Curtain Mode', cm.curtain.enabledSets.has(dataset.id));
-            if (cm.curtain.active) {
-                cm.syncSlidersForDataset(dataset.id);
-            }
+            cm.syncSlidersForDataset(dataset);
         }
     }
 

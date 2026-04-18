@@ -183,6 +183,17 @@ export class Dataset {
         this._sphericalVolumeTexture = null; // THREE.Data3DTexture (full-world spherical)
         this._isLoaded = false;
 
+        // Multi-frame streaming (Operation DATA STREAMS S7).
+        // Populated when a streamed VOLUMETRIC_3D dataset covers more than
+        // one timestamp. Each frame holds its own planar Data3DTexture and
+        // backing Float32Array; spherical is built lazily for frame[0] only
+        // (per-frame spherical is deferred — see history_data_streams). The
+        // existence of `_streamedTimeRange` is the supportsTimeline switch
+        // surfaced by getVisualizationAptitudes for VOLUMETRIC_3D.
+        this._streamedFrames = null; // null | [{planarTexture, planarArray, timeMs, ...meta}]
+        this._streamedTimeRange = null; // null | { min: epochMs, max: epochMs }
+        this._streamedTimelineAdapter = null; // null | { setProgress(0..1) }
+
         log.info(`Dataset created: ${this.name} (${this.id})`);
     }
 
@@ -207,6 +218,10 @@ export class Dataset {
                     supportsLasso: true,
                     supportsTrilinear: true,
                     supportsLighting: true,
+                    // True when a streamed VOLUMETRIC_3D dataset has multiple
+                    // time frames (set by RemoteDataPanel._finalizeStream).
+                    // Drives _syncTimelineForDataset's panel-show/hide gate.
+                    supportsTimeline: !!this._streamedTimeRange,
                 };
             case DataSpec.DEM_3D:
                 return {
@@ -932,6 +947,38 @@ export class Dataset {
     }
 
     /**
+     * Attach a list of streamed time frames + their playback adapter.
+     * Called by RemoteDataPanel._finalizeStream when a streamed dataset
+     * carries more than one timestamp. The adapter mirrors the shape used
+     * by S-104 / TS / S-111: `setProgress(0..1)` swaps the active frame's
+     * texture into VolumeRenderer without rebuilding the renderer.
+     *
+     * @param {Array<{planarTexture: any, planarArray: Float32Array, timeMs: number}>} frames
+     * @param {{min: number, max: number}} timeRange — epoch ms
+     * @param {{setProgress: (p: number) => void}|null} adapter
+     */
+    setStreamedFrames(frames, timeRange, adapter) {
+        this._streamedFrames = frames || null;
+        this._streamedTimeRange = timeRange || null;
+        this._streamedTimelineAdapter = adapter || null;
+    }
+
+    /** @returns {Array|null} */
+    getStreamedFrames() {
+        return this._streamedFrames;
+    }
+
+    /** @returns {{min: number, max: number}|null} */
+    getStreamedTimeRange() {
+        return this._streamedTimeRange;
+    }
+
+    /** @returns {{setProgress: (p: number) => void}|null} */
+    getStreamedTimelineAdapter() {
+        return this._streamedTimelineAdapter;
+    }
+
+    /**
      * Check if data is loaded
      * @returns {boolean}
      */
@@ -1026,6 +1073,20 @@ export class Dataset {
         if (this._sphericalVolumeTexture) {
             this._sphericalVolumeTexture.dispose();
             this._sphericalVolumeTexture = null;
+        }
+        if (this._streamedFrames) {
+            for (const frame of this._streamedFrames) {
+                if (frame?.planarTexture && frame.planarTexture !== this._volumeTexture) {
+                    try {
+                        frame.planarTexture.dispose();
+                    } catch (_) {
+                        /* swallow */
+                    }
+                }
+            }
+            this._streamedFrames = null;
+            this._streamedTimeRange = null;
+            this._streamedTimelineAdapter = null;
         }
         this._volumeData = null;
         this._isLoaded = false;
