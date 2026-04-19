@@ -599,7 +599,10 @@ export class OutlinerPanel {
         $(this.treeElement).fancytree({
             source: treeData,
             selectMode: 1, // Single selection
-            clickFolderMode: 3, // Activate and expand on single click
+            // clickFolderMode 1 = activate only. Clicking a group/folder row
+            // selects it (fires activate → ACTIVE_GROUP_CHANGED) without
+            // expanding. Only the ▶ expander arrow toggles expansion.
+            clickFolderMode: 1,
             icon: (event, data) => {
                 // Custom icon class based on data type
                 const node = data.node;

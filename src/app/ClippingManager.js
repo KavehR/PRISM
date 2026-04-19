@@ -251,9 +251,16 @@ export class ClippingManager {
     /**
      * Read the current "source bucket" (physical units) for a dataset — the
      * lat/lon/depth values that drive its slot's normalized clippingValues.
-     * Synced datasets return the shared APP.clipping; independent datasets
-     * return their own dataset.clipping; curtain participants return their
-     * curtain state snapshot.
+     *
+     * S11-followup (path B): depth is ALWAYS per-dataset. Datasets have
+     * incompatible depth ranges (UU-P07 −5..2815 km vs NCOM 0..5 km) so
+     * a shared depth bucket clipped one to a sliver of the other's range.
+     * Geographic (lat/lon) uses absolute degrees and shares meaningfully
+     * across synced datasets.
+     *
+     *   CURTAIN participant → state bucket (geo + depth from state)
+     *   SYNCED              → geo from APP.clipping; depth from dataset
+     *   INDEPENDENT         → geo + depth from dataset
      *
      * @param {Object} dataset
      * @returns {{west:number,east:number,south:number,north:number,topDepth:number,bottomDepth:number}}
@@ -269,18 +276,28 @@ export class ClippingManager {
                 return this.curtain.stateB;
             }
         }
+        this._ensureBucketInitialized(dataset);
+        const topDepth = dataset.clipping.depth.top;
+        const bottomDepth = dataset.clipping.depth.bottom;
         const allSync = dataset.clipping?.allSync !== false;
         if (allSync) {
-            return this.APP.clipping;
+            const shared = this.APP.clipping;
+            return {
+                west: shared.west,
+                east: shared.east,
+                south: shared.south,
+                north: shared.north,
+                topDepth,
+                bottomDepth,
+            };
         }
-        this._ensureBucketInitialized(dataset);
         return {
             west: dataset.clipping.geo.west,
             east: dataset.clipping.geo.east,
             south: dataset.clipping.geo.south,
             north: dataset.clipping.geo.north,
-            topDepth: dataset.clipping.depth.top,
-            bottomDepth: dataset.clipping.depth.bottom,
+            topDepth,
+            bottomDepth,
         };
     }
 
@@ -406,16 +423,26 @@ export class ClippingManager {
     // CURTAIN CLIPPING
     // ====================================================================
 
-    /** Snapshot current APP.clipping into a standalone state object */
-    _cloneClipState() {
+    /** Snapshot current APP.clipping into a standalone state object.
+     * Path B: depth is per-dataset, so a curtain state clones depth from
+     * the participant dataset's own bucket (falls back to shared values
+     * if no dataset is supplied for legacy callers). */
+    _cloneClipState(dataset = null) {
         const c = this.APP.clipping;
+        let topDepth = c.topDepth;
+        let bottomDepth = c.bottomDepth;
+        if (dataset?.clipping?.depth) {
+            this._ensureBucketInitialized(dataset);
+            topDepth = dataset.clipping.depth.top;
+            bottomDepth = dataset.clipping.depth.bottom;
+        }
         return {
             west: c.west,
             east: c.east,
             south: c.south,
             north: c.north,
-            topDepth: c.topDepth,
-            bottomDepth: c.bottomDepth,
+            topDepth,
+            bottomDepth,
             userWest: c.userWest,
             userEast: c.userEast,
             userSouth: c.userSouth,
@@ -544,36 +571,42 @@ export class ClippingManager {
     async setCurtainEnabled(datasetId, enabled) {
         const c = this.curtain;
 
+        const pm = this.APP.projectManager;
+        const newDataset = pm?.getDataset?.(datasetId) || null;
+
         if (enabled) {
             // ── Joining curtain ──
             if (c.enabledSets.size === 0) {
                 // First dataset → becomes reference (A)
                 c.referenceId = datasetId;
-                c.stateA = this._cloneClipState();
+                c.stateA = this._cloneClipState(newDataset);
                 c.enabledSets.add(datasetId);
                 log.info(`Curtain: ${this._datasetName(datasetId)} set as reference (A)`);
             } else if (c.enabledSets.size === 1) {
                 // Second dataset → becomes follower (B), activate curtain
+                const refDataset = pm?.getDataset?.(c.referenceId) || null;
+                const refDepth = this._datasetDepthBounds(refDataset);
+                const folDepth = this._datasetDepthBounds(newDataset);
                 c.followerId = datasetId;
-                c.stateB = this._cloneClipState();
+                c.stateB = this._cloneClipState(newDataset);
                 // Set opposing inner edges: B.west=A.east, B.south=A.north, B.top=A.bottom
                 c.stateB.west = c.stateA.east;
                 c.stateB.userWest = c.stateA.userEast;
                 c.stateB.south = c.stateA.north;
                 c.stateB.userSouth = c.stateA.userNorth;
                 c.stateB.topDepth = c.stateA.bottomDepth;
-                // A's outer edges at full extent
+                // A's outer edges at A's own full extent
                 c.stateA.west = -180;
                 c.stateA.userWest = -180;
                 c.stateA.south = -90;
                 c.stateA.userSouth = -90;
-                c.stateA.topDepth = DEPTH_MIN;
-                // B's outer edges at full extent
+                c.stateA.topDepth = refDepth.min;
+                // B's outer edges at B's own full extent
                 c.stateB.east = 180;
                 c.stateB.userEast = 180;
                 c.stateB.north = 90;
                 c.stateB.userNorth = 90;
-                c.stateB.bottomDepth = DEPTH_MAX;
+                c.stateB.bottomDepth = folDepth.max;
 
                 c.enabledSets.add(datasetId);
                 c.active = true;
@@ -589,21 +622,23 @@ export class ClippingManager {
                 const result = await PrismDialog.showThirdDatasetDialog(nameA, nameB);
                 if (result === 'replaceA') {
                     c.enabledSets.delete(c.referenceId);
+                    const repDepth = this._datasetDepthBounds(newDataset);
                     c.referenceId = datasetId;
-                    c.stateA = this._cloneClipState();
+                    c.stateA = this._cloneClipState(newDataset);
                     c.stateA.west = -180;
                     c.stateA.userWest = -180;
                     c.stateA.south = -90;
                     c.stateA.userSouth = -90;
-                    c.stateA.topDepth = DEPTH_MIN;
+                    c.stateA.topDepth = repDepth.min;
                     c.enabledSets.add(datasetId);
                     this._updateFromGeoCurtain();
                     this.syncSlidersForDataset(this.APP.projectManager?.activeDatasetId);
                     log.info(`Curtain: replaced A with ${this._datasetName(datasetId)}`);
                 } else if (result === 'replaceB') {
                     c.enabledSets.delete(c.followerId);
+                    const repDepth = this._datasetDepthBounds(newDataset);
                     c.followerId = datasetId;
-                    c.stateB = this._cloneClipState();
+                    c.stateB = this._cloneClipState(newDataset);
                     c.stateB.west = c.stateA.east;
                     c.stateB.userWest = c.stateA.userEast;
                     c.stateB.south = c.stateA.north;
@@ -613,7 +648,7 @@ export class ClippingManager {
                     c.stateB.userEast = 180;
                     c.stateB.north = 90;
                     c.stateB.userNorth = 90;
-                    c.stateB.bottomDepth = DEPTH_MAX;
+                    c.stateB.bottomDepth = repDepth.max;
                     c.enabledSets.add(datasetId);
                     this._updateFromGeoCurtain();
                     this.syncSlidersForDataset(this.APP.projectManager?.activeDatasetId);
@@ -720,8 +755,7 @@ export class ClippingManager {
         // doesn't flip regardless of how the source authored its array.
         const depthArr = dataset?.dataMetadata?.bounds?.depth;
         let minD = null,
-            maxD = null,
-            rangeChanged = false;
+            maxD = null;
         if (
             Array.isArray(depthArr) &&
             depthArr.length === 2 &&
@@ -732,15 +766,16 @@ export class ClippingManager {
             const depth1Km = -depthArr[1] / 1000;
             minD = Math.min(depth0Km, depth1Km);
             maxD = Math.max(depth0Km, depth1Km);
-            const prevRange = this._activeDepthRange;
             this._activeDepthRange = { min: minD, max: maxD };
-            rangeChanged = !prevRange || prevRange.min !== minD || prevRange.max !== maxD;
         }
 
         // Determine which bucket the sliders reflect for the active dataset.
-        //   CURTAIN participant → curtain state
-        //   SYNCED → shared APP.clipping
-        //   INDEPENDENT → dataset.clipping's own geo/depth
+        //   CURTAIN participant → curtain state (geo + depth)
+        //   SYNCED → geo from APP.clipping, depth from dataset.clipping.depth
+        //   INDEPENDENT → geo + depth from dataset.clipping
+        // Depth is always per-dataset (path B): different datasets have
+        // incompatible depth ranges; a shared physical depth window clipped
+        // datasets with larger ranges to slivers of the active's window.
         const clip = this.APP.clipping;
         const curtainState = this.curtain.active
             ? datasetId === this.curtain.referenceId
@@ -752,7 +787,7 @@ export class ClippingManager {
         const allSync = !dataset || dataset.clipping?.allSync !== false;
 
         if (curtainState) {
-            // Curtain state bucket (reference / follower) — use as-is.
+            // Curtain state bucket drives BOTH geo and depth for participants.
             if (minD !== null) {
                 cp.setSliderRange('Top Depth (km)', minD, maxD, curtainState.topDepth);
                 cp.setSliderRange('Bottom Depth (km)', minD, maxD, curtainState.bottomDepth);
@@ -763,47 +798,23 @@ export class ClippingManager {
             cp.setValue('North (°)', curtainState.north);
             cp.setValue('Top Depth (km)', curtainState.topDepth);
             cp.setValue('Bottom Depth (km)', curtainState.bottomDepth);
-        } else if (allSync) {
-            // Shared synced group bucket. Snap-to-extent on range change so
-            // an old absolute window (e.g. NCOM's 0..5 km) doesn't translate
-            // into a 0.18% sliver of UU-P07's 2820 km range when switching.
-            if (minD !== null) {
-                if (rangeChanged) {
-                    clip.topDepth = minD;
-                    clip.bottomDepth = maxD;
-                } else {
-                    clip.topDepth = Math.max(minD, Math.min(maxD, clip.topDepth));
-                    clip.bottomDepth = Math.max(minD, Math.min(maxD, clip.bottomDepth));
-                }
-                cp.setSliderRange('Top Depth (km)', minD, maxD, clip.topDepth);
-                cp.setSliderRange('Bottom Depth (km)', minD, maxD, clip.bottomDepth);
-            }
-            cp.setValue('West (°)', clip.west);
-            cp.setValue('East (°)', clip.east);
-            cp.setValue('South (°)', clip.south);
-            cp.setValue('North (°)', clip.north);
-            cp.setValue('Top Depth (km)', clip.topDepth);
-            cp.setValue('Bottom Depth (km)', clip.bottomDepth);
         } else {
-            // Independent: read dataset's own bucket.
-            this._ensureBucketInitialized(dataset);
-            const g = dataset.clipping.geo;
-            const d = dataset.clipping.depth;
+            // Non-curtain: geo from shared or own (by allSync); depth always own.
+            if (dataset) this._ensureBucketInitialized(dataset);
+            const geo = allSync || !dataset ? clip : dataset.clipping.geo;
+            const depthBucket = dataset?.clipping?.depth || { top: clip.topDepth, bottom: clip.bottomDepth };
             if (minD !== null) {
-                // Clamp the dataset's own values to its own range (no snap —
-                // users expect their independent window to persist across
-                // activations as long as the range is compatible).
-                d.top = Math.max(minD, Math.min(maxD, d.top));
-                d.bottom = Math.max(minD, Math.min(maxD, d.bottom));
-                cp.setSliderRange('Top Depth (km)', minD, maxD, d.top);
-                cp.setSliderRange('Bottom Depth (km)', minD, maxD, d.bottom);
+                depthBucket.top = Math.max(minD, Math.min(maxD, depthBucket.top));
+                depthBucket.bottom = Math.max(minD, Math.min(maxD, depthBucket.bottom));
+                cp.setSliderRange('Top Depth (km)', minD, maxD, depthBucket.top);
+                cp.setSliderRange('Bottom Depth (km)', minD, maxD, depthBucket.bottom);
             }
-            cp.setValue('West (°)', g.west);
-            cp.setValue('East (°)', g.east);
-            cp.setValue('South (°)', g.south);
-            cp.setValue('North (°)', g.north);
-            cp.setValue('Top Depth (km)', d.top);
-            cp.setValue('Bottom Depth (km)', d.bottom);
+            cp.setValue('West (°)', geo.west);
+            cp.setValue('East (°)', geo.east);
+            cp.setValue('South (°)', geo.south);
+            cp.setValue('North (°)', geo.north);
+            cp.setValue('Top Depth (km)', depthBucket.top);
+            cp.setValue('Bottom Depth (km)', depthBucket.bottom);
         }
 
         // Reflect the active dataset's sync-participation flag in the header.
@@ -1038,16 +1049,20 @@ export class ClippingManager {
             { skipHistory: true }
         );
 
-        // ── Slider callback factory (Session 11) ──
-        // Routes the user's slider drag to the correct bucket:
+        // ── Slider callback factory (Session 11 — path B) ──
+        // DEPTH sliders always write to the active dataset's own clipping.depth
+        // (depth ranges differ too much between datasets for shared sync).
+        // GEO sliders route by mode:
         //   CURTAIN participant → curtain state (+ mirror partner edge)
         //   SYNCED (allSync=true OR no active dataset) → shared APP.clipping
-        //   INDEPENDENT (allSync=false) → dataset.clipping's geo/depth
+        //   INDEPENDENT (allSync=false) → dataset.clipping.geo
+        const DEPTH_FIELDS = { topDepth: 'top', bottomDepth: 'bottom' };
         function sliderCb(field, userField) {
             return (v) => {
                 const pm = APP.projectManager;
                 const activeId = pm?.activeDatasetId;
                 const dataset = activeId ? pm?.getDataset?.(activeId) : null;
+                const depthKey = DEPTH_FIELDS[field];
 
                 if (self.curtain.active) {
                     const isRef = activeId === self.curtain.referenceId;
@@ -1060,8 +1075,17 @@ export class ClippingManager {
                         self._updateFromGeoCurtain();
                         return;
                     }
-                    // Curtain active but active dataset isn't a participant —
-                    // fall through to the non-curtain route below.
+                    // Non-participant: fall through to synced/independent route below.
+                }
+
+                if (depthKey) {
+                    // Depth is always per-dataset. Without an active dataset
+                    // (bootstrap window), there's nothing to write — bail.
+                    if (!dataset) return;
+                    self._ensureBucketInitialized(dataset);
+                    dataset.clipping.depth[depthKey] = v;
+                    self.updateUniforms();
+                    return;
                 }
 
                 const allSync = !dataset || dataset.clipping?.allSync !== false;
@@ -1071,13 +1095,7 @@ export class ClippingManager {
                     self.updateFromGeo();
                 } else {
                     self._ensureBucketInitialized(dataset);
-                    if (field === 'topDepth') {
-                        dataset.clipping.depth.top = v;
-                    } else if (field === 'bottomDepth') {
-                        dataset.clipping.depth.bottom = v;
-                    } else {
-                        dataset.clipping.geo[field] = v;
-                    }
+                    dataset.clipping.geo[field] = v;
                     self.updateUniforms();
                 }
             };
@@ -1124,23 +1142,28 @@ export class ClippingManager {
                 log.info('Curtain deactivated by reset');
             }
 
-            // Reset resets whichever bucket the sliders currently reflect:
-            // INDEPENDENT → reset the active dataset's own bucket to ITS full extent
-            // SYNCED → reset the shared bucket as before
+            // Reset clears the active dataset's depth bucket (always
+            // per-dataset) + resets the bucket the geo sliders reflect:
+            //   INDEPENDENT → active dataset's own geo to full extent
+            //   SYNCED      → shared APP.clipping geo to viewport / globe
             const pm = APP.projectManager;
             const activeId = pm?.activeDatasetId;
             const dataset = activeId ? pm?.getDataset?.(activeId) : null;
             const allSync = !dataset || dataset.clipping?.allSync !== false;
 
-            if (!allSync) {
+            // Depth reset (always per-dataset)
+            if (dataset) {
                 const db = self._datasetDepthBounds(dataset);
+                dataset.clipping.depth.top = db.min;
+                dataset.clipping.depth.bottom = db.max;
+                dataset._clippingBucketInitialized = true;
+            }
+
+            if (!allSync) {
                 dataset.clipping.geo.west = -180;
                 dataset.clipping.geo.east = 180;
                 dataset.clipping.geo.south = -90;
                 dataset.clipping.geo.north = 90;
-                dataset.clipping.depth.top = db.min;
-                dataset.clipping.depth.bottom = db.max;
-                dataset._clippingBucketInitialized = true;
                 self.syncSlidersForDataset(dataset);
                 log.info(`Clipping reset (independent) for ${dataset.name}`);
                 return;
@@ -1165,11 +1188,11 @@ export class ClippingManager {
                     controlPanel.setValue('East (°)', 180);
                     controlPanel.setValue('South (°)', -90);
                     controlPanel.setValue('North (°)', 90);
-                    controlPanel.setValue('Top Depth (km)', DEPTH_MIN);
-                    controlPanel.setValue('Bottom Depth (km)', DEPTH_MAX);
                 }
                 self.updateUniforms();
             }
+            // Push the dataset's reset depth into the slider display.
+            if (dataset) self.syncSlidersForDataset(dataset);
             log.info('Clipping reset');
         });
 
