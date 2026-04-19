@@ -88,12 +88,10 @@ export class GradientManager {
         const sorted = handlers.slice().sort((a, b) => a.getPosition() - b.getPosition());
         const data = new Uint8Array(GRADIENT_WIDTH * 4);
 
-        // Phase 1: resolve (selected, actual) value ranges for the active
-        // volume dataset. Data is quantized over actualRange, handlers live
-        // in gradient-position space [0..100] spanning valueRange. When the
-        // two ranges differ, each texel i → rawValue → gradient position.
-        // When they match (or no dataset is active), the mapping collapses
-        // to `pos = (i / 255) * 100` — bit-identical to pre-Phase-1 output.
+        // When selectedRange ≠ actualRange, each texel i → rawValue (over
+        // actualRange) → gradient position (over selectedRange). When they
+        // match (or no active dataset), the mapping collapses to pos =
+        // (i / 255) * 100 so legacy datasets render unchanged.
         const ranges = this._resolveGradientRanges();
 
         for (let i = 0; i < GRADIENT_WIDTH; i++) {
@@ -145,25 +143,29 @@ export class GradientManager {
     }
 
     /**
-     * Resolve the active volume dataset's (selected, actual) value ranges.
-     * Returns `null` when no active dataset / no valueRange metadata —
-     * callers then fall back to the pre-Phase-1 direct mapping.
-     *
-     * Legacy datasets (pre-split) that only set valueRange still work:
-     * Dataset.deserialize copies valueRange → actualRange on load. Runtime-
-     * created datasets without actualRange also fall back to valueRange
-     * here, so this helper always returns a well-formed pair when valueRange
-     * exists at all.
+     * Active volume dataset, preferring the currently-tracked
+     * `APP._activeVolumeDataset` and falling back to
+     * `projectManager.volumeDatasetId` for the pre-activation boot path.
+     * @returns {Object|null}
+     * @private
+     */
+    _resolveActiveVolumeDataset() {
+        const APP = this.APP;
+        if (APP._activeVolumeDataset) return APP._activeVolumeDataset;
+        const pm = APP.projectManager;
+        if (pm?.volumeDatasetId) return pm.getDataset(pm.volumeDatasetId);
+        return null;
+    }
+
+    /**
+     * Resolve (selected, actual) value ranges for the gradient rebuild.
+     * Legacy datasets that only set valueRange still work — actualRange
+     * falls back to valueRange, yielding a no-op remap.
      * @returns {{selectedMin: number, selectedMax: number, actualMin: number, actualMax: number} | null}
      * @private
      */
     _resolveGradientRanges() {
-        const APP = this.APP;
-        let ds = APP._activeVolumeDataset || null;
-        if (!ds) {
-            const pm = APP.projectManager;
-            if (pm?.volumeDatasetId) ds = pm.getDataset(pm.volumeDatasetId);
-        }
+        const ds = this._resolveActiveVolumeDataset();
         if (!ds) return null;
         const vr = ds.dataMetadata?.valueRange;
         if (!vr || !Number.isFinite(vr.min) || !Number.isFinite(vr.max)) return null;
@@ -174,16 +176,9 @@ export class GradientManager {
     }
 
     /**
-     * Convert a gradient-texture texel index (0..GRADIENT_WIDTH-1) to the
-     * gradient-position (0..100) at which to sample color stops.
-     *
-     * With Phase-1 ranges, the texel represents data-normalized i/255 over
-     * [actualMin, actualMax]; the sampled gradient spans [selectedMin,
-     * selectedMax]. Values outside the sub-range clamp to endpoints (the
-     * sample loop then picks the first/last stop color).
-     * @param {number} i — texel index
-     * @param {{selectedMin, selectedMax, actualMin, actualMax} | null} ranges
-     * @returns {number} position in 0..100
+     * Map a gradient-texture texel index (0..GRADIENT_WIDTH-1) to the
+     * stop-sampling position (0..100). Values outside [selectedMin,
+     * selectedMax] clamp to endpoints.
      * @private
      */
     _texelIndexToGradientPos(i, ranges) {
@@ -309,17 +304,12 @@ export class GradientManager {
 
         // Session 10: prefer the currently-tracked volume dataset so the
         // header + value-space axis reflect the user's active dataset
-        // (NCOM vs UU-P07 vs any streamed dataset). Legacy fallback to
-        // pm.volumeDatasetId keeps pre-activation boot correct.
+        // (NCOM vs UU-P07 vs any streamed dataset).
         let fullMin = -400,
             fullMax = 400,
             unit = 'K',
             name = 'Temperature Anomaly Color Gradient';
-        let ds = APP._activeVolumeDataset || null;
-        if (!ds) {
-            const pm = APP.projectManager;
-            if (pm?.volumeDatasetId) ds = pm.getDataset(pm.volumeDatasetId);
-        }
+        const ds = this._resolveActiveVolumeDataset();
         if (ds) {
             if (ds.name) name = ds.name;
             const vr = ds.dataMetadata?.valueRange;

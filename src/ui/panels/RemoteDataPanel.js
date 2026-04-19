@@ -69,13 +69,10 @@ export class RemoteDataPanel {
         this._selectedParameter = null;
         this._customServerUrl = '';
 
-        // Phase 1: user-selected gradient-mapping sub-range for the active
-        // parameter. Data is still quantized over the full `param.range`
-        // at stream time, so widening the sub-range later never requires
-        // re-streaming. `null` until a parameter is chosen and its
-        // actual_range resolves (or the user enters bounds manually).
+        // User-selected gradient-mapping sub-range for the active parameter.
+        // Data is still quantized over the full `param.range` at stream
+        // time, so widening the sub-range later never requires re-streaming.
         this._valueSubRange = null;
-        this._valueRangeControls = null;
 
         // Stride / streaming state
         this._strides = { lat: 4, lon: 4, depth: 1 };
@@ -205,10 +202,7 @@ export class RemoteDataPanel {
         this._paramSection.select.disabled = true;
         this._paramSection.select.addEventListener('change', () => this._onParameterChanged());
 
-        // ── Row 4b: Value Range (gradient-mapping sub-range, Phase 1) ──
-        // Visible only once a parameter is selected. Label + unit differentiate
-        // across parameter switches (e.g. "Value Range (degree_C)" vs
-        // "Value Range (PSU)"); slider bounds come from ERDDAP actual_range.
+        // ── Row 4b: Value Range (gradient-mapping sub-range) ──
         this._valueRangeContainer = document.createElement('div');
         this._valueRangeContainer.style.cssText = 'margin: 6px 0; display: none;';
         content.appendChild(this._valueRangeContainer);
@@ -575,7 +569,6 @@ export class RemoteDataPanel {
         if (!id) {
             this._selectedParameter = null;
             this._valueSubRange = null;
-            this._valueRangeControls = null;
             this._valueRangeContainer.style.display = 'none';
             this._valueRangeContainer.innerHTML = '';
             this._importBtn.style.display = 'none';
@@ -607,7 +600,7 @@ export class RemoteDataPanel {
     }
 
     // ───────────────────────────────────────────────────────────────────
-    // Value Range Sub-Slider (Phase 1)
+    // Value Range Sub-Slider
     // ───────────────────────────────────────────────────────────────────
 
     /**
@@ -625,7 +618,6 @@ export class RemoteDataPanel {
         const param = this._selectedParameter;
         if (!param) {
             this._valueSubRange = null;
-            this._valueRangeControls = null;
             this._valueRangeContainer.style.display = 'none';
             return;
         }
@@ -741,13 +733,17 @@ export class RemoteDataPanel {
                 refresh();
             });
 
-            const commitMin = () => {
-                const raw = minInput.value.trim();
+            const commit = (which) => {
+                const isMin = which === 'min';
+                const input = isMin ? minInput : maxInput;
+                const label = isMin ? 'Min' : 'Max';
+                const raw = input.value.trim();
                 const v = parseFloat(raw);
                 if (!Number.isFinite(v)) {
                     PrismDialog.showWarning(
                         'Invalid Value',
-                        `"${raw}" is not a number. Reverting min to ${fmt(this._valueSubRange.min)}${unit}.`
+                        `"${raw}" is not a number. Reverting ${label.toLowerCase()} to ` +
+                            `${fmt(this._valueSubRange[which])}${unit}.`
                     );
                     refresh();
                     return;
@@ -755,67 +751,36 @@ export class RemoteDataPanel {
                 if (v < range[0] || v > range[1]) {
                     PrismDialog.showWarning(
                         'Value Outside Parameter Range',
-                        `Min = ${fmt(v)}${unit} is outside ${param.id}'s actual range ` +
+                        `${label} = ${fmt(v)}${unit} is outside ${param.id}'s actual range ` +
                             `[${fmt(range[0])}${unit}, ${fmt(range[1])}${unit}]. Reverting.`
                     );
                     refresh();
                     return;
                 }
-                const hi = this._valueSubRange.max;
-                if (v >= hi) {
+                const other = isMin ? this._valueSubRange.max : this._valueSubRange.min;
+                const crosses = isMin ? v >= other : v <= other;
+                if (crosses) {
+                    const rel = isMin ? 'less than max' : 'greater than min';
                     PrismDialog.showWarning(
                         'Handles Cannot Cross',
-                        `Min (${fmt(v)}${unit}) must be less than max (${fmt(hi)}${unit}). Reverting.`
+                        `${label} (${fmt(v)}${unit}) must be ${rel} (${fmt(other)}${unit}). Reverting.`
                     );
                     refresh();
                     return;
                 }
-                this._valueSubRange.min = v;
-                refresh();
-            };
-            const commitMax = () => {
-                const raw = maxInput.value.trim();
-                const v = parseFloat(raw);
-                if (!Number.isFinite(v)) {
-                    PrismDialog.showWarning(
-                        'Invalid Value',
-                        `"${raw}" is not a number. Reverting max to ${fmt(this._valueSubRange.max)}${unit}.`
-                    );
-                    refresh();
-                    return;
-                }
-                if (v < range[0] || v > range[1]) {
-                    PrismDialog.showWarning(
-                        'Value Outside Parameter Range',
-                        `Max = ${fmt(v)}${unit} is outside ${param.id}'s actual range ` +
-                            `[${fmt(range[0])}${unit}, ${fmt(range[1])}${unit}]. Reverting.`
-                    );
-                    refresh();
-                    return;
-                }
-                const lo = this._valueSubRange.min;
-                if (v <= lo) {
-                    PrismDialog.showWarning(
-                        'Handles Cannot Cross',
-                        `Max (${fmt(v)}${unit}) must be greater than min (${fmt(lo)}${unit}). Reverting.`
-                    );
-                    refresh();
-                    return;
-                }
-                this._valueSubRange.max = v;
+                this._valueSubRange[which] = v;
                 refresh();
             };
 
-            minInput.addEventListener('change', commitMin);
+            minInput.addEventListener('change', () => commit('min'));
             minInput.addEventListener('keydown', (e) => {
-                if (e.key === 'Enter') commitMin();
+                if (e.key === 'Enter') commit('min');
             });
-            maxInput.addEventListener('change', commitMax);
+            maxInput.addEventListener('change', () => commit('max'));
             maxInput.addEventListener('keydown', (e) => {
-                if (e.key === 'Enter') commitMax();
+                if (e.key === 'Enter') commit('max');
             });
 
-            this._valueRangeControls = { refresh, hasRange: true };
             refresh();
         } else {
             // Missing actual_range — sliders hidden, inputs only.
@@ -860,8 +825,6 @@ export class RemoteDataPanel {
             maxInput.addEventListener('keydown', (e) => {
                 if (e.key === 'Enter') commit();
             });
-
-            this._valueRangeControls = { refresh: () => {}, hasRange: false };
         }
     }
 
@@ -1803,11 +1766,8 @@ export class RemoteDataPanel {
             return;
         }
 
-        // Phase 1: resolve the actual-range bounds that will quantize the
-        // streamed Float32 voxels into [0,1]. Prefer the parameter's
-        // actual_range; fall back to the user-entered sub-range when
-        // metadata was absent (the Import gate already ensured both are
-        // finite before we got here).
+        // Bounds that quantize the streamed Float32 voxels into [0,1].
+        // The Import gate already ensured both are finite.
         const actualRange = this._resolveActualRange();
         if (!actualRange) {
             this._setStatus('Value range not set — cannot normalize stream', 'error');
@@ -1991,14 +1951,10 @@ export class RemoteDataPanel {
         normMin,
         normMax,
     }) {
-        // Phase 1: physical-value → [0,1] normalisation bounds are passed
-        // in explicitly by the caller. When `param.range` (actual_range)
-        // is known, normMin/normMax equal it; when it is missing, the
-        // panel forces the user to enter bounds manually and those become
-        // the normalisation range. The old -2..30 "temperature-ish default"
-        // fallback is gone — it was silently contaminating e.g. salinity
-        // streams with a temperature-shaped gradient when actual_range
-        // was absent.
+        // Physical-value → [0,1] normalisation bounds, passed explicitly
+        // by the caller. The panel resolves them from param.range (ERDDAP
+        // actual_range) or from user-entered min/max when metadata is
+        // absent; either way, Import is gated on finite bounds.
         const lo = normMin;
         const hi = normMax;
         const span = hi - lo > 1e-9 ? hi - lo : 1;
@@ -2249,11 +2205,6 @@ export class RemoteDataPanel {
 
         const s = this._streamState;
         const ds = this._selectedDataset;
-        // Phase 1: actualRange = raw data extents (what the Float32 texture
-        // was quantized over at stream time); valueRange = user-selected
-        // sub-range for gradient mapping. Both come from the panel; the
-        // -2..30 fallback is gone — the Import gate ensured actualRange is
-        // finite before we got here.
         const actualRange = this._resolveActualRange();
         const sub = this._valueSubRange || { min: actualRange.min, max: actualRange.max };
         const selectedMin = Number.isFinite(sub.min) ? sub.min : actualRange.min;
@@ -2637,8 +2588,7 @@ export class RemoteDataPanel {
     _importDataset() {
         if (!this._selectedDataset || !this._selectedParameter) return;
 
-        // Phase 1 gate: the button is also `disabled` when this fails, so
-        // this is defence-in-depth.
+        // Defence-in-depth: the button is also `disabled` when this fails.
         if (!this._resolveActualRange()) {
             this._setStatus('Parameter metadata lacks value extents — enter min/max manually', 'warn');
             return;
@@ -2666,7 +2616,6 @@ export class RemoteDataPanel {
 
         const schema = Dataset.inferControlSchema(filteredInfo);
 
-        // Phase 1: resolve the actual/selected range pair from the panel.
         const actualRange = this._resolveActualRange();
         const sub = this._valueSubRange;
         const valueRange =
@@ -2706,8 +2655,6 @@ export class RemoteDataPanel {
             dataMetadata: {
                 description: info.globalAttributes?.title || '',
                 unit: this._selectedParameter.units || '',
-                // Phase 1: actualRange = raw data extents; valueRange =
-                // user-selected sub-range for gradient mapping.
                 actualRange: actualRange ? { min: actualRange.min, max: actualRange.max } : null,
                 valueRange,
             },
@@ -2767,7 +2714,6 @@ export class RemoteDataPanel {
         this._valueRangeContainer.innerHTML = '';
         this._valueRangeContainer.style.display = 'none';
         this._valueSubRange = null;
-        this._valueRangeControls = null;
         this._timeContainer.innerHTML = '';
         this._timeContainer.style.display = 'none';
         this._voxelEstEl.style.display = 'none';
@@ -2904,7 +2850,7 @@ export class RemoteDataPanel {
                 background: #29b6f6;
             }
 
-            /* Value-range row title (Phase 1) */
+            /* Value-range row title */
             .erddap-connector-panel .rds-value-range-title {
                 color: #aaaaff; font-size: 11px; text-transform: uppercase;
                 letter-spacing: 1px; margin-bottom: 6px;

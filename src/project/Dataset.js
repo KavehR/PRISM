@@ -62,21 +62,11 @@ export class Dataset {
             format: 'binary', // 'binary', 'netcdf', 'nrrd'
         };
 
-        // Metadata from import (NRRD/NetCDF headers, etc.)
-        //
-        // actualRange vs valueRange (Phase 1 split):
-        //   actualRange — raw extents the data was quantized over at load /
-        //     stream time. The Float32 texture's 0..1 span maps to this
-        //     range. Widening the gradient beyond it would require re-
-        //     streaming / re-loading.
-        //   valueRange  — extents the gradient currently maps colors across.
-        //     Labels, title text, and gradient-texture rebuild use this.
-        //     May be narrower than actualRange (user-selected sub-range);
-        //     defaults equal to actualRange.
-        //
-        // Legacy projects (pre-split) store only valueRange; deserialize
-        // copies valueRange → actualRange so existing .prism files keep
-        // identical behavior.
+        // Metadata from import (NRRD/NetCDF headers, etc.).
+        // actualRange = raw extents the data was quantized over; widening
+        //   the gradient beyond this requires re-loading.
+        // valueRange  = extents the gradient currently maps colors across;
+        //   may be narrower than actualRange (user-selected sub-range).
         this.dataMetadata = {
             dimensions: null, // { x, y, z }
             bounds: null, // { lon: [min, max], lat: [min, max], depth: [min, max] }
@@ -1075,10 +1065,9 @@ export class Dataset {
      * @returns {Dataset}
      */
     static deserialize(data) {
-        // Phase 1 migration: pre-split .prism files store only valueRange
-        // (which conflated "data extents" and "gradient range"). Copy it
-        // into actualRange so loaded projects keep working without the
-        // gradient silently remapping to a null actualRange.
+        // Legacy .prism files pre-date the actualRange/valueRange split;
+        // mirror valueRange into actualRange so the gradient rebuild's
+        // remap collapses to a no-op on load.
         const meta = data.dataMetadata ? { ...data.dataMetadata } : null;
         if (meta && meta.valueRange && meta.actualRange == null) {
             meta.actualRange = { ...meta.valueRange };
