@@ -87,13 +87,21 @@ export class ClippingManager {
             },
         };
 
-        // Curtain clipping state (max 2 datasets, opposing clipping planes)
+        // Curtain clipping state (max 2 datasets, single-axis divider).
+        // S12: rewritten to "single-axis curtain" — only one of lon / lat /
+        // depth clips at a time (avoids the prior three-axis simultaneous
+        // split that produced empty quadrants in a checker pattern). APP.clipping
+        // holds the shared slider window that both participants display; A
+        // clips [vpLow, divider] on the curtain axis, B clips [divider, vpHigh].
+        // Non-curtain axes render each participant at its own full viewport
+        // extent. Non-participants in curtain mode fall back to preSnapshot
+        // so the pre-curtain window is preserved for them.
         this.curtain = {
             active: false,
+            axis: 'lon', // 'lon' | 'lat' | 'depth' — currently curtaining axis
             referenceId: null, // dataset A (first to enable)
             followerId: null, // dataset B
-            stateA: null, // clipping snapshot for A
-            stateB: null, // clipping snapshot for B
+            preSnapshot: null, // APP.clipping before activation — for restore on deactivate
             enabledSets: new Set(),
         };
 
@@ -109,8 +117,8 @@ export class ClippingManager {
     }
 
     /** Read the current normalized-to-physical depth range. Used by
-     * updateFromGeo + _geoToNormalized to keep clip.values[2]/[5] aligned
-     * with whichever dataset is currently active. */
+     * updateFromGeo to keep clip.values[2]/[5] aligned with whichever
+     * dataset is currently active. */
     _depthBounds() {
         const r = this._activeDepthRange || { min: DEPTH_MIN, max: DEPTH_MAX };
         const span = r.max - r.min;
@@ -127,12 +135,11 @@ export class ClippingManager {
      * the viewport changes. Per-slot normalization happens inside
      * updateUniforms — this method only refreshes the shared bucket's
      * canonical values[] so legacy readers still see consistent state.
+     * In curtain mode APP.clipping holds the shared window (divider on
+     * curtain axis, full extent on others); the math below works as-is
+     * and per-slot routing is handled in updateUniforms → _updateUniformsCurtain.
      */
     updateFromGeo() {
-        if (this.curtain.active) {
-            this._updateFromGeoCurtain();
-            return;
-        }
         const APP = this.APP;
         const clip = APP.clipping;
 
@@ -249,8 +256,9 @@ export class ClippingManager {
     }
 
     /**
-     * Read the current "source bucket" (physical units) for a dataset — the
-     * lat/lon/depth values that drive its slot's normalized clippingValues.
+     * Read the current "source bucket" (physical units) for a non-curtain-
+     * participant dataset — the lat/lon/depth that drive its slot's
+     * normalized clippingValues.
      *
      * S11-followup (path B): depth is ALWAYS per-dataset. Datasets have
      * incompatible depth ranges (UU-P07 −5..2815 km vs NCOM 0..5 km) so
@@ -258,9 +266,14 @@ export class ClippingManager {
      * Geographic (lat/lon) uses absolute degrees and shares meaningfully
      * across synced datasets.
      *
-     *   CURTAIN participant → state bucket (geo + depth from state)
-     *   SYNCED              → geo from APP.clipping; depth from dataset
+     *   SYNCED              → geo from shared bucket; depth from dataset
      *   INDEPENDENT         → geo + depth from dataset
+     *
+     * Curtain participants route through _buildCurtainBucket instead; this
+     * helper handles non-participants even while curtain is active — they
+     * read the PRE-CURTAIN snapshot (so their window survives the curtain
+     * session) rather than APP.clipping, which now holds the curtain's
+     * shared divider window during activation.
      *
      * @param {Object} dataset
      * @returns {{west:number,east:number,south:number,north:number,topDepth:number,bottomDepth:number}}
@@ -268,20 +281,13 @@ export class ClippingManager {
      */
     _bucketForDataset(dataset) {
         if (!dataset) return FULL_EXTENT;
-        if (this.curtain.active) {
-            if (dataset.id === this.curtain.referenceId && this.curtain.stateA) {
-                return this.curtain.stateA;
-            }
-            if (dataset.id === this.curtain.followerId && this.curtain.stateB) {
-                return this.curtain.stateB;
-            }
-        }
         this._ensureBucketInitialized(dataset);
         const topDepth = dataset.clipping.depth.top;
         const bottomDepth = dataset.clipping.depth.bottom;
         const allSync = dataset.clipping?.allSync !== false;
         if (allSync) {
-            const shared = this.APP.clipping;
+            const shared =
+                this.curtain.active && this.curtain.preSnapshot ? this.curtain.preSnapshot : this.APP.clipping;
             return {
                 west: shared.west,
                 east: shared.east,
@@ -420,29 +426,41 @@ export class ClippingManager {
     }
 
     // ====================================================================
-    // CURTAIN CLIPPING
+    // CURTAIN CLIPPING — single-axis divider (S12)
     // ====================================================================
+    //
+    // Two participants split on ONE axis at a time (lon | lat | depth).
+    // APP.clipping holds the shared slider window that BOTH participants
+    // display — synced per Kaveh's S12 design note: "all slider values
+    // should stay perfectly in sync; only the B(s) operand values clip
+    // the opposite area they would outside curtain".
+    //
+    // Encoding:
+    //   - On the curtain axis, BOTH sliders of the pair are synced to the
+    //     same value (the divider). Moving one moves the other.
+    //   - On non-curtain axes, sliders sit at the reference dataset's
+    //     viewport full extent — visually signalling "not clipping" and
+    //     available to trigger an axis switch on drag.
+    //
+    // Rendering:
+    //   - A (reference) clips [vpLow, divider] on curtain axis; full on others.
+    //   - B (follower)  clips [divider, vpHigh] on curtain axis; full on others.
+    //   - Both normalize against their OWN viewports (per-slot _viewportGeo).
+    //   - Non-participants read curtain.preSnapshot as the synced bucket so
+    //     their pre-curtain window survives (see _bucketForDataset).
+    //
+    // Axis switch on slider drag is handled in createFolder → sliderCb.
 
-    /** Snapshot current APP.clipping into a standalone state object.
-     * Path B: depth is per-dataset, so a curtain state clones depth from
-     * the participant dataset's own bucket (falls back to shared values
-     * if no dataset is supplied for legacy callers). */
-    _cloneClipState(dataset = null) {
+    /** Snapshot current APP.clipping for restore on curtain deactivation. */
+    _cloneClipState() {
         const c = this.APP.clipping;
-        let topDepth = c.topDepth;
-        let bottomDepth = c.bottomDepth;
-        if (dataset?.clipping?.depth) {
-            this._ensureBucketInitialized(dataset);
-            topDepth = dataset.clipping.depth.top;
-            bottomDepth = dataset.clipping.depth.bottom;
-        }
         return {
             west: c.west,
             east: c.east,
             south: c.south,
             north: c.north,
-            topDepth,
-            bottomDepth,
+            topDepth: c.topDepth,
+            bottomDepth: c.bottomDepth,
             userWest: c.userWest,
             userEast: c.userEast,
             userSouth: c.userSouth,
@@ -451,43 +469,118 @@ export class ClippingManager {
         };
     }
 
-    /** Convert geographic values in a state object to normalized [0,1] */
-    _geoToNormalized(state) {
-        const APP = this.APP;
-        if (APP.currentProjection === 'planar') {
-            const lonMin = this.vm.xToLon(this.vm.sourceRegion.offsetX);
-            const lonMax = this.vm.xToLon(this.vm.sourceRegion.offsetX + this.vm.sourceRegion.sizeX - 1);
-            const latMax = this.vm.yToLat(this.vm.sourceRegion.offsetY);
-            const latMin = this.vm.yToLat(this.vm.sourceRegion.offsetY + this.vm.sourceRegion.sizeY - 1);
-            state.values[0] = Math.max(0, Math.min(1, (state.west - lonMin) / (lonMax - lonMin)));
-            state.values[3] = Math.max(0, Math.min(1, (state.east - lonMin) / (lonMax - lonMin)));
-            state.values[1] = Math.max(0, Math.min(1, (latMax - state.north) / (latMax - latMin)));
-            state.values[4] = Math.max(0, Math.min(1, (latMax - state.south) / (latMax - latMin)));
-        } else {
-            state.values[0] = (state.west + 180) / 360;
-            state.values[3] = (state.east + 180) / 360;
-            state.values[1] = (90 - state.north) / 180;
-            state.values[4] = (90 - state.south) / 180;
+    /** Midpoint of the two participants' viewport / depth overlap on the
+     * requested axis. Falls back to union midpoint when ranges don't
+     * intersect (truly mismatched pairs). */
+    _curtainDividerForAxis(axis, refDataset, folDataset) {
+        const mid = (aMin, aMax, bMin, bMax) => {
+            const oMin = Math.max(aMin, bMin);
+            const oMax = Math.min(aMax, bMax);
+            return oMax > oMin ? (oMin + oMax) / 2 : (aMin + aMax + bMin + bMax) / 4;
+        };
+        if (axis === 'depth') {
+            const rd = this._datasetDepthBounds(refDataset);
+            const fd = this._datasetDepthBounds(folDataset);
+            return mid(rd.min, rd.max, fd.min, fd.max);
         }
-        const db = this._depthBounds();
-        state.values[2] = (state.topDepth - db.min) / db.range;
-        state.values[5] = (state.bottomDepth - db.min) / db.range;
+        const rv = this._datasetLonLatBounds(refDataset);
+        const fv = this._datasetLonLatBounds(folDataset);
+        return axis === 'lon'
+            ? mid(rv.lonMin, rv.lonMax, fv.lonMin, fv.lonMax)
+            : mid(rv.latMin, rv.latMax, fv.latMin, fv.latMax);
     }
 
-    /** Recompute normalized values for both curtain states and push to renderers */
-    _updateFromGeoCurtain() {
-        this._geoToNormalized(this.curtain.stateA);
-        this._geoToNormalized(this.curtain.stateB);
-        this._updateUniformsCurtain();
+    /** Write APP.clipping's shared curtain window: divider collapsed onto
+     * the curtain axis (both pair sliders equal), reference's viewport
+     * full-extent on non-curtain axes. */
+    _writeSharedCurtainWindow(axis, divider, refDataset) {
+        const clip = this.APP.clipping;
+        const vp = this._datasetLonLatBounds(refDataset);
+        const depth = this._datasetDepthBounds(refDataset);
+
+        clip.west = vp.lonMin;
+        clip.userWest = vp.lonMin;
+        clip.east = vp.lonMax;
+        clip.userEast = vp.lonMax;
+        clip.south = vp.latMin;
+        clip.userSouth = vp.latMin;
+        clip.north = vp.latMax;
+        clip.userNorth = vp.latMax;
+        clip.topDepth = depth.min;
+        clip.bottomDepth = depth.max;
+
+        if (axis === 'lon') {
+            clip.west = divider;
+            clip.userWest = divider;
+            clip.east = divider;
+            clip.userEast = divider;
+        } else if (axis === 'lat') {
+            clip.south = divider;
+            clip.userSouth = divider;
+            clip.north = divider;
+            clip.userNorth = divider;
+        } else {
+            clip.topDepth = divider;
+            clip.bottomDepth = divider;
+        }
+    }
+
+    /** Build the per-slot clip bucket for a curtain participant: full
+     * viewport extent on all axes EXCEPT the curtain axis, where `role`
+     * determines which side of the divider this participant clips. */
+    _buildCurtainBucket(role, dataset) {
+        const vp = this._datasetLonLatBounds(dataset);
+        const depth = this._datasetDepthBounds(dataset);
+        const axis = this.curtain.axis;
+        const clip = this.APP.clipping;
+
+        const bucket = {
+            west: vp.lonMin,
+            east: vp.lonMax,
+            south: vp.latMin,
+            north: vp.latMax,
+            topDepth: depth.min,
+            bottomDepth: depth.max,
+            userWest: vp.lonMin,
+            userEast: vp.lonMax,
+            userSouth: vp.latMin,
+            userNorth: vp.latMax,
+        };
+
+        if (axis === 'lon') {
+            const divider = clip.west; // W and E are synced on curtain axis
+            if (role === 'A') {
+                bucket.east = divider;
+                bucket.userEast = divider;
+            } else {
+                bucket.west = divider;
+                bucket.userWest = divider;
+            }
+        } else if (axis === 'lat') {
+            const divider = clip.south;
+            if (role === 'A') {
+                bucket.north = divider;
+                bucket.userNorth = divider;
+            } else {
+                bucket.south = divider;
+                bucket.userSouth = divider;
+            }
+        } else {
+            const divider = clip.topDepth;
+            if (role === 'A') bucket.bottomDepth = divider;
+            else bucket.topDepth = divider;
+        }
+        return bucket;
     }
 
     /**
-     * Curtain routing (Session 11). Iterates EVERY volumetric slot:
-     *   - reference (A)  → stateA
-     *   - follower  (B)  → stateB
-     *   - other       → synced (APP.clipping) or dataset's own bucket
-     * Each slot's values are normalized against its own texture bounds so
-     * overlapping volumes clip in their native coordinate systems.
+     * Curtain routing (S12 single-axis). Per volumetric slot:
+     *   - reference (A) → [vpLow, divider] on curtain axis, full on others
+     *   - follower  (B) → [divider, vpHigh] on curtain axis, full on others
+     *   - other         → non-participant; _bucketForDataset routes via
+     *                     preSnapshot (synced) or own bucket (independent)
+     * Each slot normalizes against its own texture bounds so overlapping
+     * volumes clip in their native coordinate systems.
      */
     _updateUniformsCurtain() {
         const APP = this.APP;
@@ -500,10 +593,10 @@ export class ClippingManager {
                 for (const [datasetId, slot] of slots) {
                     const dataset = pm?.getDataset?.(datasetId) || null;
                     let bucket;
-                    if (datasetId === c.referenceId && c.stateA) {
-                        bucket = c.stateA;
-                    } else if (datasetId === c.followerId && c.stateB) {
-                        bucket = c.stateB;
+                    if (datasetId === c.referenceId) {
+                        bucket = this._buildCurtainBucket('A', dataset);
+                    } else if (datasetId === c.followerId) {
+                        bucket = this._buildCurtainBucket('B', dataset);
                     } else {
                         bucket = this._bucketForDataset(dataset);
                     }
@@ -518,43 +611,27 @@ export class ClippingManager {
             }
         }
 
-        // DEM participants: use curtain state's geographic bucket.
-        const pushDEMFromState = (datasetId, renderer) => {
+        // DEMs: participants clip to their curtain bucket's geographic
+        // rectangle; non-participants read preSnapshot (or own bucket when
+        // independent) via _bucketForDataset.
+        const pushDEM = (datasetId, renderer) => {
             if (!renderer) return;
-            let state = null;
-            if (datasetId === c.referenceId) state = c.stateA;
-            else if (datasetId === c.followerId) state = c.stateB;
-            if (state) {
-                renderer.setGeoClipping({
-                    west: state.userWest ?? state.west,
-                    east: state.userEast ?? state.east,
-                    south: state.userSouth ?? state.south,
-                    north: state.userNorth ?? state.north,
-                });
-                return;
-            }
-            // Non-participant DEM — follow synced/independent routing
-            const ds = pm?.getDataset?.(datasetId);
-            const allSync = !ds || ds.clipping?.allSync !== false;
-            if (allSync) {
-                renderer.setGeoClipping({
-                    west: APP.clipping.userWest,
-                    east: APP.clipping.userEast,
-                    south: APP.clipping.userSouth,
-                    north: APP.clipping.userNorth,
-                });
+            const ds = pm?.getDataset?.(datasetId) || null;
+            let geo;
+            if (datasetId === c.referenceId) {
+                const b = this._buildCurtainBucket('A', ds);
+                geo = { west: b.userWest, east: b.userEast, south: b.userSouth, north: b.userNorth };
+            } else if (datasetId === c.followerId) {
+                const b = this._buildCurtainBucket('B', ds);
+                geo = { west: b.userWest, east: b.userEast, south: b.userSouth, north: b.userNorth };
             } else {
-                this._ensureBucketInitialized(ds);
-                renderer.setGeoClipping({
-                    west: ds.clipping.geo.west,
-                    east: ds.clipping.geo.east,
-                    south: ds.clipping.geo.south,
-                    north: ds.clipping.geo.north,
-                });
+                const b = this._bucketForDataset(ds);
+                geo = { west: b.west, east: b.east, south: b.south, north: b.north };
             }
+            renderer.setGeoClipping(geo);
         };
-        pushDEMFromState(pm?.gebcoDatasetId, APP.demRendererGEBCO);
-        pushDEMFromState(pm?.vggDatasetId, APP.demRendererVGG);
+        pushDEM(pm?.gebcoDatasetId, APP.demRendererGEBCO);
+        pushDEM(pm?.vggDatasetId, APP.demRendererVGG);
     }
 
     /** Get the dataset name for display in dialogs */
@@ -564,102 +641,44 @@ export class ClippingManager {
     }
 
     /**
-     * Initialize a curtain split between two participants at the MIDPOINT of
-     * their viewport / depth overlap. Each state sits in its participant's
-     * OWN viewport bounds (A = west / north / top half; B = east / south /
-     * bottom half). Replaces the prior opposing-edge init that read geo
-     * from APP.clipping (whichever viewport was last set by the last-active
-     * dataset) and split at that edge — which placed stateB outside at
-     * least one participant's viewport whenever the participants shared
-     * (or nearly shared) a viewport smaller than the global extent.
-     *
-     * When viewports / depth ranges don't overlap (truly mismatched pairs),
-     * falls back to the midpoint of the union — the initial curtain line
-     * ends up outside both participants, renders don't crash, and the user
-     * can drag the sliders to reconcile. Targeted use case is
-     * matching-spec pairs (NCOM-temperature + NCOM-salinity; GEBCO + VGG).
-     *
-     * @param {Object} stateA — reference state (already allocated via _cloneClipState)
-     * @param {Object} stateB — follower state (already allocated)
-     * @param {Object} refDataset
-     * @param {Object} folDataset
-     * @private
-     */
-    _initCurtainSplit(stateA, stateB, refDataset, folDataset) {
-        const refVp = this._datasetLonLatBounds(refDataset);
-        const folVp = this._datasetLonLatBounds(folDataset);
-        const refDepth = this._datasetDepthBounds(refDataset);
-        const folDepth = this._datasetDepthBounds(folDataset);
-
-        // Lon/Lat/Depth divider: midpoint of overlap, falling back to
-        // midpoint of the union when ranges don't intersect.
-        const mid = (aMin, aMax, bMin, bMax) => {
-            const oMin = Math.max(aMin, bMin);
-            const oMax = Math.min(aMax, bMax);
-            return oMax > oMin ? (oMin + oMax) / 2 : (aMin + aMax + bMin + bMax) / 4;
-        };
-        const midLon = mid(refVp.lonMin, refVp.lonMax, folVp.lonMin, folVp.lonMax);
-        const midLat = mid(refVp.latMin, refVp.latMax, folVp.latMin, folVp.latMax);
-        const midDepth = mid(refDepth.min, refDepth.max, folDepth.min, folDepth.max);
-
-        // A: west / north / top halves, clipped to A's own viewport bounds.
-        stateA.west = refVp.lonMin;
-        stateA.userWest = refVp.lonMin;
-        stateA.east = midLon;
-        stateA.userEast = midLon;
-        stateA.south = refVp.latMin;
-        stateA.userSouth = refVp.latMin;
-        stateA.north = midLat;
-        stateA.userNorth = midLat;
-        stateA.topDepth = refDepth.min;
-        stateA.bottomDepth = midDepth;
-
-        // B: east / south / bottom halves, clipped to B's own viewport bounds.
-        stateB.west = midLon;
-        stateB.userWest = midLon;
-        stateB.east = folVp.lonMax;
-        stateB.userEast = folVp.lonMax;
-        stateB.south = midLat;
-        stateB.userSouth = midLat;
-        stateB.north = folVp.latMax;
-        stateB.userNorth = folVp.latMax;
-        stateB.topDepth = midDepth;
-        stateB.bottomDepth = folDepth.max;
-    }
-
-    /**
      * Toggle curtain participation for a dataset.
+     * S12: curtain starts single-axis on LONGITUDE at the midpoint of the
+     * two participants' viewport overlap. Axis switch is driven by the
+     * user dragging a slider on a different axis (see createFolder → sliderCb).
+     *
      * @param {string} datasetId
      * @param {boolean} enabled
      */
     async setCurtainEnabled(datasetId, enabled) {
         const c = this.curtain;
-
         const pm = this.APP.projectManager;
         const newDataset = pm?.getDataset?.(datasetId) || null;
 
         if (enabled) {
             // ── Joining curtain ──
             if (c.enabledSets.size === 0) {
-                // First dataset → becomes reference (A)
+                // First dataset → staged as reference (A). No render change
+                // until a follower joins.
                 c.referenceId = datasetId;
-                c.stateA = this._cloneClipState(newDataset);
                 c.enabledSets.add(datasetId);
                 log.info(`Curtain: ${this._datasetName(datasetId)} set as reference (A)`);
             } else if (c.enabledSets.size === 1) {
                 // Second dataset → becomes follower (B), activate curtain.
-                // S12: initial split at midpoint of the two participants'
-                // viewport/depth overlap (see _initCurtainSplit). Works
-                // cleanly for matching-spec pairs (NCOM temp + NCOM salinity;
-                // GEBCO + VGG) which is the targeted use case.
                 const refDataset = pm?.getDataset?.(c.referenceId) || null;
                 c.followerId = datasetId;
-                c.stateB = this._cloneClipState(newDataset);
-                this._initCurtainSplit(c.stateA, c.stateB, refDataset, newDataset);
+
+                // Snapshot pre-curtain APP.clipping for restore on deactivate
+                // and for non-participants during curtain mode.
+                c.preSnapshot = this._cloneClipState();
+
+                // Default axis: longitude. Divider: overlap midpoint.
+                c.axis = 'lon';
+                const divider = this._curtainDividerForAxis('lon', refDataset, newDataset);
+                this._writeSharedCurtainWindow('lon', divider, refDataset);
 
                 c.enabledSets.add(datasetId);
                 c.active = true;
-                this._updateFromGeoCurtain();
+                this.updateFromGeo();
                 this.syncSlidersForDataset(this.APP.projectManager?.activeDatasetId);
                 log.info(
                     `Curtain activated: A=${this._datasetName(c.referenceId)}, B=${this._datasetName(c.followerId)}`
@@ -669,26 +688,24 @@ export class ClippingManager {
                 const nameA = this._datasetName(c.referenceId);
                 const nameB = this._datasetName(c.followerId);
                 const result = await PrismDialog.showThirdDatasetDialog(nameA, nameB);
-                if (result === 'replaceA') {
-                    c.enabledSets.delete(c.referenceId);
-                    c.referenceId = datasetId;
-                    c.stateA = this._cloneClipState(newDataset);
-                    const folDataset = pm?.getDataset?.(c.followerId) || null;
-                    this._initCurtainSplit(c.stateA, c.stateB, newDataset, folDataset);
+                if (result === 'replaceA' || result === 'replaceB') {
+                    if (result === 'replaceA') {
+                        c.enabledSets.delete(c.referenceId);
+                        c.referenceId = datasetId;
+                    } else {
+                        c.enabledSets.delete(c.followerId);
+                        c.followerId = datasetId;
+                    }
                     c.enabledSets.add(datasetId);
-                    this._updateFromGeoCurtain();
-                    this.syncSlidersForDataset(this.APP.projectManager?.activeDatasetId);
-                    log.info(`Curtain: replaced A with ${this._datasetName(datasetId)}`);
-                } else if (result === 'replaceB') {
-                    c.enabledSets.delete(c.followerId);
-                    c.followerId = datasetId;
-                    c.stateB = this._cloneClipState(newDataset);
                     const refDataset = pm?.getDataset?.(c.referenceId) || null;
-                    this._initCurtainSplit(c.stateA, c.stateB, refDataset, newDataset);
-                    c.enabledSets.add(datasetId);
-                    this._updateFromGeoCurtain();
+                    const folDataset = pm?.getDataset?.(c.followerId) || null;
+                    const divider = this._curtainDividerForAxis(c.axis, refDataset, folDataset);
+                    this._writeSharedCurtainWindow(c.axis, divider, refDataset);
+                    this.updateFromGeo();
                     this.syncSlidersForDataset(this.APP.projectManager?.activeDatasetId);
-                    log.info(`Curtain: replaced B with ${this._datasetName(datasetId)}`);
+                    log.info(
+                        `Curtain: replaced ${result === 'replaceA' ? 'A' : 'B'} with ${this._datasetName(datasetId)}`
+                    );
                 }
                 // else Cancel → do nothing
                 return;
@@ -697,44 +714,39 @@ export class ClippingManager {
             // ── Leaving curtain ──
             if (!c.enabledSets.has(datasetId)) return;
 
+            const tearDown = () => {
+                const snap = c.preSnapshot;
+                c.preSnapshot = null;
+                c.active = false;
+                if (snap) this._restoreFromState(snap);
+            };
+
             if (datasetId === c.followerId) {
-                // Follower leaves → deactivate cleanly
                 c.enabledSets.delete(datasetId);
                 c.followerId = null;
-                c.stateB = null;
-                c.active = false;
-                // Restore global clipping from reference state
-                this._restoreFromState(c.stateA);
+                tearDown();
                 log.info('Curtain: follower left, deactivated');
             } else if (datasetId === c.referenceId) {
-                // Reference leaves → dialog
                 const result = await PrismDialog.showDeactivationDialog();
-                if (result === 'cascade') {
-                    // B becomes standalone, keep its current values
+                if (result === 'cascade' && c.followerId) {
+                    // B becomes the staged reference; curtain deactivates.
                     c.enabledSets.delete(datasetId);
                     c.referenceId = c.followerId;
-                    c.stateA = c.stateB;
                     c.followerId = null;
-                    c.stateB = null;
-                    c.active = false;
-                    this._restoreFromState(c.stateA);
+                    tearDown();
                     log.info('Curtain: cascade — former follower is now standalone');
                 } else {
-                    // Clean break
                     c.enabledSets.clear();
                     c.referenceId = null;
                     c.followerId = null;
-                    c.active = false;
-                    this._restoreFromState(c.stateA);
-                    c.stateA = null;
-                    c.stateB = null;
+                    tearDown();
                     log.info('Curtain: clean break — both deactivated');
                 }
             }
         }
     }
 
-    /** Restore APP.clipping from a curtain state snapshot */
+    /** Restore APP.clipping from a snapshot (used on curtain deactivation). */
     _restoreFromState(state) {
         if (!state) return;
         const clip = this.APP.clipping;
@@ -806,34 +818,31 @@ export class ClippingManager {
         }
 
         // Determine which bucket the sliders reflect for the active dataset.
-        //   CURTAIN participant → curtain state (geo + depth)
+        //   CURTAIN (any participant, or non-participant while active)
+        //     → APP.clipping (shared window: curtain axis = divider; other
+        //       axes at the reference's viewport full extent). Same values
+        //       regardless of active dataset.
         //   SYNCED → geo from APP.clipping, depth from dataset.clipping.depth
         //   INDEPENDENT → geo + depth from dataset.clipping
-        // Depth is always per-dataset (path B): different datasets have
-        // incompatible depth ranges; a shared physical depth window clipped
-        // datasets with larger ranges to slivers of the active's window.
+        // Outside curtain, depth is always per-dataset (path B).
         const clip = this.APP.clipping;
-        const curtainState = this.curtain.active
-            ? datasetId === this.curtain.referenceId
-                ? this.curtain.stateA
-                : datasetId === this.curtain.followerId
-                  ? this.curtain.stateB
-                  : null
-            : null;
         const allSync = !dataset || dataset.clipping?.allSync !== false;
 
-        if (curtainState) {
-            // Curtain state bucket drives BOTH geo and depth for participants.
+        if (this.curtain.active) {
+            // Curtain: sliders display APP.clipping directly (shared). Depth
+            // slider RANGE still comes from the active dataset's own bounds
+            // so the divider sits in a meaningful scale when the curtain
+            // axis is depth. VALUES come from APP.clipping.
             if (minD !== null) {
-                cp.setSliderRange('Top Depth (km)', minD, maxD, curtainState.topDepth);
-                cp.setSliderRange('Bottom Depth (km)', minD, maxD, curtainState.bottomDepth);
+                cp.setSliderRange('Top Depth (km)', minD, maxD, clip.topDepth);
+                cp.setSliderRange('Bottom Depth (km)', minD, maxD, clip.bottomDepth);
             }
-            cp.setValue('West (°)', curtainState.west);
-            cp.setValue('East (°)', curtainState.east);
-            cp.setValue('South (°)', curtainState.south);
-            cp.setValue('North (°)', curtainState.north);
-            cp.setValue('Top Depth (km)', curtainState.topDepth);
-            cp.setValue('Bottom Depth (km)', curtainState.bottomDepth);
+            cp.setValue('West (°)', clip.west);
+            cp.setValue('East (°)', clip.east);
+            cp.setValue('South (°)', clip.south);
+            cp.setValue('North (°)', clip.north);
+            cp.setValue('Top Depth (km)', clip.topDepth);
+            cp.setValue('Bottom Depth (km)', clip.bottomDepth);
         } else {
             // Non-curtain: geo from shared or own (by allSync); depth always own.
             if (dataset) this._ensureBucketInitialized(dataset);
@@ -878,15 +887,17 @@ export class ClippingManager {
         const dataset = this.APP.projectManager?.getDataset?.(datasetId);
         if (!dataset) return;
 
-        // If a curtain participant is opting out of sync, tear curtain down.
+        // If a curtain participant is opting out of sync, tear curtain down
+        // and restore the pre-curtain shared window.
         if (!synced && (datasetId === this.curtain.referenceId || datasetId === this.curtain.followerId)) {
+            const snap = this.curtain.preSnapshot;
             this.curtain.enabledSets.clear();
             this.curtain.referenceId = null;
             this.curtain.followerId = null;
             this.curtain.active = false;
-            this.curtain.stateA = null;
-            this.curtain.stateB = null;
+            this.curtain.preSnapshot = null;
             this.APP.controlPanel?.setValue?.('Curtain Mode', false);
+            if (snap) this._restoreFromState(snap);
             log.info('Curtain disabled: participant opted out of sync');
         }
 
@@ -1024,23 +1035,6 @@ export class ClippingManager {
      * @param {Object} controlPanel - ControlPanel instance
      * @param {Object} [opts] - Options: { initialWest, initialEast, initialSouth, initialNorth }
      */
-    /**
-     * Mirror a linked curtain edge to the partner dataset.
-     * Linked pairs: A.east↔B.west, A.north↔B.south, A.bottomDepth↔B.topDepth
-     * @private
-     */
-    _mirrorCurtainEdge(field, value, isRef) {
-        const partner = isRef ? this.curtain.stateB : this.curtain.stateA;
-        // Map: when reference moves field X → partner gets field Y (and vice versa)
-        const refLinks = { east: ['west', 'userWest'], north: ['south', 'userSouth'], bottomDepth: ['topDepth'] };
-        const folLinks = { west: ['east', 'userEast'], south: ['north', 'userNorth'], topDepth: ['bottomDepth'] };
-        const link = isRef ? refLinks[field] : folLinks[field];
-        if (link) {
-            partner[link[0]] = value;
-            if (link[1]) partner[link[1]] = value;
-        }
-    }
-
     createFolder(controlPanel, opts = {}) {
         const APP = this.APP;
         const clip = APP.clipping;
@@ -1085,45 +1079,111 @@ export class ClippingManager {
             { skipHistory: true }
         );
 
-        // ── Slider callback factory (Session 11 — path B) ──
-        // DEPTH sliders always write to the active dataset's own clipping.depth
-        // (depth ranges differ too much between datasets for shared sync).
-        // GEO sliders route by mode:
-        //   CURTAIN participant → curtain state (+ mirror partner edge)
-        //   SYNCED (allSync=true OR no active dataset) → shared APP.clipping
-        //   INDEPENDENT (allSync=false) → dataset.clipping.geo
+        // ── Slider callback factory (S12) ──
+        // Curtain mode: single axis at a time (lon | lat | depth). All
+        // slider drags route to the shared window APP.clipping. The curtain
+        // axis's two sliders stay synced (both = divider); non-curtain
+        // axes sit at the reference's viewport full extent. Dragging a
+        // slider on a different axis switches curtain to that axis.
+        // Non-curtain mode falls back to S11-path-B routing (depth always
+        // per-dataset; geo to shared or own bucket by allSync flag).
+        const FIELD_AXIS = {
+            west: 'lon',
+            east: 'lon',
+            south: 'lat',
+            north: 'lat',
+            topDepth: 'depth',
+            bottomDepth: 'depth',
+        };
+        const PARTNER_FIELD = {
+            west: 'east',
+            east: 'west',
+            south: 'north',
+            north: 'south',
+            topDepth: 'bottomDepth',
+            bottomDepth: 'topDepth',
+        };
+        const PARTNER_USER_FIELD = {
+            west: 'userEast',
+            east: 'userWest',
+            south: 'userNorth',
+            north: 'userSouth',
+            // depth has no 'user' variant on APP.clipping
+        };
+        const FIELD_UI_LABEL = {
+            west: 'West (°)',
+            east: 'East (°)',
+            south: 'South (°)',
+            north: 'North (°)',
+            topDepth: 'Top Depth (km)',
+            bottomDepth: 'Bottom Depth (km)',
+        };
         const DEPTH_FIELDS = { topDepth: 'top', bottomDepth: 'bottom' };
+
+        // Release a curtain axis: write the reference's full viewport extent
+        // into APP.clipping's axis pair and reflect both sliders in the UI.
+        const releaseCurtainAxis = (axis) => {
+            const pm = APP.projectManager;
+            const refDataset = pm?.getDataset?.(self.curtain.referenceId) || null;
+            const vp = self._datasetLonLatBounds(refDataset);
+            const depth = self._datasetDepthBounds(refDataset);
+            if (axis === 'lon') {
+                clip.west = vp.lonMin;
+                clip.userWest = vp.lonMin;
+                clip.east = vp.lonMax;
+                clip.userEast = vp.lonMax;
+                controlPanel.setValue('West (°)', vp.lonMin);
+                controlPanel.setValue('East (°)', vp.lonMax);
+            } else if (axis === 'lat') {
+                clip.south = vp.latMin;
+                clip.userSouth = vp.latMin;
+                clip.north = vp.latMax;
+                clip.userNorth = vp.latMax;
+                controlPanel.setValue('South (°)', vp.latMin);
+                controlPanel.setValue('North (°)', vp.latMax);
+            } else {
+                clip.topDepth = depth.min;
+                clip.bottomDepth = depth.max;
+                controlPanel.setValue('Top Depth (km)', depth.min);
+                controlPanel.setValue('Bottom Depth (km)', depth.max);
+            }
+        };
+
         function sliderCb(field, userField) {
             return (v) => {
                 const pm = APP.projectManager;
                 const activeId = pm?.activeDatasetId;
                 const dataset = activeId ? pm?.getDataset?.(activeId) : null;
-                const depthKey = DEPTH_FIELDS[field];
 
                 if (self.curtain.active) {
-                    const isRef = activeId === self.curtain.referenceId;
-                    const isFol = activeId === self.curtain.followerId;
-                    if (isRef || isFol) {
-                        const state = isRef ? self.curtain.stateA : self.curtain.stateB;
-                        state[field] = v;
-                        if (userField) state[userField] = v;
-                        self._mirrorCurtainEdge(field, v, isRef);
-                        self._updateFromGeoCurtain();
-                        return;
+                    const sliderAxis = FIELD_AXIS[field];
+                    if (sliderAxis !== self.curtain.axis) {
+                        // Axis switch: release old axis to reference viewport
+                        // full extent; engage new axis with divider = v.
+                        releaseCurtainAxis(self.curtain.axis);
+                        self.curtain.axis = sliderAxis;
                     }
-                    // Non-participant: fall through to synced/independent route below.
+                    // Sync both pair sliders to divider = v (curtain axis).
+                    clip[field] = v;
+                    if (userField) clip[userField] = v;
+                    const partner = PARTNER_FIELD[field];
+                    clip[partner] = v;
+                    const partnerUser = PARTNER_USER_FIELD[field];
+                    if (partnerUser) clip[partnerUser] = v;
+                    controlPanel.setValue(FIELD_UI_LABEL[partner], v);
+                    self.updateFromGeo();
+                    return;
                 }
 
+                // ── Non-curtain (S11 path B) ──
+                const depthKey = DEPTH_FIELDS[field];
                 if (depthKey) {
-                    // Depth is always per-dataset. Without an active dataset
-                    // (bootstrap window), there's nothing to write — bail.
                     if (!dataset) return;
                     self._ensureBucketInitialized(dataset);
                     dataset.clipping.depth[depthKey] = v;
                     self.updateUniforms();
                     return;
                 }
-
                 const allSync = !dataset || dataset.clipping?.allSync !== false;
                 if (allSync) {
                     clip[field] = v;
@@ -1166,14 +1226,15 @@ export class ClippingManager {
         );
 
         folder.addButton('Reset Clipping', () => {
-            // If curtain is active, deactivate it first (skip dialog)
+            // If curtain is active / staged, deactivate it first (skip dialog).
+            // Don't restore preSnapshot — the reset logic below writes its
+            // own full-extent window.
             if (self.curtain.active || self.curtain.enabledSets.size > 0) {
                 self.curtain.enabledSets.clear();
                 self.curtain.referenceId = null;
                 self.curtain.followerId = null;
                 self.curtain.active = false;
-                self.curtain.stateA = null;
-                self.curtain.stateB = null;
+                self.curtain.preSnapshot = null;
                 if (controlPanel) controlPanel.setValue('Curtain Mode', false);
                 log.info('Curtain deactivated by reset');
             }
