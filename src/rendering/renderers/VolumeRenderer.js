@@ -401,6 +401,15 @@ export class VolumeRenderer extends BaseRenderer {
         const materialPlanar = this._cloneTemplateMaterial(this._templateMaterialPlanar);
         const materialSpherical = this._cloneTemplateMaterial(this._templateMaterialSpherical);
 
+        // Per-slot clippingValues array (Session 11). Default: full extent
+        // (no clipping). ClippingManager writes into this buffer directly
+        // when pushing synced / independent / curtain state. Avoids every
+        // slot sharing a reference to APP.clipping.values, which prevented
+        // per-dataset clipping windows.
+        const clipValuesArray = [0, 0, 0, 1, 1, 1];
+        materialPlanar.uniforms.clippingValues.value = clipValuesArray;
+        materialSpherical.uniforms.clippingValues.value = clipValuesArray;
+
         // Per-slot gradient (Session 10). Prefer the Dataset-owned texture
         // from opts; fall back to the renderer's current shared texture for
         // slots that register before their dataset has an assigned gradient.
@@ -448,6 +457,7 @@ export class VolumeRenderer extends BaseRenderer {
             planarTex: opts.planarTex || null,
             sphericalTex: opts.sphericalTex || null,
             gradientTex: opts.gradientTex || null,
+            clipValues: clipValuesArray, // Session 11: per-slot clippingValues
             visible: opts.visible !== false,
             altBounds: opts.altBounds || { topM: 5000, bottomM: -2_815_000 },
         };
@@ -602,6 +612,34 @@ export class VolumeRenderer extends BaseRenderer {
             this.gradientTexture = texture;
         }
         eventBus.emit(VolumeRendererEvents.TEXTURE_UPDATE, { type: 'gradient', datasetId });
+    }
+
+    /**
+     * Attach a per-slot clippingValues array (Session 11). Writes the 6
+     * normalized [0,1] values into the slot's in-place Float-like array
+     * (minX, minY, minZ, maxX, maxY, maxZ) and ensures both materials'
+     * uniform.value points at that array. ClippingManager calls this on
+     * slider drags, dataset switches, and viewport changes.
+     *
+     * @param {string} datasetId
+     * @param {number[]|Float32Array} values — length 6
+     */
+    setDatasetClipping(datasetId, values) {
+        const slot = this._datasetSlots.get(datasetId);
+        if (!slot || !values || values.length < 6) return;
+        const arr = slot.clipValues;
+        arr[0] = values[0];
+        arr[1] = values[1];
+        arr[2] = values[2];
+        arr[3] = values[3];
+        arr[4] = values[4];
+        arr[5] = values[5];
+        // The uniform.value already points at this array (wired in
+        // registerDataset), but re-assign defensively in case any caller
+        // re-pointed it (ClippingManager's legacy broadcast path did this
+        // pre-S11, so older code paths might still reach here).
+        if (slot.materialPlanar) slot.materialPlanar.uniforms.clippingValues.value = arr;
+        if (slot.materialSpherical) slot.materialSpherical.uniforms.clippingValues.value = arr;
     }
 
     /**

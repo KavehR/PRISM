@@ -680,19 +680,40 @@ export class ControlFolder {
      * Add an enable/disable checkbox to the folder header.
      * @param {boolean} checked - Initial checked state
      * @param {Function} onChange - Callback(checked)
+     * @param {Object} [options]
+     * @param {string} [options.label] — small prefix label rendered just before the checkbox
+     * @param {string} [options.title] — tooltip text for both label + checkbox
      */
-    setHeaderCheckbox(checked, onChange) {
+    setHeaderCheckbox(checked, onChange, options = {}) {
         if (this._headerCheckbox) return; // already added
+        this.headerElement.style.display = 'flex';
+        this.headerElement.style.alignItems = 'center';
+
+        // Optional prefix label. Hosts the `margin-left: auto` so the
+        // label + checkbox group floats to the right edge of the header.
+        if (options.label) {
+            const lbl = document.createElement('span');
+            lbl.className = 'prism-folder-header-label';
+            lbl.textContent = options.label;
+            lbl.style.cssText =
+                'margin-left: auto; margin-right: 4px; font-size: 11px; color: #9ab; user-select: none;';
+            if (options.title) lbl.title = options.title;
+            lbl.addEventListener('click', (e) => e.stopPropagation());
+            this.headerElement.appendChild(lbl);
+            this._headerCheckboxLabel = lbl;
+        }
+
         const cb = document.createElement('input');
         cb.type = 'checkbox';
         cb.checked = checked;
-        cb.style.cssText = 'margin-left: auto; margin-right: 4px; cursor: pointer; accent-color: #4af;';
+        // Only push the checkbox to the far right when there's no label doing it.
+        const cbMarginLeft = options.label ? '0' : 'auto';
+        cb.style.cssText = `margin-left: ${cbMarginLeft}; margin-right: 4px; cursor: pointer; accent-color: #4af;`;
+        if (options.title) cb.title = options.title;
         cb.addEventListener('click', (e) => e.stopPropagation()); // don't toggle folder
         cb.addEventListener('change', () => {
             if (this._onHeaderCheckboxChange) this._onHeaderCheckboxChange(cb.checked);
         });
-        this.headerElement.style.display = 'flex';
-        this.headerElement.style.alignItems = 'center';
         this.headerElement.appendChild(cb);
         this._headerCheckbox = cb;
         this._onHeaderCheckboxChange = onChange;

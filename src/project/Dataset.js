@@ -89,7 +89,12 @@ export class Dataset {
             ...options.visualization,
         };
 
-        // Geographic clipping state
+        // Geographic clipping state — per-dataset bucket (Session 11).
+        // `allSync` is sync-participation for the Geographic Clipping folder's
+        // "(all sync)" group: true → follows APP.clipping (shared window);
+        // false → uses this dataset's own geo + depth values. Clipping itself
+        // is always-on for clippable datasets; the header checkbox controls
+        // participation in the synced group only.
         this.clipping = {
             geo: {
                 west: -180,
@@ -101,6 +106,7 @@ export class Dataset {
                 top: 0,
                 bottom: 2815,
             },
+            allSync: true,
             ...options.clipping,
         };
 
@@ -1038,6 +1044,7 @@ export class Dataset {
             clipping: {
                 geo: { ...this.clipping.geo },
                 depth: { ...this.clipping.depth },
+                allSync: this.clipping.allSync !== false,
             },
             lassoClipping: this.lassoClipping ? { ...this.lassoClipping } : null,
             tileMetadata: { ...this.tileMetadata },
@@ -1087,6 +1094,7 @@ export class Dataset {
             clipping: {
                 geo: { ...this.clipping.geo },
                 depth: { ...this.clipping.depth },
+                allSync: this.clipping.allSync !== false,
             },
         });
 

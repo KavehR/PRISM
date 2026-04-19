@@ -382,19 +382,18 @@ export function syncGlobalControls(app, dataset) {
     if (clipFolder) {
         clipFolder.element.style.display = aptitudes.supportsClipping ? '' : 'none';
 
-        let checked = true;
-        const datasetId = dataset.id;
-        if (datasetId === app.volumeDatasetId) checked = app.clipping.enableVolume;
-        else if (datasetId === app.gebcoDatasetId) checked = app.clipping.enableGEBCO;
-        else if (datasetId === app.vggDatasetId) checked = app.clipping.enableVGG;
-        else if (datasetId === app.coastlineDatasetId) checked = app.clipping.enableCoastlines;
-        clipFolder.setHeaderCheckboxValue(checked);
+        // Session 11: header checkbox reflects the DATASET's sync-participation
+        // flag. syncSlidersForDataset below also sets this value from the
+        // active bucket, so this assignment is mostly defensive for any
+        // host that calls syncGlobalControls without a follow-up sync pass.
+        const allSync = dataset.clipping?.allSync !== false;
+        clipFolder.setHeaderCheckboxValue(allSync);
 
         // Sync curtain toggle + slider values + per-dataset depth slider range.
         // syncSlidersForDataset reconfigures the Top/Bottom Depth sliders
         // from the active dataset's dataMetadata.bounds.depth (NCOM 0..5,
-        // UU-P07 -5..2815) and clamps the live values; the curtain-state
-        // value push runs only when curtain mode is active.
+        // UU-P07 -5..2815) and loads the correct bucket (synced / curtain /
+        // independent) into the slider values.
         const cm = app.clippingManager;
         if (cm) {
             app.controlPanel.setValue('Curtain Mode', cm.curtain.enabledSets.has(dataset.id));

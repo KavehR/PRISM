@@ -18,7 +18,16 @@ const log = createLogger('ClippingManager');
  * carries its own `dataMetadata.bounds.depth`. */
 const DEPTH_MIN = -5;
 const DEPTH_MAX = 2815;
-const DEPTH_RANGE = DEPTH_MAX - DEPTH_MIN; // 2820
+
+/** Re-usable full-window bucket for cases where a dataset has no valid state */
+const FULL_EXTENT = Object.freeze({
+    west: -180,
+    east: 180,
+    south: -90,
+    north: 90,
+    topDepth: DEPTH_MIN,
+    bottomDepth: DEPTH_MAX,
+});
 
 /** Clipping control direction → ControlPanel label mapping (shared across modules) */
 export const CLIP_CONTROL_LABELS = {
@@ -29,9 +38,6 @@ export const CLIP_CONTROL_LABELS = {
     top: 'Top Depth (km)',
     bottom: 'Bottom Depth (km)',
 };
-
-/** No-clip sentinel (full volume visible) */
-const NO_CLIP = [0, 0, 0, 1, 1, 1];
 
 export class ClippingManager {
     /**
@@ -116,7 +122,11 @@ export class ClippingManager {
     // ====================================================================
 
     /**
-     * Convert current geographic clipping values to normalized [0,1] shader values.
+     * Recompute the SHARED synced bucket's normalized values + re-push to
+     * all renderers. Called whenever a slider move edits APP.clipping or
+     * the viewport changes. Per-slot normalization happens inside
+     * updateUniforms — this method only refreshes the shared bucket's
+     * canonical values[] so legacy readers still see consistent state.
      */
     updateFromGeo() {
         if (this.curtain.active) {
@@ -150,12 +160,175 @@ export class ClippingManager {
         this.updateUniforms();
     }
 
+    /**
+     * Compute the lon/lat normalization bounds for a specific dataset.
+     * Planar: prefers the dataset's own `_viewportGeo` (the lon/lat envelope
+     * the slot's texture was built against) so each slot's clipping works in
+     * ITS texture coordinate system. Falls back to the current active
+     * viewport when a dataset has no stored envelope (legacy path).
+     * Spherical: always full-globe (shader samples the whole sphere).
+     *
+     * @param {Object} dataset
+     * @returns {{lonMin:number, lonMax:number, latMin:number, latMax:number}}
+     * @private
+     */
+    _datasetLonLatBounds(dataset) {
+        const APP = this.APP;
+        if (APP.currentProjection !== 'planar') {
+            return { lonMin: -180, lonMax: 180, latMin: -90, latMax: 90 };
+        }
+        const vg = dataset?._viewportGeo;
+        if (vg?.lon && vg?.lat) {
+            return {
+                lonMin: Math.min(vg.lon[0], vg.lon[1]),
+                lonMax: Math.max(vg.lon[0], vg.lon[1]),
+                latMin: Math.min(vg.lat[0], vg.lat[1]),
+                latMax: Math.max(vg.lat[0], vg.lat[1]),
+            };
+        }
+        return {
+            lonMin: this.vm.xToLon(this.vm.sourceRegion.offsetX),
+            lonMax: this.vm.xToLon(this.vm.sourceRegion.offsetX + this.vm.sourceRegion.sizeX - 1),
+            latMin: this.vm.yToLat(this.vm.sourceRegion.offsetY + this.vm.sourceRegion.sizeY - 1),
+            latMax: this.vm.yToLat(this.vm.sourceRegion.offsetY),
+        };
+    }
+
+    /**
+     * Compute the depth normalization range (in km) for a specific dataset
+     * from its `dataMetadata.bounds.depth` ([topAltM, bottomAltM] signed
+     * metres). Falls back to the module default range when a dataset has
+     * no depth bounds (rare — tracking datasets, coastlines).
+     *
+     * @param {Object} dataset
+     * @returns {{min:number, max:number, range:number}}
+     * @private
+     */
+    _datasetDepthBounds(dataset) {
+        const depthArr = dataset?.dataMetadata?.bounds?.depth;
+        if (
+            Array.isArray(depthArr) &&
+            depthArr.length === 2 &&
+            Number.isFinite(depthArr[0]) &&
+            Number.isFinite(depthArr[1])
+        ) {
+            const d0 = -depthArr[0] / 1000;
+            const d1 = -depthArr[1] / 1000;
+            const mn = Math.min(d0, d1);
+            const mx = Math.max(d0, d1);
+            return { min: mn, max: mx, range: mx - mn || 1 };
+        }
+        const r = this._activeDepthRange || { min: DEPTH_MIN, max: DEPTH_MAX };
+        const span = r.max - r.min;
+        return { min: r.min, max: r.max, range: span > 0 ? span : 1 };
+    }
+
+    /**
+     * Snap a dataset's per-dataset clip bucket to its own full extent.
+     * Used when a dataset leaves the synced group the first time so its
+     * bucket doesn't start with stale defaults (UU-P07's [0, 2815] km
+     * would clip NCOM to nothing). Respects any values the user has
+     * already edited by leaving non-default geo/depth alone.
+     *
+     * @param {Object} dataset
+     * @private
+     */
+    _ensureBucketInitialized(dataset) {
+        if (!dataset || dataset._clippingBucketInitialized) return;
+        const db = this._datasetDepthBounds(dataset);
+        const d = dataset.clipping.depth;
+        // Only replace if still at constructor defaults
+        if (d.top === 0 && d.bottom === 2815) {
+            d.top = db.min;
+            d.bottom = db.max;
+        } else {
+            d.top = Math.max(db.min, Math.min(db.max, d.top));
+            d.bottom = Math.max(db.min, Math.min(db.max, d.bottom));
+        }
+        dataset._clippingBucketInitialized = true;
+    }
+
+    /**
+     * Read the current "source bucket" (physical units) for a dataset — the
+     * lat/lon/depth values that drive its slot's normalized clippingValues.
+     * Synced datasets return the shared APP.clipping; independent datasets
+     * return their own dataset.clipping; curtain participants return their
+     * curtain state snapshot.
+     *
+     * @param {Object} dataset
+     * @returns {{west:number,east:number,south:number,north:number,topDepth:number,bottomDepth:number}}
+     * @private
+     */
+    _bucketForDataset(dataset) {
+        if (!dataset) return FULL_EXTENT;
+        if (this.curtain.active) {
+            if (dataset.id === this.curtain.referenceId && this.curtain.stateA) {
+                return this.curtain.stateA;
+            }
+            if (dataset.id === this.curtain.followerId && this.curtain.stateB) {
+                return this.curtain.stateB;
+            }
+        }
+        const allSync = dataset.clipping?.allSync !== false;
+        if (allSync) {
+            return this.APP.clipping;
+        }
+        this._ensureBucketInitialized(dataset);
+        return {
+            west: dataset.clipping.geo.west,
+            east: dataset.clipping.geo.east,
+            south: dataset.clipping.geo.south,
+            north: dataset.clipping.geo.north,
+            topDepth: dataset.clipping.depth.top,
+            bottomDepth: dataset.clipping.depth.bottom,
+        };
+    }
+
+    /**
+     * Write a bucket's 6 normalized [0,1] values into `out`, using the
+     * DATASET's own lon/lat/depth bounds for normalization — so every slot
+     * sees clipping in its OWN texture coordinate system.
+     *
+     * @param {Object} bucket — {west,east,south,north,topDepth,bottomDepth}
+     * @param {Object} dataset
+     * @param {number[]} out — length 6 array to fill
+     * @private
+     */
+    _normalizeBucketForSlot(bucket, dataset, out) {
+        const lb = this._datasetLonLatBounds(dataset);
+        const db = this._datasetDepthBounds(dataset);
+        const lonRange = lb.lonMax - lb.lonMin || 1;
+        const latRange = lb.latMax - lb.latMin || 1;
+
+        if (this.APP.currentProjection === 'planar') {
+            out[0] = Math.max(0, Math.min(1, (bucket.west - lb.lonMin) / lonRange));
+            out[3] = Math.max(0, Math.min(1, (bucket.east - lb.lonMin) / lonRange));
+            out[1] = Math.max(0, Math.min(1, (lb.latMax - bucket.north) / latRange));
+            out[4] = Math.max(0, Math.min(1, (lb.latMax - bucket.south) / latRange));
+        } else {
+            out[0] = (bucket.west + 180) / 360;
+            out[3] = (bucket.east + 180) / 360;
+            out[1] = (90 - bucket.north) / 180;
+            out[4] = (90 - bucket.south) / 180;
+        }
+        out[2] = Math.max(0, Math.min(1, (bucket.topDepth - db.min) / db.range));
+        out[5] = Math.max(0, Math.min(1, (bucket.bottomDepth - db.min) / db.range));
+    }
+
     // ====================================================================
     // UNIFORM PROPAGATION
     // ====================================================================
 
     /**
-     * Propagate clipping values to all renderer uniforms.
+     * Propagate clipping values to every renderer's per-slot uniform.
+     * Three routing paths (Session 11):
+     *   1. CURTAIN      — reference clips one way, follower the mirrored
+     *                     opposite (_updateUniformsCurtain preserved).
+     *   2. SYNCED       — dataset.clipping.allSync === true: normalize the
+     *                     SHARED APP.clipping bucket against the slot's own
+     *                     texture bounds and write into slot.clipValues.
+     *   3. INDEPENDENT  — dataset.clipping.allSync === false: normalize the
+     *                     DATASET's own bucket against the slot's bounds.
      */
     updateUniforms() {
         if (this.curtain.active) {
@@ -163,40 +336,70 @@ export class ClippingManager {
             return;
         }
         const APP = this.APP;
-        const vals = APP.clipping.values;
+        const pm = APP.projectManager;
 
-        // Volume renderer — clipping is GLOBAL (broadcast to every slot)
-        // in S8.2: UU-P07 + any streamed NCOM coexist and share the
-        // user's single clipping window. Per-dataset clipping windows
-        // are deferred.
         if (APP.volumeRenderer) {
-            const vvals = APP.clipping.enableVolume ? vals : NO_CLIP;
             const slots = APP.volumeRenderer._datasetSlots;
             if (slots && slots.size > 0) {
-                for (const slot of slots.values()) {
-                    [slot.materialPlanar, slot.materialSpherical].forEach((mat) => {
-                        if (mat?.uniforms?.clippingValues) mat.uniforms.clippingValues.value = vvals;
-                    });
+                for (const [datasetId, slot] of slots) {
+                    const dataset = pm?.getDataset?.(datasetId) || null;
+                    const bucket = this._bucketForDataset(dataset);
+                    this._normalizeBucketForSlot(bucket, dataset, slot.clipValues);
+                    if (slot.materialPlanar) {
+                        slot.materialPlanar.uniforms.clippingValues.value = slot.clipValues;
+                    }
+                    if (slot.materialSpherical) {
+                        slot.materialSpherical.uniforms.clippingValues.value = slot.clipValues;
+                    }
                 }
             } else {
-                // Legacy: renderer still exists but slot pool not yet
-                // populated (bootstrap window). Fall back to top-level
-                // pointers so any stale test harness keeps working.
+                // Legacy bootstrap window — no slots registered yet. Fall
+                // back to the pre-S11 pattern so tests that touch the
+                // renderer before a dataset activates still see sane values.
+                const vvals = APP.clipping.values;
                 [APP.volumeRenderer.materialPlanar, APP.volumeRenderer.materialSpherical].forEach((mat) => {
                     if (mat?.uniforms?.clippingValues) mat.uniforms.clippingValues.value = vvals;
                 });
             }
         }
 
-        // DEM renderers — absolute geographic bounds
-        const geo = {
-            west: APP.clipping.userWest,
-            east: APP.clipping.userEast,
-            south: APP.clipping.userSouth,
-            north: APP.clipping.userNorth,
+        // DEM renderers — absolute geographic bounds, per-dataset bucket.
+        // When a DEM's allSync flag is false, it follows its own
+        // dataset.clipping.geo window (independent of volumes).
+        this._pushDEMClipping();
+    }
+
+    /**
+     * Push per-DEM geographic clipping bounds. Uses the DEM's per-dataset
+     * bucket when allSync is false, else the shared APP.clipping bucket.
+     * Called from updateUniforms (synced/independent path) and restoreFromState.
+     * @private
+     */
+    _pushDEMClipping() {
+        const APP = this.APP;
+        const pm = APP.projectManager;
+        const push = (datasetId, renderer) => {
+            if (!renderer) return;
+            const ds = pm?.getDataset?.(datasetId);
+            const allSync = !ds || ds.clipping?.allSync !== false;
+            const bucket = allSync
+                ? {
+                      west: APP.clipping.userWest,
+                      east: APP.clipping.userEast,
+                      south: APP.clipping.userSouth,
+                      north: APP.clipping.userNorth,
+                  }
+                : (this._ensureBucketInitialized(ds),
+                  {
+                      west: ds.clipping.geo.west,
+                      east: ds.clipping.geo.east,
+                      south: ds.clipping.geo.south,
+                      north: ds.clipping.geo.north,
+                  });
+            renderer.setGeoClipping(bucket);
         };
-        if (APP.demRendererGEBCO) APP.demRendererGEBCO.setGeoClipping(geo);
-        if (APP.demRendererVGG) APP.demRendererVGG.setGeoClipping(geo);
+        push(pm?.gebcoDatasetId, APP.demRendererGEBCO);
+        push(pm?.vggDatasetId, APP.demRendererVGG);
     }
 
     // ====================================================================
@@ -251,48 +454,80 @@ export class ClippingManager {
         this._updateUniformsCurtain();
     }
 
-    /** Push per-dataset clipping values to the correct renderers */
+    /**
+     * Curtain routing (Session 11). Iterates EVERY volumetric slot:
+     *   - reference (A)  → stateA
+     *   - follower  (B)  → stateB
+     *   - other       → synced (APP.clipping) or dataset's own bucket
+     * Each slot's values are normalized against its own texture bounds so
+     * overlapping volumes clip in their native coordinate systems.
+     */
     _updateUniformsCurtain() {
         const APP = this.APP;
+        const pm = APP.projectManager;
         const c = this.curtain;
-        const pairs = [
-            { id: c.referenceId, state: c.stateA },
-            { id: c.followerId, state: c.stateB },
-        ];
-        for (const { id, state } of pairs) {
-            // S8.2: curtain participants may be any VOLUMETRIC_3D slot
-            // (UU-P07, NCOM, etc.) — match the slot directly instead of
-            // the legacy volumeDatasetId identity check.
-            const volumeSlot = APP.volumeRenderer?._datasetSlots?.get?.(id);
-            if (volumeSlot) {
-                const v = APP.clipping.enableVolume ? state.values : NO_CLIP;
-                [volumeSlot.materialPlanar, volumeSlot.materialSpherical].forEach((mat) => {
-                    if (mat?.uniforms?.clippingValues) mat.uniforms.clippingValues.value = v;
-                });
-            } else if (id === APP.projectManager?.volumeDatasetId && APP.volumeRenderer) {
-                // Legacy fallback for pre-slot callers.
-                const v = APP.clipping.enableVolume ? state.values : NO_CLIP;
-                [APP.volumeRenderer.materialPlanar, APP.volumeRenderer.materialSpherical].forEach((mat) => {
-                    if (mat?.uniforms?.clippingValues) mat.uniforms.clippingValues.value = v;
-                });
-            }
-            if (id === APP.projectManager?.gebcoDatasetId && APP.demRendererGEBCO) {
-                APP.demRendererGEBCO.setGeoClipping({
-                    west: state.userWest,
-                    east: state.userEast,
-                    south: state.userSouth,
-                    north: state.userNorth,
-                });
-            }
-            if (id === APP.projectManager?.vggDatasetId && APP.demRendererVGG) {
-                APP.demRendererVGG.setGeoClipping({
-                    west: state.userWest,
-                    east: state.userEast,
-                    south: state.userSouth,
-                    north: state.userNorth,
-                });
+
+        if (APP.volumeRenderer) {
+            const slots = APP.volumeRenderer._datasetSlots;
+            if (slots && slots.size > 0) {
+                for (const [datasetId, slot] of slots) {
+                    const dataset = pm?.getDataset?.(datasetId) || null;
+                    let bucket;
+                    if (datasetId === c.referenceId && c.stateA) {
+                        bucket = c.stateA;
+                    } else if (datasetId === c.followerId && c.stateB) {
+                        bucket = c.stateB;
+                    } else {
+                        bucket = this._bucketForDataset(dataset);
+                    }
+                    this._normalizeBucketForSlot(bucket, dataset, slot.clipValues);
+                    if (slot.materialPlanar) {
+                        slot.materialPlanar.uniforms.clippingValues.value = slot.clipValues;
+                    }
+                    if (slot.materialSpherical) {
+                        slot.materialSpherical.uniforms.clippingValues.value = slot.clipValues;
+                    }
+                }
             }
         }
+
+        // DEM participants: use curtain state's geographic bucket.
+        const pushDEMFromState = (datasetId, renderer) => {
+            if (!renderer) return;
+            let state = null;
+            if (datasetId === c.referenceId) state = c.stateA;
+            else if (datasetId === c.followerId) state = c.stateB;
+            if (state) {
+                renderer.setGeoClipping({
+                    west: state.userWest ?? state.west,
+                    east: state.userEast ?? state.east,
+                    south: state.userSouth ?? state.south,
+                    north: state.userNorth ?? state.north,
+                });
+                return;
+            }
+            // Non-participant DEM — follow synced/independent routing
+            const ds = pm?.getDataset?.(datasetId);
+            const allSync = !ds || ds.clipping?.allSync !== false;
+            if (allSync) {
+                renderer.setGeoClipping({
+                    west: APP.clipping.userWest,
+                    east: APP.clipping.userEast,
+                    south: APP.clipping.userSouth,
+                    north: APP.clipping.userNorth,
+                });
+            } else {
+                this._ensureBucketInitialized(ds);
+                renderer.setGeoClipping({
+                    west: ds.clipping.geo.west,
+                    east: ds.clipping.geo.east,
+                    south: ds.clipping.geo.south,
+                    north: ds.clipping.geo.north,
+                });
+            }
+        };
+        pushDEMFromState(pm?.gebcoDatasetId, APP.demRendererGEBCO);
+        pushDEMFromState(pm?.vggDatasetId, APP.demRendererVGG);
     }
 
     /** Get the dataset name for display in dialogs */
@@ -484,6 +719,9 @@ export class ClippingManager {
         // [0, 5]. Ordering is normalised to [min, max] so the slider
         // doesn't flip regardless of how the source authored its array.
         const depthArr = dataset?.dataMetadata?.bounds?.depth;
+        let minD = null,
+            maxD = null,
+            rangeChanged = false;
         if (
             Array.isArray(depthArr) &&
             depthArr.length === 2 &&
@@ -492,55 +730,125 @@ export class ClippingManager {
         ) {
             const depth0Km = -depthArr[0] / 1000;
             const depth1Km = -depthArr[1] / 1000;
-            const minD = Math.min(depth0Km, depth1Km);
-            const maxD = Math.max(depth0Km, depth1Km);
+            minD = Math.min(depth0Km, depth1Km);
+            maxD = Math.max(depth0Km, depth1Km);
             const prevRange = this._activeDepthRange;
             this._activeDepthRange = { min: minD, max: maxD };
-
-            const clip = this.APP.clipping;
-            // Clipping is GLOBAL across slots (see `updateUniforms`). If the
-            // new dataset's depth range differs from the previous dataset's,
-            // preserving the user's absolute km values would translate a
-            // meaningful window in one coordinate system into a sliver in
-            // another — e.g. NCOM's [0, 5] km becomes 0.18% of UU-P07's
-            // 2820 km range, rendering Spakman as a single-pixel line while
-            // clipping NCOM to an invisible slice under the same normalized
-            // [0.0018, 0.0035] window. Snap to full extent on range change.
-            // Per-dataset clipping windows are deferred.
-            const rangeChanged = !prevRange || prevRange.min !== minD || prevRange.max !== maxD;
-            if (rangeChanged) {
-                clip.topDepth = minD;
-                clip.bottomDepth = maxD;
-            } else {
-                // Same range (e.g. switching between two NCOM instances) —
-                // keep the user's tuned window, just clamp to bounds.
-                clip.topDepth = Math.max(minD, Math.min(maxD, clip.topDepth));
-                clip.bottomDepth = Math.max(minD, Math.min(maxD, clip.bottomDepth));
-            }
-
-            cp.setSliderRange('Top Depth (km)', minD, maxD, clip.topDepth);
-            cp.setSliderRange('Bottom Depth (km)', minD, maxD, clip.bottomDepth);
-
-            // Re-derive normalized clip values + re-push to renderers using
-            // the freshly-installed depth bounds.
-            this.updateFromGeo();
+            rangeChanged = !prevRange || prevRange.min !== minD || prevRange.max !== maxD;
         }
 
-        // ── Curtain-mode value sync (legacy behaviour) ──────────────────
-        if (!this.curtain.active) return;
-        const state =
-            datasetId === this.curtain.referenceId
+        // Determine which bucket the sliders reflect for the active dataset.
+        //   CURTAIN participant → curtain state
+        //   SYNCED → shared APP.clipping
+        //   INDEPENDENT → dataset.clipping's own geo/depth
+        const clip = this.APP.clipping;
+        const curtainState = this.curtain.active
+            ? datasetId === this.curtain.referenceId
                 ? this.curtain.stateA
                 : datasetId === this.curtain.followerId
                   ? this.curtain.stateB
-                  : null;
-        if (!state) return;
-        cp.setValue('West (°)', state.west);
-        cp.setValue('East (°)', state.east);
-        cp.setValue('South (°)', state.south);
-        cp.setValue('North (°)', state.north);
-        cp.setValue('Top Depth (km)', state.topDepth);
-        cp.setValue('Bottom Depth (km)', state.bottomDepth);
+                  : null
+            : null;
+        const allSync = !dataset || dataset.clipping?.allSync !== false;
+
+        if (curtainState) {
+            // Curtain state bucket (reference / follower) — use as-is.
+            if (minD !== null) {
+                cp.setSliderRange('Top Depth (km)', minD, maxD, curtainState.topDepth);
+                cp.setSliderRange('Bottom Depth (km)', minD, maxD, curtainState.bottomDepth);
+            }
+            cp.setValue('West (°)', curtainState.west);
+            cp.setValue('East (°)', curtainState.east);
+            cp.setValue('South (°)', curtainState.south);
+            cp.setValue('North (°)', curtainState.north);
+            cp.setValue('Top Depth (km)', curtainState.topDepth);
+            cp.setValue('Bottom Depth (km)', curtainState.bottomDepth);
+        } else if (allSync) {
+            // Shared synced group bucket. Snap-to-extent on range change so
+            // an old absolute window (e.g. NCOM's 0..5 km) doesn't translate
+            // into a 0.18% sliver of UU-P07's 2820 km range when switching.
+            if (minD !== null) {
+                if (rangeChanged) {
+                    clip.topDepth = minD;
+                    clip.bottomDepth = maxD;
+                } else {
+                    clip.topDepth = Math.max(minD, Math.min(maxD, clip.topDepth));
+                    clip.bottomDepth = Math.max(minD, Math.min(maxD, clip.bottomDepth));
+                }
+                cp.setSliderRange('Top Depth (km)', minD, maxD, clip.topDepth);
+                cp.setSliderRange('Bottom Depth (km)', minD, maxD, clip.bottomDepth);
+            }
+            cp.setValue('West (°)', clip.west);
+            cp.setValue('East (°)', clip.east);
+            cp.setValue('South (°)', clip.south);
+            cp.setValue('North (°)', clip.north);
+            cp.setValue('Top Depth (km)', clip.topDepth);
+            cp.setValue('Bottom Depth (km)', clip.bottomDepth);
+        } else {
+            // Independent: read dataset's own bucket.
+            this._ensureBucketInitialized(dataset);
+            const g = dataset.clipping.geo;
+            const d = dataset.clipping.depth;
+            if (minD !== null) {
+                // Clamp the dataset's own values to its own range (no snap —
+                // users expect their independent window to persist across
+                // activations as long as the range is compatible).
+                d.top = Math.max(minD, Math.min(maxD, d.top));
+                d.bottom = Math.max(minD, Math.min(maxD, d.bottom));
+                cp.setSliderRange('Top Depth (km)', minD, maxD, d.top);
+                cp.setSliderRange('Bottom Depth (km)', minD, maxD, d.bottom);
+            }
+            cp.setValue('West (°)', g.west);
+            cp.setValue('East (°)', g.east);
+            cp.setValue('South (°)', g.south);
+            cp.setValue('North (°)', g.north);
+            cp.setValue('Top Depth (km)', d.top);
+            cp.setValue('Bottom Depth (km)', d.bottom);
+        }
+
+        // Reflect the active dataset's sync-participation flag in the header.
+        const clipFolder = cp.getFolder?.('Geographic Clipping');
+        clipFolder?.setHeaderCheckboxValue(allSync);
+
+        // Re-derive uniforms now that ranges / buckets are up to date.
+        this.updateUniforms();
+    }
+
+    /**
+     * Toggle sync-participation for a dataset (Session 11).
+     * Called by the "(all sync)" header checkbox. Checking joins the dataset
+     * into the synced group (its slot now follows APP.clipping); unchecking
+     * drops it into independent mode (slot follows dataset.clipping bucket).
+     *
+     * Curtain + sync are mutually exclusive participation modes: unchecking
+     * sync on a curtain participant exits curtain mode entirely (cleaner
+     * than a hybrid state).
+     *
+     * @param {string} datasetId
+     * @param {boolean} synced
+     */
+    setDatasetSyncEnabled(datasetId, synced) {
+        const dataset = this.APP.projectManager?.getDataset?.(datasetId);
+        if (!dataset) return;
+
+        // If a curtain participant is opting out of sync, tear curtain down.
+        if (!synced && (datasetId === this.curtain.referenceId || datasetId === this.curtain.followerId)) {
+            this.curtain.enabledSets.clear();
+            this.curtain.referenceId = null;
+            this.curtain.followerId = null;
+            this.curtain.active = false;
+            this.curtain.stateA = null;
+            this.curtain.stateB = null;
+            this.APP.controlPanel?.setValue?.('Curtain Mode', false);
+            log.info('Curtain disabled: participant opted out of sync');
+        }
+
+        dataset.clipping.allSync = !!synced;
+        if (!synced) this._ensureBucketInitialized(dataset);
+
+        // Refresh sliders + uniforms to reflect the new routing.
+        this.syncSlidersForDataset(dataset);
+        log.info(`Dataset ${dataset.name} sync ${synced ? 'enabled' : 'disabled'}`);
     }
 
     // ====================================================================
@@ -693,24 +1001,23 @@ export class ClippingManager {
 
         const folder = controlPanel.addFolder('Geographic Clipping', false);
 
-        // Header checkbox — per-dataset clipping sync
-        folder.setHeaderCheckbox(true, (checked) => {
-            const activeId =
-                APP.projectManager?.activeDatasetId ??
-                (typeof projectManager !== 'undefined' ? projectManager.activeDatasetId : null);
-            if (activeId === APP.projectManager?.volumeDatasetId) {
-                clip.enableVolume = checked;
-            } else if (activeId === APP.projectManager?.gebcoDatasetId) {
-                clip.enableGEBCO = checked;
-                if (APP.demRendererGEBCO?.setGeoClippingEnabled) APP.demRendererGEBCO.setGeoClippingEnabled(checked);
-            } else if (activeId === APP.projectManager?.vggDatasetId) {
-                clip.enableVGG = checked;
-                if (APP.demRendererVGG?.setGeoClippingEnabled) APP.demRendererVGG.setGeoClippingEnabled(checked);
-            } else if (activeId === APP.projectManager?.coastlineDatasetId) {
-                clip.enableCoastlines = checked;
+        // Header sync-participation checkbox (Session 11).
+        // `(all sync) ☑` → active dataset shares the synced group's clip window.
+        // `(all sync) ☐` → active dataset uses its own bucket (independent).
+        // Clipping itself is ALWAYS-ON for clippable datasets — the checkbox
+        // only controls group participation.
+        folder.setHeaderCheckbox(
+            true,
+            (checked) => {
+                const activeId = APP.projectManager?.activeDatasetId;
+                if (!activeId) return;
+                self.setDatasetSyncEnabled(activeId, checked);
+            },
+            {
+                label: '(all sync)',
+                title: 'When checked, this dataset follows the group clipping window. When unchecked, it uses its own independent window.',
             }
-            self.updateUniforms();
-        });
+        );
 
         // Curtain Mode toggle
         folder.addToggle(
@@ -731,28 +1038,47 @@ export class ClippingManager {
             { skipHistory: true }
         );
 
-        // ── Curtain-aware slider callback factory ──
+        // ── Slider callback factory (Session 11) ──
+        // Routes the user's slider drag to the correct bucket:
+        //   CURTAIN participant → curtain state (+ mirror partner edge)
+        //   SYNCED (allSync=true OR no active dataset) → shared APP.clipping
+        //   INDEPENDENT (allSync=false) → dataset.clipping's geo/depth
         function sliderCb(field, userField) {
             return (v) => {
+                const pm = APP.projectManager;
+                const activeId = pm?.activeDatasetId;
+                const dataset = activeId ? pm?.getDataset?.(activeId) : null;
+
                 if (self.curtain.active) {
-                    const activeId = APP.projectManager?.activeDatasetId;
                     const isRef = activeId === self.curtain.referenceId;
                     const isFol = activeId === self.curtain.followerId;
-                    if (!isRef && !isFol) {
-                        clip[field] = v;
-                        if (userField) clip[userField] = v;
-                        self.updateUniforms();
+                    if (isRef || isFol) {
+                        const state = isRef ? self.curtain.stateA : self.curtain.stateB;
+                        state[field] = v;
+                        if (userField) state[userField] = v;
+                        self._mirrorCurtainEdge(field, v, isRef);
+                        self._updateFromGeoCurtain();
                         return;
                     }
-                    const state = isRef ? self.curtain.stateA : self.curtain.stateB;
-                    state[field] = v;
-                    if (userField) state[userField] = v;
-                    self._mirrorCurtainEdge(field, v, isRef);
-                    self._updateFromGeoCurtain();
-                } else {
+                    // Curtain active but active dataset isn't a participant —
+                    // fall through to the non-curtain route below.
+                }
+
+                const allSync = !dataset || dataset.clipping?.allSync !== false;
+                if (allSync) {
                     clip[field] = v;
                     if (userField) clip[userField] = v;
                     self.updateFromGeo();
+                } else {
+                    self._ensureBucketInitialized(dataset);
+                    if (field === 'topDepth') {
+                        dataset.clipping.depth.top = v;
+                    } else if (field === 'bottomDepth') {
+                        dataset.clipping.depth.bottom = v;
+                    } else {
+                        dataset.clipping.geo[field] = v;
+                    }
+                    self.updateUniforms();
                 }
             };
         }
@@ -796,6 +1122,28 @@ export class ClippingManager {
                 self.curtain.stateB = null;
                 if (controlPanel) controlPanel.setValue('Curtain Mode', false);
                 log.info('Curtain deactivated by reset');
+            }
+
+            // Reset resets whichever bucket the sliders currently reflect:
+            // INDEPENDENT → reset the active dataset's own bucket to ITS full extent
+            // SYNCED → reset the shared bucket as before
+            const pm = APP.projectManager;
+            const activeId = pm?.activeDatasetId;
+            const dataset = activeId ? pm?.getDataset?.(activeId) : null;
+            const allSync = !dataset || dataset.clipping?.allSync !== false;
+
+            if (!allSync) {
+                const db = self._datasetDepthBounds(dataset);
+                dataset.clipping.geo.west = -180;
+                dataset.clipping.geo.east = 180;
+                dataset.clipping.geo.south = -90;
+                dataset.clipping.geo.north = 90;
+                dataset.clipping.depth.top = db.min;
+                dataset.clipping.depth.bottom = db.max;
+                dataset._clippingBucketInitialized = true;
+                self.syncSlidersForDataset(dataset);
+                log.info(`Clipping reset (independent) for ${dataset.name}`);
+                return;
             }
 
             clip.userWest = -180;
