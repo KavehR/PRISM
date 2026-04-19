@@ -310,6 +310,7 @@ Automated tests verify structural correctness (folders, controls, panels exist w
 - **Menu**: File > "Remote Data Stream..." (`file:remote-data`), Windows > "Remote Data Stream" (`window:remote-data`), shortcut 4
 - **Cascade flow**: each dropdown enables the next on selection; spinners during fetch; "Custom URL..." option in server dropdown
 - **Extents**: lat/lon/depth sliders + date pickers appear dynamically based on dataset dimensions
+- **Probe/depth caches** (Phase 3): `_probeCache` keyed `server|dataset|paramId` memoises value-range resolution (probe result or heuristic); `_depthCoordCache` (datasetId → number[]) shares the depth axis across probe + stream. Both flush in `_resetFrom` when `idx ≤ 1` (protocol or server change); dataset hops preserve them.
 - `ERDDAPLoader.js` preserved unchanged — adapter wraps it
 
 ## Spin-off Pipeline
