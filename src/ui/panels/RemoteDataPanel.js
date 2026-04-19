@@ -130,6 +130,15 @@ export class RemoteDataPanel {
         // time, so widening the sub-range later never requires re-streaming.
         this._valueSubRange = null;
 
+        // Panel-owned caches (Phase 3). Both survive parameter re-fetches
+        // that rebuild `_parameters` from scratch — keys are strings, not
+        // param-object identity. Flushed in `_resetFrom` on server change.
+        //   _depthCoordCache: datasetId → number[] (depth axis samples)
+        //   _probeCache:      "{server}|{dataset}|{paramId}"
+        //                       → { range: [min,max], fromHeuristic, ts }
+        this._depthCoordCache = new Map();
+        this._probeCache = new Map();
+
         // Stride / streaming state
         this._strides = { lat: 4, lon: 4, depth: 1 };
         this._streamLoader = null;
@@ -651,7 +660,7 @@ export class RemoteDataPanel {
         const needsProbe =
             param &&
             !(param.range && param.range.length === 2) &&
-            !(param._probedRange && param._probedRange.length === 2) &&
+            !this._getProbeCacheEntry(param) &&
             this._selectedServer &&
             this._selectedDataset &&
             !!ext?.lat &&
@@ -672,17 +681,27 @@ export class RemoteDataPanel {
 
     /**
      * Fire a coarse-stride extent probe for `param` and, on success, seed
-     * `param._probedRange` so `_buildValueRangeRow` renders a full slider.
-     * On probe failure, falls through to `_heuristicRangeForParam`; if that
-     * also returns null, leaves the row in manual-entry mode so the user
-     * can type bounds themselves. The probe is abortable via the shared
-     * `_probeLoader` — used to cancel when the user changes parameter
-     * mid-flight.
+     * the panel's probe cache so `_buildValueRangeRow` renders a full
+     * slider. On probe failure, falls through to `_heuristicRangeForParam`;
+     * if that also returns null, leaves the row in manual-entry mode so
+     * the user can type bounds themselves. The probe is abortable via the
+     * shared `_probeLoader` — used to cancel when the user changes
+     * parameter mid-flight.
      * @private
      */
     async _runProbeForParameter(param) {
         const paramId = param.id;
-        const isStale = () => !this._selectedParameter || this._selectedParameter.id !== paramId;
+        // Snapshot the cache key at probe-fire time so a mid-flight server or
+        // dataset switch can't land this probe's result under a sibling's
+        // key. Same-paramId collisions across servers are common (water_temp,
+        // salinity) — `_resetFrom` aborts the loader, but a probe that
+        // resolves in the same tick as the abort could still reach the write
+        // path. Keep the captured key as the only legal write target.
+        const probeKey = this._probeCacheKey(param);
+        const isStale = () =>
+            !this._selectedParameter ||
+            this._selectedParameter.id !== paramId ||
+            this._probeCacheKey(param) !== probeKey;
         // Snapshot the loader set by _probeParameterExtents's sync prelude so
         // the finally block only clears `_probeLoader` if it's still ours — a
         // rapid param-switch could have already replaced it with a newer probe.
@@ -692,8 +711,11 @@ export class RemoteDataPanel {
             const probed = await probePromise;
             if (isStale()) return;
             if (probed) {
-                param._probedRange = [probed.min, probed.max];
-                param._probedFromHeuristic = false;
+                this._setProbeCacheEntry(param, {
+                    range: [probed.min, probed.max],
+                    fromHeuristic: false,
+                    ts: Date.now(),
+                });
                 this._probeState = null;
                 this._buildValueRangeRow();
                 this._updateImportGate();
@@ -708,8 +730,11 @@ export class RemoteDataPanel {
             const heuristic = _heuristicRangeForParam(param);
             if (isStale()) return;
             if (heuristic) {
-                param._probedRange = [heuristic.min, heuristic.max];
-                param._probedFromHeuristic = true;
+                this._setProbeCacheEntry(param, {
+                    range: [heuristic.min, heuristic.max],
+                    fromHeuristic: true,
+                    ts: Date.now(),
+                });
                 this._probeState = null;
                 this._buildValueRangeRow();
                 this._updateImportGate();
@@ -728,8 +753,11 @@ export class RemoteDataPanel {
             const heuristic = _heuristicRangeForParam(param);
             if (isStale()) return;
             if (heuristic) {
-                param._probedRange = [heuristic.min, heuristic.max];
-                param._probedFromHeuristic = true;
+                this._setProbeCacheEntry(param, {
+                    range: [heuristic.min, heuristic.max],
+                    fromHeuristic: true,
+                    ts: Date.now(),
+                });
             }
             this._probeState = null;
             this._buildValueRangeRow();
@@ -745,6 +773,62 @@ export class RemoteDataPanel {
         } finally {
             if (this._probeLoader === ownLoader) this._probeLoader = null;
         }
+    }
+
+    // ───────────────────────────────────────────────────────────────────
+    // Phase 3 — shared cache helpers (depth-coord + probe results)
+    // ───────────────────────────────────────────────────────────────────
+
+    /**
+     * Fetch the depth coordinate axis for `datasetId`, memoised per-panel
+     * so that probe and stream paths don't each incur a `.json?depth` GET.
+     * Takes the caller's loader so the fetch participates in the caller's
+     * abort contract (probe aborts via `_probeLoader`, stream via
+     * `_streamLoader`); the cache outlives the loader's disposal.
+     * @param {string} datasetId
+     * @param {ERDDAPStreamLoader} loader
+     * @returns {Promise<number[]>}
+     * @private
+     */
+    async _getDepthCoord(datasetId, loader) {
+        if (this._depthCoordCache.has(datasetId)) {
+            const cached = this._depthCoordCache.get(datasetId);
+            log.info(`Depth coord cache hit for ${datasetId} (${cached.length} levels)`);
+            return cached;
+        }
+        const values = await loader.fetchCoordinate(this._selectedServer, datasetId, 'depth');
+        // Guard against poisoning the cache with a transient empty / null
+        // response — the caller's error message ("No depth levels match")
+        // still fires, but the next attempt gets a real retry.
+        if (Array.isArray(values) && values.length > 0) {
+            this._depthCoordCache.set(datasetId, values);
+        }
+        return values;
+    }
+
+    /**
+     * Build the probe-cache key for the current server+dataset+param
+     * triple, or null if any piece is missing. Callers treat null as
+     * "no cache" — Map lookups with undefined keys are technically
+     * legal but would collide across mis-configured states.
+     * @private
+     */
+    _probeCacheKey(param) {
+        if (!this._selectedServer || !this._selectedDataset?.id || !param?.id) return null;
+        return `${this._selectedServer}|${this._selectedDataset.id}|${param.id}`;
+    }
+
+    /** @private */
+    _getProbeCacheEntry(param) {
+        const key = this._probeCacheKey(param);
+        return key ? this._probeCache.get(key) || null : null;
+    }
+
+    /** @private */
+    _setProbeCacheEntry(param, entry) {
+        const key = this._probeCacheKey(param);
+        if (!key) return;
+        this._probeCache.set(key, entry);
     }
 
     /**
@@ -796,11 +880,7 @@ export class RemoteDataPanel {
         let depthMax;
         if (this._extents.depth) {
             try {
-                const depthValues = await loader.fetchCoordinate(
-                    this._selectedServer,
-                    this._selectedDataset.id,
-                    'depth'
-                );
+                const depthValues = await this._getDepthCoord(this._selectedDataset.id, loader);
                 const surface = depthValues?.[0];
                 if (Number.isFinite(surface)) {
                     depthMin = surface;
@@ -880,8 +960,9 @@ export class RemoteDataPanel {
      *
      * Three render states:
      *   1. `_probeState === 'probing'` → spinner overlay, inputs disabled.
-     *   2. Known range (from `param.range`, or `param._probedRange` seeded
-     *      by a successful probe or heuristic fallback) → full slider UX.
+     *   2. Known range (from `param.range`, or the panel's probe cache
+     *      seeded by a successful probe or heuristic fallback) → full
+     *      slider UX.
      *   3. No range and no probe in flight → manual-entry inputs; Import
      *      stays disabled until the user types valid min/max.
      * @private
@@ -911,13 +992,14 @@ export class RemoteDataPanel {
             Number.isFinite(param.range[1])
                 ? param.range
                 : null;
+        const cached = !explicitRange ? this._getProbeCacheEntry(param) : null;
         const probedRange =
-            !explicitRange &&
-            param._probedRange &&
-            param._probedRange.length === 2 &&
-            Number.isFinite(param._probedRange[0]) &&
-            Number.isFinite(param._probedRange[1])
-                ? param._probedRange
+            cached &&
+            Array.isArray(cached.range) &&
+            cached.range.length === 2 &&
+            Number.isFinite(cached.range[0]) &&
+            Number.isFinite(cached.range[1])
+                ? cached.range
                 : null;
         const range = explicitRange || probedRange;
         const unit = param.units || '';
@@ -932,7 +1014,7 @@ export class RemoteDataPanel {
         if (probedRange) {
             const badge = document.createElement('span');
             badge.className = 'rds-value-range-source';
-            badge.textContent = param._probedFromHeuristic ? ' — heuristic' : ' — probed';
+            badge.textContent = cached?.fromHeuristic ? ' — heuristic' : ' — probed';
             title.appendChild(badge);
         }
         this._valueRangeContainer.appendChild(title);
@@ -1174,10 +1256,10 @@ export class RemoteDataPanel {
     /**
      * Resolve the (actual) data range for the selected parameter. Preference
      * order:
-     *   1. `param.range`      — ERDDAP-reported actual_range (authoritative).
-     *   2. `param._probedRange` — probe or heuristic seed.
-     *   3. `_valueSubRange`    — user-entered manual bounds (only when both
-     *                            metadata AND probe are absent).
+     *   1. `param.range`     — ERDDAP-reported actual_range (authoritative).
+     *   2. probe-cache entry — probe or heuristic seed (panel-owned Map).
+     *   3. `_valueSubRange`  — user-entered manual bounds (only when both
+     *                          metadata AND probe are absent).
      * Keeping (2) ahead of (3) preserves the actualRange/valueRange split:
      * narrowing the sub-slider shrinks the gradient window, not the
      * quantisation envelope.
@@ -1190,13 +1272,15 @@ export class RemoteDataPanel {
         if (p.range && p.range.length === 2 && Number.isFinite(p.range[0]) && Number.isFinite(p.range[1])) {
             return { min: p.range[0], max: p.range[1] };
         }
+        const cached = this._getProbeCacheEntry(p);
         if (
-            p._probedRange &&
-            p._probedRange.length === 2 &&
-            Number.isFinite(p._probedRange[0]) &&
-            Number.isFinite(p._probedRange[1])
+            cached &&
+            Array.isArray(cached.range) &&
+            cached.range.length === 2 &&
+            Number.isFinite(cached.range[0]) &&
+            Number.isFinite(cached.range[1])
         ) {
-            return { min: p._probedRange[0], max: p._probedRange[1] };
+            return { min: cached.range[0], max: cached.range[1] };
         }
         const sub = this._valueSubRange;
         if (sub && Number.isFinite(sub.min) && Number.isFinite(sub.max) && sub.max > sub.min) {
@@ -1219,7 +1303,7 @@ export class RemoteDataPanel {
         this._importBtn.disabled = !valid;
         if (probing) {
             this._setStatus('Probing parameter extents…', 'info');
-        } else if (!valid && !this._selectedParameter.range && !this._selectedParameter._probedRange) {
+        } else if (!valid && !this._selectedParameter.range && !this._getProbeCacheEntry(this._selectedParameter)) {
             this._setStatus('Parameter metadata lacks value extents — enter min/max manually', 'warn');
         }
     }
@@ -2138,8 +2222,11 @@ export class RemoteDataPanel {
 
         try {
             // ── Discovery: get the actual depth values for this dataset ──
+            // Hits the panel-owned depth-coord cache when a prior probe on
+            // this dataset has already resolved it; otherwise the cache is
+            // populated on this path for the next consumer.
             this._setStatus('Discovering depth coordinate...', 'info');
-            const depthValues = await loader.fetchCoordinate(serverUrl, datasetId, 'depth');
+            const depthValues = await this._getDepthCoord(datasetId, loader);
             log.info(
                 `Depth dimension has ${depthValues.length} levels: [${depthValues[0]}..${depthValues[depthValues.length - 1]}]`
             );
@@ -3040,6 +3127,16 @@ export class RemoteDataPanel {
     _resetFrom(from) {
         const levels = ['server', 'dataset', 'parameter', 'extents'];
         const idx = levels.indexOf(from);
+
+        // Phase 3: any reset that tears down the dataset context (protocol
+        // change → idx=0, server change → idx=1) invalidates both caches.
+        // Dataset hops (idx=2) keep them — the probe cache is keyed by
+        // server|dataset|param, so returning to a prior parameter re-seeds
+        // the sub-slider without a re-probe.
+        if (idx <= 1) {
+            this._depthCoordCache.clear();
+            this._probeCache.clear();
+        }
 
         if (idx <= 0) {
             this._serverSection.select.innerHTML = '<option value="">Choose server...</option>';
