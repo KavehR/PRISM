@@ -39,6 +39,56 @@ const PROTOCOL_REGISTRY = [
     { id: 'cmems', label: 'Copernicus Marine', factory: null },
 ];
 
+/**
+ * Oceanographic fallback ranges for parameters missing actual_range metadata
+ * when the coarse extent-probe also fails (network error, all-NaN region,
+ * etc). Matched by parameter name + unit string — conservative physical
+ * envelopes the user can narrow via the sub-slider. Missing match returns
+ * null so the caller drops to the manual-entry UX rather than silently
+ * inventing random bounds (the original Phase 1 bug that seeded [-2, 30]
+ * Celsius for every 3D parameter regardless of kind).
+ */
+const OCEANOGRAPHIC_HEURISTICS = [
+    // Temperature (Celsius) — degC, degree_C, degrees C, °C, Celsius
+    { nameRx: /temp|sst/i, unitRx: /deg(ree)?s?[\s_]*c|°c|celsius/i, range: [-2, 34] },
+    // Temperature (Kelvin) — K, Kelvin, degK
+    { nameRx: /temp|sst/i, unitRx: /^k$|kelvin|deg(ree)?s?[\s_]*k/i, range: [271, 307] },
+    // Salinity — psu / PSS-78 / dimensionless
+    { nameRx: /salin|salt/i, unitRx: /psu|pss|^1$|^$/i, range: [0, 42] },
+    // Current velocity (m/s) — water_u, water_v, u, v, velocity, current
+    {
+        nameRx: /current|velocity|^water_[uvw]|^[uvw]$/i,
+        unitRx: /m[\s./_-]?s[-^]?1|m\/s|meter.*sec/i,
+        range: [-3, 3],
+    },
+    // Current velocity (cm/s)
+    {
+        nameRx: /current|velocity|^water_[uvw]|^[uvw]$/i,
+        unitRx: /cm[\s./_-]?s[-^]?1|cm\/s/i,
+        range: [-300, 300],
+    },
+    // Bathymetry / elevation (metres)
+    { nameRx: /depth|elev|bathy|alt/i, unitRx: /^m$|meter/i, range: [-11000, 8900] },
+];
+
+/**
+ * Match a parameter against `OCEANOGRAPHIC_HEURISTICS` and return the
+ * physical envelope for its kind. Returns null when no entry matches —
+ * callers must fall back to the manual-entry UX.
+ * @param {{id?: string, name?: string, longName?: string, units?: string}} param
+ * @returns {{min: number, max: number} | null}
+ */
+function _heuristicRangeForParam(param) {
+    const name = [param?.id, param?.name, param?.longName].filter(Boolean).join(' ');
+    const units = (param?.units || '').trim();
+    for (const h of OCEANOGRAPHIC_HEURISTICS) {
+        if (h.nameRx.test(name) && h.unitRx.test(units)) {
+            return { min: h.range[0], max: h.range[1] };
+        }
+    }
+    return null;
+}
+
 export class RemoteDataPanel {
     /**
      * @param {HTMLElement} container - DOM container to append to
@@ -566,6 +616,15 @@ export class RemoteDataPanel {
 
     _onParameterChanged() {
         const id = this._paramSection.select.value;
+        // Cancel any in-flight probe from a prior parameter — the old result
+        // would otherwise land on the new parameter's value-range row after
+        // the user has already moved on.
+        if (this._probeLoader) {
+            this._probeLoader.abort();
+            this._probeLoader = null;
+        }
+        this._probeState = null;
+
         if (!id) {
             this._selectedParameter = null;
             this._valueSubRange = null;
@@ -576,10 +635,225 @@ export class RemoteDataPanel {
         }
         this._selectedParameter = this._parameters.find((p) => p.id === id) || null;
         this._importBtn.style.display = 'block';
+
+        // Kick the auto-probe when actual_range is missing AND we haven't
+        // already resolved it on a prior visit to this parameter. Probe runs
+        // async; the value-range row renders in a "probing" state in the
+        // meantime, and `_importBtn` stays disabled via `_updateImportGate`.
+        const param = this._selectedParameter;
+        const needsProbe =
+            param &&
+            !(param.range && param.range.length === 2) &&
+            !(param._probedRange && param._probedRange.length === 2) &&
+            this._canProbeParameter();
+        if (needsProbe) {
+            this._probeState = 'probing';
+        }
+
         this._buildValueRangeRow();
         this._updateImportGate();
         this._refreshActionLabel();
         this._updateVoxelEstimate();
+
+        if (needsProbe) {
+            void this._runProbeForParameter(param);
+        }
+    }
+
+    /**
+     * Pre-check whether the server/dataset/extents are populated enough to
+     * actually fire a probe request. Skips the probe (→ heuristic fallback
+     * or manual entry) when the cascade is missing data.
+     * @private
+     */
+    _canProbeParameter() {
+        if (!this._selectedServer || !this._selectedDataset) return false;
+        const ext = this._extents;
+        if (!ext?.lat || !ext?.lon) return false;
+        return true;
+    }
+
+    /**
+     * Fire a coarse-stride extent probe for `param` and, on success, seed
+     * `param._probedRange` so `_buildValueRangeRow` renders a full slider.
+     * On probe failure, falls through to `_heuristicRangeForParam`; if that
+     * also returns null, leaves the row in manual-entry mode so the user
+     * can type bounds themselves. The probe is abortable via the shared
+     * `_probeLoader` — used to cancel when the user changes parameter
+     * mid-flight.
+     * @private
+     */
+    async _runProbeForParameter(param) {
+        const paramId = param.id;
+        const isStale = () => !this._selectedParameter || this._selectedParameter.id !== paramId;
+        try {
+            const probed = await this._probeParameterExtents(param);
+            if (isStale()) return;
+            if (probed) {
+                param._probedRange = [probed.min, probed.max];
+                param._probedFromHeuristic = false;
+                this._probeState = 'done';
+                this._buildValueRangeRow();
+                this._updateImportGate();
+                this._setStatus(
+                    `Probed extents: ${probed.min.toFixed(2)} .. ${probed.max.toFixed(2)}${
+                        param.units ? ' ' + param.units : ''
+                    }`,
+                    'info'
+                );
+                return;
+            }
+            const heuristic = _heuristicRangeForParam(param);
+            if (isStale()) return;
+            if (heuristic) {
+                param._probedRange = [heuristic.min, heuristic.max];
+                param._probedFromHeuristic = true;
+                this._probeState = 'done';
+                this._buildValueRangeRow();
+                this._updateImportGate();
+                this._setStatus(
+                    `Probe unavailable — using oceanographic heuristic [${heuristic.min}..${heuristic.max}]`,
+                    'warn'
+                );
+                return;
+            }
+            // No probe result, no heuristic match — manual entry.
+            this._probeState = 'done';
+            this._buildValueRangeRow();
+            this._updateImportGate();
+        } catch (err) {
+            if (err?.name === 'AbortError' || isStale()) return;
+            log.warn(`Probe orchestration failed for ${paramId}: ${err?.message || err}`);
+            // Still try the heuristic before giving up.
+            const heuristic = _heuristicRangeForParam(param);
+            if (isStale()) return;
+            if (heuristic) {
+                param._probedRange = [heuristic.min, heuristic.max];
+                param._probedFromHeuristic = true;
+            }
+            this._probeState = 'done';
+            this._buildValueRangeRow();
+            this._updateImportGate();
+            if (heuristic) {
+                this._setStatus(
+                    `Probe failed — using oceanographic heuristic [${heuristic.min}..${heuristic.max}]`,
+                    'warn'
+                );
+            } else {
+                this._setStatus(`Probe failed (${err?.message || err}) — enter min/max manually`, 'warn');
+            }
+        } finally {
+            if (this._probeLoader) {
+                this._probeLoader = null;
+            }
+        }
+    }
+
+    /**
+     * Issue the coarse-stride probe request itself. Picks 1 time slice (time-
+     * axis midpoint), the surface depth level (index 0), and a ~30×30 sample
+     * lat/lon stride so the response stays in the low-KB range. Requires
+     * `_extents.lat` + `_extents.lon` — the caller (`_canProbeParameter`)
+     * pre-checks this, so the function trusts the state.
+     *
+     * Returns null when the probe response is too sparse (<50 finite samples)
+     * or when the finite-value span collapses (max <= min). Network / HTTP
+     * errors propagate as rejections so the orchestrator can log + fall back
+     * to the heuristic cleanly.
+     *
+     * @param {Object} param - Selected ERDDAP parameter descriptor.
+     * @returns {Promise<{min: number, max: number} | null>}
+     * @private
+     */
+    async _probeParameterExtents(param) {
+        // Fast-fail retry budget — a probe is transparent background work, not
+        // a user-initiated stream, so we prefer a 2-3 s failure that falls
+        // through to the heuristic over the default 60 s exponential-backoff
+        // loop in `_fetchWithRetry`.
+        const loader = new ERDDAPStreamLoader({ maxRetries: 1, backoffBaseMs: 1000 });
+        this._probeLoader = loader;
+
+        // Representative time: midpoint of the dataset's time axis, or the
+        // min bound if midpoint isn't parseable, or "now" as last-ditch.
+        let timeISO = this._extents.time?.min || new Date().toISOString();
+        if (this._extents.time?.min && this._extents.time?.max) {
+            const tMinMs = new Date(this._extents.time.min).getTime();
+            const tMaxMs = new Date(this._extents.time.max).getTime();
+            if (Number.isFinite(tMinMs) && Number.isFinite(tMaxMs) && tMaxMs >= tMinMs) {
+                timeISO = new Date((tMinMs + tMaxMs) / 2).toISOString();
+            }
+        }
+
+        const axes = this._canonicalInfo?.axes || {};
+        const latAscending = axes.lat?.ascending ?? true;
+        const lonAscending = axes.lon?.ascending ?? true;
+        const depthAscending = axes.depth?.ascending ?? true;
+
+        // Resolve surface depth when a depth axis exists. We fetch the
+        // coordinate list so we can anchor `depthMin == depthMax == depth[0]`
+        // (the true surface level). If the fetch fails, fall back to the
+        // canonical extent's shallowest bound — not as precise but still
+        // inside the axis range.
+        let depthMin;
+        let depthMax;
+        if (this._extents.depth) {
+            try {
+                const depthValues = await loader.fetchCoordinate(
+                    this._selectedServer,
+                    this._selectedDataset.id,
+                    'depth'
+                );
+                const surface = depthValues?.[0];
+                if (Number.isFinite(surface)) {
+                    depthMin = surface;
+                    depthMax = surface;
+                }
+            } catch (err) {
+                if (err?.name === 'AbortError') throw err;
+                log.warn(`Probe: depth coord fetch failed (${err.message}); using extent fallback`);
+            }
+            if (depthMin === undefined) {
+                // Axis exists but coord fetch failed — pin both ends to
+                // whichever bound is shallowest in the canonical extent.
+                const dLo = Math.min(this._extents.depth.min, this._extents.depth.max);
+                depthMin = dLo;
+                depthMax = dLo;
+            }
+        }
+
+        // Coarse lat/lon stride — aim for ~30×30 samples across the dataset's
+        // native extent. 0.125° matches NCOM; denser grids give us fewer
+        // effective samples, sparser give us more — either way the probe
+        // stays well under the 20 MB single-request budget.
+        const nativeDeg = 0.125;
+        const latDeg = Math.abs(this._extents.lat.max - this._extents.lat.min) || nativeDeg;
+        const lonDeg = Math.abs(this._extents.lon.max - this._extents.lon.min) || nativeDeg;
+        const nLat = Math.max(1, Math.round(latDeg / nativeDeg));
+        const nLon = Math.max(1, Math.round(lonDeg / nativeDeg));
+        const latStride = Math.max(1, Math.floor(nLat / 30));
+        const lonStride = Math.max(1, Math.floor(nLon / 30));
+
+        const result = await loader.probeMinMax({
+            serverUrl: this._selectedServer,
+            datasetId: this._selectedDataset.id,
+            variable: param.id,
+            timeISO,
+            depthMin,
+            depthMax,
+            depthStride: 1,
+            latMin: this._extents.lat.min,
+            latMax: this._extents.lat.max,
+            lonMin: this._extents.lon.min,
+            lonMax: this._extents.lon.max,
+            latStride,
+            lonStride,
+            latAscending,
+            lonAscending,
+            depthAscending,
+        });
+
+        if (!result) return null;
+        return { min: result.min, max: result.max };
     }
 
     /** Detect whether the current selection can be streamed as gridded data. */
@@ -609,8 +883,13 @@ export class RemoteDataPanel {
      * that allow manual entry. Selection is stored in `this._valueSubRange`
      * and written into dataMetadata.valueRange at import/stream time.
      *
-     * When the parameter lacks actual_range, sliders hide and the user
-     * must type both values manually before Import unlocks.
+     * Three render states:
+     *   1. `_probeState === 'probing'` → spinner overlay, inputs disabled
+     *      (Phase 2 auto-probe is in-flight for a metadata-less parameter).
+     *   2. Known range (from `param.range`, or `param._probedRange` seeded
+     *      by a successful probe or heuristic fallback) → full slider UX.
+     *   3. No range and no probe in flight → manual-entry inputs; Import
+     *      stays disabled until the user types valid min/max.
      * @private
      */
     _buildValueRangeRow() {
@@ -623,16 +902,45 @@ export class RemoteDataPanel {
         }
         this._valueRangeContainer.style.display = 'block';
 
-        const range = param.range && param.range.length === 2 ? param.range : null;
+        // Probing state — show spinner overlay + title only, no slider.
+        if (this._probeState === 'probing') {
+            this._renderValueRangeProbingOverlay();
+            return;
+        }
+
+        // Resolve effective range: explicit `param.range` wins, then the
+        // cached probe/heuristic seed, else null (→ manual entry).
+        const explicitRange =
+            param.range &&
+            param.range.length === 2 &&
+            Number.isFinite(param.range[0]) &&
+            Number.isFinite(param.range[1])
+                ? param.range
+                : null;
+        const probedRange =
+            !explicitRange &&
+            param._probedRange &&
+            param._probedRange.length === 2 &&
+            Number.isFinite(param._probedRange[0]) &&
+            Number.isFinite(param._probedRange[1])
+                ? param._probedRange
+                : null;
+        const range = explicitRange || probedRange;
         const unit = param.units || '';
         // Initial selection — full actual_range when known, else null/null
         // and the caller must enter bounds manually.
         this._valueSubRange = range ? { min: range[0], max: range[1] } : { min: null, max: null };
 
-        // ── Title: "Value Range (<units>)" ──
+        // ── Title: "Value Range (<units>)" + provenance badge ──
         const title = document.createElement('div');
         title.className = 'rds-value-range-title';
         title.textContent = `Value Range${unit ? ` (${unit})` : ''}`;
+        if (probedRange) {
+            const badge = document.createElement('span');
+            badge.className = 'rds-value-range-source';
+            badge.textContent = param._probedFromHeuristic ? ' — heuristic' : ' — probed';
+            title.appendChild(badge);
+        }
         this._valueRangeContainer.appendChild(title);
 
         const row = document.createElement('div');
@@ -838,10 +1146,51 @@ export class RemoteDataPanel {
     }
 
     /**
-     * Resolve the (actual) data range for the selected parameter. Prefers
-     * `param.range` when present; else falls back to the user-entered
-     * sub-range (which, in the missing-metadata branch, is the only range
-     * the panel has).
+     * Render the probing overlay inside `_valueRangeContainer` — a spinner
+     * and "Probing extents..." message shown while Phase 2's auto-probe is
+     * in flight for a parameter missing actual_range metadata.
+     * @private
+     */
+    _renderValueRangeProbingOverlay() {
+        const unit = this._selectedParameter?.units || '';
+        const title = document.createElement('div');
+        title.className = 'rds-value-range-title';
+        title.textContent = `Value Range${unit ? ` (${unit})` : ''}`;
+        this._valueRangeContainer.appendChild(title);
+
+        const row = document.createElement('div');
+        row.className = 'rds-extent-row rds-value-range-probing';
+        row.style.cssText =
+            'display: flex; align-items: center; gap: 8px; color: #8aa0c0; ' +
+            'font-size: 11px; font-style: italic; padding: 6px 2px;';
+
+        const spinner = document.createElement('div');
+        spinner.style.cssText =
+            'width: 12px; height: 12px; border: 2px solid #333; border-top-color: #4fc3f7; ' +
+            'border-radius: 50%; flex-shrink: 0; animation: rds-spin 0.6s linear infinite;';
+        row.appendChild(spinner);
+
+        const label = document.createElement('span');
+        label.textContent = 'Probing extents…';
+        row.appendChild(label);
+
+        this._valueRangeContainer.appendChild(row);
+        // Selection is intentionally null during probe — gates Import.
+        this._valueSubRange = { min: null, max: null };
+    }
+
+    /**
+     * Resolve the (actual) data range for the selected parameter. Preference
+     * order:
+     *   1. `param.range`      — ERDDAP-reported actual_range (authoritative).
+     *   2. `param._probedRange` — Phase 2 probe or heuristic seed.
+     *   3. `_valueSubRange`    — user-entered manual bounds (the only range
+     *                            the panel has when both metadata AND probe
+     *                            are absent).
+     * Keeping (2) ahead of (3) preserves the Phase 1 split between actualRange
+     * (normalisation envelope) and valueRange (user sub-selection) even when
+     * the seed comes from a probe rather than server metadata — narrowing
+     * the sub-slider should not shrink the quantisation envelope.
      * @returns {{min: number, max: number} | null}
      * @private
      */
@@ -850,6 +1199,14 @@ export class RemoteDataPanel {
         if (!p) return null;
         if (p.range && p.range.length === 2 && Number.isFinite(p.range[0]) && Number.isFinite(p.range[1])) {
             return { min: p.range[0], max: p.range[1] };
+        }
+        if (
+            p._probedRange &&
+            p._probedRange.length === 2 &&
+            Number.isFinite(p._probedRange[0]) &&
+            Number.isFinite(p._probedRange[1])
+        ) {
+            return { min: p._probedRange[0], max: p._probedRange[1] };
         }
         const sub = this._valueSubRange;
         if (sub && Number.isFinite(sub.min) && Number.isFinite(sub.max) && sub.max > sub.min) {
@@ -866,10 +1223,13 @@ export class RemoteDataPanel {
      */
     _updateImportGate() {
         if (!this._selectedParameter) return;
+        const probing = this._probeState === 'probing';
         const sub = this._valueSubRange;
-        const valid = sub && Number.isFinite(sub.min) && Number.isFinite(sub.max) && sub.max > sub.min;
+        const valid = !probing && sub && Number.isFinite(sub.min) && Number.isFinite(sub.max) && sub.max > sub.min;
         this._importBtn.disabled = !valid;
-        if (!valid && !this._selectedParameter.range) {
+        if (probing) {
+            this._setStatus('Probing parameter extents…', 'info');
+        } else if (!valid && !this._selectedParameter.range && !this._selectedParameter._probedRange) {
             this._setStatus('Parameter metadata lacks value extents — enter min/max manually', 'warn');
         }
     }
@@ -2729,9 +3089,16 @@ export class RemoteDataPanel {
         this._importBtn.textContent = 'Import Dataset';
         this._extentValues = {};
         this._extents = {};
-        // Cancel any in-flight stream or time-coord fetch when cascade resets
+        // Cancel any in-flight stream, time-coord, or probe fetch when the
+        // cascade resets — stale responses landing on a new parameter's row
+        // would silently corrupt the sub-slider seed.
         if (this._streamLoader) this._streamLoader.abort();
         if (this._timeCoordLoader) this._timeCoordLoader.abort();
+        if (this._probeLoader) {
+            this._probeLoader.abort();
+            this._probeLoader = null;
+        }
+        this._probeState = null;
     }
 
     _showSpinner(section, show) {
@@ -2861,6 +3228,10 @@ export class RemoteDataPanel {
             .erddap-connector-panel .rds-value-range-title {
                 color: #aaaaff; font-size: 11px; text-transform: uppercase;
                 letter-spacing: 1px; margin-bottom: 6px;
+            }
+            .erddap-connector-panel .rds-value-range-source {
+                color: #f5a742; font-size: 10px; font-style: italic;
+                text-transform: none; letter-spacing: 0.5px; margin-left: 4px;
             }
 
             /* Import button disabled state */

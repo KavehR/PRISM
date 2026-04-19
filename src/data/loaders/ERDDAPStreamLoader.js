@@ -604,6 +604,117 @@ export class ERDDAPStreamLoader {
     }
 
     // ───────────────────────────────────────────────────────────────────
+    // Extent probe (Phase 2)
+    // ───────────────────────────────────────────────────────────────────
+
+    /**
+     * Coarse min/max probe — fire ONE griddap request at low stride and scan
+     * the JSON response for the finite-value extent. Used by the RemoteDataPanel
+     * Value-Range sub-slider when a parameter lacks actual_range metadata: the
+     * probe seeds the slider with real, data-derived bounds instead of leaving
+     * the user at a manual-entry dead-end.
+     *
+     * Does NOT zero-fill NaN the way `_parseVolume` / `_parseSlice` do — the
+     * probe needs to honestly distinguish finite ocean values from land/fill
+     * cells so a land-heavy probe region returns `samples < minSamples`
+     * (triggering the caller's heuristic fallback) rather than an extent
+     * polluted with a spurious 0.
+     *
+     * Surface vs volume: pass depthMin/depthMax to probe a single volume
+     * slice (typically the surface — depth index 0); omit them to probe a
+     * 2D surface dataset. The rest of the args mirrors `stream()`.
+     *
+     * @param {Object} args - Geographic/temporal subset + optional depth pin.
+     *   `minSamples` defaults to 50 — below that the probe returns null.
+     * @returns {Promise<{min: number, max: number, samples: number} | null>}
+     *   Null when the response is unparseable, has no finite samples, or the
+     *   finite span collapses to a single value (max <= min).
+     */
+    async probeMinMax({
+        serverUrl,
+        datasetId,
+        variable,
+        timeISO,
+        depthMin,
+        depthMax,
+        depthStride = 1,
+        latMin,
+        latMax,
+        lonMin,
+        lonMax,
+        latStride,
+        lonStride,
+        latAscending = true,
+        lonAscending = true,
+        depthAscending = true,
+        minSamples = 50,
+    }) {
+        const ctrl = this._ensureController();
+        const url =
+            depthMin === undefined || depthMax === undefined
+                ? this.buildSurfaceUrl({
+                      serverUrl,
+                      datasetId,
+                      variable,
+                      timeISO,
+                      latMin,
+                      latMax,
+                      lonMin,
+                      lonMax,
+                      latStride,
+                      lonStride,
+                      latAscending,
+                      lonAscending,
+                  })
+                : this.buildVolumeUrl({
+                      serverUrl,
+                      datasetId,
+                      variable,
+                      timeISO,
+                      depthMin,
+                      depthMax,
+                      depthStride,
+                      latMin,
+                      latMax,
+                      lonMin,
+                      lonMax,
+                      latStride,
+                      lonStride,
+                      latAscending,
+                      lonAscending,
+                      depthAscending,
+                  });
+        log.info(`Probing extents: ${url.slice(-160)}`);
+        const res = await this._fetchWithRetry(url, ctrl.signal);
+        let json;
+        try {
+            json = await res.json();
+        } catch (err) {
+            throw this._enrichError(new Error(`Probe: invalid JSON — ${err.message}`), { url });
+        }
+        const table = json?.table;
+        if (!table || !Array.isArray(table.rows) || !Array.isArray(table.columnNames)) {
+            return null;
+        }
+        const idxVar = table.columnNames.indexOf(variable);
+        if (idxVar === -1) return null;
+        let min = Infinity;
+        let max = -Infinity;
+        let samples = 0;
+        for (const row of table.rows) {
+            const v = Number(row[idxVar]);
+            if (!Number.isFinite(v)) continue;
+            if (v < min) min = v;
+            if (v > max) max = v;
+            samples++;
+        }
+        if (samples < minSamples || !Number.isFinite(min) || !Number.isFinite(max) || !(max > min)) {
+            return null;
+        }
+        return { min, max, samples };
+    }
+
+    // ───────────────────────────────────────────────────────────────────
     // Internals
     // ───────────────────────────────────────────────────────────────────
 
