@@ -2395,7 +2395,14 @@ export class RemoteDataPanel {
 
         const schema = Dataset.inferControlSchema
             ? Dataset.inferControlSchema({
-                  variables: [{ name: param.id, longName: param.longName, units: param.units, range }],
+                  variables: [
+                      {
+                          name: param.id,
+                          longName: param.longName,
+                          units: param.units,
+                          range: [actualRange.min, actualRange.max],
+                      },
+                  ],
                   dimensions: { x: true, y: true, z: true, time: true },
                   globalAttributes: {},
               })
