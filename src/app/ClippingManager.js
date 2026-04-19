@@ -564,6 +564,70 @@ export class ClippingManager {
     }
 
     /**
+     * Initialize a curtain split between two participants at the MIDPOINT of
+     * their viewport / depth overlap. Each state sits in its participant's
+     * OWN viewport bounds (A = west / north / top half; B = east / south /
+     * bottom half). Replaces the prior opposing-edge init that read geo
+     * from APP.clipping (whichever viewport was last set by the last-active
+     * dataset) and split at that edge — which placed stateB outside at
+     * least one participant's viewport whenever the participants shared
+     * (or nearly shared) a viewport smaller than the global extent.
+     *
+     * When viewports / depth ranges don't overlap (truly mismatched pairs),
+     * falls back to the midpoint of the union — the initial curtain line
+     * ends up outside both participants, renders don't crash, and the user
+     * can drag the sliders to reconcile. Targeted use case is
+     * matching-spec pairs (NCOM-temperature + NCOM-salinity; GEBCO + VGG).
+     *
+     * @param {Object} stateA — reference state (already allocated via _cloneClipState)
+     * @param {Object} stateB — follower state (already allocated)
+     * @param {Object} refDataset
+     * @param {Object} folDataset
+     * @private
+     */
+    _initCurtainSplit(stateA, stateB, refDataset, folDataset) {
+        const refVp = this._datasetLonLatBounds(refDataset);
+        const folVp = this._datasetLonLatBounds(folDataset);
+        const refDepth = this._datasetDepthBounds(refDataset);
+        const folDepth = this._datasetDepthBounds(folDataset);
+
+        // Lon/Lat/Depth divider: midpoint of overlap, falling back to
+        // midpoint of the union when ranges don't intersect.
+        const mid = (aMin, aMax, bMin, bMax) => {
+            const oMin = Math.max(aMin, bMin);
+            const oMax = Math.min(aMax, bMax);
+            return oMax > oMin ? (oMin + oMax) / 2 : (aMin + aMax + bMin + bMax) / 4;
+        };
+        const midLon = mid(refVp.lonMin, refVp.lonMax, folVp.lonMin, folVp.lonMax);
+        const midLat = mid(refVp.latMin, refVp.latMax, folVp.latMin, folVp.latMax);
+        const midDepth = mid(refDepth.min, refDepth.max, folDepth.min, folDepth.max);
+
+        // A: west / north / top halves, clipped to A's own viewport bounds.
+        stateA.west = refVp.lonMin;
+        stateA.userWest = refVp.lonMin;
+        stateA.east = midLon;
+        stateA.userEast = midLon;
+        stateA.south = refVp.latMin;
+        stateA.userSouth = refVp.latMin;
+        stateA.north = midLat;
+        stateA.userNorth = midLat;
+        stateA.topDepth = refDepth.min;
+        stateA.bottomDepth = midDepth;
+
+        // B: east / south / bottom halves, clipped to B's own viewport bounds.
+        stateB.west = midLon;
+        stateB.userWest = midLon;
+        stateB.east = folVp.lonMax;
+        stateB.userEast = folVp.lonMax;
+        stateB.south = midLat;
+        stateB.userSouth = midLat;
+        stateB.north = folVp.latMax;
+        stateB.userNorth = folVp.latMax;
+        stateB.topDepth = midDepth;
+        stateB.bottomDepth = folDepth.max;
+    }
+
+    /**
      * Toggle curtain participation for a dataset.
      * @param {string} datasetId
      * @param {boolean} enabled
@@ -583,30 +647,15 @@ export class ClippingManager {
                 c.enabledSets.add(datasetId);
                 log.info(`Curtain: ${this._datasetName(datasetId)} set as reference (A)`);
             } else if (c.enabledSets.size === 1) {
-                // Second dataset → becomes follower (B), activate curtain
+                // Second dataset → becomes follower (B), activate curtain.
+                // S12: initial split at midpoint of the two participants'
+                // viewport/depth overlap (see _initCurtainSplit). Works
+                // cleanly for matching-spec pairs (NCOM temp + NCOM salinity;
+                // GEBCO + VGG) which is the targeted use case.
                 const refDataset = pm?.getDataset?.(c.referenceId) || null;
-                const refDepth = this._datasetDepthBounds(refDataset);
-                const folDepth = this._datasetDepthBounds(newDataset);
                 c.followerId = datasetId;
                 c.stateB = this._cloneClipState(newDataset);
-                // Set opposing inner edges: B.west=A.east, B.south=A.north, B.top=A.bottom
-                c.stateB.west = c.stateA.east;
-                c.stateB.userWest = c.stateA.userEast;
-                c.stateB.south = c.stateA.north;
-                c.stateB.userSouth = c.stateA.userNorth;
-                c.stateB.topDepth = c.stateA.bottomDepth;
-                // A's outer edges at A's own full extent
-                c.stateA.west = -180;
-                c.stateA.userWest = -180;
-                c.stateA.south = -90;
-                c.stateA.userSouth = -90;
-                c.stateA.topDepth = refDepth.min;
-                // B's outer edges at B's own full extent
-                c.stateB.east = 180;
-                c.stateB.userEast = 180;
-                c.stateB.north = 90;
-                c.stateB.userNorth = 90;
-                c.stateB.bottomDepth = folDepth.max;
+                this._initCurtainSplit(c.stateA, c.stateB, refDataset, newDataset);
 
                 c.enabledSets.add(datasetId);
                 c.active = true;
@@ -622,33 +671,20 @@ export class ClippingManager {
                 const result = await PrismDialog.showThirdDatasetDialog(nameA, nameB);
                 if (result === 'replaceA') {
                     c.enabledSets.delete(c.referenceId);
-                    const repDepth = this._datasetDepthBounds(newDataset);
                     c.referenceId = datasetId;
                     c.stateA = this._cloneClipState(newDataset);
-                    c.stateA.west = -180;
-                    c.stateA.userWest = -180;
-                    c.stateA.south = -90;
-                    c.stateA.userSouth = -90;
-                    c.stateA.topDepth = repDepth.min;
+                    const folDataset = pm?.getDataset?.(c.followerId) || null;
+                    this._initCurtainSplit(c.stateA, c.stateB, newDataset, folDataset);
                     c.enabledSets.add(datasetId);
                     this._updateFromGeoCurtain();
                     this.syncSlidersForDataset(this.APP.projectManager?.activeDatasetId);
                     log.info(`Curtain: replaced A with ${this._datasetName(datasetId)}`);
                 } else if (result === 'replaceB') {
                     c.enabledSets.delete(c.followerId);
-                    const repDepth = this._datasetDepthBounds(newDataset);
                     c.followerId = datasetId;
                     c.stateB = this._cloneClipState(newDataset);
-                    c.stateB.west = c.stateA.east;
-                    c.stateB.userWest = c.stateA.userEast;
-                    c.stateB.south = c.stateA.north;
-                    c.stateB.userSouth = c.stateA.userNorth;
-                    c.stateB.topDepth = c.stateA.bottomDepth;
-                    c.stateB.east = 180;
-                    c.stateB.userEast = 180;
-                    c.stateB.north = 90;
-                    c.stateB.userNorth = 90;
-                    c.stateB.bottomDepth = repDepth.max;
+                    const refDataset = pm?.getDataset?.(c.referenceId) || null;
+                    this._initCurtainSplit(c.stateA, c.stateB, refDataset, newDataset);
                     c.enabledSets.add(datasetId);
                     this._updateFromGeoCurtain();
                     this.syncSlidersForDataset(this.APP.projectManager?.activeDatasetId);
