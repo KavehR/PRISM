@@ -604,7 +604,7 @@ export class ERDDAPStreamLoader {
     }
 
     // ───────────────────────────────────────────────────────────────────
-    // Extent probe (Phase 2)
+    // Extent probe
     // ───────────────────────────────────────────────────────────────────
 
     /**
@@ -702,10 +702,12 @@ export class ERDDAPStreamLoader {
         let max = -Infinity;
         let samples = 0;
         for (const row of table.rows) {
-            const v = Number(row[idxVar]);
-            if (!Number.isFinite(v)) continue;
-            if (v < min) min = v;
-            if (v > max) max = v;
+            const raw = row[idxVar];
+            // ERDDAP emits null for fill/NaN cells — `Number(null) === 0`
+            // would sneak past `Number.isFinite` and poison the extent.
+            if (typeof raw !== 'number' || !Number.isFinite(raw)) continue;
+            if (raw < min) min = raw;
+            if (raw > max) max = raw;
             samples++;
         }
         if (samples < minSamples || !Number.isFinite(min) || !Number.isFinite(max) || !(max > min)) {

@@ -40,13 +40,19 @@ const PROTOCOL_REGISTRY = [
 ];
 
 /**
+ * Native grid-cell degree size used to size-estimate lat/lon strides when a
+ * dataset's resolution isn't otherwise known. Matches NCOM / HYCOM; denser
+ * grids give the caller fewer effective samples and sparser ones give more —
+ * both are tolerable for coarse probe + voxel-count estimation.
+ */
+const NATIVE_GRID_DEG = 0.125;
+
+/**
  * Oceanographic fallback ranges for parameters missing actual_range metadata
- * when the coarse extent-probe also fails (network error, all-NaN region,
- * etc). Matched by parameter name + unit string — conservative physical
- * envelopes the user can narrow via the sub-slider. Missing match returns
- * null so the caller drops to the manual-entry UX rather than silently
- * inventing random bounds (the original Phase 1 bug that seeded [-2, 30]
- * Celsius for every 3D parameter regardless of kind).
+ * when the coarse extent-probe also fails. Matched by parameter name + unit
+ * string — conservative physical envelopes the user can narrow via the
+ * sub-slider. Missing match returns null so the caller drops to the
+ * manual-entry UX rather than silently inventing random bounds.
  */
 const OCEANOGRAPHIC_HEURISTICS = [
     // Temperature (Celsius) — degC, degree_C, degrees C, °C, Celsius
@@ -641,11 +647,15 @@ export class RemoteDataPanel {
         // async; the value-range row renders in a "probing" state in the
         // meantime, and `_importBtn` stays disabled via `_updateImportGate`.
         const param = this._selectedParameter;
+        const ext = this._extents;
         const needsProbe =
             param &&
             !(param.range && param.range.length === 2) &&
             !(param._probedRange && param._probedRange.length === 2) &&
-            this._canProbeParameter();
+            this._selectedServer &&
+            this._selectedDataset &&
+            !!ext?.lat &&
+            !!ext?.lon;
         if (needsProbe) {
             this._probeState = 'probing';
         }
@@ -661,19 +671,6 @@ export class RemoteDataPanel {
     }
 
     /**
-     * Pre-check whether the server/dataset/extents are populated enough to
-     * actually fire a probe request. Skips the probe (→ heuristic fallback
-     * or manual entry) when the cascade is missing data.
-     * @private
-     */
-    _canProbeParameter() {
-        if (!this._selectedServer || !this._selectedDataset) return false;
-        const ext = this._extents;
-        if (!ext?.lat || !ext?.lon) return false;
-        return true;
-    }
-
-    /**
      * Fire a coarse-stride extent probe for `param` and, on success, seed
      * `param._probedRange` so `_buildValueRangeRow` renders a full slider.
      * On probe failure, falls through to `_heuristicRangeForParam`; if that
@@ -686,13 +683,18 @@ export class RemoteDataPanel {
     async _runProbeForParameter(param) {
         const paramId = param.id;
         const isStale = () => !this._selectedParameter || this._selectedParameter.id !== paramId;
+        // Snapshot the loader set by _probeParameterExtents's sync prelude so
+        // the finally block only clears `_probeLoader` if it's still ours — a
+        // rapid param-switch could have already replaced it with a newer probe.
+        const probePromise = this._probeParameterExtents(param);
+        const ownLoader = this._probeLoader;
         try {
-            const probed = await this._probeParameterExtents(param);
+            const probed = await probePromise;
             if (isStale()) return;
             if (probed) {
                 param._probedRange = [probed.min, probed.max];
                 param._probedFromHeuristic = false;
-                this._probeState = 'done';
+                this._probeState = null;
                 this._buildValueRangeRow();
                 this._updateImportGate();
                 this._setStatus(
@@ -708,7 +710,7 @@ export class RemoteDataPanel {
             if (heuristic) {
                 param._probedRange = [heuristic.min, heuristic.max];
                 param._probedFromHeuristic = true;
-                this._probeState = 'done';
+                this._probeState = null;
                 this._buildValueRangeRow();
                 this._updateImportGate();
                 this._setStatus(
@@ -717,21 +719,19 @@ export class RemoteDataPanel {
                 );
                 return;
             }
-            // No probe result, no heuristic match — manual entry.
-            this._probeState = 'done';
+            this._probeState = null;
             this._buildValueRangeRow();
             this._updateImportGate();
         } catch (err) {
             if (err?.name === 'AbortError' || isStale()) return;
             log.warn(`Probe orchestration failed for ${paramId}: ${err?.message || err}`);
-            // Still try the heuristic before giving up.
             const heuristic = _heuristicRangeForParam(param);
             if (isStale()) return;
             if (heuristic) {
                 param._probedRange = [heuristic.min, heuristic.max];
                 param._probedFromHeuristic = true;
             }
-            this._probeState = 'done';
+            this._probeState = null;
             this._buildValueRangeRow();
             this._updateImportGate();
             if (heuristic) {
@@ -743,9 +743,7 @@ export class RemoteDataPanel {
                 this._setStatus(`Probe failed (${err?.message || err}) — enter min/max manually`, 'warn');
             }
         } finally {
-            if (this._probeLoader) {
-                this._probeLoader = null;
-            }
+            if (this._probeLoader === ownLoader) this._probeLoader = null;
         }
     }
 
@@ -822,14 +820,11 @@ export class RemoteDataPanel {
         }
 
         // Coarse lat/lon stride — aim for ~30×30 samples across the dataset's
-        // native extent. 0.125° matches NCOM; denser grids give us fewer
-        // effective samples, sparser give us more — either way the probe
-        // stays well under the 20 MB single-request budget.
-        const nativeDeg = 0.125;
-        const latDeg = Math.abs(this._extents.lat.max - this._extents.lat.min) || nativeDeg;
-        const lonDeg = Math.abs(this._extents.lon.max - this._extents.lon.min) || nativeDeg;
-        const nLat = Math.max(1, Math.round(latDeg / nativeDeg));
-        const nLon = Math.max(1, Math.round(lonDeg / nativeDeg));
+        // native extent. Stays well under the 20 MB single-request budget.
+        const latDeg = Math.abs(this._extents.lat.max - this._extents.lat.min) || NATIVE_GRID_DEG;
+        const lonDeg = Math.abs(this._extents.lon.max - this._extents.lon.min) || NATIVE_GRID_DEG;
+        const nLat = Math.max(1, Math.round(latDeg / NATIVE_GRID_DEG));
+        const nLon = Math.max(1, Math.round(lonDeg / NATIVE_GRID_DEG));
         const latStride = Math.max(1, Math.floor(nLat / 30));
         const lonStride = Math.max(1, Math.floor(nLon / 30));
 
@@ -884,8 +879,7 @@ export class RemoteDataPanel {
      * and written into dataMetadata.valueRange at import/stream time.
      *
      * Three render states:
-     *   1. `_probeState === 'probing'` → spinner overlay, inputs disabled
-     *      (Phase 2 auto-probe is in-flight for a metadata-less parameter).
+     *   1. `_probeState === 'probing'` → spinner overlay, inputs disabled.
      *   2. Known range (from `param.range`, or `param._probedRange` seeded
      *      by a successful probe or heuristic fallback) → full slider UX.
      *   3. No range and no probe in flight → manual-entry inputs; Import
@@ -1146,9 +1140,9 @@ export class RemoteDataPanel {
     }
 
     /**
-     * Render the probing overlay inside `_valueRangeContainer` — a spinner
-     * and "Probing extents..." message shown while Phase 2's auto-probe is
-     * in flight for a parameter missing actual_range metadata.
+     * Render the probing overlay — a spinner + "Probing extents…" message
+     * shown while the auto-probe is in flight for a parameter missing
+     * actual_range metadata.
      * @private
      */
     _renderValueRangeProbingOverlay() {
@@ -1175,22 +1169,18 @@ export class RemoteDataPanel {
         row.appendChild(label);
 
         this._valueRangeContainer.appendChild(row);
-        // Selection is intentionally null during probe — gates Import.
-        this._valueSubRange = { min: null, max: null };
     }
 
     /**
      * Resolve the (actual) data range for the selected parameter. Preference
      * order:
      *   1. `param.range`      — ERDDAP-reported actual_range (authoritative).
-     *   2. `param._probedRange` — Phase 2 probe or heuristic seed.
-     *   3. `_valueSubRange`    — user-entered manual bounds (the only range
-     *                            the panel has when both metadata AND probe
-     *                            are absent).
-     * Keeping (2) ahead of (3) preserves the Phase 1 split between actualRange
-     * (normalisation envelope) and valueRange (user sub-selection) even when
-     * the seed comes from a probe rather than server metadata — narrowing
-     * the sub-slider should not shrink the quantisation envelope.
+     *   2. `param._probedRange` — probe or heuristic seed.
+     *   3. `_valueSubRange`    — user-entered manual bounds (only when both
+     *                            metadata AND probe are absent).
+     * Keeping (2) ahead of (3) preserves the actualRange/valueRange split:
+     * narrowing the sub-slider shrinks the gradient window, not the
+     * quantisation envelope.
      * @returns {{min: number, max: number} | null}
      * @private
      */
@@ -2080,10 +2070,8 @@ export class RemoteDataPanel {
         const dpLo = ev.depth?.min ?? ext.depth?.min ?? 0;
         const dpHi = ev.depth?.max ?? ext.depth?.max ?? 0;
 
-        // Native cell size — use 0.125° as a reasonable default (matches NCOM).
-        const nativeDeg = 0.125;
-        const nLat = Math.max(1, Math.round(Math.abs(latHi - latLo) / (nativeDeg * this._strides.lat)));
-        const nLon = Math.max(1, Math.round(Math.abs(lonHi - lonLo) / (nativeDeg * this._strides.lon)));
+        const nLat = Math.max(1, Math.round(Math.abs(latHi - latLo) / (NATIVE_GRID_DEG * this._strides.lat)));
+        const nLon = Math.max(1, Math.round(Math.abs(lonHi - lonLo) / (NATIVE_GRID_DEG * this._strides.lon)));
         // Depth is intrinsically uneven — assume 40 levels native (NCOM).
         const nDepthRaw = ext.depth ? 40 : 0;
         const nDepth = nDepthRaw > 0 ? Math.max(1, Math.ceil(nDepthRaw / this._strides.depth)) : 0;
