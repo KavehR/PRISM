@@ -675,6 +675,17 @@ export class OutlinerPanel {
                     self._onDatasetSelected(d.datasetId);
                 }
             },
+            dblclick: (event, data) => {
+                // Re-open RemoteDataPanel for a streamed dataset, pre-seeded
+                // with its stored cascade query. Non-remote datasets pass
+                // through untouched so the default Fancytree dblclick
+                // behaviour (expand/collapse) still works for group rows.
+                const d = data.node.data;
+                if (d?.datasetId && !d.isGroup && !d.isSubgroup && !d.isCountryFolder && !d.isMetadata) {
+                    return self._onDatasetDoubleClicked(d.datasetId);
+                }
+                return undefined;
+            },
             renderNode: (event, data) => {
                 const node = data.node;
                 const $span = $(node.span);
@@ -941,6 +952,11 @@ export class OutlinerPanel {
                 // Click to select
                 item.addEventListener('click', () => {
                     this._onDatasetSelected(dataset.id);
+                });
+
+                // Double-click to re-open RemoteDataPanel for remote-origin datasets
+                item.addEventListener('dblclick', () => {
+                    this._onDatasetDoubleClicked(dataset.id);
                 });
 
                 // Hover effect
@@ -1738,6 +1754,27 @@ export class OutlinerPanel {
         // init (before the handler was registered) and never got controls.
         projectManager.setActiveDataset(datasetId);
         log.info('Dataset selected:', datasetId);
+    }
+
+    /**
+     * Handle double-click on a dataset row. Remote-origin datasets (those
+     * with `dataMetadata.remoteQuery` set by RemoteDataPanel at stream/
+     * import time) re-open the Remote Data Stream panel pre-seeded with
+     * their stored cascade via the `remote:reconfigure` event. Non-remote
+     * datasets fall through untouched.
+     * @param {string} datasetId
+     * @returns {boolean|undefined} false when the event was handled, so
+     *   Fancytree skips its default dblclick behaviour.
+     * @private
+     */
+    _onDatasetDoubleClicked(datasetId) {
+        const dataset = projectManager.getDataset(datasetId);
+        if (!dataset) return undefined;
+        const query = dataset.dataMetadata?.remoteQuery;
+        if (!query) return undefined;
+        eventBus.emit('remote:reconfigure', { dataset });
+        log.info(`Remote dataset dblclick → reconfigure: ${dataset.name}`);
+        return false;
     }
 
     /**

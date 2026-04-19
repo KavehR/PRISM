@@ -337,6 +337,11 @@
         // Expose projectManager globally for testing/debugging
         window.projectManager = projectManager;
         APP.projectManager = projectManager;
+        // Expose eventBus the same way so tests + devtools can observe
+        // and fire cross-component events (e.g. `remote:reconfigure`)
+        // without re-importing from an ES module.
+        window.eventBus = eventBus;
+        APP.eventBus = eventBus;
         // ──────────────────────────────────────────────────────────────
         // APP object — central state container.
         //

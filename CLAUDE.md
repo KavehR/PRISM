@@ -321,6 +321,7 @@ Automated tests verify structural correctness (folders, controls, panels exist w
 - **Cascade flow**: each dropdown enables the next on selection; spinners during fetch; "Custom URL..." option in server dropdown
 - **Extents**: lat/lon/depth sliders + date pickers appear dynamically based on dataset dimensions
 - **Probe/depth caches** (Phase 3): `_probeCache` keyed `server|dataset|paramId` memoises value-range resolution (probe result or heuristic); `_depthCoordCache` (datasetId → number[]) shares the depth axis across probe + stream. Both flush in `_resetFrom` when `idx ≤ 1` (protocol or server change); dataset hops preserve them.
+- **Double-click re-access**: Outliner dblclick on a streamed dataset (detected via `dataMetadata.remoteQuery`) emits `remote:reconfigure` → panel seeds cascade from stored query and swaps action button to "Apply". Apply runs `_diffRemoteQuery(newQ, origQ)` — subset (all axes contained ∧ strides ≥ ∧ param unchanged) updates dataset in place via `_applySubsetInPlace` (no re-stream); superset shows confirmation dialog → re-stream on confirm, old dataset removed only after success. `_reaccessSeeding` gates programmatic cascade nudges from auto-exiting. `_createStreamedFrameAdapter(frames)` is the shared timeline-adapter factory used by both `_finalizeStream` and `_applySubsetInPlace`.
 - `ERDDAPLoader.js` preserved unchanged — adapter wraps it
 
 ## Spin-off Pipeline

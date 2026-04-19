@@ -67,6 +67,11 @@ export class Dataset {
         //   the gradient beyond this requires re-loading.
         // valueRange  = extents the gradient currently maps colors across;
         //   may be narrower than actualRange (user-selected sub-range).
+        // remoteQuery = verbatim snapshot of the cascade that produced this
+        //   dataset (protocol/server/dataset/parameter/extents/strides/time/
+        //   valueSubRange). Non-null marks the dataset as remote-origin and
+        //   lets OutlinerPanel re-pop RemoteDataPanel on double-click with
+        //   the same query pre-seeded. See RemoteDataPanel._buildRemoteQuery.
         this.dataMetadata = {
             dimensions: null, // { x, y, z }
             bounds: null, // { lon: [min, max], lat: [min, max], depth: [min, max] }
@@ -74,6 +79,7 @@ export class Dataset {
             actualRange: null, // { min, max } — raw data extents (quantization)
             unit: '', // Physical unit (K, m, etc.)
             description: '', // Dataset description
+            remoteQuery: null, // { protocolId, serverUrl, datasetId, parameter, extents, strides, timeRange, valueSubRange, savedAt } | null
             ...options.dataMetadata,
         };
 

@@ -16,6 +16,7 @@ import { ERDDAPAdapter } from '../../data/adapters/ERDDAPAdapter.js';
 import { ERDDAPStreamLoader, runWithConcurrency } from '../../data/loaders/ERDDAPStreamLoader.js';
 import { Dataset, DataSpec } from '../../project/Dataset.js';
 import { PrismDialog } from '../components/PrismDialog.js';
+import { syncGlobalControls } from '../bridges/ControlBridges.js';
 
 const log = createLogger('RemoteDataPanel');
 
@@ -144,6 +145,22 @@ export class RemoteDataPanel {
         this._streamLoader = null;
         this._streaming = false;
         this._streamState = null; // { dataset, texture, array, dims }
+
+        // Re-access mode (Outliner dblclick on a streamed dataset).
+        // `_reaccessDataset` is the live Dataset being reconfigured;
+        // `_reaccessOriginalQuery` is its stored cascade at open-time; the
+        // user's new query is captured on Apply via `_buildRemoteQuery()`
+        // and diffed against it. `_reaccessSeed` is a one-shot consumed by
+        // `_buildExtentSliders` to seed extents + strides from the query
+        // instead of the viewport ROI. `_reaccessSeeding` gates the
+        // programmatic cascade-walk from the user's own dropdown nudges:
+        // while true, `_onProtocolChanged` and friends do not bail out of
+        // re-access mode; while false, a user-driven protocol change
+        // cleanly exits. Cleared by `_exitReaccessMode`.
+        this._reaccessDataset = null;
+        this._reaccessOriginalQuery = null;
+        this._reaccessSeed = null;
+        this._reaccessSeeding = false;
         // S9: concurrency for multi-frame timelines (2–4 per NCEI etiquette).
         this._concurrentFrameRequests = 3;
         // S9: client-side progressive-upload chunk count for frame 0. 8 slices
@@ -156,6 +173,13 @@ export class RemoteDataPanel {
 
         // Expose interface
         this.panelElement = this.panel;
+
+        // Outliner double-click on a streamed dataset dispatches this event.
+        // The handler pops the panel (if hidden), rehydrates the cascade
+        // from the stored query, and swaps the action button to "Apply".
+        this._reaccessUnsub = eventBus.on('remote:reconfigure', ({ dataset }) => {
+            this.openForReconfigure(dataset);
+        });
 
         log.info('RemoteDataPanel created');
     }
@@ -314,7 +338,7 @@ export class RemoteDataPanel {
         this._importBtn.className = 'prism-button primary';
         this._importBtn.textContent = 'Import Dataset';
         this._importBtn.style.cssText = 'flex: 1; display: none;';
-        this._importBtn.addEventListener('click', () => this._importDataset());
+        this._importBtn.addEventListener('click', () => this._onActionClicked());
         btnRow.appendChild(this._importBtn);
 
         this._cancelBtn = document.createElement('button');
@@ -383,6 +407,13 @@ export class RemoteDataPanel {
     }
 
     async _onProtocolChanged() {
+        // User-driven protocol change during an in-flight re-access walk
+        // (or after the walk settled) tears the context out from under
+        // `_reaccessDataset`. Exit the mode cleanly so subsequent cascade
+        // interaction behaves as a fresh stream.
+        if (!this._reaccessSeeding && this._reaccessDataset) {
+            this._exitReaccessMode();
+        }
         const id = this._protocolSection.select.value;
         this._resetFrom('server');
 
@@ -940,8 +971,17 @@ export class RemoteDataPanel {
         return this._extents.depth ? 'volume' : 'surface';
     }
 
-    /** Update the action button label based on streamability. */
+    /**
+     * Update the action button label based on streamability and mode.
+     * Re-access mode (Outliner dblclick on a streamed dataset) always
+     * labels the button "Apply" — the subset/superset diff is deferred
+     * until click so the user can freely modify cascade rows.
+     */
     _refreshActionLabel() {
+        if (this._reaccessDataset) {
+            this._importBtn.textContent = 'Apply';
+            return;
+        }
         const kind = this._isStreamable();
         if (kind === 'volume') this._importBtn.textContent = 'Stream Volume';
         else if (kind === 'surface') this._importBtn.textContent = 'Stream Surface';
@@ -1329,21 +1369,40 @@ export class RemoteDataPanel {
 
         this._extentValues = {};
 
+        // Re-access seed (consumed once, then cleared). When present, the
+        // Outliner's dblclick flow has opened the panel to reconfigure a
+        // streamed dataset — we prefill from its stored query instead of
+        // the viewport ROI and skip stride auto-tuning so the user's prior
+        // strides survive the rebuild. Depth is seeded too (ROI never
+        // covers the depth axis).
+        const seed = this._reaccessSeed;
+        this._reaccessSeed = null;
+
         // Prefill lat/lon with the current viewport ROI (clipped to the
         // dataset's native extents). Depth stays at full extent — the user
         // picks a depth range independently of the 2D viewport. When the
         // viewport isn't available (e.g. headless boot), initMin/initMax
         // fall through to the dataset's full extent.
-        const roiLat = this._clipRoi(this._viewportRoi?.lat, ext.lat);
-        const roiLon = this._clipRoi(this._viewportRoi?.lon, ext.lon);
+        const roiLat = seed?.extents?.lat
+            ? [seed.extents.lat.min, seed.extents.lat.max]
+            : this._clipRoi(this._viewportRoi?.lat, ext.lat);
+        const roiLon = seed?.extents?.lon
+            ? [seed.extents.lon.min, seed.extents.lon.max]
+            : this._clipRoi(this._viewportRoi?.lon, ext.lon);
+        const roiDepth = seed?.extents?.depth ? [seed.extents.depth.min, seed.extents.depth.max] : null;
 
-        // Auto-tune default strides based on ROI fraction of the full extent.
-        // A tiny ROI (Cyprus ≈5° × 5°) deserves stride=1 (full res) so the
-        // user doesn't get a coarse texture by default; a wide ROI keeps the
-        // existing defaults (lat:4, lon:4). Hook runs BEFORE _addExtentRow
-        // reads this._strides[key] for the stride-input initial value.
-        this._autoTuneStrides(roiLat, ext.lat, 'lat');
-        this._autoTuneStrides(roiLon, ext.lon, 'lon');
+        if (seed?.strides) {
+            // Reuse the dataset's prior strides verbatim; skip auto-tune.
+            this._strides = { ...this._strides, ...seed.strides };
+        } else {
+            // Auto-tune default strides based on ROI fraction of the full extent.
+            // A tiny ROI (Cyprus ≈5° × 5°) deserves stride=1 (full res) so the
+            // user doesn't get a coarse texture by default; a wide ROI keeps the
+            // existing defaults (lat:4, lon:4). Hook runs BEFORE _addExtentRow
+            // reads this._strides[key] for the stride-input initial value.
+            this._autoTuneStrides(roiLat, ext.lat, 'lat');
+            this._autoTuneStrides(roiLon, ext.lon, 'lon');
+        }
 
         if (ext.lat) {
             this._addExtentRow(
@@ -1368,7 +1427,15 @@ export class RemoteDataPanel {
             );
         }
         if (ext.depth) {
-            this._addExtentRow(this._extentsContainer, 'Depth', 'depth', ext.depth.min, ext.depth.max, 'm', null);
+            this._addExtentRow(
+                this._extentsContainer,
+                'Depth',
+                'depth',
+                ext.depth.min,
+                ext.depth.max,
+                'm',
+                roiDepth ? { initMin: roiDepth[0], initMax: roiDepth[1] } : null
+            );
         }
     }
 
@@ -2164,6 +2231,71 @@ export class RemoteDataPanel {
     }
 
     // ───────────────────────────────────────────────────────────────────
+    // Remote-query snapshot (Outliner double-click re-access — see roadmap)
+    // ───────────────────────────────────────────────────────────────────
+
+    /**
+     * Capture a verbatim snapshot of the current cascade state so the
+     * dataset being imported / streamed can be re-accessed later through
+     * OutlinerPanel's double-click handler. Persisted on
+     * `dataset.dataMetadata.remoteQuery`; its mere presence is the
+     * remote-origin marker the Outliner checks.
+     *
+     * Canonical shape (extend here — and the subset/superset diff in
+     * `_diffRemoteQuery` — whenever a new cascade axis is added):
+     *   {
+     *     protocolId, serverUrl, datasetId, datasetTitle,
+     *     parameter: { id, name, longName, units },
+     *     extents:   { lat, lon, depth }   // user-picked, NOT full native
+     *     strides:   { lat, lon, depth },
+     *     timeRange: { start, end } | null,
+     *     valueSubRange: { min, max } | null,
+     *     savedAt: epochMs,
+     *   }
+     * @private
+     */
+    _buildRemoteQuery() {
+        const ds = this._selectedDataset;
+        const param = this._selectedParameter;
+        if (!ds || !param) return null;
+        const protocolId = this._protocolSection?.select?.value || null;
+        const ev = this._extentValues || {};
+        const ext = this._extents || {};
+        const copyRange = (src) =>
+            src && Number.isFinite(src.min) && Number.isFinite(src.max) ? { min: src.min, max: src.max } : null;
+
+        const startVal = this._timeStart?.input?.value || '';
+        const endVal = this._timeEnd?.input?.value || '';
+        const timeRange = ext.time ? { start: startVal, end: endVal } : null;
+
+        const sub = this._valueSubRange;
+        const valueSubRange =
+            sub && Number.isFinite(sub.min) && Number.isFinite(sub.max) ? { min: sub.min, max: sub.max } : null;
+
+        return {
+            protocolId,
+            serverUrl: this._selectedServer || null,
+            datasetId: ds.id || null,
+            datasetTitle: ds.title || null,
+            parameter: {
+                id: param.id || null,
+                name: param.name || null,
+                longName: param.longName || null,
+                units: param.units || null,
+            },
+            extents: {
+                lat: copyRange(ev.lat) || copyRange(ext.lat),
+                lon: copyRange(ev.lon) || copyRange(ext.lon),
+                depth: copyRange(ev.depth) || copyRange(ext.depth),
+            },
+            strides: { ...this._strides },
+            timeRange,
+            valueSubRange,
+            savedAt: Date.now(),
+        };
+    }
+
+    // ───────────────────────────────────────────────────────────────────
     // Streaming
     // ───────────────────────────────────────────────────────────────────
 
@@ -2694,6 +2826,9 @@ export class RemoteDataPanel {
                 unit: param.units || '',
                 description: `Streamed from ${this._selectedServer}`,
                 group: 'Remote Streams',
+                // Verbatim cascade snapshot — marks the dataset as
+                // remote-origin + seeds OutlinerPanel's re-access path.
+                remoteQuery: this._buildRemoteQuery(),
             },
             visualization: {
                 visible: true,
@@ -2768,19 +2903,7 @@ export class RemoteDataPanel {
         if (frames.length > 1 && typeof dataset.setStreamedFrames === 'function') {
             const tMin = frames[0].timeMs;
             const tMax = frames[frames.length - 1].timeMs;
-            const adapter = {
-                setProgress(progress) {
-                    if (!APP.volumeRenderer?.setVolumeTexture) return;
-                    let idx = Math.floor(progress * frames.length);
-                    if (idx < 0) idx = 0;
-                    else if (idx >= frames.length) idx = frames.length - 1;
-                    const frame = frames[idx];
-                    if (frame?.planarTexture) {
-                        APP.volumeRenderer.setVolumeTexture(frame.planarTexture);
-                    }
-                },
-            };
-            dataset.setStreamedFrames(frames, { min: tMin, max: tMax }, adapter);
+            dataset.setStreamedFrames(frames, { min: tMin, max: tMax }, this._createStreamedFrameAdapter(frames));
             log.info(
                 `Streamed timeline ready: ${frames.length} frames, ` +
                     `${new Date(tMin).toISOString()} → ${new Date(tMax).toISOString()}`
@@ -3024,6 +3147,445 @@ export class RemoteDataPanel {
     }
 
     // ───────────────────────────────────────────────────────────────────
+    // Re-access flow (Outliner dblclick → Apply)
+    // ───────────────────────────────────────────────────────────────────
+
+    /**
+     * Open the panel pre-seeded with the dataset's stored cascade query.
+     * Walks the cascade protocol → server → dataset → parameter, waits
+     * for each async step, then seeds extents/strides/time/valueSubRange
+     * and swaps the action button to "Apply".
+     *
+     * Silently returns when the dataset has no `remoteQuery` (non-remote
+     * origin) — the Outliner already filters these, but we gate here too
+     * so programmatic callers can't fall off the happy path.
+     *
+     * @param {Object} dataset — Dataset instance from ProjectManager
+     */
+    async openForReconfigure(dataset) {
+        const q = dataset?.dataMetadata?.remoteQuery;
+        if (!q || !q.protocolId || !q.serverUrl || !q.datasetId || !q.parameter?.id) {
+            log.warn('openForReconfigure: dataset has no usable remoteQuery');
+            return;
+        }
+
+        // Fresh start. `_resetFrom('server')` tears down every downstream
+        // row and aborts in-flight loaders so we don't collide with a
+        // cascade the user had half-configured before the dblclick fired.
+        this._resetFrom('server');
+        this._reaccessDataset = dataset;
+        this._reaccessOriginalQuery = q;
+        this._reaccessSeed = q;
+        // Seeding flag gates `_onProtocolChanged`'s auto-exit so the
+        // programmatic protocol/server/dataset nudges in the walk below
+        // don't self-cancel the re-access mode.
+        this._reaccessSeeding = true;
+        if (!this.visible) this.show();
+
+        try {
+            // Protocol → triggers fetchServers
+            this._protocolSection.select.value = q.protocolId;
+            await this._onProtocolChanged();
+            if (this._reaccessDataset !== dataset) return; // user bailed mid-flight
+
+            // Server. Prefer a known-registered server; fall back to custom URL.
+            const serverSel = this._serverSection.select;
+            const known = Array.from(serverSel.options).some((o) => o.value === q.serverUrl);
+            if (known) {
+                serverSel.value = q.serverUrl;
+                await this._onServerChanged();
+            } else {
+                serverSel.value = '__custom__';
+                await this._onServerChanged();
+                this._customUrlInput.value = q.serverUrl;
+                await this._onCustomServerConfirmed();
+            }
+            if (this._reaccessDataset !== dataset) return;
+
+            // Dataset — the dropdown only shows the first 200 datasets for
+            // perf (the filter narrows it further). Consult the full list
+            // `_datasets` for existence, then force-append a DOM option for
+            // the seeded dataset if it isn't already there so `select.value=`
+            // sticks. A provider that purged the dataset outright still fails
+            // gracefully — we fall back to the filter + warn.
+            const datasetSel = this._datasetSection.select;
+            const datasetExists = this._datasets.some((d) => d.id === q.datasetId);
+            if (!datasetExists) {
+                this._setStatus(`Dataset "${q.datasetId}" not found on server — pick a replacement`, 'warn');
+                return;
+            }
+            const hasOption = Array.from(datasetSel.options).some((o) => o.value === q.datasetId);
+            if (!hasOption) {
+                const opt = document.createElement('option');
+                opt.value = q.datasetId;
+                const meta = this._datasets.find((d) => d.id === q.datasetId);
+                opt.textContent = meta?.title || q.datasetId;
+                datasetSel.appendChild(opt);
+            }
+            datasetSel.value = q.datasetId;
+            await this._onDatasetChanged();
+            if (this._reaccessDataset !== dataset) return;
+
+            // Parameter (sync — triggers probe async, but that races without
+            // blocking us). `_buildExtentSliders` already ran inside
+            // `_onDatasetChanged` and consumed `_reaccessSeed`, so extents +
+            // strides are in place. We still need to seed time pickers + the
+            // action-button label.
+            const paramSel = this._paramSection.select;
+            const hasParam = Array.from(paramSel.options).some((o) => o.value === q.parameter.id);
+            if (!hasParam) {
+                this._setStatus(`Parameter "${q.parameter.id}" not found — pick a replacement`, 'warn');
+                return;
+            }
+            paramSel.value = q.parameter.id;
+            if (this._reaccessDataset !== dataset) return;
+            this._onParameterChanged();
+
+            // Time pickers — override the midpoint defaults from the stored
+            // cascade. The density widget below them reads input.value on
+            // 'change', so fire the event after assignment.
+            if (q.timeRange && this._timeStart?.input && this._timeEnd?.input) {
+                if (q.timeRange.start) {
+                    this._timeStart.input.value = q.timeRange.start;
+                    this._timeStart.input.dispatchEvent(new Event('change'));
+                }
+                if (q.timeRange.end) {
+                    this._timeEnd.input.value = q.timeRange.end;
+                    this._timeEnd.input.dispatchEvent(new Event('change'));
+                }
+            }
+
+            this._refreshActionLabel();
+            this._setStatus(`Re-access: ${dataset.name}. Adjust and press Apply.`, 'info');
+        } finally {
+            this._reaccessSeeding = false;
+        }
+    }
+
+    /** Clear re-access mode state + restore stream-mode button label. */
+    _exitReaccessMode() {
+        this._reaccessDataset = null;
+        this._reaccessOriginalQuery = null;
+        this._reaccessSeed = null;
+        this._reaccessSeeding = false;
+        this._refreshActionLabel();
+    }
+
+    /**
+     * Dispatch click on the primary action button. Reaccess → diff +
+     * Apply; otherwise → normal import/stream path.
+     * @private
+     */
+    _onActionClicked() {
+        if (this._reaccessDataset) {
+            void this._applyReconfigure();
+        } else {
+            this._importDataset();
+        }
+    }
+
+    /**
+     * Compare a new cascade snapshot against the original stored on the
+     * reconfigured dataset. Returns `{ isSubset, reasons }`.
+     *
+     * Rule (per roadmap spec):
+     *   • Parameter change → superset (can never reuse existing voxels).
+     *   • Each extent axis: new bounds must be contained in (or equal to)
+     *     the original's bounds → subset; otherwise superset.
+     *   • Each stride axis: new stride ≥ original stride → subset;
+     *     finer (smaller) stride → superset.
+     *   • Time range: new [start, end] must be contained in original →
+     *     subset; wider → superset.
+     *
+     * Value sub-range changes are NOT part of the diff: data is quantised
+     * over `actualRange` at stream time, so changing the gradient mapping
+     * window never forces a re-stream.
+     *
+     * @private
+     */
+    _diffRemoteQuery(newQ, origQ) {
+        const reasons = [];
+        if (!newQ || !origQ) return { isSubset: false, reasons: ['missing query'] };
+
+        if ((newQ.parameter?.id || null) !== (origQ.parameter?.id || null)) {
+            reasons.push('Parameter changed');
+        }
+
+        const contained = (nw, og) => {
+            if (!og || !nw) return true;
+            if (!Number.isFinite(nw.min) || !Number.isFinite(nw.max)) return false;
+            if (!Number.isFinite(og.min) || !Number.isFinite(og.max)) return true;
+            return nw.min >= og.min - 1e-9 && nw.max <= og.max + 1e-9;
+        };
+        const axisSuperset = (label, nw, og) => {
+            if (!og) return; // original didn't constrain this axis — anything goes
+            if (!nw || !contained(nw, og)) reasons.push(`${label} widened`);
+        };
+        axisSuperset('Latitude', newQ.extents?.lat, origQ.extents?.lat);
+        axisSuperset('Longitude', newQ.extents?.lon, origQ.extents?.lon);
+        axisSuperset('Depth', newQ.extents?.depth, origQ.extents?.depth);
+
+        for (const key of ['lat', 'lon', 'depth']) {
+            const n = newQ.strides?.[key];
+            const o = origQ.strides?.[key];
+            if (Number.isFinite(n) && Number.isFinite(o) && n < o) {
+                reasons.push(`${key} stride finer (${n} < ${o})`);
+            }
+        }
+
+        const tNew = newQ.timeRange,
+            tOrig = origQ.timeRange;
+        if (tOrig && tNew && tOrig.start && tOrig.end && tNew.start && tNew.end) {
+            const nStart = new Date(tNew.start).getTime();
+            const nEnd = new Date(tNew.end).getTime();
+            const oStart = new Date(tOrig.start).getTime();
+            const oEnd = new Date(tOrig.end).getTime();
+            if (Number.isFinite(nStart) && Number.isFinite(oStart) && nStart < oStart) {
+                reasons.push('Time start earlier');
+            }
+            if (Number.isFinite(nEnd) && Number.isFinite(oEnd) && nEnd > oEnd) {
+                reasons.push('Time end later');
+            }
+        }
+
+        return { isSubset: reasons.length === 0, reasons };
+    }
+
+    /**
+     * Fired by the "Apply" button in re-access mode. Builds a new query
+     * from the current cascade state and dispatches to either the in-place
+     * subset update path (no dialog, no re-stream) or the superset path
+     * (confirmation dialog → re-stream + replace).
+     * @private
+     */
+    async _applyReconfigure() {
+        const dataset = this._reaccessDataset;
+        const origQ = this._reaccessOriginalQuery;
+        if (!dataset || !origQ) {
+            log.warn('_applyReconfigure called without active reaccess dataset');
+            return;
+        }
+        const newQ = this._buildRemoteQuery();
+        if (!newQ) {
+            this._setStatus('Cannot read new query — parameter missing', 'error');
+            return;
+        }
+
+        const diff = this._diffRemoteQuery(newQ, origQ);
+
+        if (diff.isSubset) {
+            this._applySubsetInPlace(dataset, newQ);
+            this._setStatus(`Applied subset to ${dataset.name}`, 'success');
+            this._exitReaccessMode();
+            this.hide();
+            return;
+        }
+
+        // Superset path — confirm before issuing a new stream.
+        const reasonList = diff.reasons.length ? diff.reasons.map((r) => `• ${r}`).join('\n') : '(no details)';
+        const choice = await PrismDialog.show({
+            title: 'More Data Required',
+            message:
+                'The requested change widens the original query and must be re-streamed. ' +
+                'This will replace the current dataset with a progressively-refilled new stream.',
+            details: reasonList,
+            buttons: [
+                { label: 'Stream New Subset', value: 'confirm', primary: true },
+                { label: 'Cancel', value: null },
+            ],
+        });
+        if (choice !== 'confirm') {
+            this._setStatus('Apply cancelled', 'info');
+            return;
+        }
+
+        // We exit re-access mode FIRST so `_streamVolumeDataset`'s
+        // `_buildRemoteQuery` + `_finalizeStream` paths fall into their
+        // normal "fresh stream" branches with no stale reaccess state.
+        // The old dataset is removed only AFTER the new stream succeeds
+        // — if the network fails, the user still has the original.
+        const oldId = dataset.id;
+        const APP = typeof window !== 'undefined' ? window.APP : null;
+        const preCount = APP?.projectManager?.datasets?.size ?? 0;
+        this._exitReaccessMode();
+        try {
+            await this._streamVolumeDataset();
+        } catch (err) {
+            log.warn('Re-stream failed during reconfigure; leaving original dataset in place:', err);
+            return;
+        }
+        const postCount = APP?.projectManager?.datasets?.size ?? 0;
+        if (APP?.projectManager?.removeDataset && postCount > preCount) {
+            // Only remove the old if the new one actually registered.
+            try {
+                APP.projectManager.removeDataset(oldId);
+            } catch (err) {
+                log.warn('Failed to remove old reconfigured dataset:', err);
+            }
+        }
+    }
+
+    /**
+     * Build the streamed-frame timeline adapter used by both
+     * `_finalizeStream` and `_applySubsetInPlace`. The adapter swaps
+     * `VolumeRenderer.setVolumeTexture` to the frame whose index lands
+     * at `floor(progress * frames.length)`, clamped to bounds. Shape
+     * mirrors `_createS104TimelineAdapter` in prism-app.html.
+     *
+     * @param {Array<{planarTexture: THREE.Data3DTexture}>} frames
+     * @returns {{setProgress: (p:number)=>void}}
+     * @private
+     */
+    _createStreamedFrameAdapter(frames) {
+        return {
+            setProgress(progress) {
+                const APP = typeof window !== 'undefined' ? window.APP : null;
+                if (!APP?.volumeRenderer?.setVolumeTexture) return;
+                let idx = Math.floor(progress * frames.length);
+                if (idx < 0) idx = 0;
+                else if (idx >= frames.length) idx = frames.length - 1;
+                const frame = frames[idx];
+                if (frame?.planarTexture) {
+                    APP.volumeRenderer.setVolumeTexture(frame.planarTexture);
+                }
+            },
+        };
+    }
+
+    /**
+     * In-place subset update: no network traffic, no texture rebuild. We
+     * update the dataset's stored cascade, narrow clipping windows to the
+     * new lat/lon/depth, update the gradient mapping window, and — for
+     * multi-frame streams — drop frames outside the narrowed time range.
+     * Downstream UI (gradient editor, clipping sliders, control bridges,
+     * data analysis probe) resyncs by re-routing through syncGlobalControls.
+     *
+     * Depth mapping: `dataset.clipping.depth.top|bottom` are in
+     * POSITIVE-DOWN KILOMETRES (see `ClippingManager._datasetDepthBounds`:
+     * `d = -altitudeMetres / 1000`). The query's `extents.depth` is in
+     * the ERDDAP native unit (typically positive-down metres; rarely km).
+     * Rather than sniffing the unit, we scale proportionally: position the
+     * new depth range as a fraction of the ORIGINAL query's range, then
+     * map that fraction onto the dataset's current km bucket derived from
+     * `bounds.depth`. This works for any unit and any altitude convention.
+     * @private
+     */
+    _applySubsetInPlace(dataset, newQ) {
+        const APP = typeof window !== 'undefined' ? window.APP : null;
+        const origQ = this._reaccessOriginalQuery;
+        const md = dataset.dataMetadata || (dataset.dataMetadata = {});
+        md.remoteQuery = newQ;
+
+        // Gradient mapping — adopt the new value sub-range (if provided).
+        // `actualRange` stays put; widening it would require a re-stream.
+        if (newQ.valueSubRange && Number.isFinite(newQ.valueSubRange.min) && Number.isFinite(newQ.valueSubRange.max)) {
+            md.valueRange = { min: newQ.valueSubRange.min, max: newQ.valueSubRange.max };
+        }
+
+        // Clipping sliders. Initialise buckets only if missing; do NOT
+        // stamp the UU-P07-flavoured {top:0, bottom:2815} default here —
+        // a streamed dataset always has `bounds.depth`, so we derive from
+        // there. For the rare case where it doesn't, leave clipping alone.
+        const ext = newQ.extents || {};
+        if (!dataset.clipping) dataset.clipping = {};
+        if (!dataset.clipping.geo) dataset.clipping.geo = { west: -180, east: 180, south: -90, north: 90 };
+
+        if (ext.lat && Number.isFinite(ext.lat.min) && Number.isFinite(ext.lat.max)) {
+            dataset.clipping.geo.south = Math.min(ext.lat.min, ext.lat.max);
+            dataset.clipping.geo.north = Math.max(ext.lat.min, ext.lat.max);
+        }
+        if (ext.lon && Number.isFinite(ext.lon.min) && Number.isFinite(ext.lon.max)) {
+            dataset.clipping.geo.west = Math.min(ext.lon.min, ext.lon.max);
+            dataset.clipping.geo.east = Math.max(ext.lon.min, ext.lon.max);
+        }
+
+        // Depth — proportional mapping onto the dataset's km bucket.
+        const bd = md.bounds?.depth;
+        if (
+            ext.depth &&
+            Number.isFinite(ext.depth.min) &&
+            Number.isFinite(ext.depth.max) &&
+            origQ?.extents?.depth &&
+            Array.isArray(bd) &&
+            bd.length === 2 &&
+            Number.isFinite(bd[0]) &&
+            Number.isFinite(bd[1])
+        ) {
+            const bucketMinKm = -Math.max(bd[0], bd[1]) / 1000; // shallowest → small km
+            const bucketMaxKm = -Math.min(bd[0], bd[1]) / 1000; // deepest → large km
+            const bucketSpan = bucketMaxKm - bucketMinKm || 1;
+            const oLo = Math.min(origQ.extents.depth.min, origQ.extents.depth.max);
+            const oHi = Math.max(origQ.extents.depth.min, origQ.extents.depth.max);
+            const nLo = Math.min(ext.depth.min, ext.depth.max);
+            const nHi = Math.max(ext.depth.min, ext.depth.max);
+            const oSpan = oHi - oLo || 1;
+            const fLo = Math.max(0, Math.min(1, (nLo - oLo) / oSpan));
+            const fHi = Math.max(0, Math.min(1, (nHi - oLo) / oSpan));
+            if (!dataset.clipping.depth) dataset.clipping.depth = { top: bucketMinKm, bottom: bucketMaxKm };
+            dataset.clipping.depth.top = bucketMinKm + fLo * bucketSpan;
+            dataset.clipping.depth.bottom = bucketMinKm + fHi * bucketSpan;
+        }
+
+        // Multi-frame streams: narrow the frame list to the new time
+        // window. Before disposing dropped textures we rebind the renderer
+        // to the first kept frame so we never `dispose()` a Data3DTexture
+        // that's still a live material uniform (would nuke the volume).
+        const frames = dataset.getStreamedFrames?.();
+        if (frames?.length && newQ.timeRange?.start && newQ.timeRange?.end) {
+            const nStart = new Date(newQ.timeRange.start).getTime();
+            const rawEnd = new Date(newQ.timeRange.end).getTime();
+            const nEnd = Number.isFinite(rawEnd) ? rawEnd + 86400000 - 1 : rawEnd; // end-of-day inclusive
+            if (Number.isFinite(nStart) && Number.isFinite(nEnd) && nEnd >= nStart) {
+                const keep = [];
+                const drop = [];
+                for (const f of frames) {
+                    if (f.timeMs >= nStart && f.timeMs <= nEnd) keep.push(f);
+                    else drop.push(f);
+                }
+                if (keep.length && keep.length !== frames.length) {
+                    // Defensive rebind: any texture still bound on the
+                    // renderer's material is swapped to `keep[0]` before
+                    // the dispose loop touches it.
+                    if (APP?.volumeRenderer?.setVolumeTexture && keep[0].planarTexture) {
+                        try {
+                            APP.volumeRenderer.setVolumeTexture(keep[0].planarTexture);
+                        } catch (err) {
+                            log.warn('Rebind before dispose failed:', err);
+                        }
+                    }
+                    for (const f of drop) {
+                        try {
+                            f.planarTexture?.dispose?.();
+                        } catch (_) {
+                            /* swallow */
+                        }
+                    }
+                    const tMin = keep[0].timeMs;
+                    const tMax = keep[keep.length - 1].timeMs;
+                    dataset.setStreamedFrames?.(keep, { min: tMin, max: tMax }, this._createStreamedFrameAdapter(keep));
+                }
+            }
+        }
+
+        // Re-route through syncGlobalControls so the gradient editor
+        // (valueRange), clipping folder (geo + depth sliders), and curtain
+        // toggle all pick up the mutated state. VISUALIZATION_CHANGED is
+        // fired first so any DatasetEvents listeners rebind too.
+        try {
+            dataset.updateVisualization?.({});
+        } catch (_) {
+            /* swallow */
+        }
+        if (APP && APP.projectManager?.activeDatasetId === dataset.id) {
+            try {
+                syncGlobalControls(APP, dataset);
+            } catch (err) {
+                log.warn('syncGlobalControls after subset apply failed:', err);
+            }
+        }
+    }
+
+    // ───────────────────────────────────────────────────────────────────
     // Import
     // ───────────────────────────────────────────────────────────────────
 
@@ -3099,6 +3661,7 @@ export class RemoteDataPanel {
                 unit: this._selectedParameter.units || '',
                 actualRange: actualRange ? { min: actualRange.min, max: actualRange.max } : null,
                 valueRange,
+                remoteQuery: this._buildRemoteQuery(),
             },
         });
 
@@ -3171,7 +3734,11 @@ export class RemoteDataPanel {
         this._voxelEstEl.style.display = 'none';
         this._importBtn.style.display = 'none';
         this._importBtn.disabled = false;
-        this._importBtn.textContent = 'Import Dataset';
+        // Preserve the "Apply" label when a re-access walk is seeding the
+        // cascade — `_refreshActionLabel` will overwrite it anyway at
+        // walk-end, but leaving "Import Dataset" here flashes the wrong
+        // label if the user clicks between reset and refresh.
+        if (!this._reaccessDataset) this._importBtn.textContent = 'Import Dataset';
         this._extentValues = {};
         this._extents = {};
         // Cancel any in-flight stream, time-coord, or probe fetch when the
@@ -3213,6 +3780,9 @@ export class RemoteDataPanel {
         this.panel.style.display = 'none';
         this.visible = false;
         if (this._adapter) this._adapter.abort();
+        // Leaving the panel exits re-access mode so the next reopen starts
+        // in normal stream flow — and the action-button label resets.
+        if (this._reaccessDataset) this._exitReaccessMode();
     }
 
     toggle() {
@@ -3404,6 +3974,14 @@ export class RemoteDataPanel {
 
     dispose() {
         if (this._adapter) this._adapter.abort();
+        if (this._reaccessUnsub) {
+            try {
+                this._reaccessUnsub();
+            } catch (_) {
+                /* swallow */
+            }
+            this._reaccessUnsub = null;
+        }
         if (this.panel && this.panel.parentNode) {
             this.panel.parentNode.removeChild(this.panel);
         }
