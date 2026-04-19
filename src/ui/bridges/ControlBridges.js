@@ -411,6 +411,11 @@ export function syncGlobalControls(app, dataset) {
         if (typeof app.loadGradientForDEM === 'function') app.loadGradientForDEM(app.s102GradientAdapter);
     } else if (dataset.id === app.s104DatasetId && app.s104GradientAdapter) {
         if (typeof app.loadGradientForDEM === 'function') app.loadGradientForDEM(app.s104GradientAdapter);
+    } else if (dataset.dataSpec === DataSpec.VOLUMETRIC_3D) {
+        // Session 10: swap to the dataset's own per-dataset gradient
+        // without toggling editor visibility. Each volumetric dataset
+        // owns its own curve + texture.
+        if (typeof app.switchVolumeGradient === 'function') app.switchVolumeGradient(dataset);
     } else {
         if (typeof app.restoreVolumeGradient === 'function') app.restoreVolumeGradient();
     }

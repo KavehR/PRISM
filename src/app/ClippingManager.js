@@ -494,17 +494,29 @@ export class ClippingManager {
             const depth1Km = -depthArr[1] / 1000;
             const minD = Math.min(depth0Km, depth1Km);
             const maxD = Math.max(depth0Km, depth1Km);
+            const prevRange = this._activeDepthRange;
             this._activeDepthRange = { min: minD, max: maxD };
 
             const clip = this.APP.clipping;
-            const newTop = Math.max(minD, Math.min(maxD, clip.topDepth));
-            const newBottom = Math.max(minD, Math.min(maxD, clip.bottomDepth));
-            // If clamping collapsed the window or moved entirely outside the
-            // prior range, snap to full extent of the new dataset — matches
-            // the lon/lat reset behaviour in setPlanarClippingToViewport.
-            const tooNarrow = newBottom - newTop < (maxD - minD) * 0.001;
-            clip.topDepth = tooNarrow ? minD : newTop;
-            clip.bottomDepth = tooNarrow ? maxD : newBottom;
+            // Clipping is GLOBAL across slots (see `updateUniforms`). If the
+            // new dataset's depth range differs from the previous dataset's,
+            // preserving the user's absolute km values would translate a
+            // meaningful window in one coordinate system into a sliver in
+            // another — e.g. NCOM's [0, 5] km becomes 0.18% of UU-P07's
+            // 2820 km range, rendering Spakman as a single-pixel line while
+            // clipping NCOM to an invisible slice under the same normalized
+            // [0.0018, 0.0035] window. Snap to full extent on range change.
+            // Per-dataset clipping windows are deferred.
+            const rangeChanged = !prevRange || prevRange.min !== minD || prevRange.max !== maxD;
+            if (rangeChanged) {
+                clip.topDepth = minD;
+                clip.bottomDepth = maxD;
+            } else {
+                // Same range (e.g. switching between two NCOM instances) —
+                // keep the user's tuned window, just clamp to bounds.
+                clip.topDepth = Math.max(minD, Math.min(maxD, clip.topDepth));
+                clip.bottomDepth = Math.max(minD, Math.min(maxD, clip.bottomDepth));
+            }
 
             cp.setSliderRange('Top Depth (km)', minD, maxD, clip.topDepth);
             cp.setSliderRange('Bottom Depth (km)', minD, maxD, clip.bottomDepth);

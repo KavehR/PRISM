@@ -70,14 +70,20 @@ export class GradientManager {
     /**
      * Create or update a DataTexture from current grapick handlers.
      * Uses THREE.Color.lerpColors for linear RGB — matches prism-app exactly.
+     *
+     * Session 10: accepts an explicit `target` so per-dataset textures can
+     * be written into in-place. When `target` is omitted, writes into
+     * (and lazily creates) APP.gradientTexture for the bootstrap path.
+     *
+     * @param {THREE.DataTexture|null} [target] — optional texture to write into
      * @returns {THREE.DataTexture}
      */
-    createGradientTexture() {
+    createGradientTexture(target) {
         const APP = this.APP;
-        if (!this.grapick) return APP.gradientTexture;
+        if (!this.grapick) return target || APP.gradientTexture;
 
         const handlers = this.grapick.getHandlers();
-        if (!handlers || handlers.length === 0) return APP.gradientTexture;
+        if (!handlers || handlers.length === 0) return target || APP.gradientTexture;
 
         const sorted = handlers.slice().sort((a, b) => a.getPosition() - b.getPosition());
         const data = new Uint8Array(GRADIENT_WIDTH * 4);
@@ -111,20 +117,46 @@ export class GradientManager {
             data[i * 4 + 3] = 255;
         }
 
-        if (!APP.gradientTexture) {
-            APP.gradientTexture = new THREE.DataTexture(data, GRADIENT_WIDTH, 1, THREE.RGBAFormat);
-            APP.gradientTexture.minFilter = THREE.LinearFilter;
-            APP.gradientTexture.magFilter = THREE.LinearFilter;
-            APP.gradientTexture.wrapS = THREE.ClampToEdgeWrapping;
-            APP.gradientTexture.wrapT = THREE.ClampToEdgeWrapping;
+        // Pick the texture to write into: explicit target > APP.gradientTexture > fresh.
+        let out = target || APP.gradientTexture;
+        if (!out) {
+            out = new THREE.DataTexture(data, GRADIENT_WIDTH, 1, THREE.RGBAFormat);
+            out.minFilter = THREE.LinearFilter;
+            out.magFilter = THREE.LinearFilter;
+            out.wrapS = THREE.ClampToEdgeWrapping;
+            out.wrapT = THREE.ClampToEdgeWrapping;
+            APP.gradientTexture = out;
             log.info('Created new gradient texture');
         } else {
-            const existing = APP.gradientTexture.image.data;
+            const existing = out.image.data;
             for (let i = 0; i < data.length; i++) existing[i] = data[i];
         }
 
-        APP.gradientTexture.needsUpdate = true;
-        return APP.gradientTexture;
+        out.needsUpdate = true;
+        return out;
+    }
+
+    /**
+     * Lazily create a blank per-dataset gradient DataTexture if missing
+     * (Session 10). The texture is attached to the dataset so subsequent
+     * `createGradientTexture(ds._gradientTexture)` writes land in it.
+     * @param {Object} dataset — Dataset instance
+     * @returns {THREE.DataTexture}
+     * @private
+     */
+    _ensureDatasetGradientTexture(dataset) {
+        if (!dataset) return null;
+        let tex = dataset.getGradientTexture?.();
+        if (tex) return tex;
+        const blank = new Uint8Array(GRADIENT_WIDTH * 4);
+        tex = new THREE.DataTexture(blank, GRADIENT_WIDTH, 1, THREE.RGBAFormat);
+        tex.minFilter = THREE.LinearFilter;
+        tex.magFilter = THREE.LinearFilter;
+        tex.wrapS = THREE.ClampToEdgeWrapping;
+        tex.wrapT = THREE.ClampToEdgeWrapping;
+        tex.needsUpdate = true;
+        dataset.setGradientTexture?.(tex);
+        return tex;
     }
 
     // ====================================================================
@@ -214,23 +246,26 @@ export class GradientManager {
 
         const APP = this.APP;
 
-        // Dynamic value range from active volume dataset metadata (audit C3 fix)
+        // Session 10: prefer the currently-tracked volume dataset so the
+        // header + value-space axis reflect the user's active dataset
+        // (NCOM vs UU-P07 vs any streamed dataset). Legacy fallback to
+        // pm.volumeDatasetId keeps pre-activation boot correct.
         let fullMin = -400,
             fullMax = 400,
-            unit = 'K';
-        const pm = APP.projectManager;
-        const volId = pm?.volumeDatasetId;
-        if (pm && volId) {
-            const ds = pm.getDataset(volId);
-            const vr = ds?.dataMetadata?.valueRange;
+            unit = 'K',
+            name = 'Temperature Anomaly Color Gradient';
+        let ds = APP._activeVolumeDataset || null;
+        if (!ds) {
+            const pm = APP.projectManager;
+            if (pm?.volumeDatasetId) ds = pm.getDataset(pm.volumeDatasetId);
+        }
+        if (ds) {
+            if (ds.name) name = ds.name;
+            const vr = ds.dataMetadata?.valueRange;
             if (vr) {
                 fullMin = vr.min;
                 fullMax = vr.max;
                 if (ds.dataMetadata.unit) unit = ds.dataMetadata.unit;
-            } else {
-                console.warn(
-                    '[GradientManager] Volume dataset missing valueRange metadata — labels use fallback (-400..+400 K)'
-                );
             }
         }
         const fullRange = fullMax - fullMin;
@@ -245,7 +280,7 @@ export class GradientManager {
         }
 
         const titleText = document.getElementById('gradient-editor-title-text') || titleEl;
-        titleText.textContent = `Temperature Anomaly Color Gradient (${displayMin.toFixed(0)}${unit} to ${displayMax.toFixed(0)}${unit})`;
+        titleText.textContent = `${name} (${displayMin.toFixed(0)}${unit} to ${displayMax.toFixed(0)}${unit})`;
 
         const wrapper = document.querySelector('.grp-wrapper');
         if (!wrapper) return;
@@ -351,6 +386,53 @@ export class GradientManager {
         this.updateTemperatureLabels();
     }
 
+    /**
+     * Session 10: bind the editor to a specific volumetric Dataset so its
+     * per-dataset stops + texture drive the grapick + VolumeRenderer slot.
+     * Restores the dataset's saved curve (or the default on first
+     * activation) and routes the dataset's own DataTexture into the
+     * corresponding VolumeRenderer slot.
+     *
+     * @param {Object} dataset — Dataset instance (VOLUMETRIC_3D)
+     */
+    loadGradientForVolume(dataset) {
+        if (!dataset || !this.grapick) return;
+        const APP = this.APP;
+
+        APP.activeGradientMode = 'volume';
+        APP.activeDEMRenderer = null;
+        APP._activeVolumeDataset = dataset;
+
+        // Ensure the dataset owns a gradient texture. Fresh texture = blank
+        // pixels; we populate it a few lines below via createGradientTexture.
+        const datasetTex = this._ensureDatasetGradientTexture(dataset);
+
+        // Point the legacy APP.gradientTexture alias at this dataset's
+        // texture so anything still reaching through the global sees the
+        // active dataset's ramp.
+        APP.gradientTexture = datasetTex;
+
+        // Load the dataset's saved stops (or default on first activation).
+        const css = dataset.getGradientStopsCss?.() || APP.defaultVolumeGradient;
+        if (css) {
+            this.grapick.setValue(css);
+        }
+
+        // Rebuild the dataset's DataTexture pixels from the just-loaded
+        // grapick state. `setValue` normally emits 'change' which would
+        // route through updateGradient, but we call it explicitly here so
+        // the texture is correct even when setValue silently no-ops on
+        // an identical stop list.
+        this.createGradientTexture(datasetTex);
+
+        // Route into the VolumeRenderer slot.
+        if (APP.volumeRenderer?.setDatasetGradient) {
+            APP.volumeRenderer.setDatasetGradient(dataset.id, datasetTex);
+        }
+
+        this.updateTemperatureLabels();
+    }
+
     // ====================================================================
     // UPDATE HANDLER (called on grapick change events)
     // ====================================================================
@@ -372,14 +454,31 @@ export class GradientManager {
 
         // Volume mode
         this.updateTemperatureLabels();
-        const updatedTexture = this.createGradientTexture();
+
+        // Session 10: write into the ACTIVE dataset's own DataTexture and
+        // persist the grapick CSS to its per-dataset state. Each volumetric
+        // dataset owns an independent ramp — switching datasets restores
+        // whichever curve the user last left, byte-identical.
+        const ds = APP._activeVolumeDataset;
+        const target = ds?.getGradientTexture?.() || APP.gradientTexture;
+        const updatedTexture = this.createGradientTexture(target);
+        if (ds) {
+            ds.setGradientStopsCss?.(this.grapick?.getValue?.() || null);
+            APP.gradientTexture = updatedTexture; // keep legacy alias in sync
+        }
 
         if (APP.volumeRenderer) {
-            if (APP.volumeRenderer.materialPlanar) {
-                APP.volumeRenderer.materialPlanar.uniforms.gradientMap.value = updatedTexture;
-            }
-            if (APP.volumeRenderer.materialSpherical) {
-                APP.volumeRenderer.materialSpherical.uniforms.gradientMap.value = updatedTexture;
+            if (ds && APP.volumeRenderer.setDatasetGradient) {
+                APP.volumeRenderer.setDatasetGradient(ds.id, updatedTexture);
+            } else {
+                // Pre-activation fallback: no dataset yet, push to whatever
+                // materials exist (edge case during boot).
+                if (APP.volumeRenderer.materialPlanar) {
+                    APP.volumeRenderer.materialPlanar.uniforms.gradientMap.value = updatedTexture;
+                }
+                if (APP.volumeRenderer.materialSpherical) {
+                    APP.volumeRenderer.materialSpherical.uniforms.gradientMap.value = updatedTexture;
+                }
             }
         }
     }
@@ -454,11 +553,26 @@ export class GradientManager {
             this.loadGradientForDEM(dem);
             if (APP.dockManager) APP.dockManager.recalculateLayout();
         };
+        // Window-menu toggle (Session 10): opening the editor restores the
+        // active dataset's curve; closing just hides the panel.
         APP.restoreVolumeGradient = () => {
-            container.style.display = APP._gradientEditorVisible ? 'none' : 'flex';
-            APP._gradientEditorVisible = !APP._gradientEditorVisible;
-            if (APP._gradientEditorVisible) this.restoreVolumeGradient();
+            const opening = !APP._gradientEditorVisible;
+            container.style.display = opening ? 'flex' : 'none';
+            APP._gradientEditorVisible = opening;
+            if (opening) {
+                if (APP._activeVolumeDataset) {
+                    this.loadGradientForVolume(APP._activeVolumeDataset);
+                } else {
+                    this.restoreVolumeGradient();
+                }
+            }
             if (APP.dockManager) APP.dockManager.recalculateLayout();
+        };
+        // ACTIVE_DATASET_CHANGED hook (Session 10): swap state without
+        // toggling visibility. Called from ControlBridges.syncGlobalControls.
+        APP.switchVolumeGradient = (dataset) => {
+            if (!dataset) return;
+            this.loadGradientForVolume(dataset);
         };
         APP.updateTemperatureLabels = () => this.updateTemperatureLabels();
 

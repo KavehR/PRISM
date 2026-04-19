@@ -380,6 +380,11 @@ export class VolumeRenderer extends BaseRenderer {
      *   metres for ViewportManager.updateMeshScale
      * @param {THREE.Data3DTexture} [opts.planarTex]
      * @param {THREE.Data3DTexture} [opts.sphericalTex]
+     * @param {THREE.DataTexture} [opts.gradientTex] — per-slot 1D color ramp
+     *   (Session 10). When provided, the slot owns this gradient texture
+     *   independently; absent, it falls back to the renderer's current
+     *   shared `this.gradientTexture` for a one-frame preview until the
+     *   GradientManager attaches the dataset's own texture.
      * @param {boolean} [opts.visible=true]
      * @returns {Object} The created slot
      */
@@ -396,12 +401,13 @@ export class VolumeRenderer extends BaseRenderer {
         const materialPlanar = this._cloneTemplateMaterial(this._templateMaterialPlanar);
         const materialSpherical = this._cloneTemplateMaterial(this._templateMaterialSpherical);
 
-        // Propagate current shared state (gradient, raycast mode, trilinear,
-        // etc.) from the active slot into the new slot so the new dataset
-        // picks up the user's current visualization settings on first frame.
-        if (this.gradientTexture) {
-            materialPlanar.uniforms.gradientMap.value = this.gradientTexture;
-            materialSpherical.uniforms.gradientMap.value = this.gradientTexture;
+        // Per-slot gradient (Session 10). Prefer the Dataset-owned texture
+        // from opts; fall back to the renderer's current shared texture for
+        // slots that register before their dataset has an assigned gradient.
+        const initialGradientTex = opts.gradientTex || this.gradientTexture || null;
+        if (initialGradientTex) {
+            materialPlanar.uniforms.gradientMap.value = initialGradientTex;
+            materialSpherical.uniforms.gradientMap.value = initialGradientTex;
         }
 
         // Apply textures
@@ -441,6 +447,7 @@ export class VolumeRenderer extends BaseRenderer {
             materialSpherical,
             planarTex: opts.planarTex || null,
             sphericalTex: opts.sphericalTex || null,
+            gradientTex: opts.gradientTex || null,
             visible: opts.visible !== false,
             altBounds: opts.altBounds || { topM: 5000, bottomM: -2_815_000 },
         };
@@ -518,6 +525,10 @@ export class VolumeRenderer extends BaseRenderer {
         this.materialSpherical = slot.materialSpherical;
         this.volumeTexture = slot.planarTex;
         this.sphericalTexture = slot.sphericalTex;
+        // Legacy top-level gradient pointer tracks the active slot's
+        // per-slot texture so callers reading APP.volumeRenderer.gradientTexture
+        // see whichever gradient is currently in focus.
+        if (slot.gradientTex) this.gradientTexture = slot.gradientTex;
 
         // In spherical mode, only the active slot renders (full-world
         // textures overlap). Re-compute spherical mesh visibility for
@@ -569,6 +580,28 @@ export class VolumeRenderer extends BaseRenderer {
         }
 
         eventBus.emit(VolumeRendererEvents.TEXTURE_UPDATE, { type: 'volume', datasetId });
+    }
+
+    /**
+     * Attach a per-slot gradient (1D color-ramp) texture to a specific
+     * dataset's materials (Session 10). Called by GradientManager whenever
+     * the active dataset switches or the user edits the ramp. Keeps the
+     * renderer's `gradientTexture` pointer in sync for the active slot so
+     * legacy reads through that alias continue to work.
+     *
+     * @param {string} datasetId
+     * @param {THREE.DataTexture|null} texture
+     */
+    setDatasetGradient(datasetId, texture) {
+        const slot = this._datasetSlots.get(datasetId);
+        if (!slot) return;
+        slot.gradientTex = texture || null;
+        if (slot.materialPlanar) slot.materialPlanar.uniforms.gradientMap.value = texture;
+        if (slot.materialSpherical) slot.materialSpherical.uniforms.gradientMap.value = texture;
+        if (datasetId === this._activeDatasetId) {
+            this.gradientTexture = texture;
+        }
+        eventBus.emit(VolumeRendererEvents.TEXTURE_UPDATE, { type: 'gradient', datasetId });
     }
 
     /**
@@ -1684,20 +1717,22 @@ export class VolumeRenderer extends BaseRenderer {
     // ========================================================================
 
     /**
-     * Set gradient color texture. S8.2: applies to the ACTIVE slot only —
-     * the gradient editor binds to whichever dataset the user is
-     * currently editing. Other slots keep whatever gradient they last
-     * received (per-slot gradient storage is deferred to S8.3).
+     * Legacy API: set the ACTIVE slot's gradient texture (Session 10).
+     * Routes through `setDatasetGradient` so per-slot storage stays consistent.
+     * Pre-activation callers (bootstrap in initVolumeRenderer) still reach
+     * here before any slot exists — in that case we only update the top-level
+     * pointer so registerDataset can use it as a default for slots that
+     * register before GradientManager attaches their per-dataset texture.
      * @param {THREE.Texture} texture - 1D gradient texture
      */
     setGradientTexture(texture) {
         this.gradientTexture = texture;
-        if (this.materialPlanar) {
-            this.materialPlanar.uniforms.gradientMap.value = texture;
+        if (this._activeDatasetId && this._datasetSlots.has(this._activeDatasetId)) {
+            this.setDatasetGradient(this._activeDatasetId, texture);
+            return;
         }
-        if (this.materialSpherical) {
-            this.materialSpherical.uniforms.gradientMap.value = texture;
-        }
+        // Pre-slot fallback: keep the top-level pointer so registerDataset
+        // can prime new slots before GradientManager swaps in per-slot refs.
         eventBus.emit(VolumeRendererEvents.TEXTURE_UPDATE, { type: 'gradient' });
     }
 

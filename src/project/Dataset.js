@@ -183,6 +183,14 @@ export class Dataset {
         this._sphericalVolumeTexture = null; // THREE.Data3DTexture (full-world spherical)
         this._isLoaded = false;
 
+        // Per-dataset gradient (Session 10). Each VOLUMETRIC_3D dataset owns
+        // its own 1D gradient DataTexture + serialized grapick CSS stops so
+        // switching active datasets restores each one's editor state without
+        // clobbering a shared global. GradientManager lazily creates the
+        // texture on first activation.
+        this._gradientTexture = null; // THREE.DataTexture
+        this._gradientStopsCss = null; // string — grapick.getValue() snapshot
+
         // Multi-frame streaming (Operation DATA STREAMS S7).
         // Populated when a streamed VOLUMETRIC_3D dataset covers more than
         // one timestamp. Each frame holds its own planar Data3DTexture and
@@ -947,6 +955,35 @@ export class Dataset {
     }
 
     /**
+     * Attach the per-dataset gradient DataTexture (Session 10).
+     * Owned per-dataset so switching active datasets restores each one's
+     * editor curve without clobbering a shared slot.
+     * @param {THREE.DataTexture} texture
+     */
+    setGradientTexture(texture) {
+        this._gradientTexture = texture;
+    }
+
+    /** @returns {THREE.DataTexture|null} */
+    getGradientTexture() {
+        return this._gradientTexture;
+    }
+
+    /**
+     * Store the serialized grapick CSS gradient string so the editor can
+     * restore this dataset's curve exactly as the user left it on re-activation.
+     * @param {string|null} css
+     */
+    setGradientStopsCss(css) {
+        this._gradientStopsCss = css || null;
+    }
+
+    /** @returns {string|null} */
+    getGradientStopsCss() {
+        return this._gradientStopsCss;
+    }
+
+    /**
      * Attach a list of streamed time frames + their playback adapter.
      * Called by RemoteDataPanel._finalizeStream when a streamed dataset
      * carries more than one timestamp. The adapter mirrors the shape used
@@ -1057,6 +1094,8 @@ export class Dataset {
         cloned._volumeData = this._volumeData;
         cloned._volumeTexture = this._volumeTexture;
         cloned._sphericalVolumeTexture = this._sphericalVolumeTexture;
+        cloned._gradientTexture = this._gradientTexture;
+        cloned._gradientStopsCss = this._gradientStopsCss;
         cloned._isLoaded = this._isLoaded;
 
         return cloned;
@@ -1088,6 +1127,15 @@ export class Dataset {
             this._streamedTimeRange = null;
             this._streamedTimelineAdapter = null;
         }
+        if (this._gradientTexture) {
+            try {
+                this._gradientTexture.dispose();
+            } catch (_) {
+                /* swallow */
+            }
+            this._gradientTexture = null;
+        }
+        this._gradientStopsCss = null;
         this._volumeData = null;
         this._isLoaded = false;
         log.info(`Dataset disposed: ${this.name}`);

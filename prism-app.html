@@ -210,10 +210,10 @@
             "three/addons/": "./libs/three.js-master/examples/jsm/",
             "./src/ui/components/ControlPanel.js":        "./src/ui/components/ControlPanel.js?v=10",
             "./src/ui/components/PerformanceMonitor.js":  "./src/ui/components/PerformanceMonitor.js?v=6",
-            "./src/rendering/renderers/VolumeRenderer.js":"./src/rendering/renderers/VolumeRenderer.js?v=19",
+            "./src/rendering/renderers/VolumeRenderer.js":"./src/rendering/renderers/VolumeRenderer.js?v=20",
             "./src/ui/tools/LassoTool.js":                "./src/ui/tools/LassoTool.js?v=42",
             "./src/rendering/renderers/DEMTileRenderer.js":"./src/rendering/renderers/DEMTileRenderer.js?v=39",
-            "./src/ui/bridges/ControlBridges.js":           "./src/ui/bridges/ControlBridges.js?v=6",
+            "./src/ui/bridges/ControlBridges.js":           "./src/ui/bridges/ControlBridges.js?v=7",
             "./src/data/loaders/TrackingDataLoader.js":     "./src/data/loaders/TrackingDataLoader.js?v=4",
             "./src/ui/DockManager.js":                       "./src/ui/DockManager.js?v=9",
             "./src/ui/mixins/DockablePanelMixin.js":        "./src/ui/mixins/DockablePanelMixin.js?v=11",
@@ -224,9 +224,9 @@
             "./src/ui/panels/SpinoffPanel.js":              "./src/ui/panels/SpinoffPanel.js?v=16",
             "./src/app/ViewportManager.js":                 "./src/app/ViewportManager.js?v=6",
             "./src/app/SceneFactory.js":                    "./src/app/SceneFactory.js?v=3",
-            "./src/app/ClippingManager.js":                 "./src/app/ClippingManager.js?v=6",
+            "./src/app/ClippingManager.js":                 "./src/app/ClippingManager.js?v=7",
             "./src/ui/components/PrismDialog.js":           "./src/ui/components/PrismDialog.js?v=3",
-            "./src/app/GradientManager.js":                 "./src/app/GradientManager.js?v=6",
+            "./src/app/GradientManager.js":                 "./src/app/GradientManager.js?v=7",
             "./src/app/CornerLabels.js":                    "./src/app/CornerLabels.js?v=3",
             "./src/app/AppInitializer.js":                  "./src/app/AppInitializer.js?v=6",
             "./src/app/LayerSync.js":                       "./src/app/LayerSync.js?v=4",
@@ -237,7 +237,7 @@
             "./src/ui/components/ControlFactory.js":         "./src/ui/components/ControlFactory.js?v=3",
             "./src/ui/Formatters.js":                          "./src/ui/Formatters.js?v=2",
             "./src/project/ProjectManager.js":              "./src/project/ProjectManager.js?v=2",
-            "./src/project/Dataset.js":                     "./src/project/Dataset.js?v=3",
+            "./src/project/Dataset.js":                     "./src/project/Dataset.js?v=4",
             "./src/utils/PrismStorage.js":                  "./src/utils/PrismStorage.js?v=1",
             "./src/ui/TooltipManager.js":                    "./src/ui/TooltipManager.js?v=1",
             "./src/ui/TooltipDispatcher.js":                 "./src/ui/TooltipDispatcher.js?v=1",
@@ -2074,6 +2074,16 @@
                 volumeDataset.setVolumeData(viewportManager.worldData, planarTex);
                 volumeDataset.setSphericalVolumeTexture(sphericalTex);
 
+                // Session 10: seed UU-P07 with the default CSS gradient so
+                // `loadGradientForVolume` has a saved curve to restore on
+                // re-activation (prevents the dataset from inheriting a
+                // sibling's stops after the user streams + switches back).
+                // The DataTexture itself is created lazily by GradientManager
+                // on first activation via `_ensureDatasetGradientTexture`.
+                if (APP.defaultVolumeGradient) {
+                    volumeDataset.setGradientStopsCss(APP.defaultVolumeGradient);
+                }
+
                 // Remember Spakman's initial viewport (Cyprus) so the
                 // active-switch handler can restore it after the user
                 // streams a dataset that retargets the viewport elsewhere.
@@ -3778,6 +3788,13 @@
 
                 const planarTex = dataset.getPlanarVolumeTexture?.();
                 const sphericalTex = dataset.getSphericalVolumeTexture?.();
+                // Session 10: pre-existing per-dataset gradient (if any).
+                // The texture is created lazily on the first loadGradientForVolume
+                // call from syncGlobalControls below, so on initial slot
+                // registration this is usually null — registerDataset falls
+                // back to the renderer's current shared gradient for the
+                // single frame before syncGlobalControls re-routes.
+                const gradientTex = dataset.getGradientTexture?.();
 
                 // S8.2: every volumetric dataset owns a per-dataset slot in
                 // VolumeRenderer. First activation registers the slot;
@@ -3794,6 +3811,7 @@
                         altBounds,
                         planarTex: planarTex || undefined,
                         sphericalTex: sphericalTex || undefined,
+                        gradientTex: gradientTex || undefined,
                         visible: dataset.visualization?.visible !== false,
                     });
                 } else if (slots) {
@@ -3804,6 +3822,11 @@
                         planarTex ?? undefined,
                         sphericalTex ?? undefined
                     );
+                    // Session 10: refresh the slot's per-dataset gradient if
+                    // the Dataset already owns one (subsequent activations).
+                    if (gradientTex && APP.volumeRenderer.setDatasetGradient) {
+                        APP.volumeRenderer.setDatasetGradient(dataset.id, gradientTex);
+                    }
                 }
 
                 // Rebind top-level pointers so legacy call sites
