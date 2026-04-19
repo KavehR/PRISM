@@ -69,6 +69,14 @@ export class RemoteDataPanel {
         this._selectedParameter = null;
         this._customServerUrl = '';
 
+        // Phase 1: user-selected gradient-mapping sub-range for the active
+        // parameter. Data is still quantized over the full `param.range`
+        // at stream time, so widening the sub-range later never requires
+        // re-streaming. `null` until a parameter is chosen and its
+        // actual_range resolves (or the user enters bounds manually).
+        this._valueSubRange = null;
+        this._valueRangeControls = null;
+
         // Stride / streaming state
         this._strides = { lat: 4, lon: 4, depth: 1 };
         this._streamLoader = null;
@@ -196,6 +204,14 @@ export class RemoteDataPanel {
         this._paramSection = this._createCascadeRow(content, 'Parameter', 'Choose parameter...');
         this._paramSection.select.disabled = true;
         this._paramSection.select.addEventListener('change', () => this._onParameterChanged());
+
+        // ── Row 4b: Value Range (gradient-mapping sub-range, Phase 1) ──
+        // Visible only once a parameter is selected. Label + unit differentiate
+        // across parameter switches (e.g. "Value Range (degree_C)" vs
+        // "Value Range (PSU)"); slider bounds come from ERDDAP actual_range.
+        this._valueRangeContainer = document.createElement('div');
+        this._valueRangeContainer.style.cssText = 'margin: 6px 0; display: none;';
+        content.appendChild(this._valueRangeContainer);
 
         // ── Row 5: Geographic Extents (dynamic) ──
         this._extentsContainer = document.createElement('div');
@@ -558,11 +574,17 @@ export class RemoteDataPanel {
         const id = this._paramSection.select.value;
         if (!id) {
             this._selectedParameter = null;
+            this._valueSubRange = null;
+            this._valueRangeControls = null;
+            this._valueRangeContainer.style.display = 'none';
+            this._valueRangeContainer.innerHTML = '';
             this._importBtn.style.display = 'none';
             return;
         }
         this._selectedParameter = this._parameters.find((p) => p.id === id) || null;
         this._importBtn.style.display = 'block';
+        this._buildValueRangeRow();
+        this._updateImportGate();
         this._refreshActionLabel();
         this._updateVoxelEstimate();
     }
@@ -582,6 +604,311 @@ export class RemoteDataPanel {
         if (kind === 'volume') this._importBtn.textContent = 'Stream Volume';
         else if (kind === 'surface') this._importBtn.textContent = 'Stream Surface';
         else this._importBtn.textContent = 'Import Dataset';
+    }
+
+    // ───────────────────────────────────────────────────────────────────
+    // Value Range Sub-Slider (Phase 1)
+    // ───────────────────────────────────────────────────────────────────
+
+    /**
+     * Build the Value Range row for the current parameter. Shows a paired
+     * min/max slider over the parameter's actual_range, with text inputs
+     * that allow manual entry. Selection is stored in `this._valueSubRange`
+     * and written into dataMetadata.valueRange at import/stream time.
+     *
+     * When the parameter lacks actual_range, sliders hide and the user
+     * must type both values manually before Import unlocks.
+     * @private
+     */
+    _buildValueRangeRow() {
+        this._valueRangeContainer.innerHTML = '';
+        const param = this._selectedParameter;
+        if (!param) {
+            this._valueSubRange = null;
+            this._valueRangeControls = null;
+            this._valueRangeContainer.style.display = 'none';
+            return;
+        }
+        this._valueRangeContainer.style.display = 'block';
+
+        const range = param.range && param.range.length === 2 ? param.range : null;
+        const unit = param.units || '';
+        // Initial selection — full actual_range when known, else null/null
+        // and the caller must enter bounds manually.
+        this._valueSubRange = range ? { min: range[0], max: range[1] } : { min: null, max: null };
+
+        // ── Title: "Value Range (<units>)" ──
+        const title = document.createElement('div');
+        title.className = 'rds-value-range-title';
+        title.textContent = `Value Range${unit ? ` (${unit})` : ''}`;
+        this._valueRangeContainer.appendChild(title);
+
+        const row = document.createElement('div');
+        row.className = 'rds-extent-row';
+
+        const header = document.createElement('div');
+        header.className = 'rds-extent-header';
+        const labelSpan = document.createElement('span');
+        labelSpan.className = 'rds-extent-label';
+        labelSpan.textContent = 'Selection';
+        const valueSpan = document.createElement('span');
+        valueSpan.className = 'rds-extent-value';
+        header.appendChild(labelSpan);
+        header.appendChild(valueSpan);
+        row.appendChild(header);
+
+        const controls = document.createElement('div');
+        controls.className = 'rds-extent-controls';
+
+        const minInput = document.createElement('input');
+        minInput.type = 'text';
+        minInput.className = 'rds-extent-input';
+        controls.appendChild(minInput);
+
+        const sliderWrap = document.createElement('div');
+        sliderWrap.className = 'rds-extent-slider-wrap';
+        const track = document.createElement('div');
+        track.className = 'rds-extent-track';
+        const rangeFill = document.createElement('div');
+        rangeFill.className = 'rds-extent-range-fill';
+        const minSlider = document.createElement('input');
+        minSlider.type = 'range';
+        minSlider.className = 'rds-extent-slider rds-slider-min';
+        const maxSlider = document.createElement('input');
+        maxSlider.type = 'range';
+        maxSlider.className = 'rds-extent-slider rds-slider-max';
+        sliderWrap.appendChild(track);
+        sliderWrap.appendChild(rangeFill);
+        sliderWrap.appendChild(minSlider);
+        sliderWrap.appendChild(maxSlider);
+        controls.appendChild(sliderWrap);
+
+        const maxInput = document.createElement('input');
+        maxInput.type = 'text';
+        maxInput.className = 'rds-extent-input';
+        controls.appendChild(maxInput);
+
+        row.appendChild(controls);
+        this._valueRangeContainer.appendChild(row);
+
+        const fmt = (n) => {
+            if (n == null || !Number.isFinite(n)) return '';
+            const abs = Math.abs(n);
+            const digits = abs >= 100 ? 2 : abs >= 10 ? 2 : 3;
+            return parseFloat(n.toFixed(digits)).toString();
+        };
+
+        if (range) {
+            // Known actual_range — full slider UX.
+            const step = (range[1] - range[0]) / 500 || 0.01;
+            for (const s of [minSlider, maxSlider]) {
+                s.min = String(range[0]);
+                s.max = String(range[1]);
+                s.step = String(step);
+            }
+            minSlider.value = String(range[0]);
+            maxSlider.value = String(range[1]);
+            const minStep = step;
+
+            const refresh = () => {
+                const lo = this._valueSubRange.min;
+                const hi = this._valueSubRange.max;
+                const span = range[1] - range[0] || 1;
+                const pctLo = ((lo - range[0]) / span) * 100;
+                const pctHi = ((hi - range[0]) / span) * 100;
+                rangeFill.style.left = pctLo + '%';
+                rangeFill.style.width = pctHi - pctLo + '%';
+                minSlider.value = String(lo);
+                maxSlider.value = String(hi);
+                minInput.value = fmt(lo);
+                maxInput.value = fmt(hi);
+                valueSpan.textContent = `${fmt(lo)}${unit} \u2013 ${fmt(hi)}${unit}`;
+                this._onValueSubRangeChanged();
+            };
+
+            minSlider.addEventListener('input', () => {
+                let v = parseFloat(minSlider.value);
+                const hi = this._valueSubRange.max;
+                if (v > hi - minStep) v = hi - minStep;
+                this._valueSubRange.min = v;
+                refresh();
+            });
+            maxSlider.addEventListener('input', () => {
+                let v = parseFloat(maxSlider.value);
+                const lo = this._valueSubRange.min;
+                if (v < lo + minStep) v = lo + minStep;
+                this._valueSubRange.max = v;
+                refresh();
+            });
+
+            const commitMin = () => {
+                const raw = minInput.value.trim();
+                const v = parseFloat(raw);
+                if (!Number.isFinite(v)) {
+                    PrismDialog.showWarning(
+                        'Invalid Value',
+                        `"${raw}" is not a number. Reverting min to ${fmt(this._valueSubRange.min)}${unit}.`
+                    );
+                    refresh();
+                    return;
+                }
+                if (v < range[0] || v > range[1]) {
+                    PrismDialog.showWarning(
+                        'Value Outside Parameter Range',
+                        `Min = ${fmt(v)}${unit} is outside ${param.id}'s actual range ` +
+                            `[${fmt(range[0])}${unit}, ${fmt(range[1])}${unit}]. Reverting.`
+                    );
+                    refresh();
+                    return;
+                }
+                const hi = this._valueSubRange.max;
+                if (v >= hi) {
+                    PrismDialog.showWarning(
+                        'Handles Cannot Cross',
+                        `Min (${fmt(v)}${unit}) must be less than max (${fmt(hi)}${unit}). Reverting.`
+                    );
+                    refresh();
+                    return;
+                }
+                this._valueSubRange.min = v;
+                refresh();
+            };
+            const commitMax = () => {
+                const raw = maxInput.value.trim();
+                const v = parseFloat(raw);
+                if (!Number.isFinite(v)) {
+                    PrismDialog.showWarning(
+                        'Invalid Value',
+                        `"${raw}" is not a number. Reverting max to ${fmt(this._valueSubRange.max)}${unit}.`
+                    );
+                    refresh();
+                    return;
+                }
+                if (v < range[0] || v > range[1]) {
+                    PrismDialog.showWarning(
+                        'Value Outside Parameter Range',
+                        `Max = ${fmt(v)}${unit} is outside ${param.id}'s actual range ` +
+                            `[${fmt(range[0])}${unit}, ${fmt(range[1])}${unit}]. Reverting.`
+                    );
+                    refresh();
+                    return;
+                }
+                const lo = this._valueSubRange.min;
+                if (v <= lo) {
+                    PrismDialog.showWarning(
+                        'Handles Cannot Cross',
+                        `Max (${fmt(v)}${unit}) must be greater than min (${fmt(lo)}${unit}). Reverting.`
+                    );
+                    refresh();
+                    return;
+                }
+                this._valueSubRange.max = v;
+                refresh();
+            };
+
+            minInput.addEventListener('change', commitMin);
+            minInput.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter') commitMin();
+            });
+            maxInput.addEventListener('change', commitMax);
+            maxInput.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter') commitMax();
+            });
+
+            this._valueRangeControls = { refresh, hasRange: true };
+            refresh();
+        } else {
+            // Missing actual_range — sliders hidden, inputs only.
+            sliderWrap.style.display = 'none';
+            minInput.placeholder = 'min';
+            maxInput.placeholder = 'max';
+            minInput.value = '';
+            maxInput.value = '';
+            valueSpan.textContent = 'manual entry required';
+            valueSpan.style.color = '#f5a742';
+
+            const commit = () => {
+                const rawLo = minInput.value.trim();
+                const rawHi = maxInput.value.trim();
+                const vLo = parseFloat(rawLo);
+                const vHi = parseFloat(rawHi);
+                if (Number.isFinite(vLo)) this._valueSubRange.min = vLo;
+                else this._valueSubRange.min = null;
+                if (Number.isFinite(vHi)) this._valueSubRange.max = vHi;
+                else this._valueSubRange.max = null;
+                if (
+                    Number.isFinite(this._valueSubRange.min) &&
+                    Number.isFinite(this._valueSubRange.max) &&
+                    this._valueSubRange.max > this._valueSubRange.min
+                ) {
+                    valueSpan.textContent = `${fmt(this._valueSubRange.min)}${unit} \u2013 ${fmt(
+                        this._valueSubRange.max
+                    )}${unit}`;
+                    valueSpan.style.color = '';
+                } else {
+                    valueSpan.textContent = 'manual entry required';
+                    valueSpan.style.color = '#f5a742';
+                }
+                this._onValueSubRangeChanged();
+            };
+
+            minInput.addEventListener('change', commit);
+            minInput.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter') commit();
+            });
+            maxInput.addEventListener('change', commit);
+            maxInput.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter') commit();
+            });
+
+            this._valueRangeControls = { refresh: () => {}, hasRange: false };
+        }
+    }
+
+    /**
+     * Called whenever `_valueSubRange` changes via slider or text input.
+     * Re-evaluates the Import-button gate.
+     * @private
+     */
+    _onValueSubRangeChanged() {
+        this._updateImportGate();
+    }
+
+    /**
+     * Resolve the (actual) data range for the selected parameter. Prefers
+     * `param.range` when present; else falls back to the user-entered
+     * sub-range (which, in the missing-metadata branch, is the only range
+     * the panel has).
+     * @returns {{min: number, max: number} | null}
+     * @private
+     */
+    _resolveActualRange() {
+        const p = this._selectedParameter;
+        if (!p) return null;
+        if (p.range && p.range.length === 2 && Number.isFinite(p.range[0]) && Number.isFinite(p.range[1])) {
+            return { min: p.range[0], max: p.range[1] };
+        }
+        const sub = this._valueSubRange;
+        if (sub && Number.isFinite(sub.min) && Number.isFinite(sub.max) && sub.max > sub.min) {
+            return { min: sub.min, max: sub.max };
+        }
+        return null;
+    }
+
+    /**
+     * Enable/disable the Import button based on whether a valid value range
+     * is available (either from actual_range or from manual entry). Status
+     * line echoes the reason when disabled.
+     * @private
+     */
+    _updateImportGate() {
+        if (!this._selectedParameter) return;
+        const sub = this._valueSubRange;
+        const valid = sub && Number.isFinite(sub.min) && Number.isFinite(sub.max) && sub.max > sub.min;
+        this._importBtn.disabled = !valid;
+        if (!valid && !this._selectedParameter.range) {
+            this._setStatus('Parameter metadata lacks value extents — enter min/max manually', 'warn');
+        }
     }
 
     // ───────────────────────────────────────────────────────────────────
@@ -1476,6 +1803,17 @@ export class RemoteDataPanel {
             return;
         }
 
+        // Phase 1: resolve the actual-range bounds that will quantize the
+        // streamed Float32 voxels into [0,1]. Prefer the parameter's
+        // actual_range; fall back to the user-entered sub-range when
+        // metadata was absent (the Import gate already ensured both are
+        // finite before we got here).
+        const actualRange = this._resolveActualRange();
+        if (!actualRange) {
+            this._setStatus('Value range not set — cannot normalize stream', 'error');
+            return;
+        }
+
         this._streaming = true;
         this._showStreamingUI(true);
 
@@ -1557,6 +1895,8 @@ export class RemoteDataPanel {
                         depthAscending,
                         frameIndex: f,
                         frameCount,
+                        normMin: actualRange.min,
+                        normMax: actualRange.max,
                     }).then((frame) => {
                         sharedProgress++;
                         updateProgress();
@@ -1648,12 +1988,19 @@ export class RemoteDataPanel {
         depthAscending,
         frameIndex,
         frameCount,
+        normMin,
+        normMax,
     }) {
-        // Physical-value → [0,1] normalisation bounds. Fall back to
-        // temperature-ish defaults when the parameter lacks actual_range.
-        const range = param.range && param.range.length === 2 ? param.range : null;
-        const lo = range ? range[0] : -2;
-        const hi = range ? range[1] : 30;
+        // Phase 1: physical-value → [0,1] normalisation bounds are passed
+        // in explicitly by the caller. When `param.range` (actual_range)
+        // is known, normMin/normMax equal it; when it is missing, the
+        // panel forces the user to enter bounds manually and those become
+        // the normalisation range. The old -2..30 "temperature-ish default"
+        // fallback is gone — it was silently contaminating e.g. salinity
+        // streams with a temperature-shaped gradient when actual_range
+        // was absent.
+        const lo = normMin;
+        const hi = normMax;
         const span = hi - lo > 1e-9 ? hi - lo : 1;
 
         let processedArray = null;
@@ -1902,7 +2249,15 @@ export class RemoteDataPanel {
 
         const s = this._streamState;
         const ds = this._selectedDataset;
-        const range = param.range && param.range.length === 2 ? param.range : [-2, 30];
+        // Phase 1: actualRange = raw data extents (what the Float32 texture
+        // was quantized over at stream time); valueRange = user-selected
+        // sub-range for gradient mapping. Both come from the panel; the
+        // -2..30 fallback is gone — the Import gate ensured actualRange is
+        // finite before we got here.
+        const actualRange = this._resolveActualRange();
+        const sub = this._valueSubRange || { min: actualRange.min, max: actualRange.max };
+        const selectedMin = Number.isFinite(sub.min) ? sub.min : actualRange.min;
+        const selectedMax = Number.isFinite(sub.max) ? sub.max : actualRange.max;
 
         const lonMin = this._extentValues?.lon?.min ?? this._extents.lon.min;
         const lonMax = this._extentValues?.lon?.max ?? this._extents.lon.max;
@@ -1948,7 +2303,8 @@ export class RemoteDataPanel {
                     // For NCOM's 0..5 km depth: [0, -5000]. S8 convention.
                     depth: [topAltM, bottomAltM],
                 },
-                valueRange: { min: range[0], max: range[1] },
+                actualRange: { min: actualRange.min, max: actualRange.max },
+                valueRange: { min: selectedMin, max: selectedMax },
                 unit: param.units || '',
                 description: `Streamed from ${this._selectedServer}`,
                 group: 'Remote Streams',
@@ -2281,6 +2637,13 @@ export class RemoteDataPanel {
     _importDataset() {
         if (!this._selectedDataset || !this._selectedParameter) return;
 
+        // Phase 1 gate: the button is also `disabled` when this fails, so
+        // this is defence-in-depth.
+        if (!this._resolveActualRange()) {
+            this._setStatus('Parameter metadata lacks value extents — enter min/max manually', 'warn');
+            return;
+        }
+
         // Streamable griddap → progressive 3D volume fill
         const streamKind = this._isStreamable();
         if (streamKind === 'volume') {
@@ -2302,6 +2665,16 @@ export class RemoteDataPanel {
         };
 
         const schema = Dataset.inferControlSchema(filteredInfo);
+
+        // Phase 1: resolve the actual/selected range pair from the panel.
+        const actualRange = this._resolveActualRange();
+        const sub = this._valueSubRange;
+        const valueRange =
+            sub && Number.isFinite(sub.min) && Number.isFinite(sub.max)
+                ? { min: sub.min, max: sub.max }
+                : actualRange
+                  ? { min: actualRange.min, max: actualRange.max }
+                  : null;
 
         // Determine DataSpec from dimensions
         const dims = info.dimensions;
@@ -2333,9 +2706,10 @@ export class RemoteDataPanel {
             dataMetadata: {
                 description: info.globalAttributes?.title || '',
                 unit: this._selectedParameter.units || '',
-                valueRange: this._selectedParameter.range
-                    ? { min: this._selectedParameter.range[0], max: this._selectedParameter.range[1] }
-                    : null,
+                // Phase 1: actualRange = raw data extents; valueRange =
+                // user-selected sub-range for gradient mapping.
+                actualRange: actualRange ? { min: actualRange.min, max: actualRange.max } : null,
+                valueRange,
             },
         });
 
@@ -2390,10 +2764,15 @@ export class RemoteDataPanel {
         // Always reset extents + time + import from parameter level down
         this._extentsContainer.innerHTML = '';
         this._extentsContainer.style.display = 'none';
+        this._valueRangeContainer.innerHTML = '';
+        this._valueRangeContainer.style.display = 'none';
+        this._valueSubRange = null;
+        this._valueRangeControls = null;
         this._timeContainer.innerHTML = '';
         this._timeContainer.style.display = 'none';
         this._voxelEstEl.style.display = 'none';
         this._importBtn.style.display = 'none';
+        this._importBtn.disabled = false;
         this._importBtn.textContent = 'Import Dataset';
         this._extentValues = {};
         this._extents = {};
@@ -2411,7 +2790,7 @@ export class RemoteDataPanel {
     }
 
     _setStatus(text, type = 'info') {
-        const colors = { info: '#888', success: '#4caf50', error: '#f44336' };
+        const colors = { info: '#888', success: '#4caf50', error: '#f44336', warn: '#f5a742' };
         this._statusEl.style.color = colors[type] || '#888';
         this._statusEl.textContent = text;
     }
@@ -2523,6 +2902,18 @@ export class RemoteDataPanel {
             }
             .erddap-connector-panel .rds-slider-max::-moz-range-thumb {
                 background: #29b6f6;
+            }
+
+            /* Value-range row title (Phase 1) */
+            .erddap-connector-panel .rds-value-range-title {
+                color: #aaaaff; font-size: 11px; text-transform: uppercase;
+                letter-spacing: 1px; margin-bottom: 6px;
+            }
+
+            /* Import button disabled state */
+            .erddap-connector-panel .prism-button.primary:disabled {
+                opacity: 0.5;
+                cursor: not-allowed;
             }
 
             /* Time-density graph (rainbow bars + draggable min/max handles) */

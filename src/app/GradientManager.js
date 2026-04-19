@@ -88,8 +88,16 @@ export class GradientManager {
         const sorted = handlers.slice().sort((a, b) => a.getPosition() - b.getPosition());
         const data = new Uint8Array(GRADIENT_WIDTH * 4);
 
+        // Phase 1: resolve (selected, actual) value ranges for the active
+        // volume dataset. Data is quantized over actualRange, handlers live
+        // in gradient-position space [0..100] spanning valueRange. When the
+        // two ranges differ, each texel i → rawValue → gradient position.
+        // When they match (or no dataset is active), the mapping collapses
+        // to `pos = (i / 255) * 100` — bit-identical to pre-Phase-1 output.
+        const ranges = this._resolveGradientRanges();
+
         for (let i = 0; i < GRADIENT_WIDTH; i++) {
-            const pos = (i / (GRADIENT_WIDTH - 1)) * 100;
+            const pos = this._texelIndexToGradientPos(i, ranges);
             let color;
 
             if (pos <= sorted[0].getPosition()) {
@@ -134,6 +142,59 @@ export class GradientManager {
 
         out.needsUpdate = true;
         return out;
+    }
+
+    /**
+     * Resolve the active volume dataset's (selected, actual) value ranges.
+     * Returns `null` when no active dataset / no valueRange metadata —
+     * callers then fall back to the pre-Phase-1 direct mapping.
+     *
+     * Legacy datasets (pre-split) that only set valueRange still work:
+     * Dataset.deserialize copies valueRange → actualRange on load. Runtime-
+     * created datasets without actualRange also fall back to valueRange
+     * here, so this helper always returns a well-formed pair when valueRange
+     * exists at all.
+     * @returns {{selectedMin: number, selectedMax: number, actualMin: number, actualMax: number} | null}
+     * @private
+     */
+    _resolveGradientRanges() {
+        const APP = this.APP;
+        let ds = APP._activeVolumeDataset || null;
+        if (!ds) {
+            const pm = APP.projectManager;
+            if (pm?.volumeDatasetId) ds = pm.getDataset(pm.volumeDatasetId);
+        }
+        if (!ds) return null;
+        const vr = ds.dataMetadata?.valueRange;
+        if (!vr || !Number.isFinite(vr.min) || !Number.isFinite(vr.max)) return null;
+        const ar = ds.dataMetadata?.actualRange;
+        const actualMin = Number.isFinite(ar?.min) ? ar.min : vr.min;
+        const actualMax = Number.isFinite(ar?.max) ? ar.max : vr.max;
+        return { selectedMin: vr.min, selectedMax: vr.max, actualMin, actualMax };
+    }
+
+    /**
+     * Convert a gradient-texture texel index (0..GRADIENT_WIDTH-1) to the
+     * gradient-position (0..100) at which to sample color stops.
+     *
+     * With Phase-1 ranges, the texel represents data-normalized i/255 over
+     * [actualMin, actualMax]; the sampled gradient spans [selectedMin,
+     * selectedMax]. Values outside the sub-range clamp to endpoints (the
+     * sample loop then picks the first/last stop color).
+     * @param {number} i — texel index
+     * @param {{selectedMin, selectedMax, actualMin, actualMax} | null} ranges
+     * @returns {number} position in 0..100
+     * @private
+     */
+    _texelIndexToGradientPos(i, ranges) {
+        const dataNorm = i / (GRADIENT_WIDTH - 1);
+        if (!ranges) return dataNorm * 100;
+        const { selectedMin, selectedMax, actualMin, actualMax } = ranges;
+        const selSpan = selectedMax - selectedMin;
+        if (!(selSpan > 1e-9)) return 50;
+        const rawVal = dataNorm * (actualMax - actualMin) + actualMin;
+        const pos = ((rawVal - selectedMin) / selSpan) * 100;
+        return Math.max(0, Math.min(100, pos));
     }
 
     /**

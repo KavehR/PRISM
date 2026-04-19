@@ -63,10 +63,25 @@ export class Dataset {
         };
 
         // Metadata from import (NRRD/NetCDF headers, etc.)
+        //
+        // actualRange vs valueRange (Phase 1 split):
+        //   actualRange — raw extents the data was quantized over at load /
+        //     stream time. The Float32 texture's 0..1 span maps to this
+        //     range. Widening the gradient beyond it would require re-
+        //     streaming / re-loading.
+        //   valueRange  — extents the gradient currently maps colors across.
+        //     Labels, title text, and gradient-texture rebuild use this.
+        //     May be narrower than actualRange (user-selected sub-range);
+        //     defaults equal to actualRange.
+        //
+        // Legacy projects (pre-split) store only valueRange; deserialize
+        // copies valueRange → actualRange so existing .prism files keep
+        // identical behavior.
         this.dataMetadata = {
             dimensions: null, // { x, y, z }
             bounds: null, // { lon: [min, max], lat: [min, max], depth: [min, max] }
-            valueRange: null, // { min, max }
+            valueRange: null, // { min, max } — gradient mapping range
+            actualRange: null, // { min, max } — raw data extents (quantization)
             unit: '', // Physical unit (K, m, etc.)
             description: '', // Dataset description
             ...options.dataMetadata,
@@ -1060,12 +1075,21 @@ export class Dataset {
      * @returns {Dataset}
      */
     static deserialize(data) {
+        // Phase 1 migration: pre-split .prism files store only valueRange
+        // (which conflated "data extents" and "gradient range"). Copy it
+        // into actualRange so loaded projects keep working without the
+        // gradient silently remapping to a null actualRange.
+        const meta = data.dataMetadata ? { ...data.dataMetadata } : null;
+        if (meta && meta.valueRange && meta.actualRange == null) {
+            meta.actualRange = { ...meta.valueRange };
+        }
+
         const dataset = new Dataset({
             id: data.id,
             name: data.name,
             dataSpec: data.dataSpec,
             dataSource: data.dataSource,
-            dataMetadata: data.dataMetadata,
+            dataMetadata: meta,
             visualization: data.visualization,
             clipping: data.clipping,
             lassoClipping: data.lassoClipping,
