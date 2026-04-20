@@ -9,6 +9,7 @@
  */
 
 import { createLogger } from '../utils/Logger.js';
+import { isShallowAltitudeRange } from '../utils/altitude.js';
 
 const log = createLogger('ViewportManager');
 
@@ -244,18 +245,16 @@ export class ViewportManager {
         }
 
         // Unified elevation exaggeration (S9 Secondary B). Shallow datasets
-        // (altitude range within ±50 km of sea level — GEBCO, VGG, S-102,
-        // S-104, streamed NCOM) multiply their depth scale + world-Y by the
-        // global `APP.elevationExaggeration`. Deep datasets like UU-P07
-        // (2815 km mantle) are excluded from the global and instead read
-        // their own `slot.independentExag` — UI exposes an "Exaggeration
-        // (independent)" slider so Spakman stays grounded while NCOM/DEMs
-        // thicken on the global slider.
-        const SHALLOW_CUTOFF_M = 50_000;
+        // (GEBCO, VGG, S-102, S-104, streamed NCOM) multiply their depth
+        // scale + world-Y by the global `APP.elevationExaggeration`. Deep
+        // datasets like UU-P07 (2815 km mantle) are excluded from the
+        // global and instead read their own `slot.independentExag` — UI
+        // exposes an "Exaggeration (independent)" slider so Spakman stays
+        // grounded while NCOM/DEMs thicken on the global slider. Gate
+        // threshold + test live in src/utils/altitude.js.
         const globalExag = Number.isFinite(APP.elevationExaggeration) ? APP.elevationExaggeration : 1;
         const applyExag = (alt, slot) => {
-            const absMax = Math.max(Math.abs(alt.topM), Math.abs(alt.bottomM));
-            const gated = absMax < SHALLOW_CUTOFF_M ? globalExag : 1;
+            const gated = isShallowAltitudeRange(alt.topM, alt.bottomM) ? globalExag : 1;
             const indep = Number.isFinite(slot?.independentExag) ? slot.independentExag : 1;
             return gated * indep;
         };
