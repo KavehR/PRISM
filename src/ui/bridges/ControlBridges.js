@@ -32,7 +32,15 @@ export function createDEMBridge(app, datasetId) {
                     if (dem.setOpacity) dem.setOpacity(value);
                     break;
                 case 'elevation_exaggeration':
-                    dem.setElevationExaggeration(value);
+                    // Route through the global setter so GEBCO + VGG + all
+                    // IHO surfaces + shallow volumetric slots thicken in
+                    // lockstep, regardless of which per-dataset slider the
+                    // user dragged.
+                    if (typeof app.setElevationExaggeration === 'function') {
+                        app.setElevationExaggeration(value);
+                    } else {
+                        dem.setElevationExaggeration(value);
+                    }
                     break;
                 case 'color_ramp':
                     if (typeof app.loadGradientForDEM === 'function') {
@@ -109,6 +117,14 @@ export function createVolumeBridge(app, datasetId) {
                         app.restoreVolumeGradient();
                     }
                     break;
+                case 'volume_exaggeration':
+                    // Independent per-slot exaggeration for deep-Earth volumes.
+                    // Only emitted by Dataset.getControlSchema() when the
+                    // dataset's |altitude| exceeds ±50 km of sea level.
+                    if (typeof app.setVolumeIndependentExaggeration === 'function') {
+                        app.setVolumeIndependentExaggeration(datasetId, value);
+                    }
+                    break;
             }
         },
     };
@@ -173,7 +189,11 @@ export function createIHOSurfaceBridge(app, datasetId) {
         applyValue(controlId, value) {
             switch (controlId) {
                 case 'elevation_exaggeration':
-                    if (typeof app.setIHOElevationExaggeration === 'function') {
+                    // Route through the global setter — same rationale as
+                    // DEM bridge: all sea-level surfaces/volumes sync.
+                    if (typeof app.setElevationExaggeration === 'function') {
+                        app.setElevationExaggeration(value);
+                    } else if (typeof app.setIHOElevationExaggeration === 'function') {
                         app.setIHOElevationExaggeration(value);
                     }
                     break;
@@ -398,6 +418,36 @@ export function syncGlobalControls(app, dataset) {
         if (cm) {
             app.controlPanel.setValue('Curtain Mode', cm.curtain.enabledSets.has(dataset.id));
             cm.syncSlidersForDataset(dataset);
+        }
+    }
+
+    // Elevation exaggeration sync (Operation Unified Elevation).
+    //
+    // - DEM / S-102 / S-104 activate → push the CURRENT global
+    //   `APP.elevationExaggeration` into the per-dataset "Exaggeration"
+    //   slider, so activating a second synced dataset after dragging the
+    //   first doesn't snap the slider back to the dataset metadata's
+    //   1.0 default. Also keeps the renderer state coherent since the
+    //   initial-value read-from-metadata path doesn't know about the
+    //   global multiplier.
+    // - Deep-Earth VOLUMETRIC_3D activate → push the slot's own
+    //   `independentExag` into the "Exaggeration (independent)" slider
+    //   so the UI mirrors whatever the slot is currently rendering with
+    //   across activations.
+    if (
+        dataset.dataSpec === DataSpec.DEM_TILED ||
+        dataset.dataSpec === DataSpec.S102_BATHYMETRY ||
+        dataset.dataSpec === DataSpec.S104_WATER_LEVEL
+    ) {
+        const current = Number.isFinite(app.elevationExaggeration) ? app.elevationExaggeration : 1;
+        if (app.controlPanel.controls.has('Exaggeration')) {
+            app.controlPanel.setValue('Exaggeration', current);
+        }
+    } else if (dataset.dataSpec === DataSpec.VOLUMETRIC_3D) {
+        const slot = app.volumeRenderer?._datasetSlots?.get(dataset.id);
+        const indep = Number.isFinite(slot?.independentExag) ? slot.independentExag : 1;
+        if (app.controlPanel.controls.has('Exaggeration (independent)')) {
+            app.controlPanel.setValue('Exaggeration (independent)', indep);
         }
     }
 

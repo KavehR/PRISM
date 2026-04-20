@@ -395,8 +395,8 @@ export class Dataset {
         const bounds = meta.bounds || { lon: [-180, 180], lat: [-90, 90], depth: [0, 2815] };
 
         switch (this.dataSpec) {
-            case DataSpec.VOLUMETRIC_3D:
-                return [
+            case DataSpec.VOLUMETRIC_3D: {
+                const volSchema = [
                     // --- Rendering ---
                     {
                         id: 'render_mode',
@@ -509,6 +509,36 @@ export class Dataset {
                         default: [],
                     },
                 ];
+
+                // Deep-Earth volumes (|altitude| > ±50 km of sea level,
+                // e.g. UU-P07 at 2815 km depth) are excluded from the
+                // global elevation exaggeration gate and instead get an
+                // independent per-slot slider. Shallow volumes (NCOM,
+                // future ocean/atmosphere) follow the global "Elevation"
+                // folder's slider and don't need this control.
+                const depth = bounds.depth;
+                const absMax =
+                    Array.isArray(depth) && depth.length === 2
+                        ? Math.max(Math.abs(depth[0] || 0), Math.abs(depth[1] || 0))
+                        : 0;
+                if (absMax >= 50_000) {
+                    // Sits in the per-dataset "Rendering" folder rather than
+                    // a new "Elevation" folder so it can't collide with the
+                    // global "Elevation" folder title (same DOM title would
+                    // confuse both user and ControlPanel.folders Map).
+                    volSchema.push({
+                        id: 'volume_exaggeration',
+                        label: 'Exaggeration (independent)',
+                        type: 'slider',
+                        group: 'Rendering',
+                        valueKey: 'visualization.independentExaggeration',
+                        options: { min: 0.1, max: 50, step: 0.1, unit: 'x' },
+                        lockable: true,
+                        default: 1.0,
+                    });
+                }
+                return volSchema;
+            }
 
             case DataSpec.DEM_TILED:
                 return [

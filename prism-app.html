@@ -449,19 +449,59 @@
         // whose altitude range is within ±50 km of sea level by this factor,
         // so GEBCO / VGG / S-102 / S-104 / streamed NCOM all thicken in
         // lockstep when raised. UU-P07 (2815 km mantle) is excluded by the
-        // gate. Call `APP.setElevationExaggeration(mult)` to update — it
-        // refreshes the mesh scale + both DEM renderers in one shot.
+        // gate and reads `slot.independentExag` instead, driven by its own
+        // "Exaggeration (independent)" per-dataset slider.
         APP.elevationExaggeration = 1;
+        APP._exagSyncing = false;
         APP.setElevationExaggeration = (mult) => {
-            const m = Math.max(1, Number(mult) || 1);
-            APP.elevationExaggeration = m;
-            // Refresh every volumetric slot's depth scale via the gate.
+            // Re-entry guard: the per-dataset "Exaggeration" slider's onChange
+            // routes through this same setter via the DEM/IHO bridge. Without
+            // the guard, the slider-UI write-back below would re-invoke
+            // onChange for any mirrored slider and loop.
+            if (APP._exagSyncing) return;
+            APP._exagSyncing = true;
+            try {
+                const m = Math.max(0.1, Number(mult) || 1);
+                APP.elevationExaggeration = m;
+                APP.viewportManager?.updateMeshScale?.();
+                APP.demRendererGEBCO?.setElevationExaggeration?.(m);
+                APP.demRendererVGG?.setElevationExaggeration?.(m);
+                // S-102 / S-104 displacement surfaces — also sea-level, so
+                // they track the same global. setIHOElevationExaggeration
+                // is defined later in initialization, so guard.
+                APP.setIHOElevationExaggeration?.(m);
+                // Mirror into any visible "Exaggeration" slider. The global
+                // slider in the Elevation folder and the per-dataset slider
+                // (DEM/S-102/S-104) share the label "Exaggeration", so the
+                // Map entry points at whichever was registered last. Cached
+                // reference `_globalExagControl` keeps the global reachable
+                // even after a per-dataset slider has overwritten the Map.
+                const cp = APP.controlPanel;
+                if (cp) {
+                    const c = cp.controls.get('Exaggeration');
+                    if (c?.update) c.update(m);
+                    cp.values['Exaggeration'] = m;
+                    if (APP._globalExagControl && APP._globalExagControl !== c) {
+                        APP._globalExagControl.update?.(m);
+                    }
+                }
+            } finally {
+                APP._exagSyncing = false;
+            }
+        };
+
+        // Per-slot independent exaggeration for deep-Earth volumes
+        // (|altitude| > ±50 km of sea level, e.g. UU-P07). Bypasses the
+        // global gate so Spakman's mantle scale is decoupled from
+        // DEM/NCOM/S-102/S-104 — syncing them would mix metres with
+        // hundreds of kilometres and render nonsense.
+        APP.setVolumeIndependentExaggeration = (datasetId, mult) => {
+            const m = Math.max(0.1, Number(mult) || 1);
+            const slot = APP.volumeRenderer?._datasetSlots?.get(datasetId);
+            if (slot) slot.independentExag = m;
+            const ds = APP.projectManager?.getDataset?.(datasetId);
+            if (ds?.visualization) ds.visualization.independentExaggeration = m;
             APP.viewportManager?.updateMeshScale?.();
-            // Sync the two DEM renderers so terrain thickens alongside the
-            // volume slab. DEMTileRenderer internally multiplies its own
-            // `_baseRescaleY` by the supplied factor.
-            APP.demRendererGEBCO?.setElevationExaggeration?.(m);
-            APP.demRendererVGG?.setElevationExaggeration?.(m);
         };
 
         // ====================================================================
@@ -2987,6 +3027,27 @@
             // (APP.clipping already initialized by ClippingManager constructor at module scope)
             const clipFolder = clippingManager.createFolder(APP.controlPanel);
 
+            // Elevation folder (global) — unified vertical exaggeration for DEMs
+            // (GEBCO/VGG), IHO S-102/S-104 surfaces, and shallow volumetric
+            // datasets (NCOM Region 2, future ocean/atmosphere). Deep-Earth
+            // volumes like UU-P07 sit outside the ±50 km gate and keep their
+            // own per-dataset "Exaggeration (independent)" slider.
+            // Named "Elevation" rather than "Rendering" because per-dataset
+            // schemas already use a "Rendering" folder title — two folders
+            // with the same title would confuse both the user and the
+            // ControlPanel.folders Map.
+            const elevationFolder = APP.controlPanel.addFolder('Elevation', true);
+            elevationFolder.addSlider(
+                'Exaggeration', 0.1, 50, 0.1, 1.0,
+                (value) => APP.setElevationExaggeration(value),
+                (v) => `${Number(v).toFixed(1)}x`,
+                { skipHistory: true }
+            );
+            // Cache the global slider's control. Per-dataset schemas register
+            // an "Exaggeration" slider under the same label, overwriting the
+            // Map entry — the cache keeps the global reachable anyway.
+            APP._globalExagControl = APP.controlPanel.controls.get('Exaggeration');
+
             // Lasso folder
             const lassoFolder = APP.controlPanel.addFolder('Lasso Tool', true);
             lassoFolder.addDropdown('Mode', ['Polygonal', 'Freehand'], 'Polygonal', (value) => {
@@ -3818,6 +3879,10 @@
                         sphericalTex: sphericalTex || undefined,
                         gradientTex: gradientTex || undefined,
                         visible: dataset.visualization?.visible !== false,
+                        // Restore deep-Earth exaggeration across slot rebuilds.
+                        independentExag: Number.isFinite(dataset.visualization?.independentExaggeration)
+                            ? dataset.visualization.independentExaggeration
+                            : 1,
                     });
                 } else if (slots) {
                     // Slot exists — refresh its texture references in case
