@@ -723,6 +723,23 @@
                     log.info('Auto-load disabled via ?autoload=none|false');
                 }
 
+                // Reveal GEBCO_2024 DEM once autoload has settled. Flipping
+                // renderer visibility during initDEMRenderers fires renderTiles()
+                // which kicks off a blocking cascade of fetches — those can
+                // race with the test fixture's networkidle + waitForFunction
+                // and stall initialization past the 30 s budget. Deferring to
+                // here means APP.controlPanel and the projectManager IDs have
+                // already been set, so any downstream wait conditions clear
+                // well before tiles finish streaming. Keeps the DEM visible
+                // for users wanting to visually verify that streamed volumes
+                // stay depth-synced with the terrain as the global exag changes.
+                if (APP.demRendererGEBCO) {
+                    APP.demRendererGEBCO.setVisible(true);
+                    if (APP.currentProjection !== 'spherical') {
+                        APP.demRendererGEBCO.renderTiles();
+                    }
+                }
+
                 // Expose a "load everything" entry point for the Examples
                 // menu + any code that needs to hydrate the scene from
                 // minimal → full on demand. Idempotent: re-entries fall
@@ -3513,7 +3530,11 @@
             // Wire callback to reset mesh position after tiles finish rendering
             APP.demRendererGEBCO.onTilesRendered = onDEMTilesRendered;
 
-            // Initially hide GEBCO renderer (outliner eyes start closed) and disable frustum culling
+            // Initially hide GEBCO renderer; the Outliner eye toggle (or
+            // the Dataset-level visibility=true we set in createYelkouanDatasets)
+            // will reveal it via setVisible(true) once the Dataset model
+            // drives render state. Starting visible here would begin tile
+            // loads before the render loop is primed.
             APP.demRendererGEBCO._datasetVisible = false;
             APP.demRendererGEBCO.setVisible(false);
             if (APP.demRendererGEBCO.planeMesh) {
@@ -3700,7 +3721,11 @@
          * Create Dataset entries for Yelkouan tracking datasets
          */
         function createYelkouanDatasets() {
-            // Create GEBCO_2024 Dataset
+            // Create GEBCO_2024 Dataset. Visible by default so the DEM
+            // surface is immediately on screen — lets users visually
+            // verify that the global elevation-exaggeration slider keeps
+            // streamed volumes (NCOM salinity/currents, future ocean
+            // volumes) in step with the DEM terrain they sit above.
             const gebcoDataset = new Dataset({
                 name: 'GEBCO_2024',
                 dataSpec: DataSpec.DEM_TILED,
@@ -3713,7 +3738,7 @@
                     description: 'GEBCO 2024 bathymetry and elevation data'
                 },
                 visualization: {
-                    visible: false,
+                    visible: true,
                     projection: 'planar'
                 }
             });
@@ -3938,7 +3963,13 @@
                 }
 
                 // Re-scale the mesh for the incoming dataset's depth bounds
-                // (and the just-restored sourceRegion for lon/lat).
+                // (and the just-restored sourceRegion for lon/lat). This is
+                // also the sync point that stamps the CURRENT global
+                // `APP.elevationExaggeration` onto a freshly-registered
+                // slot, so a user who streams NCOM (or any shallow volume)
+                // after dragging the global slider sees the new mesh land
+                // at the same exaggeration as the DEMs and the other
+                // volumes — no snap-to-1× on first render.
                 APP.viewportManager?.updateMeshScale?.();
 
                 // Refresh LassoTool with the new mesh's actual world-space

@@ -107,4 +107,42 @@ test.describe('Unified elevation exaggeration', () => {
         expect(result.slotIndep).toBe(3);
         expect(result.global).toBe(1);
     });
+
+    test('Freshly-registered shallow slot inherits current global exaggeration', async ({ prismPage: page }) => {
+        // Simulates the streaming path (RemoteDataPanel → setActiveDataset →
+        // _swapVolumeTexturesForDataset → registerDataset + updateMeshScale)
+        // by mirroring what _swapVolumeTexturesForDataset does for a new
+        // volumetric slot. If this ever regresses, a user streaming NCOM
+        // (or any shallow volume) after dragging the global slider would
+        // see the new mesh render at 1× while the DEMs + existing volumes
+        // sit at the current exag — a visible depth-scale mismatch.
+        const result = await page.evaluate(() => {
+            APP.setElevationExaggeration(5);
+            const slotId = 'test-shallow-ncom-like';
+            APP.volumeRenderer.registerDataset(slotId, {
+                altBounds: { topM: 0, bottomM: -5000 }, // same shape as NCOM
+                visible: false,
+            });
+            // This is the call that _swapVolumeTexturesForDataset makes right
+            // after registerDataset — it's the post-registration sync point.
+            APP.viewportManager.updateMeshScale();
+
+            const slot = APP.volumeRenderer._datasetSlots.get(slotId);
+            const scaledZ = slot?.meshPlanar?.scale?.z;
+
+            // Tear down and re-register at exag=1 for a baseline.
+            APP.volumeRenderer.unregisterDataset(slotId);
+            APP.setElevationExaggeration(1);
+            APP.volumeRenderer.registerDataset(slotId, {
+                altBounds: { topM: 0, bottomM: -5000 },
+                visible: false,
+            });
+            APP.viewportManager.updateMeshScale();
+            const baselineZ = APP.volumeRenderer._datasetSlots.get(slotId)?.meshPlanar?.scale?.z;
+            APP.volumeRenderer.unregisterDataset(slotId);
+
+            return { scaledZ, baselineZ };
+        });
+        expect(result.scaledZ).toBeCloseTo(result.baselineZ * 5, 5);
+    });
 });
