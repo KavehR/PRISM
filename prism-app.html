@@ -668,13 +668,16 @@
                 }
                 await sleep(100);
 
-                if (AUTOLOAD_MODE === 'full') {
-                    splash.setProgress(99, 'Creating Yelkouan datasets...');
-                    createYelkouanDatasets();
-                    await sleep(100);
-                } else {
-                    log.info('AUTOLOAD_MODE=' + AUTOLOAD_MODE + ': skipping Yelkouan datasets');
-                }
+                // Register Outliner-visible Dataset entries for every
+                // renderer that is ready at this point. createYelkouanDatasets
+                // gates each entry internally, so 'minimal' mode still
+                // registers GEBCO (the only renderer it boots) and 'full'
+                // mode registers GEBCO + VGG + Yelkouan. Examples → "All
+                // dataset types" calls this again later to pick up the
+                // VGG + tracking entries it hydrated on demand.
+                splash.setProgress(99, 'Registering Outliner datasets...');
+                createYelkouanDatasets();
+                await sleep(100);
 
                 // Setup project event listeners
                 initProjectEventListeners();
@@ -754,11 +757,17 @@
 
                         if (!APP.trackingRenderer) {
                             await initTrackingRenderer();
-                            createYelkouanDatasets();
                         }
                         if (!APP.demRendererVGG || !APP.demRendererVGG.metadata) {
                             await _initVggDemRenderer();
                         }
+                        // Register Outliner datasets AFTER the tracking + VGG
+                        // renderers finish loading — createYelkouanDatasets is
+                        // idempotent but each entry gates on its renderer being
+                        // ready, so calling before a loader completes silently
+                        // skips that entry. GEBCO is registered at boot; this
+                        // call picks up VGG + Yelkouan once they exist.
+                        createYelkouanDatasets();
                         if (!APP._ihoAutoLoaded) {
                             await _ensureIHOShaders();
                             await autoLoadIHO(cfg.iho || {
@@ -3900,83 +3909,106 @@
         }
 
         /**
-         * Create Dataset entries for Yelkouan tracking datasets
+         * Create / re-create the Outliner-visible Dataset entries for the
+         * core auto-loaded scientific datasets. Gated per-dataset on the
+         * corresponding renderer being ready:
+         *   - GEBCO always registers — its renderer is created in every
+         *     AUTOLOAD_MODE, including `minimal`. Missing this registration
+         *     is what used to leave GEBCO unreachable from the Outliner
+         *     even though the DEM tiles were rendering on boot.
+         *   - VGG / Yelkouan only register once their loaders have real
+         *     metadata — otherwise toggling visibility in the Outliner
+         *     would target an uninitialised renderer.
+         * Idempotent: each block early-returns if the dataset is already
+         * registered, so it is safe to call from the initialize() path,
+         * the "Examples → All dataset types" hydration path, and the New
+         * Project reset path without double-registering.
          */
         function createYelkouanDatasets() {
-            // Create GEBCO_2024 Dataset. Visible by default so the DEM
-            // surface is immediately on screen — lets users visually
-            // verify that the global elevation-exaggeration slider keeps
-            // streamed volumes (NCOM salinity/currents, future ocean
-            // volumes) in step with the DEM terrain they sit above.
-            const gebcoDataset = new Dataset({
-                name: 'GEBCO_2024',
-                dataSpec: DataSpec.DEM_TILED,
-                dataSource: {
-                    type: 'tiled',
-                    metadataPath: 'data/GEBCO_2024_metadata.json',
-                    tileFolder: 'data/GEBCO_2024_tile_lz4'
-                },
-                dataMetadata: {
-                    description: 'GEBCO 2024 bathymetry and elevation data'
-                },
-                visualization: {
-                    visible: true,
-                    projection: 'planar'
-                }
-            });
-            projectManager.addDataset(gebcoDataset);
-            projectManager.gebcoDatasetId = gebcoDataset.id;
-            log.info('GEBCO_2024 Dataset created:', gebcoDataset.id);
+            // GEBCO_2024 — always. Visible by default so the DEM surface
+            // is immediately on screen; lets users visually verify that
+            // the global elevation-exaggeration slider keeps streamed
+            // volumes (NCOM salinity/currents, future ocean volumes) in
+            // step with the DEM terrain they sit above.
+            if (!projectManager.gebcoDatasetId) {
+                const gebcoDataset = new Dataset({
+                    name: 'GEBCO_2024',
+                    dataSpec: DataSpec.DEM_TILED,
+                    dataSource: {
+                        type: 'tiled',
+                        metadataPath: 'data/GEBCO_2024_metadata.json',
+                        tileFolder: 'data/GEBCO_2024_tile_lz4'
+                    },
+                    dataMetadata: {
+                        description: 'GEBCO 2024 bathymetry and elevation data'
+                    },
+                    visualization: {
+                        visible: true,
+                        projection: 'planar'
+                    }
+                });
+                projectManager.addDataset(gebcoDataset);
+                projectManager.gebcoDatasetId = gebcoDataset.id;
+                log.info('GEBCO_2024 Dataset created:', gebcoDataset.id);
+            }
 
-            // Create SWOT - VGGA 2025 Dataset (formerly vgg_smooth_Oct16)
-            const vggDataset = new Dataset({
-                name: 'SWOT - VGGA 2025',
-                dataSpec: DataSpec.DEM_TILED,
-                dataSource: {
-                    type: 'tiled',
-                    metadataPath: 'data/vgg_smooth_Oct16_metadata.json',
-                    tileFolder: 'data/vgg_smooth_Oct16_tile_lz4'
-                },
-                dataMetadata: {
-                    description: 'SWOT Satellite World Vertical Gradient of Gravity Anomaly (2025). Data provided by CNES / NASA.',
-                    group: 'CNES / NASA',
-                },
-                visualization: {
-                    visible: false,
-                    projection: 'planar'
-                }
-            });
-            projectManager.addDataset(vggDataset);
-            projectManager.vggDatasetId = vggDataset.id;
-            log.info('vgg_smooth_Oct16 Dataset created:', vggDataset.id);
+            // SWOT - VGGA 2025 (formerly vgg_smooth_Oct16) — full mode or
+            // on-demand hydration only. Renderer must carry real metadata
+            // before we surface the dataset in the Outliner.
+            if (!projectManager.vggDatasetId && APP.demRendererVGG?.metadata) {
+                const vggDataset = new Dataset({
+                    name: 'SWOT - VGGA 2025',
+                    dataSpec: DataSpec.DEM_TILED,
+                    dataSource: {
+                        type: 'tiled',
+                        metadataPath: 'data/vgg_smooth_Oct16_metadata.json',
+                        tileFolder: 'data/vgg_smooth_Oct16_tile_lz4'
+                    },
+                    dataMetadata: {
+                        description: 'SWOT Satellite World Vertical Gradient of Gravity Anomaly (2025). Data provided by CNES / NASA.',
+                        group: 'CNES / NASA',
+                    },
+                    visualization: {
+                        visible: false,
+                        projection: 'planar'
+                    }
+                });
+                projectManager.addDataset(vggDataset);
+                projectManager.vggDatasetId = vggDataset.id;
+                log.info('vgg_smooth_Oct16 Dataset created:', vggDataset.id);
+            }
 
-            // Create Yelkouan Tracking Dataset with hierarchy
-            const hierarchy = APP.trackingRenderer?.dataLoader?.getHierarchy() || {};
-            const individualColors = APP.trackingRenderer?.dataLoader?.individualColors || {};
+            // Yelkouan Tracking — same gate: real tracking data must be
+            // loaded before registering, otherwise the Outliner surfaces
+            // a dataset with empty hierarchy that can't be toggled on.
+            if (!projectManager.trackingDatasetId && APP.trackingRenderer?.dataLoader) {
+                const hierarchy = APP.trackingRenderer.dataLoader.getHierarchy?.() || {};
+                const individualColors = APP.trackingRenderer.dataLoader.individualColors || {};
 
-            const trackingDataset = new Dataset({
-                name: 'Yelkouan Tracking',
-                dataSpec: DataSpec.TRACKING_DATA,
-                dataSource: {
-                    type: 'csv',
-                    path: 'data/all-datasets-yelkouans_latest.csv'
-                },
-                dataMetadata: {
-                    description: 'Yelkouan shearwater GPS tracking data',
-                    group: 'CIESM HMS',
-                },
-                trackingMetadata: {
-                    hierarchy: hierarchy,
-                    individualColors: individualColors,
-                },
-                visualization: {
-                    visible: false,
-                    projection: 'planar'
-                }
-            });
-            projectManager.addDataset(trackingDataset);
-            projectManager.trackingDatasetId = trackingDataset.id;
-            log.info('Yelkouan Tracking Dataset created:', trackingDataset.id);
+                const trackingDataset = new Dataset({
+                    name: 'Yelkouan Tracking',
+                    dataSpec: DataSpec.TRACKING_DATA,
+                    dataSource: {
+                        type: 'csv',
+                        path: 'data/all-datasets-yelkouans_latest.csv'
+                    },
+                    dataMetadata: {
+                        description: 'Yelkouan shearwater GPS tracking data',
+                        group: 'CIESM HMS',
+                    },
+                    trackingMetadata: {
+                        hierarchy: hierarchy,
+                        individualColors: individualColors,
+                    },
+                    visualization: {
+                        visible: false,
+                        projection: 'planar'
+                    }
+                });
+                projectManager.addDataset(trackingDataset);
+                projectManager.trackingDatasetId = trackingDataset.id;
+                log.info('Yelkouan Tracking Dataset created:', trackingDataset.id);
+            }
         }
 
         // ====================================================================
