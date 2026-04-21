@@ -313,7 +313,10 @@ export class Dataset {
             case DataSpec.S102_BATHYMETRY:
                 return {
                     renderModes: [{ value: 'surface', label: 'Surface' }],
-                    projections: [{ value: 'planar', label: 'Planar' }],
+                    projections: [
+                        { value: 'planar', label: 'Planar' },
+                        { value: 'spherical', label: 'Spherical' },
+                    ],
                     supportsClipping: false,
                     supportsLasso: false,
                     supportsTrilinear: false,
@@ -322,7 +325,10 @@ export class Dataset {
             case DataSpec.S104_WATER_LEVEL:
                 return {
                     renderModes: [{ value: 'surface', label: 'Surface' }],
-                    projections: [{ value: 'planar', label: 'Planar' }],
+                    projections: [
+                        { value: 'planar', label: 'Planar' },
+                        { value: 'spherical', label: 'Spherical' },
+                    ],
                     supportsClipping: false,
                     supportsLasso: false,
                     supportsTrilinear: false,

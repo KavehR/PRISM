@@ -746,8 +746,11 @@ export class DataAnalysisPanel {
 
     _sampleS102AtMouse() {
         const APP = this.APP;
-        const mesh = APP._s102Mesh;
-        if (!mesh?.visible) return null;
+        // Pick whichever mesh is currently visible (planar or sphere) — UVs
+        // are identical across twins (u=west→east, v=south→north) so the
+        // elevation lookup below doesn't care which one we raycast.
+        const mesh = APP._s102Mesh?.visible ? APP._s102Mesh : APP._s102SphereMesh?.visible ? APP._s102SphereMesh : null;
+        if (!mesh) return null;
 
         const mat = APP._s102Material;
         const elevTex = mat?.uniforms?.elevationMap?.value;
@@ -790,9 +793,11 @@ export class DataAnalysisPanel {
         this._raycaster.setFromCamera(this._mouse, APP.camera);
 
         for (const layer of layers) {
-            if (!layer.mesh.visible) continue;
+            // Use whichever twin mesh is visible for the current projection.
+            const mesh = layer.mesh.visible ? layer.mesh : layer.sphereMesh?.visible ? layer.sphereMesh : null;
+            if (!mesh) continue;
 
-            const hits = this._raycaster.intersectObject(layer.mesh, false);
+            const hits = this._raycaster.intersectObject(mesh, false);
             if (hits.length === 0) continue;
 
             const uv = hits[0].uv;

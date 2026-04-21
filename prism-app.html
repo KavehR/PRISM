@@ -817,9 +817,17 @@
                 return m ? new THREE.Vector3().setFromMatrixPosition(m.matrixWorld) : null;
             }
             if (datasetId === APP.s102DatasetId && _s102Mesh) {
+                if (APP.currentProjection === 'spherical' && _s102Meta?.bounds) {
+                    return _ihoBoundsCenterOnSphere(_s102Meta.bounds);
+                }
                 return _s102Mesh.position.clone();
             }
             if (datasetId === APP.s104DatasetId && _s104Layers.length > 0) {
+                if (APP.currentProjection === 'spherical') {
+                    const p = new THREE.Vector3();
+                    for (const l of _s104Layers) p.add(_ihoBoundsCenterOnSphere(l.geoBounds));
+                    return p.divideScalar(_s104Layers.length);
+                }
                 const p = new THREE.Vector3();
                 for (const l of _s104Layers) p.add(l.mesh.position);
                 return p.divideScalar(_s104Layers.length);
@@ -1147,8 +1155,10 @@
         // S-102 BATHYMETRY VISUALIZATION (3D displacement surface)
         // ====================================================================
         let _s102Mesh = null;
+        let _s102SphereMesh = null;
         let _s102Meta = null;
         let _s102Material = null;
+        let _s102SphereMaterial = null;
         let _s102GradientTex = null;
         APP.s102DatasetId = null;
 
@@ -1205,7 +1215,7 @@
         ];
         APP.s102GradientAdapter = _createIHOGradientAdapter(
             _S102_DEFAULT_STOPS, -14, 25,
-            () => [_s102Material]
+            () => [_s102Material, _s102SphereMaterial]
         );
 
         const _S104_DEFAULT_STOPS = [
@@ -1218,7 +1228,7 @@
         ];
         APP.s104GradientAdapter = _createIHOGradientAdapter(
             _S104_DEFAULT_STOPS, 1, 12,
-            () => _s104Layers.map(l => l.material)
+            () => _s104Layers.flatMap(l => [l.material, l.sphereMaterial])
         );
 
         function _createBathyGradientTexture() {
@@ -1257,15 +1267,90 @@
         // IHO surface shaders — loaded from external .glsl files (M12)
         let _ihoVertexShader = null;
         let _ihoFragmentShader = null;
+        let _ihoSphereVertexShader = null;
 
         async function _ensureIHOShaders() {
             if (_ihoVertexShader) return;
-            const [vert, frag] = await Promise.all([
+            const [vert, frag, sphereVert] = await Promise.all([
                 fetch('src/rendering/shaders/iho/surface.vert.glsl').then(r => r.text()),
                 fetch('src/rendering/shaders/iho/surface.frag.glsl').then(r => r.text()),
+                fetch('src/rendering/shaders/iho/surface-sphere.vert.glsl').then(r => r.text()),
             ]);
             _ihoVertexShader = vert;
             _ihoFragmentShader = frag;
+            _ihoSphereVertexShader = sphereVert;
+        }
+
+        // Sphere radius for S-102/S-104 surfaces. Matches GEBCO's 1.005
+        // baseline so IHO high-res data sits flush against the global DEM.
+        const _IHO_SPHERE_R = 1.005;
+        const _DEG_TO_RAD = Math.PI / 180;
+
+        /**
+         * Build a sphere-segment BufferGeometry covering a geographic bounding
+         * box. Vertices live in absolute sphere-surface coordinates (S-111
+         * convention): x = R·cos(lat)·sin(lon), y = R·sin(lat), z = R·cos(lat)·cos(lon).
+         * UVs match the planar IHO pipeline — u=west→east, v=south→north — so the
+         * same elevation DataTexture samples identically in both projections.
+         */
+        function _makeIHOSphereGeom(west, east, south, north, wSegs, hSegs, radius) {
+            const geom = new THREE.BufferGeometry();
+            const nVW = wSegs + 1;
+            const nVH = hSegs + 1;
+            const count = nVW * nVH;
+            const positions = new Float32Array(count * 3);
+            const uvs = new Float32Array(count * 2);
+            for (let j = 0; j < nVH; j++) {
+                const v = j / hSegs;
+                const lat = (south + v * (north - south)) * _DEG_TO_RAD;
+                const cLat = Math.cos(lat), sLat = Math.sin(lat);
+                for (let i = 0; i < nVW; i++) {
+                    const u = i / wSegs;
+                    const lon = (west + u * (east - west)) * _DEG_TO_RAD;
+                    const cLon = Math.cos(lon), sLon = Math.sin(lon);
+                    const idx = j * nVW + i;
+                    positions[idx * 3]     = radius * cLat * sLon;
+                    positions[idx * 3 + 1] = radius * sLat;
+                    positions[idx * 3 + 2] = radius * cLat * cLon;
+                    uvs[idx * 2]     = u;
+                    uvs[idx * 2 + 1] = v;
+                }
+            }
+            const IndexArray = count > 65535 ? Uint32Array : Uint16Array;
+            const indices = new IndexArray(wSegs * hSegs * 6);
+            let io = 0;
+            for (let j = 0; j < hSegs; j++) {
+                for (let i = 0; i < wSegs; i++) {
+                    const a = j * nVW + i;
+                    const b = a + 1;
+                    const c = a + nVW;
+                    const d = c + 1;
+                    indices[io++] = a; indices[io++] = c; indices[io++] = b;
+                    indices[io++] = b; indices[io++] = c; indices[io++] = d;
+                }
+            }
+            geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+            geom.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+            geom.setIndex(new THREE.BufferAttribute(indices, 1));
+            return geom;
+        }
+
+        /** rescaleY for spherical IHO surfaces — tracks GEBCO's globe exaggeration. */
+        function _ihoSphericalRescaleY() {
+            const gebco = APP.demRendererGEBCO;
+            if (gebco?.settings?.sphericalRescaleY) return gebco.settings.sphericalRescaleY;
+            return 0.000005 * _ihoElevationExaggeration;
+        }
+
+        /** Center of a {west, east, south, north} bounds on the IHO sphere — used by Go to layer. */
+        function _ihoBoundsCenterOnSphere(bounds) {
+            const cLat = ((bounds.south + bounds.north) / 2) * _DEG_TO_RAD;
+            const cLon = ((bounds.west + bounds.east) / 2) * _DEG_TO_RAD;
+            return new THREE.Vector3(
+                _IHO_SPHERE_R * Math.cos(cLat) * Math.sin(cLon),
+                _IHO_SPHERE_R * Math.sin(cLat),
+                _IHO_SPHERE_R * Math.cos(cLat) * Math.cos(cLon)
+            );
         }
 
         function visualizeS102(meta, data) {
@@ -1275,13 +1360,15 @@
 
             // Remove previous
             if (_s102Mesh) { APP.scene.remove(_s102Mesh); _s102Mesh.geometry?.dispose(); }
+            if (_s102SphereMesh) { APP.scene.remove(_s102SphereMesh); _s102SphereMesh.geometry?.dispose(); }
             if (_s102Material) {
                 _s102Material.uniforms.elevationMap?.value?.dispose();
                 _s102Material.dispose();
             }
+            if (_s102SphereMaterial) { _s102SphereMaterial.dispose(); _s102SphereMaterial = null; }
             _s102Meta = meta;
 
-            // Float32 elevation texture — full resolution
+            // Float32 elevation texture — full resolution. Shared between planar + spherical materials.
             const elevTex = new THREE.DataTexture(data, nLon, nLat, THREE.RedFormat, THREE.FloatType);
             elevTex.minFilter = THREE.LinearFilter;
             elevTex.magFilter = THREE.LinearFilter;
@@ -1312,7 +1399,8 @@
             // 512 segments gives smooth displacement from 4000×3000 texture
             const segs = 512;
             const aspect = nLon / nLat;
-            const geom = new THREE.PlaneGeometry(1, 1, segs, Math.round(segs / aspect));
+            const hSegs = Math.round(segs / aspect);
+            const geom = new THREE.PlaneGeometry(1, 1, segs, hSegs);
 
             _s102Mesh = new THREE.Mesh(geom, _s102Material);
             _s102Mesh.rotation.x = -Math.PI / 2;
@@ -1329,12 +1417,50 @@
             _s102Mesh.name = 's102-bathymetry';
 
             APP.scene.add(_s102Mesh);
+
+            // Spherical twin — shares the same elevation DataTexture and gradient.
+            // Vertices bake absolute sphere-surface coordinates from the dataset's
+            // geographic bounds, so positioning is fixed (no scale/translate in
+            // updateS102Position — that's planar-only).
+            const { west, east, south, north } = meta.bounds;
+            const sphereGeom = _makeIHOSphereGeom(west, east, south, north, segs, hSegs, _IHO_SPHERE_R);
+            _s102SphereMaterial = new THREE.ShaderMaterial({
+                uniforms: {
+                    elevationMap:    { value: elevTex },
+                    rampTexture:     { value: _s102GradientTex },
+                    elevMin:         { value: meta.depth.min },
+                    elevMax:         { value: meta.depth.max },
+                    rescaleY:        { value: _ihoSphericalRescaleY() },
+                    noDataValue:     { value: noData },
+                    texSize:         { value: new THREE.Vector2(nLon, nLat) },
+                    alphaMultiplier: { value: 1.0 },
+                    sphereRadius:    { value: _IHO_SPHERE_R },
+                    lonStart:        { value: west * _DEG_TO_RAD },
+                    lonLength:       { value: (east - west) * _DEG_TO_RAD },
+                    latStart:        { value: south * _DEG_TO_RAD },
+                    latLength:       { value: (north - south) * _DEG_TO_RAD },
+                },
+                vertexShader: _ihoSphereVertexShader,
+                fragmentShader: _ihoFragmentShader,
+                side: THREE.DoubleSide,
+                transparent: true,
+                depthWrite: true,
+            });
+            _s102SphereMesh = new THREE.Mesh(sphereGeom, _s102SphereMaterial);
+            _s102SphereMesh.frustumCulled = false;
+            _s102SphereMesh.visible = false;
+            _s102SphereMesh.name = 's102-bathymetry-sphere';
+            APP.scene.add(_s102SphereMesh);
+
             APP._s102Mesh = _s102Mesh;
+            APP._s102SphereMesh = _s102SphereMesh;
             APP._s102Meta = _s102Meta;
             APP._s102Material = _s102Material;
+            APP._s102SphereMaterial = _s102SphereMaterial;
             updateS102Position();
             _s102Mesh.visible = false; // hidden by default (IHO S-100 starts hidden)
-            log.info('S-102 bathymetry 3D surface added');
+            _s102SphereMesh.visible = false;
+            log.info('S-102 bathymetry 3D surface added (planar + spherical)');
         }
 
         /**
@@ -1348,6 +1474,12 @@
             _ihoElevationExaggeration = v;
             updateS102Position();
             updateS104Positions();
+            // Sphere surfaces track GEBCO's live sphericalRescaleY — refresh.
+            const sRY = _ihoSphericalRescaleY();
+            if (_s102SphereMaterial) _s102SphereMaterial.uniforms.rescaleY.value = sRY;
+            for (const layer of _s104Layers) {
+                if (layer.sphereMaterial) layer.sphereMaterial.uniforms.rescaleY.value = sRY;
+            }
         };
 
         function _ihoMatchedRescaleY(meshScaleZ) {
@@ -1385,11 +1517,19 @@
                 _s102Mesh.geometry?.dispose();
                 _s102Mesh = null;
             }
+            if (_s102SphereMesh) {
+                APP.scene.remove(_s102SphereMesh);
+                _s102SphereMesh.geometry?.dispose();
+                _s102SphereMesh = null;
+            }
             if (_s102Material) { _s102Material.dispose(); _s102Material = null; }
+            if (_s102SphereMaterial) { _s102SphereMaterial.dispose(); _s102SphereMaterial = null; }
             _s102Meta = null;
             APP._s102Mesh = null;
+            APP._s102SphereMesh = null;
             APP._s102Meta = null;
             APP._s102Material = null;
+            APP._s102SphereMaterial = null;
             if (APP.s102DatasetId) {
                 projectManager.removeDataset(APP.s102DatasetId);
                 APP.s102DatasetId = null;
@@ -1508,9 +1648,39 @@
 
             APP.scene.add(mesh);
 
+            // Spherical twin — shares the same elevation texture (updated by setStep).
+            const sphereGeom = _makeIHOSphereGeom(west, east, south, north, nLon, nLat, _IHO_SPHERE_R);
+            const sphereMaterial = new THREE.ShaderMaterial({
+                uniforms: {
+                    elevationMap:    { value: elevTex },
+                    rampTexture:     { value: _s104GradientTex },
+                    elevMin:         { value: hMin },
+                    elevMax:         { value: hMax },
+                    rescaleY:        { value: _ihoSphericalRescaleY() },
+                    noDataValue:     { value: noData },
+                    texSize:         { value: new THREE.Vector2(nLon, nLat) },
+                    alphaMultiplier: { value: 0.85 },
+                    sphereRadius:    { value: _IHO_SPHERE_R },
+                    lonStart:        { value: west * _DEG_TO_RAD },
+                    lonLength:       { value: (east - west) * _DEG_TO_RAD },
+                    latStart:        { value: south * _DEG_TO_RAD },
+                    latLength:       { value: (north - south) * _DEG_TO_RAD },
+                },
+                vertexShader: _ihoSphereVertexShader,
+                fragmentShader: _ihoFragmentShader,
+                side: THREE.DoubleSide,
+                transparent: true,
+                depthWrite: true,
+            });
+            const sphereMesh = new THREE.Mesh(sphereGeom, sphereMaterial);
+            sphereMesh.frustumCulled = false;
+            sphereMesh.visible = false;
+            APP.scene.add(sphereMesh);
+
             const layerIndex = _s104Layers.length;
             _s104Layers.push({
                 mesh, material, elevTex, data, meta, steps, frameSize,
+                sphereMesh, sphereMaterial,
                 currentStep: 0,
                 candidateName: candidateName || '',
                 geoBounds: { west, east, south, north },
@@ -1543,6 +1713,7 @@
             // Position (stays hidden — IHO S-100 starts hidden)
             _s104Layers[layerIndex].reposition();
             mesh.visible = false;
+            sphereMesh.visible = false;
         }
 
         function updateS104Positions() {
@@ -1556,6 +1727,11 @@
                 APP.scene.remove(layer.mesh);
                 layer.mesh.geometry?.dispose();
                 layer.material?.dispose();
+                if (layer.sphereMesh) {
+                    APP.scene.remove(layer.sphereMesh);
+                    layer.sphereMesh.geometry?.dispose();
+                }
+                layer.sphereMaterial?.dispose();
                 layer.elevTex?.dispose();
             }
             _s104Layers.length = 0;
@@ -1573,7 +1749,7 @@
             return {
                 setProgress(progress) {
                     for (const layer of _s104Layers) {
-                        if (!layer.mesh.visible) continue;
+                        if (!layer.mesh.visible && !layer.sphereMesh?.visible) continue;
                         const step = Math.min(
                             Math.floor(progress * layer.steps), layer.steps - 1
                         );
@@ -2906,15 +3082,21 @@
                 // S-111 arrows: redraw at sphere surface or planar coords
                 s111Renderer.updatePositions();
 
-                // S-102/S-104: planar-only — respect Outliner visibility state
+                // S-102/S-104: planar and spherical meshes — swap visibility per mode,
+                // respecting the dataset's Outliner visibility state.
                 if (_s102Mesh) {
                     const ds = projectManager.getDataset(APP.s102DatasetId);
-                    _s102Mesh.visible = mode === 'planar' && (ds ? ds.visualization.visible : true);
+                    const vis = ds ? ds.visualization.visible : true;
+                    _s102Mesh.visible = vis && mode === 'planar';
+                    if (_s102SphereMesh) _s102SphereMesh.visible = vis && mode === 'spherical';
                 }
                 if (_s104Layers.length > 0) {
                     const ds = projectManager.getDataset(APP.s104DatasetId);
-                    const vis = mode === 'planar' && (ds ? ds.visualization.visible : true);
-                    for (const layer of _s104Layers) layer.mesh.visible = vis;
+                    const vis = ds ? ds.visualization.visible : true;
+                    for (const layer of _s104Layers) {
+                        layer.mesh.visible = vis && mode === 'planar';
+                        if (layer.sphereMesh) layer.sphereMesh.visible = vis && mode === 'spherical';
+                    }
                 }
 
                 // TS Water Column: planar-only — hide all station meshes on spherical
@@ -4189,16 +4371,21 @@
                     log.info('S-111 visibility changed:', visible);
                 }
 
-                // Handle S-102 Bathymetry visibility
+                // Handle S-102 Bathymetry visibility — swap planar/sphere meshes per projection.
                 if (datasetId === APP.s102DatasetId && _s102Mesh) {
-                    _s102Mesh.visible = visible && APP.currentProjection !== 'spherical';
+                    const isSpherical = APP.currentProjection === 'spherical';
+                    _s102Mesh.visible = visible && !isSpherical;
+                    if (_s102SphereMesh) _s102SphereMesh.visible = visible && isSpherical;
                     log.info('S-102 visibility changed:', visible);
                 }
 
                 // Handle S-104 Water Level visibility
                 if (datasetId === APP.s104DatasetId && _s104Layers.length > 0) {
-                    const s104vis = visible && APP.currentProjection !== 'spherical';
-                    for (const layer of _s104Layers) layer.mesh.visible = s104vis;
+                    const isSpherical = APP.currentProjection === 'spherical';
+                    for (const layer of _s104Layers) {
+                        layer.mesh.visible = visible && !isSpherical;
+                        if (layer.sphereMesh) layer.sphereMesh.visible = visible && isSpherical;
+                    }
                     if (APP.timelinePanel) {
                         if (visible) {
                             APP.timelinePanel.show();
@@ -4281,9 +4468,9 @@
                 if (APP.s111DatasetId) {
                     idToRoot[APP.s111DatasetId] = { _s111: true };
                 }
-                // S-102 / S-104 (placeholder roots for render order)
+                // S-102 / S-104 (placeholder roots for render order — cover planar + sphere meshes)
                 if (APP.s102DatasetId && _s102Mesh) {
-                    idToRoot[APP.s102DatasetId] = _s102Mesh;
+                    idToRoot[APP.s102DatasetId] = { _s102: true };
                 }
                 if (APP.s104DatasetId && _s104Layers.length > 0) {
                     idToRoot[APP.s104DatasetId] = { _s104: true };
@@ -4307,6 +4494,16 @@
                         // S-111: set on all layer meshes
                         for (const layer of s111Renderer.layers) {
                             layer.mesh.renderOrder = order;
+                        }
+                    } else if (root._s102) {
+                        // S-102: planar + sphere meshes share the render order
+                        if (_s102Mesh) _s102Mesh.renderOrder = order;
+                        if (_s102SphereMesh) _s102SphereMesh.renderOrder = order;
+                    } else if (root._s104) {
+                        // S-104: all layers (planar + sphere) share the render order
+                        for (const layer of _s104Layers) {
+                            if (layer.mesh) layer.mesh.renderOrder = order;
+                            if (layer.sphereMesh) layer.sphereMesh.renderOrder = order;
                         }
                     } else {
                         // Standard renderer: propagate to root and all children
