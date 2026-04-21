@@ -3246,7 +3246,7 @@
             // ControlPanel.folders Map.
             const elevationFolder = APP.controlPanel.addFolder('Elevation', true);
             elevationFolder.addSlider(
-                'Exaggeration', 0.1, 50, 0.1, 1.0,
+                'Exaggeration', 0.1, 500, 0.1, 1.0,
                 (value) => APP.setElevationExaggeration(value),
                 (v) => `${Number(v).toFixed(1)}x`,
                 { skipHistory: true }
