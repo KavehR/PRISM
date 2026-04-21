@@ -4,11 +4,6 @@
       "type": "stdio",
       "command": "cmd",
       "args": ["/c", "npx", "-y", "@playwright/mcp@latest"]
-    },
-    "firefox": {
-      "type": "stdio",
-      "command": "cmd",
-      "args": ["/c", "npx", "-y", "@playwright/mcp@latest", "--browser", "firefox"]
     }
   }
 }

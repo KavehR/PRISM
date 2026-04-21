@@ -1,0 +1,60 @@
+{
+  "permissions": {
+    "allow": [
+      "mcp__playwright__browser_navigate",
+      "mcp__playwright__browser_snapshot",
+      "mcp__playwright__browser_click",
+      "mcp__playwright__browser_type",
+      "mcp__playwright__browser_press_key",
+      "mcp__playwright__browser_take_screenshot",
+      "mcp__playwright__browser_console_messages",
+      "mcp__playwright__browser_wait_for",
+      "mcp__playwright__browser_close",
+      "mcp__playwright__browser_handle_dialog",
+      "mcp__playwright__browser_network_requests"
+    ]
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "Get-ChildItem $env:TEMP -Filter 'playwright*' -Directory -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue; Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match 'playwright_chromiumdev_profile|playwright-artifacts' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }",
+            "shell": "powershell",
+            "timeout": 10,
+            "statusMessage": "Cleaning stale Playwright processes and temp dirs..."
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "Get-ChildItem $env:TEMP -Filter 'playwright*' -Directory -ErrorAction SilentlyContinue | Where-Object { $_.CreationTime -lt (Get-Date).AddMinutes(-5) } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue",
+            "shell": "powershell",
+            "timeout": 8,
+            "statusMessage": "Cleaning Playwright temp dirs..."
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash(npm test:*)|Bash(npx playwright:*)|Bash(npx -y @playwright/mcp:*)|Bash(taskkill:*)|Bash(pkill:*)",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "powershell -ExecutionPolicy Bypass -File ./tools/cleanup-playwright.ps1 -Watchdog -Quiet; if ($LASTEXITCODE -ne 0 -and -not (Test-Path './tools/cleanup-playwright.ps1')) { Write-Error 'cleanup-playwright.ps1 missing' }",
+            "shell": "powershell",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

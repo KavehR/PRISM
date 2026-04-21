@@ -13,6 +13,12 @@ conversation memory. A session crash / drop loses verbatim intent, and
 making Kaveh re-type is a real burden. See
 `memory/feedback_capture_ideas.md` for the full rule.
 
+## Browser & test policy
+- **Tests:** Chrome only, via `npm run test:*`.
+- **Firefox:** visual verification only, opt-in via
+  `claude --mcp-config .claude/firefox.mcp.json`.
+- See `memory/feedback_testing.md` for full policy.
+
 ## Sources of truth
 - **Git** (`git log`, commit messages, diffs) is the canonical record of what changed and why.
 - **`/memory`** (user-level) holds durable preferences, feedback, and cross-session project context.
@@ -26,7 +32,12 @@ When a task is too large for one session, split it and prepare a self-contained 
 ## Testing Protocol
 
 ### Automated Test Suite (`@playwright/test`)
-PRISM uses Playwright for automated UI/integration testing. **Always run tests after making changes.**
+PRISM uses Playwright for automated UI/integration testing.
+
+### When to run tests
+After edits to `src/**`, `prism-app.html`, or shader files (`**/*.glsl`, `**/*.vert`, `**/*.frag`), run the matching `npm run test:<category>` — controls for rendering/shaders, panels for UI, camera for camera code.
+Do NOT run tests after edits to: `memory/**`, `docs/**`, any `.md` file, `.claude/**`, config files, or comment-only changes.
+Never run two `npm test` invocations concurrently.
 
 ```bash
 npm test                  # Run all 69 tests (smoke + controls + panels + camera)

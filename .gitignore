@@ -130,9 +130,12 @@ playwright-report/
 # ============================================================================
 # Claude Code specific (optional)
 # ============================================================================
-.claude/
+.claude/*
 !.claude/PROJECT_SUMMARY.md
 !.claude/README.md
+!.claude/settings.json
+!.claude/firefox.mcp.json
+!.claude/settings.example.json
 
 # ============================================================================
 # Playwright MCP (browser automation temp files)
