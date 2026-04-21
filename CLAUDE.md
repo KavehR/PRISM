@@ -218,27 +218,38 @@ Automated tests verify structural correctness (folders, controls, panels exist w
 
 ## IHO S-102 Bathymetric Surface
 - `src/data/loaders/S102Loader.js` — Loads .bin+.json (4000×3000 Float32 depth grid)
-- `DataSpec.S102_BATHYMETRY` in `Dataset.js`
+- `DataSpec.S102_BATHYMETRY` in `Dataset.js` — projections: planar + spherical
 - `prism-app.html` — 3D displacement surface (ShaderMaterial), bathymetric gradient, viewport sync
 - `tools/s102_convert.py` — Python converter: HDF5 → .bin+.json (single mosaic in `data/IHO/converted/`)
-- **Renderer**: PlaneGeometry(1,1,512,384) with `rotation.x = -PI/2`, Float32 DataTexture for elevation
-- **Shader**: vertex displacement from elevation texture, fragment gradient coloring, noData discard, diffuse lighting
-- **Positioning**: uses `s111LonToSceneX/s111LatToSceneZ` — same coordinate system as S-111 arrows
-- **Y position**: 0.253 (above DEM at 0.251-0.252, below S-104 at 0.254)
+- **Planar renderer**: PlaneGeometry(1,1,512,384) with `rotation.x = -PI/2`, Float32 DataTexture for elevation
+- **Spherical renderer**: twin mesh built by `_makeIHOSphereGeom(west, east, south, north, wSegs, hSegs, radius)` — BufferGeometry whose vertices bake sphere-surface coords (S-111 convention) at `_IHO_SPHERE_R = 1.005`. Shares the same elevation `DataTexture` and UV layout as the planar twin, so S-104 timeline animation lights up both projections via one `.needsUpdate`
+- **Planar shader**: `src/rendering/shaders/iho/surface.vert.glsl` — vertex displacement in local Z
+- **Spherical shader**: `src/rendering/shaders/iho/surface-sphere.vert.glsl` — radial displacement, neighbours sampled in sphere-UV space for lighting
+- **Fragment shader**: shared `surface.frag.glsl` (gradient, noData discard, diffuse lighting)
+- **Positioning**: planar uses `s111LonToSceneX/s111LatToSceneZ`; spherical has absolute sphere coords baked in (no scale/translate needed)
+- **Y position (planar only)**: 0.253 (above DEM at 0.251-0.252, below S-104 at 0.254)
 - **Auto-load**: `s102_bathy.bin` auto-loads during init (after S-111)
-- Dataset ID stored as `APP.s102DatasetId`, mesh as `_s102Mesh`
+- **Projection swap**: `setProjection` handler + Outliner visibility handler show the correct twin per `APP.currentProjection`; both call `_s102Mesh.visible = ... && mode==='planar'`, `_s102SphereMesh.visible = ... && mode==='spherical'`
+- Dataset ID stored as `APP.s102DatasetId`, meshes as `_s102Mesh` (planar) + `_s102SphereMesh` (spherical), materials likewise
 
 ## IHO S-104 Water Level
 - `src/data/loaders/S104Loader.js` — Loads .bin+.json (50×50 × 96 timestep Float32 height grid)
-- `DataSpec.S104_WATER_LEVEL` in `Dataset.js` — with `supportsTimeline`, `supportsHierarchy`
+- `DataSpec.S104_WATER_LEVEL` in `Dataset.js` — projections: planar + spherical; with `supportsTimeline`, `supportsHierarchy`
 - `prism-app.html` — Animated displacement surface, water level gradient, timeline adapter
 - **Binary layout**: all height frames concatenated (frame0, frame1, ..., frame95), each = nLon×nLat Float32
-- **Time animation**: `setStep(step)` copies frame data into DataTexture via `.set()` + `needsUpdate`
-- **Timeline adapter**: `_createS104TimelineAdapter()` registered with `TimelineAnimator`
-- **Positioning**: same coordinate system as S-102/S-111
-- **Y position**: 0.254 (above S-102)
+- **Time animation**: `setStep(step)` copies frame data into the shared elevation DataTexture via `.set()` + `needsUpdate` — both planar and sphere materials see the new frame
+- **Planar + sphere twin per layer**: each `_s104Layers[i]` holds `.mesh`/`.material` (planar) and `.sphereMesh`/`.sphereMaterial` (spherical), built from `_makeIHOSphereGeom` against that layer's `geoBounds`
+- **Timeline adapter**: `_createS104TimelineAdapter()` animates any layer whose planar *or* sphere mesh is visible — `if (!layer.mesh.visible && !layer.sphereMesh?.visible) continue;`
+- **Positioning**: same coordinate system as S-102/S-111 (planar); spherical uses baked-in sphere coords
+- **Y position (planar only)**: 0.254 (above S-102)
 - **Auto-load**: 3 files from first period (Dec 1-5) auto-load during init
 - Dataset ID stored as `APP.s104DatasetId`, layers in `_s104Layers[]`
+
+## IHO surface-sphere geometry + exaggeration sync
+- `_makeIHOSphereGeom(w, e, s, n, wSegs, hSegs, R)` in `prism-app.html` — single helper used by both S-102 and every S-104 layer to build a sphere-segment BufferGeometry over a geographic bbox. UVs identical to planar (u=west→east, v=south→north), so the elevation DataTexture samples the same row/column regardless of projection
+- `_ihoSphericalRescaleY()` — reads GEBCO's live `settings.sphericalRescaleY` so IHO surfaces track the global Elevation > Exaggeration slider at the same rate as the GEBCO globe
+- `_ihoBoundsCenterOnSphere(bounds)` — center of a bbox projected onto `_IHO_SPHERE_R`; used by "Go to layer" when the spherical projection is active
+- `setIHOElevationExaggeration(v)` fans out to planar `updateS102Position`/`updateS104Positions` AND the sphere materials' `rescaleY` uniforms in one pass
 
 ## Data Analysis Panel (Sting Ray-Probe Profiler)
 - `src/ui/panels/DataAnalysisPanel.js` — Dockable panel, shortcut `6`, Windows > Data Analysis
