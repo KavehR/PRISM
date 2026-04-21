@@ -161,7 +161,13 @@ export class LayerSync {
         const demScaleZ = volumeScaleZ * (demLatCoverage / viewportLatRange);
         const effectiveScale = 1 / planeSize;
 
-        dem.planeMesh.scale.set(demScaleX * effectiveScale, demScaleZ * effectiveScale, demScaleX * effectiveScale);
+        // Horizontal (X/Z after rotation) tracks viewport coverage. Vertical
+        // (local Z → world Y after −π/2 about X) is pinned to 1.0 so the
+        // world_Y-per-metre ratio collapses to `rescaleY` alone, independent
+        // of viewport zoom — this is what keeps GEBCO bathymetry glued to a
+        // streamed NCOM volume at the same physical depth across every exag
+        // multiplier (Operation Depth-Glue invariant, 2026-04-21).
+        dem.planeMesh.scale.set(demScaleX * effectiveScale, demScaleZ * effectiveScale, 1.0);
 
         // Position offset
         let posX = 0;

@@ -108,6 +108,70 @@ test.describe('Unified elevation exaggeration', () => {
         expect(result.global).toBe(1);
     });
 
+    test('Depth-Glue invariant: DEM metres→worldY matches volume metres→worldY at every exag', async ({
+        prismPage: page,
+    }) => {
+        // Operation Depth-Glue (2026-04-21). Kaveh's bug report: a streamed
+        // NCOM volume whose deepest slice is at −5000 m must line up in world-Y
+        // with the GEBCO bathymetry at −5000 m, and must STAY lined up as the
+        // shared exaggeration slider moves. Before this fix, DEM vertex
+        // displacement used `rescaleY × planeMesh.scale.z` where scale.z was
+        // tied to viewport horizontal scale — so the effective metres→worldY
+        // conversion for the DEM drifted away from the volume's
+        // `WORLD_Y_PER_METER × exag` as the viewport changed, creating a
+        // visible gap that grew with exag.
+        //
+        // Invariant: a physical depth `d` metres must land at the same world-Y
+        // in every participating renderer, equal to `d × WORLD_Y_PER_METER × exag`.
+        // Concretely: DEM `rescaleY × scale.z` == volume `meshScale.z /
+        // |topM−bottomM|` == `WORLD_Y_PER_METER × exag`, at every exag.
+        await activateDataset(page, 'gebcoDatasetId');
+        await page.waitForTimeout(600);
+
+        const exagValues = [1, 5, 50, 100];
+        const results = await page.evaluate((values) => {
+            const slotId = 'test-depth-glue-ncom-like';
+            APP.volumeRenderer.registerDataset(slotId, {
+                altBounds: { topM: 0, bottomM: -5000 },
+                visible: false,
+            });
+            const out = [];
+            try {
+                for (const exag of values) {
+                    APP.setElevationExaggeration(exag);
+                    APP.viewportManager.updateMeshScale();
+                    const slot = APP.volumeRenderer._datasetSlots.get(slotId);
+                    const altSpan = Math.abs(slot.altBounds.topM - slot.altBounds.bottomM);
+                    const volumeWorldYPerM = slot.meshPlanar.scale.z / altSpan;
+                    const gebco = APP.demRendererGEBCO;
+                    const demWorldYPerM = gebco.settings.rescaleY * gebco.planeMesh.scale.z;
+                    const expectedWorldYPerM = APP.WORLD_Y_PER_METER * exag;
+                    out.push({
+                        exag,
+                        demWorldYPerM,
+                        volumeWorldYPerM,
+                        expectedWorldYPerM,
+                        demGluedToVolume: Math.abs(demWorldYPerM - volumeWorldYPerM) < 1e-12,
+                        demGluedToExpected: Math.abs(demWorldYPerM - expectedWorldYPerM) < 1e-12,
+                    });
+                }
+            } finally {
+                APP.setElevationExaggeration(1);
+                APP.volumeRenderer.unregisterDataset(slotId);
+            }
+            return out;
+        }, exagValues);
+
+        for (const r of results) {
+            expect(r.demWorldYPerM, `DEM matches volume at exag=${r.exag}`).toBeCloseTo(r.volumeWorldYPerM, 12);
+            expect(r.demWorldYPerM, `DEM matches expected at exag=${r.exag}`).toBeCloseTo(r.expectedWorldYPerM, 12);
+            expect(r.volumeWorldYPerM, `volume matches expected at exag=${r.exag}`).toBeCloseTo(
+                r.expectedWorldYPerM,
+                12
+            );
+        }
+    });
+
     test('Freshly-registered shallow slot inherits current global exaggeration', async ({ prismPage: page }) => {
         // Simulates the streaming path (RemoteDataPanel → setActiveDataset →
         // _swapVolumeTexturesForDataset → registerDataset + updateMeshScale)

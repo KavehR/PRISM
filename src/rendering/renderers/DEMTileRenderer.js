@@ -187,9 +187,14 @@ export class DEMTileRenderer extends BaseRenderer {
         this.planeMesh.rotation.x = -Math.PI / 2;
         this.planeMesh.name = 'dem-plane';
 
-        // Apply coordinate scale to align with other renderers (e.g., VolumeRenderer)
+        // Apply coordinate scale to align with other renderers (e.g., VolumeRenderer).
+        // Horizontal (scale.x/y) folds in coordinateScale so world extent = planeSize
+        // × scale = 1. Vertical (scale.z → world Y after −π/2 rotation about X) is
+        // decoupled at 1.0 so `world_Y_per_metre = rescaleY × scale.z = rescaleY` holds
+        // independently of planeSize/viewport — required for the DEM↔volume depth-glue
+        // invariant (Operation Depth-Glue, 2026-04-21).
         if (this.coordinateScale !== 1.0) {
-            this.planeMesh.scale.set(this.coordinateScale, this.coordinateScale, this.coordinateScale);
+            this.planeMesh.scale.set(this.coordinateScale, this.coordinateScale, 1.0);
             log.info('DEM plane scaled by:', this.coordinateScale);
         }
 
@@ -351,18 +356,20 @@ export class DEMTileRenderer extends BaseRenderer {
             this.planeMesh.rotation.copy(savedTransform.rotation);
             // Respect current projection — don't restore stale visibility from planar mode
             this.planeMesh.visible = this._datasetVisible && this.projection === 'planar';
-            // Adjust scale: world_size = old_planeSize * old_scale = new_planeSize * new_scale
+            // Adjust horizontal: world_size = old_planeSize * old_scale = new_planeSize * new_scale.
+            // Vertical scale.z is NOT scaled by ratio — elevation displacement is in
+            // metres and rescaleY already encodes metres→world-Y (Depth-Glue invariant).
             const ratio = oldSize / newSize;
             this.planeMesh.scale.set(
                 savedTransform.scale.x * ratio,
                 savedTransform.scale.y * ratio,
-                savedTransform.scale.z * ratio
+                savedTransform.scale.z
             );
         } else {
             this.planeMesh.rotation.x = -Math.PI / 2;
             if (this.coordinateScale !== 1.0) {
                 const scaleFactor = this.coordinateScale * (DEFAULT_PLANE_SIZE / newSize);
-                this.planeMesh.scale.set(scaleFactor, scaleFactor, scaleFactor);
+                this.planeMesh.scale.set(scaleFactor, scaleFactor, 1.0);
             }
             this.planeMesh.visible = this._datasetVisible && this.projection === 'planar';
         }

@@ -217,10 +217,17 @@ export class AppInitializer {
             await APP.demRendererGEBCO.loadMetadata(
                 basePath + (gebco.dataSource?.metadataPath || 'data/GEBCO_2024_metadata.json')
             );
-            APP.demRendererGEBCO.settings.rescaleY = 0.005;
-            APP.demRendererGEBCO.planeMaterial.uniforms.rescaleY.value = 0.005;
+            // Depth-Glue invariant: base rescaleY = WORLD_Y_PER_METER so that
+            // DEM vertex displacement (elevation × rescaleY × scale.z, with
+            // scale.z pinned to 1.0 in LayerSync._syncDEM) reduces to the same
+            // metres→world-Y mapping that ViewportManager.updateMeshScale uses
+            // for volumetric slots. Exag multiplier is applied uniformly in
+            // setElevationExaggeration, so glue holds at every exag value.
+            const _baseRY = APP.WORLD_Y_PER_METER;
+            APP.demRendererGEBCO.settings.rescaleY = _baseRY;
+            APP.demRendererGEBCO.planeMaterial.uniforms.rescaleY.value = _baseRY;
             APP.demRendererGEBCO.settings.sphericalRescaleY = 0.000005;
-            APP.demRendererGEBCO._baseRescaleY = 0.005;
+            APP.demRendererGEBCO._baseRescaleY = _baseRY;
             APP.demRendererGEBCO._baseSphericalRescaleY = 0.000005;
 
             // Pre-compute optimal planeSize for zoom 8 (prevents tile location jump)
