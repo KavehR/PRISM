@@ -111,20 +111,10 @@ test.describe('Unified elevation exaggeration', () => {
     test('Depth-Glue invariant: DEM metres→worldY matches volume metres→worldY at every exag', async ({
         prismPage: page,
     }) => {
-        // Operation Depth-Glue (2026-04-21). Kaveh's bug report: a streamed
-        // NCOM volume whose deepest slice is at −5000 m must line up in world-Y
-        // with the GEBCO bathymetry at −5000 m, and must STAY lined up as the
-        // shared exaggeration slider moves. Before this fix, DEM vertex
-        // displacement used `rescaleY × planeMesh.scale.z` where scale.z was
-        // tied to viewport horizontal scale — so the effective metres→worldY
-        // conversion for the DEM drifted away from the volume's
-        // `WORLD_Y_PER_METER × exag` as the viewport changed, creating a
-        // visible gap that grew with exag.
-        //
-        // Invariant: a physical depth `d` metres must land at the same world-Y
-        // in every participating renderer, equal to `d × WORLD_Y_PER_METER × exag`.
-        // Concretely: DEM `rescaleY × scale.z` == volume `meshScale.z /
-        // |topM−bottomM|` == `WORLD_Y_PER_METER × exag`, at every exag.
+        // Depth-glue invariant: a physical depth d (metres) must map to the
+        // same world-Y in every participating renderer, equal to
+        // `d × WORLD_Y_PER_METER × exag`. DEM side reduces to `rescaleY ×
+        // scale.z`; volume side reduces to `meshScale.z / |topM−bottomM|`.
         await activateDataset(page, 'gebcoDatasetId');
         await page.waitForTimeout(600);
 

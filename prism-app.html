@@ -3693,17 +3693,11 @@
             // Load GEBCO metadata
             try {
                 await APP.demRendererGEBCO.loadMetadata('data/GEBCO_2024_metadata.json');
-                // Depth-Glue invariant (2026-04-21): rescaleY = WORLD_Y_PER_METER
-                // so metres→world-Y for the DEM matches the volumetric slot path
-                // (ViewportManager.updateMeshScale) at every exag multiplier.
-                // LayerSync._syncDEM pins planeMesh.scale.z to 1.0, so the full
-                // conversion reduces to `elevation × rescaleY` = metres × WORLD_Y_PER_METER.
-                const _baseRY = APP.WORLD_Y_PER_METER;
-                APP.demRendererGEBCO.settings.rescaleY = _baseRY;
-                APP.demRendererGEBCO.planeMaterial.uniforms.rescaleY.value = _baseRY;
-                APP.demRendererGEBCO.settings.sphericalRescaleY = 0.000005;
-                APP.demRendererGEBCO._baseRescaleY = _baseRY;
-                APP.demRendererGEBCO._baseSphericalRescaleY = 0.000005;
+                // Planar anchor matches WORLD_Y_PER_METER so DEM displacement
+                // glues to the volume slot's depth scale (scale.z is pinned
+                // to 1.0 in LayerSync._syncDEM). Spherical uses a globe-tuned
+                // magnitude, separate from the planar glue contract.
+                APP.demRendererGEBCO.setBaseRescales(APP.WORLD_Y_PER_METER, 0.000005);
 
                 // Center on Cyprus area at zoom level 8 for better resolution
                 // Viewport is 29°E-37°E, 32°N-37°N, so center at (33°E, 34.5°N)
@@ -3781,13 +3775,7 @@
 
             try {
                 await APP.demRendererVGG.loadMetadata('data/vgg_smooth_Oct16_metadata.json');
-                // Depth-Glue invariant: see GEBCO init above for the derivation.
-                const _baseRY = APP.WORLD_Y_PER_METER;
-                APP.demRendererVGG.settings.rescaleY = _baseRY;
-                APP.demRendererVGG.planeMaterial.uniforms.rescaleY.value = _baseRY;
-                APP.demRendererVGG.settings.sphericalRescaleY = 0.000005;
-                APP.demRendererVGG._baseRescaleY = _baseRY;
-                APP.demRendererVGG._baseSphericalRescaleY = 0.000005;
+                APP.demRendererVGG.setBaseRescales(APP.WORLD_Y_PER_METER, 0.000005);
 
                 APP.demRendererVGG.centerOnLatLon(34.5, 33.0, 7);
                 APP.demRendererVGG._userZoom = 7;

@@ -187,12 +187,10 @@ export class DEMTileRenderer extends BaseRenderer {
         this.planeMesh.rotation.x = -Math.PI / 2;
         this.planeMesh.name = 'dem-plane';
 
-        // Apply coordinate scale to align with other renderers (e.g., VolumeRenderer).
-        // Horizontal (scale.x/y) folds in coordinateScale so world extent = planeSize
-        // × scale = 1. Vertical (scale.z → world Y after −π/2 rotation about X) is
-        // decoupled at 1.0 so `world_Y_per_metre = rescaleY × scale.z = rescaleY` holds
-        // independently of planeSize/viewport — required for the DEM↔volume depth-glue
-        // invariant (Operation Depth-Glue, 2026-04-21).
+        // Horizontal (scale.x/y) folds in coordinateScale so world extent =
+        // planeSize × scale = 1. Vertical (scale.z → world Y after −π/2
+        // rotation about X) is pinned to 1.0 so metres→world-Y collapses to
+        // `rescaleY` alone, independent of planeSize/viewport (depth-glue).
         if (this.coordinateScale !== 1.0) {
             this.planeMesh.scale.set(this.coordinateScale, this.coordinateScale, 1.0);
             log.info('DEM plane scaled by:', this.coordinateScale);
@@ -357,14 +355,11 @@ export class DEMTileRenderer extends BaseRenderer {
             // Respect current projection — don't restore stale visibility from planar mode
             this.planeMesh.visible = this._datasetVisible && this.projection === 'planar';
             // Adjust horizontal: world_size = old_planeSize * old_scale = new_planeSize * new_scale.
-            // Vertical scale.z is NOT scaled by ratio — elevation displacement is in
-            // metres and rescaleY already encodes metres→world-Y (Depth-Glue invariant).
+            // Vertical scale.z is pinned to 1.0 — rescaleY already encodes
+            // metres→world-Y, so any stale saved scale.z would silently break
+            // the depth-glue invariant on reload.
             const ratio = oldSize / newSize;
-            this.planeMesh.scale.set(
-                savedTransform.scale.x * ratio,
-                savedTransform.scale.y * ratio,
-                savedTransform.scale.z
-            );
+            this.planeMesh.scale.set(savedTransform.scale.x * ratio, savedTransform.scale.y * ratio, 1.0);
         } else {
             this.planeMesh.rotation.x = -Math.PI / 2;
             if (this.coordinateScale !== 1.0) {
@@ -1215,6 +1210,22 @@ export class DEMTileRenderer extends BaseRenderer {
                 );
             }
         }
+    }
+
+    /**
+     * Anchor the per-renderer metres→world-Y conversion. Planar baseY should
+     * equal `APP.WORLD_Y_PER_METER` (matches the volumetric-slot scaling in
+     * `ViewportManager.updateMeshScale`) so DEM vertex displacement glues to
+     * the volume's depth axis at every exag multiplier.
+     */
+    setBaseRescales(baseY, baseSphericalY) {
+        this.settings.rescaleY = baseY;
+        this.settings.sphericalRescaleY = baseSphericalY;
+        if (this.planeMaterial) {
+            this.planeMaterial.uniforms.rescaleY.value = baseY;
+        }
+        this._baseRescaleY = baseY;
+        this._baseSphericalRescaleY = baseSphericalY;
     }
 
     /**
