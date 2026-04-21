@@ -7,7 +7,7 @@
  */
 export async function activateDataset(page, appIdField) {
     return page.evaluate((field) => {
-        const id = APP[field];
+        const id = projectManager[field];
         if (!id) return false;
         projectManager.setActiveDataset(id);
         return true;
@@ -39,8 +39,7 @@ export async function getControlLabelsInFolder(page, folderTitle) {
             if (f.textContent.trim() === title) {
                 const el = f.closest('.prism-panel-folder');
                 if (!el) return [];
-                return Array.from(el.querySelectorAll('.prism-control-label'))
-                    .map(l => l.textContent.trim());
+                return Array.from(el.querySelectorAll('.prism-control-label')).map((l) => l.textContent.trim());
             }
         }
         return [];
@@ -69,7 +68,7 @@ export async function folderVisible(page, title) {
 export async function getAllDatasets(page) {
     return page.evaluate(() => {
         const all = projectManager.getAllDatasets();
-        return all.map(d => ({ name: d.name, spec: d.dataSpec, id: d.id }));
+        return all.map((d) => ({ name: d.name, spec: d.dataSpec, id: d.id }));
     });
 }
 
@@ -79,7 +78,7 @@ export async function getAllDatasets(page) {
 export async function getProjectionOptions(page) {
     return page.evaluate(() => {
         const c = APP.controlPanel.controls.get('Projection');
-        return c?.element ? Array.from(c.element.options).map(o => o.value) : [];
+        return c?.element ? Array.from(c.element.options).map((o) => o.value) : [];
     });
 }
 
