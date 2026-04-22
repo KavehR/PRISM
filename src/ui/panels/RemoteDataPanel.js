@@ -49,6 +49,48 @@ const PROTOCOL_REGISTRY = [
 const NATIVE_GRID_DEG = 0.125;
 
 /**
+ * Phase C1 — paired-u/v currents rendering. When a dataset exposes BOTH
+ * `water_u` and `water_v` (HYCOM convention), the parameter dropdown shows a
+ * synthetic "Currents (u, v)" entry above the individual components. Selecting
+ * it streams both components in a single griddap GET per time-frame, converts
+ * (u, v) → (speed, direction) per cell, and hands off to S111Renderer for
+ * arrow + motion-trail rendering (same screen-space pipeline as IHO S-111).
+ *
+ * Detection is name-based: case-insensitive match against the u/v pair below.
+ * Extend this list if we add support for other velocity conventions (eo/no,
+ * eastward/northward, uo/vo, etc.) in future phases.
+ */
+const CURRENTS_UV_PSEUDO_ID = '__currents_uv__';
+const CURRENTS_U_NAMES = ['water_u', 'u', 'eastward_sea_water_velocity', 'uo'];
+const CURRENTS_V_NAMES = ['water_v', 'v', 'northward_sea_water_velocity', 'vo'];
+
+/**
+ * Return {u, v} parameter descriptors when the given parameter list contains
+ * a pairable set (e.g. water_u + water_v). Returns null otherwise. The
+ * returned descriptors are the actual entries from `parameters` — callers
+ * reuse their `range`, `units`, etc. for the synthetic entry.
+ * @param {Array<{id: string, name?: string, units?: string}>} parameters
+ * @returns {{u: Object, v: Object} | null}
+ */
+function _detectCurrentsPair(parameters) {
+    if (!Array.isArray(parameters) || parameters.length < 2) return null;
+    const byName = new Map();
+    for (const p of parameters) {
+        const id = (p.id || p.name || '').toLowerCase();
+        if (id) byName.set(id, p);
+    }
+    for (const u of CURRENTS_U_NAMES) {
+        for (const v of CURRENTS_V_NAMES) {
+            if (byName.has(u) && byName.has(v)) {
+                // Matched pair — return the originals in their native case.
+                return { u: byName.get(u), v: byName.get(v) };
+            }
+        }
+    }
+    return null;
+}
+
+/**
  * Oceanographic fallback ranges for parameters missing actual_range metadata
  * when the coarse extent-probe also fails. Matched by parameter name + unit
  * string — conservative physical envelopes the user can narrow via the
@@ -651,6 +693,26 @@ export class RemoteDataPanel {
     _populateParameterDropdown() {
         const sel = this._paramSection.select;
         sel.innerHTML = '<option value="">Choose parameter...</option>';
+
+        // Phase C1: surface "Currents (u, v)" pseudo-option above the
+        // component variables when both are present. The synthetic entry
+        // is stored on `this._currentsPair` so `_streamCurrentsDataset`
+        // can look up the real u/v descriptors it needs to issue the
+        // combined griddap request.
+        this._currentsPair = _detectCurrentsPair(this._parameters);
+        if (this._currentsPair) {
+            const opt = document.createElement('option');
+            opt.value = CURRENTS_UV_PSEUDO_ID;
+            const unitStr = this._currentsPair.u.units ? ` (${this._currentsPair.u.units})` : '';
+            opt.textContent = `Currents (${this._currentsPair.u.id}, ${this._currentsPair.v.id})${unitStr}`;
+            opt.title = 'Stream both components in one request; render as S-111 arrows';
+            sel.appendChild(opt);
+            const separator = document.createElement('option');
+            separator.disabled = true;
+            separator.textContent = '───────────';
+            sel.appendChild(separator);
+        }
+
         for (const p of this._parameters) {
             const opt = document.createElement('option');
             opt.value = p.id;
@@ -659,6 +721,29 @@ export class RemoteDataPanel {
             opt.title = `${p.name}${p.range ? ' [' + p.range.join(' .. ') + ']' : ''}`;
             sel.appendChild(opt);
         }
+    }
+
+    /**
+     * Build a synthetic parameter descriptor for the Currents (u, v) pseudo-
+     * option. Surface speed spans roughly 0..3 m/s in temperate seas (faster
+     * in tidal choke-points); we seed the value sub-range at [0, 3] so the
+     * Import gate doesn't stall on the "no actual_range" dead-end. The
+     * rendered colour ramp is normalised to the data's own max speed at
+     * visualise time, so this sub-range is cosmetic.
+     * @private
+     */
+    _buildCurrentsPseudoParam() {
+        if (!this._currentsPair) return null;
+        const units = this._currentsPair.u.units || 'm/s';
+        return {
+            id: CURRENTS_UV_PSEUDO_ID,
+            name: 'Currents (u, v)',
+            longName: 'Surface currents (combined u, v)',
+            units,
+            range: [0, 3],
+            dims: this._currentsPair.u.dims,
+            isPseudo: true,
+        };
     }
 
     _onParameterChanged() {
@@ -680,7 +765,12 @@ export class RemoteDataPanel {
             this._importBtn.style.display = 'none';
             return;
         }
-        this._selectedParameter = this._parameters.find((p) => p.id === id) || null;
+        // Phase C1: the "Currents (u, v)" pseudo-option has no matching entry
+        // in `this._parameters` — resolve it to the synthetic descriptor.
+        this._selectedParameter =
+            id === CURRENTS_UV_PSEUDO_ID
+                ? this._buildCurrentsPseudoParam()
+                : this._parameters.find((p) => p.id === id) || null;
         this._importBtn.style.display = 'block';
 
         // Kick the auto-probe when actual_range is missing AND we haven't
@@ -969,6 +1059,9 @@ export class RemoteDataPanel {
         const hasLat = !!this._extents.lat;
         const hasLon = !!this._extents.lon;
         if (!hasLat || !hasLon) return false;
+        // Phase C1: the (u, v) pseudo-parameter always streams as surface
+        // currents — S-111 renderer consumes one cell per surface point.
+        if (this._selectedParameter.id === CURRENTS_UV_PSEUDO_ID) return 'currents';
         return this._extents.depth ? 'volume' : 'surface';
     }
 
@@ -986,6 +1079,7 @@ export class RemoteDataPanel {
         const kind = this._isStreamable();
         if (kind === 'volume') this._importBtn.textContent = 'Stream Volume';
         else if (kind === 'surface') this._importBtn.textContent = 'Stream Surface';
+        else if (kind === 'currents') this._importBtn.textContent = 'Stream Currents';
         else this._importBtn.textContent = 'Import Dataset';
     }
 
@@ -2599,6 +2693,374 @@ export class RemoteDataPanel {
         };
     }
 
+    // ───────────────────────────────────────────────────────────────────
+    // Currents streaming (Phase C1 — paired water_u / water_v at surface)
+    // ───────────────────────────────────────────────────────────────────
+
+    /**
+     * Stream surface currents (paired u + v) and hand off to S111Renderer
+     * as animated arrows. One griddap GET per time-frame, combining both
+     * variables. Multi-frame timelines scrub via S111Renderer's native
+     * step-based animation (`layer.setStep`).
+     *
+     * Scope (C1): surface only (depth[0]), planar projection. Spherical and
+     * full-column currents are deferred to later phases.
+     * @private
+     */
+    async _streamCurrentsDataset() {
+        const APP = (typeof window !== 'undefined' && window.APP) || null;
+        if (!APP || !APP.s111Renderer) {
+            this._setStatus('S-111 renderer not available', 'error');
+            return;
+        }
+        if (this._streaming) return;
+        if (!this._currentsPair) {
+            this._setStatus('Currents pair not detected on this dataset', 'error');
+            return;
+        }
+
+        const gapCheck = this._validateTimeRangeForStream();
+        if (!gapCheck.ok) {
+            PrismDialog.showWarning('Time Range in Gap', gapCheck.reason);
+            this._setStatus('Stream aborted — time range in gap', 'error');
+            return;
+        }
+
+        this._streaming = true;
+        this._showStreamingUI(true);
+
+        const datasetId = this._selectedDataset.id;
+        const serverUrl = this._selectedServer;
+        const ev = this._extentValues || {};
+        const lat = ev.lat || this._extents.lat;
+        const lon = ev.lon || this._extents.lon;
+        const uName = this._currentsPair.u.id;
+        const vName = this._currentsPair.v.id;
+
+        const loader = new ERDDAPStreamLoader();
+        this._streamLoader = loader;
+
+        try {
+            // Surface depth: use depth[0] when the dataset has a depth axis.
+            // 2D-native datasets (no depth extent) pass `null` so the URL
+            // builder omits the bracket.
+            let surfaceDepth = null;
+            if (this._extents.depth) {
+                const depthValues = await this._getDepthCoord(datasetId, loader);
+                surfaceDepth = Number.isFinite(depthValues?.[0]) ? depthValues[0] : null;
+            }
+
+            const timeFrames = await this._resolveTimeFrameList(loader, serverUrl, datasetId);
+            const frameCount = timeFrames.length;
+            this._setStatus(`Streaming ${frameCount} currents frame(s)...`, 'info');
+
+            const axes = this._canonicalInfo?.axes || {};
+            const latAscending = axes.lat ? axes.lat.ascending : true;
+            const lonAscending = axes.lon ? axes.lon.ascending : true;
+
+            let sharedProgress = 0;
+            const updateProgress = () => {
+                const pct = Math.round((sharedProgress / Math.max(1, frameCount)) * 100);
+                this._progressBar.style.width = `${pct}%`;
+                this._setStatus(`Streaming ${sharedProgress}/${frameCount} currents frames...`, 'info');
+            };
+
+            const tasks = timeFrames.map((tf) => async () => {
+                let frame = null;
+                await loader.streamCurrentsSurface({
+                    serverUrl,
+                    datasetId,
+                    variables: [uName, vName],
+                    timeISO: tf.iso,
+                    surfaceDepth,
+                    latMin: lat.min,
+                    latMax: lat.max,
+                    lonMin: lon.min,
+                    lonMax: lon.max,
+                    latStride: this._strides.lat,
+                    lonStride: this._strides.lon,
+                    latAscending,
+                    lonAscending,
+                    onFrameReady: (parsed) => {
+                        frame = { ...parsed, timeMs: tf.ms, timeISO: tf.iso };
+                    },
+                });
+                sharedProgress++;
+                updateProgress();
+                return frame;
+            });
+
+            const concurrency = this._concurrentFrameRequests || 3;
+            const sharedSignal = loader._ensureController().signal;
+            const results = await runWithConcurrency(tasks, concurrency, sharedSignal);
+
+            const completed = [];
+            for (const r of results) {
+                if (!r) continue;
+                if (r.error) throw r.error;
+                completed.push(r);
+            }
+            completed.sort((a, b) => (a.timeMs || 0) - (b.timeMs || 0));
+
+            if (!completed.length) {
+                this._setStatus('Stream cancelled', 'info');
+                return;
+            }
+
+            this._finalizeCurrentsStream(completed, { latAscending });
+            this._setStatus(`Currents stream complete: ${this._selectedDataset.title}`, 'success');
+        } catch (err) {
+            if (err.name === 'AbortError') {
+                this._setStatus('Stream cancelled', 'info');
+            } else if (err.budgetBytes && err.estimatedBytes) {
+                this._setStatus('Stream aborted — extent too large', 'error');
+                PrismDialog.showWarning('Currents Subset Too Large', err.message);
+            } else {
+                log.error('Currents stream failed:', err);
+                this._setStatus(`Stream failed: ${err.message}`, 'error');
+                PrismDialog.showError(
+                    'ERDDAP Stream Error',
+                    err.message || 'Stream failed with an unknown error.',
+                    this._formatErrorDetails(err)
+                );
+            }
+        } finally {
+            this._streaming = false;
+            this._streamLoader = null;
+            this._showStreamingUI(false);
+        }
+    }
+
+    /**
+     * Assemble a multi-frame currents stream into the speed/direction
+     * arrays S111Renderer consumes, build a Dataset of dataSpec
+     * S111_CURRENT under the "Remote Streams" group, and wire the
+     * timeline adapter. The arrow mesh lives in APP.s111Renderer.layers
+     * alongside any IHO S-111 layers; the Dataset owns a minimal
+     * tier/period/layer hierarchy pointing at its own layerIndex so the
+     * Outliner can render sub-nodes and visibility toggles.
+     *
+     * Coordinate pipeline: lat rows may arrive ascending (NCOM/HYCOM) or
+     * descending. S111Renderer expects lats[0..nLat-1] to be ascending
+     * (south-to-north), so we flip rows when the server emits ascending —
+     * wait, S111Renderer itself builds lats from `south + (r/…)*(north-south)`
+     * so row 0 is south. Ascending-source rows line up without a flip; we
+     * pass `south = min(lat)`, `north = max(lat)` and the per-cell arrays
+     * in server-native row order. When the source is descending, we flip
+     * u/v rows once here so the emitted arrays match the "row 0 = south"
+     * convention S111Renderer assumes.
+     * @param {Array<Object>} frames
+     * @param {{latAscending: boolean}} opts
+     * @private
+     */
+    _finalizeCurrentsStream(frames, opts) {
+        const APP = window.APP;
+        const s111Renderer = APP?.s111Renderer;
+        if (!s111Renderer || !frames?.length) return;
+
+        const param = this._selectedParameter;
+        const ds = this._selectedDataset;
+        const frame0 = frames[0];
+        const { nLat, nLon, lats, lons } = frame0;
+        const cellCount = nLat * nLon;
+        const steps = frames.length;
+
+        const speedAll = new Float32Array(cellCount * steps);
+        const dirAll = new Float32Array(cellCount * steps);
+        let maxSpeed = 0;
+
+        // Row flip: S111Renderer computes lat[r] = south + r * dLat — so its
+        // "row 0" is the southernmost latitude. NCOM returns lat rows
+        // ascending (row 0 = south), matching directly. A descending source
+        // has row 0 = north, so we reverse per-row when latAscending===false.
+        const flipRows = !opts?.latAscending;
+
+        for (let f = 0; f < steps; f++) {
+            const fr = frames[f];
+            const u = fr.u;
+            const v = fr.v;
+            const baseOut = f * cellCount;
+            for (let r = 0; r < nLat; r++) {
+                const srcRow = flipRows ? nLat - 1 - r : r;
+                for (let c = 0; c < nLon; c++) {
+                    const srcIdx = srcRow * nLon + c;
+                    const uu = u[srcIdx];
+                    const vv = v[srcIdx];
+                    let spd, dir;
+                    if (!Number.isFinite(uu) || !Number.isFinite(vv) || (uu === 0 && vv === 0)) {
+                        spd = 0;
+                        dir = 0;
+                    } else {
+                        spd = Math.hypot(uu, vv);
+                        // Compass bearing (flow-to, north-clockwise) in degrees.
+                        // atan2(u, v): u=east, v=north → radians from north clockwise.
+                        let d = (Math.atan2(uu, vv) * 180) / Math.PI;
+                        if (d < 0) d += 360;
+                        dir = d;
+                        if (spd > maxSpeed) maxSpeed = spd;
+                    }
+                    const dstIdx = baseOut + r * nLon + c;
+                    speedAll[dstIdx] = spd;
+                    dirAll[dstIdx] = dir;
+                }
+            }
+        }
+
+        // Bounds: lats arrive in server-native order; derive min/max regardless.
+        const latMin = Math.min(lats[0], lats[nLat - 1]);
+        const latMax = Math.max(lats[0], lats[nLat - 1]);
+        const lonMin = Math.min(lons[0], lons[nLon - 1]);
+        const lonMax = Math.max(lons[0], lons[nLon - 1]);
+
+        const firstMs = frames[0].timeMs;
+        const lastMs = frames[steps - 1].timeMs;
+        const intervalSeconds = steps > 1 ? Math.max(1, Math.round((lastMs - firstMs) / 1000 / (steps - 1))) : 3600;
+        const firstISOCompact = new Date(firstMs).toISOString().replace(/[-:]/g, '').replace(/\..+$/, '');
+        const lastISOCompact = new Date(lastMs).toISOString().replace(/[-:]/g, '').replace(/\..+$/, '');
+
+        // Build a region label from the extent bounds (e.g. "30N-36N_28E-37E").
+        const regionLabel =
+            `${Math.abs(latMin).toFixed(1)}${latMin >= 0 ? 'N' : 'S'}-` +
+            `${Math.abs(latMax).toFixed(1)}${latMax >= 0 ? 'N' : 'S'}_` +
+            `${Math.abs(lonMin).toFixed(1)}${lonMin >= 0 ? 'E' : 'W'}-` +
+            `${Math.abs(lonMax).toFixed(1)}${lonMax >= 0 ? 'E' : 'W'}`;
+        const sourceName = `${ds.id}_${regionLabel}`;
+
+        // Hand off to S111Renderer. `visualize()` pushes one layer (with N
+        // steps) onto renderer._layers and defaults the mesh to invisible —
+        // we flip it true since Remote Streams is always user-initiated.
+        const layerIndexBefore = s111Renderer.layers.length;
+        s111Renderer.visualize(
+            {
+                grid: { nLon, nLat },
+                time: {
+                    steps,
+                    first: firstISOCompact,
+                    last: lastISOCompact,
+                    intervalSeconds,
+                },
+                bounds: { west: lonMin, east: lonMax, south: latMin, north: latMax },
+                speed: { max: maxSpeed || 1 },
+                // S-111 renderer's no-data gate: `spd <= noData + 1 ||
+                // spd < 0.01`. IHO sentinels are -9999; passing 0 here would
+                // filter every speed < 1 m/s. Use -9999 so only true
+                // zero-magnitude cells (u = v = 0) fall through the
+                // `spd < 0.01` path — matching IHO semantics.
+                noDataValue: -9999,
+            },
+            speedAll,
+            dirAll,
+            sourceName
+        );
+        const newLayer = s111Renderer.layers[layerIndexBefore];
+        if (newLayer) newLayer.mesh.visible = true;
+
+        // Minimal hierarchy so OutlinerPanel renders a sub-tree for this
+        // dataset (same code path as IHO S-111). One tier → one period →
+        // one layer, keyed by layerIndex so visibility toggles land on
+        // the right mesh via the s111:visibility:changed handler.
+        const tierKey = 'currents';
+        const periodKey = 'stream';
+        const timePeriodLabel =
+            new Date(firstMs).toISOString().slice(0, 10) + ' → ' + new Date(lastMs).toISOString().slice(0, 10);
+        const datasetName = `${ds.title || ds.id} — Currents (${regionLabel})`;
+
+        const currentsDs = new Dataset({
+            name: datasetName,
+            dataSpec: DataSpec.S111_CURRENT,
+            dataSource: {
+                type: 'erddap-stream-currents',
+                path: `${this._selectedServer}/griddap/${ds.id}`,
+                format: 'erddap',
+                serverUrl: this._selectedServer,
+                datasetId: ds.id,
+                parameter: CURRENTS_UV_PSEUDO_ID,
+                variables: [this._currentsPair.u.id, this._currentsPair.v.id],
+                extents: this._extentValues || {},
+                strides: { ...this._strides },
+            },
+            dataMetadata: {
+                group: 'Remote Streams',
+                description: `Streamed currents from ${this._selectedServer}`,
+                bounds: { lon: [lonMin, lonMax], lat: [latMin, latMax] },
+                unit: param.units || 'm/s',
+                remoteQuery: this._buildRemoteQuery(),
+            },
+            visualization: { visible: true, projection: 'planar' },
+            s111Metadata: {
+                hierarchy: {
+                    [tierKey]: {
+                        label: 'Currents',
+                        periods: {
+                            [periodKey]: {
+                                label: timePeriodLabel,
+                                year: new Date(firstMs).getUTCFullYear().toString(),
+                                org: 'Stream',
+                                layers: [
+                                    {
+                                        layerIndex: newLayer?.layerIndex ?? layerIndexBefore,
+                                        name: sourceName,
+                                        areaCode: regionLabel,
+                                        visible: true,
+                                    },
+                                ],
+                            },
+                        },
+                    },
+                },
+                timeRange: { min: firstMs, max: lastMs },
+                layerCount: 1,
+                year: new Date(firstMs).getUTCFullYear().toString(),
+                org: 'Stream',
+            },
+        });
+
+        if (APP.projectManager) {
+            APP.projectManager.addDataset(currentsDs);
+        }
+
+        // Track the streamed currents dataset on APP for cross-module access
+        // (visibility handler, timeline sync). Multiple concurrent streams
+        // can coexist — keep them in a Set.
+        if (!APP._streamedCurrentsDatasetIds) {
+            APP._streamedCurrentsDatasetIds = new Set();
+        }
+        APP._streamedCurrentsDatasetIds.add(currentsDs.id);
+
+        // Timeline: register the S-111 adapter with TimelineAnimator if it
+        // isn't already (IHO S-111 auto-load does this on finalize, but a
+        // session with no IHO data reaches here without it). The adapter
+        // scrubs ALL visible S-111 layers, so one registration covers both
+        // IHO + streamed currents.
+        if (APP.timelineAnimator && !APP._s111TimelineAdapter) {
+            APP._s111TimelineAdapter = s111Renderer._createTimelineAdapter();
+            APP.timelineAnimator.registerRenderer(APP._s111TimelineAdapter);
+        }
+        if (APP.timelinePanel && steps > 1) {
+            APP.timelinePanel.setTimeRange({ min: firstMs, max: lastMs });
+            APP.timelinePanel.setTitle(`Timeline: Currents — ${datasetName}`);
+            APP.timelinePanel.show();
+        }
+
+        // Activate the new dataset (fires ACTIVE_DATASET_CHANGED → go-to bar,
+        // gradient sync, etc.). Per-dataset volumetric texture swap doesn't
+        // apply here because S111_CURRENT has no volumetric slot.
+        if (APP.projectManager?.setActiveDataset) {
+            APP.projectManager.setActiveDataset(currentsDs.id);
+        }
+
+        // Bring arrows into the current viewport — viewport may have moved
+        // since visualize() first ran refreshScale() with stale bounds.
+        s111Renderer.updatePositions();
+
+        eventBus.emit(RemoteDataEvents.DATASET_IMPORTED, { dataset: currentsDs, schema: null });
+        if (this.onImport) this.onImport(currentsDs, null);
+
+        log.info(
+            `Currents stream complete: ${steps} frames, ${nLat}×${nLon} grid, maxSpeed=${maxSpeed.toFixed(2)} m/s`
+        );
+    }
+
     /**
      * Resolve the list of timestamps to stream from the user's time pickers.
      *
@@ -3611,6 +4073,10 @@ export class RemoteDataPanel {
             this._streamVolumeDataset();
             return;
         }
+        if (streamKind === 'currents') {
+            void this._streamCurrentsDataset();
+            return;
+        }
         // Future: streamKind === 'surface' would call _streamSurfaceDataset()
 
         const info = this._adapter.getLastDatasetInfo ? this._adapter.getLastDatasetInfo() : null;
@@ -3729,6 +4195,10 @@ export class RemoteDataPanel {
             this._paramSection.select.disabled = true;
             this._selectedParameter = null;
             this._parameters = [];
+            // Phase C1: detected currents pair belongs to the dropped
+            // parameter list. Clear it so the next dataset's lookup isn't
+            // polluted by stale u/v descriptors from a prior dataset.
+            this._currentsPair = null;
         }
         // Always reset extents + time + import from parameter level down
         this._extentsContainer.innerHTML = '';

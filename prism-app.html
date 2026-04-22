@@ -243,12 +243,12 @@
             "./src/ui/TooltipDispatcher.js":                 "./src/ui/TooltipDispatcher.js?v=1",
             "./src/ui/providers/TrackingTooltipProvider.js": "./src/ui/providers/TrackingTooltipProvider.js?v=1",
             "./src/ui/providers/S111TooltipProvider.js":     "./src/ui/providers/S111TooltipProvider.js?v=1",
-            "./src/ui/panels/RemoteDataPanel.js":            "./src/ui/panels/RemoteDataPanel.js?v=20",
+            "./src/ui/panels/RemoteDataPanel.js":            "./src/ui/panels/RemoteDataPanel.js?v=21",
             "./src/data/adapters/ProtocolAdapter.js":        "./src/data/adapters/ProtocolAdapter.js?v=1",
             "./src/data/adapters/ERDDAPAdapter.js":          "./src/data/adapters/ERDDAPAdapter.js?v=2",
             "./src/data/adapters/ERDDAPCanonicalInfo.js":    "./src/data/adapters/ERDDAPCanonicalInfo.js?v=2",
             "./src/data/loaders/ERDDAPLoader.js":            "./src/data/loaders/ERDDAPLoader.js?v=2",
-            "./src/data/loaders/ERDDAPStreamLoader.js":      "./src/data/loaders/ERDDAPStreamLoader.js?v=8",
+            "./src/data/loaders/ERDDAPStreamLoader.js":      "./src/data/loaders/ERDDAPStreamLoader.js?v=9",
             "./src/data/cache/ERDDAPResponseCache.js":       "./src/data/cache/ERDDAPResponseCache.js?v=1",
             "./src/rendering/renderers/S111Renderer.js":      "./src/rendering/renderers/S111Renderer.js?v=2",
             "./src/rendering/renderers/CoastlineRenderer.js":       "./src/rendering/renderers/CoastlineRenderer.js?v=2",
@@ -969,6 +969,16 @@
                 const sm = tsRenderer.stations[datasetId].meta;
                 const lon = sm.station.lon, lat = sm.station.lat;
                 return { label: sm.station.name, bounds: { west: lon - 1, east: lon + 1, south: lat - 1, north: lat + 1 } };
+            }
+            // Streamed currents (Phase C1) — any S111_CURRENT dataset that
+            // isn't the IHO auto-load. Bounds come from the stored
+            // dataMetadata.bounds set at finalize time; we can't scan the
+            // renderer's layers array because it's shared with the IHO set.
+            const ds = projectManager.getDataset(datasetId);
+            if (ds?.dataSpec === DataSpec.S111_CURRENT && ds.dataMetadata?.bounds?.lon && ds.dataMetadata?.bounds?.lat) {
+                const [west, east] = ds.dataMetadata.bounds.lon;
+                const [south, north] = ds.dataMetadata.bounds.lat;
+                return { label: ds.name, bounds: { west, east, south, north } };
             }
             // Datasets without specific geo bounds (volume, coastlines, DEM) → null
             return null;
@@ -1936,11 +1946,23 @@
                 return;
             }
 
-            // S-111 Surface Currents
+            // S-111 Surface Currents — IHO auto-load (canonical tiered title)
             if (dataset.id === APP.s111DatasetId) {
                 const tr = dataset.s111Metadata?.timeRange;
                 if (tr?.max > 0) APP.timelinePanel.setTimeRange(tr);
                 s111Renderer.setTimelineTitle();
+                APP.timelinePanel.show();
+                if (s111Slider) s111Slider.style.display = 'flex';
+                return;
+            }
+
+            // Streamed currents (Phase C1) — any S111_CURRENT dataset that
+            // isn't the IHO auto-load. Uses a simpler title (no tier walk)
+            // since the hierarchy is a single synthetic tier/period.
+            if (dataset.dataSpec === DataSpec.S111_CURRENT) {
+                const tr = dataset.s111Metadata?.timeRange;
+                if (tr?.max > 0) APP.timelinePanel.setTimeRange(tr);
+                APP.timelinePanel.setTitle(`Timeline: Currents — ${dataset.name}`);
                 APP.timelinePanel.show();
                 if (s111Slider) s111Slider.style.display = 'flex';
                 return;
@@ -4361,40 +4383,49 @@
                     log.info('Yelkouan Tracking visibility changed:', visible);
                 }
 
-                // Handle S-111 Surface Current visibility
-                if (datasetId === APP.s111DatasetId && s111Renderer.layers.length > 0) {
-                    if (visible) {
-                        // Re-show: respect per-layer visibility flags from hierarchy
-                        const ds = projectManager.getDataset(APP.s111DatasetId);
-                        const hier = ds?.s111Metadata?.hierarchy;
-                        if (hier) {
-                            for (const tk in hier) {
-                                for (const pk in hier[tk].periods) {
-                                    for (const li of hier[tk].periods[pk].layers) {
-                                        const layer = s111Renderer.layers[li.layerIndex];
-                                        if (layer) layer.mesh.visible = li.visible !== false;
-                                    }
+                // Handle S-111 Surface Current visibility — for BOTH the
+                // legacy IHO S-111 auto-load and streamed currents datasets
+                // (Phase C1, group 'Remote Streams'). The hierarchy-scoped
+                // walk lets a toggle land only on the target dataset's
+                // layers, so a streamed dataset can be hidden without
+                // affecting the IHO layers (and vice versa).
+                const s111Ds = (volDs?.dataSpec === DataSpec.S111_CURRENT) ? volDs : null;
+                if (s111Ds && s111Renderer.layers.length > 0) {
+                    const hier = s111Ds.s111Metadata?.hierarchy;
+                    if (hier) {
+                        for (const tk in hier) {
+                            for (const pk in hier[tk].periods) {
+                                for (const li of hier[tk].periods[pk].layers) {
+                                    const layer = s111Renderer.layers[li.layerIndex];
+                                    if (!layer) continue;
+                                    if (visible) layer.mesh.visible = li.visible !== false;
+                                    else layer.mesh.visible = false;
                                 }
                             }
                         }
-                    } else {
-                        for (const layer of s111Renderer.layers) layer.mesh.visible = false;
+                    } else if (datasetId === APP.s111DatasetId) {
+                        // Legacy defensive path (IHO with null hierarchy).
+                        if (!visible) for (const layer of s111Renderer.layers) layer.mesh.visible = false;
                     }
-                    // Show/hide timeline panel based on S-111 visibility
+                    // Show/hide timeline panel based on visibility. For the
+                    // IHO dataset, reuse the tiered title helper; streamed
+                    // datasets get a simpler dataset-name title.
                     if (APP.timelinePanel) {
                         if (visible) {
-                            const ds = projectManager.getDataset(APP.s111DatasetId);
-                            if (ds?.s111Metadata?.timeRange?.max > 0) {
-                                APP.timelinePanel.setTimeRange(ds.s111Metadata.timeRange);
+                            const tr = s111Ds.s111Metadata?.timeRange;
+                            if (tr?.max > 0) APP.timelinePanel.setTimeRange(tr);
+                            if (datasetId === APP.s111DatasetId) {
+                                s111Renderer.setTimelineTitle();
+                            } else {
+                                APP.timelinePanel.setTitle(`Timeline: Currents — ${s111Ds.name}`);
                             }
-                            s111Renderer.setTimelineTitle();
                             APP.timelinePanel.show();
                         } else {
                             APP.timelinePanel.setTitle('Timeline');
                             APP.timelinePanel.hide();
                         }
                     }
-                    log.info('S-111 visibility changed:', visible);
+                    log.info(`S-111 visibility changed (${s111Ds.name}):`, visible);
                 }
 
                 // Handle S-102 Bathymetry visibility — swap planar/sphere meshes per projection.

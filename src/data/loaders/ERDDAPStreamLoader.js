@@ -403,6 +403,53 @@ export class ERDDAPStreamLoader {
         return _encodeGriddapBrackets(`${base}/griddap/${datasetId}.json?${variable}${t}${d}${lat}${lon}`);
     }
 
+    /**
+     * Build a griddap URL for multiple variables at a single depth level (the
+     * surface, typically) — used by the Currents stream path, which fetches
+     * water_u + water_v in ONE request per time-frame instead of two
+     * back-to-back GETs.
+     *
+     * Each variable gets its own full bracket list (griddap's multi-variable
+     * syntax doesn't share brackets across variables):
+     *   .json?water_u[t][d][lat][lon],water_v[t][d][lat][lon]
+     *
+     * @param {Object} args
+     * @param {string[]} args.variables - e.g. ['water_u', 'water_v']
+     * @param {number} args.surfaceDepth - the exact depth value to pin
+     *   (typically `depthValues[0]`). If omitted / null, the URL omits the
+     *   depth bracket entirely for 2D-native datasets.
+     * @returns {string}
+     */
+    buildCurrentsSurfaceUrl({
+        serverUrl,
+        datasetId,
+        variables,
+        timeISO,
+        surfaceDepth,
+        latMin,
+        latMax,
+        lonMin,
+        lonMax,
+        latStride,
+        lonStride,
+        latAscending = true,
+        lonAscending = true,
+    }) {
+        const base = serverUrl.replace(/\/$/, '');
+        const t = `[(${timeISO}):1:(${timeISO})]`;
+        const d =
+            surfaceDepth === undefined || surfaceDepth === null
+                ? ''
+                : `[(${surfaceDepth}):1:(${surfaceDepth})]`;
+        const [latStart, latEnd] = latAscending ? [latMin, latMax] : [latMax, latMin];
+        const [lonStart, lonEnd] = lonAscending ? [lonMin, lonMax] : [lonMax, lonMin];
+        const lat = `[(${latStart}):${latStride}:(${latEnd})]`;
+        const lon = `[(${lonStart}):${lonStride}:(${lonEnd})]`;
+        const brackets = t + d + lat + lon;
+        const varQuery = variables.map((v) => `${v}${brackets}`).join(',');
+        return _encodeGriddapBrackets(`${base}/griddap/${datasetId}.json?${varQuery}`);
+    }
+
     // ───────────────────────────────────────────────────────────────────
     // Streaming: one fetch per whole-volume frame (S9)
     // ───────────────────────────────────────────────────────────────────
@@ -584,6 +631,131 @@ export class ERDDAPStreamLoader {
         }
 
         return { slicesCompleted: 1, totalSlices: 1, aborted: false, bytes, fromCache };
+    }
+
+    // ───────────────────────────────────────────────────────────────────
+    // Currents (paired u+v) — single GET per time-frame, surface only
+    // ───────────────────────────────────────────────────────────────────
+
+    /**
+     * Stream ONE time-frame of paired currents (water_u + water_v) at a
+     * single depth level. Emits both component grids via `onFrameReady` —
+     * downstream code converts to (speed, direction) and hands off to
+     * S111Renderer. Shares the loader's throttle + cache with temp/sal
+     * streaming so a Currents-then-Temp re-stream of the same subset is a
+     * cache hit.
+     *
+     * Size budget: per-variable surface slab is `nLat × nLon × 4 B`; the
+     * combined (u, v) response is roughly 2× that. We pre-gate against
+     * MAX_RESPONSE_BYTES to refuse pathologically-large whole-world queries
+     * before the GET fires.
+     *
+     * @param {Object} args
+     * @param {string[]} args.variables            - e.g. ['water_u', 'water_v']
+     * @param {number | null} args.surfaceDepth   - depth value to pin, or null for 2D-native
+     * @param {Function} [args.onFrameReady]       - ({u, v, lats, lons, nLat, nLon}) => void
+     * @param {Function} [args.onProgress]         - (completed, total, message) => void
+     * @returns {Promise<{aborted: boolean, bytes: number, fromCache?: boolean}>}
+     */
+    async streamCurrentsSurface({
+        serverUrl,
+        datasetId,
+        variables,
+        timeISO,
+        surfaceDepth,
+        latMin,
+        latMax,
+        lonMin,
+        lonMax,
+        latStride,
+        lonStride,
+        latAscending = true,
+        lonAscending = true,
+        onFrameReady,
+        onProgress,
+    }) {
+        // Share the loader's active controller with any sibling streams
+        // (runWithConcurrency fires N of these in parallel per timeline).
+        const ctrl = this._ensureController();
+        const signal = ctrl.signal;
+
+        if (!Array.isArray(variables) || variables.length < 2) {
+            throw new Error('streamCurrentsSurface(): need at least 2 variables (u, v)');
+        }
+
+        const estLatCount = Math.max(1, Math.floor(Math.abs(latMax - latMin) * 8));
+        const estLonCount = Math.max(1, Math.floor(Math.abs(lonMax - lonMin) * 8));
+        // 2 variables × Float32 at a single depth level.
+        const estBytes = estLatCount * estLonCount * variables.length * 4;
+        if (estBytes > MAX_RESPONSE_BYTES) {
+            const mb = (estBytes / (1024 * 1024)).toFixed(1);
+            const budgetMb = (MAX_RESPONSE_BYTES / (1024 * 1024)).toFixed(0);
+            throw this._enrichError(
+                new Error(
+                    `Currents subset too large: ~${mb} MB exceeds the ${budgetMb} MB single-request budget. ` +
+                        `Narrow the geographic extent, or increase the stride, and try again.`,
+                ),
+                { estimatedBytes: estBytes, budgetBytes: MAX_RESPONSE_BYTES },
+            );
+        }
+
+        const url = this.buildCurrentsSurfaceUrl({
+            serverUrl,
+            datasetId,
+            variables,
+            timeISO,
+            surfaceDepth,
+            latMin,
+            latMax,
+            lonMin,
+            lonMax,
+            latStride,
+            lonStride,
+            latAscending,
+            lonAscending,
+        });
+
+        onProgress?.(0, 1, 'Requesting currents (u, v)...');
+
+        let response;
+        try {
+            response = await this._fetchWithRetry(url, signal);
+        } catch (err) {
+            if (err.name === 'AbortError') {
+                return { aborted: true, bytes: 0 };
+            }
+            throw err;
+        }
+        const fromCache = response.statusText === 'OK (cache)';
+
+        let json;
+        try {
+            json = await response.json();
+        } catch (err) {
+            throw this._enrichError(new Error(`Currents: invalid JSON — ${err.message}`), { url });
+        }
+
+        let parsed;
+        try {
+            parsed = this._parseCurrentsSurface(json, variables);
+        } catch (err) {
+            const snippet = JSON.stringify(json).slice(0, 500);
+            throw this._enrichError(err, { url, responseBody: snippet });
+        }
+
+        onFrameReady?.(parsed);
+        const bytes = parsed.u.byteLength + parsed.v.byteLength;
+        onProgress?.(1, 1, `Received ${(bytes / 1024).toFixed(0)} KB`);
+
+        if (!signal.aborted && !fromCache) {
+            try {
+                await this._sleep(this.requestDelayMs, signal);
+            } catch (err) {
+                if (err.name !== 'AbortError') throw err;
+            }
+        }
+
+        return { aborted: false, bytes, fromCache };
     }
 
     // ───────────────────────────────────────────────────────────────────
@@ -961,6 +1133,64 @@ export class ERDDAPStreamLoader {
         }
 
         return { values, depths, lats, lons, nDepth, nLat, nLon };
+    }
+
+    /**
+     * Parse a paired (u, v) currents griddap response at a single time/depth
+     * into two flat Float32Arrays in `[row * nLon + col]` layout. Row 0 is
+     * the first latitude the server emitted (native storage order); callers
+     * handle ascending-vs-descending flips as needed for rendering. NaN/fill
+     * cells become 0 — the S-111 renderer treats 0-magnitude cells as
+     * no-data.
+     *
+     * Expected columnNames: `[time, (depth,) latitude, longitude, water_u,
+     * water_v]` — depth is optional for 2D-native datasets.
+     *
+     * @private
+     */
+    _parseCurrentsSurface(json, variables) {
+        const table = json?.table;
+        if (!table || !Array.isArray(table.rows) || !Array.isArray(table.columnNames)) {
+            throw new Error('Invalid griddap JSON: missing table.rows or table.columnNames');
+        }
+        const cols = table.columnNames;
+        const idxLat = this._findColumn(cols, ['latitude', 'lat', 'y']);
+        const idxLon = this._findColumn(cols, ['longitude', 'lon', 'x']);
+        const idxU = cols.indexOf(variables[0]);
+        const idxV = cols.indexOf(variables[1]);
+        if (idxLat === -1 || idxLon === -1 || idxU === -1 || idxV === -1) {
+            throw new Error(
+                `Missing columns in [${cols.join(',')}]; need latitude, longitude, ${variables.join(', ')}`,
+            );
+        }
+
+        const latMap = new Map();
+        const lonMap = new Map();
+        for (const row of table.rows) {
+            const la = Number(row[idxLat]);
+            const lo = Number(row[idxLon]);
+            if (!latMap.has(la)) latMap.set(la, latMap.size);
+            if (!lonMap.has(lo)) lonMap.set(lo, lonMap.size);
+        }
+        const lats = [...latMap.keys()];
+        const lons = [...lonMap.keys()];
+        const nLat = lats.length;
+        const nLon = lons.length;
+
+        const uArr = new Float32Array(nLat * nLon);
+        const vArr = new Float32Array(nLat * nLon);
+        for (const row of table.rows) {
+            const la = Number(row[idxLat]);
+            const lo = Number(row[idxLon]);
+            const uv = Number(row[idxU]);
+            const vv = Number(row[idxV]);
+            const yi = latMap.get(la);
+            const xi = lonMap.get(lo);
+            uArr[yi * nLon + xi] = Number.isFinite(uv) ? uv : 0;
+            vArr[yi * nLon + xi] = Number.isFinite(vv) ? vv : 0;
+        }
+
+        return { u: uArr, v: vArr, lats, lons, nLat, nLon };
     }
 
     _findColumn(cols, candidates) {
