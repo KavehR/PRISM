@@ -63,11 +63,20 @@ export class S111ParticleLayer {
 
         this.particleCount = Math.max(100, options.particleCount || 1500);
         this.trailLength = Math.max(2, options.trailLength || 8);
-        // Simulated ocean-time advected per frame. Defaults to 1h — slow
-        // enough that 0.3 m/s currents show detectable motion on a typical
-        // ROI (~1 km / frame → ~0.1% of a 1000 km viewport), fast enough
-        // that eddies become visible within a few seconds of real time.
-        this.dt = options.dt || 3600;
+        // Simulated ocean-time advected per frame. Auto-scaled so an 8-step
+        // trail at the layer's peak speed spans roughly 15 % of the smaller
+        // bounds dimension — otherwise S-111 tiles (~20 km, ~3 m/s peaks)
+        // produce streaks that cross the grid every 2–3 frames while slow
+        // NCOM regions (~100 km, ~0.5 m/s) look frozen. Clamp to [60, 3600]s.
+        const boundsSpanM = Math.min(
+            (this._bounds.east - this._bounds.west) *
+                M_PER_DEGREE_LAT *
+                Math.cos((this._bounds.south + this._bounds.north) * 0.5 * _DEG),
+            (this._bounds.north - this._bounds.south) * M_PER_DEGREE_LAT
+        );
+        const meanSpeedEst = Math.max(0.05, (this._maxSpeed || 1) * 0.5);
+        const autoDt = (0.15 * boundsSpanM) / (this.trailLength * meanSpeedEst);
+        this.dt = options.dt || Math.max(60, Math.min(3600, autoDt));
 
         this._positions = null; // lon, lat per particle
         this._ages = null;
@@ -223,18 +232,25 @@ export class S111ParticleLayer {
     setParticleCount(n) {
         const clamped = Math.max(100, Math.min(20000, Math.floor(n)));
         if (clamped === this.particleCount) return;
+        // _init seeds the new mesh `visible = false`; capture the old mesh
+        // intent so a density/trail drag keeps particles on-screen instead
+        // of blanking until the parent re-applies visibility.
+        const wasVisible = !!this._mesh?.visible;
         this.particleCount = clamped;
         this._disposeMesh();
         this._init();
+        if (this._mesh) this._mesh.visible = wasVisible;
     }
 
     /** Swap trail length. Reinitialises state. */
     setTrailLength(n) {
         const clamped = Math.max(2, Math.min(40, Math.floor(n)));
         if (clamped === this.trailLength) return;
+        const wasVisible = !!this._mesh?.visible;
         this.trailLength = clamped;
         this._disposeMesh();
         this._init();
+        if (this._mesh) this._mesh.visible = wasVisible;
     }
 
     /** Parent controls mesh visibility to mirror user + mode intent. */
