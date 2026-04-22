@@ -250,7 +250,8 @@
             "./src/data/loaders/ERDDAPLoader.js":            "./src/data/loaders/ERDDAPLoader.js?v=2",
             "./src/data/loaders/ERDDAPStreamLoader.js":      "./src/data/loaders/ERDDAPStreamLoader.js?v=9",
             "./src/data/cache/ERDDAPResponseCache.js":       "./src/data/cache/ERDDAPResponseCache.js?v=1",
-            "./src/rendering/renderers/S111Renderer.js":      "./src/rendering/renderers/S111Renderer.js?v=3",
+            "./src/rendering/renderers/S111Renderer.js":      "./src/rendering/renderers/S111Renderer.js?v=4",
+            "./src/rendering/renderers/S111ParticleLayer.js": "./src/rendering/renderers/S111ParticleLayer.js?v=1",
             "./src/rendering/renderers/CoastlineRenderer.js":       "./src/rendering/renderers/CoastlineRenderer.js?v=2",
             "./src/rendering/renderers/CoastlineTileRenderer.js":   "./src/rendering/renderers/CoastlineTileRenderer.js?v=2",
             "./src/ui/components/MenuBar.js":                  "./src/ui/components/MenuBar.js?v=2"
@@ -1901,6 +1902,76 @@
         APP._ensureS111TrailSlider = _ensureS111TrailSlider;
 
         /**
+         * Lazily create the S-111 "Particles" toggle + density/trail sliders
+         * in the timeline header. Activates particle flow mode (S111Renderer
+         * hides arrow meshes, advects a per-layer particle system each frame)
+         * as an alternative to the default arrow rendering. Idempotent.
+         *
+         * Density range: 200–5000 particles per layer; default 1500.
+         * Trail length: 2–20 segments; default 8.
+         * @returns {HTMLDivElement|null}
+         */
+        function _ensureS111ParticleToggle() {
+            if (!APP.timelinePanel) return null;
+            let container = document.getElementById('s111-particle-toggle');
+            if (container) return container;
+            container = document.createElement('div');
+            container.id = 's111-particle-toggle';
+            container.style.cssText = 'display:flex;align-items:center;gap:8px;margin-left:12px;';
+            container.innerHTML = `
+                <label style="display:flex;align-items:center;gap:4px;cursor:pointer;color:#aaa;font-size:11px;white-space:nowrap;">
+                    <input type="checkbox" class="particle-cb" style="accent-color:#4fc3f7;cursor:pointer;width:14px;height:14px;">
+                    Particles
+                </label>
+                <span class="particle-sliders" style="display:none;align-items:center;gap:10px;">
+                    <span style="display:flex;align-items:center;gap:4px;">
+                        <span style="color:#888;font-size:11px;white-space:nowrap;">Density</span>
+                        <input type="range" class="density-slider" min="200" max="5000" value="1500" step="100"
+                               style="width:60px;accent-color:#4fc3f7;cursor:pointer;">
+                        <span class="density-val" style="color:#aaa;font-size:11px;min-width:36px;">1500</span>
+                    </span>
+                    <span style="display:flex;align-items:center;gap:4px;">
+                        <span style="color:#888;font-size:11px;white-space:nowrap;">Trail</span>
+                        <input type="range" class="ptrail-slider" min="2" max="20" value="8" step="1"
+                               style="width:60px;accent-color:#4fc3f7;cursor:pointer;">
+                        <span class="ptrail-val" style="color:#aaa;font-size:11px;min-width:18px;">8</span>
+                    </span>
+                </span>
+            `;
+            const checkbox = container.querySelector('.particle-cb');
+            const slidersSpan = container.querySelector('.particle-sliders');
+            const densitySlider = container.querySelector('.density-slider');
+            const densityVal = container.querySelector('.density-val');
+            const ptrailSlider = container.querySelector('.ptrail-slider');
+            const ptrailVal = container.querySelector('.ptrail-val');
+
+            checkbox.addEventListener('change', () => {
+                APP.s111Renderer?.setParticleMode(checkbox.checked);
+                slidersSpan.style.display = checkbox.checked ? 'flex' : 'none';
+            });
+            densitySlider.addEventListener('input', () => {
+                const v = parseInt(densitySlider.value);
+                densityVal.textContent = v;
+                APP.s111Renderer?.setParticleOptions({ particleCount: v });
+            });
+            ptrailSlider.addEventListener('input', () => {
+                const v = parseInt(ptrailSlider.value);
+                ptrailVal.textContent = v;
+                APP.s111Renderer?.setParticleOptions({ trailLength: v });
+            });
+
+            const tlHeader = APP.timelinePanel.panel?.querySelector('.prism-panel-header, .timeline-header');
+            if (tlHeader) {
+                tlHeader.style.flexWrap = 'wrap';
+                tlHeader.appendChild(container);
+            } else {
+                APP.timelinePanel.panel?.insertBefore(container, APP.timelinePanel.panel.children[1]);
+            }
+            return container;
+        }
+        APP._ensureS111ParticleToggle = _ensureS111ParticleToggle;
+
+        /**
          * Lazily create the "Arrows & Trails" checkbox + sliders in the timeline header.
          * Returns the container element.
          */
@@ -1979,6 +2050,8 @@
             // Hide all dataset-specific timeline widgets
             const s111Slider = document.getElementById('s111-trail-slider');
             if (s111Slider) s111Slider.style.display = 'none';
+            const s111Particles = document.getElementById('s111-particle-toggle');
+            if (s111Particles) s111Particles.style.display = 'none';
             const trackingToggle = document.getElementById('tracking-arrow-toggle');
             if (trackingToggle) trackingToggle.style.display = 'none';
 
@@ -1997,6 +2070,8 @@
                 s111Renderer.setTimelineTitle();
                 APP.timelinePanel.show();
                 if (s111Slider) s111Slider.style.display = 'flex';
+                const ptg = _ensureS111ParticleToggle();
+                if (ptg) ptg.style.display = 'flex';
                 return;
             }
 
@@ -2008,11 +2083,13 @@
                 if (tr?.max > 0) APP.timelinePanel.setTimeRange(tr);
                 APP.timelinePanel.setTitle(`Timeline: Currents — ${dataset.name}`);
                 APP.timelinePanel.show();
-                // Lazy-create the Motion Trails slider when IHO didn't
-                // auto-load — currents-only sessions reach here without
-                // `finalizeImport` having mounted the widget.
+                // Lazy-create S-111 widgets when IHO didn't auto-load —
+                // currents-only sessions reach here without `finalizeImport`
+                // having mounted them.
                 const trailSlider = _ensureS111TrailSlider();
                 if (trailSlider) trailSlider.style.display = 'flex';
+                const ptg = _ensureS111ParticleToggle();
+                if (ptg) ptg.style.display = 'flex';
                 return;
             }
 
@@ -2088,6 +2165,8 @@
             // Hide dataset-specific timeline widgets
             const s111Slider = document.getElementById('s111-trail-slider');
             if (s111Slider) s111Slider.style.display = 'none';
+            const s111Particles = document.getElementById('s111-particle-toggle');
+            if (s111Particles) s111Particles.style.display = 'none';
             const trackingToggle = document.getElementById('tracking-arrow-toggle');
             if (trackingToggle) trackingToggle.style.display = 'none';
 
@@ -4446,14 +4525,14 @@
                                 for (const li of hier[tk].periods[pk].layers) {
                                     const layer = s111Renderer.findLayer(li.layerIndex);
                                     if (!layer) continue;
-                                    if (visible) layer.mesh.visible = li.visible !== false;
-                                    else layer.mesh.visible = false;
+                                    const v = visible && li.visible !== false;
+                                    s111Renderer._applyLayerVisibility(layer, v);
                                 }
                             }
                         }
                     } else if (datasetId === APP.s111DatasetId) {
                         // Legacy defensive path (IHO with null hierarchy).
-                        if (!visible) for (const layer of s111Renderer.layers) layer.mesh.visible = false;
+                        if (!visible) for (const layer of s111Renderer.layers) s111Renderer._applyLayerVisibility(layer, false);
                     }
                     // Show/hide timeline panel based on visibility. For the
                     // IHO dataset, reuse the tiered title helper; streamed
@@ -4532,9 +4611,9 @@
                 if (layerIndex !== undefined) {
                     // Single layer toggle
                     const layer = s111Renderer.findLayer(layerIndex);
-                    if (layer) layer.mesh.visible = visible;
+                    if (layer) s111Renderer._applyLayerVisibility(layer, visible);
                 } else {
-                    // Tier or period toggle — sync mesh visibility from hierarchy metadata
+                    // Tier or period toggle — sync visibility from hierarchy metadata
                     const ds = projectManager.getDataset(datasetId);
                     if (!ds) return;
                     const hier = ds.s111Metadata.hierarchy;
@@ -4542,7 +4621,7 @@
                         for (const pk in hier[tk].periods) {
                             for (const layerInfo of hier[tk].periods[pk].layers) {
                                 const layer = s111Renderer.findLayer(layerInfo.layerIndex);
-                                if (layer) layer.mesh.visible = layerInfo.visible !== false;
+                                if (layer) s111Renderer._applyLayerVisibility(layer, layerInfo.visible !== false);
                             }
                         }
                     }
@@ -5118,6 +5197,8 @@
 
             // Keep S-111 arrows at constant screen-space size (must track camera zoom)
             s111Renderer.updatePositions();
+            // Advect particle-flow tadpoles when mode is on. No-op otherwise.
+            s111Renderer.advectParticles();
 
             // Keep TS station meshes synced with viewport (same per-frame pattern as S-111)
             tsRenderer.updatePositions();

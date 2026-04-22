@@ -1,0 +1,424 @@
+/**
+ * S111ParticleLayer.js — Particle Flow Mode for S-111 currents.
+ *
+ * NASA/ESA "perpetual ocean" alternative to fixed arrow rendering: thousands
+ * of tadpoles drift through the velocity field, each leaving a fading trail.
+ * Per-cell velocity is sampled via bilinear interpolation off the parent
+ * S-111 layer's `speed` + `direction` arrays (each advection step converts
+ * (speed, compass-dir) back to (u, v) via the same convention used in
+ * RemoteDataPanel._buildCurrentsDerivedState).
+ *
+ * Coordinate model: particles store (lon, lat). Both planar and spherical
+ * projections share that state; the per-frame mesh rebuild projects to the
+ * active scene via S111Renderer.lonToSceneX/latToSceneZ (planar) or a local
+ * sphere projection (matching S111Renderer's _sphPos convention).
+ *
+ * Respawn: a particle re-seeds at a random grid cell when it (a) exits the
+ * bbox, (b) lands on a noData cell, or (c) reaches MAX_AGE frames.
+ *
+ * Shader mirrors the arrow mesh (per-vertex color + alpha ShaderMaterial)
+ * so the two modes share the same blue→cyan→green→yellow→red speed ramp.
+ *
+ * @license MIT
+ */
+
+import * as THREE from 'three';
+import { createLogger } from '../../utils/Logger.js';
+
+const log = createLogger('S111ParticleLayer');
+
+const _DEG = Math.PI / 180;
+const S111_SPHERE_R = 1.02; // match the arrow-mesh sphere radius
+const M_PER_DEGREE_LAT = 111320;
+const MAX_AGE_FRAMES = 180; // ~3 s at 60 fps before a forced respawn
+
+/**
+ * One particle system bound to a single S-111 layer. The parent S111Renderer
+ * owns the mode toggle; this class holds per-layer state.
+ */
+export class S111ParticleLayer {
+    /**
+     * @param {Object} parent - parent S111Renderer (for coord helpers + app)
+     * @param {Object} layer - S-111 layer (geoBounds, meta, speed/dir arrays)
+     * @param {{particleCount?: number, trailLength?: number, dt?: number}} [options]
+     */
+    constructor(parent, layer, options = {}) {
+        this._parent = parent;
+        this._layer = layer;
+        this._app = parent._app;
+
+        this._nLon = layer.meta.grid.nLon;
+        this._nLat = layer.meta.grid.nLat;
+        this._bounds = layer.geoBounds;
+        this._noData = layer.meta.noDataValue;
+        this._maxSpeed = layer.meta.speed.max || 1;
+        this._speed = layer._speedArray;
+        this._direction = layer._directionArray;
+        this._frameSize = this._nLat * this._nLon;
+        // Inherit the parent layer's current timeline step so particles
+        // sample the correct velocity field when mode is activated after
+        // the user has already scrubbed (initial respawn + first mesh
+        // rebuild both read `_step`).
+        this._step = Number.isFinite(layer.currentStep) ? layer.currentStep : 0;
+
+        this.particleCount = Math.max(100, options.particleCount || 1500);
+        this.trailLength = Math.max(2, options.trailLength || 8);
+        // Simulated ocean-time advected per frame. Defaults to 1h — slow
+        // enough that 0.3 m/s currents show detectable motion on a typical
+        // ROI (~1 km / frame → ~0.1% of a 1000 km viewport), fast enough
+        // that eddies become visible within a few seconds of real time.
+        this.dt = options.dt || 3600;
+
+        this._positions = null; // lon, lat per particle
+        this._ages = null;
+        this._trails = null; // ring buffer of past lon, lat per particle (ordered newest→oldest)
+        this._verts = null;
+        this._colors = null;
+        this._alphas = null;
+
+        this._mesh = null;
+        this._geom = null;
+        this._material = null;
+
+        this._init();
+    }
+
+    _init() {
+        const N = this.particleCount;
+        const T = this.trailLength;
+        this._positions = new Float32Array(N * 2);
+        this._ages = new Float32Array(N);
+        this._trails = new Float32Array(N * T * 2);
+
+        // Each particle renders as T line segments (current → trail[0],
+        // trail[0] → trail[1], …, trail[T-2] → trail[T-1]). That is 2T
+        // vertices per particle, xyz per vertex.
+        const vPerPart = 2 * T;
+        this._verts = new Float32Array(N * vPerPart * 3);
+        this._colors = new Float32Array(N * vPerPart * 3);
+        this._alphas = new Float32Array(N * vPerPart);
+
+        for (let i = 0; i < N; i++) this._respawn(i, true);
+
+        const geom = new THREE.BufferGeometry();
+        geom.setAttribute('position', new THREE.BufferAttribute(this._verts, 3));
+        geom.setAttribute('color', new THREE.BufferAttribute(this._colors, 3));
+        geom.setAttribute('alpha', new THREE.BufferAttribute(this._alphas, 1));
+
+        const mat = new THREE.ShaderMaterial({
+            transparent: true,
+            depthWrite: false,
+            depthTest: false,
+            vertexShader: `
+                attribute vec3 color;
+                attribute float alpha;
+                varying vec3 vColor;
+                varying float vAlpha;
+                void main() {
+                    vColor = color;
+                    vAlpha = alpha;
+                    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+                }
+            `,
+            fragmentShader: `
+                varying vec3 vColor;
+                varying float vAlpha;
+                void main() {
+                    gl_FragColor = vec4(vColor, vAlpha);
+                }
+            `,
+        });
+
+        const lines = new THREE.LineSegments(geom, mat);
+        lines.name = 's111-particles-' + this._layer.layerIndex;
+        lines.renderOrder = 999;
+        lines.visible = false; // parent toggles per-frame based on user intent
+        this._app.scene.add(lines);
+
+        this._mesh = lines;
+        this._geom = geom;
+        this._material = mat;
+
+        // Seed the mesh once so the first animate-loop tick sees a valid
+        // geometry (trail ring was filled with the spawn point, so each
+        // particle renders as a single 0-length segment at its spawn
+        // position — visually negligible until advection starts shifting
+        // the ring on the next frame).
+        this._rebuildMesh();
+
+        log.info(`S-111 particles layer ${this._layer.layerIndex}: ${N} × ${T}-segment trails`);
+    }
+
+    /** Respawn a single particle at a random grid cell (stagger ages). */
+    _respawn(i, initial) {
+        const { west, east, south, north } = this._bounds;
+        // Try a few times to land on a data cell; give up gracefully and
+        // seed anywhere so the system tolerates sparse coverage.
+        let lon = west + Math.random() * (east - west);
+        let lat = south + Math.random() * (north - south);
+        for (let tries = 0; tries < 4; tries++) {
+            const uv = this._sampleVelocity(lon, lat);
+            if (uv) break;
+            lon = west + Math.random() * (east - west);
+            lat = south + Math.random() * (north - south);
+        }
+        this._positions[i * 2] = lon;
+        this._positions[i * 2 + 1] = lat;
+        this._ages[i] = initial ? Math.random() * MAX_AGE_FRAMES : 0;
+        // Seed trail with the spawn point so the initial frame renders as
+        // a single dot-length segment, not a streak from (0, 0).
+        const T = this.trailLength;
+        const base = i * T * 2;
+        for (let t = 0; t < T; t++) {
+            this._trails[base + t * 2] = lon;
+            this._trails[base + t * 2 + 1] = lat;
+        }
+    }
+
+    /**
+     * Bilinear-sample (u, v) in m/s at (lon, lat). Returns null if any of
+     * the 4 corner cells is noData (caller treats this as "respawn").
+     */
+    _sampleVelocity(lon, lat) {
+        const { west, east, south, north } = this._bounds;
+        if (lon < west || lon > east || lat < south || lat > north) return null;
+        const fx = ((lon - west) / (east - west)) * (this._nLon - 1);
+        const fy = ((lat - south) / (north - south)) * (this._nLat - 1);
+        const x0 = Math.max(0, Math.floor(fx));
+        const y0 = Math.max(0, Math.floor(fy));
+        const x1 = Math.min(x0 + 1, this._nLon - 1);
+        const y1 = Math.min(y0 + 1, this._nLat - 1);
+        const offset = this._step * this._frameSize;
+
+        const sample = (row, col) => {
+            const idx = offset + row * this._nLon + col;
+            const spd = this._speed[idx];
+            if (spd <= this._noData + 1 || spd < 0.01) return null;
+            // (speed, compass-dir) → (u, v). atan2(u, v) = direction
+            // (clockwise from north), so the inverse is u = spd*sin(dir),
+            // v = spd*cos(dir). Matches RemoteDataPanel's forward conversion.
+            const rad = this._direction[idx] * _DEG;
+            return { u: spd * Math.sin(rad), v: spd * Math.cos(rad) };
+        };
+
+        const q00 = sample(y0, x0);
+        const q10 = sample(y0, x1);
+        const q01 = sample(y1, x0);
+        const q11 = sample(y1, x1);
+        if (!q00 || !q10 || !q01 || !q11) return null;
+
+        const dx = fx - x0;
+        const dy = fy - y0;
+        const u = (1 - dx) * (1 - dy) * q00.u + dx * (1 - dy) * q10.u + (1 - dx) * dy * q01.u + dx * dy * q11.u;
+        const v = (1 - dx) * (1 - dy) * q00.v + dx * (1 - dy) * q10.v + (1 - dx) * dy * q01.v + dx * dy * q11.v;
+        return { u, v };
+    }
+
+    /** Update the velocity-field source step. Called by timeline adapter. */
+    setStep(step) {
+        this._step = step;
+    }
+
+    /** Swap particle density. Reinitialises state. */
+    setParticleCount(n) {
+        const clamped = Math.max(100, Math.min(20000, Math.floor(n)));
+        if (clamped === this.particleCount) return;
+        this.particleCount = clamped;
+        this._disposeMesh();
+        this._init();
+    }
+
+    /** Swap trail length. Reinitialises state. */
+    setTrailLength(n) {
+        const clamped = Math.max(2, Math.min(40, Math.floor(n)));
+        if (clamped === this.trailLength) return;
+        this.trailLength = clamped;
+        this._disposeMesh();
+        this._init();
+    }
+
+    /** Parent controls mesh visibility to mirror user + mode intent. */
+    setVisible(v) {
+        if (this._mesh) this._mesh.visible = v;
+    }
+
+    get mesh() {
+        return this._mesh;
+    }
+
+    /**
+     * Advance particles by one simulation step and rebuild mesh geometry
+     * for the CURRENT projection. Expected to be called per-frame from
+     * S111Renderer's updatePositions flow while particle mode is active.
+     */
+    advectAndRender() {
+        const N = this.particleCount;
+        const T = this.trailLength;
+        const { west, east, south, north } = this._bounds;
+        const dt = this.dt;
+        const pos = this._positions;
+        const ages = this._ages;
+        const trails = this._trails;
+
+        for (let i = 0; i < N; i++) {
+            const pi = i * 2;
+            let lon = pos[pi];
+            let lat = pos[pi + 1];
+
+            // Shift trail ring: oldest slot drops off, slot 0 opens for
+            // the pre-advection position we're about to write into.
+            const base = i * T * 2;
+            for (let t = T - 1; t > 0; t--) {
+                trails[base + t * 2] = trails[base + (t - 1) * 2];
+                trails[base + t * 2 + 1] = trails[base + (t - 1) * 2 + 1];
+            }
+            trails[base] = lon;
+            trails[base + 1] = lat;
+
+            const uv = this._sampleVelocity(lon, lat);
+            ages[i] += 1;
+            if (!uv || ages[i] > MAX_AGE_FRAMES) {
+                this._respawn(i, false);
+                continue;
+            }
+
+            const dLat = (uv.v * dt) / M_PER_DEGREE_LAT;
+            const coslat = Math.max(Math.cos(lat * _DEG), 0.001);
+            const dLon = (uv.u * dt) / (M_PER_DEGREE_LAT * coslat);
+            lon += dLon;
+            lat += dLat;
+
+            if (lon < west || lon > east || lat < south || lat > north) {
+                this._respawn(i, false);
+                continue;
+            }
+            pos[pi] = lon;
+            pos[pi + 1] = lat;
+        }
+
+        this._rebuildMesh();
+    }
+
+    /** Update geometry attributes from current state. */
+    _rebuildMesh() {
+        const N = this.particleCount;
+        const T = this.trailLength;
+        const verts = this._verts;
+        const colors = this._colors;
+        const alphas = this._alphas;
+        const maxSpeed = this._maxSpeed;
+        const vPerPart = 2 * T;
+
+        const isSpherical = this._app.currentProjection === 'spherical';
+        if (!isSpherical) this._parent.refreshScale();
+        const yLayer = this._app.metersToWorldY
+            ? this._app.metersToWorldY(2)
+            : (this._app.coastlineRenderer?.planarYOffset ?? 0.251);
+
+        // Project a (lon, lat) into world coords, writing x/y/z at the given
+        // offset inside `verts`. Uses inline math for spherical (avoids the
+        // per-cell _sphPos cache inside S111Renderer.visualize since we
+        // don't know the cell row/col ahead of time for particle positions).
+        const projectInto = (lon, lat, out, off) => {
+            if (isSpherical) {
+                const latR = lat * _DEG;
+                const lonR = lon * _DEG;
+                const cLat = Math.cos(latR);
+                const sLat = Math.sin(latR);
+                const cLon = Math.cos(lonR);
+                const sLon = Math.sin(lonR);
+                out[off] = S111_SPHERE_R * cLat * sLon;
+                out[off + 1] = S111_SPHERE_R * sLat;
+                out[off + 2] = S111_SPHERE_R * cLat * cLon;
+            } else {
+                out[off] = this._parent.lonToSceneX(lon);
+                out[off + 1] = yLayer;
+                out[off + 2] = this._parent.latToSceneZ(lat);
+            }
+        };
+
+        for (let i = 0; i < N; i++) {
+            const lon = this._positions[i * 2];
+            const lat = this._positions[i * 2 + 1];
+
+            // Color from current-cell speed (may be null if the particle
+            // is stalled on noData and about to respawn next frame).
+            const uv = this._sampleVelocity(lon, lat);
+            const spd = uv ? Math.hypot(uv.u, uv.v) : 0;
+            const norm = Math.min(spd / maxSpeed, 1.0);
+            let r, g, b;
+            if (norm < 0.25) {
+                r = 0;
+                g = norm * 4;
+                b = 1;
+            } else if (norm < 0.5) {
+                r = 0;
+                g = 1;
+                b = 1 - (norm - 0.25) * 4;
+            } else if (norm < 0.75) {
+                r = (norm - 0.5) * 4;
+                g = 1;
+                b = 0;
+            } else {
+                r = 1;
+                g = 1 - (norm - 0.75) * 4;
+                b = 0;
+            }
+
+            const partBase = i * vPerPart * 3;
+            const alphaBase = i * vPerPart;
+            const trailBase = i * T * 2;
+
+            // Build T segments: current→trail[0], trail[0]→trail[1], …
+            // Alpha fades from 1.0 at the head to 0 at the tail.
+            let prevLon = lon;
+            let prevLat = lat;
+            for (let t = 0; t < T; t++) {
+                const tLon = this._trails[trailBase + t * 2];
+                const tLat = this._trails[trailBase + t * 2 + 1];
+                const seg = partBase + t * 6;
+                projectInto(prevLon, prevLat, verts, seg);
+                projectInto(tLon, tLat, verts, seg + 3);
+                colors[seg] = r;
+                colors[seg + 1] = g;
+                colors[seg + 2] = b;
+                colors[seg + 3] = r;
+                colors[seg + 4] = g;
+                colors[seg + 5] = b;
+                const a0 = 1 - t / T;
+                const a1 = 1 - (t + 1) / T;
+                alphas[alphaBase + t * 2] = a0;
+                alphas[alphaBase + t * 2 + 1] = Math.max(0, a1);
+                prevLon = tLon;
+                prevLat = tLat;
+            }
+        }
+
+        this._geom.attributes.position.needsUpdate = true;
+        this._geom.attributes.color.needsUpdate = true;
+        this._geom.attributes.alpha.needsUpdate = true;
+        this._geom.computeBoundingSphere();
+    }
+
+    /** Drop the current mesh (used by setParticleCount / setTrailLength / dispose). */
+    _disposeMesh() {
+        if (this._mesh) {
+            this._app.scene.remove(this._mesh);
+            this._mesh = null;
+        }
+        this._geom?.dispose();
+        this._material?.dispose();
+        this._geom = null;
+        this._material = null;
+    }
+
+    dispose() {
+        this._disposeMesh();
+        this._positions = null;
+        this._ages = null;
+        this._trails = null;
+        this._verts = null;
+        this._colors = null;
+        this._alphas = null;
+    }
+}

@@ -15,6 +15,7 @@ import * as THREE from 'three';
 import { createLogger } from '../../utils/Logger.js';
 import { projectManager } from '../../project/ProjectManager.js';
 import { Dataset, DataSpec } from '../../project/Dataset.js';
+import { S111ParticleLayer } from './S111ParticleLayer.js';
 
 const log = createLogger('S111Renderer');
 
@@ -33,6 +34,12 @@ export class S111Renderer {
         // subset-apply replace) never collides with a future push's ID. Array
         // position is NOT a stable handle — callers look up via `findLayer`.
         this._nextLayerIndex = 0;
+        // Particle Flow Mode — NASA "perpetual ocean" alternative to arrows.
+        // When on, each visible layer owns an `S111ParticleLayer` that
+        // shadows the arrow mesh. Activated via setParticleMode(true). See
+        // S111ParticleLayer.js for the per-cell advection + respawn logic.
+        this._particleMode = false;
+        this._particleOptions = { particleCount: 1500, trailLength: 8 };
     }
 
     // ── Public accessors ──
@@ -128,8 +135,99 @@ export class S111Renderer {
         this._app.scene.remove(layer.mesh);
         layer.mesh.geometry?.dispose();
         layer.mesh.material?.dispose();
+        layer.particles?.dispose();
+        layer.particles = null;
         this._layers.splice(i, 1);
         return true;
+    }
+
+    /**
+     * Set a layer's user-intent visibility. Resolves to arrow or particle
+     * mesh based on current mode. This is the single point of truth for
+     * "should this layer be rendered right now" — external callers
+     * (Outliner visibility handlers, dataset-level toggles) go through
+     * this helper rather than poking `layer.mesh.visible` directly.
+     * @param {Object} layer
+     * @param {boolean} visible
+     */
+    _applyLayerVisibility(layer, visible) {
+        if (!layer) return;
+        const v = !!visible;
+        layer._userVisible = v;
+        if (this._particleMode) {
+            layer.mesh.visible = false;
+            // Lazy-create particles the first time a layer becomes visible
+            // while particle mode is on (avoids building meshes we never
+            // show for layers the user left hidden).
+            if (v && !layer.particles) {
+                layer.particles = new S111ParticleLayer(this, layer, this._particleOptions);
+            }
+            layer.particles?.setVisible(v);
+        } else {
+            layer.mesh.visible = v;
+            layer.particles?.setVisible(false);
+        }
+    }
+
+    /**
+     * Toggle Particle Flow Mode globally. When on, each layer's arrow
+     * mesh is hidden and a per-layer `S111ParticleLayer` renders drifting
+     * tadpoles sampled from the same velocity field. When off, particle
+     * systems are disposed and arrow meshes resume per user visibility.
+     * @param {boolean} enabled
+     */
+    setParticleMode(enabled) {
+        const next = !!enabled;
+        if (next === this._particleMode) return;
+        this._particleMode = next;
+        for (const layer of this._layers) {
+            this._applyLayerVisibility(layer, layer._userVisible);
+            if (!next) {
+                // Dispose once the mode turns off — we'll rebuild on next
+                // activation. Keeps memory tight when the user only tries
+                // particles briefly.
+                layer.particles?.dispose();
+                layer.particles = null;
+            }
+        }
+    }
+
+    /** Current particle-mode state (true when active). */
+    get particleMode() {
+        return this._particleMode;
+    }
+
+    /**
+     * Update per-particle options (density, trail length, advection dt).
+     * Applied to existing particle layers in place; stored for future
+     * layers that get created when mode turns on again.
+     * @param {{particleCount?: number, trailLength?: number, dt?: number}} opts
+     */
+    setParticleOptions(opts) {
+        if (!opts) return;
+        if (Number.isFinite(opts.particleCount)) {
+            this._particleOptions.particleCount = opts.particleCount;
+            for (const layer of this._layers) layer.particles?.setParticleCount(opts.particleCount);
+        }
+        if (Number.isFinite(opts.trailLength)) {
+            this._particleOptions.trailLength = opts.trailLength;
+            for (const layer of this._layers) layer.particles?.setTrailLength(opts.trailLength);
+        }
+        if (Number.isFinite(opts.dt)) {
+            this._particleOptions.dt = opts.dt;
+            for (const layer of this._layers) {
+                if (layer.particles) layer.particles.dt = opts.dt;
+            }
+        }
+    }
+
+    /** Per-frame particle advect — only invokes when particle mode is on. */
+    advectParticles() {
+        if (!this._particleMode) return;
+        for (const layer of this._layers) {
+            const p = layer.particles;
+            if (p && layer._userVisible) p.advectAndRender();
+        }
     }
 
     /**
@@ -523,12 +621,36 @@ export class S111Renderer {
             reposition: redraw,
             setStep(step) {
                 currentStep = step;
+                this.currentStep = step;
                 redraw();
+                // When particle mode is on, the attached particle layer
+                // tracks the same velocity-field step. The particle mesh's
+                // advection happens per-frame in updatePositions — this
+                // call only updates the index it samples from.
+                this.particles?.setStep(step);
             },
+            // Snapshot of the closure's currentStep for S111ParticleLayer,
+            // which can be created mid-animation (when particle mode is
+            // toggled on after the user has scrubbed the timeline).
+            currentStep: 0,
             layerIndex,
             candidateName: candidateName || '',
             parsed,
             meta,
+            // User-intent visibility (distinct from `mesh.visible`, which
+            // the mode toggle drives). Callers go through
+            // `s111Renderer._applyLayerVisibility(layer, v)` instead of
+            // poking `mesh.visible` directly so arrows + particles stay in
+            // sync with mode + user intent.
+            _userVisible: false,
+            // Particle-mode companion. Lazy — created when the mode turns
+            // on for the first time (or when this layer becomes visible
+            // while the mode is already on).
+            particles: null,
+            // Exposed for the particle system's velocity sampler. Tests
+            // poke these directly so the initial mesh can re-emit them.
+            _speedArray: speed,
+            _directionArray: direction,
             // Tooltip data accessors
             vPerArrow,
             getArrowData(vertexIndex) {
@@ -698,8 +820,9 @@ export class S111Renderer {
         projectManager.addDataset(s111Dataset);
         this._app.s111DatasetId = s111Dataset.id;
 
-        // IHO S-100 starts hidden — hide all S-111 meshes
-        for (const layer of this._layers) layer.mesh.visible = false;
+        // IHO S-100 starts hidden — hide all S-111 meshes (route through
+        // _applyLayerVisibility so _userVisible stays consistent).
+        for (const layer of this._layers) this._applyLayerVisibility(layer, false);
 
         // ── Timeline integration ──
         if (this._app.timelineAnimator) {

@@ -3035,7 +3035,7 @@ export class RemoteDataPanel {
             maxSpeed,
         } = derived;
         const newLayer = this._renderCurrentsLayer(derived);
-        if (newLayer) newLayer.mesh.visible = true;
+        if (newLayer) s111Renderer._applyLayerVisibility(newLayer, true);
 
         // Minimal hierarchy so OutlinerPanel renders a sub-tree for this
         // dataset (same code path as IHO S-111). One tier → one period →
@@ -4054,7 +4054,7 @@ export class RemoteDataPanel {
             this._setStatus('Currents render failed', 'error');
             return false;
         }
-        newLayer.mesh.visible = true;
+        s111Renderer._applyLayerVisibility(newLayer, true);
 
         // Retire the old layer(s) AFTER the new one is mounted so the
         // scene never has zero S-111 meshes mid-swap.
