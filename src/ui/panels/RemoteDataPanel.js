@@ -161,8 +161,9 @@ export class RemoteDataPanel {
         this._reaccessOriginalQuery = null;
         this._reaccessSeed = null;
         this._reaccessSeeding = false;
-        // S9: concurrency for multi-frame timelines (2–4 per NCEI etiquette).
-        this._concurrentFrameRequests = 3;
+        // Concurrency for multi-frame timelines. 4 × ~1.1 s post-fetch throttle
+        // ≈ 1.1 req/s sustained — ceiling of NCEI's "2–4 concurrent OK, ~1 req/s".
+        this._concurrentFrameRequests = 4;
         // S9: client-side progressive-upload chunk count for frame 0. 8 slices
         // per chunk → ~5 visual updates for a 40-depth NCOM volume (~80 ms),
         // matching pre-S9's perceived slice-by-slice UX.
