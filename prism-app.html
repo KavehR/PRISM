@@ -243,14 +243,14 @@
             "./src/ui/TooltipDispatcher.js":                 "./src/ui/TooltipDispatcher.js?v=1",
             "./src/ui/providers/TrackingTooltipProvider.js": "./src/ui/providers/TrackingTooltipProvider.js?v=1",
             "./src/ui/providers/S111TooltipProvider.js":     "./src/ui/providers/S111TooltipProvider.js?v=1",
-            "./src/ui/panels/RemoteDataPanel.js":            "./src/ui/panels/RemoteDataPanel.js?v=21",
+            "./src/ui/panels/RemoteDataPanel.js":            "./src/ui/panels/RemoteDataPanel.js?v=22",
             "./src/data/adapters/ProtocolAdapter.js":        "./src/data/adapters/ProtocolAdapter.js?v=1",
             "./src/data/adapters/ERDDAPAdapter.js":          "./src/data/adapters/ERDDAPAdapter.js?v=2",
             "./src/data/adapters/ERDDAPCanonicalInfo.js":    "./src/data/adapters/ERDDAPCanonicalInfo.js?v=2",
             "./src/data/loaders/ERDDAPLoader.js":            "./src/data/loaders/ERDDAPLoader.js?v=2",
             "./src/data/loaders/ERDDAPStreamLoader.js":      "./src/data/loaders/ERDDAPStreamLoader.js?v=9",
             "./src/data/cache/ERDDAPResponseCache.js":       "./src/data/cache/ERDDAPResponseCache.js?v=1",
-            "./src/rendering/renderers/S111Renderer.js":      "./src/rendering/renderers/S111Renderer.js?v=2",
+            "./src/rendering/renderers/S111Renderer.js":      "./src/rendering/renderers/S111Renderer.js?v=3",
             "./src/rendering/renderers/CoastlineRenderer.js":       "./src/rendering/renderers/CoastlineRenderer.js?v=2",
             "./src/rendering/renderers/CoastlineTileRenderer.js":   "./src/rendering/renderers/CoastlineTileRenderer.js?v=2",
             "./src/ui/components/MenuBar.js":                  "./src/ui/components/MenuBar.js?v=2"
@@ -1857,6 +1857,50 @@
 
         // (_s111ParseFilename, visualizeS111, _createS111TimelineAdapter, _s111SetTimelineTitle → s111Renderer methods)
         /**
+         * Lazily create the S-111 "Motion Trails" slider in the timeline
+         * header. Used by both the IHO auto-load path (`finalizeImport`
+         * calls APP._ensureS111TrailSlider after it sets up the timeline)
+         * and the streamed-currents path (`_syncTimelineForDataset` calls
+         * it before showing the timeline for an S111_CURRENT dataset that
+         * isn't the IHO auto-load). Idempotent — skips creation if the
+         * element already exists.
+         * @returns {HTMLDivElement|null} the container (created or existing),
+         *   or null if timeline panel isn't available yet
+         */
+        function _ensureS111TrailSlider() {
+            if (!APP.timelinePanel) return null;
+            let container = document.getElementById('s111-trail-slider');
+            if (container) return container;
+            container = document.createElement('div');
+            container.id = 's111-trail-slider';
+            container.style.cssText = 'display:flex;align-items:center;gap:6px;margin-left:16px;';
+            container.innerHTML = `
+                <span style="color:#888;font-size:11px;white-space:nowrap;">Motion Trails</span>
+                <input type="range" min="0" max="100" value="10" step="1"
+                       style="width:80px;accent-color:#4fc3f7;cursor:pointer;">
+                <span class="trail-val" style="color:#aaa;font-size:11px;min-width:28px;">20px</span>
+            `;
+            const slider = container.querySelector('input');
+            const valLabel = container.querySelector('.trail-val');
+            slider.addEventListener('input', () => {
+                const v = parseInt(slider.value);
+                // 0 = off, 10 = 1x (20px), 100 = 10x (200px)
+                APP.s111Renderer.trailMultiplier = v / 10;
+                const px = Math.round(20 * (v / 10));
+                valLabel.textContent = px === 0 ? 'Off' : px + 'px';
+            });
+            const tlHeader = APP.timelinePanel.panel?.querySelector('.prism-panel-header, .timeline-header');
+            if (tlHeader) {
+                tlHeader.style.flexWrap = 'wrap';
+                tlHeader.appendChild(container);
+            } else {
+                APP.timelinePanel.panel?.insertBefore(container, APP.timelinePanel.panel.children[1]);
+            }
+            return container;
+        }
+        APP._ensureS111TrailSlider = _ensureS111TrailSlider;
+
+        /**
          * Lazily create the "Arrows & Trails" checkbox + sliders in the timeline header.
          * Returns the container element.
          */
@@ -1964,7 +2008,11 @@
                 if (tr?.max > 0) APP.timelinePanel.setTimeRange(tr);
                 APP.timelinePanel.setTitle(`Timeline: Currents — ${dataset.name}`);
                 APP.timelinePanel.show();
-                if (s111Slider) s111Slider.style.display = 'flex';
+                // Lazy-create the Motion Trails slider when IHO didn't
+                // auto-load — currents-only sessions reach here without
+                // `finalizeImport` having mounted the widget.
+                const trailSlider = _ensureS111TrailSlider();
+                if (trailSlider) trailSlider.style.display = 'flex';
                 return;
             }
 
@@ -4396,7 +4444,7 @@
                         for (const tk in hier) {
                             for (const pk in hier[tk].periods) {
                                 for (const li of hier[tk].periods[pk].layers) {
-                                    const layer = s111Renderer.layers[li.layerIndex];
+                                    const layer = s111Renderer.findLayer(li.layerIndex);
                                     if (!layer) continue;
                                     if (visible) layer.mesh.visible = li.visible !== false;
                                     else layer.mesh.visible = false;
@@ -4483,7 +4531,7 @@
             eventBus.on('s111:visibility:changed', ({ datasetId, tierKey, periodKey, layerIndex, visible }) => {
                 if (layerIndex !== undefined) {
                     // Single layer toggle
-                    const layer = s111Renderer.layers[layerIndex];
+                    const layer = s111Renderer.findLayer(layerIndex);
                     if (layer) layer.mesh.visible = visible;
                 } else {
                     // Tier or period toggle — sync mesh visibility from hierarchy metadata
@@ -4493,7 +4541,7 @@
                     for (const tk in hier) {
                         for (const pk in hier[tk].periods) {
                             for (const layerInfo of hier[tk].periods[pk].layers) {
-                                const layer = s111Renderer.layers[layerInfo.layerIndex];
+                                const layer = s111Renderer.findLayer(layerInfo.layerIndex);
                                 if (layer) layer.mesh.visible = layerInfo.visible !== false;
                             }
                         }
@@ -4501,6 +4549,43 @@
                 }
                 // Update timeline title to reflect the new visible period context
                 s111Renderer.setTimelineTitle();
+            });
+
+            // Clean up streamed S-111 currents datasets on removal (Phase C2).
+            // Remote-Streams currents datasets are tracked on the APP-level
+            // Set `_streamedCurrentsDatasetIds` by RemoteDataPanel's
+            // _finalizeCurrentsStream; when one is removed (Outliner's
+            // "Remove Dataset" menu, or _applyReconfigure's superset-swap
+            // removing the old), we retire its S111 mesh, drop the Set
+            // entry, and hide the timeline panel if nothing S-111 is left.
+            eventBus.on(ProjectEvents.DATASET_REMOVED, ({ datasetId, dataset }) => {
+                const streamed = APP._streamedCurrentsDatasetIds;
+                if (!streamed?.has(datasetId)) return;
+                streamed.delete(datasetId);
+
+                const hier = dataset?.s111Metadata?.hierarchy;
+                if (hier) {
+                    for (const tk in hier) {
+                        for (const pk in hier[tk].periods) {
+                            for (const li of hier[tk].periods[pk].layers) {
+                                if (Number.isFinite(li.layerIndex)) {
+                                    s111Renderer.removeLayerByIndex(li.layerIndex);
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Hide the timeline panel when no S-111 is left (IHO dataset
+                // gone AND no streamed currents remain). The adapter stays
+                // registered — it's a cheap no-op with zero visible layers.
+                const hasIHO = APP.s111DatasetId && projectManager.getDataset(APP.s111DatasetId);
+                if (!hasIHO && streamed.size === 0 && APP.timelinePanel) {
+                    const s111Slider = document.getElementById('s111-trail-slider');
+                    if (s111Slider) s111Slider.style.display = 'none';
+                }
+
+                log.info(`Streamed currents dataset cleaned up: ${dataset?.name || datasetId}`);
             });
 
             // Listen for dataset render order changes (Outliner drag-and-drop)

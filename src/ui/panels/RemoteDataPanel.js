@@ -2708,22 +2708,41 @@ export class RemoteDataPanel {
      * @private
      */
     async _streamCurrentsDataset() {
+        const result = await this._fetchCurrentsFramesForStream();
+        if (!result) return; // fetch aborted/failed — status already set
+        this._finalizeCurrentsStream(result.frames, { latAscending: result.latAscending });
+        this._setStatus(`Currents stream complete: ${this._selectedDataset.title}`, 'success');
+    }
+
+    /**
+     * Shared u/v fetch used by fresh-stream (`_streamCurrentsDataset`) and
+     * re-access subset-apply (`_applyCurrentsSubsetInPlace`). Sets up the
+     * ERDDAPStreamLoader, runs time-framed concurrent fetches with progress
+     * reporting, and returns sorted completed frames. Routes all expected
+     * errors (abort, budget, network) through the panel's status UI + dialogs
+     * so callers only see success/null.
+     *
+     * @returns {Promise<{frames: Array<Object>, latAscending: boolean}|null>}
+     *   null on failure, abort, or empty result (status already reported)
+     * @private
+     */
+    async _fetchCurrentsFramesForStream() {
         const APP = (typeof window !== 'undefined' && window.APP) || null;
         if (!APP || !APP.s111Renderer) {
             this._setStatus('S-111 renderer not available', 'error');
-            return;
+            return null;
         }
-        if (this._streaming) return;
+        if (this._streaming) return null;
         if (!this._currentsPair) {
             this._setStatus('Currents pair not detected on this dataset', 'error');
-            return;
+            return null;
         }
 
         const gapCheck = this._validateTimeRangeForStream();
         if (!gapCheck.ok) {
             PrismDialog.showWarning('Time Range in Gap', gapCheck.reason);
             this._setStatus('Stream aborted — time range in gap', 'error');
-            return;
+            return null;
         }
 
         this._streaming = true;
@@ -2804,11 +2823,10 @@ export class RemoteDataPanel {
 
             if (!completed.length) {
                 this._setStatus('Stream cancelled', 'info');
-                return;
+                return null;
             }
 
-            this._finalizeCurrentsStream(completed, { latAscending });
-            this._setStatus(`Currents stream complete: ${this._selectedDataset.title}`, 'success');
+            return { frames: completed, latAscending };
         } catch (err) {
             if (err.name === 'AbortError') {
                 this._setStatus('Stream cancelled', 'info');
@@ -2824,6 +2842,7 @@ export class RemoteDataPanel {
                     this._formatErrorDetails(err)
                 );
             }
+            return null;
         } finally {
             this._streaming = false;
             this._streamLoader = null;
@@ -2832,34 +2851,23 @@ export class RemoteDataPanel {
     }
 
     /**
-     * Assemble a multi-frame currents stream into the speed/direction
-     * arrays S111Renderer consumes, build a Dataset of dataSpec
-     * S111_CURRENT under the "Remote Streams" group, and wire the
-     * timeline adapter. The arrow mesh lives in APP.s111Renderer.layers
-     * alongside any IHO S-111 layers; the Dataset owns a minimal
-     * tier/period/layer hierarchy pointing at its own layerIndex so the
-     * Outliner can render sub-nodes and visibility toggles.
+     * Convert raw currents frames (paired u/v) into the speed/direction
+     * arrays S111Renderer consumes. Shared by `_finalizeCurrentsStream`
+     * (initial stream) and `_applyCurrentsSubsetInPlace` (re-access
+     * subset), so both paths derive identical region labels, bounds, and
+     * per-cell values from the same logic.
      *
      * Coordinate pipeline: lat rows may arrive ascending (NCOM/HYCOM) or
-     * descending. S111Renderer expects lats[0..nLat-1] to be ascending
-     * (south-to-north), so we flip rows when the server emits ascending —
-     * wait, S111Renderer itself builds lats from `south + (r/…)*(north-south)`
-     * so row 0 is south. Ascending-source rows line up without a flip; we
-     * pass `south = min(lat)`, `north = max(lat)` and the per-cell arrays
-     * in server-native row order. When the source is descending, we flip
-     * u/v rows once here so the emitted arrays match the "row 0 = south"
-     * convention S111Renderer assumes.
+     * descending. S111Renderer computes `lat[r] = south + r*dLat`, so row
+     * 0 is the southernmost latitude. Ascending-source rows line up;
+     * descending sources need a per-row flip on write.
      * @param {Array<Object>} frames
      * @param {{latAscending: boolean}} opts
+     * @param {{id: string, title?: string}} ds - the source dataset meta
+     * @returns {Object} derived state consumed by `_renderCurrentsLayer`
      * @private
      */
-    _finalizeCurrentsStream(frames, opts) {
-        const APP = window.APP;
-        const s111Renderer = APP?.s111Renderer;
-        if (!s111Renderer || !frames?.length) return;
-
-        const param = this._selectedParameter;
-        const ds = this._selectedDataset;
+    _buildCurrentsDerivedState(frames, opts, ds) {
         const frame0 = frames[0];
         const { nLat, nLon, lats, lons } = frame0;
         const cellCount = nLat * nLon;
@@ -2869,10 +2877,6 @@ export class RemoteDataPanel {
         const dirAll = new Float32Array(cellCount * steps);
         let maxSpeed = 0;
 
-        // Row flip: S111Renderer computes lat[r] = south + r * dLat — so its
-        // "row 0" is the southernmost latitude. NCOM returns lat rows
-        // ascending (row 0 = south), matching directly. A descending source
-        // has row 0 = north, so we reverse per-row when latAscending===false.
         const flipRows = !opts?.latAscending;
 
         for (let f = 0; f < steps; f++) {
@@ -2893,7 +2897,6 @@ export class RemoteDataPanel {
                     } else {
                         spd = Math.hypot(uu, vv);
                         // Compass bearing (flow-to, north-clockwise) in degrees.
-                        // atan2(u, v): u=east, v=north → radians from north clockwise.
                         let d = (Math.atan2(uu, vv) * 180) / Math.PI;
                         if (d < 0) d += 360;
                         dir = d;
@@ -2918,7 +2921,6 @@ export class RemoteDataPanel {
         const firstISOCompact = new Date(firstMs).toISOString().replace(/[-:]/g, '').replace(/\..+$/, '');
         const lastISOCompact = new Date(lastMs).toISOString().replace(/[-:]/g, '').replace(/\..+$/, '');
 
-        // Build a region label from the extent bounds (e.g. "30N-36N_28E-37E").
         const regionLabel =
             `${Math.abs(latMin).toFixed(1)}${latMin >= 0 ? 'N' : 'S'}-` +
             `${Math.abs(latMax).toFixed(1)}${latMax >= 0 ? 'N' : 'S'}_` +
@@ -2926,11 +2928,55 @@ export class RemoteDataPanel {
             `${Math.abs(lonMax).toFixed(1)}${lonMax >= 0 ? 'E' : 'W'}`;
         const sourceName = `${ds.id}_${regionLabel}`;
 
-        // Hand off to S111Renderer. `visualize()` pushes one layer (with N
-        // steps) onto renderer._layers and defaults the mesh to invisible —
-        // we flip it true since Remote Streams is always user-initiated.
-        const layerIndexBefore = s111Renderer.layers.length;
-        s111Renderer.visualize(
+        return {
+            nLat,
+            nLon,
+            cellCount,
+            steps,
+            speedAll,
+            dirAll,
+            maxSpeed,
+            latMin,
+            latMax,
+            lonMin,
+            lonMax,
+            firstMs,
+            lastMs,
+            intervalSeconds,
+            firstISOCompact,
+            lastISOCompact,
+            regionLabel,
+            sourceName,
+        };
+    }
+
+    /**
+     * Push an S-111 arrow layer for derived currents state.
+     * @param {Object} derived - state from `_buildCurrentsDerivedState`
+     * @returns {Object|null} the new layer, or null on failure
+     * @private
+     */
+    _renderCurrentsLayer(derived) {
+        const APP = window.APP;
+        const s111Renderer = APP?.s111Renderer;
+        if (!s111Renderer) return null;
+        const {
+            nLat,
+            nLon,
+            steps,
+            speedAll,
+            dirAll,
+            maxSpeed,
+            latMin,
+            latMax,
+            lonMin,
+            lonMax,
+            firstISOCompact,
+            lastISOCompact,
+            intervalSeconds,
+            sourceName,
+        } = derived;
+        return s111Renderer.visualize(
             {
                 grid: { nLon, nLat },
                 time: {
@@ -2952,7 +2998,43 @@ export class RemoteDataPanel {
             dirAll,
             sourceName
         );
-        const newLayer = s111Renderer.layers[layerIndexBefore];
+    }
+
+    /**
+     * Assemble a multi-frame currents stream into the speed/direction
+     * arrays S111Renderer consumes, build a Dataset of dataSpec
+     * S111_CURRENT under the "Remote Streams" group, and wire the
+     * timeline adapter. The arrow mesh lives in APP.s111Renderer.layers
+     * alongside any IHO S-111 layers; the Dataset owns a minimal
+     * tier/period/layer hierarchy pointing at its own layerIndex so the
+     * Outliner can render sub-nodes and visibility toggles.
+     * @param {Array<Object>} frames
+     * @param {{latAscending: boolean}} opts
+     * @private
+     */
+    _finalizeCurrentsStream(frames, opts) {
+        const APP = window.APP;
+        const s111Renderer = APP?.s111Renderer;
+        if (!s111Renderer || !frames?.length) return;
+
+        const param = this._selectedParameter;
+        const ds = this._selectedDataset;
+        const derived = this._buildCurrentsDerivedState(frames, opts, ds);
+        const {
+            latMin,
+            latMax,
+            lonMin,
+            lonMax,
+            firstMs,
+            lastMs,
+            regionLabel,
+            sourceName,
+            nLat,
+            nLon,
+            steps,
+            maxSpeed,
+        } = derived;
+        const newLayer = this._renderCurrentsLayer(derived);
         if (newLayer) newLayer.mesh.visible = true;
 
         // Minimal hierarchy so OutlinerPanel renders a sub-tree for this
@@ -2998,7 +3080,7 @@ export class RemoteDataPanel {
                                 org: 'Stream',
                                 layers: [
                                     {
-                                        layerIndex: newLayer?.layerIndex ?? layerIndexBefore,
+                                        layerIndex: newLayer?.layerIndex ?? 0,
                                         name: sourceName,
                                         areaCode: regionLabel,
                                         visible: true,
@@ -3823,8 +3905,10 @@ export class RemoteDataPanel {
     /**
      * Fired by the "Apply" button in re-access mode. Builds a new query
      * from the current cascade state and dispatches to either the in-place
-     * subset update path (no dialog, no re-stream) or the superset path
-     * (confirmation dialog → re-stream + replace).
+     * subset update path (subset: no dialog; for volumes no re-stream, for
+     * currents a quiet re-stream into the same dataset) or the superset
+     * path (confirmation dialog → re-stream + replace, which creates a new
+     * dataset and removes the old on success).
      * @private
      */
     async _applyReconfigure() {
@@ -3841,8 +3925,23 @@ export class RemoteDataPanel {
         }
 
         const diff = this._diffRemoteQuery(newQ, origQ);
+        const isCurrents = dataset.dataSpec === DataSpec.S111_CURRENT;
 
         if (diff.isSubset) {
+            if (isCurrents) {
+                // Currents can't narrow Float32Array frames in place (arrays
+                // live in S111Renderer's visualize closure and are not
+                // indexable post-hoc), so we re-stream the narrower query
+                // quietly into the SAME Dataset instance — no dialog, same
+                // ID, Outliner tree stays put.
+                const ok = await this._applyCurrentsSubsetInPlace(dataset, newQ);
+                if (ok) {
+                    this._setStatus(`Applied subset to ${dataset.name}`, 'success');
+                    this._exitReaccessMode();
+                    this.hide();
+                }
+                return;
+            }
             this._applySubsetInPlace(dataset, newQ);
             this._setStatus(`Applied subset to ${dataset.name}`, 'success');
             this._exitReaccessMode();
@@ -3868,17 +3967,26 @@ export class RemoteDataPanel {
             return;
         }
 
-        // We exit re-access mode FIRST so `_streamVolumeDataset`'s
-        // `_buildRemoteQuery` + `_finalizeStream` paths fall into their
-        // normal "fresh stream" branches with no stale reaccess state.
-        // The old dataset is removed only AFTER the new stream succeeds
-        // — if the network fails, the user still has the original.
+        // We exit re-access mode FIRST so the downstream stream path's
+        // `_buildRemoteQuery` + finalize fall into their "fresh stream"
+        // branches with no stale reaccess state. The old dataset is
+        // removed only AFTER the new stream succeeds — if the network
+        // fails, the user still has the original.
         const oldId = dataset.id;
         const APP = typeof window !== 'undefined' ? window.APP : null;
         const preCount = APP?.projectManager?.datasets?.size ?? 0;
         this._exitReaccessMode();
         try {
-            await this._streamVolumeDataset();
+            // Route by the CURRENT cascade selection, not the old dataset's
+            // dataSpec — a superset diff may include a parameter swap
+            // (e.g. `__currents_uv__` → `water_temp`), which flips the
+            // stream path from currents arrows to a volume.
+            const streamKind = this._isStreamable();
+            if (streamKind === 'currents') {
+                await this._streamCurrentsDataset();
+            } else {
+                await this._streamVolumeDataset();
+            }
         } catch (err) {
             log.warn('Re-stream failed during reconfigure; leaving original dataset in place:', err);
             return;
@@ -3892,6 +4000,136 @@ export class RemoteDataPanel {
                 log.warn('Failed to remove old reconfigured dataset:', err);
             }
         }
+    }
+
+    /**
+     * Subset-apply path for streamed S-111 currents. Re-streams u/v for the
+     * narrowed query, then replaces the existing Dataset's arrow layer,
+     * bounds, and timeline in place — Dataset ID stays the same so the
+     * Outliner tree, any external references, and APP-level tracking Sets
+     * are untouched.
+     *
+     * We re-stream (not narrow in-place) because the renderer's per-cell
+     * Float32Arrays live inside `visualize()`'s closure and aren't
+     * addressable post-hoc. The re-stream is cheap: every frame typically
+     * hits the ERDDAP response cache (~65 ms) after the first pass.
+     *
+     * @param {import('../../project/Dataset.js').Dataset} dataset
+     * @param {Object} newQ
+     * @returns {Promise<boolean>} true on success; false when fetch failed
+     *   (status already set by `_fetchCurrentsFramesForStream`)
+     * @private
+     */
+    async _applyCurrentsSubsetInPlace(dataset, newQ) {
+        const APP = typeof window !== 'undefined' ? window.APP : null;
+        const s111Renderer = APP?.s111Renderer;
+        if (!s111Renderer) {
+            this._setStatus('S-111 renderer not available', 'error');
+            return false;
+        }
+
+        const result = await this._fetchCurrentsFramesForStream();
+        if (!result) return false; // fetch failed — status already set
+
+        const ds = this._selectedDataset;
+        const derived = this._buildCurrentsDerivedState(result.frames, { latAscending: result.latAscending }, ds);
+
+        // Capture existing layer indices before pushing the new layer so we
+        // can remove them cleanly afterwards (and no collision — the new
+        // layer gets a fresh monotonic layerIndex from S111Renderer).
+        const oldLayerIndices = [];
+        const hier = dataset.s111Metadata?.hierarchy;
+        if (hier) {
+            for (const tk in hier) {
+                for (const pk in hier[tk].periods) {
+                    for (const li of hier[tk].periods[pk].layers) {
+                        if (Number.isFinite(li.layerIndex)) oldLayerIndices.push(li.layerIndex);
+                    }
+                }
+            }
+        }
+
+        const newLayer = this._renderCurrentsLayer(derived);
+        if (!newLayer) {
+            this._setStatus('Currents render failed', 'error');
+            return false;
+        }
+        newLayer.mesh.visible = true;
+
+        // Retire the old layer(s) AFTER the new one is mounted so the
+        // scene never has zero S-111 meshes mid-swap.
+        for (const idx of oldLayerIndices) s111Renderer.removeLayerByIndex(idx);
+
+        // Update dataset metadata in place — same ID, new underlying data.
+        const { latMin, latMax, lonMin, lonMax, firstMs, lastMs, regionLabel, sourceName } = derived;
+
+        const tierKey = 'currents';
+        const periodKey = 'stream';
+        const timePeriodLabel =
+            new Date(firstMs).toISOString().slice(0, 10) + ' → ' + new Date(lastMs).toISOString().slice(0, 10);
+
+        // Preserve the "Prefix — Currents (...)" naming convention from
+        // _finalizeCurrentsStream; re-derive from the fresh region label.
+        dataset.name = `${ds.title || ds.id} — Currents (${regionLabel})`;
+
+        dataset.dataMetadata = {
+            ...(dataset.dataMetadata || {}),
+            bounds: { lon: [lonMin, lonMax], lat: [latMin, latMax] },
+            remoteQuery: newQ,
+        };
+
+        dataset.s111Metadata = {
+            ...(dataset.s111Metadata || {}),
+            hierarchy: {
+                [tierKey]: {
+                    label: 'Currents',
+                    periods: {
+                        [periodKey]: {
+                            label: timePeriodLabel,
+                            year: new Date(firstMs).getUTCFullYear().toString(),
+                            org: 'Stream',
+                            layers: [
+                                {
+                                    layerIndex: newLayer.layerIndex,
+                                    name: sourceName,
+                                    areaCode: regionLabel,
+                                    visible: true,
+                                },
+                            ],
+                        },
+                    },
+                },
+            },
+            timeRange: { min: firstMs, max: lastMs },
+            layerCount: 1,
+            year: new Date(firstMs).getUTCFullYear().toString(),
+            org: 'Stream',
+        };
+
+        // Keep clipping bounds in sync with the new geographic extent.
+        if (!dataset.clipping) dataset.clipping = {};
+        dataset.clipping.geo = { west: lonMin, east: lonMax, south: latMin, north: latMax };
+
+        // Refresh UI: Outliner tree, timeline range + title, any downstream
+        // global-control bridges for the active dataset.
+        try {
+            dataset.updateVisualization?.({});
+        } catch (_) {
+            /* swallow */
+        }
+        if (APP.projectManager?.activeDatasetId === dataset.id) {
+            try {
+                syncGlobalControls(APP, dataset);
+            } catch (err) {
+                log.warn('syncGlobalControls after currents subset apply failed:', err);
+            }
+        }
+
+        // Eagerly re-sync viewport so arrows mount at the correct pos.
+        s111Renderer.updatePositions();
+
+        log.info(`Currents subset applied in place: ${dataset.name}`);
+        return true;
     }
 
     /**

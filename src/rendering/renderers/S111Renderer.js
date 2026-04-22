@@ -29,6 +29,10 @@ export class S111Renderer {
         this._projB = new THREE.Vector3();
         this._trailMultiplier = 1.0; // 1.0 = 20px default, user-adjustable up to 10x
         this._cachedScale = null;
+        // Monotonic layer ID so splicing a layer out (Remote Streams removal,
+        // subset-apply replace) never collides with a future push's ID. Array
+        // position is NOT a stable handle — callers look up via `findLayer`.
+        this._nextLayerIndex = 0;
     }
 
     // ── Public accessors ──
@@ -95,6 +99,37 @@ export class S111Renderer {
             this._app.timelineAnimator?.unregisterRenderer(this._app._s111TimelineAdapter);
             this._app._s111TimelineAdapter = null;
         }
+    }
+
+    /**
+     * Find a layer by its stable `.layerIndex` property (NOT array position).
+     * Array position shifts on splice; layerIndex is monotonic and durable
+     * across removals. Used by OutlinerPanel visibility handlers and the
+     * tooltip provider to resolve hierarchy refs → live layer objects.
+     * @param {number} layerIdx
+     * @returns {Object|null}
+     */
+    findLayer(layerIdx) {
+        return this._layers.find((l) => l.layerIndex === layerIdx) || null;
+    }
+
+    /**
+     * Remove a single S-111 layer by `.layerIndex`, disposing its mesh/
+     * material and splicing it out of the layer list. Does NOT touch
+     * dataset registry, timeline adapter, or tooltip provider — callers
+     * coordinate those (see prism-app.html's DATASET_REMOVED listener).
+     * @param {number} layerIdx
+     * @returns {boolean} true if a layer was found and removed
+     */
+    removeLayerByIndex(layerIdx) {
+        const i = this._layers.findIndex((l) => l.layerIndex === layerIdx);
+        if (i === -1) return false;
+        const layer = this._layers[i];
+        this._app.scene.remove(layer.mesh);
+        layer.mesh.geometry?.dispose();
+        layer.mesh.material?.dispose();
+        this._layers.splice(i, 1);
+        return true;
     }
 
     /**
@@ -213,7 +248,7 @@ export class S111Renderer {
             `,
         });
         const lines = new THREE.LineSegments(geom, mat);
-        const layerIndex = self._layers.length;
+        const layerIndex = self._nextLayerIndex++;
         lines.name = 's111-currents-' + layerIndex;
         lines.renderOrder = 999; // render on top of all other datasets
         lines.visible = false; // IHO S-100 starts hidden
@@ -481,7 +516,7 @@ export class S111Renderer {
         // Parse filename for Outliner grouping
         const parsed = S111Renderer._parseFilename(candidateName || '');
 
-        self._layers.push({
+        const layerObj = {
             mesh: lines,
             steps,
             geoBounds: { west, east, south, north },
@@ -527,8 +562,10 @@ export class S111Renderer {
                     org: parsed.org,
                 };
             },
-        });
+        };
+        self._layers.push(layerObj);
         log.info(`S-111 layer added: ${count} arrows, ${steps} steps (${parsed.tierKey}/${parsed.periodKey})`);
+        return layerObj;
     }
 
     // ── Timeline integration ──
@@ -672,37 +709,11 @@ export class S111Renderer {
         if (this._app.timelinePanel && s111Dataset.s111Metadata.timeRange.max > 0) {
             this._app.timelinePanel.setTimeRange(s111Dataset.s111Metadata.timeRange);
             this.setTimelineTitle();
-
-            // Add "Motion Trails" slider to the timeline panel header
-            if (!document.getElementById('s111-trail-slider')) {
-                const self = this;
-                const container = document.createElement('div');
-                container.id = 's111-trail-slider';
-                container.style.cssText = 'display:flex;align-items:center;gap:6px;margin-left:16px;';
-                container.innerHTML = `
-                    <span style="color:#888;font-size:11px;white-space:nowrap;">Motion Trails</span>
-                    <input type="range" min="0" max="100" value="10" step="1"
-                           style="width:80px;accent-color:#4fc3f7;cursor:pointer;">
-                    <span class="trail-val" style="color:#aaa;font-size:11px;min-width:28px;">20px</span>
-                `;
-                const slider = container.querySelector('input');
-                const valLabel = container.querySelector('.trail-val');
-                slider.addEventListener('input', () => {
-                    const v = parseInt(slider.value);
-                    this._trailMultiplier = v / 10; // 0 = off, 10 = 1x (20px), 100 = 10x (200px)
-                    const px = Math.round(20 * this._trailMultiplier);
-                    valLabel.textContent = px === 0 ? 'Off' : px + 'px';
-                });
-                // Insert into the timeline panel header
-                const tlHeader = this._app.timelinePanel.panel?.querySelector('.prism-panel-header, .timeline-header');
-                if (tlHeader) {
-                    tlHeader.style.flexWrap = 'wrap';
-                    tlHeader.appendChild(container);
-                } else {
-                    // Fallback: insert before the timeline panel content
-                    this._app.timelinePanel.panel?.insertBefore(container, this._app.timelinePanel.panel.children[1]);
-                }
-            }
+            // DOM widget for the Motion Trails slider is owned by
+            // prism-app.html — it needs to mount for streamed-currents
+            // sessions too (not just IHO auto-load), so `_ensureS111TrailSlider()`
+            // lives next to `_ensureTrackingArrowToggle()`.
+            this._app._ensureS111TrailSlider?.();
         }
 
         log.info(`S-111 import complete: ${this._layers.length} layers, dataset ${s111Dataset.id}`);
