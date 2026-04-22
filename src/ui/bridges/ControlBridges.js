@@ -21,7 +21,8 @@ const log = createLogger('ControlBridges');
 export function createDEMBridge(app, datasetId) {
     return {
         applyValue(controlId, value) {
-            const dem = datasetId === app.gebcoDatasetId ? app.demRendererGEBCO : app.demRendererVGG;
+            const pm = app.projectManager;
+            const dem = datasetId === pm?.gebcoDatasetId ? app.demRendererGEBCO : app.demRendererVGG;
             if (!dem) return;
 
             switch (controlId) {
@@ -451,10 +452,13 @@ export function syncGlobalControls(app, dataset) {
         }
     }
 
-    // Switch gradient editor between DEM, IHO surfaces, and volume
-    if (dataset.id === app.gebcoDatasetId && app.demRendererGEBCO) {
+    // Switch gradient editor between DEM, IHO surfaces, and volume.
+    // DEM IDs live on projectManager since M6 Phase 2; IHO IDs still live
+    // on APP (s102/s104 haven't been migrated yet).
+    const pm = app.projectManager;
+    if (dataset.id === pm?.gebcoDatasetId && app.demRendererGEBCO) {
         if (typeof app.loadGradientForDEM === 'function') app.loadGradientForDEM(app.demRendererGEBCO);
-    } else if (dataset.id === app.vggDatasetId && app.demRendererVGG) {
+    } else if (dataset.id === pm?.vggDatasetId && app.demRendererVGG) {
         if (typeof app.loadGradientForDEM === 'function') app.loadGradientForDEM(app.demRendererVGG);
     } else if (dataset.id === app.s102DatasetId && app.s102GradientAdapter) {
         if (typeof app.loadGradientForDEM === 'function') app.loadGradientForDEM(app.s102GradientAdapter);
@@ -465,7 +469,10 @@ export function syncGlobalControls(app, dataset) {
         // without toggling editor visibility. Each volumetric dataset
         // owns its own curve + texture.
         if (typeof app.switchVolumeGradient === 'function') app.switchVolumeGradient(dataset);
-    } else {
-        if (typeof app.restoreVolumeGradient === 'function') app.restoreVolumeGradient();
     }
+    // Non-gradient datasets (Coastlines, Tracking, TS, unmatched DEM/IHO):
+    // leave the editor's visibility + content alone. Previously this branch
+    // called `app.restoreVolumeGradient()` — the user-facing toggle — which
+    // flipped the editor open/closed on every activation of a non-gradient
+    // dataset.
 }
