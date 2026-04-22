@@ -1867,7 +1867,13 @@ export class RemoteDataPanel {
         } catch (err) {
             if (err.name === 'AbortError') return; // cascade reset; stay silent
             log.warn('Time coordinate fetch failed:', err.message);
-            widget.status.textContent = 'Time axis unavailable — using extent only';
+            widget.status.textContent = 'Full axis fetch not available on this dataset.';
+            PrismDialog.showWarning(
+                'Axis Fetch Unavailable',
+                'Full axis fetch not available on this dataset. ' +
+                    'The time-density graph cannot be drawn, but the start/end date ' +
+                    'sliders still work using the dataset’s declared extents.'
+            );
             return;
         } finally {
             if (this._timeCoordLoader && !this._timeCoordLoader._abortController) {
