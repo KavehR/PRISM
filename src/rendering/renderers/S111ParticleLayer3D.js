@@ -13,13 +13,18 @@
  * `∇·(u,v)` is deferred — see project_data_streams_c3.md.
  *
  * Scene projection:
- *   PLANAR    — y = APP.metersToWorldY(-depth). Depth is positive-down
- *               metres; altitude is positive-up, so the sign flip lands
- *               particles below sea level. The S8 datum helper honours the
- *               global Elevation > Exaggeration slider.
+ *   PLANAR    — y = -depth × WORLD_Y_PER_METER × elevationExaggeration.
+ *               Joins the Depth-Glue invariant so a −5000 m particle lands
+ *               at the same world-Y as a DEM at −5000 m and a volume slot
+ *               at −5000 m at every multiplier. Note: `APP.metersToWorldY`
+ *               is the raw metres→world-Y conversion and does NOT apply
+ *               the exag — consumers multiply themselves (same pattern as
+ *               DEM rescaleY and ViewportManager.updateMeshScale).
  *   SPHERICAL — R = S111_SPHERE_R - depth × SPH_DEPTH_SCALE. The scale
- *               constant is an aesthetic default tuned so 5000 m maps to a
- *               visible shell (flagged for C3-E review).
+ *               constant is an aesthetic pre-magnified default tuned so
+ *               5000 m maps to a visible shell (flagged for C3-E review).
+ *               Spherical is intentionally outside the planar glue
+ *               contract (per the convention in CLAUDE.md).
  *
  * Arrow-mode compat: the parent layer's surface (z=0) speed/direction arrays
  * drive the arrow renderer untouched. `speed3D`/`direction3D` live only on
