@@ -379,7 +379,14 @@ export class S111ParticleLayer3D {
 
         const isSpherical = this._app.currentProjection === 'spherical';
         if (!isSpherical) this._parent.refreshScale();
-        const metersToWorldY = this._app.metersToWorldY;
+        // Planar Depth-Glue: every 3D dataset that maps metres → world-Y
+        // multiplies by `WORLD_Y_PER_METER × elevationExaggeration` so
+        // −5000 m on a particle sits at the same world-Y as −5000 m on a
+        // DEM or volume slot at every slider multiplier. `metersToWorldY`
+        // is the raw conversion (no exag) — consumers apply the exag.
+        const worldYPerM = this._app.WORLD_Y_PER_METER || 0;
+        const exag = Number.isFinite(this._app.elevationExaggeration) ? this._app.elevationExaggeration : 1;
+        const planarYPerM = worldYPerM * exag;
 
         const projectInto = (lon, lat, depth, out, off) => {
             if (isSpherical) {
@@ -394,9 +401,8 @@ export class S111ParticleLayer3D {
                 out[off + 1] = R * sLat;
                 out[off + 2] = R * cLat * cLon;
             } else {
-                const y = metersToWorldY ? metersToWorldY(-depth) : 0;
                 out[off] = this._parent.lonToSceneX(lon);
-                out[off + 1] = y;
+                out[off + 1] = -depth * planarYPerM;
                 out[off + 2] = this._parent.latToSceneZ(lat);
             }
         };
