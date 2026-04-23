@@ -66,14 +66,20 @@ export function createS111TooltipProvider(app, s111Renderer) {
         const spdMs = data.speed.toFixed(2);
         const compass = formatDir(data.direction);
 
+        const headerLabel = Number.isFinite(data.depth) ? 'S-111 Current (3D)' : 'S-111 Surface Current';
         let html = `
             <div style="color:#4fc3f7;font-weight:bold;margin-bottom:4px;font-size:13px;">
-                S-111 Surface Current
+                ${headerLabel}
             </div>
             <div><span style="color:#4fc3f7">Time:</span> ${formatTime(data.time)}</div>
             <div><span style="color:#4fc3f7">Step:</span> ${data.step + 1} / ${data.totalSteps}</div>
             <div><span style="color:#4fc3f7">Lat:</span> ${data.lat.toFixed(4)}\u00b0</div>
             <div><span style="color:#4fc3f7">Lon:</span> ${data.lon.toFixed(4)}\u00b0</div>
+        `;
+        if (Number.isFinite(data.depth)) {
+            html += `<div><span style="color:#4fc3f7">Depth:</span> ${data.depth.toFixed(1)} m</div>`;
+        }
+        html += `
             <div><span style="color:#4fc3f7">Speed:</span> ${spdMs} m/s (${spdKnots} kn)</div>
             <div><span style="color:#4fc3f7">Direction:</span> ${data.direction.toFixed(1)}\u00b0 ${compass}</div>
         `;

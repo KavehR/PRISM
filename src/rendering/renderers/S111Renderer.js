@@ -265,60 +265,82 @@ export class S111Renderer {
 
         const { nLon, nLat } = meta.grid;
         const steps = meta.time.steps;
-        const frameSize = nLon * nLat;
         const { west, east, south, north } = meta.bounds;
         const maxSpeed = meta.speed.max || 1;
         const noData = meta.noDataValue;
 
-        log.info(`Visualizing S-111: ${nLon}x${nLat}, ${steps} steps, max ${maxSpeed.toFixed(1)} m/s`);
+        // 3D currents (Operation DATA STREAMS C3): when `extras3D` is
+        // attached, arrows stack at EVERY depth level of the streamed
+        // water column, matching particle-mode's 3D coverage. For 2D
+        // source layers (IHO S-111 auto-load, 2D-native ERDDAP streams)
+        // the axis degenerates to a single surface slab (nDepth=1,
+        // depthAxis=[0]) so the unified loop collapses to the original
+        // arrow field with no overhead.
+        const nDepth = extras3D ? extras3D.depthAxis?.length || meta.grid.nDepth || 1 : 1;
+        const depthAxis = extras3D?.depthAxis || [0];
+        const sourceSpeed = extras3D?.speed3D || speed;
+        const sourceDirection = extras3D?.direction3D || direction;
+        const cellsPerSlice = nLon * nLat;
+        const frameSize = nDepth * cellsPerSlice;
+
+        log.info(`Visualizing S-111: ${nLon}x${nLat}x${nDepth}, ${steps} steps, max ${maxSpeed.toFixed(1)} m/s`);
 
         // Pre-compute lon/lat per grid cell (constant)
         const lons = new Float32Array(nLon);
         const lats = new Float32Array(nLat);
         for (let c = 0; c < nLon; c++) lons[c] = west + (c / Math.max(nLon - 1, 1)) * (east - west);
         for (let r = 0; r < nLat; r++) lats[r] = south + (r / Math.max(nLat - 1, 1)) * (north - south);
-        // S8 sea-level datum: park S-111 arrow grid at sea level + 2 m
-        // (one metre above the coastlines for draw order). Computed
-        // per-redraw (not cached here) so the arrow field tracks the
-        // global Elevation > Exaggeration slider like DEM and volumes
-        // do. `metersToWorldY` is the raw conversion; consumers apply
-        // `× exag` themselves (same Depth-Glue contract as DEM rescaleY
-        // and ViewportManager.updateMeshScale). See `computeYLayer()`
-        // inside `redraw`.
+        // S8 sea-level datum: surface arrows sit at 2 m above sea level
+        // (bias for draw order above coastlines). Deeper arrows sit at
+        // `-depth[z]` metres below sea level. Both get the same
+        // `× WORLD_Y_PER_METER × elevationExaggeration` Depth-Glue
+        // factor applied inside `redraw()`, so the arrow field tracks
+        // the global slider the same way DEM/volumes/S-102/S-104 do.
+        // `metersToWorldY` is the raw conversion — consumers apply the
+        // exag themselves.
 
-        const count = nLon * nLat;
+        const count = frameSize; // total cells = nDepth × nLat × nLon
         const TRAIL_SEGS = 4; // number of fading trail segments behind each arrow
         const vPerArrow = 4 + TRAIL_SEGS * 2; // arrow (shaft+barb) + trail pairs
         const positions = new Float32Array(count * vPerArrow * 3);
 
-        // Precompute sphere positions + tangent vectors for spherical projection
+        // Precompute sphere positions + tangent vectors for spherical projection.
         // Convention matches CoastlineRenderer/TrackingRenderer:
         //   x = R*cos(lat)*sin(lon), y = R*sin(lat), z = R*cos(lat)*cos(lon)
+        // For 3D data we bake a per-depth radius into each cell's sphere
+        // coords so spherical arrows stack as concentric shells (same
+        // pre-magnified scale constant S111ParticleLayer3D uses — 5e-6
+        // so 5000 m maps to a visible 0.025 radius delta).
         const S111_SPHERE_R = 1.02; // above coastlines (1.01) and tracking (1.015)
+        const SPH_DEPTH_SCALE = 5e-6;
         const _DEG = Math.PI / 180;
         const _sphPos = new Float32Array(count * 3);
         const _sphE = new Float32Array(count * 3); // east tangent
         const _sphN = new Float32Array(count * 3); // north tangent
-        for (let r = 0; r < nLat; r++) {
-            for (let c = 0; c < nLon; c++) {
-                const si = (r * nLon + c) * 3;
-                const latR = lats[r] * _DEG;
-                const lonR = lons[c] * _DEG;
-                const cLat = Math.cos(latR),
-                    sLat = Math.sin(latR);
-                const cLon = Math.cos(lonR),
-                    sLon = Math.sin(lonR);
-                _sphPos[si] = S111_SPHERE_R * cLat * sLon;
-                _sphPos[si + 1] = S111_SPHERE_R * sLat;
-                _sphPos[si + 2] = S111_SPHERE_R * cLat * cLon;
-                // East tangent: d/dlon (normalized) = (cos(lon), 0, -sin(lon))
-                _sphE[si] = cLon;
-                _sphE[si + 1] = 0;
-                _sphE[si + 2] = -sLon;
-                // North tangent: d/dlat (normalized) = (-sin(lat)*sin(lon), cos(lat), -sin(lat)*cos(lon))
-                _sphN[si] = -sLat * sLon;
-                _sphN[si + 1] = cLat;
-                _sphN[si + 2] = -sLat * cLon;
+        for (let z = 0; z < nDepth; z++) {
+            const Rz = S111_SPHERE_R - (depthAxis[z] || 0) * SPH_DEPTH_SCALE;
+            const sliceBase = z * cellsPerSlice;
+            for (let r = 0; r < nLat; r++) {
+                for (let c = 0; c < nLon; c++) {
+                    const si = (sliceBase + r * nLon + c) * 3;
+                    const latR = lats[r] * _DEG;
+                    const lonR = lons[c] * _DEG;
+                    const cLat = Math.cos(latR),
+                        sLat = Math.sin(latR);
+                    const cLon = Math.cos(lonR),
+                        sLon = Math.sin(lonR);
+                    _sphPos[si] = Rz * cLat * sLon;
+                    _sphPos[si + 1] = Rz * sLat;
+                    _sphPos[si + 2] = Rz * cLat * cLon;
+                    // East tangent: d/dlon (normalized) = (cos(lon), 0, -sin(lon))
+                    _sphE[si] = cLon;
+                    _sphE[si + 1] = 0;
+                    _sphE[si + 2] = -sLon;
+                    // North tangent: d/dlat (normalized) = (-sin(lat)*sin(lon), cos(lat), -sin(lat)*cos(lon))
+                    _sphN[si] = -sLat * sLon;
+                    _sphN[si + 1] = cLat;
+                    _sphN[si + 2] = -sLat * cLon;
+                }
             }
         }
         const colors = new Float32Array(count * vPerArrow * 3);
@@ -383,7 +405,9 @@ export class S111Renderer {
             // (planar Depth-Glue).
             const worldYPerM = self._app.WORLD_Y_PER_METER || 0;
             const exag = Number.isFinite(self._app.elevationExaggeration) ? self._app.elevationExaggeration : 1;
-            const yLayer = worldYPerM ? 2 * worldYPerM * exag : (self._app.coastlineRenderer?.planarYOffset ?? 0.251);
+            // Surface-reference Y for camera-distance calc (below). Per-cell
+            // Y varies by depth in the z loop.
+            const surfaceY = worldYPerM ? 2 * worldYPerM * exag : (self._app.coastlineRenderer?.planarYOffset ?? 0.251);
 
             // Fixed 15px screen-space arrow size — use distance to ARROW grid center
             const cam = self._app.camera;
@@ -399,7 +423,7 @@ export class S111Renderer {
             } else {
                 const gridCenterX = self.lonToSceneX(lons[Math.floor(nLon / 2)]);
                 const gridCenterZ = self.latToSceneZ(lats[Math.floor(nLat / 2)]);
-                self._projA.set(gridCenterX, yLayer, gridCenterZ);
+                self._projA.set(gridCenterX, surfaceY, gridCenterZ);
                 const distToArrows = cam.position.distanceTo(self._projA);
                 worldPerPx = (2 * distToArrows * Math.tan((cam.fov * Math.PI) / 360)) / canvas.clientHeight;
             }
@@ -416,8 +440,8 @@ export class S111Renderer {
                 }
                 // Record current step's direction/speed into slot [0]
                 for (let i = 0; i < count; i++) {
-                    const spd = speed[offset + i];
-                    const dir = direction[offset + i];
+                    const spd = sourceSpeed[offset + i];
+                    const dir = sourceDirection[offset + i];
                     dirHistory[0][i] = spd <= noData + 1 || spd < 0.01 ? 0 : (90 - dir) * (Math.PI / 180);
                     spdHistory[0][i] = spd <= noData + 1 || spd < 0.01 ? 0 : Math.min(spd / maxSpeed, 1.0);
                 }
@@ -431,204 +455,214 @@ export class S111Renderer {
                 prevStep = currentStep;
             }
 
-            for (let row = 0; row < nLat; row++) {
-                for (let col = 0; col < nLon; col++) {
-                    const idx = row * nLon + col;
-                    const spd = speed[offset + idx];
-                    const dir = direction[offset + idx];
-                    const pi = idx * vPerArrow * 3;
+            for (let z = 0; z < nDepth; z++) {
+                const zDepth = depthAxis[z] || 0;
+                // Surface (z=0): 2 m above sea level for draw-order bias
+                // above coastlines. Deeper layers: −depth metres below
+                // sea level. Both scale with `× WORLD_Y_PER_METER × exag`
+                // (Depth-Glue). For 2D source layers nDepth=1 and
+                // zDepth=0, so the field sits at the old surface Y.
+                const zYLayer = z === 0 ? surfaceY : -zDepth * worldYPerM * exag;
+                const sliceBase = z * cellsPerSlice;
+                for (let row = 0; row < nLat; row++) {
+                    for (let col = 0; col < nLon; col++) {
+                        const idx = sliceBase + row * nLon + col;
+                        const spd = sourceSpeed[offset + idx];
+                        const dir = sourceDirection[offset + idx];
+                        const pi = idx * vPerArrow * 3;
 
-                    if (spd <= noData + 1 || spd < 0.01) {
-                        for (let k = 0; k < vPerArrow * 3; k++) {
-                            positions[pi + k] = 0;
-                            colors[pi + k] = 0;
+                        if (spd <= noData + 1 || spd < 0.01) {
+                            for (let k = 0; k < vPerArrow * 3; k++) {
+                                positions[pi + k] = 0;
+                                colors[pi + k] = 0;
+                            }
+                            const ai = idx * vPerArrow;
+                            for (let k = 0; k < vPerArrow; k++) alphas[ai + k] = 0;
+                            continue;
                         }
+
+                        const rad = (90 - dir) * (Math.PI / 180);
+                        const norm = Math.min(spd / maxSpeed, 1.0);
+                        const len = arrowLen * (norm * 0.8 + 0.2);
+
+                        if (isSpherical) {
+                            // ── Spherical: arrows on sphere surface via tangent plane ──
+                            const si = idx * 3;
+                            const px = _sphPos[si],
+                                py = _sphPos[si + 1],
+                                pz = _sphPos[si + 2];
+                            const ex = _sphE[si],
+                                ey = _sphE[si + 1],
+                                ez = _sphE[si + 2];
+                            const nx = _sphN[si],
+                                ny = _sphN[si + 1],
+                                nz = _sphN[si + 2];
+                            const cosR = Math.cos(rad),
+                                sinR = Math.sin(rad);
+                            // Arrow direction on tangent plane: east*cos + north*sin
+                            const adx = (ex * cosR + nx * sinR) * len;
+                            const ady = (ey * cosR + ny * sinR) * len;
+                            const adz = (ez * cosR + nz * sinR) * len;
+                            // Shaft
+                            positions[pi] = px - adx * 0.5;
+                            positions[pi + 1] = py - ady * 0.5;
+                            positions[pi + 2] = pz - adz * 0.5;
+                            positions[pi + 3] = px + adx * 0.5;
+                            positions[pi + 4] = py + ady * 0.5;
+                            positions[pi + 5] = pz + adz * 0.5;
+                            // Barb
+                            const bRad = rad + Math.PI * 0.8,
+                                bLen = len * 0.3;
+                            const cosB = Math.cos(bRad),
+                                sinB = Math.sin(bRad);
+                            const bx = (ex * cosB + nx * sinB) * bLen;
+                            const by = (ey * cosB + ny * sinB) * bLen;
+                            const bz = (ez * cosB + nz * sinB) * bLen;
+                            positions[pi + 6] = px + adx * 0.5;
+                            positions[pi + 7] = py + ady * 0.5;
+                            positions[pi + 8] = pz + adz * 0.5;
+                            positions[pi + 9] = px + adx * 0.5 + bx;
+                            positions[pi + 10] = py + ady * 0.5 + by;
+                            positions[pi + 11] = pz + adz * 0.5 + bz;
+                        } else {
+                            // ── Planar: arrows on XZ plane ──
+                            const cx = self.lonToSceneX(lons[col]);
+                            const cz = self.latToSceneZ(lats[row]);
+                            const dx = Math.cos(rad) * len;
+                            const dz = -Math.sin(rad) * len;
+                            const baseX = cx - dx * 0.5,
+                                baseZ = cz - dz * 0.5;
+                            const tipX = cx + dx * 0.5,
+                                tipZ = cz + dz * 0.5;
+                            positions[pi] = baseX;
+                            positions[pi + 1] = zYLayer;
+                            positions[pi + 2] = baseZ;
+                            positions[pi + 3] = tipX;
+                            positions[pi + 4] = zYLayer;
+                            positions[pi + 5] = tipZ;
+                            const barbRad = rad + Math.PI * 0.8,
+                                barbLen = len * 0.3;
+                            positions[pi + 6] = tipX;
+                            positions[pi + 7] = zYLayer;
+                            positions[pi + 8] = tipZ;
+                            positions[pi + 9] = tipX + Math.cos(barbRad) * barbLen;
+                            positions[pi + 10] = zYLayer;
+                            positions[pi + 11] = tipZ - Math.sin(barbRad) * barbLen;
+                        }
+
+                        // Arrow color from speed
+                        let r, g, b;
+                        if (norm < 0.25) {
+                            r = 0;
+                            g = norm * 4;
+                            b = 1;
+                        } else if (norm < 0.5) {
+                            r = 0;
+                            g = 1;
+                            b = 1 - (norm - 0.25) * 4;
+                        } else if (norm < 0.75) {
+                            r = (norm - 0.5) * 4;
+                            g = 1;
+                            b = 0;
+                        } else {
+                            r = 1;
+                            g = 1 - (norm - 0.75) * 4;
+                            b = 0;
+                        }
+
+                        // Set arrow colors + alpha (shaft + barb = 4 vertices)
                         const ai = idx * vPerArrow;
-                        for (let k = 0; k < vPerArrow; k++) alphas[ai + k] = 0;
-                        continue;
-                    }
-
-                    const rad = (90 - dir) * (Math.PI / 180);
-                    const norm = Math.min(spd / maxSpeed, 1.0);
-                    const len = arrowLen * (norm * 0.8 + 0.2);
-
-                    if (isSpherical) {
-                        // ── Spherical: arrows on sphere surface via tangent plane ──
-                        const si = idx * 3;
-                        const px = _sphPos[si],
-                            py = _sphPos[si + 1],
-                            pz = _sphPos[si + 2];
-                        const ex = _sphE[si],
-                            ey = _sphE[si + 1],
-                            ez = _sphE[si + 2];
-                        const nx = _sphN[si],
-                            ny = _sphN[si + 1],
-                            nz = _sphN[si + 2];
-                        const cosR = Math.cos(rad),
-                            sinR = Math.sin(rad);
-                        // Arrow direction on tangent plane: east*cos + north*sin
-                        const adx = (ex * cosR + nx * sinR) * len;
-                        const ady = (ey * cosR + ny * sinR) * len;
-                        const adz = (ez * cosR + nz * sinR) * len;
-                        // Shaft
-                        positions[pi] = px - adx * 0.5;
-                        positions[pi + 1] = py - ady * 0.5;
-                        positions[pi + 2] = pz - adz * 0.5;
-                        positions[pi + 3] = px + adx * 0.5;
-                        positions[pi + 4] = py + ady * 0.5;
-                        positions[pi + 5] = pz + adz * 0.5;
-                        // Barb
-                        const bRad = rad + Math.PI * 0.8,
-                            bLen = len * 0.3;
-                        const cosB = Math.cos(bRad),
-                            sinB = Math.sin(bRad);
-                        const bx = (ex * cosB + nx * sinB) * bLen;
-                        const by = (ey * cosB + ny * sinB) * bLen;
-                        const bz = (ez * cosB + nz * sinB) * bLen;
-                        positions[pi + 6] = px + adx * 0.5;
-                        positions[pi + 7] = py + ady * 0.5;
-                        positions[pi + 8] = pz + adz * 0.5;
-                        positions[pi + 9] = px + adx * 0.5 + bx;
-                        positions[pi + 10] = py + ady * 0.5 + by;
-                        positions[pi + 11] = pz + adz * 0.5 + bz;
-                    } else {
-                        // ── Planar: arrows on XZ plane ──
-                        const cx = self.lonToSceneX(lons[col]);
-                        const cz = self.latToSceneZ(lats[row]);
-                        const dx = Math.cos(rad) * len;
-                        const dz = -Math.sin(rad) * len;
-                        const baseX = cx - dx * 0.5,
-                            baseZ = cz - dz * 0.5;
-                        const tipX = cx + dx * 0.5,
-                            tipZ = cz + dz * 0.5;
-                        positions[pi] = baseX;
-                        positions[pi + 1] = yLayer;
-                        positions[pi + 2] = baseZ;
-                        positions[pi + 3] = tipX;
-                        positions[pi + 4] = yLayer;
-                        positions[pi + 5] = tipZ;
-                        const barbRad = rad + Math.PI * 0.8,
-                            barbLen = len * 0.3;
-                        positions[pi + 6] = tipX;
-                        positions[pi + 7] = yLayer;
-                        positions[pi + 8] = tipZ;
-                        positions[pi + 9] = tipX + Math.cos(barbRad) * barbLen;
-                        positions[pi + 10] = yLayer;
-                        positions[pi + 11] = tipZ - Math.sin(barbRad) * barbLen;
-                    }
-
-                    // Arrow color from speed
-                    let r, g, b;
-                    if (norm < 0.25) {
-                        r = 0;
-                        g = norm * 4;
-                        b = 1;
-                    } else if (norm < 0.5) {
-                        r = 0;
-                        g = 1;
-                        b = 1 - (norm - 0.25) * 4;
-                    } else if (norm < 0.75) {
-                        r = (norm - 0.5) * 4;
-                        g = 1;
-                        b = 0;
-                    } else {
-                        r = 1;
-                        g = 1 - (norm - 0.75) * 4;
-                        b = 0;
-                    }
-
-                    // Set arrow colors + alpha (shaft + barb = 4 vertices)
-                    const ai = idx * vPerArrow;
-                    for (let v = 0; v < 4; v++) {
-                        colors[pi + v * 3] = r;
-                        colors[pi + v * 3 + 1] = g;
-                        colors[pi + v * 3 + 2] = b;
-                        alphas[ai + v] = 0.85;
-                    }
-
-                    // Curved trail segments
-                    if (isSpherical) {
-                        // ── Spherical trails ──
-                        const si = idx * 3;
-                        const px = _sphPos[si],
-                            py = _sphPos[si + 1],
-                            pz = _sphPos[si + 2];
-                        const ex = _sphE[si],
-                            ey = _sphE[si + 1],
-                            ez = _sphE[si + 2];
-                        const nx = _sphN[si],
-                            ny = _sphN[si + 1],
-                            nz = _sphN[si + 2];
-                        const cosR0 = Math.cos(rad),
-                            sinR0 = Math.sin(rad);
-                        let tx = px - (ex * cosR0 + nx * sinR0) * len * 0.5;
-                        let ty = py - (ey * cosR0 + ny * sinR0) * len * 0.5;
-                        let tz = pz - (ez * cosR0 + nz * sinR0) * len * 0.5;
-                        for (let s = 0; s < TRAIL_SEGS; s++) {
-                            const ti = pi + 12 + s * 6;
-                            const tvi = ai + 4 + s * 2;
-                            const hRad = dirHistory[s][idx];
-                            const hNorm = spdHistory[s][idx];
-                            const sLen = trailSegLen * (hNorm * 0.8 + 0.2);
-                            const cosH = Math.cos(hRad),
-                                sinH = Math.sin(hRad);
-                            const sdx = -(ex * cosH + nx * sinH) * sLen;
-                            const sdy = -(ey * cosH + ny * sinH) * sLen;
-                            const sdz = -(ez * cosH + nz * sinH) * sLen;
-                            positions[ti] = tx;
-                            positions[ti + 1] = ty;
-                            positions[ti + 2] = tz;
-                            tx += sdx;
-                            ty += sdy;
-                            tz += sdz;
-                            positions[ti + 3] = tx;
-                            positions[ti + 4] = ty;
-                            positions[ti + 5] = tz;
-                            colors[ti] = r;
-                            colors[ti + 1] = g;
-                            colors[ti + 2] = b;
-                            colors[ti + 3] = r;
-                            colors[ti + 4] = g;
-                            colors[ti + 5] = b;
-                            alphas[tvi] = 0.6 * (1 - s / TRAIL_SEGS);
-                            alphas[tvi + 1] = 0.6 * (1 - (s + 1) / TRAIL_SEGS);
+                        for (let v = 0; v < 4; v++) {
+                            colors[pi + v * 3] = r;
+                            colors[pi + v * 3 + 1] = g;
+                            colors[pi + v * 3 + 2] = b;
+                            alphas[ai + v] = 0.85;
                         }
-                    } else {
-                        // ── Planar trails ──
-                        const cx = self.lonToSceneX(lons[col]);
-                        const cz = self.latToSceneZ(lats[row]);
-                        const dx = Math.cos(rad) * len;
-                        const dz = -Math.sin(rad) * len;
-                        let trailX = cx - dx * 0.5,
-                            trailZ = cz - dz * 0.5;
-                        for (let s = 0; s < TRAIL_SEGS; s++) {
-                            const ti = pi + 12 + s * 6;
-                            const tvi = ai + 4 + s * 2;
-                            const hRad = dirHistory[s][idx];
-                            const hNorm = spdHistory[s][idx];
-                            const segLen = trailSegLen * (hNorm * 0.8 + 0.2);
-                            const sdx = -Math.cos(hRad) * segLen;
-                            const sdz = Math.sin(hRad) * segLen;
-                            positions[ti] = trailX;
-                            positions[ti + 1] = yLayer;
-                            positions[ti + 2] = trailZ;
-                            trailX += sdx;
-                            trailZ += sdz;
-                            positions[ti + 3] = trailX;
-                            positions[ti + 4] = yLayer;
-                            positions[ti + 5] = trailZ;
-                            colors[ti] = r;
-                            colors[ti + 1] = g;
-                            colors[ti + 2] = b;
-                            colors[ti + 3] = r;
-                            colors[ti + 4] = g;
-                            colors[ti + 5] = b;
-                            alphas[tvi] = 0.6 * (1 - s / TRAIL_SEGS);
-                            alphas[tvi + 1] = 0.6 * (1 - (s + 1) / TRAIL_SEGS);
+
+                        // Curved trail segments
+                        if (isSpherical) {
+                            // ── Spherical trails ──
+                            const si = idx * 3;
+                            const px = _sphPos[si],
+                                py = _sphPos[si + 1],
+                                pz = _sphPos[si + 2];
+                            const ex = _sphE[si],
+                                ey = _sphE[si + 1],
+                                ez = _sphE[si + 2];
+                            const nx = _sphN[si],
+                                ny = _sphN[si + 1],
+                                nz = _sphN[si + 2];
+                            const cosR0 = Math.cos(rad),
+                                sinR0 = Math.sin(rad);
+                            let tx = px - (ex * cosR0 + nx * sinR0) * len * 0.5;
+                            let ty = py - (ey * cosR0 + ny * sinR0) * len * 0.5;
+                            let tz = pz - (ez * cosR0 + nz * sinR0) * len * 0.5;
+                            for (let s = 0; s < TRAIL_SEGS; s++) {
+                                const ti = pi + 12 + s * 6;
+                                const tvi = ai + 4 + s * 2;
+                                const hRad = dirHistory[s][idx];
+                                const hNorm = spdHistory[s][idx];
+                                const sLen = trailSegLen * (hNorm * 0.8 + 0.2);
+                                const cosH = Math.cos(hRad),
+                                    sinH = Math.sin(hRad);
+                                const sdx = -(ex * cosH + nx * sinH) * sLen;
+                                const sdy = -(ey * cosH + ny * sinH) * sLen;
+                                const sdz = -(ez * cosH + nz * sinH) * sLen;
+                                positions[ti] = tx;
+                                positions[ti + 1] = ty;
+                                positions[ti + 2] = tz;
+                                tx += sdx;
+                                ty += sdy;
+                                tz += sdz;
+                                positions[ti + 3] = tx;
+                                positions[ti + 4] = ty;
+                                positions[ti + 5] = tz;
+                                colors[ti] = r;
+                                colors[ti + 1] = g;
+                                colors[ti + 2] = b;
+                                colors[ti + 3] = r;
+                                colors[ti + 4] = g;
+                                colors[ti + 5] = b;
+                                alphas[tvi] = 0.6 * (1 - s / TRAIL_SEGS);
+                                alphas[tvi + 1] = 0.6 * (1 - (s + 1) / TRAIL_SEGS);
+                            }
+                        } else {
+                            // ── Planar trails ──
+                            const cx = self.lonToSceneX(lons[col]);
+                            const cz = self.latToSceneZ(lats[row]);
+                            const dx = Math.cos(rad) * len;
+                            const dz = -Math.sin(rad) * len;
+                            let trailX = cx - dx * 0.5,
+                                trailZ = cz - dz * 0.5;
+                            for (let s = 0; s < TRAIL_SEGS; s++) {
+                                const ti = pi + 12 + s * 6;
+                                const tvi = ai + 4 + s * 2;
+                                const hRad = dirHistory[s][idx];
+                                const hNorm = spdHistory[s][idx];
+                                const segLen = trailSegLen * (hNorm * 0.8 + 0.2);
+                                const sdx = -Math.cos(hRad) * segLen;
+                                const sdz = Math.sin(hRad) * segLen;
+                                positions[ti] = trailX;
+                                positions[ti + 1] = zYLayer;
+                                positions[ti + 2] = trailZ;
+                                trailX += sdx;
+                                trailZ += sdz;
+                                positions[ti + 3] = trailX;
+                                positions[ti + 4] = zYLayer;
+                                positions[ti + 5] = trailZ;
+                                colors[ti] = r;
+                                colors[ti + 1] = g;
+                                colors[ti + 2] = b;
+                                colors[ti + 3] = r;
+                                colors[ti + 4] = g;
+                                colors[ti + 5] = b;
+                                alphas[tvi] = 0.6 * (1 - s / TRAIL_SEGS);
+                                alphas[tvi + 1] = 0.6 * (1 - (s + 1) / TRAIL_SEGS);
+                            }
                         }
-                    }
-                }
-            }
+                    } // col
+                } // row
+            } // z
             geom.attributes.position.needsUpdate = true;
             geom.attributes.color.needsUpdate = true;
             geom.attributes.alpha.needsUpdate = true;
@@ -677,9 +711,10 @@ export class S111Renderer {
             // poke these directly so the initial mesh can re-emit them.
             _speedArray: speed,
             _directionArray: direction,
-            // 3D column extras (C3) — non-null for streamed volume currents.
-            // S111ParticleLayer3D reads these trilinearly; arrow rendering
-            // ignores them (surface slab stays the source of truth for arrows).
+            // 3D column extras (C3) — non-null for streamed volume
+            // currents. Both arrow rendering (`visualize` stacks arrow
+            // grids at every depth level) and S111ParticleLayer3D
+            // (trilinear velocity sampler) read from these.
             _is3D: !!extras3D,
             _speed3DArray: extras3D?.speed3D || null,
             _direction3DArray: extras3D?.direction3D || null,
@@ -688,12 +723,17 @@ export class S111Renderer {
             vPerArrow,
             getArrowData(vertexIndex) {
                 const cellIdx = Math.floor(vertexIndex / vPerArrow);
-                const row = Math.floor(cellIdx / nLon);
-                const col = cellIdx % nLon;
-                if (row >= nLat || col >= nLon) return null;
+                // For 3D streams, decode the depth index first; for 2D
+                // layers (nDepth=1, depthAxis=[0]) this degenerates to
+                // z=0 and the surface-only behavior is preserved.
+                const z = Math.floor(cellIdx / cellsPerSlice);
+                const inSlice = cellIdx % cellsPerSlice;
+                const row = Math.floor(inSlice / nLon);
+                const col = inSlice % nLon;
+                if (z >= nDepth || row >= nLat || col >= nLon) return null;
                 const offset = currentStep * frameSize;
-                const spd = speed[offset + cellIdx];
-                const dir = direction[offset + cellIdx];
+                const spd = sourceSpeed[offset + cellIdx];
+                const dir = sourceDirection[offset + cellIdx];
                 if (spd <= noData + 1 || spd < 0.01) return null;
                 // Compute time for current step
                 const t0 = meta.time.first
@@ -707,6 +747,7 @@ export class S111Renderer {
                 return {
                     lat: lats[row],
                     lon: lons[col],
+                    depth: nDepth > 1 ? depthAxis[z] : null,
                     speed: spd,
                     direction: dir,
                     step: currentStep,
