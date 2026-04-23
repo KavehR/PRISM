@@ -3176,11 +3176,13 @@ export class RemoteDataPanel {
                 },
                 bounds: { west: lonMin, east: lonMax, south: latMin, north: latMax },
                 speed: { max: maxSpeed || 1 },
-                // S-111 renderer's no-data gate is `spd <= noData + 1`.
-                // `_buildCurrentsDerivedState` / `_buildCurrents3DDerivedState`
-                // stamp -9999 on land / NaN cells and keep legitimate
-                // zero-flow water at spd=0, so the sampler rejects only
-                // real no-data without also dropping slow deep currents.
+                // S-111 renderer's no-data gate is `spd <= noData + 1`
+                // (rejects the -9999 sentinel the derived-state builders
+                // stamp on land / NaN cells) plus a sub-threshold floor
+                // of 1e-4 m/s (0.1 mm/s) to catch the exact `u=v=0`
+                // zeros NCOM ships for below-seabed cells. Real deep
+                // thermohaline flow is ≥ 1 mm/s, so legitimate slow
+                // currents stay visible.
                 noDataValue: -9999,
             },
             speedAll,

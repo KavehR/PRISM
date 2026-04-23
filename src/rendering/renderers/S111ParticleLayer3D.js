@@ -255,7 +255,10 @@ export class S111ParticleLayer3D {
         const sampleCell = (zi, row, col) => {
             const idx = offsetStep + zi * sliceSize + row * this._nLon + col;
             const spd = speed[idx];
-            if (spd <= noData + 1) return null;
+            // Sub-threshold floor at 0.1 mm/s (1e-4) rejects the exact
+            // zeros NCOM emits for below-seabed cells while keeping real
+            // slow deep currents (≥ 1 mm/s thermohaline) visible.
+            if (spd <= noData + 1 || spd < 1e-4) return null;
             const rad = direction[idx] * _DEG;
             return { u: spd * Math.sin(rad), v: spd * Math.cos(rad) };
         };

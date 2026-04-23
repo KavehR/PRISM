@@ -442,8 +442,8 @@ export class S111Renderer {
                 for (let i = 0; i < count; i++) {
                     const spd = sourceSpeed[offset + i];
                     const dir = sourceDirection[offset + i];
-                    dirHistory[0][i] = spd <= noData + 1 ? 0 : (90 - dir) * (Math.PI / 180);
-                    spdHistory[0][i] = spd <= noData + 1 ? 0 : Math.min(spd / maxSpeed, 1.0);
+                    dirHistory[0][i] = spd <= noData + 1 || spd < 1e-4 ? 0 : (90 - dir) * (Math.PI / 180);
+                    spdHistory[0][i] = spd <= noData + 1 || spd < 1e-4 ? 0 : Math.min(spd / maxSpeed, 1.0);
                 }
                 // On first load, fill all history with current directions (straight trail)
                 if (prevStep === -1) {
@@ -471,7 +471,15 @@ export class S111Renderer {
                         const dir = sourceDirection[offset + idx];
                         const pi = idx * vPerArrow * 3;
 
-                        if (spd <= noData + 1) {
+                        // Sub-threshold floor at 0.1 mm/s (1e-4 m/s): NCOM
+                        // ships `u=v=0` for below-seabed cells instead of
+                        // NaN, so without this floor the arrow grid extends
+                        // into the geometry below GEBCO bathymetry as a
+                        // field of tiny northward stubs. Real deep thermo-
+                        // haline flow is 1 mm/s (1e-3) minimum — an order
+                        // of magnitude above this floor — so legitimate
+                        // slow currents stay visible.
+                        if (spd <= noData + 1 || spd < 1e-4) {
                             for (let k = 0; k < vPerArrow * 3; k++) {
                                 positions[pi + k] = 0;
                                 colors[pi + k] = 0;
@@ -734,7 +742,7 @@ export class S111Renderer {
                 const offset = currentStep * frameSize;
                 const spd = sourceSpeed[offset + cellIdx];
                 const dir = sourceDirection[offset + cellIdx];
-                if (spd <= noData + 1) return null;
+                if (spd <= noData + 1 || spd < 1e-4) return null;
                 // Compute time for current step
                 const t0 = meta.time.first
                     ? new Date(
