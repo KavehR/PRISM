@@ -1907,13 +1907,17 @@
         APP._ensureS111TrailSlider = _ensureS111TrailSlider;
 
         /**
-         * Lazily create the S-111 "Particles" toggle + density/trail sliders
+         * Lazily create the S-111 "Particles" toggle + density/trail/dt sliders
          * in the timeline header. Activates particle flow mode (S111Renderer
          * hides arrow meshes, advects a per-layer particle system each frame)
          * as an alternative to the default arrow rendering. Idempotent.
          *
-         * Density range: 200–5000 particles per layer; default 1500.
-         * Trail length: 2–20 segments; default 8.
+         * Density range: 200–50000 particles per layer; default 1500.
+         * Trail length: 2–500 segments; default 8.
+         * dt range: 60–3600 s of simulated ocean time per frame. Default
+         * reads "auto" — per-layer bounds-aware autoDt kicks in until the
+         * user drags (prevents a fixed override from breaking small tiles
+         * or giant regions).
          * @returns {HTMLDivElement|null}
          */
         function _ensureS111ParticleToggle() {
@@ -1941,6 +1945,12 @@
                                style="width:60px;accent-color:#4fc3f7;cursor:pointer;">
                         <span class="ptrail-val" style="color:#aaa;font-size:11px;min-width:28px;">8</span>
                     </span>
+                    <span style="display:flex;align-items:center;gap:4px;" title="Simulated ocean time advected per frame. Default auto-scales from layer bounds + peak speed.">
+                        <span style="color:#888;font-size:11px;white-space:nowrap;">dt</span>
+                        <input type="range" class="pdt-slider" min="60" max="3600" value="900" step="60"
+                               style="width:60px;accent-color:#4fc3f7;cursor:pointer;">
+                        <span class="pdt-val" style="color:#aaa;font-size:11px;min-width:44px;">auto</span>
+                    </span>
                 </span>
             `;
             const checkbox = container.querySelector('.particle-cb');
@@ -1949,6 +1959,8 @@
             const densityVal = container.querySelector('.density-val');
             const ptrailSlider = container.querySelector('.ptrail-slider');
             const ptrailVal = container.querySelector('.ptrail-val');
+            const pdtSlider = container.querySelector('.pdt-slider');
+            const pdtVal = container.querySelector('.pdt-val');
 
             checkbox.addEventListener('change', () => {
                 APP.s111Renderer?.setParticleMode(checkbox.checked);
@@ -1963,6 +1975,11 @@
                 const v = parseInt(ptrailSlider.value);
                 ptrailVal.textContent = v;
                 APP.s111Renderer?.setParticleOptions({ trailLength: v });
+            });
+            pdtSlider.addEventListener('input', () => {
+                const v = parseInt(pdtSlider.value);
+                pdtVal.textContent = `${v}s`;
+                APP.s111Renderer?.setParticleOptions({ dt: v });
             });
 
             const tlHeader = APP.timelinePanel.panel?.querySelector('.prism-panel-header, .timeline-header');
