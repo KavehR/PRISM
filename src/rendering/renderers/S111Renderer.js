@@ -278,11 +278,13 @@ export class S111Renderer {
         for (let c = 0; c < nLon; c++) lons[c] = west + (c / Math.max(nLon - 1, 1)) * (east - west);
         for (let r = 0; r < nLat; r++) lats[r] = south + (r / Math.max(nLat - 1, 1)) * (north - south);
         // S8 sea-level datum: park S-111 arrow grid at sea level + 2 m
-        // (one meter above the coastlines for draw order). Fall back to
-        // the coastline Y if the datum helper isn't available.
-        const yLayer = self._app.metersToWorldY
-            ? self._app.metersToWorldY(2)
-            : (self._app.coastlineRenderer?.planarYOffset ?? 0.251);
+        // (one metre above the coastlines for draw order). Computed
+        // per-redraw (not cached here) so the arrow field tracks the
+        // global Elevation > Exaggeration slider like DEM and volumes
+        // do. `metersToWorldY` is the raw conversion; consumers apply
+        // `× exag` themselves (same Depth-Glue contract as DEM rescaleY
+        // and ViewportManager.updateMeshScale). See `computeYLayer()`
+        // inside `redraw`.
 
         const count = nLon * nLat;
         const TRAIL_SEGS = 4; // number of fading trail segments behind each arrow
@@ -373,6 +375,15 @@ export class S111Renderer {
         function redraw() {
             const isSpherical = self._app.currentProjection === 'spherical';
             if (!isSpherical) self.refreshScale(); // cache viewport + scale for planar
+
+            // Recompute the arrow-plane Y each redraw so the field tracks
+            // the Elevation > Exaggeration slider. 2 m above sea level ×
+            // `WORLD_Y_PER_METER × elevationExaggeration` keeps arrows
+            // pinned to the same metres→world-Y mapping DEM + volumes use
+            // (planar Depth-Glue).
+            const worldYPerM = self._app.WORLD_Y_PER_METER || 0;
+            const exag = Number.isFinite(self._app.elevationExaggeration) ? self._app.elevationExaggeration : 1;
+            const yLayer = worldYPerM ? 2 * worldYPerM * exag : (self._app.coastlineRenderer?.planarYOffset ?? 0.251);
 
             // Fixed 15px screen-space arrow size — use distance to ARROW grid center
             const cam = self._app.camera;

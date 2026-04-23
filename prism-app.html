@@ -250,9 +250,9 @@
             "./src/data/loaders/ERDDAPLoader.js":            "./src/data/loaders/ERDDAPLoader.js?v=2",
             "./src/data/loaders/ERDDAPStreamLoader.js":      "./src/data/loaders/ERDDAPStreamLoader.js?v=10",
             "./src/data/cache/ERDDAPResponseCache.js":       "./src/data/cache/ERDDAPResponseCache.js?v=1",
-            "./src/rendering/renderers/S111Renderer.js":        "./src/rendering/renderers/S111Renderer.js?v=5",
-            "./src/rendering/renderers/S111ParticleLayer.js":   "./src/rendering/renderers/S111ParticleLayer.js?v=1",
-            "./src/rendering/renderers/S111ParticleLayer3D.js": "./src/rendering/renderers/S111ParticleLayer3D.js?v=2",
+            "./src/rendering/renderers/S111Renderer.js":        "./src/rendering/renderers/S111Renderer.js?v=6",
+            "./src/rendering/renderers/S111ParticleLayer.js":   "./src/rendering/renderers/S111ParticleLayer.js?v=2",
+            "./src/rendering/renderers/S111ParticleLayer3D.js": "./src/rendering/renderers/S111ParticleLayer3D.js?v=3",
             "./src/rendering/renderers/CoastlineRenderer.js":       "./src/rendering/renderers/CoastlineRenderer.js?v=2",
             "./src/rendering/renderers/CoastlineTileRenderer.js":   "./src/rendering/renderers/CoastlineTileRenderer.js?v=2",
             "./src/ui/components/MenuBar.js":                  "./src/ui/components/MenuBar.js?v=2"
@@ -472,6 +472,10 @@
                 // they track the same global. setIHOElevationExaggeration
                 // is defined later in initialization, so guard.
                 APP.setIHOElevationExaggeration?.(m);
+                // S-111 arrow field: yLayer is recomputed per-redraw from
+                // the current exag, so nudging every visible layer through
+                // reposition() picks up the new multiplier.
+                APP.s111Renderer?.updatePositions?.();
                 // Mirror into any visible "Exaggeration" slider. The global
                 // slider in the Elevation folder and the per-dataset slider
                 // (DEM/S-102/S-104) share the label "Exaggeration", so the
@@ -1878,15 +1882,15 @@
             container.style.cssText = 'display:flex;align-items:center;gap:6px;margin-left:16px;';
             container.innerHTML = `
                 <span style="color:#888;font-size:11px;white-space:nowrap;">Motion Trails</span>
-                <input type="range" min="0" max="100" value="10" step="1"
+                <input type="range" min="0" max="250" value="10" step="1"
                        style="width:80px;accent-color:#4fc3f7;cursor:pointer;">
-                <span class="trail-val" style="color:#aaa;font-size:11px;min-width:28px;">20px</span>
+                <span class="trail-val" style="color:#aaa;font-size:11px;min-width:36px;">20px</span>
             `;
             const slider = container.querySelector('input');
             const valLabel = container.querySelector('.trail-val');
             slider.addEventListener('input', () => {
                 const v = parseInt(slider.value);
-                // 0 = off, 10 = 1x (20px), 100 = 10x (200px)
+                // 0 = off, 10 = 1x (20px), 250 = 25x (500px)
                 APP.s111Renderer.trailMultiplier = v / 10;
                 const px = Math.round(20 * (v / 10));
                 valLabel.textContent = px === 0 ? 'Off' : px + 'px';
@@ -1927,15 +1931,15 @@
                 <span class="particle-sliders" style="display:none;align-items:center;gap:10px;">
                     <span style="display:flex;align-items:center;gap:4px;">
                         <span style="color:#888;font-size:11px;white-space:nowrap;">Density</span>
-                        <input type="range" class="density-slider" min="200" max="5000" value="1500" step="100"
+                        <input type="range" class="density-slider" min="200" max="50000" value="1500" step="100"
                                style="width:60px;accent-color:#4fc3f7;cursor:pointer;">
-                        <span class="density-val" style="color:#aaa;font-size:11px;min-width:36px;">1500</span>
+                        <span class="density-val" style="color:#aaa;font-size:11px;min-width:46px;">1500</span>
                     </span>
                     <span style="display:flex;align-items:center;gap:4px;">
                         <span style="color:#888;font-size:11px;white-space:nowrap;">Trail</span>
-                        <input type="range" class="ptrail-slider" min="2" max="20" value="8" step="1"
+                        <input type="range" class="ptrail-slider" min="2" max="500" value="8" step="1"
                                style="width:60px;accent-color:#4fc3f7;cursor:pointer;">
-                        <span class="ptrail-val" style="color:#aaa;font-size:11px;min-width:18px;">8</span>
+                        <span class="ptrail-val" style="color:#aaa;font-size:11px;min-width:28px;">8</span>
                     </span>
                 </span>
             `;

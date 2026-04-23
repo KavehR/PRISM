@@ -230,7 +230,7 @@ export class S111ParticleLayer {
 
     /** Swap particle density. Reinitialises state. */
     setParticleCount(n) {
-        const clamped = Math.max(100, Math.min(20000, Math.floor(n)));
+        const clamped = Math.max(100, Math.min(50000, Math.floor(n)));
         if (clamped === this.particleCount) return;
         // _init seeds the new mesh `visible = false`; capture the old mesh
         // intent so a density/trail drag keeps particles on-screen instead
@@ -244,7 +244,7 @@ export class S111ParticleLayer {
 
     /** Swap trail length. Reinitialises state. */
     setTrailLength(n) {
-        const clamped = Math.max(2, Math.min(40, Math.floor(n)));
+        const clamped = Math.max(2, Math.min(500, Math.floor(n)));
         if (clamped === this.trailLength) return;
         const wasVisible = !!this._mesh?.visible;
         this.trailLength = clamped;
@@ -327,9 +327,15 @@ export class S111ParticleLayer {
 
         const isSpherical = this._app.currentProjection === 'spherical';
         if (!isSpherical) this._parent.refreshScale();
-        const yLayer = this._app.metersToWorldY
-            ? this._app.metersToWorldY(2)
-            : (this._app.coastlineRenderer?.planarYOffset ?? 0.251);
+        // Planar Depth-Glue: 2 m × WORLD_Y_PER_METER × elevationExaggeration
+        // tracks the global slider so surface particles sit at the same
+        // world-Y as DEM / volumes / S-102 / S-104 at every multiplier.
+        // `metersToWorldY` is the raw conversion (no exag) — consumers
+        // apply the exag themselves, matching DEM rescaleY and
+        // ViewportManager.updateMeshScale.
+        const worldYPerM = this._app.WORLD_Y_PER_METER || 0;
+        const exag = Number.isFinite(this._app.elevationExaggeration) ? this._app.elevationExaggeration : 1;
+        const yLayer = worldYPerM ? 2 * worldYPerM * exag : (this._app.coastlineRenderer?.planarYOffset ?? 0.251);
 
         // Project a (lon, lat) into world coords, writing x/y/z at the given
         // offset inside `verts`. Uses inline math for spherical (avoids the

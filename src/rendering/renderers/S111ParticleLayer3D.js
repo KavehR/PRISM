@@ -291,7 +291,7 @@ export class S111ParticleLayer3D {
     }
 
     setParticleCount(n) {
-        const clamped = Math.max(100, Math.min(20000, Math.floor(n)));
+        const clamped = Math.max(100, Math.min(50000, Math.floor(n)));
         if (clamped === this.particleCount) return;
         const wasVisible = !!this._mesh?.visible;
         this.particleCount = clamped;
@@ -301,7 +301,7 @@ export class S111ParticleLayer3D {
     }
 
     setTrailLength(n) {
-        const clamped = Math.max(2, Math.min(40, Math.floor(n)));
+        const clamped = Math.max(2, Math.min(500, Math.floor(n)));
         if (clamped === this.trailLength) return;
         const wasVisible = !!this._mesh?.visible;
         this.trailLength = clamped;
