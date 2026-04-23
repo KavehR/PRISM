@@ -202,7 +202,7 @@ export class S111ParticleLayer {
         const sample = (row, col) => {
             const idx = offset + row * this._nLon + col;
             const spd = this._speed[idx];
-            if (spd <= this._noData + 1 || spd < 0.01) return null;
+            if (spd <= this._noData + 1) return null;
             // (speed, compass-dir) → (u, v). atan2(u, v) = direction
             // (clockwise from north), so the inverse is u = spd*sin(dir),
             // v = spd*cos(dir). Matches RemoteDataPanel's forward conversion.

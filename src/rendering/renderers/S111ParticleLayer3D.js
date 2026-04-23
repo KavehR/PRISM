@@ -255,7 +255,7 @@ export class S111ParticleLayer3D {
         const sampleCell = (zi, row, col) => {
             const idx = offsetStep + zi * sliceSize + row * this._nLon + col;
             const spd = speed[idx];
-            if (spd <= noData + 1 || spd < 0.01) return null;
+            if (spd <= noData + 1) return null;
             const rad = direction[idx] * _DEG;
             return { u: spd * Math.sin(rad), v: spd * Math.cos(rad) };
         };

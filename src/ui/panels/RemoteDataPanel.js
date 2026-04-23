@@ -2947,8 +2947,14 @@ export class RemoteDataPanel {
                     const uu = u[srcIdx];
                     const vv = v[srcIdx];
                     let spd, dir;
-                    if (!Number.isFinite(uu) || !Number.isFinite(vv) || (uu === 0 && vv === 0)) {
-                        spd = 0;
+                    // Propagate the -9999 no-data sentinel from the parser
+                    // so downstream samplers can reject land/masked cells
+                    // without also dropping legitimate slow flow. Real
+                    // zero-flow cells (uu=vv=0) keep spd=0 and render as
+                    // calm water (stationary dot / short trail) rather
+                    // than being thrown out as "no data".
+                    if (uu === -9999 || vv === -9999 || !Number.isFinite(uu) || !Number.isFinite(vv)) {
+                        spd = -9999;
                         dir = 0;
                     } else {
                         spd = Math.hypot(uu, vv);
@@ -3050,8 +3056,12 @@ export class RemoteDataPanel {
                         const uu = u[srcIdx];
                         const vv = v[srcIdx];
                         let spd, dir;
-                        if (!Number.isFinite(uu) || !Number.isFinite(vv) || (uu === 0 && vv === 0)) {
-                            spd = 0;
+                        // Propagate the -9999 no-data sentinel from the
+                        // parser; zero-flow cells keep spd=0 and render
+                        // as calm water. See `_buildCurrentsDerivedState`
+                        // for the same logic on the 2D path.
+                        if (uu === -9999 || vv === -9999 || !Number.isFinite(uu) || !Number.isFinite(vv)) {
+                            spd = -9999;
                             dir = 0;
                         } else {
                             spd = Math.hypot(uu, vv);
@@ -3166,11 +3176,11 @@ export class RemoteDataPanel {
                 },
                 bounds: { west: lonMin, east: lonMax, south: latMin, north: latMax },
                 speed: { max: maxSpeed || 1 },
-                // S-111 renderer's no-data gate: `spd <= noData + 1 ||
-                // spd < 0.01`. IHO sentinels are -9999; passing 0 here would
-                // filter every speed < 1 m/s. Use -9999 so only true
-                // zero-magnitude cells (u = v = 0) fall through the
-                // `spd < 0.01` path — matching IHO semantics.
+                // S-111 renderer's no-data gate is `spd <= noData + 1`.
+                // `_buildCurrentsDerivedState` / `_buildCurrents3DDerivedState`
+                // stamp -9999 on land / NaN cells and keep legitimate
+                // zero-flow water at spd=0, so the sampler rejects only
+                // real no-data without also dropping slow deep currents.
                 noDataValue: -9999,
             },
             speedAll,

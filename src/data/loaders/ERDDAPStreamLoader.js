@@ -1314,9 +1314,16 @@ export class ERDDAPStreamLoader {
      * Parse a paired (u, v) currents griddap response at a single time/depth
      * into two flat Float32Arrays in `[row * nLon + col]` layout. Row 0 is
      * the first latitude the server emitted (native storage order); callers
-     * handle ascending-vs-descending flips as needed for rendering. NaN/fill
-     * cells become 0 — the S-111 renderer treats 0-magnitude cells as
-     * no-data.
+     * handle ascending-vs-descending flips as needed for rendering.
+     *
+     * NaN/fill cells become the IHO S-100 sentinel `-9999` so downstream
+     * code can distinguish land/masked cells (truly no-data) from real
+     * zero-flow water cells — both previously collapsed to `0`, which
+     * forced the velocity samplers to rely on a `spd < 0.01 m/s`
+     * threshold that also caught legitimate slow deep currents. With
+     * the sentinel preserved, the downstream `spd <= noData + 1` gate
+     * filters only real no-data cells; slow currents render as they
+     * should.
      *
      * Expected columnNames: `[time, (depth,) latitude, longitude, water_u,
      * water_v]` — depth is optional for 2D-native datasets.
@@ -1361,8 +1368,8 @@ export class ERDDAPStreamLoader {
             const vv = Number(row[idxV]);
             const yi = latMap.get(la);
             const xi = lonMap.get(lo);
-            uArr[yi * nLon + xi] = Number.isFinite(uv) ? uv : 0;
-            vArr[yi * nLon + xi] = Number.isFinite(vv) ? vv : 0;
+            uArr[yi * nLon + xi] = Number.isFinite(uv) ? uv : -9999;
+            vArr[yi * nLon + xi] = Number.isFinite(vv) ? vv : -9999;
         }
 
         return { u: uArr, v: vArr, lats, lons, nLat, nLon };
@@ -1373,7 +1380,9 @@ export class ERDDAPStreamLoader {
      * `[z * nLat * nLon + y * nLon + x]` layout (same ordering as
      * `_parseVolume`). Expected columnNames:
      * `[time, depth, latitude, longitude, water_u, water_v]`.
-     * NaN/fill cells become 0 — matches `_parseCurrentsSurface` semantics.
+     * NaN/fill cells become the IHO sentinel `-9999` so the downstream
+     * velocity sampler can keep slow deep currents (e.g. 0.001 m/s thermo-
+     * haline) visible while still rejecting land/masked cells.
      * @private
      */
     _parseCurrentsVolume(json, variables) {
@@ -1425,8 +1434,8 @@ export class ERDDAPStreamLoader {
             const yi = latMap.get(la);
             const xi = lonMap.get(lo);
             const k = zi * sliceSize + yi * nLon + xi;
-            uArr[k] = Number.isFinite(uv) ? uv : 0;
-            vArr[k] = Number.isFinite(vv) ? vv : 0;
+            uArr[k] = Number.isFinite(uv) ? uv : -9999;
+            vArr[k] = Number.isFinite(vv) ? vv : -9999;
         }
 
         return { u: uArr, v: vArr, lats, lons, depths, nLat, nLon, nDepth };
