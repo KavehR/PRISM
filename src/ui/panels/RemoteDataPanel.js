@@ -2710,8 +2710,12 @@ export class RemoteDataPanel {
     async _streamCurrentsDataset() {
         const result = await this._fetchCurrentsFramesForStream();
         if (!result) return; // fetch aborted/failed — status already set
-        this._finalizeCurrentsStream(result.frames, { latAscending: result.latAscending });
-        this._setStatus(`Currents stream complete: ${this._selectedDataset.title}`, 'success');
+        this._finalizeCurrentsStream(result.frames, {
+            latAscending: result.latAscending,
+            is3D: !!result.is3D,
+        });
+        const modeSuffix = result.is3D ? ' (3D column)' : '';
+        this._setStatus(`Currents stream complete: ${this._selectedDataset.title}${modeSuffix}`, 'success');
     }
 
     /**
@@ -2760,18 +2764,46 @@ export class RemoteDataPanel {
         this._streamLoader = loader;
 
         try {
-            // Surface depth: use depth[0] when the dataset has a depth axis.
-            // 2D-native datasets (no depth extent) pass `null` so the URL
-            // builder omits the bracket.
-            let surfaceDepth = null;
+            // Resolve depth selection — C3 routes 3D when the user's depth
+            // extent spans > 1 level after striding. 2D-native datasets (no
+            // depth axis) or single-level picks stay on the surface path.
+            let surfaceDepth = null; // 2D path: pin depth (or null)
+            let depthValues = null; // full server-side axis
+            let depthIndices = null; // indices selected for 3D fetch
+            let depthAscending = true;
             if (this._extents.depth) {
-                const depthValues = await this._getDepthCoord(datasetId, loader);
+                depthValues = await this._getDepthCoord(datasetId, loader);
                 surfaceDepth = Number.isFinite(depthValues?.[0]) ? depthValues[0] : null;
+                depthAscending = this._canonicalInfo?.axes?.depth?.ascending ?? true;
+
+                // Collect server indices inside the user's selected depth
+                // range. Apply user's depth stride to the in-range list, and
+                // always preserve the deepest endpoint so the returned column
+                // spans the full selection (matches volume-stream semantics).
+                const ev = this._extentValues || {};
+                const userDepth = ev.depth || this._extents.depth;
+                const dLo = Math.min(userDepth.min, userDepth.max);
+                const dHi = Math.max(userDepth.min, userDepth.max);
+                const inRange = [];
+                for (let i = 0; i < depthValues.length; i++) {
+                    const dv = depthValues[i];
+                    if (Number.isFinite(dv) && dv >= dLo && dv <= dHi) inRange.push(i);
+                }
+                if (inRange.length > 1) {
+                    const depthStride = Math.max(1, this._strides.depth || 1);
+                    const picked = [];
+                    for (let i = 0; i < inRange.length; i += depthStride) picked.push(inRange[i]);
+                    const lastIn = inRange[inRange.length - 1];
+                    if (picked[picked.length - 1] !== lastIn) picked.push(lastIn);
+                    if (picked.length > 1) depthIndices = picked;
+                }
             }
+            const is3D = !!depthIndices;
 
             const timeFrames = await this._resolveTimeFrameList(loader, serverUrl, datasetId);
             const frameCount = timeFrames.length;
-            this._setStatus(`Streaming ${frameCount} currents frame(s)...`, 'info');
+            const modeLabel = is3D ? `3D (${depthIndices.length} depths)` : '2D surface';
+            this._setStatus(`Streaming ${frameCount} currents frame(s) — ${modeLabel}...`, 'info');
 
             const axes = this._canonicalInfo?.axes || {};
             const latAscending = axes.lat ? axes.lat.ascending : true;
@@ -2781,29 +2813,53 @@ export class RemoteDataPanel {
             const updateProgress = () => {
                 const pct = Math.round((sharedProgress / Math.max(1, frameCount)) * 100);
                 this._progressBar.style.width = `${pct}%`;
-                this._setStatus(`Streaming ${sharedProgress}/${frameCount} currents frames...`, 'info');
+                this._setStatus(`Streaming ${sharedProgress}/${frameCount} currents frames — ${modeLabel}...`, 'info');
             };
 
             const tasks = timeFrames.map((tf) => async () => {
                 let frame = null;
-                await loader.streamCurrentsSurface({
-                    serverUrl,
-                    datasetId,
-                    variables: [uName, vName],
-                    timeISO: tf.iso,
-                    surfaceDepth,
-                    latMin: lat.min,
-                    latMax: lat.max,
-                    lonMin: lon.min,
-                    lonMax: lon.max,
-                    latStride: this._strides.lat,
-                    lonStride: this._strides.lon,
-                    latAscending,
-                    lonAscending,
-                    onFrameReady: (parsed) => {
-                        frame = { ...parsed, timeMs: tf.ms, timeISO: tf.iso };
-                    },
-                });
+                if (is3D) {
+                    await loader.streamCurrentsVolume({
+                        serverUrl,
+                        datasetId,
+                        variables: [uName, vName],
+                        timeISO: tf.iso,
+                        depthValues,
+                        depthIndices,
+                        depthStride: Math.max(1, this._strides.depth || 1),
+                        latMin: lat.min,
+                        latMax: lat.max,
+                        lonMin: lon.min,
+                        lonMax: lon.max,
+                        latStride: this._strides.lat,
+                        lonStride: this._strides.lon,
+                        latAscending,
+                        lonAscending,
+                        depthAscending,
+                        onFrameReady: (parsed) => {
+                            frame = { ...parsed, timeMs: tf.ms, timeISO: tf.iso };
+                        },
+                    });
+                } else {
+                    await loader.streamCurrentsSurface({
+                        serverUrl,
+                        datasetId,
+                        variables: [uName, vName],
+                        timeISO: tf.iso,
+                        surfaceDepth,
+                        latMin: lat.min,
+                        latMax: lat.max,
+                        lonMin: lon.min,
+                        lonMax: lon.max,
+                        latStride: this._strides.lat,
+                        lonStride: this._strides.lon,
+                        latAscending,
+                        lonAscending,
+                        onFrameReady: (parsed) => {
+                            frame = { ...parsed, timeMs: tf.ms, timeISO: tf.iso };
+                        },
+                    });
+                }
                 sharedProgress++;
                 updateProgress();
                 return frame;
@@ -2826,7 +2882,7 @@ export class RemoteDataPanel {
                 return null;
             }
 
-            return { frames: completed, latAscending };
+            return { frames: completed, latAscending, is3D };
         } catch (err) {
             if (err.name === 'AbortError') {
                 this._setStatus('Stream cancelled', 'info');
@@ -2951,8 +3007,123 @@ export class RemoteDataPanel {
     }
 
     /**
+     * Build derived state for a 3D currents stream — surface slab (for arrow
+     * renderer compat) AND full volume (for S111ParticleLayer3D). Output
+     * layout mirrors `_buildCurrentsDerivedState`, adding `speed3D`/
+     * `direction3D` arrays sized `steps × nDepth × nLat × nLon` and a
+     * non-uniform `depthAxis[]` for trilinear sampling.
+     *
+     * @param {Array<Object>} frames — each `{u, v, lats, lons, depths, nLat, nLon, nDepth, timeMs}`
+     * @param {{latAscending: boolean}} opts
+     * @param {{id: string, title?: string}} ds
+     * @returns {Object}
+     * @private
+     */
+    _buildCurrents3DDerivedState(frames, opts, ds) {
+        const frame0 = frames[0];
+        const { nLat, nLon, nDepth, lats, lons, depths } = frame0;
+        const sliceSize = nLat * nLon;
+        const volumeSize = nDepth * sliceSize;
+        const steps = frames.length;
+
+        const speedAll = new Float32Array(steps * sliceSize);
+        const dirAll = new Float32Array(steps * sliceSize);
+        const speed3D = new Float32Array(steps * volumeSize);
+        const direction3D = new Float32Array(steps * volumeSize);
+        let maxSpeed = 0;
+
+        const flipRows = !opts?.latAscending;
+
+        for (let f = 0; f < steps; f++) {
+            const fr = frames[f];
+            const u = fr.u;
+            const v = fr.v;
+            const baseSurface = f * sliceSize;
+            const baseVolume = f * volumeSize;
+            for (let z = 0; z < nDepth; z++) {
+                const srcDepthOff = z * sliceSize;
+                const dstDepthOff = z * sliceSize;
+                for (let r = 0; r < nLat; r++) {
+                    const srcRow = flipRows ? nLat - 1 - r : r;
+                    for (let c = 0; c < nLon; c++) {
+                        const srcIdx = srcDepthOff + srcRow * nLon + c;
+                        const uu = u[srcIdx];
+                        const vv = v[srcIdx];
+                        let spd, dir;
+                        if (!Number.isFinite(uu) || !Number.isFinite(vv) || (uu === 0 && vv === 0)) {
+                            spd = 0;
+                            dir = 0;
+                        } else {
+                            spd = Math.hypot(uu, vv);
+                            let d = (Math.atan2(uu, vv) * 180) / Math.PI;
+                            if (d < 0) d += 360;
+                            dir = d;
+                            if (spd > maxSpeed) maxSpeed = spd;
+                        }
+                        const dstVol = baseVolume + dstDepthOff + r * nLon + c;
+                        speed3D[dstVol] = spd;
+                        direction3D[dstVol] = dir;
+                        if (z === 0) {
+                            const dstSurf = baseSurface + r * nLon + c;
+                            speedAll[dstSurf] = spd;
+                            dirAll[dstSurf] = dir;
+                        }
+                    }
+                }
+            }
+        }
+
+        const latMin = Math.min(lats[0], lats[nLat - 1]);
+        const latMax = Math.max(lats[0], lats[nLat - 1]);
+        const lonMin = Math.min(lons[0], lons[nLon - 1]);
+        const lonMax = Math.max(lons[0], lons[nLon - 1]);
+
+        const firstMs = frames[0].timeMs;
+        const lastMs = frames[steps - 1].timeMs;
+        const intervalSeconds = steps > 1 ? Math.max(1, Math.round((lastMs - firstMs) / 1000 / (steps - 1))) : 3600;
+        const firstISOCompact = new Date(firstMs).toISOString().replace(/[-:]/g, '').replace(/\..+$/, '');
+        const lastISOCompact = new Date(lastMs).toISOString().replace(/[-:]/g, '').replace(/\..+$/, '');
+
+        const regionLabel =
+            `${Math.abs(latMin).toFixed(1)}${latMin >= 0 ? 'N' : 'S'}-` +
+            `${Math.abs(latMax).toFixed(1)}${latMax >= 0 ? 'N' : 'S'}_` +
+            `${Math.abs(lonMin).toFixed(1)}${lonMin >= 0 ? 'E' : 'W'}-` +
+            `${Math.abs(lonMax).toFixed(1)}${lonMax >= 0 ? 'E' : 'W'}`;
+        const sourceName = `${ds.id}_${regionLabel}`;
+
+        return {
+            nLat,
+            nLon,
+            nDepth,
+            cellCount: sliceSize,
+            steps,
+            speedAll,
+            dirAll,
+            speed3D,
+            direction3D,
+            depthAxis: depths.slice(),
+            maxSpeed,
+            latMin,
+            latMax,
+            lonMin,
+            lonMax,
+            firstMs,
+            lastMs,
+            intervalSeconds,
+            firstISOCompact,
+            lastISOCompact,
+            regionLabel,
+            sourceName,
+            is3D: true,
+        };
+    }
+
+    /**
      * Push an S-111 arrow layer for derived currents state.
-     * @param {Object} derived - state from `_buildCurrentsDerivedState`
+     * @param {Object} derived - state from `_buildCurrentsDerivedState` or
+     *   `_buildCurrents3DDerivedState`. When the 3D derived state is passed,
+     *   `extras3D` is handed to `S111Renderer.visualize` so particle-mode
+     *   can render a 3D sampler while arrows stay on the surface slab.
      * @returns {Object|null} the new layer, or null on failure
      * @private
      */
@@ -2963,9 +3134,13 @@ export class RemoteDataPanel {
         const {
             nLat,
             nLon,
+            nDepth,
             steps,
             speedAll,
             dirAll,
+            speed3D,
+            direction3D,
+            depthAxis,
             maxSpeed,
             latMin,
             latMax,
@@ -2975,10 +3150,14 @@ export class RemoteDataPanel {
             lastISOCompact,
             intervalSeconds,
             sourceName,
+            is3D,
         } = derived;
+        const extras3D = is3D ? { speed3D, direction3D, depthAxis } : null;
         return s111Renderer.visualize(
             {
-                grid: { nLon, nLat },
+                grid: { nLon, nLat, nDepth: nDepth || 1 },
+                is3D: !!is3D,
+                depthAxis: depthAxis || null,
                 time: {
                     steps,
                     first: firstISOCompact,
@@ -2996,7 +3175,8 @@ export class RemoteDataPanel {
             },
             speedAll,
             dirAll,
-            sourceName
+            sourceName,
+            extras3D
         );
     }
 
@@ -3009,7 +3189,7 @@ export class RemoteDataPanel {
      * tier/period/layer hierarchy pointing at its own layerIndex so the
      * Outliner can render sub-nodes and visibility toggles.
      * @param {Array<Object>} frames
-     * @param {{latAscending: boolean}} opts
+     * @param {{latAscending: boolean, is3D?: boolean}} opts
      * @private
      */
     _finalizeCurrentsStream(frames, opts) {
@@ -3019,7 +3199,9 @@ export class RemoteDataPanel {
 
         const param = this._selectedParameter;
         const ds = this._selectedDataset;
-        const derived = this._buildCurrentsDerivedState(frames, opts, ds);
+        const derived = opts?.is3D
+            ? this._buildCurrents3DDerivedState(frames, opts, ds)
+            : this._buildCurrentsDerivedState(frames, opts, ds);
         const {
             latMin,
             latMax,
@@ -3063,16 +3245,18 @@ export class RemoteDataPanel {
             },
             dataMetadata: {
                 group: 'Remote Streams',
-                description: `Streamed currents from ${this._selectedServer}`,
+                description: `Streamed currents from ${this._selectedServer}${derived.is3D ? ` (${derived.nDepth} depths)` : ''}`,
                 bounds: { lon: [lonMin, lonMax], lat: [latMin, latMax] },
                 unit: param.units || 'm/s',
                 remoteQuery: this._buildRemoteQuery(),
+                currentsMode: derived.is3D ? '3D' : 'surface',
+                ...(derived.is3D ? { currentsDepthAxis: derived.depthAxis } : {}),
             },
             visualization: { visible: true, projection: 'planar' },
             s111Metadata: {
                 hierarchy: {
                     [tierKey]: {
-                        label: 'Currents',
+                        label: derived.is3D ? `Currents (3D, ${derived.nDepth} depths)` : 'Currents',
                         periods: {
                             [periodKey]: {
                                 label: timePeriodLabel,
@@ -4032,7 +4216,9 @@ export class RemoteDataPanel {
         if (!result) return false; // fetch failed — status already set
 
         const ds = this._selectedDataset;
-        const derived = this._buildCurrentsDerivedState(result.frames, { latAscending: result.latAscending }, ds);
+        const derived = result.is3D
+            ? this._buildCurrents3DDerivedState(result.frames, { latAscending: result.latAscending }, ds)
+            : this._buildCurrentsDerivedState(result.frames, { latAscending: result.latAscending }, ds);
 
         // Capture existing layer indices before pushing the new layer so we
         // can remove them cleanly afterwards (and no collision — the new
@@ -4076,13 +4262,15 @@ export class RemoteDataPanel {
             ...(dataset.dataMetadata || {}),
             bounds: { lon: [lonMin, lonMax], lat: [latMin, latMax] },
             remoteQuery: newQ,
+            currentsMode: derived.is3D ? '3D' : 'surface',
+            ...(derived.is3D ? { currentsDepthAxis: derived.depthAxis } : { currentsDepthAxis: undefined }),
         };
 
         dataset.s111Metadata = {
             ...(dataset.s111Metadata || {}),
             hierarchy: {
                 [tierKey]: {
-                    label: 'Currents',
+                    label: derived.is3D ? `Currents (3D, ${derived.nDepth} depths)` : 'Currents',
                     periods: {
                         [periodKey]: {
                             label: timePeriodLabel,

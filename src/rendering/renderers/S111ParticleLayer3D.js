@@ -1,0 +1,488 @@
+/**
+ * S111ParticleLayer3D.js — Particle Flow Mode through a full current column.
+ *
+ * Sibling to S111ParticleLayer (the 2D surface-only class, C2-F). Where the
+ * 2D layer stores particles as (lon, lat) and samples a single velocity
+ * slice, this 3D layer stores (lon, lat, depth) and samples the full
+ * `speed3D`/`direction3D` volume via trilinear interpolation — non-uniform
+ * `depthAxis[]` preserved (NCOM stretches toward deep water).
+ *
+ * Particles spawn distributed across the depth axis and drift horizontally
+ * at their spawn depth. Vertical motion is intentionally absent: NCOM ships
+ * no `water_w`, so honest physics is horizontal-only. Reconstructing w via
+ * `∇·(u,v)` is deferred — see project_data_streams_c3.md.
+ *
+ * Scene projection:
+ *   PLANAR    — y = APP.metersToWorldY(-depth). Depth is positive-down
+ *               metres; altitude is positive-up, so the sign flip lands
+ *               particles below sea level. The S8 datum helper honours the
+ *               global Elevation > Exaggeration slider.
+ *   SPHERICAL — R = S111_SPHERE_R - depth × SPH_DEPTH_SCALE. The scale
+ *               constant is an aesthetic default tuned so 5000 m maps to a
+ *               visible shell (flagged for C3-E review).
+ *
+ * Arrow-mode compat: the parent layer's surface (z=0) speed/direction arrays
+ * drive the arrow renderer untouched. `speed3D`/`direction3D` live only on
+ * the particle layer.
+ *
+ * @license MIT
+ */
+
+import * as THREE from 'three';
+import { createLogger } from '../../utils/Logger.js';
+
+const log = createLogger('S111ParticleLayer3D');
+
+const _DEG = Math.PI / 180;
+const S111_SPHERE_R = 1.02;
+const M_PER_DEGREE_LAT = 111320;
+const MAX_AGE_FRAMES = 180;
+// Aesthetic: 5000 m maps to ~0.025 radius delta — a visible shell above the
+// globe surface. Tune at C3-E once Kaveh reviews.
+const SPH_DEPTH_SCALE = 5e-6;
+
+export class S111ParticleLayer3D {
+    /**
+     * @param {Object} parent - parent S111Renderer
+     * @param {Object} layer - S-111 layer with 3D extras
+     *   (`_speed3DArray`, `_direction3DArray`, `_depthAxis`, `meta.grid.nDepth`)
+     * @param {{particleCount?: number, trailLength?: number, dt?: number}} [options]
+     */
+    constructor(parent, layer, options = {}) {
+        this._parent = parent;
+        this._layer = layer;
+        this._app = parent._app;
+
+        this._nLon = layer.meta.grid.nLon;
+        this._nLat = layer.meta.grid.nLat;
+        this._nDepth = layer.meta.grid.nDepth || 1;
+        this._bounds = layer.geoBounds;
+        this._noData = layer.meta.noDataValue;
+        this._maxSpeed = layer.meta.speed.max || 1;
+        this._speed3D = layer._speed3DArray;
+        this._direction3D = layer._direction3DArray;
+        this._depthAxis = layer._depthAxis;
+        this._sliceSize = this._nLat * this._nLon;
+        this._volumeSize = this._nDepth * this._sliceSize;
+        this._step = Number.isFinite(layer.currentStep) ? layer.currentStep : 0;
+
+        this._depthMin = Math.min(this._depthAxis[0], this._depthAxis[this._nDepth - 1]);
+        this._depthMax = Math.max(this._depthAxis[0], this._depthAxis[this._nDepth - 1]);
+        // Axis orientation: depthAxis[0] may be surface (ascending) or deep
+        // (descending). `_depthIndexOf(depthValue)` walks in the native order.
+        this._depthAscending = this._depthAxis[0] <= this._depthAxis[this._nDepth - 1];
+
+        this.particleCount = Math.max(100, options.particleCount || 1500);
+        this.trailLength = Math.max(2, options.trailLength || 8);
+
+        const boundsSpanM = Math.min(
+            (this._bounds.east - this._bounds.west) *
+                M_PER_DEGREE_LAT *
+                Math.cos((this._bounds.south + this._bounds.north) * 0.5 * _DEG),
+            (this._bounds.north - this._bounds.south) * M_PER_DEGREE_LAT
+        );
+        const meanSpeedEst = Math.max(0.05, (this._maxSpeed || 1) * 0.5);
+        const autoDt = (0.15 * boundsSpanM) / (this.trailLength * meanSpeedEst);
+        this.dt = options.dt || Math.max(60, Math.min(3600, autoDt));
+
+        this._positions = null; // (lon, lat, depth) per particle
+        this._ages = null;
+        this._trails = null; // ring buffer (lon, lat, depth) × T
+        this._verts = null;
+        this._colors = null;
+        this._alphas = null;
+
+        this._mesh = null;
+        this._geom = null;
+        this._material = null;
+
+        this._init();
+    }
+
+    _init() {
+        const N = this.particleCount;
+        const T = this.trailLength;
+        this._positions = new Float32Array(N * 3);
+        this._ages = new Float32Array(N);
+        this._trails = new Float32Array(N * T * 3);
+
+        const vPerPart = 2 * T;
+        this._verts = new Float32Array(N * vPerPart * 3);
+        this._colors = new Float32Array(N * vPerPart * 3);
+        this._alphas = new Float32Array(N * vPerPart);
+
+        for (let i = 0; i < N; i++) this._respawn(i, true);
+
+        const geom = new THREE.BufferGeometry();
+        geom.setAttribute('position', new THREE.BufferAttribute(this._verts, 3));
+        geom.setAttribute('color', new THREE.BufferAttribute(this._colors, 3));
+        geom.setAttribute('alpha', new THREE.BufferAttribute(this._alphas, 1));
+
+        const mat = new THREE.ShaderMaterial({
+            transparent: true,
+            depthWrite: false,
+            depthTest: false,
+            vertexShader: `
+                attribute vec3 color;
+                attribute float alpha;
+                varying vec3 vColor;
+                varying float vAlpha;
+                void main() {
+                    vColor = color;
+                    vAlpha = alpha;
+                    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+                }
+            `,
+            fragmentShader: `
+                varying vec3 vColor;
+                varying float vAlpha;
+                void main() {
+                    gl_FragColor = vec4(vColor, vAlpha);
+                }
+            `,
+        });
+
+        const lines = new THREE.LineSegments(geom, mat);
+        lines.name = 's111-particles3d-' + this._layer.layerIndex;
+        lines.renderOrder = 999;
+        lines.visible = false;
+        this._app.scene.add(lines);
+
+        this._mesh = lines;
+        this._geom = geom;
+        this._material = mat;
+
+        this._rebuildMesh();
+
+        log.info(
+            `S-111 3D particles layer ${this._layer.layerIndex}: ${N} × ${T}-segment trails across ${this._nDepth} depths`
+        );
+    }
+
+    /** Respawn a single particle at a random cell + random depth. */
+    _respawn(i, initial) {
+        const { west, east, south, north } = this._bounds;
+        let lon = west + Math.random() * (east - west);
+        let lat = south + Math.random() * (north - south);
+        // Uniform across depth indices — gives an even visual fill of the
+        // water column on first render. C3-E may tune to surface-biased.
+        let depthIdx = Math.floor(Math.random() * this._nDepth);
+        let depth = this._depthAxis[depthIdx];
+        for (let tries = 0; tries < 4; tries++) {
+            const uv = this._sampleVelocity3D(lon, lat, depth);
+            if (uv) break;
+            lon = west + Math.random() * (east - west);
+            lat = south + Math.random() * (north - south);
+            depthIdx = Math.floor(Math.random() * this._nDepth);
+            depth = this._depthAxis[depthIdx];
+        }
+        const pi = i * 3;
+        this._positions[pi] = lon;
+        this._positions[pi + 1] = lat;
+        this._positions[pi + 2] = depth;
+        this._ages[i] = initial ? Math.random() * MAX_AGE_FRAMES : 0;
+        const T = this.trailLength;
+        const base = i * T * 3;
+        for (let t = 0; t < T; t++) {
+            this._trails[base + t * 3] = lon;
+            this._trails[base + t * 3 + 1] = lat;
+            this._trails[base + t * 3 + 2] = depth;
+        }
+    }
+
+    /**
+     * Return the pair of surrounding depth indices + interpolation weight for
+     * `depthValue`. Handles non-uniform + descending axes. Out-of-range
+     * values clamp to the nearest endpoint.
+     * @returns {{iLo: number, iHi: number, wHi: number}}
+     */
+    _depthBracket(depthValue) {
+        const axis = this._depthAxis;
+        const n = this._nDepth;
+        if (n === 1) return { iLo: 0, iHi: 0, wHi: 0 };
+        if (this._depthAscending) {
+            if (depthValue <= axis[0]) return { iLo: 0, iHi: 0, wHi: 0 };
+            if (depthValue >= axis[n - 1]) return { iLo: n - 1, iHi: n - 1, wHi: 0 };
+            let i = 0;
+            while (i < n - 1 && axis[i + 1] < depthValue) i++;
+            const lo = axis[i];
+            const hi = axis[i + 1];
+            const span = hi - lo || 1;
+            return { iLo: i, iHi: i + 1, wHi: (depthValue - lo) / span };
+        } else {
+            if (depthValue >= axis[0]) return { iLo: 0, iHi: 0, wHi: 0 };
+            if (depthValue <= axis[n - 1]) return { iLo: n - 1, iHi: n - 1, wHi: 0 };
+            let i = 0;
+            while (i < n - 1 && axis[i + 1] > depthValue) i++;
+            const lo = axis[i];
+            const hi = axis[i + 1];
+            const span = lo - hi || 1;
+            return { iLo: i, iHi: i + 1, wHi: (lo - depthValue) / span };
+        }
+    }
+
+    /**
+     * Trilinear sample (u, v) at (lon, lat, depth). Returns null when any of
+     * the 8 corner cells is noData — matches the 2D layer's "respawn" policy.
+     * Depth interpolation uses the real axis (honours NCOM stretching); lat/
+     * lon use fractional grid indices.
+     */
+    _sampleVelocity3D(lon, lat, depth) {
+        const { west, east, south, north } = this._bounds;
+        if (lon < west || lon > east || lat < south || lat > north) return null;
+        const fx = ((lon - west) / (east - west)) * (this._nLon - 1);
+        const fy = ((lat - south) / (north - south)) * (this._nLat - 1);
+        const x0 = Math.max(0, Math.floor(fx));
+        const y0 = Math.max(0, Math.floor(fy));
+        const x1 = Math.min(x0 + 1, this._nLon - 1);
+        const y1 = Math.min(y0 + 1, this._nLat - 1);
+        const dx = fx - x0;
+        const dy = fy - y0;
+
+        const { iLo, iHi, wHi } = this._depthBracket(depth);
+
+        const offsetStep = this._step * this._volumeSize;
+        const speed = this._speed3D;
+        const direction = this._direction3D;
+        const noData = this._noData;
+        const sliceSize = this._sliceSize;
+
+        const sampleCell = (zi, row, col) => {
+            const idx = offsetStep + zi * sliceSize + row * this._nLon + col;
+            const spd = speed[idx];
+            if (spd <= noData + 1 || spd < 0.01) return null;
+            const rad = direction[idx] * _DEG;
+            return { u: spd * Math.sin(rad), v: spd * Math.cos(rad) };
+        };
+
+        const lo00 = sampleCell(iLo, y0, x0);
+        const lo10 = sampleCell(iLo, y0, x1);
+        const lo01 = sampleCell(iLo, y1, x0);
+        const lo11 = sampleCell(iLo, y1, x1);
+        if (!lo00 || !lo10 || !lo01 || !lo11) return null;
+
+        const bilerp = (q00, q10, q01, q11) => ({
+            u: (1 - dx) * (1 - dy) * q00.u + dx * (1 - dy) * q10.u + (1 - dx) * dy * q01.u + dx * dy * q11.u,
+            v: (1 - dx) * (1 - dy) * q00.v + dx * (1 - dy) * q10.v + (1 - dx) * dy * q01.v + dx * dy * q11.v,
+        });
+        const lo = bilerp(lo00, lo10, lo01, lo11);
+
+        if (iHi === iLo) return lo;
+
+        const hi00 = sampleCell(iHi, y0, x0);
+        const hi10 = sampleCell(iHi, y0, x1);
+        const hi01 = sampleCell(iHi, y1, x0);
+        const hi11 = sampleCell(iHi, y1, x1);
+        if (!hi00 || !hi10 || !hi01 || !hi11) return null;
+        const hi = bilerp(hi00, hi10, hi01, hi11);
+        return {
+            u: lo.u * (1 - wHi) + hi.u * wHi,
+            v: lo.v * (1 - wHi) + hi.v * wHi,
+        };
+    }
+
+    setStep(step) {
+        this._step = step;
+    }
+
+    setParticleCount(n) {
+        const clamped = Math.max(100, Math.min(20000, Math.floor(n)));
+        if (clamped === this.particleCount) return;
+        const wasVisible = !!this._mesh?.visible;
+        this.particleCount = clamped;
+        this._disposeMesh();
+        this._init();
+        if (this._mesh) this._mesh.visible = wasVisible;
+    }
+
+    setTrailLength(n) {
+        const clamped = Math.max(2, Math.min(40, Math.floor(n)));
+        if (clamped === this.trailLength) return;
+        const wasVisible = !!this._mesh?.visible;
+        this.trailLength = clamped;
+        this._disposeMesh();
+        this._init();
+        if (this._mesh) this._mesh.visible = wasVisible;
+    }
+
+    setVisible(v) {
+        if (this._mesh) this._mesh.visible = v;
+    }
+
+    get mesh() {
+        return this._mesh;
+    }
+
+    /**
+     * Advance particles horizontally at their spawn depth, then rebuild the
+     * mesh for the active projection. No vertical advection — deferred to a
+     * later pass that reconstructs `w` from continuity.
+     */
+    advectAndRender() {
+        const N = this.particleCount;
+        const T = this.trailLength;
+        const { west, east, south, north } = this._bounds;
+        const dt = this.dt;
+        const pos = this._positions;
+        const ages = this._ages;
+        const trails = this._trails;
+
+        for (let i = 0; i < N; i++) {
+            const pi = i * 3;
+            let lon = pos[pi];
+            let lat = pos[pi + 1];
+            const depth = pos[pi + 2];
+
+            const base = i * T * 3;
+            for (let t = T - 1; t > 0; t--) {
+                trails[base + t * 3] = trails[base + (t - 1) * 3];
+                trails[base + t * 3 + 1] = trails[base + (t - 1) * 3 + 1];
+                trails[base + t * 3 + 2] = trails[base + (t - 1) * 3 + 2];
+            }
+            trails[base] = lon;
+            trails[base + 1] = lat;
+            trails[base + 2] = depth;
+
+            const uv = this._sampleVelocity3D(lon, lat, depth);
+            ages[i] += 1;
+            if (!uv || ages[i] > MAX_AGE_FRAMES) {
+                this._respawn(i, false);
+                continue;
+            }
+
+            const dLat = (uv.v * dt) / M_PER_DEGREE_LAT;
+            const coslat = Math.max(Math.cos(lat * _DEG), 0.001);
+            const dLon = (uv.u * dt) / (M_PER_DEGREE_LAT * coslat);
+            lon += dLon;
+            lat += dLat;
+
+            if (lon < west || lon > east || lat < south || lat > north) {
+                this._respawn(i, false);
+                continue;
+            }
+            pos[pi] = lon;
+            pos[pi + 1] = lat;
+            // depth unchanged — horizontal-only drift at spawn depth
+        }
+
+        this._rebuildMesh();
+    }
+
+    _rebuildMesh() {
+        const N = this.particleCount;
+        const T = this.trailLength;
+        const verts = this._verts;
+        const colors = this._colors;
+        const alphas = this._alphas;
+        const maxSpeed = this._maxSpeed;
+        const vPerPart = 2 * T;
+
+        const isSpherical = this._app.currentProjection === 'spherical';
+        if (!isSpherical) this._parent.refreshScale();
+        const metersToWorldY = this._app.metersToWorldY;
+
+        const projectInto = (lon, lat, depth, out, off) => {
+            if (isSpherical) {
+                const latR = lat * _DEG;
+                const lonR = lon * _DEG;
+                const cLat = Math.cos(latR);
+                const sLat = Math.sin(latR);
+                const cLon = Math.cos(lonR);
+                const sLon = Math.sin(lonR);
+                const R = S111_SPHERE_R - depth * SPH_DEPTH_SCALE;
+                out[off] = R * cLat * sLon;
+                out[off + 1] = R * sLat;
+                out[off + 2] = R * cLat * cLon;
+            } else {
+                const y = metersToWorldY ? metersToWorldY(-depth) : 0;
+                out[off] = this._parent.lonToSceneX(lon);
+                out[off + 1] = y;
+                out[off + 2] = this._parent.latToSceneZ(lat);
+            }
+        };
+
+        for (let i = 0; i < N; i++) {
+            const pi = i * 3;
+            const lon = this._positions[pi];
+            const lat = this._positions[pi + 1];
+            const depth = this._positions[pi + 2];
+
+            const uv = this._sampleVelocity3D(lon, lat, depth);
+            const spd = uv ? Math.hypot(uv.u, uv.v) : 0;
+            const norm = Math.min(spd / maxSpeed, 1.0);
+            let r, g, b;
+            if (norm < 0.25) {
+                r = 0;
+                g = norm * 4;
+                b = 1;
+            } else if (norm < 0.5) {
+                r = 0;
+                g = 1;
+                b = 1 - (norm - 0.25) * 4;
+            } else if (norm < 0.75) {
+                r = (norm - 0.5) * 4;
+                g = 1;
+                b = 0;
+            } else {
+                r = 1;
+                g = 1 - (norm - 0.75) * 4;
+                b = 0;
+            }
+
+            const partBase = i * vPerPart * 3;
+            const alphaBase = i * vPerPart;
+            const trailBase = i * T * 3;
+
+            let prevLon = lon;
+            let prevLat = lat;
+            let prevDepth = depth;
+            for (let t = 0; t < T; t++) {
+                const tLon = this._trails[trailBase + t * 3];
+                const tLat = this._trails[trailBase + t * 3 + 1];
+                const tDepth = this._trails[trailBase + t * 3 + 2];
+                const seg = partBase + t * 6;
+                projectInto(prevLon, prevLat, prevDepth, verts, seg);
+                projectInto(tLon, tLat, tDepth, verts, seg + 3);
+                colors[seg] = r;
+                colors[seg + 1] = g;
+                colors[seg + 2] = b;
+                colors[seg + 3] = r;
+                colors[seg + 4] = g;
+                colors[seg + 5] = b;
+                const a0 = 1 - t / T;
+                const a1 = 1 - (t + 1) / T;
+                alphas[alphaBase + t * 2] = a0;
+                alphas[alphaBase + t * 2 + 1] = Math.max(0, a1);
+                prevLon = tLon;
+                prevLat = tLat;
+                prevDepth = tDepth;
+            }
+        }
+
+        this._geom.attributes.position.needsUpdate = true;
+        this._geom.attributes.color.needsUpdate = true;
+        this._geom.attributes.alpha.needsUpdate = true;
+        this._geom.computeBoundingSphere();
+    }
+
+    _disposeMesh() {
+        if (this._mesh) {
+            this._app.scene.remove(this._mesh);
+            this._mesh = null;
+        }
+        this._geom?.dispose();
+        this._material?.dispose();
+        this._geom = null;
+        this._material = null;
+    }
+
+    dispose() {
+        this._disposeMesh();
+        this._positions = null;
+        this._ages = null;
+        this._trails = null;
+        this._verts = null;
+        this._colors = null;
+        this._alphas = null;
+    }
+}

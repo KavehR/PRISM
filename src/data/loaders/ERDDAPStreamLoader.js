@@ -450,6 +450,46 @@ export class ERDDAPStreamLoader {
         return _encodeGriddapBrackets(`${base}/griddap/${datasetId}.json?${varQuery}`);
     }
 
+    /**
+     * Build a griddap URL for multiple variables across a full depth column
+     * (C3 — 3D currents). Same multi-variable syntax as
+     * `buildCurrentsSurfaceUrl`, but the depth bracket spans [dMin:stride:dMax]
+     * instead of a single pinned value. Used by `streamCurrentsVolume` to
+     * fetch water_u + water_v at every selected depth in ONE request per
+     * time-frame.
+     * @returns {string}
+     */
+    buildCurrentsVolumeUrl({
+        serverUrl,
+        datasetId,
+        variables,
+        timeISO,
+        depthMin,
+        depthMax,
+        depthStride = 1,
+        latMin,
+        latMax,
+        lonMin,
+        lonMax,
+        latStride,
+        lonStride,
+        latAscending = true,
+        lonAscending = true,
+        depthAscending = true,
+    }) {
+        const base = serverUrl.replace(/\/$/, '');
+        const t = `[(${timeISO}):1:(${timeISO})]`;
+        const [dStart, dEnd] = depthAscending ? [depthMin, depthMax] : [depthMax, depthMin];
+        const d = `[(${dStart}):${depthStride}:(${dEnd})]`;
+        const [latStart, latEnd] = latAscending ? [latMin, latMax] : [latMax, latMin];
+        const [lonStart, lonEnd] = lonAscending ? [lonMin, lonMax] : [lonMax, lonMin];
+        const lat = `[(${latStart}):${latStride}:(${latEnd})]`;
+        const lon = `[(${lonStart}):${lonStride}:(${lonEnd})]`;
+        const brackets = t + d + lat + lon;
+        const varQuery = variables.map((v) => `${v}${brackets}`).join(',');
+        return _encodeGriddapBrackets(`${base}/griddap/${datasetId}.json?${varQuery}`);
+    }
+
     // ───────────────────────────────────────────────────────────────────
     // Streaming: one fetch per whole-volume frame (S9)
     // ───────────────────────────────────────────────────────────────────
@@ -738,6 +778,141 @@ export class ERDDAPStreamLoader {
         let parsed;
         try {
             parsed = this._parseCurrentsSurface(json, variables);
+        } catch (err) {
+            const snippet = JSON.stringify(json).slice(0, 500);
+            throw this._enrichError(err, { url, responseBody: snippet });
+        }
+
+        onFrameReady?.(parsed);
+        const bytes = parsed.u.byteLength + parsed.v.byteLength;
+        onProgress?.(1, 1, `Received ${(bytes / 1024).toFixed(0)} KB`);
+
+        if (!signal.aborted && !fromCache) {
+            try {
+                await this._sleep(this.requestDelayMs, signal);
+            } catch (err) {
+                if (err.name !== 'AbortError') throw err;
+            }
+        }
+
+        return { aborted: false, bytes, fromCache };
+    }
+
+    /**
+     * Stream ONE time-frame of paired currents (water_u + water_v) across the
+     * full selected depth column (C3 — 3D currents). Equivalent to
+     * `streamCurrentsSurface` but emits `u` and `v` as 3D arrays in
+     * `[z * nLat * nLon + y * nLon + x]` layout (same ordering as
+     * ERDDAPStreamLoader._parseVolume) plus a `depths` axis that callers
+     * use for trilinear interpolation inside the particle sampler.
+     *
+     * Size budget: `2 × nLat × nLon × nDepth × 4 B`. For NCOM Region 2 at
+     * 2°×2° × 40 depths this is ~210 KB per frame — trivially within
+     * MAX_RESPONSE_BYTES. We still pre-gate for pathological whole-world
+     * queries.
+     *
+     * @param {Object} args
+     * @param {string[]} args.variables
+     * @param {Array<number>} args.depthValues  - all coord values from fetchCoordinate
+     * @param {Array<number>} args.depthIndices - which indices to fetch (min..max span)
+     * @param {number} [args.depthStride=1]     - server-side stride inside the span
+     * @param {Function} [args.onFrameReady]    - ({u, v, lats, lons, depths, nLat, nLon, nDepth}) => void
+     * @returns {Promise<{aborted: boolean, bytes: number, fromCache?: boolean}>}
+     */
+    async streamCurrentsVolume({
+        serverUrl,
+        datasetId,
+        variables,
+        timeISO,
+        depthValues,
+        depthIndices,
+        depthStride = 1,
+        latMin,
+        latMax,
+        lonMin,
+        lonMax,
+        latStride,
+        lonStride,
+        latAscending = true,
+        lonAscending = true,
+        depthAscending = true,
+        onFrameReady,
+        onProgress,
+    }) {
+        const ctrl = this._ensureController();
+        const signal = ctrl.signal;
+
+        if (!Array.isArray(variables) || variables.length < 2) {
+            throw new Error('streamCurrentsVolume(): need at least 2 variables (u, v)');
+        }
+        if (!depthIndices?.length) {
+            throw new Error('streamCurrentsVolume(): depthIndices is empty — nothing to fetch');
+        }
+
+        const dFirst = depthValues[depthIndices[0]];
+        const dLast = depthValues[depthIndices[depthIndices.length - 1]];
+        const depthMin = Math.min(dFirst, dLast);
+        const depthMax = Math.max(dFirst, dLast);
+        const nDepthExpected = Math.max(
+            1,
+            Math.floor((depthIndices.length - 1) / Math.max(1, depthStride)) + 1,
+        );
+
+        const estLatCount = Math.max(1, Math.floor(Math.abs(latMax - latMin) * 8));
+        const estLonCount = Math.max(1, Math.floor(Math.abs(lonMax - lonMin) * 8));
+        const estBytes = estLatCount * estLonCount * nDepthExpected * variables.length * 4;
+        if (estBytes > MAX_RESPONSE_BYTES) {
+            const mb = (estBytes / (1024 * 1024)).toFixed(1);
+            const budgetMb = (MAX_RESPONSE_BYTES / (1024 * 1024)).toFixed(0);
+            throw this._enrichError(
+                new Error(
+                    `Currents volume subset too large: ~${mb} MB exceeds the ${budgetMb} MB single-request budget. ` +
+                        `Narrow the geographic extent or depth range, or increase a stride, and try again.`,
+                ),
+                { estimatedBytes: estBytes, budgetBytes: MAX_RESPONSE_BYTES },
+            );
+        }
+
+        const url = this.buildCurrentsVolumeUrl({
+            serverUrl,
+            datasetId,
+            variables,
+            timeISO,
+            depthMin,
+            depthMax,
+            depthStride,
+            latMin,
+            latMax,
+            lonMin,
+            lonMax,
+            latStride,
+            lonStride,
+            latAscending,
+            lonAscending,
+            depthAscending,
+        });
+
+        onProgress?.(0, 1, `Requesting currents column (${nDepthExpected} depths)...`);
+
+        let response;
+        try {
+            response = await this._fetchWithRetry(url, signal);
+        } catch (err) {
+            if (err.name === 'AbortError') return { aborted: true, bytes: 0 };
+            throw err;
+        }
+        const fromCache = response.statusText === 'OK (cache)';
+
+        let json;
+        try {
+            json = await response.json();
+        } catch (err) {
+            throw this._enrichError(new Error(`Currents volume: invalid JSON — ${err.message}`), { url });
+        }
+
+        let parsed;
+        try {
+            parsed = this._parseCurrentsVolume(json, variables);
         } catch (err) {
             const snippet = JSON.stringify(json).slice(0, 500);
             throw this._enrichError(err, { url, responseBody: snippet });
@@ -1191,6 +1366,70 @@ export class ERDDAPStreamLoader {
         }
 
         return { u: uArr, v: vArr, lats, lons, nLat, nLon };
+    }
+
+    /**
+     * Parse a paired (u, v) 3D griddap response into two Float32Arrays in
+     * `[z * nLat * nLon + y * nLon + x]` layout (same ordering as
+     * `_parseVolume`). Expected columnNames:
+     * `[time, depth, latitude, longitude, water_u, water_v]`.
+     * NaN/fill cells become 0 — matches `_parseCurrentsSurface` semantics.
+     * @private
+     */
+    _parseCurrentsVolume(json, variables) {
+        const table = json?.table;
+        if (!table || !Array.isArray(table.rows) || !Array.isArray(table.columnNames)) {
+            throw new Error('Invalid griddap JSON: missing table.rows or table.columnNames');
+        }
+        const cols = table.columnNames;
+        const idxDepth = this._findColumn(cols, ['depth', 'altitude', 'z']);
+        const idxLat = this._findColumn(cols, ['latitude', 'lat', 'y']);
+        const idxLon = this._findColumn(cols, ['longitude', 'lon', 'x']);
+        const idxU = cols.indexOf(variables[0]);
+        const idxV = cols.indexOf(variables[1]);
+        if (idxDepth === -1 || idxLat === -1 || idxLon === -1 || idxU === -1 || idxV === -1) {
+            throw new Error(
+                `Missing columns in [${cols.join(',')}]; need depth, latitude, longitude, ${variables.join(', ')}`,
+            );
+        }
+
+        const depthMap = new Map();
+        const latMap = new Map();
+        const lonMap = new Map();
+        for (const row of table.rows) {
+            const d = Number(row[idxDepth]);
+            const la = Number(row[idxLat]);
+            const lo = Number(row[idxLon]);
+            if (!depthMap.has(d)) depthMap.set(d, depthMap.size);
+            if (!latMap.has(la)) latMap.set(la, latMap.size);
+            if (!lonMap.has(lo)) lonMap.set(lo, lonMap.size);
+        }
+        const depths = [...depthMap.keys()];
+        const lats = [...latMap.keys()];
+        const lons = [...lonMap.keys()];
+        const nDepth = depths.length;
+        const nLat = lats.length;
+        const nLon = lons.length;
+
+        const total = nDepth * nLat * nLon;
+        const uArr = new Float32Array(total);
+        const vArr = new Float32Array(total);
+        const sliceSize = nLat * nLon;
+        for (const row of table.rows) {
+            const d = Number(row[idxDepth]);
+            const la = Number(row[idxLat]);
+            const lo = Number(row[idxLon]);
+            const uv = Number(row[idxU]);
+            const vv = Number(row[idxV]);
+            const zi = depthMap.get(d);
+            const yi = latMap.get(la);
+            const xi = lonMap.get(lo);
+            const k = zi * sliceSize + yi * nLon + xi;
+            uArr[k] = Number.isFinite(uv) ? uv : 0;
+            vArr[k] = Number.isFinite(vv) ? vv : 0;
+        }
+
+        return { u: uArr, v: vArr, lats, lons, depths, nLat, nLon, nDepth };
     }
 
     _findColumn(cols, candidates) {

@@ -16,6 +16,7 @@ import { createLogger } from '../../utils/Logger.js';
 import { projectManager } from '../../project/ProjectManager.js';
 import { Dataset, DataSpec } from '../../project/Dataset.js';
 import { S111ParticleLayer } from './S111ParticleLayer.js';
+import { S111ParticleLayer3D } from './S111ParticleLayer3D.js';
 
 const log = createLogger('S111Renderer');
 
@@ -158,9 +159,11 @@ export class S111Renderer {
             layer.mesh.visible = false;
             // Lazy-create particles the first time a layer becomes visible
             // while particle mode is on (avoids building meshes we never
-            // show for layers the user left hidden).
+            // show for layers the user left hidden). Route 3D layers to
+            // S111ParticleLayer3D — the 2D layer never sees a depth axis.
             if (v && !layer.particles) {
-                layer.particles = new S111ParticleLayer(this, layer, this._particleOptions);
+                const Ctor = layer._is3D ? S111ParticleLayer3D : S111ParticleLayer;
+                layer.particles = new Ctor(this, layer, this._particleOptions);
             }
             layer.particles?.setVisible(v);
         } else {
@@ -244,8 +247,20 @@ export class S111Renderer {
     /**
      * Create and add a single S-111 layer with animated arrows and motion trails.
      * Each call adds one layer to this._layers (multiple files = multiple layers).
+     *
+     * Arrow rendering stays surface-only even when the source data is 3D: the
+     * passed `speed`/`direction` arrays must be the surface slab. Callers with
+     * a full velocity column hand the volume arrays in via `extras3D` — those
+     * are stored on the layer for S111ParticleLayer3D to sample trilinearly
+     * without touching the arrow code path.
+     *
+     * @param {Object} meta
+     * @param {Float32Array} speed       — surface-slab speed, `steps × nLat × nLon`
+     * @param {Float32Array} direction   — surface-slab direction (compass, degrees)
+     * @param {string} candidateName
+     * @param {{speed3D: Float32Array, direction3D: Float32Array, depthAxis: number[]} | null} [extras3D]
      */
-    visualize(meta, speed, direction, candidateName) {
+    visualize(meta, speed, direction, candidateName, extras3D = null) {
         const self = this;
 
         const { nLon, nLat } = meta.grid;
@@ -651,6 +666,13 @@ export class S111Renderer {
             // poke these directly so the initial mesh can re-emit them.
             _speedArray: speed,
             _directionArray: direction,
+            // 3D column extras (C3) — non-null for streamed volume currents.
+            // S111ParticleLayer3D reads these trilinearly; arrow rendering
+            // ignores them (surface slab stays the source of truth for arrows).
+            _is3D: !!extras3D,
+            _speed3DArray: extras3D?.speed3D || null,
+            _direction3DArray: extras3D?.direction3D || null,
+            _depthAxis: extras3D?.depthAxis || null,
             // Tooltip data accessors
             vPerArrow,
             getArrowData(vertexIndex) {
