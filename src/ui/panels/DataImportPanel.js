@@ -11,6 +11,7 @@
  *   - NetCDF (.nc, .grd)
  *   - NRRD (.nrrd)
  *   - GeoTIFF (.tif, .tiff)
+ *   - CSV trajectories (tracking binding)
  *
  * @license MIT
  */
@@ -19,8 +20,13 @@ import { createLogger } from '../../utils/Logger.js';
 import { loadS102 } from '../../data/loaders/S102Loader.js';
 import { loadS111 } from '../../data/loaders/S111Loader.js';
 import { PrismDialog } from '../components/PrismDialog.js';
+import { detectTrackingColumns, DEFAULT_TRACKING_COLUMN_MAP } from '../../data/import/csvColumnDetect.js';
 
 const log = createLogger('DataImportPanel');
+
+// Bytes to read from the head of a CSV for header sniffing. Enough to
+// cover a header line and 1-2 data rows even with wide schemas.
+const CSV_SNIFF_BYTES = 4096;
 
 /**
  * Format scanners: each returns an array of candidate objects from a FileList.
@@ -106,6 +112,52 @@ const SCANNERS = {
                 files: { nc: file },
                 checked: false,
                 format: 'netcdf',
+                disabled: true,
+            });
+        }
+        return candidates;
+    },
+
+    /**
+     * CSV — tracking trajectory binding (V1).
+     * Stub candidates only; _validateCandidates() reads the header + first
+     * row and runs detectTrackingColumns() to classify each file.
+     */
+    csv: (fileMap) => {
+        const candidates = [];
+        for (const [path, file] of fileMap) {
+            if (!/\.csv$/i.test(path)) continue;
+            candidates.push({
+                id: 'csv:' + path,
+                name: file.name,
+                type: 'CSV — sniffing…',
+                description: `${(file.size / 1024).toFixed(0)} KB`,
+                icon: '\u{1F4C4}', // 📄
+                files: { csv: file },
+                checked: false,
+                format: 'csv-pending',
+            });
+        }
+        return candidates;
+    },
+
+    /**
+     * XLS / XLSX — V2 only (needs SheetJS). Surface as disabled candidates
+     * so the user sees the file was recognized but isn't yet importable.
+     */
+    xlsx: (fileMap) => {
+        const candidates = [];
+        for (const [path, file] of fileMap) {
+            if (!/\.xlsx?$/i.test(path)) continue;
+            candidates.push({
+                id: 'xlsx:' + path,
+                name: file.name,
+                type: 'XLS/XLSX — V2',
+                description: `${(file.size / 1024).toFixed(0)} KB — spreadsheet import lands in V2 (SheetJS)`,
+                icon: '\u{1F4D1}', // 📑
+                files: { xlsx: file },
+                checked: false,
+                format: 'xlsx',
                 disabled: true,
             });
         }
@@ -208,10 +260,20 @@ export class DataImportPanel {
             color: #4fc3f7;
             cursor: pointer;
             font-size: 13px;
-            width: 100%;
+            flex: 1;
         `;
         browseBtn.addEventListener('click', () => this._browseFolder());
-        toolbar.appendChild(browseBtn);
+
+        const fileBtn = document.createElement('button');
+        fileBtn.textContent = '📄 Select File...'; // 📄
+        fileBtn.style.cssText = browseBtn.style.cssText;
+        fileBtn.addEventListener('click', () => this._browseFile());
+
+        const btnRow = document.createElement('div');
+        btnRow.style.cssText = 'display:flex;gap:8px;';
+        btnRow.appendChild(browseBtn);
+        btnRow.appendChild(fileBtn);
+        toolbar.appendChild(btnRow);
 
         const notice = document.createElement('div');
         notice.style.cssText = 'margin-top:8px;color:#666;font-size:11px;text-align:center;';
@@ -276,6 +338,23 @@ export class DataImportPanel {
             this._scanFiles(fileMap);
         });
         document.body.appendChild(this.fileInput);
+
+        // Single-file picker (Select File... button) — accepts CSV + XLSX.
+        // XLSX lands as a disabled candidate with a V2 note.
+        this.singleFileInput = document.createElement('input');
+        this.singleFileInput.type = 'file';
+        this.singleFileInput.accept = '.csv,.xlsx,.xls';
+        this.singleFileInput.style.display = 'none';
+        this.singleFileInput.addEventListener('change', (e) => {
+            const files = Array.from(e.target.files);
+            if (!files.length) return;
+            const fileMap = new Map();
+            for (const file of files) {
+                fileMap.set(file.name, file);
+            }
+            this._scanFiles(fileMap);
+        });
+        document.body.appendChild(this.singleFileInput);
     }
 
     async _browseFolder() {
@@ -293,6 +372,16 @@ export class DataImportPanel {
             // Firefox fallback — only used when modern API is unavailable
             this.fileInput.click();
         }
+    }
+
+    /**
+     * Pick a single file (CSV / XLSX) and route through the same scanner
+     * pipeline as a folder. Used by the "Select File..." toolbar button.
+     */
+    _browseFile() {
+        // Reset .value so re-selecting the same file fires the change event
+        this.singleFileInput.value = '';
+        this.singleFileInput.click();
     }
 
     async _readDirHandle(dirHandle, prefix, fileMap) {
@@ -327,6 +416,10 @@ export class DataImportPanel {
 
     async _validateCandidates() {
         for (const c of this.candidates) {
+            if (c.format === 'csv-pending') {
+                await this._sniffCsvCandidate(c);
+                continue;
+            }
             if (!c.files.json) continue;
             try {
                 const text = await c.files.json.text();
@@ -363,6 +456,50 @@ export class DataImportPanel {
                 c.checked = false;
                 c.disabled = true;
             }
+        }
+    }
+
+    /**
+     * Sniff a CSV candidate: read the head, run column detection, fill in
+     * type / description / columnMap / preview. Tracking-eligible CSVs
+     * become enabled candidates with format='csv-tracking'; unrecognized
+     * schemas land disabled with a V2 manual-binding note.
+     * @private
+     */
+    async _sniffCsvCandidate(c) {
+        try {
+            const file = c.files.csv;
+            const head = await file.slice(0, CSV_SNIFF_BYTES).text();
+            const detection = detectTrackingColumns(head);
+
+            c._detection = detection;
+            c.headerPreview = detection.headers || [];
+
+            if (detection.kind === 'tracking') {
+                c.format = 'csv-tracking';
+                c.type = 'CSV — Tracking';
+                c.icon = '\u{1F426}'; // 🐦
+                c.columnMap = detection.columnMap;
+                c.checked = true;
+                const sizeKB = (file.size / 1024).toFixed(0);
+                const cols = detection.headers.length;
+                c.description = `${sizeKB} KB, ${cols} columns, delimiter "${detection.delimiter}"`;
+            } else {
+                c.format = 'csv-other';
+                c.type = 'CSV — manual binding (V2)';
+                c.disabled = true;
+                c.checked = false;
+                c.description = detection.reason
+                    ? `${detection.reason} — manual column binding lands in V2`
+                    : 'No lat/lon/time detected — manual column binding lands in V2';
+            }
+        } catch (err) {
+            log.warn(`CSV sniff failed for ${c.name}:`, err);
+            c.format = 'csv-other';
+            c.type = 'CSV (unreadable)';
+            c.disabled = true;
+            c.checked = false;
+            c.description = 'Could not read CSV header';
         }
     }
 
@@ -448,9 +585,28 @@ export class DataImportPanel {
 
                 const info = document.createElement('div');
                 info.style.cssText = 'flex:1;min-width:0;';
-                info.innerHTML =
+                let infoHtml =
                     `<div style="color:#e0e0e0;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${c.name}</div>` +
                     `<div style="color:#888;font-size:10px;">${c.description}</div>`;
+
+                // CSV column-mapping preview: shows the user which columns
+                // were detected as lat/lon/time/device before they import.
+                // Header line is truncated to keep the row compact.
+                if (c.format === 'csv-tracking' && c.columnMap) {
+                    const headerLine = (c.headerPreview || []).slice(0, 10).join(', ');
+                    const headerStr = c.headerPreview && c.headerPreview.length > 10 ? `${headerLine}, …` : headerLine;
+                    const mapBits = [];
+                    if (c.columnMap.latitude) mapBits.push(`lat→${c.columnMap.latitude}`);
+                    if (c.columnMap.longitude) mapBits.push(`lon→${c.columnMap.longitude}`);
+                    if (c.columnMap.datetime) mapBits.push(`time→${c.columnMap.datetime}`);
+                    if (c.columnMap.deviceId) mapBits.push(`track→${c.columnMap.deviceId}`);
+                    infoHtml +=
+                        `<div style="color:#666;font-size:10px;margin-top:2px;` +
+                        `white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="${headerStr}">` +
+                        `headers: ${headerStr}</div>` +
+                        `<div style="color:#7fc97f;font-size:10px;">${mapBits.join(' · ')}</div>`;
+                }
+                info.innerHTML = infoHtml;
                 row.appendChild(info);
 
                 itemsDiv.appendChild(row);
@@ -517,6 +673,17 @@ export class DataImportPanel {
                 } else if (c.format === 's111') {
                     const result = await loadS111({ jsonFile: c.files.json, binFile: c.files.bin });
                     results.push({ candidate: c, ...result });
+                } else if (c.format === 'csv-tracking') {
+                    // CSV-tracking is loaded by the host app (needs APP.trackingRenderer +
+                    // projectManager). Pass the file + detected column map through to
+                    // onImport, which routes it to TrackingDataLoader.loadFromFile().
+                    const columnMap = { ...DEFAULT_TRACKING_COLUMN_MAP, ...c.columnMap };
+                    results.push({
+                        candidate: c,
+                        format: 'csv-tracking',
+                        file: c.files.csv,
+                        columnMap,
+                    });
                 }
                 log.info(`Imported: ${c.name}`);
             } catch (err) {
@@ -543,7 +710,8 @@ export class DataImportPanel {
         setTimeout(() => this._updateImportBtn(), 2000);
 
         if (this.onImport && results.length > 0) {
-            this.onImport(results);
+            // Await so callers (and tests) can rely on post-import state
+            await this.onImport(results);
         }
     }
 

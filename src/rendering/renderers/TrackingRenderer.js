@@ -127,6 +127,8 @@ export class TrackingRenderer extends BaseRenderer {
             };
         }
 
+        if (this.dataLoaded) this._disposeVisualizations();
+
         const success = await this.dataLoader.load(url);
 
         if (success) {
@@ -136,6 +138,72 @@ export class TrackingRenderer extends BaseRenderer {
         }
 
         return success;
+    }
+
+    /**
+     * Load tracking data from a user-picked CSV File / Blob. Replaces any
+     * currently loaded dataset (Yelkouan auto-load or a previous import).
+     * @param {File|Blob} file
+     * @param {Object} [columnMapping]
+     * @returns {Promise<boolean>}
+     */
+    async loadFromFile(file, columnMapping = null) {
+        if (columnMapping) {
+            this.dataLoader.columnMapping = {
+                ...this.dataLoader.columnMapping,
+                ...columnMapping,
+            };
+        }
+
+        if (this.dataLoaded) this._disposeVisualizations();
+
+        const success = await this.dataLoader.loadFromFile(file);
+
+        if (success) {
+            this.dataLoaded = true;
+            this._createVisualizationObjects();
+            log.info('Tracking data loaded from file and visualization created');
+        }
+
+        return success;
+    }
+
+    /**
+     * Tear down per-individual scene objects so a fresh dataset can be loaded.
+     * Removes lines / fat lines / dots / markers from the scene root and
+     * clears the dictionaries that index them, plus the arrow-mode mesh.
+     * @private
+     */
+    _disposeVisualizations() {
+        const removeAll = (dict, key) => {
+            for (const k in dict) {
+                const obj = dict[k]?.[key];
+                if (obj) this.removeFromScene(obj);
+            }
+        };
+        removeAll(this.trajectoryLines, 'line');
+        removeAll(this.line2Objects, 'line');
+        removeAll(this.positionDots, 'points');
+
+        for (const k in this.markers) {
+            const obj = this.markers[k]?.marker;
+            if (obj) this.removeFromScene(obj);
+        }
+
+        if (this._arrowMesh) {
+            this.removeFromScene(this._arrowMesh);
+            this._arrowMesh = null;
+            this._arrowGeom = null;
+        }
+
+        this.trajectoryLines = {};
+        this.line2Objects = {};
+        this.positionDots = {};
+        this.markers = {};
+        this.visiblePointsCache = {};
+        this._birdKeys = [];
+        this._birdRGB = [];
+        this.dataLoaded = false;
     }
 
     /**

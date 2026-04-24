@@ -12,6 +12,7 @@
     "test:panels": "npx playwright test tests/panels/",
     "test:camera": "npx playwright test tests/camera/",
     "test:projection": "npx playwright test tests/projection/",
+    "test:import": "npx playwright test tests/import/",
     "test:stress": "npx playwright test --config=playwright.stress.config.mjs",
     "test:report": "npx playwright show-report",
     "lint": "eslint src/**/*.js",

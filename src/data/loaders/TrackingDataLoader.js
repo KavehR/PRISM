@@ -93,6 +93,22 @@ export class TrackingDataLoader {
     }
 
     /**
+     * Load tracking data from a local File / Blob (e.g. user-picked CSV).
+     * @param {File|Blob} file
+     * @returns {Promise<boolean>} Success status
+     */
+    async loadFromFile(file) {
+        try {
+            log.info(`Loading tracking data from file: ${file.name || '<blob>'} (${file.size} bytes)`);
+            const text = await file.text();
+            return this.parseCSV(text);
+        } catch (error) {
+            log.error('Failed to load tracking data from file:', error);
+            return false;
+        }
+    }
+
+    /**
      * Parse CSV text data
      * @param {string} csvText - Raw CSV text
      * @returns {boolean} Success status
