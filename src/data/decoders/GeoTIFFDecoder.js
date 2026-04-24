@@ -1,0 +1,247 @@
+/**
+ * GeoTIFFDecoder.js — decode a GetCoverage TIFF response into a Float32
+ * elevation grid + geographic bounds the WCSCoverageRenderer consumes.
+ *
+ * Wraps the vendored geotiff.js UMD bundle (libs/geotiff/geotiff.min.js)
+ * which exposes `window.GeoTIFF` with `fromArrayBuffer(buf)` + per-image
+ * `readRasters / getBoundingBox / getFileDirectory / getGDALNoData`. The
+ * UMD is lazy-loaded via `<script>` injection on first decode so no
+ * import-graph coupling leaks into the panel or adapter.
+ *
+ * Output shape:
+ *
+ *   {
+ *     data: Float32Array,                                — row-major, nLat rows × nLon cols
+ *     nLon, nLat,
+ *     bbox: { west, south, east, north },
+ *     nodataValue: number,                               — GDAL_NODATA or a sentinel
+ *     resolution: [number, number],                      — [dx, dy] in native CRS units
+ *   }
+ *
+ * Non-Float32 rasters (Int16, Uint8, …) are normalised to Float32. NoData
+ * pixels are mapped to a far-negative sentinel (−3.4e38) when the TIFF
+ * doesn't declare GDAL_NODATA, so the fragment shader's
+ * `elev < noDataValue + 1.0` test still discards them cleanly.
+ *
+ * @license MIT
+ */
+
+import { createLogger } from '../../utils/Logger.js';
+
+const log = createLogger('GeoTIFFDecoder');
+
+const UMD_URL = './libs/geotiff/geotiff.min.js';
+const NODATA_SENTINEL = -3.4e38;
+
+let _umdLoadPromise = null;
+
+/**
+ * Load the UMD bundle once. Idempotent — subsequent calls return the same
+ * promise even if the script tag is still resolving.
+ * @returns {Promise<typeof globalThis.GeoTIFF>}
+ */
+function _ensureGeoTIFF() {
+    if (typeof window === 'undefined') {
+        return Promise.reject(new Error('GeoTIFFDecoder: window unavailable (non-browser env)'));
+    }
+    if (window.GeoTIFF) return Promise.resolve(window.GeoTIFF);
+    if (_umdLoadPromise) return _umdLoadPromise;
+
+    _umdLoadPromise = new Promise((resolve, reject) => {
+        const existing = document.querySelector(`script[data-geotiff-umd="1"]`);
+        const finish = () => {
+            if (window.GeoTIFF) resolve(window.GeoTIFF);
+            else reject(new Error('GeoTIFFDecoder: UMD loaded but window.GeoTIFF is missing'));
+        };
+        if (existing) {
+            existing.addEventListener('load', finish, { once: true });
+            existing.addEventListener('error', () => reject(new Error('GeoTIFF UMD failed to load')), {
+                once: true,
+            });
+            return;
+        }
+        const s = document.createElement('script');
+        s.src = UMD_URL;
+        s.async = true;
+        s.dataset.geotiffUmd = '1';
+        s.addEventListener('load', finish, { once: true });
+        s.addEventListener('error', () => reject(new Error('GeoTIFF UMD failed to load')), {
+            once: true,
+        });
+        document.head.appendChild(s);
+    });
+
+    return _umdLoadPromise;
+}
+
+/**
+ * Convert an arbitrary typed-array raster into a Float32Array, mapping
+ * NoData entries to the shader-friendly sentinel.
+ * @private
+ */
+function _normalizeToFloat32(raster, declaredNoData) {
+    const n = raster.length;
+    if (raster instanceof Float32Array && declaredNoData == null) return raster;
+
+    const out = new Float32Array(n);
+    // When declaredNoData is not finite, we cannot cleanly mask NoData; copy
+    // as-is. The shader will rely on its elevMin clamp to hide outliers.
+    if (declaredNoData != null && Number.isFinite(declaredNoData)) {
+        for (let i = 0; i < n; i++) {
+            const v = raster[i];
+            out[i] = v === declaredNoData ? NODATA_SENTINEL : v;
+        }
+    } else {
+        for (let i = 0; i < n; i++) out[i] = raster[i];
+    }
+    return out;
+}
+
+/**
+ * Extract {west,south,east,north} from a GeoTIFF image. Uses the image's
+ * native `getBoundingBox()` — which reads ModelTiepoint + ModelPixelScale
+ * (or ModelTransformation) from the GeoKey directory. When the image is
+ * not georeferenced, returns null (caller must fall back to the WCS
+ * GetCoverage subset request we sent).
+ * @private
+ */
+function _extractBBox(image) {
+    try {
+        const b = image.getBoundingBox();
+        if (!Array.isArray(b) || b.length < 4) return null;
+        const [west, south, east, north] = b;
+        if (![west, south, east, north].every(Number.isFinite)) return null;
+        return { west, south, east, north };
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * Extract pixel resolution [dx, dy] in native CRS units. Falls back to
+ * computing it from the bbox + dimensions when `image.getResolution()`
+ * throws (some images omit ModelPixelScale).
+ * @private
+ */
+function _extractResolution(image, bbox, nLon, nLat) {
+    try {
+        const r = image.getResolution();
+        if (Array.isArray(r) && r.length >= 2) {
+            const [dx, dy] = r;
+            if (Number.isFinite(dx) && Number.isFinite(dy)) return [Math.abs(dx), Math.abs(dy)];
+        }
+    } catch {
+        /* fall through */
+    }
+    if (bbox && nLon > 0 && nLat > 0) {
+        return [(bbox.east - bbox.west) / nLon, (bbox.north - bbox.south) / nLat];
+    }
+    return [0, 0];
+}
+
+/**
+ * Extract GDAL_NODATA value from the TIFF directory. GDAL encodes it as
+ * an ASCII string in tag 42113 ("GDAL_NODATA"). Returns null when the
+ * tag is absent or unparseable.
+ * @private
+ */
+function _extractGdalNoData(image) {
+    try {
+        if (typeof image.getGDALNoData === 'function') {
+            const v = image.getGDALNoData();
+            return Number.isFinite(v) ? v : null;
+        }
+    } catch {
+        /* fall through */
+    }
+    try {
+        const dir = image.getFileDirectory();
+        const raw = dir?.GDAL_NODATA;
+        if (typeof raw === 'string') {
+            const v = parseFloat(raw.trim());
+            return Number.isFinite(v) ? v : null;
+        }
+    } catch {
+        /* fall through */
+    }
+    return null;
+}
+
+/**
+ * Decode a GetCoverage TIFF arraybuffer.
+ *
+ * @param {ArrayBuffer} arrayBuffer
+ * @param {Object} [opts]
+ * @param {{west, south, east, north}} [opts.fallbackBbox] — used when the
+ *   TIFF lacks georeferencing (caller passes the SUBSET bbox that was
+ *   requested from GetCoverage).
+ * @returns {Promise<{ data: Float32Array, nLon: number, nLat: number, bbox: {west, south, east, north}, nodataValue: number, resolution: [number, number] }>}
+ */
+export async function decodeCoverage(arrayBuffer, opts = {}) {
+    if (!(arrayBuffer instanceof ArrayBuffer)) {
+        throw new Error('GeoTIFFDecoder: decodeCoverage requires an ArrayBuffer');
+    }
+    const GeoTIFF = await _ensureGeoTIFF();
+
+    const tiff = await GeoTIFF.fromArrayBuffer(arrayBuffer);
+    const image = await tiff.getImage();
+    const nLon = image.getWidth();
+    const nLat = image.getHeight();
+    if (!Number.isFinite(nLon) || !Number.isFinite(nLat) || nLon <= 0 || nLat <= 0) {
+        throw new Error(`GeoTIFFDecoder: invalid image dimensions (${nLon}×${nLat})`);
+    }
+
+    const declaredNoData = _extractGdalNoData(image);
+
+    // readRasters({ interleave: true }) returns a single typed array for a
+    // one-band image; multi-band images come back as one interleaved array.
+    // WCS single-band elevation is the v1 target — log a warning for
+    // multi-band so upstream can fall back to band 0.
+    const rasters = await image.readRasters({ interleave: true });
+    const samplesPerPixel = image.getSamplesPerPixel();
+    if (samplesPerPixel > 1) {
+        log.warn(
+            `GeoTIFFDecoder: multi-band image (${samplesPerPixel} bands), first band used`
+        );
+    }
+
+    let raster;
+    if (samplesPerPixel > 1) {
+        const stride = samplesPerPixel;
+        const n = nLon * nLat;
+        raster = new Float32Array(n);
+        for (let i = 0; i < n; i++) raster[i] = rasters[i * stride];
+    } else {
+        raster = rasters;
+    }
+
+    const data = _normalizeToFloat32(raster, declaredNoData);
+    const bbox = _extractBBox(image) || opts.fallbackBbox || null;
+    if (!bbox) {
+        throw new Error('GeoTIFFDecoder: TIFF lacks georeferencing and no fallbackBbox provided');
+    }
+
+    const resolution = _extractResolution(image, bbox, nLon, nLat);
+    const nodataValue = Number.isFinite(declaredNoData) ? NODATA_SENTINEL : NODATA_SENTINEL;
+
+    log.info(
+        `GeoTIFF decoded: ${nLon}×${nLat}, bbox=[${bbox.west.toFixed(3)}, ${bbox.south.toFixed(
+            3
+        )}, ${bbox.east.toFixed(3)}, ${bbox.north.toFixed(3)}]${
+            Number.isFinite(declaredNoData) ? `, noData=${declaredNoData}` : ''
+        }`
+    );
+
+    return {
+        data,
+        nLon,
+        nLat,
+        bbox,
+        nodataValue,
+        resolution,
+    };
+}
+
+export { NODATA_SENTINEL };
+
+export default decodeCoverage;

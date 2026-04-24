@@ -17,6 +17,7 @@ import { OPeNDAPAdapter } from '../../data/adapters/OPeNDAPAdapter.js';
 import { THREDDSAdapter } from '../../data/adapters/THREDDSAdapter.js';
 import { WMSAdapter } from '../../data/adapters/WMSAdapter.js';
 import { WFSAdapter } from '../../data/adapters/WFSAdapter.js';
+import { WCSAdapter } from '../../data/adapters/WCSAdapter.js';
 import { ERDDAPStreamLoader, runWithConcurrency } from '../../data/loaders/ERDDAPStreamLoader.js';
 import { OPeNDAPStreamLoader } from '../../data/loaders/OPeNDAPStreamLoader.js';
 import { Dataset, DataSpec } from '../../project/Dataset.js';
@@ -40,7 +41,7 @@ const PROTOCOL_REGISTRY = [
     { id: 'thredds', label: 'THREDDS', factory: () => new THREDDSAdapter() },
     { id: 'wms', label: 'WMS / WMTS', factory: () => new WMSAdapter() },
     { id: 'wfs', label: 'WFS', factory: () => new WFSAdapter() },
-    { id: 'wcs', label: 'WCS', factory: null },
+    { id: 'wcs', label: 'WCS', factory: () => new WCSAdapter() },
     { id: 'sos', label: 'SOS', factory: null },
     { id: 'cmems', label: 'Copernicus Marine', factory: null },
 ];
@@ -823,6 +824,21 @@ export class RemoteDataPanel {
             this._refreshActionLabel();
             return;
         }
+
+        // WCS branch: the "parameter" wraps a coverage. Value range is
+        // unknown until GetCoverage + GeoTIFFDecoder complete, so seed a
+        // dummy sub-range and unblock Import — the post-decode pipeline
+        // fills in the real range on the dataset's wcsMetadata.
+        if (this._isWcsAdapter()) {
+            this._selectedParameter = this._parameters.find((p) => p.id === id) || null;
+            this._valueSubRange = { min: 0, max: 1 };
+            this._valueRangeContainer.innerHTML = '';
+            this._valueRangeContainer.style.display = 'none';
+            this._importBtn.style.display = 'block';
+            this._importBtn.disabled = false;
+            this._refreshActionLabel();
+            return;
+        }
         // Phase C1: the "Currents (u, v)" pseudo-option has no matching entry
         // in `this._parameters` — resolve it to the synthetic descriptor.
         this._selectedParameter =
@@ -1118,6 +1134,9 @@ export class RemoteDataPanel {
         if (this._isWmsAdapter()) return false;
         // WFS imports a GeoJSON vector overlay — never streams either.
         if (this._isWfsAdapter()) return false;
+        // WCS delivers one binary blob via GetCoverage + GeoTIFFDecoder,
+        // bypassing the numeric stream loaders entirely.
+        if (this._isWcsAdapter()) return false;
         const hasLat = !!this._extents.lat;
         const hasLon = !!this._extents.lon;
         if (!hasLat || !hasLon) return false;
@@ -1137,6 +1156,11 @@ export class RemoteDataPanel {
         return this._adapter?.name === 'WFS';
     }
 
+    /** @private — true when the active protocol adapter is WCS. */
+    _isWcsAdapter() {
+        return this._adapter?.name === 'WCS';
+    }
+
     /**
      * Update the action button label based on streamability and mode.
      * Re-access mode (Outliner dblclick on a streamed dataset) always
@@ -1154,6 +1178,10 @@ export class RemoteDataPanel {
         }
         if (this._isWfsAdapter()) {
             this._importBtn.textContent = 'Import Features';
+            return;
+        }
+        if (this._isWcsAdapter()) {
+            this._importBtn.textContent = 'Import Coverage';
             return;
         }
         const kind = this._isStreamable();
@@ -4592,6 +4620,13 @@ export class RemoteDataPanel {
             return;
         }
 
+        // WCS branch: binary coverage — GetCoverage (GeoTIFF) decoded
+        // client-side. Sibling of the WMS / WFS paths.
+        if (this._isWcsAdapter()) {
+            this._importWcsDataset();
+            return;
+        }
+
         // Defence-in-depth: the button is also `disabled` when this fails.
         if (!this._resolveActualRange()) {
             this._setStatus('Parameter metadata lacks value extents — enter min/max manually', 'warn');
@@ -4807,6 +4842,71 @@ export class RemoteDataPanel {
         if (this.onImport) this.onImport(dataset, null);
 
         this._setStatus(`Imported: ${dataset.name}`, 'success');
+    }
+
+    /**
+     * Import a WCS coverage as a Dataset. The actual GetCoverage fetch +
+     * GeoTIFFDecoder decode happen in prism-app.html's DATASET_IMPORTED
+     * handler (it needs access to the scene + APP._wcsCoverages registry);
+     * this method only constructs the Dataset shell + emits the event.
+     * Sibling of `_importWmsDataset` / `_importWfsDataset` — bypasses the
+     * numeric stream path.
+     * @private
+     */
+    _importWcsDataset() {
+        const param = this._selectedParameter;
+        if (!param?.wcsCoverage) {
+            this._setStatus('WCS coverage metadata missing — cannot import', 'error');
+            return;
+        }
+        const cov = param.wcsCoverage;
+        const bbox = cov.bbox || { west: -180, east: 180, south: -90, north: 90 };
+
+        const dataset = new Dataset({
+            name: cov.title || param.id,
+            dataSpec: DataSpec.WCS_COVERAGE,
+            dataSource: {
+                type: 'wcs',
+                path: param.wcsServerUrl || this._selectedServer || '',
+                format: 'wcs',
+                serverUrl: param.wcsServerUrl || this._selectedServer || '',
+                coverageId: param.id,
+                version: param.wcsVersion || '2.0.1',
+            },
+            dataMetadata: {
+                description: cov.abstract || '',
+                bounds: {
+                    lon: [bbox.west, bbox.east],
+                    lat: [bbox.south, bbox.north],
+                    depth: [0, 0],
+                },
+                unit: '',
+                group: 'Remote Streams',
+            },
+            wcsMetadata: {
+                serverUrl: param.wcsServerUrl || this._selectedServer || '',
+                coverageId: param.id,
+                version: param.wcsVersion || '2.0.1',
+                formats: param.wcsFormats || [],
+                bbox: { ...bbox },
+                nodataValue: null,
+                valueRange: null,
+                decodedAt: 0,
+                elevationExaggeration: 1.0,
+            },
+            visualization: {
+                visible: true,
+                projection: (typeof window !== 'undefined' && window.APP?.currentProjection) || 'planar',
+                opacity: 0.95,
+            },
+        });
+
+        log.info(`Importing WCS coverage: ${dataset.name} (coverageId=${param.id})`);
+
+        eventBus.emit(RemoteDataEvents.DATASET_IMPORTED, { dataset, schema: null });
+        if (this.onImport) this.onImport(dataset, null);
+
+        this._setStatus(`Importing coverage: ${dataset.name}...`, 'info');
     }
 
     // ───────────────────────────────────────────────────────────────────

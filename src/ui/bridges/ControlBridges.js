@@ -235,6 +235,28 @@ export function createWfsBridge(app, datasetId) {
 }
 
 /**
+ * Create a bridge for WCS_COVERAGE datasets. Routes opacity + elevation
+ * exaggeration to the per-dataset WCSCoverageRenderer tracked in
+ * `app._wcsCoverages`.
+ */
+export function createWcsBridge(app, datasetId) {
+    return {
+        applyValue(controlId, value) {
+            const renderer = app._wcsCoverages?.get(datasetId);
+            if (!renderer) return;
+            switch (controlId) {
+                case 'opacity':
+                    renderer.setOpacity(value);
+                    break;
+                case 'wcs_elevation_exaggeration':
+                    renderer.setElevationExaggeration(value);
+                    break;
+            }
+        },
+    };
+}
+
+/**
  * Create a bridge for S-102/S-104 IHO surface datasets.
  * Uses gradient adapter objects on APP that mimic DEMTileRenderer's gradient API.
  */
@@ -428,6 +450,8 @@ export function createBridgeForDataset(app, dataset) {
             return createWmsBridge(app, dataset.id);
         case DataSpec.WFS_VECTOR:
             return createWfsBridge(app, dataset.id);
+        case DataSpec.WCS_COVERAGE:
+            return createWcsBridge(app, dataset.id);
         default:
             return { applyValue() {} };
     }

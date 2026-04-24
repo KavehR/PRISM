@@ -27,6 +27,7 @@ export const DataSpec = {
     TS_WATER_COLUMN: 'TS Water Column', // Time-series water column (4D DVR)
     WMS_OVERLAY: 'WMS Overlay', // OGC WMS raster overlay (pre-rendered GetMap tile)
     WFS_VECTOR: 'WFS Vector', // OGC WFS vector overlay (points/lines/polygons from GeoJSON)
+    WCS_COVERAGE: 'WCS Coverage', // OGC WCS gridded coverage (GeoTIFF-decoded Float32 elevation grid)
     OVERLAY_2D: '2D Overlay', // Generic 2D overlay (future)
 };
 
@@ -217,6 +218,22 @@ export class Dataset {
             color: 0xffd95a,
             pointSize: 6,
             ...options.wfsMetadata,
+        };
+
+        // WCS coverage metadata (for WCS_COVERAGE type). `valueRange`/`bbox`
+        // are filled in AFTER GeoTIFFDecoder completes; the renderer reads
+        // `elevationExaggeration` + the dataset's gradient stops for display.
+        this.wcsMetadata = {
+            serverUrl: '',
+            coverageId: '',
+            version: '2.0.1',
+            formats: [],
+            bbox: null, // { west, south, east, north } — set post-decode
+            nodataValue: null,
+            valueRange: null, // { min, max } — set post-decode
+            decodedAt: 0,
+            elevationExaggeration: 1.0,
+            ...options.wcsMetadata,
         };
 
         // Comparison settings for curtain comparison
@@ -430,6 +447,20 @@ export class Dataset {
                     supportsLighting: false,
                     supportsOpacity: true,
                     supportsColor: true,
+                };
+            case DataSpec.WCS_COVERAGE:
+                return {
+                    renderModes: [{ value: 'coverage', label: 'Gridded Coverage' }],
+                    projections: [
+                        { value: 'planar', label: 'Planar' },
+                        { value: 'spherical', label: 'Spherical' },
+                    ],
+                    supportsClipping: false,
+                    supportsLasso: false,
+                    supportsTrilinear: false,
+                    supportsLighting: true,
+                    supportsOpacity: true,
+                    supportsGradient: true,
                 };
             case DataSpec.OVERLAY_2D:
                 return {
@@ -845,6 +876,30 @@ export class Dataset {
                         options: { min: 1, max: 30, step: 1, unit: 'px' },
                         lockable: true,
                         default: 6,
+                    },
+                ];
+
+            case DataSpec.WCS_COVERAGE:
+                return [
+                    {
+                        id: 'opacity',
+                        label: 'Opacity',
+                        type: 'slider',
+                        group: 'Rendering',
+                        valueKey: 'visualization.opacity',
+                        options: { min: 0, max: 1, step: 0.01, unit: '%' },
+                        lockable: true,
+                        default: 0.95,
+                    },
+                    {
+                        id: 'wcs_elevation_exaggeration',
+                        label: 'Elevation Exaggeration',
+                        type: 'slider',
+                        group: 'Rendering',
+                        valueKey: 'wcsMetadata.elevationExaggeration',
+                        options: { min: 0.1, max: 20, step: 0.1, unit: '×' },
+                        lockable: true,
+                        default: 1.0,
                     },
                 ];
 
