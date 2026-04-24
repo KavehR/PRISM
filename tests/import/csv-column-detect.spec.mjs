@@ -146,3 +146,96 @@ test.describe('csvColumnDetect — building blocks', () => {
         expect(out.tieBreaksToComma).toBe(',');
     });
 });
+
+test.describe('csvColumnDetect — quality-flag detection (V2)', () => {
+    test.beforeEach(async ({ page }) => {
+        await page.goto('/prism/tests/import/harness.html');
+    });
+
+    test('recognizes qf_*, qc_*, *_qf, *_qc headers', async ({ page }) => {
+        const out = await page.evaluate(async (url) => {
+            const m = await import(url);
+            return m.detectQualityFlags([
+                'Latitude',
+                'Longitude',
+                'qf_position',
+                'qc_speed',
+                'temperature_qc',
+                'altitude_qf',
+            ]);
+        }, HELPER_URL);
+        expect(out).toEqual(['qf_position', 'qc_speed', 'temperature_qc', 'altitude_qf']);
+    });
+
+    test('recognizes quality_*, flag, qualityflag headers', async ({ page }) => {
+        const out = await page.evaluate(async (url) => {
+            const m = await import(url);
+            return m.detectQualityFlags(['lat', 'lon', 'quality_position', 'flag', 'QualityFlag']);
+        }, HELPER_URL);
+        expect(out).toEqual(['quality_position', 'flag', 'QualityFlag']);
+    });
+
+    test('ignores non-QF headers (quality-ish words in unrelated names)', async ({ page }) => {
+        const out = await page.evaluate(async (url) => {
+            const m = await import(url);
+            // "high_quality_photo" is not a QF column — naive substring
+            // matches would grab it; the anchored pattern must reject it.
+            return m.detectQualityFlags(['latitude', 'longitude', 'time', 'high_quality_photo', 'metadata']);
+        }, HELPER_URL);
+        expect(out).toEqual([]);
+    });
+
+    test('tracking detection attaches qualityFlagColumns on success', async ({ page }) => {
+        const result = await page.evaluate(async (url) => {
+            const m = await import(url);
+            const csv =
+                'Latitude,Longitude,UTC_datetime,device_id,qf_position,temperature_qc\n' +
+                '42.1,8.7,2024-05-01T00:00:00Z,A1,0,good\n';
+            return m.detectTrackingColumns(csv);
+        }, HELPER_URL);
+        expect(result.kind).toBe('tracking');
+        expect(result.qualityFlagColumns).toEqual(['qf_position', 'temperature_qc']);
+    });
+
+    test('unknown detection still returns qualityFlagColumns (for the binding dialog)', async ({ page }) => {
+        const result = await page.evaluate(async (url) => {
+            const m = await import(url);
+            const csv = 'foo,bar,qf_foo\n1,2,0\n';
+            return m.detectTrackingColumns(csv);
+        }, HELPER_URL);
+        expect(result.kind).toBe('unknown');
+        expect(result.qualityFlagColumns).toEqual(['qf_foo']);
+    });
+});
+
+test.describe('csvColumnDetect — detectTrackingColumnsFromHeaders (V2 helper)', () => {
+    test.beforeEach(async ({ page }) => {
+        await page.goto('/prism/tests/import/harness.html');
+    });
+
+    test('pre-parsed headers: equivalent to CSV-path detection', async ({ page }) => {
+        const out = await page.evaluate(async (url) => {
+            const m = await import(url);
+            const headers = ['Latitude', 'Longitude', 'UTC_datetime', 'device_id'];
+            return m.detectTrackingColumnsFromHeaders(headers);
+        }, HELPER_URL);
+        expect(out.kind).toBe('tracking');
+        expect(out.columnMap).toMatchObject({
+            latitude: 'Latitude',
+            longitude: 'Longitude',
+            datetime: 'UTC_datetime',
+            deviceId: 'device_id',
+        });
+        expect(out.qualityFlagColumns).toEqual([]);
+    });
+
+    test('empty header list → unknown with reason', async ({ page }) => {
+        const out = await page.evaluate(async (url) => {
+            const m = await import(url);
+            return m.detectTrackingColumnsFromHeaders([]);
+        }, HELPER_URL);
+        expect(out.kind).toBe('unknown');
+        expect(out.reason).toMatch(/header/i);
+        expect(out.qualityFlagColumns).toEqual([]);
+    });
+});

@@ -2,11 +2,21 @@
 <html>
 <head>
 <meta charset="utf-8">
-<title>CSV detect test harness</title>
+<title>CSV/XLSX detect test harness</title>
+<!-- Same-origin page used by unit tests (csv-column-detect.spec.mjs,
+     xlsx-column-detect.spec.mjs) as an ESM origin for dynamic-import.
+
+     The importmap resolves 'xlsx' to the locally-installed SheetJS ESM
+     build so tests can `import * as XLSX from 'xlsx'` the same way the
+     runtime panel does. -->
+<script type="importmap">
+{
+    "imports": {
+        "xlsx": "../../node_modules/xlsx/xlsx.mjs"
+    }
+}
+</script>
 </head>
 <body>
-<!-- Empty page used by csv-column-detect.spec.mjs as an origin so it
-     can dynamic-import ../../src/data/import/csvColumnDetect.js
-     without going through full PRISM app load. -->
 </body>
 </html>

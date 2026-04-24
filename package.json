@@ -63,7 +63,8 @@
   },
   "dependencies": {
     "puppeteer": "^24.34.0",
-    "three": "^0.161.0"
+    "three": "^0.161.0",
+    "xlsx": "^0.18.5"
   },
   "optionalDependencies": {
     "jszip": "^3.10.1",

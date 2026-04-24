@@ -36,6 +36,14 @@ export const TRACK_COLOR_PALETTE = [
 ];
 
 /**
+ * Default set of values that mark a QF cell as "good" (row passes filter).
+ * Case-insensitive. Rows whose QF cells all match this OR are empty are kept.
+ * 0 and 1 both pass by default because QF conventions conflict across
+ * domains (GTSPP/Argo: 1=good; some tracking schemes: 0=good).
+ */
+export const QF_GOOD_PATTERN = /^(0|1|good|valid|pass|ok)$/i;
+
+/**
  * TrackingDataLoader class
  */
 export class TrackingDataLoader {
@@ -44,6 +52,9 @@ export class TrackingDataLoader {
      * @param {Object} [options] - Configuration options
      * @param {Object} [options.columnMapping] - Column name mapping
      * @param {Function} [options.artifactFilter] - Custom artifact filter function
+     * @param {string[]} [options.qualityFlagColumns] - Headers to apply QF filtering against
+     * @param {boolean} [options.qualityFilterEnabled=true] - Toggle QF filtering (no-op if qualityFlagColumns is empty)
+     * @param {RegExp} [options.qualityFilterPattern] - "good value" regex; rows whose QF cells all match (or are empty) are kept
      */
     constructor(options = {}) {
         this.columnMapping = {
@@ -52,6 +63,16 @@ export class TrackingDataLoader {
         };
 
         this.artifactFilter = options.artifactFilter || this._defaultArtifactFilter;
+
+        // Quality-flag filtering (V2). qualityFlagColumns is a list of
+        // header *names* (original case) to apply filtering to. Filtering
+        // applies when both qualityFilterEnabled is true AND at least one
+        // column name resolves to a real column in the data.
+        this.qualityFlagColumns = Array.isArray(options.qualityFlagColumns)
+            ? options.qualityFlagColumns.slice()
+            : [];
+        this.qualityFilterEnabled = options.qualityFilterEnabled !== false;
+        this.qualityFilterPattern = options.qualityFilterPattern || QF_GOOD_PATTERN;
 
         // Data storage
         this.allData = [];
@@ -66,6 +87,7 @@ export class TrackingDataLoader {
         // Statistics
         this.totalRecords = 0;
         this.filteredRecords = 0;
+        this.qualityFiltered = 0; // rows dropped because their QF flag wasn't "good"
 
         log.info('TrackingDataLoader created');
     }
@@ -109,21 +131,30 @@ export class TrackingDataLoader {
     }
 
     /**
+     * Load tracking data from pre-parsed rows (e.g. XLSX sheet via SheetJS).
+     * Skips CSV splitting entirely; `rows` is `string[][]` aligned with
+     * `headers`. Values coming from Excel can be numbers or Date objects —
+     * `_coerceCell` normalizes them to the strings the ingest loop expects.
+     * @param {Array<Array<*>>} rows
+     * @param {string[]} headers
+     * @returns {boolean} Success status
+     */
+    loadFromRows(rows, headers) {
+        if (!Array.isArray(rows) || !Array.isArray(headers)) {
+            log.warn('loadFromRows: rows and headers must be arrays');
+            return false;
+        }
+        log.info(`Loading tracking data from ${rows.length} pre-parsed rows, ${headers.length} columns`);
+        const stringRows = rows.map((r) => r.map((cell) => this._coerceCell(cell)));
+        return this.parseRows(stringRows, headers);
+    }
+
+    /**
      * Parse CSV text data
      * @param {string} csvText - Raw CSV text
      * @returns {boolean} Success status
      */
     parseCSV(csvText) {
-        // Reset data
-        this.allData = [];
-        this.dataByCountry = {};
-        this.dataByIndividual = {};
-        this.individualColors = {};
-        this.globalMinTime = Infinity;
-        this.globalMaxTime = -Infinity;
-        this.totalRecords = 0;
-        this.filteredRecords = 0;
-
         const lines = csvText.trim().split('\n');
         if (lines.length < 2) {
             log.warn('CSV has no data rows');
@@ -136,15 +167,63 @@ export class TrackingDataLoader {
 
         // Parse headers
         const headers = firstLine.split(this._delimiter).map(h => h.replace(/"/g, '').trim());
-        this._headers = headers;
-        const columnIndices = this._getColumnIndices(headers);
 
         // Parse data rows
+        const rows = [];
         for (let i = 1; i < lines.length; i++) {
-            const values = this._parseCsvLine(lines[i]);
-            if (values.length < 3) continue;
+            rows.push(this._parseCsvLine(lines[i]));
+        }
+
+        return this.parseRows(rows, headers);
+    }
+
+    /**
+     * Core ingest loop. Both parseCSV (after splitting) and loadFromRows
+     * (after Excel cell coercion) feed into this.
+     * @param {Array<Array<string>>} rows - parsed row values (already strings)
+     * @param {string[]} headers - column header names
+     * @returns {boolean} Success status
+     */
+    parseRows(rows, headers) {
+        // Reset data
+        this.allData = [];
+        this.dataByCountry = {};
+        this.dataByIndividual = {};
+        this.individualColors = {};
+        this.globalMinTime = Infinity;
+        this.globalMaxTime = -Infinity;
+        this.totalRecords = 0;
+        this.filteredRecords = 0;
+        this.qualityFiltered = 0;
+
+        this._headers = headers;
+        const columnIndices = this._getColumnIndices(headers);
+        const qfIndices = this._getQualityFlagIndices(headers);
+        const qfActive = this.qualityFilterEnabled && qfIndices.length > 0;
+
+        // Pre-compute which extra columns are "built-in" so tooltips only
+        // capture non-standard fields. Uses the column map's VALUES (the
+        // names the user picked) so custom-bound files don't double-count.
+        const builtInHeaders = new Set(Object.values(this.columnMapping).filter(Boolean));
+
+        for (const values of rows) {
+            if (!values || values.length < 3) continue;
 
             this.totalRecords++;
+
+            // Quality-flag filter — drop rows where ANY QF column has a
+            // value that doesn't match the "good" pattern (empty cells pass).
+            if (qfActive) {
+                let bad = false;
+                for (const qi of qfIndices) {
+                    const v = values[qi];
+                    if (v === undefined || v === null) continue;
+                    const s = String(v).trim();
+                    if (s === '') continue; // empty cells = no flag applied
+                    if (!this.qualityFilterPattern.test(s)) { bad = true; break; }
+                }
+                if (bad) { this.qualityFiltered++; continue; }
+            }
 
             // Extract values
             const lat = parseFloat(values[columnIndices.latitude]);
@@ -182,8 +261,7 @@ export class TrackingDataLoader {
             const extra = {};
             for (let c = 0; c < headers.length; c++) {
                 const h = headers[c];
-                if (!['dataset', 'device_id', 'UTC_datetime', 'Latitude', 'Longitude',
-                       'Altitude_m', 'speed_km_h', 'direction_deg'].includes(h)) {
+                if (!builtInHeaders.has(h)) {
                     const v = values[c];
                     if (v !== undefined && v !== '') extra[h] = v;
                 }
@@ -227,8 +305,11 @@ export class TrackingDataLoader {
             colorIdx++;
         }
 
-        log.info(`Loaded ${this.allData.length} records (${this.filteredRecords} filtered), ` +
-                 `${Object.keys(this.dataByIndividual).length} individuals`);
+        const qfNote = qfActive ? `, ${this.qualityFiltered} QF-filtered` : '';
+        log.info(
+            `Loaded ${this.allData.length} records (${this.filteredRecords} filtered${qfNote}), ` +
+                `${Object.keys(this.dataByIndividual).length} individuals`
+        );
 
         return true;
     }
@@ -249,6 +330,40 @@ export class TrackingDataLoader {
             }
         }
         return indices;
+    }
+
+    /**
+     * Resolve quality-flag columns to column indices. Unknown headers are
+     * silently dropped — caller may have passed names from a prior file.
+     * @param {string[]} headers
+     * @returns {number[]}
+     * @private
+     */
+    _getQualityFlagIndices(headers) {
+        if (!this.qualityFlagColumns.length) return [];
+        const out = [];
+        for (const name of this.qualityFlagColumns) {
+            const i = headers.indexOf(name);
+            if (i !== -1) out.push(i);
+        }
+        return out;
+    }
+
+    /**
+     * Coerce a cell value from SheetJS (which returns numbers / Date / bool
+     * in addition to strings) into the string form the CSV path produces.
+     * Excel Dates become ISO strings; numbers become their string form;
+     * null/undefined become empty strings.
+     * @param {*} cell
+     * @returns {string}
+     * @private
+     */
+    _coerceCell(cell) {
+        if (cell === null || cell === undefined) return '';
+        if (cell instanceof Date) return isNaN(cell.getTime()) ? '' : cell.toISOString();
+        if (typeof cell === 'number') return String(cell);
+        if (typeof cell === 'boolean') return cell ? 'true' : 'false';
+        return String(cell);
     }
 
     /**
@@ -390,6 +505,7 @@ export class TrackingDataLoader {
             totalRecords: this.totalRecords,
             validRecords: this.allData.length,
             filteredRecords: this.filteredRecords,
+            qualityFiltered: this.qualityFiltered,
             countries: Object.keys(this.dataByCountry).length,
             individuals: Object.keys(this.dataByIndividual).length,
             timeRange: this.getTimeRange()
@@ -458,6 +574,7 @@ export class TrackingDataLoader {
         this.globalMaxTime = -Infinity;
         this.totalRecords = 0;
         this.filteredRecords = 0;
+        this.qualityFiltered = 0;
     }
 }
 

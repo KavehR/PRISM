@@ -208,21 +208,23 @@
         "imports": {
             "three": "./libs/three.js-master/build/three.module.min.js",
             "three/addons/": "./libs/three.js-master/examples/jsm/",
+            "xlsx": "./node_modules/xlsx/xlsx.mjs",
             "./src/ui/components/ControlPanel.js":        "./src/ui/components/ControlPanel.js?v=11",
             "./src/ui/components/PerformanceMonitor.js":  "./src/ui/components/PerformanceMonitor.js?v=6",
             "./src/rendering/renderers/VolumeRenderer.js":"./src/rendering/renderers/VolumeRenderer.js?v=21",
             "./src/ui/tools/LassoTool.js":                "./src/ui/tools/LassoTool.js?v=42",
             "./src/rendering/renderers/DEMTileRenderer.js":"./src/rendering/renderers/DEMTileRenderer.js?v=39",
             "./src/ui/bridges/ControlBridges.js":           "./src/ui/bridges/ControlBridges.js?v=9",
-            "./src/data/loaders/TrackingDataLoader.js":     "./src/data/loaders/TrackingDataLoader.js?v=5",
-            "./src/data/import/csvColumnDetect.js":         "./src/data/import/csvColumnDetect.js?v=1",
-            "./src/ui/panels/DataImportPanel.js":            "./src/ui/panels/DataImportPanel.js?v=3",
+            "./src/data/loaders/TrackingDataLoader.js":     "./src/data/loaders/TrackingDataLoader.js?v=6",
+            "./src/data/import/csvColumnDetect.js":         "./src/data/import/csvColumnDetect.js?v=2",
+            "./src/ui/components/ColumnBindingDialog.js":    "./src/ui/components/ColumnBindingDialog.js?v=1",
+            "./src/ui/panels/DataImportPanel.js":            "./src/ui/panels/DataImportPanel.js?v=4",
             "./src/ui/DockManager.js":                       "./src/ui/DockManager.js?v=9",
             "./src/ui/mixins/DockablePanelMixin.js":        "./src/ui/mixins/DockablePanelMixin.js?v=11",
             "./src/ui/panels/TimelinePanel.js":             "./src/ui/panels/TimelinePanel.js?v=6",
             "./src/ui/panels/OutlinerPanel.js":             "./src/ui/panels/OutlinerPanel.js?v=22",
             "./src/rendering/renderers/TSRenderer.js":      "./src/rendering/renderers/TSRenderer.js?v=9",
-            "./src/rendering/renderers/TrackingRenderer.js":"./src/rendering/renderers/TrackingRenderer.js?v=9",
+            "./src/rendering/renderers/TrackingRenderer.js":"./src/rendering/renderers/TrackingRenderer.js?v=10",
             "./src/ui/panels/SpinoffPanel.js":              "./src/ui/panels/SpinoffPanel.js?v=16",
             "./src/app/ViewportManager.js":                 "./src/app/ViewportManager.js?v=6",
             "./src/app/SceneFactory.js":                    "./src/app/SceneFactory.js?v=3",
@@ -3774,20 +3776,39 @@
             }
 
             // ----------------------------------------------------------------
-            // CSV → Tracking import (V1 of the Smart Importer).
+            // Tabular → Tracking import (Smart Importer V1: CSV; V2: XLSX).
             // - Lazily creates APP.trackingRenderer if it doesn't exist yet
             //   (e.g. AUTOLOAD_MODE=minimal). Skips the Yelkouan URL fetch.
             // - Replaces any currently-loaded tracking data (singleton renderer).
-            //   loadFromFile() internally disposes old visualization objects.
-            // - Replaces the Outliner Dataset entry: removes the old one,
+            //   loadFromFile / loadFromRows internally disposes old geometry.
+            // - Replaces the Outliner Dataset entry: removes the prior one,
             //   registers a new one with the freshly-loaded hierarchy, and
             //   sets projectManager.trackingDatasetId so existing handlers
             //   (visibility, timeline binding, "Go to layer") keep working.
             // - Refreshes the Timeline panel + animator with the new range.
+            //
+            // Dispatches on result.format:
+            //   'csv-tracking'  → TrackingRenderer.loadFromFile(file, …)
+            //   'xlsx-tracking' → TrackingRenderer.loadFromRows(rows, headers, …)
             // ----------------------------------------------------------------
-            async function _importCsvTracking(result) {
-                const { file, columnMap, candidate } = result;
-                if (!file) {
+            async function _importTabularTracking(result) {
+                const {
+                    candidate,
+                    columnMap,
+                    file,
+                    rows,
+                    headers,
+                    sheetName,
+                    qualityFlagColumns,
+                    qualityFilterEnabled,
+                } = result;
+
+                const isXlsx = result.format === 'xlsx-tracking';
+                if (isXlsx && (!rows || !headers)) {
+                    log.warn('XLSX tracking import: missing rows/headers in result');
+                    return false;
+                }
+                if (!isXlsx && !file) {
                     log.warn('CSV tracking import: no file in result');
                     return false;
                 }
@@ -3802,10 +3823,19 @@
                     if (APP.timelineAnimator) APP.timelineAnimator.registerRenderer(APP.trackingRenderer);
                 }
 
-                // Load the CSV (clears any prior dataset's geometry first)
-                const ok = await APP.trackingRenderer.loadFromFile(file, columnMap);
+                const importOptions = {
+                    qualityFlagColumns: qualityFlagColumns || [],
+                    qualityFilterEnabled: !!qualityFilterEnabled,
+                };
+
+                let ok;
+                if (isXlsx) {
+                    ok = await APP.trackingRenderer.loadFromRows(rows, headers, columnMap, importOptions);
+                } else {
+                    ok = await APP.trackingRenderer.loadFromFile(file, columnMap, importOptions);
+                }
                 if (!ok) {
-                    log.error('CSV tracking import: TrackingDataLoader rejected file');
+                    log.error('Tabular tracking import: TrackingDataLoader rejected input');
                     return false;
                 }
 
@@ -3825,13 +3855,25 @@
 
                 const hierarchy = APP.trackingRenderer.dataLoader.getHierarchy?.() || {};
                 const individualColors = APP.trackingRenderer.dataLoader.individualColors || {};
-                const baseName = (candidate?.name || file.name || 'tracking.csv').replace(/\.csv$/i, '');
+                const rawName = candidate?.name || file?.name || (isXlsx ? 'tracking.xlsx' : 'tracking.csv');
+                // Strip the trailing "(SheetName)" suffix the XLSX scanner
+                // adds to multi-sheet candidate names, plus any file extension,
+                // so the Outliner entry reads cleanly.
+                const baseName = rawName
+                    .replace(/\s*\([^)]*\)\s*$/, '')
+                    .replace(/\.(csv|xlsx?)$/i, '');
+                const sourcePath = candidate?.name || file?.name || rawName;
+                const sourceType = isXlsx ? 'xlsx' : 'csv';
+                const descBits = [`Imported from ${file?.name || rawName}`];
+                if (isXlsx && sheetName) descBits.push(`sheet "${sheetName}"`);
+                const stats = APP.trackingRenderer.dataLoader.getStatistics?.() || {};
+                if (stats.qualityFiltered) descBits.push(`${stats.qualityFiltered} rows QF-filtered`);
                 const trackingDataset = new Dataset({
                     name: baseName,
                     dataSpec: DataSpec.TRACKING_DATA,
-                    dataSource: { type: 'csv', path: candidate?.name || file.name },
+                    dataSource: { type: sourceType, path: sourcePath },
                     dataMetadata: {
-                        description: `Imported from ${file.name}`,
+                        description: descBits.join(', '),
                         group: 'CIESM HMS',
                     },
                     trackingMetadata: { hierarchy, individualColors },
@@ -3839,7 +3881,7 @@
                 });
                 projectManager.addDataset(trackingDataset);
                 projectManager.trackingDatasetId = trackingDataset.id;
-                log.info(`CSV tracking import: registered "${trackingDataset.name}" (${trackingDataset.id})`);
+                log.info(`Tabular tracking import: registered "${trackingDataset.name}" (${trackingDataset.id})`);
 
                 // Refresh timeline range so playback covers the new file
                 if (APP.timelinePanel) {
@@ -3850,6 +3892,10 @@
                 }
                 return true;
             }
+
+            // Back-compat alias — V1 tests and any legacy callers reference
+            // the old name. Both entry points share the same dispatcher.
+            const _importCsvTracking = _importTabularTracking;
 
             // Data Import Panel
             APP.dataImportPanel = new DataImportPanel(document.body, {
@@ -3865,8 +3911,8 @@
                             visualizeS102(r.meta, r.data);
                         } else if (r.meta?.format === 's111') {
                             s111Renderer.visualize(r.meta, r.speed, r.direction, r.candidate?.name);
-                        } else if (r.format === 'csv-tracking') {
-                            await _importCsvTracking(r);
+                        } else if (r.format === 'csv-tracking' || r.format === 'xlsx-tracking') {
+                            await _importTabularTracking(r);
                         }
                     }
 

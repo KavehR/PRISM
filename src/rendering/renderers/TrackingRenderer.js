@@ -145,15 +145,11 @@ export class TrackingRenderer extends BaseRenderer {
      * currently loaded dataset (Yelkouan auto-load or a previous import).
      * @param {File|Blob} file
      * @param {Object} [columnMapping]
+     * @param {Object} [importOptions] - V2: qualityFlagColumns, qualityFilterEnabled, qualityFilterPattern
      * @returns {Promise<boolean>}
      */
-    async loadFromFile(file, columnMapping = null) {
-        if (columnMapping) {
-            this.dataLoader.columnMapping = {
-                ...this.dataLoader.columnMapping,
-                ...columnMapping,
-            };
-        }
+    async loadFromFile(file, columnMapping = null, importOptions = null) {
+        this._applyLoaderConfig(columnMapping, importOptions);
 
         if (this.dataLoaded) this._disposeVisualizations();
 
@@ -166,6 +162,57 @@ export class TrackingRenderer extends BaseRenderer {
         }
 
         return success;
+    }
+
+    /**
+     * Load tracking data from pre-parsed rows (XLSX path via SheetJS). Same
+     * contract as loadFromFile but skips the CSV text round-trip.
+     * @param {Array<Array<*>>} rows
+     * @param {string[]} headers
+     * @param {Object} [columnMapping]
+     * @param {Object} [importOptions]
+     * @returns {Promise<boolean>}
+     */
+    async loadFromRows(rows, headers, columnMapping = null, importOptions = null) {
+        this._applyLoaderConfig(columnMapping, importOptions);
+
+        if (this.dataLoaded) this._disposeVisualizations();
+
+        const success = this.dataLoader.loadFromRows(rows, headers);
+
+        if (success) {
+            this.dataLoaded = true;
+            this._createVisualizationObjects();
+            log.info('Tracking data loaded from rows and visualization created');
+        }
+
+        return success;
+    }
+
+    /**
+     * Apply user-provided column-mapping and QF filtering config to the
+     * underlying loader. Shared by loadFromFile and loadFromRows so the
+     * two code paths stay in sync.
+     * @private
+     */
+    _applyLoaderConfig(columnMapping, importOptions) {
+        if (columnMapping) {
+            this.dataLoader.columnMapping = {
+                ...this.dataLoader.columnMapping,
+                ...columnMapping,
+            };
+        }
+        if (importOptions) {
+            if (Array.isArray(importOptions.qualityFlagColumns)) {
+                this.dataLoader.qualityFlagColumns = importOptions.qualityFlagColumns.slice();
+            }
+            if (typeof importOptions.qualityFilterEnabled === 'boolean') {
+                this.dataLoader.qualityFilterEnabled = importOptions.qualityFilterEnabled;
+            }
+            if (importOptions.qualityFilterPattern instanceof RegExp) {
+                this.dataLoader.qualityFilterPattern = importOptions.qualityFilterPattern;
+            }
+        }
     }
 
     /**

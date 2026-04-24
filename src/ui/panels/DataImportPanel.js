@@ -20,13 +20,25 @@ import { createLogger } from '../../utils/Logger.js';
 import { loadS102 } from '../../data/loaders/S102Loader.js';
 import { loadS111 } from '../../data/loaders/S111Loader.js';
 import { PrismDialog } from '../components/PrismDialog.js';
-import { detectTrackingColumns, DEFAULT_TRACKING_COLUMN_MAP } from '../../data/import/csvColumnDetect.js';
+import { ColumnBindingDialog } from '../components/ColumnBindingDialog.js';
+import {
+    detectTrackingColumns,
+    detectTrackingColumnsFromHeaders,
+    DEFAULT_TRACKING_COLUMN_MAP,
+} from '../../data/import/csvColumnDetect.js';
 
 const log = createLogger('DataImportPanel');
 
 // Bytes to read from the head of a CSV for header sniffing. Enough to
 // cover a header line and 1-2 data rows even with wide schemas.
 const CSV_SNIFF_BYTES = 4096;
+
+// XLSX files above this threshold get a warning log before being parsed —
+// SheetJS fully reads into memory, so very large workbooks can OOM the tab.
+const XLSX_SIZE_WARN_BYTES = 20 * 1024 * 1024;
+
+// How many rows to pull into the preview table shown in the binding dialog.
+const PREVIEW_ROWS = 5;
 
 /**
  * Format scanners: each returns an array of candidate objects from a FileList.
@@ -142,8 +154,9 @@ const SCANNERS = {
     },
 
     /**
-     * XLS / XLSX — V2 only (needs SheetJS). Surface as disabled candidates
-     * so the user sees the file was recognized but isn't yet importable.
+     * XLS / XLSX — V2: real scanner. Emits one `xlsx-pending` stub per
+     * file; the validation pass reads the workbook via SheetJS and fans
+     * each sheet out into its own candidate (id: `xlsx:file.xlsx#SheetName`).
      */
     xlsx: (fileMap) => {
         const candidates = [];
@@ -152,13 +165,12 @@ const SCANNERS = {
             candidates.push({
                 id: 'xlsx:' + path,
                 name: file.name,
-                type: 'XLS/XLSX — V2',
-                description: `${(file.size / 1024).toFixed(0)} KB — spreadsheet import lands in V2 (SheetJS)`,
+                type: 'XLSX — sniffing…',
+                description: `${(file.size / 1024).toFixed(0)} KB`,
                 icon: '\u{1F4D1}', // 📑
                 files: { xlsx: file },
                 checked: false,
-                format: 'xlsx',
-                disabled: true,
+                format: 'xlsx-pending',
             });
         }
         return candidates;
@@ -415,9 +427,16 @@ export class DataImportPanel {
     }
 
     async _validateCandidates() {
+        // Two-phase so xlsx siblings (one per extra sheet) can join the list
+        // without invalidating the primary pass's iterator.
+        const appendAfter = [];
         for (const c of this.candidates) {
             if (c.format === 'csv-pending') {
                 await this._sniffCsvCandidate(c);
+                continue;
+            }
+            if (c.format === 'xlsx-pending') {
+                await this._sniffXlsxCandidate(c, appendAfter);
                 continue;
             }
             if (!c.files.json) continue;
@@ -457,6 +476,146 @@ export class DataImportPanel {
                 c.disabled = true;
             }
         }
+
+        if (appendAfter.length > 0) {
+            this.candidates.push(...appendAfter);
+        }
+    }
+
+    /**
+     * Lazy-load SheetJS. Resolved via the `xlsx` importmap entry so the
+     * 930 KB library only enters the bundle graph when the user actually
+     * picks an XLSX file. Cached on the panel for the rest of the session.
+     * @returns {Promise<*>} SheetJS module namespace (XLSX.read, XLSX.utils, …)
+     * @private
+     */
+    async _ensureXLSX() {
+        if (!this._xlsxMod) {
+            this._xlsxMod = await import('xlsx');
+        }
+        return this._xlsxMod;
+    }
+
+    /**
+     * Sniff an XLSX candidate: parse the workbook, fan out one candidate
+     * per sheet. Each sheet runs through detectTrackingColumnsFromHeaders;
+     * recognized sheets become `xlsx-tracking`, others land as bindable
+     * (manual column picker) unless the header row is missing entirely.
+     *
+     * The original `xlsx-pending` candidate is mutated to represent the
+     * first sheet. Additional sheets are pushed to `appendAfter`.
+     * @private
+     */
+    async _sniffXlsxCandidate(c, appendAfter) {
+        try {
+            const file = c.files.xlsx;
+            if (file.size > XLSX_SIZE_WARN_BYTES) {
+                log.warn(
+                    `Large XLSX file (${(file.size / 1024 / 1024).toFixed(1)} MB) — ` +
+                        `parsing into memory; watch for tab OOM on low-memory machines.`
+                );
+            }
+            const XLSX = await this._ensureXLSX();
+            const buf = await file.arrayBuffer();
+            const wb = XLSX.read(buf, { type: 'array', cellDates: true });
+            const sheetNames = wb.SheetNames || [];
+            if (sheetNames.length === 0) {
+                c.format = 'xlsx-other';
+                c.type = 'XLSX (empty workbook)';
+                c.disabled = true;
+                c.checked = false;
+                c.description = 'No sheets found in workbook';
+                return;
+            }
+            for (let i = 0; i < sheetNames.length; i++) {
+                const sheetName = sheetNames[i];
+                const sheet = wb.Sheets[sheetName];
+                const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '', blankrows: false });
+                // Target candidate: mutate the first one in-place, create
+                // siblings for sheets 2..N.
+                const target =
+                    i === 0
+                        ? c
+                        : {
+                              id: `${c.id}#${sheetName}`,
+                              name: `${c.name} (${sheetName})`,
+                              files: { xlsx: file },
+                              icon: '\u{1F4D1}',
+                              checked: false,
+                          };
+                target._sheetName = sheetName;
+                target._sheetRows = rows; // cached for import — avoids re-parse
+                this._applyXlsxSheetDetection(target, rows, sheetName);
+                if (i > 0) appendAfter.push(target);
+            }
+        } catch (err) {
+            log.warn(`XLSX sniff failed for ${c.name}:`, err);
+            c.format = 'xlsx-other';
+            c.type = 'XLSX (unreadable)';
+            c.disabled = true;
+            c.checked = false;
+            c.description = err.message ? `Parse error: ${err.message}` : 'Could not read workbook';
+        }
+    }
+
+    /**
+     * Populate detection fields on a per-sheet candidate. Shared by
+     * _sniffXlsxCandidate for both sheet 0 (in-place) and sibling sheets.
+     * @private
+     */
+    _applyXlsxSheetDetection(target, rows, sheetName) {
+        if (!rows || rows.length === 0) {
+            target.format = 'xlsx-other';
+            target.type = `XLSX — ${sheetName} (empty)`;
+            target.disabled = true;
+            target.checked = false;
+            target.description = 'Sheet has no rows';
+            return;
+        }
+        const rawHeaders = rows[0].map((h) => String(h ?? '').trim());
+        const headers = rawHeaders.filter((h) => h.length > 0);
+        if (headers.length < 2) {
+            target.format = 'xlsx-bindable';
+            target.needsBinding = true;
+            target.type = `XLSX — ${sheetName}`;
+            target.disabled = false;
+            target.checked = false;
+            target.headerPreview = headers;
+            target._previewRows = rows.slice(1, 1 + PREVIEW_ROWS);
+            target.description = 'No header row detected — click "Bind columns…" to pick manually';
+            target._detection = { kind: 'unknown', reason: 'No header row', qualityFlagColumns: [] };
+            return;
+        }
+
+        const detection = detectTrackingColumnsFromHeaders(headers);
+        target._detection = detection;
+        target.headerPreview = headers;
+        target._previewRows = rows.slice(1, 1 + PREVIEW_ROWS);
+        target.qualityFlagColumns = detection.qualityFlagColumns || [];
+
+        const dataRowCount = rows.length - 1;
+        if (detection.kind === 'tracking') {
+            target.format = 'xlsx-tracking';
+            target.type = 'XLSX — Tracking';
+            target.icon = '\u{1F426}'; // 🐦
+            target.columnMap = detection.columnMap;
+            target.qualityFilterEnabled = target.qualityFlagColumns.length > 0;
+            target.checked = true;
+            target.disabled = false;
+            const qfBit = target.qualityFlagColumns.length
+                ? `, QF: ${target.qualityFlagColumns.slice(0, 3).join('/')}`
+                : '';
+            target.description = `${sheetName}: ${dataRowCount} rows, ${headers.length} columns${qfBit}`;
+        } else {
+            target.format = 'xlsx-bindable';
+            target.needsBinding = true;
+            target.type = `XLSX — ${sheetName} (bind columns)`;
+            target.disabled = false;
+            target.checked = false;
+            target.description = detection.reason
+                ? `${detection.reason} — click "Bind columns…" to pick manually`
+                : 'Schema unrecognized — click "Bind columns…" to pick manually';
+        }
     }
 
     /**
@@ -474,6 +633,12 @@ export class DataImportPanel {
 
             c._detection = detection;
             c.headerPreview = detection.headers || [];
+            c.qualityFlagColumns = detection.qualityFlagColumns || [];
+
+            // Grab a preview slice — first 5 data rows after header — for
+            // the binding dialog's preview table. Keeps parsing trivial
+            // (reuse the same delimiter + splitter the loader uses).
+            c._previewRows = this._extractCsvPreview(head, detection);
 
             if (detection.kind === 'tracking') {
                 c.format = 'csv-tracking';
@@ -481,17 +646,20 @@ export class DataImportPanel {
                 c.icon = '\u{1F426}'; // 🐦
                 c.columnMap = detection.columnMap;
                 c.checked = true;
+                c.qualityFilterEnabled = c.qualityFlagColumns.length > 0;
                 const sizeKB = (file.size / 1024).toFixed(0);
                 const cols = detection.headers.length;
-                c.description = `${sizeKB} KB, ${cols} columns, delimiter "${detection.delimiter}"`;
+                const qfBit = c.qualityFlagColumns.length ? `, QF: ${c.qualityFlagColumns.slice(0, 3).join('/')}` : '';
+                c.description = `${sizeKB} KB, ${cols} columns, delimiter "${detection.delimiter}"${qfBit}`;
             } else {
-                c.format = 'csv-other';
-                c.type = 'CSV — manual binding (V2)';
-                c.disabled = true;
+                c.format = 'csv-bindable';
+                c.needsBinding = true;
+                c.type = 'CSV — bind columns';
+                c.disabled = false;
                 c.checked = false;
                 c.description = detection.reason
-                    ? `${detection.reason} — manual column binding lands in V2`
-                    : 'No lat/lon/time detected — manual column binding lands in V2';
+                    ? `${detection.reason} — click "Bind columns…" to pick manually`
+                    : 'Schema unrecognized — click "Bind columns…" to pick manually';
             }
         } catch (err) {
             log.warn(`CSV sniff failed for ${c.name}:`, err);
@@ -501,6 +669,21 @@ export class DataImportPanel {
             c.checked = false;
             c.description = 'Could not read CSV header';
         }
+    }
+
+    /**
+     * Pull the first 5 non-header rows out of the CSV head for the binding
+     * dialog's preview table. Uses the same delimiter the detector picked,
+     * and the same simple `split` scheme as TrackingDataLoader — good
+     * enough for preview, not a full RFC 4180 parser.
+     * @private
+     */
+    _extractCsvPreview(csvHead, detection) {
+        if (!detection || !detection.delimiter) return [];
+        const lines = csvHead.split(/\r?\n/).filter((l) => l.trim().length > 0);
+        return lines
+            .slice(1, 1 + PREVIEW_ROWS)
+            .map((ln) => ln.split(detection.delimiter).map((v) => v.replace(/^"|"$/g, '').trim()));
     }
 
     _renderCandidates() {
@@ -589,10 +772,11 @@ export class DataImportPanel {
                     `<div style="color:#e0e0e0;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${c.name}</div>` +
                     `<div style="color:#888;font-size:10px;">${c.description}</div>`;
 
-                // CSV column-mapping preview: shows the user which columns
-                // were detected as lat/lon/time/device before they import.
-                // Header line is truncated to keep the row compact.
-                if (c.format === 'csv-tracking' && c.columnMap) {
+                // Tracking binding preview (CSV + XLSX share the same shape):
+                // show the detected lat/lon/time/device mapping in-line so
+                // the user sees what will be imported before clicking.
+                const isTrackingBind = (c.format === 'csv-tracking' || c.format === 'xlsx-tracking') && c.columnMap;
+                if (isTrackingBind) {
                     const headerLine = (c.headerPreview || []).slice(0, 10).join(', ');
                     const headerStr = c.headerPreview && c.headerPreview.length > 10 ? `${headerLine}, …` : headerLine;
                     const mapBits = [];
@@ -608,6 +792,48 @@ export class DataImportPanel {
                 }
                 info.innerHTML = infoHtml;
                 row.appendChild(info);
+
+                // V2: per-candidate QF filter toggle when QF columns exist.
+                // Defaults to enabled for tracking candidates; wired through
+                // to importOptions.qualityFilterEnabled at import time.
+                if (isTrackingBind && c.qualityFlagColumns && c.qualityFlagColumns.length > 0) {
+                    const qfWrap = document.createElement('label');
+                    qfWrap.title = `Drop rows whose QF cells are non-good.\nColumns: ${c.qualityFlagColumns.join(', ')}`;
+                    qfWrap.style.cssText =
+                        'display:flex;align-items:center;gap:3px;color:#cc9;font-size:10px;cursor:pointer;flex-shrink:0;';
+                    const qfCb = document.createElement('input');
+                    qfCb.type = 'checkbox';
+                    qfCb.checked = c.qualityFilterEnabled !== false;
+                    qfCb.addEventListener('change', () => {
+                        c.qualityFilterEnabled = qfCb.checked;
+                    });
+                    qfWrap.appendChild(qfCb);
+                    qfWrap.appendChild(document.createTextNode('QF'));
+                    row.appendChild(qfWrap);
+                }
+
+                // V2: "Bind columns…" button for candidates the detector
+                // couldn't fully classify. Opens ColumnBindingDialog.
+                if (c.needsBinding) {
+                    const bindBtn = document.createElement('button');
+                    bindBtn.textContent = '🔧 Bind columns…'; // 🔧
+                    bindBtn.style.cssText =
+                        'padding:3px 8px;background:rgba(79,195,247,0.15);border:1px solid #4fc3f7;' +
+                        'border-radius:3px;color:#4fc3f7;cursor:pointer;font-size:11px;white-space:nowrap;flex-shrink:0;';
+                    bindBtn.addEventListener('click', (e) => {
+                        e.stopPropagation();
+                        this._openBindingDialog(c).then((applied) => {
+                            if (applied) {
+                                // Re-sync the group checkbox so the group header
+                                // reflects the newly-checkable row.
+                                cb.checked = c.checked;
+                                cb.disabled = !!c.disabled;
+                                this._renderCandidates();
+                            }
+                        });
+                    });
+                    row.appendChild(bindBtn);
+                }
 
                 itemsDiv.appendChild(row);
             }
@@ -655,6 +881,85 @@ export class DataImportPanel {
         this.importBtn.textContent = selected.length > 0 ? `Import Selected (${selected.length})` : 'Import Selected';
     }
 
+    /**
+     * Read an XLSX sheet on demand. Fallback for the rare case where the
+     * sniff pass didn't cache _sheetRows (e.g. a bound candidate that was
+     * manually promoted from a format we didn't pre-read). Uses the same
+     * SheetJS options as the sniff path.
+     * @private
+     */
+    async _readXlsxSheet(c) {
+        const file = c.files.xlsx;
+        const XLSX = await this._ensureXLSX();
+        const buf = await file.arrayBuffer();
+        const wb = XLSX.read(buf, { type: 'array', cellDates: true });
+        const sheetName = c._sheetName || wb.SheetNames[0];
+        const sheet = wb.Sheets[sheetName];
+        return XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '', blankrows: false });
+    }
+
+    /**
+     * Open the Column Binding dialog for a candidate whose schema the
+     * detector couldn't auto-recognize. Resolves to `true` if the user
+     * confirmed (candidate is promoted to a tracking-ready state) or
+     * `false` on cancel.
+     *
+     * Input surface: `c.headerPreview` (string[]) + `c._previewRows`
+     * (string[][]) + `c._detection` (auto-detect pre-fill).
+     *
+     * @private
+     */
+    async _openBindingDialog(c) {
+        const headers = c.headerPreview || [];
+        if (headers.length === 0) {
+            log.warn('Cannot open binding dialog — no headers on candidate');
+            return false;
+        }
+        const detection = c._detection || { columnMap: {}, qualityFlagColumns: c.qualityFlagColumns || [] };
+        // detection.columnMap may not exist if kind was 'unknown' — fall back
+        // to a partial pre-fill by re-running matchers over headers.
+        if (!detection.columnMap) {
+            detection.columnMap = detectTrackingColumnsFromHeaders(headers).columnMap || {};
+        }
+        const result = await ColumnBindingDialog.show({
+            fileName: c.name,
+            headers,
+            preview: c._previewRows || [],
+            detection,
+        });
+        if (!result) return false;
+        return this._applyBindingResult(c, result);
+    }
+
+    /**
+     * Promote a bindable candidate to a tracking-ready state using the
+     * user's dialog result. Split from _openBindingDialog so tests can
+     * drive the state-transition path without spinning up the dialog DOM.
+     * @param {Object} c - Candidate to promote (mutated in place)
+     * @param {{columnMap: Object, qualityFlagColumns?: string[], qualityFilterEnabled?: boolean}} result
+     * @returns {boolean} true once applied
+     * @private
+     */
+    _applyBindingResult(c, result) {
+        const isXlsx = c.format === 'xlsx-bindable' || c.format === 'xlsx-pending' || c.format === 'xlsx-tracking';
+        c.format = isXlsx ? 'xlsx-tracking' : 'csv-tracking';
+        c.type = isXlsx ? 'XLSX — Tracking (bound)' : 'CSV — Tracking (bound)';
+        c.icon = '\u{1F426}';
+        c.columnMap = result.columnMap;
+        c.qualityFlagColumns = result.qualityFlagColumns || [];
+        c.qualityFilterEnabled = !!result.qualityFilterEnabled && c.qualityFlagColumns.length > 0;
+        c.needsBinding = false;
+        c.disabled = false;
+        c.checked = true;
+        const bits = [];
+        if (c.columnMap.latitude) bits.push(`lat→${c.columnMap.latitude}`);
+        if (c.columnMap.longitude) bits.push(`lon→${c.columnMap.longitude}`);
+        if (c.columnMap.datetime) bits.push(`time→${c.columnMap.datetime}`);
+        if (c.columnMap.deviceId) bits.push(`track→${c.columnMap.deviceId}`);
+        c.description = `Bound: ${bits.join(' · ')}`;
+        return true;
+    }
+
     async _importSelected() {
         const selected = this.candidates.filter((c) => c.checked && !c.disabled);
         if (!selected.length) return;
@@ -683,6 +988,31 @@ export class DataImportPanel {
                         format: 'csv-tracking',
                         file: c.files.csv,
                         columnMap,
+                        qualityFlagColumns: c.qualityFlagColumns || [],
+                        qualityFilterEnabled: !!c.qualityFilterEnabled,
+                    });
+                } else if (c.format === 'xlsx-tracking') {
+                    // XLSX-tracking: read the sheet's rows via SheetJS (cached on
+                    // c._sheetRows from the sniff pass so we don't re-parse), then
+                    // hand rows+headers to the host. Host will call
+                    // TrackingRenderer.loadFromRows(rows, headers, columnMap, options).
+                    const rowsRaw = c._sheetRows || (await this._readXlsxSheet(c));
+                    if (!rowsRaw || rowsRaw.length < 2) {
+                        throw new Error(`Sheet "${c._sheetName}" has no data rows`);
+                    }
+                    const headers = rowsRaw[0].map((h) => String(h ?? '').trim());
+                    const dataRows = rowsRaw.slice(1);
+                    const columnMap = { ...DEFAULT_TRACKING_COLUMN_MAP, ...c.columnMap };
+                    results.push({
+                        candidate: c,
+                        format: 'xlsx-tracking',
+                        rows: dataRows,
+                        headers,
+                        columnMap,
+                        sheetName: c._sheetName,
+                        file: c.files.xlsx,
+                        qualityFlagColumns: c.qualityFlagColumns || [],
+                        qualityFilterEnabled: !!c.qualityFilterEnabled,
                     });
                 }
                 log.info(`Imported: ${c.name}`);

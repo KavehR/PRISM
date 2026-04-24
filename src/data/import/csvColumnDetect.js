@@ -1,12 +1,15 @@
 /**
- * csvColumnDetect.js — header-based column classification for CSV import.
+ * csvColumnDetect.js — header-based column classification for CSV/XLSX import.
  *
- * Pure functions: given a chunk of CSV text (header + 1-2 rows is enough),
- * return whether the file looks like a tracking trajectory and which columns
- * map to lat / lon / time / device-id.
+ * Pure functions: given a chunk of CSV text OR a pre-parsed header array
+ * (from SheetJS), return whether the file looks like a tracking trajectory
+ * and which columns map to lat / lon / time / device-id. Also flags any
+ * quality-control / quality-flag columns so the importer can offer to drop
+ * rows flagged as bad.
  *
- * Used by DataImportPanel's CSV scanner to route a file through the existing
- * TrackingDataLoader pipeline without asking the user to pick columns.
+ * Used by DataImportPanel's CSV + XLSX scanners to route files through the
+ * TrackingDataLoader pipeline without asking the user to pick columns
+ * (unless heuristics miss — then a manual binding dialog fills the gaps).
  *
  * Tested by tests/import/csv-column-detect.spec.mjs (no browser required).
  *
@@ -65,6 +68,27 @@ const HEURISTICS = {
         'dataset',
     ],
 };
+
+// Quality-flag regexes. Matches *normalized* header names
+// (see normalizeHeader — lowercase, punctuation stripped to spaces).
+// Covers the common patterns seen in oceanographic + tracking data:
+//   qf_position, qf_speed       — Movebank / ARGOS
+//   quality_temp, qc_salinity   — OceanSITES / Argo
+//   position_qf, temperature_qc — EMODNET / ERDDAP
+//   flag, qualityflag           — bare flag columns
+//   qc                          — bare QC column
+// Note that normalizeHeader replaces "_" with a space, so `qf_pos` → "qf pos".
+const QF_PATTERNS = [
+    /^qf( |$)/,       // qf, qf pos, qf speed
+    /( |^)qf$/,       // position qf
+    /^qc( |$)/,       // qc, qc temp
+    /( |^)qc$/,       // temp qc
+    /^quality( |$)/,  // quality, quality temp, quality flag
+    /( |^)quality$/,  // temp quality
+    /^flag( |$)/,     // flag, flag position
+    /( |^)flag$/,     // position flag
+    /qualityflag/,    // qualityflag, qualityflags (after space collapse)
+];
 
 /**
  * Normalize a header name for heuristic matching: lowercase, drop everything
@@ -146,42 +170,65 @@ export function matchTrackingColumns(headers) {
 }
 
 /**
- * Classify a CSV chunk for tracking import. Returns a detection object the
- * scanner can stick on the candidate.
+ * Return the subset of `headers` whose normalized name looks like a
+ * quality-flag / QC column. Used by the importer to offer row filtering.
+ * @param {string[]} headers
+ * @returns {string[]}
+ */
+export function detectQualityFlags(headers) {
+    if (!Array.isArray(headers)) return [];
+    const out = [];
+    for (const h of headers) {
+        const norm = normalizeHeader(h);
+        if (!norm) continue;
+        for (const re of QF_PATTERNS) {
+            if (re.test(norm)) {
+                out.push(h);
+                break;
+            }
+        }
+    }
+    return out;
+}
+
+/**
+ * Classify a tracking candidate from a pre-parsed header array. Used by the
+ * XLSX scanner (SheetJS hands us headers directly) and internally by
+ * detectTrackingColumns after CSV splitting.
  *
- * @param {string} csvHead - first ~few KB of CSV text (header + ≥1 data row)
+ * @param {string[]} headers
+ * @param {{delimiter?:string}} [opts] - delimiter is threaded through for CSV reporting
  * @returns {{
  *   kind: 'tracking'|'unknown',
  *   reason?: string,
  *   delimiter?: string,
- *   headers?: string[],
- *   columnMap?: object
+ *   headers: string[],
+ *   columnMap?: object,
+ *   qualityFlagColumns: string[],
  * }}
  */
-export function detectTrackingColumns(csvHead) {
-    if (typeof csvHead !== 'string' || !csvHead.trim()) {
-        return { kind: 'unknown', reason: 'Empty file' };
+export function detectTrackingColumnsFromHeaders(headers, opts = {}) {
+    const delimiter = opts.delimiter;
+    if (!Array.isArray(headers) || headers.length === 0) {
+        return {
+            kind: 'unknown',
+            reason: 'No header row',
+            delimiter,
+            headers: [],
+            qualityFlagColumns: [],
+        };
     }
-
-    // Find the first non-empty line as the header
-    const lines = csvHead.split(/\r?\n/);
-    let headerLine = null;
-    for (const ln of lines) {
-        if (ln.trim().length > 0) {
-            headerLine = ln;
-            break;
-        }
-    }
-    if (!headerLine) {
-        return { kind: 'unknown', reason: 'No header row' };
-    }
-
-    const delimiter = sniffDelimiter(headerLine);
-    const headers = splitCsvLine(headerLine, delimiter);
     if (headers.length < 2) {
-        return { kind: 'unknown', reason: 'Single-column file', delimiter, headers };
+        return {
+            kind: 'unknown',
+            reason: 'Single-column file',
+            delimiter,
+            headers,
+            qualityFlagColumns: [],
+        };
     }
 
+    const qualityFlagColumns = detectQualityFlags(headers);
     const matched = matchTrackingColumns(headers);
 
     if (!matched.latitude || !matched.longitude) {
@@ -190,6 +237,7 @@ export function detectTrackingColumns(csvHead) {
             reason: 'No lat/lon columns detected',
             delimiter,
             headers,
+            qualityFlagColumns,
         };
     }
     if (!matched.datetime) {
@@ -198,6 +246,7 @@ export function detectTrackingColumns(csvHead) {
             reason: 'lat/lon detected but no time column',
             delimiter,
             headers,
+            qualityFlagColumns,
         };
     }
 
@@ -215,5 +264,43 @@ export function detectTrackingColumns(csvHead) {
         delimiter,
         headers,
         columnMap,
+        qualityFlagColumns,
     };
+}
+
+/**
+ * Classify a CSV chunk for tracking import. Returns a detection object the
+ * scanner can stick on the candidate.
+ *
+ * @param {string} csvHead - first ~few KB of CSV text (header + ≥1 data row)
+ * @returns {{
+ *   kind: 'tracking'|'unknown',
+ *   reason?: string,
+ *   delimiter?: string,
+ *   headers?: string[],
+ *   columnMap?: object,
+ *   qualityFlagColumns?: string[],
+ * }}
+ */
+export function detectTrackingColumns(csvHead) {
+    if (typeof csvHead !== 'string' || !csvHead.trim()) {
+        return { kind: 'unknown', reason: 'Empty file', qualityFlagColumns: [] };
+    }
+
+    // Find the first non-empty line as the header
+    const lines = csvHead.split(/\r?\n/);
+    let headerLine = null;
+    for (const ln of lines) {
+        if (ln.trim().length > 0) {
+            headerLine = ln;
+            break;
+        }
+    }
+    if (!headerLine) {
+        return { kind: 'unknown', reason: 'No header row', qualityFlagColumns: [] };
+    }
+
+    const delimiter = sniffDelimiter(headerLine);
+    const headers = splitCsvLine(headerLine, delimiter);
+    return detectTrackingColumnsFromHeaders(headers, { delimiter });
 }

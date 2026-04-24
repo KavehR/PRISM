@@ -1,9 +1,13 @@
 /**
- * Integration test: Smart CSV importer V1 (tracking binding).
+ * Integration test: Smart Importer V1 + V2 (tracking binding).
  *
- * Stages an in-memory CSV via the panel's single-file path, then exercises
- * the full pipeline: scanner → sniff → preview → import → projectManager
- * registration → Outliner entry visible.
+ * Stages in-memory CSV/XLSX via the panel's single-file path, then
+ * exercises the full pipeline: scanner → sniff → preview → import →
+ * projectManager registration → Outliner entry visible.
+ *
+ * V1 coverage (CSV): tracking detection, preview, end-to-end import.
+ * V2 coverage (new): XLSX end-to-end, multi-sheet candidates, manual
+ *     binding dialog, quality-flag filtering.
  */
 import { test, expect } from '../fixtures/prism-app.fixture.mjs';
 
@@ -14,7 +18,7 @@ const SYNTHETIC_CSV =
     'Italy,bird-002,2024-05-01T00:00:00Z,42.20,8.80,3,4,170\n' +
     'Italy,bird-002,2024-05-01T01:00:00Z,42.21,8.81,3,4,175\n';
 
-test.describe('Smart CSV Importer V1 — tracking binding', () => {
+test.describe('Smart Importer V1 — CSV tracking binding', () => {
     test('panel opens with both Folder + File buttons', async ({ prismPage: page }) => {
         const buttons = await page.evaluate(() => {
             APP.dataImportPanel.show();
@@ -60,38 +64,6 @@ test.describe('Smart CSV Importer V1 — tracking binding', () => {
         expect(result.headerCount).toBe(8);
     });
 
-    test('XLSX file lands as disabled V2 candidate', async ({ prismPage: page }) => {
-        const result = await page.evaluate(async () => {
-            APP.dataImportPanel.show();
-            const file = new File([new Uint8Array([0x50, 0x4b, 0x03, 0x04])], 'sheet.xlsx');
-            const fileMap = new Map([[file.name, file]]);
-            APP.dataImportPanel._scanFiles(fileMap);
-            await new Promise((r) => setTimeout(r, 200));
-            const x = APP.dataImportPanel.candidates.find((c) => c.format === 'xlsx');
-            return x ? { type: x.type, disabled: !!x.disabled, checked: !!x.checked } : null;
-        });
-        expect(result).not.toBeNull();
-        expect(result.disabled).toBe(true);
-        expect(result.checked).toBe(false);
-        expect(result.type).toMatch(/V2/);
-    });
-
-    test('non-tracking CSV (lat/lon/temperature) lands disabled with V2 note', async ({ prismPage: page }) => {
-        const result = await page.evaluate(async () => {
-            APP.dataImportPanel.show();
-            const csv = 'lat,lon,temperature\n42.1,8.7,15.6\n';
-            const file = new File([csv], 'temps.csv', { type: 'text/csv' });
-            APP.dataImportPanel._scanFiles(new Map([[file.name, file]]));
-            await new Promise((r) => setTimeout(r, 250));
-            const c = APP.dataImportPanel.candidates.find((x) => /csv/.test(x.format));
-            return c ? { format: c.format, disabled: !!c.disabled, type: c.type } : null;
-        });
-        expect(result).not.toBeNull();
-        expect(result.format).toBe('csv-other');
-        expect(result.disabled).toBe(true);
-        expect(result.type).toMatch(/V2/);
-    });
-
     test('end-to-end import: registers tracking dataset in projectManager + Outliner', async ({ prismPage: page }) => {
         const before = await page.evaluate(() => projectManager.trackingDatasetId);
         expect(before).not.toBeNull(); // Yelkouan auto-load
@@ -123,5 +95,201 @@ test.describe('Smart CSV Importer V1 — tracking binding', () => {
         expect(after.rendererLoaded).toBe(true);
         expect(after.recordCount).toBe(4);
         expect(after.inOutliner).toBe(true);
+    });
+});
+
+test.describe('Smart Importer V2 — XLSX tracking binding', () => {
+    test('single-sheet XLSX: enabled tracking candidate with column map', async ({ prismPage: page }) => {
+        const result = await page.evaluate(async () => {
+            const XLSX = await import('xlsx');
+            const wb = XLSX.utils.book_new();
+            const sheet = XLSX.utils.aoa_to_sheet([
+                ['device_id', 'UTC_datetime', 'Latitude', 'Longitude'],
+                ['A', '2024-05-01T00:00:00Z', 42.1, 8.7],
+                ['A', '2024-05-01T01:00:00Z', 42.2, 8.8],
+            ]);
+            XLSX.utils.book_append_sheet(wb, sheet, 'Tracks');
+            const buf = XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
+            const file = new File([buf], 'single.xlsx', { type: 'application/vnd.ms-excel' });
+
+            APP.dataImportPanel.show();
+            APP.dataImportPanel._scanFiles(new Map([[file.name, file]]));
+            await new Promise((r) => setTimeout(r, 800)); // allow SheetJS lazy import + sniff
+
+            const xlsx = APP.dataImportPanel.candidates.find((c) => c.format === 'xlsx-tracking');
+            return xlsx
+                ? {
+                      type: xlsx.type,
+                      checked: xlsx.checked,
+                      disabled: !!xlsx.disabled,
+                      columnMap: xlsx.columnMap,
+                      sheetName: xlsx._sheetName,
+                  }
+                : null;
+        });
+        expect(result).not.toBeNull();
+        expect(result.type).toMatch(/Tracking/);
+        expect(result.checked).toBe(true);
+        expect(result.disabled).toBe(false);
+        expect(result.sheetName).toBe('Tracks');
+        expect(result.columnMap).toMatchObject({
+            latitude: 'Latitude',
+            longitude: 'Longitude',
+            datetime: 'UTC_datetime',
+            deviceId: 'device_id',
+        });
+    });
+
+    test('multi-sheet XLSX: one candidate per sheet', async ({ prismPage: page }) => {
+        const result = await page.evaluate(async () => {
+            const XLSX = await import('xlsx');
+            const wb = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(
+                wb,
+                XLSX.utils.aoa_to_sheet([
+                    ['Latitude', 'Longitude', 'timestamp'],
+                    [42.1, 8.7, '2024-05-01T00:00:00Z'],
+                ]),
+                'TrackingSheet'
+            );
+            XLSX.utils.book_append_sheet(
+                wb,
+                XLSX.utils.aoa_to_sheet([
+                    ['name', 'value'],
+                    ['foo', 1],
+                ]),
+                'Metadata'
+            );
+            const buf = XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
+            const file = new File([buf], 'multi.xlsx', { type: 'application/vnd.ms-excel' });
+
+            APP.dataImportPanel.show();
+            APP.dataImportPanel._scanFiles(new Map([[file.name, file]]));
+            await new Promise((r) => setTimeout(r, 800));
+
+            const xlsxOnly = APP.dataImportPanel.candidates.filter((c) => /^xlsx/.test(c.format));
+            return xlsxOnly.map((c) => ({
+                format: c.format,
+                sheetName: c._sheetName,
+                needsBinding: !!c.needsBinding,
+            }));
+        });
+        expect(result.length).toBe(2);
+        const tracks = result.find((r) => r.sheetName === 'TrackingSheet');
+        const meta = result.find((r) => r.sheetName === 'Metadata');
+        expect(tracks).toBeTruthy();
+        expect(tracks.format).toBe('xlsx-tracking');
+        expect(meta).toBeTruthy();
+        expect(meta.format).toBe('xlsx-bindable');
+        expect(meta.needsBinding).toBe(true);
+    });
+
+    test('XLSX end-to-end import: registers tracking dataset', async ({ prismPage: page }) => {
+        const after = await page.evaluate(async () => {
+            const XLSX = await import('xlsx');
+            const wb = XLSX.utils.book_new();
+            const sheet = XLSX.utils.aoa_to_sheet([
+                ['device_id', 'UTC_datetime', 'Latitude', 'Longitude'],
+                ['A', '2024-05-01T00:00:00Z', 42.1, 8.7],
+                ['A', '2024-05-01T01:00:00Z', 42.2, 8.8],
+                ['B', '2024-05-01T00:00:00Z', 41.0, 9.0],
+            ]);
+            XLSX.utils.book_append_sheet(wb, sheet, 'Data');
+            const buf = XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
+            const file = new File([buf], 'xlsx-import.xlsx', { type: 'application/vnd.ms-excel' });
+
+            APP.dataImportPanel.show();
+            APP.dataImportPanel._scanFiles(new Map([[file.name, file]]));
+            await new Promise((r) => setTimeout(r, 800));
+            await APP.dataImportPanel._importSelected();
+
+            const ds = projectManager.getDataset(projectManager.trackingDatasetId);
+            const inOutliner = !!document.querySelector('#outliner-panel')?.textContent.includes('xlsx-import');
+            return {
+                datasetName: ds?.name || null,
+                sourceType: ds?.dataSource?.type || null,
+                individuals: Object.keys(ds?.trackingMetadata?.individualColors || {}).length,
+                recordCount: APP.trackingRenderer?.dataLoader?.allData?.length || 0,
+                inOutliner,
+            };
+        });
+        expect(after.datasetName).toBe('xlsx-import');
+        expect(after.sourceType).toBe('xlsx');
+        expect(after.individuals).toBe(2); // A + B
+        expect(after.recordCount).toBe(3);
+        expect(after.inOutliner).toBe(true);
+    });
+
+    test('manual binding: bindable candidate → promoted via _applyBindingResult → import succeeds', async ({
+        prismPage: page,
+    }) => {
+        const after = await page.evaluate(async () => {
+            // CSV with Yelkouan-flavoured but renamed columns the heuristic
+            // can't fully recognize — "recordedAt" isn't in the datetime list,
+            // and "y"/"x"/"unit" aren't top-choice matches either (though
+            // "x"/"y" are last-resort fallbacks, so we rely on datetime to
+            // miss and route the candidate through the bindable path).
+            const csv =
+                'unit,recordedAt,y,x\n' + 'A,2024-05-01T00:00:00Z,42.1,8.7\n' + 'A,2024-05-01T01:00:00Z,42.2,8.8\n';
+            const file = new File([csv], 'bind-me.csv', { type: 'text/csv' });
+
+            APP.dataImportPanel.show();
+            APP.dataImportPanel._scanFiles(new Map([[file.name, file]]));
+            await new Promise((r) => setTimeout(r, 300));
+
+            const cand = APP.dataImportPanel.candidates.find((c) => c.needsBinding);
+            if (!cand) return { missingBindable: true };
+
+            // Drive the binding path directly — _applyBindingResult is the
+            // pure state-transition the dialog's resolve() flows into.
+            const applied = APP.dataImportPanel._applyBindingResult(cand, {
+                columnMap: { latitude: 'y', longitude: 'x', datetime: 'recordedAt', deviceId: 'unit' },
+                qualityFlagColumns: [],
+                qualityFilterEnabled: false,
+            });
+            if (!applied) return { applied: false };
+            await APP.dataImportPanel._importSelected();
+
+            const ds = projectManager.getDataset(projectManager.trackingDatasetId);
+            return {
+                promotedFormat: cand.format,
+                datasetName: ds?.name || null,
+                recordCount: APP.trackingRenderer?.dataLoader?.allData?.length || 0,
+            };
+        });
+        expect(after.missingBindable).toBeUndefined();
+        expect(after.promotedFormat).toBe('csv-tracking');
+        expect(after.datasetName).toBe('bind-me');
+        expect(after.recordCount).toBe(2);
+    });
+
+    test('QF filtering: rows with non-good qf_position are dropped', async ({ prismPage: page }) => {
+        const result = await page.evaluate(async () => {
+            // 4 data rows: 2 good (QF=0 / empty), 2 bad (QF=3 / "bad")
+            const csv =
+                'device_id,UTC_datetime,Latitude,Longitude,qf_position\n' +
+                'A,2024-05-01T00:00:00Z,42.1,8.7,0\n' +
+                'A,2024-05-01T01:00:00Z,42.2,8.8,\n' +
+                'A,2024-05-01T02:00:00Z,42.3,8.9,3\n' +
+                'A,2024-05-01T03:00:00Z,42.4,9.0,bad\n';
+            const file = new File([csv], 'qf-filtered.csv', { type: 'text/csv' });
+
+            APP.dataImportPanel.show();
+            APP.dataImportPanel._scanFiles(new Map([[file.name, file]]));
+            await new Promise((r) => setTimeout(r, 300));
+            await APP.dataImportPanel._importSelected();
+
+            const stats = APP.trackingRenderer.dataLoader.getStatistics();
+            const qfDetected =
+                APP.dataImportPanel.candidates.find((c) => c.format === 'csv-tracking')?.qualityFlagColumns || [];
+            return {
+                recordCount: APP.trackingRenderer.dataLoader.allData.length,
+                qualityFiltered: stats.qualityFiltered,
+                qfDetected,
+            };
+        });
+        expect(result.qfDetected).toEqual(['qf_position']);
+        expect(result.recordCount).toBe(2); // 0 and empty pass, 3 and "bad" drop
+        expect(result.qualityFiltered).toBe(2);
     });
 });
