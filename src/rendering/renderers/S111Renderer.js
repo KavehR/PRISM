@@ -431,6 +431,24 @@ export class S111Renderer {
             const trailSegLen = (20 * self._trailMultiplier * worldPerPx) / TRAIL_SEGS;
             const offset = currentStep * frameSize;
 
+            // GEBCO-driven seabed mask (replaces the old 0.1 mm/s sub-threshold
+            // floor). Precompute once per redraw since seabed(lon,lat) is
+            // constant across the depth stack. Only build the table for 3D
+            // layers — a 2D surface slab never has arrows below the seabed.
+            // APP.sampleGebcoDepthAt returns Infinity when GEBCO isn't in
+            // coverage / masking is off, so `zDepth > seabedM` is naturally
+            // false there and the legacy sub-threshold floor still catches
+            // NCOM's u=v=0 below-bottom cells.
+            const sampleSeabed = self._app.sampleGebcoDepthAt;
+            const seabedByCell = sampleSeabed && nDepth > 1 ? new Float32Array(cellsPerSlice) : null;
+            if (seabedByCell) {
+                for (let r = 0; r < nLat; r++) {
+                    for (let c = 0; c < nLon; c++) {
+                        seabedByCell[r * nLon + c] = sampleSeabed(lons[c], lats[r]);
+                    }
+                }
+            }
+
             // Shift direction/speed history when timeline step changes
             if (currentStep !== prevStep) {
                 // Shift history: oldest drops off, newest slot opens at [0]
@@ -471,15 +489,20 @@ export class S111Renderer {
                         const dir = sourceDirection[offset + idx];
                         const pi = idx * vPerArrow * 3;
 
-                        // Sub-threshold floor at 0.1 mm/s (1e-4 m/s): NCOM
-                        // ships `u=v=0` for below-seabed cells instead of
-                        // NaN, so without this floor the arrow grid extends
-                        // into the geometry below GEBCO bathymetry as a
-                        // field of tiny northward stubs. Real deep thermo-
-                        // haline flow is 1 mm/s (1e-3) minimum — an order
-                        // of magnitude above this floor — so legitimate
-                        // slow currents stay visible.
-                        if (spd <= noData + 1 || spd < 1e-4) {
+                        // Two-tier cull:
+                        //   (1) Seabed mask — GEBCO says this (lon, lat)
+                        //       bottoms out at `seabedM` metres, and this
+                        //       slice sits at `zDepth` m. zDepth > seabedM
+                        //       means the cell is below the sea floor.
+                        //   (2) Sub-threshold floor — fallback for when
+                        //       GEBCO isn't loaded / in coverage (seabedM
+                        //       == Infinity). Still catches NCOM's exact
+                        //       `u=v=0` below-bottom cells. Real deep
+                        //       thermohaline flow is ≥ 1 mm/s, an order of
+                        //       magnitude above the 1e-4 floor.
+                        const seabedM = seabedByCell ? seabedByCell[row * nLon + col] : Infinity;
+                        const belowSeabed = isFinite(seabedM) && zDepth > seabedM;
+                        if (belowSeabed || spd <= noData + 1 || spd < 1e-4) {
                             for (let k = 0; k < vPerArrow * 3; k++) {
                                 positions[pi + k] = 0;
                                 colors[pi + k] = 0;

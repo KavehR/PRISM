@@ -116,6 +116,13 @@ export class S111ParticleLayer3D {
         this._colors = new Float32Array(N * vPerPart * 3);
         this._alphas = new Float32Array(N * vPerPart);
 
+        // Per-particle seabed-sample cache: { lon, lat, seabed }. Invalidates
+        // on a horizontal move > 1 GEBCO cell (~0.00417° = 15 arcsec). Drift
+        // sampling calls pass `i` so the GEBCO lookup only fires once per
+        // particle per local neighbourhood; respawn calls omit `i` and
+        // resample uncached (rare path, cheap).
+        this._seabedCache = new Array(N);
+
         for (let i = 0; i < N; i++) this._respawn(i, true);
 
         const geom = new THREE.BufferGeometry();
@@ -173,6 +180,28 @@ export class S111ParticleLayer3D {
         // water column on first render. C3-E may tune to surface-biased.
         let depthIdx = Math.floor(Math.random() * this._nDepth);
         let depth = this._depthAxis[depthIdx];
+
+        // Seabed clamp (GEBCO): before committing depth, reject any pick
+        // that would spawn below the sea floor. Re-roll depth up to 3
+        // times to land in water — horizontal position stays so particles
+        // don't over-concentrate in deep basins. If all 3 re-rolls still
+        // miss (pathological bounds vs. a steep trench edge), fall back
+        // to 90% of seabed depth.
+        const app = this._app;
+        const maskOn = () => app.seabedMaskingEnabled !== false && typeof app.sampleGebcoDepthAt === 'function';
+        const clampDepthToSeabed = () => {
+            if (!maskOn()) return;
+            const seabedM = app.sampleGebcoDepthAt(lon, lat);
+            if (!isFinite(seabedM) || depth <= seabedM) return;
+            for (let tries = 0; tries < 3; tries++) {
+                depthIdx = Math.floor(Math.random() * this._nDepth);
+                depth = this._depthAxis[depthIdx];
+                if (depth <= seabedM) return;
+            }
+            depth = seabedM * 0.9;
+        };
+        clampDepthToSeabed();
+
         for (let tries = 0; tries < 4; tries++) {
             const uv = this._sampleVelocity3D(lon, lat, depth);
             if (uv) break;
@@ -180,7 +209,13 @@ export class S111ParticleLayer3D {
             lat = south + Math.random() * (north - south);
             depthIdx = Math.floor(Math.random() * this._nDepth);
             depth = this._depthAxis[depthIdx];
+            clampDepthToSeabed();
         }
+
+        // Invalidate the per-particle seabed-sample cache on respawn. Next
+        // advect tick repopulates it with a fresh sample at the new (lon,lat).
+        if (this._seabedCache) this._seabedCache[i] = null;
+
         const pi = i * 3;
         this._positions[pi] = lon;
         this._positions[pi + 1] = lat;
@@ -231,10 +266,47 @@ export class S111ParticleLayer3D {
      * the 8 corner cells is noData — matches the 2D layer's "respawn" policy.
      * Depth interpolation uses the real axis (honours NCOM stretching); lat/
      * lon use fractional grid indices.
+     *
+     * GEBCO seabed mask (3D currents only): returns the sentinel `{u:0,v:0}`
+     * when `depth` is below the sea floor at (lon, lat). Downstream, zero
+     * velocity means the particle stops drifting and ages out within
+     * MAX_AGE_FRAMES (gentle fade, no respawn churn). Respawn calls skip
+     * this path because they pre-clamp depth above the seabed.
+     *
+     * @param {number} lon
+     * @param {number} lat
+     * @param {number} depth - metres below sea level
+     * @param {number} [particleIdx] - optional owner index, enables the
+     *   per-particle seabed-sample cache (keyed on ~1 GEBCO cell). Omit
+     *   from respawn's retry loop — cache would churn on every retry.
      */
-    _sampleVelocity3D(lon, lat, depth) {
+    _sampleVelocity3D(lon, lat, depth, particleIdx) {
         const { west, east, south, north } = this._bounds;
         if (lon < west || lon > east || lat < south || lat > north) return null;
+
+        // Seabed mask: particles that drift below the bathymetry stop, age
+        // out, then respawn at random. Bilinear GEBCO sample is cheap but
+        // still runs up to N × 60 Hz if we call it per-tick per-particle —
+        // the per-particle cache invalidates only when the particle moves
+        // more than ~1 GEBCO cell (15 arcsec ≈ 0.00417°).
+        const app = this._app;
+        if (app.seabedMaskingEnabled !== false && typeof app.sampleGebcoDepthAt === 'function') {
+            const GEBCO_CELL_DEG = 1 / 240; // 15 arcsec
+            let seabedM;
+            if (particleIdx != null && this._seabedCache) {
+                const last = this._seabedCache[particleIdx];
+                if (last && Math.abs(lon - last.lon) < GEBCO_CELL_DEG && Math.abs(lat - last.lat) < GEBCO_CELL_DEG) {
+                    seabedM = last.seabed;
+                } else {
+                    seabedM = app.sampleGebcoDepthAt(lon, lat);
+                    this._seabedCache[particleIdx] = { lon, lat, seabed: seabedM };
+                }
+            } else {
+                seabedM = app.sampleGebcoDepthAt(lon, lat);
+            }
+            if (isFinite(seabedM) && depth > seabedM) return { u: 0, v: 0 };
+        }
+
         const fx = ((lon - west) / (east - west)) * (this._nLon - 1);
         const fy = ((lat - south) / (north - south)) * (this._nLat - 1);
         const x0 = Math.max(0, Math.floor(fx));
@@ -351,7 +423,7 @@ export class S111ParticleLayer3D {
             trails[base + 1] = lat;
             trails[base + 2] = depth;
 
-            const uv = this._sampleVelocity3D(lon, lat, depth);
+            const uv = this._sampleVelocity3D(lon, lat, depth, i);
             ages[i] += 1;
             if (!uv || ages[i] > MAX_AGE_FRAMES) {
                 this._respawn(i, false);
@@ -421,7 +493,7 @@ export class S111ParticleLayer3D {
             const lat = this._positions[pi + 1];
             const depth = this._positions[pi + 2];
 
-            const uv = this._sampleVelocity3D(lon, lat, depth);
+            const uv = this._sampleVelocity3D(lon, lat, depth, i);
             const spd = uv ? Math.hypot(uv.u, uv.v) : 0;
             const norm = Math.min(spd / maxSpeed, 1.0);
             let r, g, b;

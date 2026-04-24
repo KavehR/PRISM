@@ -243,6 +243,7 @@
             "./src/project/ProjectManager.js":              "./src/project/ProjectManager.js?v=2",
             "./src/project/Dataset.js":                     "./src/project/Dataset.js?v=7",
             "./src/utils/PrismStorage.js":                  "./src/utils/PrismStorage.js?v=1",
+            "./src/utils/GebcoDepth.js":                    "./src/utils/GebcoDepth.js?v=1",
             "./src/ui/TooltipManager.js":                    "./src/ui/TooltipManager.js?v=1",
             "./src/ui/TooltipDispatcher.js":                 "./src/ui/TooltipDispatcher.js?v=1",
             "./src/ui/providers/TrackingTooltipProvider.js": "./src/ui/providers/TrackingTooltipProvider.js?v=1",
@@ -254,9 +255,9 @@
             "./src/data/loaders/ERDDAPLoader.js":            "./src/data/loaders/ERDDAPLoader.js?v=2",
             "./src/data/loaders/ERDDAPStreamLoader.js":      "./src/data/loaders/ERDDAPStreamLoader.js?v=11",
             "./src/data/cache/ERDDAPResponseCache.js":       "./src/data/cache/ERDDAPResponseCache.js?v=1",
-            "./src/rendering/renderers/S111Renderer.js":        "./src/rendering/renderers/S111Renderer.js?v=9",
+            "./src/rendering/renderers/S111Renderer.js":        "./src/rendering/renderers/S111Renderer.js?v=10",
             "./src/rendering/renderers/S111ParticleLayer.js":   "./src/rendering/renderers/S111ParticleLayer.js?v=4",
-            "./src/rendering/renderers/S111ParticleLayer3D.js": "./src/rendering/renderers/S111ParticleLayer3D.js?v=5",
+            "./src/rendering/renderers/S111ParticleLayer3D.js": "./src/rendering/renderers/S111ParticleLayer3D.js?v=6",
             "./src/rendering/renderers/CoastlineRenderer.js":       "./src/rendering/renderers/CoastlineRenderer.js?v=2",
             "./src/rendering/renderers/CoastlineTileRenderer.js":   "./src/rendering/renderers/CoastlineTileRenderer.js?v=2",
             "./src/ui/components/MenuBar.js":                  "./src/ui/components/MenuBar.js?v=2"
@@ -303,6 +304,7 @@
         import { GradientManager } from './src/app/GradientManager.js';
         import { CornerLabels } from './src/app/CornerLabels.js';
         import { LayerSync } from './src/app/LayerSync.js';
+        import { sampleGebcoDepthFromDem } from './src/utils/GebcoDepth.js';
 
         // PRISM History (Undo/Redo)
         import { historyManager } from './src/history/HistoryManager.js';
@@ -449,6 +451,17 @@
          *  altitudeMetres < 0 → below sea level. */
         APP.metersToWorldY = (altitudeMetres) =>
             (altitudeMetres || 0) * APP.WORLD_Y_PER_METER;
+
+        // GEBCO-driven seabed mask for S-111 currents (arrows + 3D particles).
+        // Returns positive metres below sea level at (lon, lat) from the
+        // currently assembled GEBCO grid; Infinity when GEBCO isn't loaded,
+        // isn't in coverage, or masking is opted out. Callers treat any non-
+        // finite return as "no masking" and fall back to their legacy floors.
+        APP.seabedMaskingEnabled = true;
+        APP.sampleGebcoDepthAt = (lon, lat) => {
+            if (APP.seabedMaskingEnabled === false) return Infinity;
+            return sampleGebcoDepthFromDem(APP.demRendererGEBCO, lon, lat);
+        };
 
         // Unified elevation exaggeration (S9 Secondary B). `ViewportManager.
         // updateMeshScale` multiplies the depth scale + world-Y of any slot
