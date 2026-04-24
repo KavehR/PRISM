@@ -1,0 +1,512 @@
+/**
+ * Test: Remote Data Stream — CMEMS (Copernicus Marine) protocol adapter.
+ *
+ * CMEMS is the eighth and final live protocol. It's the first adapter
+ * that requires authentication; these tests exercise registry wiring,
+ * the STAC catalog cascade (stubbed fetches), folder navigation,
+ * parameter extraction from cube:variables, import with cached
+ * credentials (no dialog), import with missing credentials (dialog
+ * stub), WMS-less dataset fallback, and the no-streaming contract.
+ */
+import { test, expect } from '../fixtures/prism-app.fixture.mjs';
+
+const ROOT_CATALOG = {
+    type: 'Catalog',
+    id: 'cmems-root',
+    title: 'Copernicus Marine Root',
+    links: [
+        { rel: 'self', href: 'catalog.stac.json' },
+        { rel: 'child', href: 'global/product.stac.json', title: 'Global Analysis' },
+        { rel: 'child', href: 'arctic/product.stac.json', title: 'Arctic Observations' },
+    ],
+};
+
+const CHILD_CATALOG = {
+    type: 'Catalog',
+    id: 'global-analysis',
+    title: 'Global Analysis',
+    links: [
+        { rel: 'self', href: 'product.stac.json' },
+        { rel: 'parent', href: '../catalog.stac.json' },
+        { rel: 'item', href: 'items/thetao.stac.json', title: 'Sea Water Temperature' },
+    ],
+};
+
+const ITEM = {
+    type: 'Item',
+    id: 'thetao-daily',
+    properties: {
+        title: 'Sea Water Potential Temperature',
+        'cube:variables': {
+            thetao: {
+                description: 'Sea water potential temperature',
+                unit: 'degrees_C',
+            },
+        },
+    },
+    assets: {
+        wms: {
+            href: 'https://wmts.marine.copernicus.eu/teroWmts?layer=THETAO',
+            title: 'sea_water_potential_temperature/instant',
+            type: 'image/png',
+            roles: ['wms'],
+        },
+        'arco-geo-series': {
+            href: 's3://mdl-native-eu-west-3/thetao.zarr',
+            roles: ['arco-geo-series', 'data'],
+        },
+    },
+    bbox: [-180, -80, 180, 90],
+    links: [{ rel: 'self', href: 'thetao.stac.json' }],
+};
+
+const ITEM_NO_WMS = {
+    type: 'Item',
+    id: 'arco-only',
+    properties: {
+        title: 'ARCO-only dataset',
+        'cube:variables': { data: { unit: '' } },
+    },
+    assets: {
+        'arco-geo-series': {
+            href: 's3://mdl-native-eu-west-3/arco-only.zarr',
+            roles: ['arco-geo-series', 'data'],
+        },
+    },
+    bbox: [-10, -10, 10, 10],
+    links: [{ rel: 'self', href: 'arco-only.stac.json' }],
+};
+
+async function clearCredentials(page) {
+    await page.evaluate(() => {
+        for (const key of Object.keys(window.sessionStorage || {})) {
+            if (key.startsWith('prism:credentials:')) sessionStorage.removeItem(key);
+        }
+        for (const key of Object.keys(window.localStorage || {})) {
+            if (key.startsWith('prism:credentials:')) localStorage.removeItem(key);
+        }
+    });
+}
+
+test.describe('Remote Data Stream — CMEMS adapter', () => {
+    test.beforeEach(async ({ prismPage: page }) => {
+        await clearCredentials(page);
+    });
+
+    test('PROTOCOL_REGISTRY exposes CMEMS with a non-null factory', async ({ prismPage: page }) => {
+        await page.evaluate(() => APP.remoteDataPanel.show());
+        const entries = await page.evaluate(() => {
+            const panel = APP.remoteDataPanel;
+            const sel = panel._protocolSection.select;
+            return Array.from(sel.options).map((o) => ({
+                value: o.value,
+                text: o.textContent,
+                disabled: o.disabled,
+            }));
+        });
+        const cmems = entries.find((o) => o.value === 'cmems');
+        expect(cmems).toBeDefined();
+        expect(cmems.disabled).toBe(false);
+        expect(cmems.text).not.toMatch(/coming soon/i);
+        await page.evaluate(() => APP.remoteDataPanel.hide());
+    });
+
+    test('_createStreamLoader does NOT route CMEMSAdapter to any numeric loader', async ({ prismPage: page }) => {
+        const routed = await page.evaluate(async () => {
+            const mod = await import('./src/data/adapters/CMEMSAdapter.js');
+            const adapter = new mod.CMEMSAdapter();
+            const ids = adapter.protocols;
+            return Array.isArray(ids) && (ids.includes('opendap') || ids.includes('dap') || ids.includes('dap2'));
+        });
+        expect(routed).toBe(false);
+    });
+
+    test('fetchServers returns the curated preset list', async ({ prismPage: page }) => {
+        const servers = await page.evaluate(async () => {
+            const mod = await import('./src/data/adapters/CMEMSAdapter.js');
+            const adapter = new mod.CMEMSAdapter();
+            return await adapter.fetchServers();
+        });
+        expect(servers.length).toBeGreaterThanOrEqual(1);
+        expect(servers[0].url).toMatch(/^https?:\/\//);
+    });
+
+    test('fetchDatasets returns folder entries from a stubbed STAC catalog', async ({ prismPage: page }) => {
+        const entries = await page.evaluate(
+            async ({ rootCat, baseUrl }) => {
+                const mod = await import('./src/data/adapters/CMEMSAdapter.js');
+                const adapter = new mod.CMEMSAdapter();
+                adapter._fetchJson = async () => rootCat;
+                return await adapter.fetchDatasets(baseUrl);
+            },
+            { rootCat: ROOT_CATALOG, baseUrl: 'https://stac.example.org/metadata/catalog.stac.json' }
+        );
+        const folders = entries.filter((e) => e.isFolder);
+        expect(folders.length).toBeGreaterThanOrEqual(2);
+        expect(folders.some((f) => /Global/.test(f.title))).toBe(true);
+    });
+
+    test('_onDatasetChanged folder-navigation: re-fetches without calling fetchParameters', async ({
+        prismPage: page,
+    }) => {
+        const outcome = await page.evaluate(
+            async ({ rootCat, childCat }) => {
+                const panel = APP.remoteDataPanel;
+                panel.show();
+
+                panel._protocolSection.select.value = 'cmems';
+                await panel._onProtocolChanged();
+                const adapter = panel._adapter;
+
+                let fetchParamCalled = false;
+                adapter.fetchParameters = async () => {
+                    fetchParamCalled = true;
+                    return [];
+                };
+                adapter._fetchJson = async (url) => {
+                    if (url.endsWith('catalog.stac.json')) return rootCat;
+                    if (url.includes('global/')) return childCat;
+                    throw new Error('unexpected: ' + url);
+                };
+
+                panel._selectedServer = 'https://stac.example.org/metadata/catalog.stac.json';
+                await panel._fetchDatasets(panel._selectedServer);
+
+                const folder = panel._datasets.find((d) => d.isFolder && /Global/.test(d.title));
+                panel._datasetSection.select.value = folder.id;
+                await panel._onDatasetChanged();
+
+                return {
+                    fetchParamCalled,
+                    titles: panel._datasets.map((d) => d.title),
+                };
+            },
+            { rootCat: ROOT_CATALOG, childCat: CHILD_CATALOG }
+        );
+        expect(outcome.fetchParamCalled).toBe(false);
+        expect(outcome.titles.some((t) => /Parent/.test(t))).toBe(true);
+        expect(outcome.titles.some((t) => /Temperature/i.test(t))).toBe(true);
+        await page.evaluate(() => APP.remoteDataPanel.hide());
+    });
+
+    test('selecting a leaf Item populates the parameter dropdown from cube:variables', async ({ prismPage: page }) => {
+        const outcome = await page.evaluate(
+            async ({ rootCat, childCat, item }) => {
+                const panel = APP.remoteDataPanel;
+                panel.show();
+
+                panel._protocolSection.select.value = 'cmems';
+                await panel._onProtocolChanged();
+                const adapter = panel._adapter;
+                adapter._fetchJson = async (url) => {
+                    // Item check first — the resolved item URL contains
+                    // `global/` too, and would otherwise match the folder
+                    // rule.
+                    if (/thetao\.stac\.json$|arco-only\.stac\.json$/.test(url)) return item;
+                    if (url.includes('global/')) return childCat;
+                    if (url.endsWith('/catalog.stac.json')) return rootCat;
+                    throw new Error('unexpected: ' + url);
+                };
+
+                panel._selectedServer = 'https://stac.example.org/metadata/catalog.stac.json';
+                await panel._fetchDatasets(panel._selectedServer);
+
+                // Descend into the Global folder.
+                const folder = panel._datasets.find((d) => d.isFolder && /Global/.test(d.title));
+                panel._datasetSection.select.value = folder.id;
+                await panel._onDatasetChanged();
+
+                // Select the temperature leaf.
+                const leaf = panel._datasets.find((d) => !d.isFolder && /Temperature/i.test(d.title));
+                panel._datasetSection.select.value = leaf.id;
+                await panel._onDatasetChanged();
+
+                return {
+                    paramIds: panel._parameters.map((p) => p.id),
+                    accessMethods: panel._parameters[0]?.cmemsAccessMethods || [],
+                };
+            },
+            { rootCat: ROOT_CATALOG, childCat: CHILD_CATALOG, item: ITEM }
+        );
+        expect(outcome.paramIds).toContain('thetao');
+        expect(outcome.accessMethods).toEqual(expect.arrayContaining(['wms', 'arco']));
+        await page.evaluate(() => APP.remoteDataPanel.hide());
+    });
+
+    test('CMEMS import does NOT probe value range or build value-range row', async ({ prismPage: page }) => {
+        const state = await page.evaluate(
+            async ({ rootCat, childCat, item }) => {
+                const panel = APP.remoteDataPanel;
+                panel.show();
+
+                panel._protocolSection.select.value = 'cmems';
+                await panel._onProtocolChanged();
+                const adapter = panel._adapter;
+                adapter._fetchJson = async (url) => {
+                    // Item check first — the resolved item URL contains
+                    // `global/` too, and would otherwise match the folder
+                    // rule.
+                    if (/thetao\.stac\.json$|arco-only\.stac\.json$/.test(url)) return item;
+                    if (url.includes('global/')) return childCat;
+                    if (url.endsWith('/catalog.stac.json')) return rootCat;
+                    throw new Error('unexpected: ' + url);
+                };
+
+                panel._selectedServer = 'https://stac.example.org/metadata/catalog.stac.json';
+                await panel._fetchDatasets(panel._selectedServer);
+                const folder = panel._datasets.find((d) => d.isFolder && /Global/.test(d.title));
+                panel._datasetSection.select.value = folder.id;
+                await panel._onDatasetChanged();
+                const leaf = panel._datasets.find((d) => !d.isFolder && /Temperature/i.test(d.title));
+                panel._datasetSection.select.value = leaf.id;
+                await panel._onDatasetChanged();
+
+                panel._paramSection.select.value = panel._parameters[0]?.id;
+                panel._onParameterChanged();
+
+                return {
+                    valueRangeDisplay: panel._valueRangeContainer.style.display,
+                    probeState: panel._probeState,
+                    importBtnDisabled: panel._importBtn.disabled,
+                    actionLabel: panel._importBtn.textContent,
+                    streamable: panel._isStreamable(),
+                };
+            },
+            { rootCat: ROOT_CATALOG, childCat: CHILD_CATALOG, item: ITEM }
+        );
+        expect(state.valueRangeDisplay).toBe('none');
+        expect(state.probeState).toBeNull();
+        expect(state.importBtnDisabled).toBe(false);
+        expect(state.actionLabel).toBe('Import');
+        expect(state.streamable).toBe(false);
+        await page.evaluate(() => APP.remoteDataPanel.hide());
+    });
+
+    test('importing a CMEMS dataset with cached credentials emits WMS_OVERLAY with authContext', async ({
+        prismPage: page,
+    }) => {
+        const outcome = await page.evaluate(
+            async ({ rootCat, childCat, item }) => {
+                const panel = APP.remoteDataPanel;
+                panel.show();
+
+                // Seed credentials so the dialog doesn't pop up.
+                const { credentialManager } = await import('./src/utils/CredentialManager.js');
+                credentialManager.setCredentials('cmems', { username: 'alice', secret: 'pw' });
+
+                panel._protocolSection.select.value = 'cmems';
+                await panel._onProtocolChanged();
+                const adapter = panel._adapter;
+                adapter._fetchJson = async (url) => {
+                    // Item check first — the resolved item URL contains
+                    // `global/` too, and would otherwise match the folder
+                    // rule.
+                    if (/thetao\.stac\.json$|arco-only\.stac\.json$/.test(url)) return item;
+                    if (url.includes('global/')) return childCat;
+                    if (url.endsWith('/catalog.stac.json')) return rootCat;
+                    throw new Error('unexpected: ' + url);
+                };
+
+                panel._selectedServer = 'https://stac.example.org/metadata/catalog.stac.json';
+                await panel._fetchDatasets(panel._selectedServer);
+                const folder = panel._datasets.find((d) => d.isFolder && /Global/.test(d.title));
+                panel._datasetSection.select.value = folder.id;
+                await panel._onDatasetChanged();
+                const leaf = panel._datasets.find((d) => !d.isFolder && /Temperature/i.test(d.title));
+                panel._datasetSection.select.value = leaf.id;
+                await panel._onDatasetChanged();
+                panel._paramSection.select.value = panel._parameters[0]?.id;
+                panel._onParameterChanged();
+
+                const { DataSpec } = await import('./src/project/Dataset.js');
+                const preCount = [...APP.projectManager.datasets.values()].filter(
+                    (d) => d.dataSource?.type === 'cmems'
+                ).length;
+
+                panel._onActionClicked();
+                // _importCmemsDataset is async; wait one microtask tick.
+                await new Promise((r) => setTimeout(r, 20));
+
+                const postDatasets = [...APP.projectManager.datasets.values()].filter(
+                    (d) => d.dataSource?.type === 'cmems'
+                );
+                const last = postDatasets[postDatasets.length - 1];
+                return {
+                    preCount,
+                    postCount: postDatasets.length,
+                    dataSpec: last?.dataSpec,
+                    authContext: last?.dataSource?.authContext,
+                    layerName: last?.wmsMetadata?.layerName,
+                    name: last?.name,
+                    bounds: last?.dataMetadata?.bounds,
+                };
+            },
+            { rootCat: ROOT_CATALOG, childCat: CHILD_CATALOG, item: ITEM }
+        );
+        expect(outcome.postCount).toBe(outcome.preCount + 1);
+        expect(outcome.dataSpec).toBe('WMS Overlay');
+        expect(outcome.authContext).toEqual({ serviceId: 'cmems' });
+        expect(outcome.layerName).toBe('sea_water_potential_temperature/instant');
+        expect(outcome.bounds.lon[0]).toBeCloseTo(-180);
+        expect(outcome.bounds.lon[1]).toBeCloseTo(180);
+        await page.evaluate(() => APP.remoteDataPanel.hide());
+    });
+
+    test('importing without cached credentials fires the credential dialog', async ({ prismPage: page }) => {
+        const outcome = await page.evaluate(
+            async ({ rootCat, childCat, item }) => {
+                const panel = APP.remoteDataPanel;
+                panel.show();
+
+                // Stub the credential dialog so the test runs unattended.
+                const dlg = await import('./src/ui/components/CredentialDialog.js');
+                let dialogCount = 0;
+                dlg.CredentialDialog.show = async () => {
+                    dialogCount++;
+                    return { username: 'stub', secret: 'stub', persist: false };
+                };
+
+                panel._protocolSection.select.value = 'cmems';
+                await panel._onProtocolChanged();
+                const adapter = panel._adapter;
+                adapter._fetchJson = async (url) => {
+                    // Item check first — the resolved item URL contains
+                    // `global/` too, and would otherwise match the folder
+                    // rule.
+                    if (/thetao\.stac\.json$|arco-only\.stac\.json$/.test(url)) return item;
+                    if (url.includes('global/')) return childCat;
+                    if (url.endsWith('/catalog.stac.json')) return rootCat;
+                    throw new Error('unexpected: ' + url);
+                };
+
+                panel._selectedServer = 'https://stac.example.org/metadata/catalog.stac.json';
+                await panel._fetchDatasets(panel._selectedServer);
+                const folder = panel._datasets.find((d) => d.isFolder && /Global/.test(d.title));
+                panel._datasetSection.select.value = folder.id;
+                await panel._onDatasetChanged();
+                const leaf = panel._datasets.find((d) => !d.isFolder && /Temperature/i.test(d.title));
+                panel._datasetSection.select.value = leaf.id;
+                await panel._onDatasetChanged();
+                panel._paramSection.select.value = panel._parameters[0]?.id;
+                panel._onParameterChanged();
+
+                panel._onActionClicked();
+                await new Promise((r) => setTimeout(r, 30));
+
+                const { credentialManager } = await import('./src/utils/CredentialManager.js');
+                return {
+                    dialogCount,
+                    stored: credentialManager.hasCredentials('cmems'),
+                };
+            },
+            { rootCat: ROOT_CATALOG, childCat: CHILD_CATALOG, item: ITEM }
+        );
+        expect(outcome.dialogCount).toBe(1);
+        expect(outcome.stored).toBe(true);
+        await page.evaluate(() => APP.remoteDataPanel.hide());
+    });
+
+    test('import blocks with a friendly dialog when the Item has no WMS asset', async ({ prismPage: page }) => {
+        const outcome = await page.evaluate(
+            async ({ rootCat, childCat, item }) => {
+                const panel = APP.remoteDataPanel;
+                panel.show();
+
+                const { credentialManager } = await import('./src/utils/CredentialManager.js');
+                credentialManager.setCredentials('cmems', { username: 'alice', secret: 'pw' });
+
+                // Stub PrismDialog.show so we can detect the fallback dialog
+                // without actually rendering it.
+                const dlg = await import('./src/ui/components/PrismDialog.js');
+                let fallbackCount = 0;
+                const origShow = dlg.PrismDialog.show;
+                dlg.PrismDialog.show = async (opts) => {
+                    if (opts?.title?.includes('No WMS')) {
+                        fallbackCount++;
+                        return null;
+                    }
+                    return origShow.call(dlg.PrismDialog, opts);
+                };
+
+                panel._protocolSection.select.value = 'cmems';
+                await panel._onProtocolChanged();
+                const adapter = panel._adapter;
+                adapter._fetchJson = async (url) => {
+                    // Item check first — the resolved item URL contains
+                    // `global/` too, and would otherwise match the folder
+                    // rule.
+                    if (/thetao\.stac\.json$|arco-only\.stac\.json$/.test(url)) return item;
+                    if (url.includes('global/')) return childCat;
+                    if (url.endsWith('/catalog.stac.json')) return rootCat;
+                    throw new Error('unexpected: ' + url);
+                };
+
+                panel._selectedServer = 'https://stac.example.org/metadata/catalog.stac.json';
+                await panel._fetchDatasets(panel._selectedServer);
+                const folder = panel._datasets.find((d) => d.isFolder && /Global/.test(d.title));
+                panel._datasetSection.select.value = folder.id;
+                await panel._onDatasetChanged();
+                const leaf = panel._datasets.find((d) => !d.isFolder && /Temperature/i.test(d.title));
+                panel._datasetSection.select.value = leaf.id;
+                await panel._onDatasetChanged();
+                panel._paramSection.select.value = panel._parameters[0]?.id;
+                panel._onParameterChanged();
+
+                const { DataSpec } = await import('./src/project/Dataset.js');
+                const preCount = [...APP.projectManager.datasets.values()].filter(
+                    (d) => d.dataSource?.type === 'cmems'
+                ).length;
+
+                panel._onActionClicked();
+                await new Promise((r) => setTimeout(r, 30));
+
+                const postCount = [...APP.projectManager.datasets.values()].filter(
+                    (d) => d.dataSource?.type === 'cmems'
+                ).length;
+                return { fallbackCount, preCount, postCount };
+            },
+            // Reuse CHILD_CATALOG but swap the item to ITEM_NO_WMS via URL detection.
+            {
+                rootCat: ROOT_CATALOG,
+                childCat: {
+                    ...CHILD_CATALOG,
+                    links: [
+                        { rel: 'self', href: 'product.stac.json' },
+                        { rel: 'parent', href: '../catalog.stac.json' },
+                        { rel: 'item', href: 'items/thetao.stac.json', title: 'Sea Water Temperature' },
+                    ],
+                },
+                item: ITEM_NO_WMS,
+            }
+        );
+        expect(outcome.fallbackCount).toBe(1);
+        expect(outcome.postCount).toBe(outcome.preCount);
+        await page.evaluate(() => APP.remoteDataPanel.hide());
+    });
+
+    test('CMEMSAdapter.resetNavigation clears nav stack + item cache', async ({ prismPage: page }) => {
+        const ok = await page.evaluate(async () => {
+            const mod = await import('./src/data/adapters/CMEMSAdapter.js');
+            const adapter = new mod.CMEMSAdapter();
+            adapter._navStack.push('a');
+            adapter._navStack.push('b');
+            adapter._itemCache.set('x', { foo: 1 });
+            adapter._lastItem = { foo: 2 };
+            adapter.resetNavigation();
+            return adapter._navStack.length === 0 && adapter._itemCache.size === 0 && adapter._lastItem === null;
+        });
+        expect(ok).toBe(true);
+    });
+
+    test('CMEMS adapter is not routed to any numeric stream loader from the panel', async ({ prismPage: page }) => {
+        const ok = await page.evaluate(async () => {
+            const panel = APP.remoteDataPanel;
+            panel.show();
+            panel._protocolSection.select.value = 'cmems';
+            await panel._onProtocolChanged();
+            return panel._isCmemsAdapter() === true && panel._isStreamable() === false;
+        });
+        expect(ok).toBe(true);
+        await page.evaluate(() => APP.remoteDataPanel.hide());
+    });
+});

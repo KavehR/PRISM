@@ -19,10 +19,13 @@ import { WMSAdapter } from '../../data/adapters/WMSAdapter.js';
 import { WFSAdapter } from '../../data/adapters/WFSAdapter.js';
 import { WCSAdapter } from '../../data/adapters/WCSAdapter.js';
 import { SOSAdapter } from '../../data/adapters/SOSAdapter.js';
+import { CMEMSAdapter } from '../../data/adapters/CMEMSAdapter.js';
 import { ERDDAPStreamLoader, runWithConcurrency } from '../../data/loaders/ERDDAPStreamLoader.js';
 import { OPeNDAPStreamLoader } from '../../data/loaders/OPeNDAPStreamLoader.js';
 import { Dataset, DataSpec } from '../../project/Dataset.js';
 import { PrismDialog } from '../components/PrismDialog.js';
+import { CredentialDialog } from '../components/CredentialDialog.js';
+import { credentialManager } from '../../utils/CredentialManager.js';
 import { syncGlobalControls } from '../bridges/ControlBridges.js';
 
 const log = createLogger('RemoteDataPanel');
@@ -44,7 +47,7 @@ const PROTOCOL_REGISTRY = [
     { id: 'wfs', label: 'WFS', factory: () => new WFSAdapter() },
     { id: 'wcs', label: 'WCS', factory: () => new WCSAdapter() },
     { id: 'sos', label: 'SOS', factory: () => new SOSAdapter() },
-    { id: 'cmems', label: 'Copernicus Marine', factory: null },
+    { id: 'cmems', label: 'Copernicus Marine', factory: () => new CMEMSAdapter() },
 ];
 
 /**
@@ -855,6 +858,21 @@ export class RemoteDataPanel {
             this._refreshActionLabel();
             return;
         }
+
+        // CMEMS branch: the "parameter" wraps an STAC Item variable; v1
+        // delegates rendering to the WMS overlay pipeline so the
+        // value-range row is always suppressed. Seed the dummy range
+        // like the WMS/WFS/WCS/SOS paths above.
+        if (this._isCmemsAdapter()) {
+            this._selectedParameter = this._parameters.find((p) => p.id === id) || null;
+            this._valueSubRange = { min: 0, max: 1 };
+            this._valueRangeContainer.innerHTML = '';
+            this._valueRangeContainer.style.display = 'none';
+            this._importBtn.style.display = 'block';
+            this._importBtn.disabled = false;
+            this._refreshActionLabel();
+            return;
+        }
         // Phase C1: the "Currents (u, v)" pseudo-option has no matching entry
         // in `this._parameters` — resolve it to the synthetic descriptor.
         this._selectedParameter =
@@ -1156,6 +1174,8 @@ export class RemoteDataPanel {
         // SOS delivers per-station timeseries via GetObservation,
         // bypassing the numeric stream loaders entirely.
         if (this._isSosAdapter()) return false;
+        // CMEMS delegates to the WMS overlay pipeline — no numeric stream.
+        if (this._isCmemsAdapter()) return false;
         const hasLat = !!this._extents.lat;
         const hasLon = !!this._extents.lon;
         if (!hasLat || !hasLon) return false;
@@ -1185,6 +1205,11 @@ export class RemoteDataPanel {
         return this._adapter?.name === 'SOS';
     }
 
+    /** @private — true when the active protocol adapter is CMEMS. */
+    _isCmemsAdapter() {
+        return this._adapter?.name === 'CMEMS';
+    }
+
     /**
      * Update the action button label based on streamability and mode.
      * Re-access mode (Outliner dblclick on a streamed dataset) always
@@ -1210,6 +1235,10 @@ export class RemoteDataPanel {
         }
         if (this._isSosAdapter()) {
             this._importBtn.textContent = 'Import Stations';
+            return;
+        }
+        if (this._isCmemsAdapter()) {
+            this._importBtn.textContent = 'Import';
             return;
         }
         const kind = this._isStreamable();
@@ -4663,6 +4692,15 @@ export class RemoteDataPanel {
             return;
         }
 
+        // CMEMS branch: STAC-browsed Copernicus Marine dataset. v1
+        // delegates rendering to the WMS overlay pipeline — we build a
+        // DataSpec.WMS_OVERLAY Dataset with an authContext flag the
+        // renderer reads to inject HTTP Basic auth on GetMap fetches.
+        if (this._isCmemsAdapter()) {
+            void this._importCmemsDataset();
+            return;
+        }
+
         // Defence-in-depth: the button is also `disabled` when this fails.
         if (!this._resolveActualRange()) {
             this._setStatus('Parameter metadata lacks value extents — enter min/max manually', 'warn');
@@ -5043,6 +5081,107 @@ export class RemoteDataPanel {
         if (this.onImport) this.onImport(dataset, null);
 
         this._setStatus(`Importing SOS: ${dataset.name}...`, 'info');
+    }
+
+    /**
+     * Import a Copernicus Marine (CMEMS) STAC Item as a WMS_OVERLAY
+     * Dataset. Prompts for credentials when none are cached; routes the
+     * credentials through `CredentialManager` so they ride in the
+     * `Authorization` header, never in a URL query string. Sibling of
+     * `_importWmsDataset` — deliberately skips the numeric stream path.
+     *
+     * v1 scope = WMS delegation. ARCO / Subset / OPeNDAP access methods
+     * are surfaced in the param descriptor for later sessions.
+     * @private
+     */
+    async _importCmemsDataset() {
+        const param = this._selectedParameter;
+        if (!param?.cmemsItem) {
+            this._setStatus('CMEMS item metadata missing — cannot import', 'error');
+            return;
+        }
+        const item = param.cmemsItem;
+        const methods = param.cmemsAccessMethods || [];
+        const wmsPick = this._adapter?.pickWmsAsset?.() || null;
+        if (!wmsPick) {
+            const available = methods.length ? methods.join(', ') : 'none advertised';
+            await PrismDialog.show({
+                title: 'CMEMS: No WMS Service',
+                message:
+                    `This dataset doesn't advertise a WMS layer. ` +
+                    `Other access methods (${available}) will be wired in a future session.`,
+                buttons: [{ label: 'OK', value: null, primary: true }],
+            });
+            this._setStatus('Import cancelled — no WMS asset on this dataset', 'warn');
+            return;
+        }
+
+        // Prompt for credentials when none cached. CredentialManager
+        // dedupes concurrent prompts so rapid imports don't stack.
+        if (!credentialManager.hasCredentials('cmems')) {
+            const creds = await credentialManager.promptForCredentials('cmems', () =>
+                CredentialDialog.show({
+                    title: 'Copernicus Marine Credentials',
+                    message: 'Enter your Copernicus Marine Service credentials to access data layers.',
+                    usernameLabel: 'Username',
+                    secretLabel: 'Password',
+                })
+            );
+            if (!creds) {
+                this._setStatus('Import cancelled — credentials required', 'warn');
+                return;
+            }
+        }
+
+        const bbox = item.bbox || { west: -180, east: 180, south: -90, north: 90 };
+
+        const dataset = new Dataset({
+            name: item.title || item.id || param.name,
+            dataSpec: DataSpec.WMS_OVERLAY,
+            dataSource: {
+                type: 'cmems',
+                path: wmsPick.href,
+                format: 'wms',
+                serverUrl: wmsPick.href,
+                layerName: wmsPick.layerName,
+                version: '1.3.0',
+                authContext: { serviceId: 'cmems' },
+                stacItemUrl: param.cmemsServerUrl || '',
+            },
+            dataMetadata: {
+                description: item.description || '',
+                bounds: {
+                    lon: [bbox.west, bbox.east],
+                    lat: [bbox.south, bbox.north],
+                    depth: [0, 0],
+                },
+                unit: '',
+                group: 'Remote Streams',
+            },
+            wmsMetadata: {
+                serverUrl: wmsPick.href,
+                layerName: wmsPick.layerName,
+                version: '1.3.0',
+                styles: [],
+                dimensions: {},
+                formats: [],
+                activeStyle: '',
+                activeTime: '',
+                activeElevation: '',
+            },
+            visualization: {
+                visible: true,
+                projection: (typeof window !== 'undefined' && window.APP?.currentProjection) || 'planar',
+                opacity: 0.85,
+            },
+        });
+
+        log.info(`Importing CMEMS overlay: ${dataset.name} (layer=${wmsPick.layerName})`);
+
+        eventBus.emit(RemoteDataEvents.DATASET_IMPORTED, { dataset, schema: null });
+        if (this.onImport) this.onImport(dataset, null);
+
+        this._setStatus(`Imported: ${dataset.name}`, 'success');
     }
 
     // ───────────────────────────────────────────────────────────────────

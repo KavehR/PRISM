@@ -249,7 +249,7 @@
             "./src/ui/providers/TrackingTooltipProvider.js": "./src/ui/providers/TrackingTooltipProvider.js?v=1",
             "./src/ui/providers/S111TooltipProvider.js":     "./src/ui/providers/S111TooltipProvider.js?v=2",
             "./src/ui/providers/SOSTooltipProvider.js":      "./src/ui/providers/SOSTooltipProvider.js?v=1",
-            "./src/ui/panels/RemoteDataPanel.js":            "./src/ui/panels/RemoteDataPanel.js?v=31",
+            "./src/ui/panels/RemoteDataPanel.js":            "./src/ui/panels/RemoteDataPanel.js?v=32",
             "./src/data/adapters/ProtocolAdapter.js":        "./src/data/adapters/ProtocolAdapter.js?v=1",
             "./src/data/adapters/ERDDAPAdapter.js":          "./src/data/adapters/ERDDAPAdapter.js?v=2",
             "./src/data/adapters/ERDDAPCanonicalInfo.js":    "./src/data/adapters/ERDDAPCanonicalInfo.js?v=2",
@@ -259,13 +259,17 @@
             "./src/data/adapters/WFSAdapter.js":             "./src/data/adapters/WFSAdapter.js?v=1",
             "./src/data/adapters/WCSAdapter.js":             "./src/data/adapters/WCSAdapter.js?v=1",
             "./src/data/adapters/SOSAdapter.js":             "./src/data/adapters/SOSAdapter.js?v=1",
+            "./src/data/adapters/CMEMSAdapter.js":           "./src/data/adapters/CMEMSAdapter.js?v=1",
             "./src/data/parsers/wms/WmsCapabilitiesParser.js": "./src/data/parsers/wms/WmsCapabilitiesParser.js?v=1",
             "./src/data/parsers/wfs/WfsCapabilitiesParser.js": "./src/data/parsers/wfs/WfsCapabilitiesParser.js?v=1",
             "./src/data/parsers/wcs/WcsCapabilitiesParser.js": "./src/data/parsers/wcs/WcsCapabilitiesParser.js?v=1",
             "./src/data/parsers/sos/SosCapabilitiesParser.js": "./src/data/parsers/sos/SosCapabilitiesParser.js?v=1",
             "./src/data/parsers/sos/OmObservationParser.js":   "./src/data/parsers/sos/OmObservationParser.js?v=1",
+            "./src/data/parsers/cmems/StacCatalogParser.js":   "./src/data/parsers/cmems/StacCatalogParser.js?v=1",
             "./src/data/decoders/GeoTIFFDecoder.js":         "./src/data/decoders/GeoTIFFDecoder.js?v=1",
-            "./src/rendering/renderers/WMSOverlayRenderer.js": "./src/rendering/renderers/WMSOverlayRenderer.js?v=1",
+            "./src/utils/CredentialManager.js":              "./src/utils/CredentialManager.js?v=1",
+            "./src/ui/components/CredentialDialog.js":       "./src/ui/components/CredentialDialog.js?v=1",
+            "./src/rendering/renderers/WMSOverlayRenderer.js": "./src/rendering/renderers/WMSOverlayRenderer.js?v=2",
             "./src/rendering/renderers/WFSVectorRenderer.js":  "./src/rendering/renderers/WFSVectorRenderer.js?v=1",
             "./src/rendering/renderers/WCSCoverageRenderer.js":"./src/rendering/renderers/WCSCoverageRenderer.js?v=1",
             "./src/rendering/renderers/SOSStationRenderer.js": "./src/rendering/renderers/SOSStationRenderer.js?v=1",
@@ -312,6 +316,8 @@
         import { DataImportPanel } from './src/ui/panels/DataImportPanel.js';
         import { DataAnalysisPanel } from './src/ui/panels/DataAnalysisPanel.js';
         import { PrismDialog } from './src/ui/components/PrismDialog.js';
+        import { CredentialDialog } from './src/ui/components/CredentialDialog.js';
+        import { credentialManager } from './src/utils/CredentialManager.js';
         import { loadS111 } from './src/data/loaders/S111Loader.js';
         import { loadS102 } from './src/data/loaders/S102Loader.js';
         import { loadS104 } from './src/data/loaders/S104Loader.js';
@@ -4992,6 +4998,11 @@
                     activeElevation: wm.activeElevation || '',
                     opacity: Number.isFinite(dataset.visualization?.opacity) ? dataset.visualization.opacity : 0.85,
                     projection: APP.currentProjection || 'planar',
+                    // CMEMS-imported overlays carry `dataSource.authContext`
+                    // so the renderer's GetMap fetch attaches HTTP Basic
+                    // auth via `credentialManager`. Anonymous WMS layers
+                    // leave this null and keep the legacy <img> load path.
+                    authContext: dataset.dataSource?.authContext || null,
                 });
                 APP._wmsOverlays.set(dataset.id, renderer);
                 // Kick the first viewport sync so GetMap fires immediately
@@ -5006,6 +5017,29 @@
                 renderer.dispose();
                 APP._wmsOverlays.delete(datasetId);
                 log.info(`WMS overlay disposed: ${datasetId}`);
+            });
+
+            // ── Auth-failure retry ─────────────────────────────────────────
+            // `credentials:auth-failed` fires from authenticated renderers
+            // (currently WMSOverlayRenderer against CMEMS) when a stored
+            // secret is rejected. `credentialManager` has already cleared
+            // the stale record; re-prompt and force a refresh on every
+            // overlay bound to the same service so the new header lands
+            // on the next GetMap fetch without the user doing anything.
+            eventBus.on('credentials:auth-failed', async ({ serviceId }) => {
+                if (!serviceId || serviceId !== 'cmems') return;
+                const creds = await credentialManager.promptForCredentials(serviceId, () =>
+                    CredentialDialog.show({
+                        title: 'Copernicus Marine — Sign In Again',
+                        message:
+                            'Your saved CMEMS credentials were rejected. ' +
+                            'Enter them again to keep streaming.',
+                    })
+                );
+                if (!creds || !APP._wmsOverlays) return;
+                for (const r of APP._wmsOverlays.values()) {
+                    if (r.authContext?.serviceId === serviceId) r.forceRefresh();
+                }
             });
 
             // ── WFS vector lifecycle ───────────────────────────────────────

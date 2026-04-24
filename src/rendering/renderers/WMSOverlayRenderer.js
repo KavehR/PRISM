@@ -25,6 +25,8 @@
 
 import * as THREE from 'three';
 import { createLogger } from '../../utils/Logger.js';
+import { eventBus } from '../../utils/EventBus.js';
+import { credentialManager } from '../../utils/CredentialManager.js';
 
 const log = createLogger('WMSOverlayRenderer');
 
@@ -152,6 +154,12 @@ export class WMSOverlayRenderer {
      * @param {number} [options.opacity=0.85]
      * @param {number} [options.yPosition=DEFAULT_Y_SLOT]
      * @param {string} [options.projection='planar'] — 'planar' | 'spherical'
+     * @param {{serviceId: string} | null} [options.authContext] — when set,
+     *     GetMap fetches are authenticated via `credentialManager` lookup of
+     *     the named service (Basic auth, HTTP Authorization header). An
+     *     Image element cannot carry auth headers, so this flips the load
+     *     path to fetch()+Blob URL. No-auth datasets keep the legacy
+     *     Image path (preserves CORS posture for anonymous public layers).
      */
     constructor(scene, options = {}) {
         this.scene = scene;
@@ -168,6 +176,10 @@ export class WMSOverlayRenderer {
         this.opacity = Number.isFinite(options.opacity) ? options.opacity : 0.85;
         this.yPosition = Number.isFinite(options.yPosition) ? options.yPosition : DEFAULT_Y_SLOT;
         this.projection = options.projection === 'spherical' ? 'spherical' : 'planar';
+        this.authContext = options.authContext && options.authContext.serviceId ? options.authContext : null;
+        // Track the last blob URL so we can revoke it when a new image
+        // replaces it (prevents leaks across repeated GetMap refreshes).
+        this._lastBlobUrl = null;
 
         // Viewport state driven by LayerSync (updated via setViewport()).
         this._vp = null;
@@ -407,6 +419,12 @@ export class WMSOverlayRenderer {
     }
 
     _loadImage(url, signal) {
+        // Authenticated path: fetch the image with an Authorization header,
+        // convert to a Blob URL, hand it to an Image. <img src=...> cannot
+        // attach request headers, so this is the only way to carry auth.
+        if (this.authContext) {
+            return this._loadImageAuthenticated(url, signal);
+        }
         return new Promise((resolve, reject) => {
             const img = new Image();
             img.crossOrigin = 'anonymous';
@@ -432,6 +450,68 @@ export class WMSOverlayRenderer {
                 reject(new Error(`image load failed for ${url}`));
             };
             img.src = url;
+        });
+    }
+
+    async _loadImageAuthenticated(url, signal) {
+        const authHeader = credentialManager.buildBasicAuthHeader(this.authContext.serviceId);
+        const headers = { Accept: 'image/*, */*' };
+        if (authHeader) headers.Authorization = authHeader;
+        let res;
+        try {
+            res = await fetch(url, { signal, headers });
+        } catch (err) {
+            if (err?.name === 'AbortError') throw err;
+            throw new Error(`WMS GetMap fetch failed: ${err?.message || err}`);
+        }
+        if (res.status === 401 || res.status === 403) {
+            // Stored credentials are stale (or were always wrong). Clear
+            // them so the next access prompts afresh, and surface an event
+            // the panel listener re-prompts against.
+            credentialManager.clearCredentials(this.authContext.serviceId);
+            eventBus.emit('credentials:auth-failed', {
+                serviceId: this.authContext.serviceId,
+                httpStatus: res.status,
+            });
+            throw new Error(`WMS auth failed: HTTP ${res.status}`);
+        }
+        if (!res.ok) {
+            throw new Error(`WMS GetMap → HTTP ${res.status}: ${res.statusText}`);
+        }
+        const blob = await res.blob();
+        if (signal?.aborted) {
+            const e = new Error('aborted');
+            e.name = 'AbortError';
+            throw e;
+        }
+        const blobUrl = URL.createObjectURL(blob);
+        const prevBlobUrl = this._lastBlobUrl;
+        this._lastBlobUrl = blobUrl;
+        if (prevBlobUrl) {
+            try {
+                URL.revokeObjectURL(prevBlobUrl);
+            } catch {}
+        }
+        return new Promise((resolve, reject) => {
+            const img = new Image();
+            const onAbort = () => {
+                const e = new Error('aborted');
+                e.name = 'AbortError';
+                reject(e);
+            };
+            if (signal) {
+                if (signal.aborted) return onAbort();
+                signal.addEventListener('abort', onAbort, { once: true });
+            }
+            img.onload = () => {
+                if (signal) signal.removeEventListener('abort', onAbort);
+                resolve(img);
+            };
+            img.onerror = () => {
+                if (signal) signal.removeEventListener('abort', onAbort);
+                reject(new Error(`image decode failed for ${url}`));
+            };
+            img.src = blobUrl;
         });
     }
 
@@ -531,6 +611,12 @@ export class WMSOverlayRenderer {
         // GC'd anyway once refs drop. Explicit dispose for cleanliness.
         this._placeholderTexture?.dispose?.();
         this._placeholderTexture = null;
+        if (this._lastBlobUrl) {
+            try {
+                URL.revokeObjectURL(this._lastBlobUrl);
+            } catch {}
+            this._lastBlobUrl = null;
+        }
         log.info(`WMSOverlayRenderer disposed for ${this.layerName}`);
     }
 }
