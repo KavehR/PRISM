@@ -14,6 +14,7 @@ import { eventBus } from '../../utils/EventBus.js';
 import { createLogger } from '../../utils/Logger.js';
 import { ERDDAPAdapter } from '../../data/adapters/ERDDAPAdapter.js';
 import { OPeNDAPAdapter } from '../../data/adapters/OPeNDAPAdapter.js';
+import { THREDDSAdapter } from '../../data/adapters/THREDDSAdapter.js';
 import { ERDDAPStreamLoader, runWithConcurrency } from '../../data/loaders/ERDDAPStreamLoader.js';
 import { OPeNDAPStreamLoader } from '../../data/loaders/OPeNDAPStreamLoader.js';
 import { Dataset, DataSpec } from '../../project/Dataset.js';
@@ -34,7 +35,7 @@ export const ERDDAPConnectorEvents = RemoteDataEvents;
 const PROTOCOL_REGISTRY = [
     { id: 'erddap', label: 'ERDDAP', factory: () => new ERDDAPAdapter() },
     { id: 'opendap', label: 'OPeNDAP', factory: () => new OPeNDAPAdapter() },
-    { id: 'thredds', label: 'THREDDS', factory: null },
+    { id: 'thredds', label: 'THREDDS', factory: () => new THREDDSAdapter() },
     { id: 'wms', label: 'WMS / WMTS', factory: null },
     { id: 'wfs', label: 'WFS', factory: null },
     { id: 'wcs', label: 'WCS', factory: null },
@@ -622,6 +623,17 @@ export class RemoteDataPanel {
         }
 
         this._selectedDataset = this._datasets.find((d) => d.id === id) || { id, title: id };
+
+        // THREDDS-style folder navigation: re-enter the catalog fetch at the
+        // folder's URL (or the parent-catalog URL for the "⬆ Parent" entry)
+        // instead of fetching parameters. The re-fetch repopulates the same
+        // Dataset dropdown via `_fetchDatasets`, so the user stays in the
+        // cascade without a second row. Non-folder entries fall through.
+        if (this._selectedDataset.isFolder) {
+            await this._fetchDatasets(this._selectedDataset.id);
+            return;
+        }
+
         this._showSpinner(this._paramSection, true);
         this._paramSection.select.disabled = true;
         this._setStatus(`Loading variables for ${id}...`, 'info');
@@ -4627,6 +4639,9 @@ export class RemoteDataPanel {
         if (idx <= 1) {
             this._depthCoordCache.clear();
             this._probeCache.clear();
+            // Adapters with catalog hierarchies (THREDDS) need their nav
+            // stack dropped when the cascade rewinds to the server level.
+            if (this._adapter?.resetNavigation) this._adapter.resetNavigation();
         }
 
         if (idx <= 0) {
