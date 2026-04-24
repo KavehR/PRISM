@@ -257,6 +257,27 @@ export function createWcsBridge(app, datasetId) {
 }
 
 /**
+ * Create a bridge for SOS_STATIONS datasets. Routes opacity + point size
+ * to the per-dataset SOSStationRenderer tracked in `app._sosStations`.
+ */
+export function createSosBridge(app, datasetId) {
+    return {
+        applyValue(controlId, value) {
+            const renderer = app._sosStations?.get(datasetId);
+            if (!renderer) return;
+            switch (controlId) {
+                case 'opacity':
+                    renderer.setOpacity(value);
+                    break;
+                case 'sos_point_size':
+                    renderer.setPointSize(value);
+                    break;
+            }
+        },
+    };
+}
+
+/**
  * Create a bridge for S-102/S-104 IHO surface datasets.
  * Uses gradient adapter objects on APP that mimic DEMTileRenderer's gradient API.
  */
@@ -452,6 +473,8 @@ export function createBridgeForDataset(app, dataset) {
             return createWfsBridge(app, dataset.id);
         case DataSpec.WCS_COVERAGE:
             return createWcsBridge(app, dataset.id);
+        case DataSpec.SOS_STATIONS:
+            return createSosBridge(app, dataset.id);
         default:
             return { applyValue() {} };
     }

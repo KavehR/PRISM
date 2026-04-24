@@ -214,7 +214,7 @@
             "./src/rendering/renderers/VolumeRenderer.js":"./src/rendering/renderers/VolumeRenderer.js?v=21",
             "./src/ui/tools/LassoTool.js":                "./src/ui/tools/LassoTool.js?v=42",
             "./src/rendering/renderers/DEMTileRenderer.js":"./src/rendering/renderers/DEMTileRenderer.js?v=39",
-            "./src/ui/bridges/ControlBridges.js":           "./src/ui/bridges/ControlBridges.js?v=12",
+            "./src/ui/bridges/ControlBridges.js":           "./src/ui/bridges/ControlBridges.js?v=13",
             "./src/data/loaders/TrackingDataLoader.js":     "./src/data/loaders/TrackingDataLoader.js?v=6",
             "./src/data/import/csvColumnDetect.js":         "./src/data/import/csvColumnDetect.js?v=2",
             "./src/ui/components/ColumnBindingDialog.js":    "./src/ui/components/ColumnBindingDialog.js?v=1",
@@ -241,14 +241,15 @@
             "./src/ui/components/ControlFactory.js":         "./src/ui/components/ControlFactory.js?v=4",
             "./src/ui/Formatters.js":                          "./src/ui/Formatters.js?v=2",
             "./src/project/ProjectManager.js":              "./src/project/ProjectManager.js?v=2",
-            "./src/project/Dataset.js":                     "./src/project/Dataset.js?v=10",
+            "./src/project/Dataset.js":                     "./src/project/Dataset.js?v=11",
             "./src/utils/PrismStorage.js":                  "./src/utils/PrismStorage.js?v=1",
             "./src/utils/GebcoDepth.js":                    "./src/utils/GebcoDepth.js?v=1",
             "./src/ui/TooltipManager.js":                    "./src/ui/TooltipManager.js?v=1",
             "./src/ui/TooltipDispatcher.js":                 "./src/ui/TooltipDispatcher.js?v=1",
             "./src/ui/providers/TrackingTooltipProvider.js": "./src/ui/providers/TrackingTooltipProvider.js?v=1",
             "./src/ui/providers/S111TooltipProvider.js":     "./src/ui/providers/S111TooltipProvider.js?v=2",
-            "./src/ui/panels/RemoteDataPanel.js":            "./src/ui/panels/RemoteDataPanel.js?v=30",
+            "./src/ui/providers/SOSTooltipProvider.js":      "./src/ui/providers/SOSTooltipProvider.js?v=1",
+            "./src/ui/panels/RemoteDataPanel.js":            "./src/ui/panels/RemoteDataPanel.js?v=31",
             "./src/data/adapters/ProtocolAdapter.js":        "./src/data/adapters/ProtocolAdapter.js?v=1",
             "./src/data/adapters/ERDDAPAdapter.js":          "./src/data/adapters/ERDDAPAdapter.js?v=2",
             "./src/data/adapters/ERDDAPCanonicalInfo.js":    "./src/data/adapters/ERDDAPCanonicalInfo.js?v=2",
@@ -257,13 +258,17 @@
             "./src/data/adapters/WMSAdapter.js":             "./src/data/adapters/WMSAdapter.js?v=1",
             "./src/data/adapters/WFSAdapter.js":             "./src/data/adapters/WFSAdapter.js?v=1",
             "./src/data/adapters/WCSAdapter.js":             "./src/data/adapters/WCSAdapter.js?v=1",
+            "./src/data/adapters/SOSAdapter.js":             "./src/data/adapters/SOSAdapter.js?v=1",
             "./src/data/parsers/wms/WmsCapabilitiesParser.js": "./src/data/parsers/wms/WmsCapabilitiesParser.js?v=1",
             "./src/data/parsers/wfs/WfsCapabilitiesParser.js": "./src/data/parsers/wfs/WfsCapabilitiesParser.js?v=1",
             "./src/data/parsers/wcs/WcsCapabilitiesParser.js": "./src/data/parsers/wcs/WcsCapabilitiesParser.js?v=1",
+            "./src/data/parsers/sos/SosCapabilitiesParser.js": "./src/data/parsers/sos/SosCapabilitiesParser.js?v=1",
+            "./src/data/parsers/sos/OmObservationParser.js":   "./src/data/parsers/sos/OmObservationParser.js?v=1",
             "./src/data/decoders/GeoTIFFDecoder.js":         "./src/data/decoders/GeoTIFFDecoder.js?v=1",
             "./src/rendering/renderers/WMSOverlayRenderer.js": "./src/rendering/renderers/WMSOverlayRenderer.js?v=1",
             "./src/rendering/renderers/WFSVectorRenderer.js":  "./src/rendering/renderers/WFSVectorRenderer.js?v=1",
             "./src/rendering/renderers/WCSCoverageRenderer.js":"./src/rendering/renderers/WCSCoverageRenderer.js?v=1",
+            "./src/rendering/renderers/SOSStationRenderer.js": "./src/rendering/renderers/SOSStationRenderer.js?v=1",
             "./src/data/loaders/ERDDAPLoader.js":            "./src/data/loaders/ERDDAPLoader.js?v=2",
             "./src/data/loaders/ERDDAPStreamLoader.js":      "./src/data/loaders/ERDDAPStreamLoader.js?v=11",
             "./src/data/loaders/OPeNDAPStreamLoader.js":     "./src/data/loaders/OPeNDAPStreamLoader.js?v=1",
@@ -346,10 +351,13 @@
         import { WMSOverlayRenderer } from './src/rendering/renderers/WMSOverlayRenderer.js';
         import { WFSVectorRenderer } from './src/rendering/renderers/WFSVectorRenderer.js';
         import { WCSCoverageRenderer } from './src/rendering/renderers/WCSCoverageRenderer.js';
+        import { SOSStationRenderer } from './src/rendering/renderers/SOSStationRenderer.js';
         import { decodeCoverage as decodeWcsCoverage } from './src/data/decoders/GeoTIFFDecoder.js';
+        import { parseObservations as parseSosObservations } from './src/data/parsers/sos/OmObservationParser.js';
         import { TooltipDispatcher } from './src/ui/TooltipDispatcher.js';
         import { createTrackingTooltipProvider } from './src/ui/providers/TrackingTooltipProvider.js';
         import { createS111TooltipProvider } from './src/ui/providers/S111TooltipProvider.js';
+        import { createSOSTooltipProvider } from './src/ui/providers/SOSTooltipProvider.js';
         import { TimelinePanel, TimelineEvents } from './src/ui/panels/TimelinePanel.js';
         import { TimelineAnimator, AnimatorEvents } from './src/rendering/controllers/TimelineAnimator.js';
 
@@ -700,6 +708,7 @@
                 // wired for any datasets loaded on-demand later.
                 APP.tooltipDispatcher = new TooltipDispatcher(APP, 'prism-tooltip');
                 APP.tooltipDispatcher.register(createS111TooltipProvider(APP, s111Renderer));
+                APP.tooltipDispatcher.register(createSOSTooltipProvider(APP));
                 APP.tooltipDispatcher.register(createTrackingTooltipProvider(APP));
 
                 splash.setProgress(98, 'Setting up timeline...');
@@ -3176,12 +3185,26 @@
             }
         };
 
+        // Per-dataset SOS station registry — sibling of `_wcsCoverages`.
+        // Station timeseries are cached on the renderer; planar mesh
+        // re-positions on viewport change, spherical mesh is viewport-
+        // independent.
+        APP._sosStations = new Map();
+        APP._updateSosStations = () => {
+            if (!APP._sosStations || APP._sosStations.size === 0) return;
+            const vp = layerSync._computeViewportScale();
+            for (const renderer of APP._sosStations.values()) {
+                renderer.setViewport(vp.scaleX, vp.scaleZ, vp.lonMin, vp.lonMax, vp.latMin, vp.latMax);
+            }
+        };
+
         // Coastline + DEM + Tracking sync — delegated to shared LayerSync
         const updateCoastlines = () => {
             layerSync.updateCoastlines();
             APP._updateWmsOverlays();
             APP._updateWfsVectors();
             APP._updateWcsCoverages();
+            APP._updateSosStations();
         };
 
         // Update mesh scale — delegated to ViewportManager
@@ -3346,6 +3369,9 @@
                 }
                 if (APP._wcsCoverages) {
                     for (const r of APP._wcsCoverages.values()) r.setProjection(mode);
+                }
+                if (APP._sosStations) {
+                    for (const r of APP._sosStations.values()) r.setProjection(mode);
                 }
 
                 // Update projection state (BEFORE redraw so layers read the new mode)
@@ -4044,6 +4070,7 @@
             APP._updateWmsOverlays();
             APP._updateWfsVectors();
             APP._updateWcsCoverages();
+            APP._updateSosStations();
         };
         APP.updateDEMTrackingPosition = updateDEMTrackingPosition;
         APP.updateClippingUniforms = updateClippingUniforms;
@@ -4775,6 +4802,13 @@
                     log.info(`WCS coverage visibility changed (${datasetId}):`, visible);
                 }
 
+                // Handle SOS_STATIONS visibility — per-dataset SOSStationRenderer.
+                const sosRenderer = APP._sosStations?.get(datasetId);
+                if (sosRenderer) {
+                    sosRenderer.setVisible(visible);
+                    log.info(`SOS stations visibility changed (${datasetId}):`, visible);
+                }
+
                 // Handle S-111 Surface Current visibility — for BOTH the
                 // legacy IHO S-111 auto-load and streamed currents datasets
                 // (Phase C1, group 'Remote Streams'). The hierarchy-scoped
@@ -5113,6 +5147,164 @@
                 renderer.dispose();
                 APP._wcsCoverages.delete(datasetId);
                 log.info(`WCS coverage disposed: ${datasetId}`);
+            });
+
+            // SOS station lifecycle — spawn renderer, fan out one
+            // GetObservation per station (concurrency-capped), populate
+            // per-station timeseries, seed the renderer, wire the timeline.
+            eventBus.on(RemoteDataEvents.DATASET_IMPORTED, ({ dataset }) => {
+                if (dataset?.dataSpec !== DataSpec.SOS_STATIONS) return;
+                const sm = dataset.sosMetadata || {};
+                const stations = Array.isArray(sm.stations) ? sm.stations : [];
+                const renderer = new SOSStationRenderer(APP.scene, {
+                    datasetId: dataset.id,
+                    opacity: Number.isFinite(dataset.visualization?.opacity) ? dataset.visualization.opacity : 0.92,
+                    projection: APP.currentProjection || 'planar',
+                });
+                APP._sosStations.set(dataset.id, renderer);
+                renderer.setStations(stations);
+                APP._updateSosStations();
+
+                const buildGetObservationUrl = (stationId) => {
+                    const u = new URL(sm.serverUrl);
+                    u.searchParams.set('SERVICE', 'SOS');
+                    u.searchParams.set('VERSION', sm.version || '2.0.0');
+                    u.searchParams.set('REQUEST', 'GetObservation');
+                    u.searchParams.set('offering', sm.offeringId);
+                    u.searchParams.set('observedProperty', sm.observedProperty);
+                    if (stationId) u.searchParams.set('featureOfInterest', stationId);
+                    // Prefer WaterML 2.0 when advertised; otherwise let
+                    // the server pick its default.
+                    const wm = (sm.responseFormats || []).find((f) => /waterml\/2\.0/i.test(f));
+                    if (wm) u.searchParams.set('responseFormat', wm);
+                    // v1 leaves temporalFilter off — servers then return
+                    // the offering's advertised phenomenonTime window.
+                    // (Binary-search probes are deferred to v2.)
+                    return u.toString();
+                };
+
+                (async () => {
+                    if (stations.length === 0) {
+                        APP.remoteDataPanel?._setStatus?.('SOS: no stations found for offering', 'warn');
+                        return;
+                    }
+                    APP.remoteDataPanel?._setStatus?.(`SOS: fetching ${stations.length} stations...`, 'info');
+                    let observed = 0;
+                    let minT = Infinity;
+                    let maxT = -Infinity;
+                    let minV = Infinity;
+                    let maxV = -Infinity;
+                    let uom = '';
+
+                    const fetchOne = async (station) => {
+                        try {
+                            const url = buildGetObservationUrl(station.id);
+                            const res = await fetch(url, {
+                                headers: { Accept: 'application/xml, text/xml, */*' },
+                            });
+                            if (!res.ok) {
+                                throw new Error(`GetObservation HTTP ${res.status}`);
+                            }
+                            const xml = await res.text();
+                            const parsed = parseSosObservations(xml);
+                            const series = [];
+                            for (const obs of parsed.observations) {
+                                if (obs.uom && !uom) uom = obs.uom;
+                                for (const tv of obs.timeseries) series.push(tv);
+                            }
+                            series.sort((a, b) => a.time - b.time);
+                            station.timeseries = series;
+                            station.uom = uom;
+                            for (const tv of series) {
+                                if (tv.time < minT) minT = tv.time;
+                                if (tv.time > maxT) maxT = tv.time;
+                                if (Number.isFinite(tv.value)) {
+                                    if (tv.value < minV) minV = tv.value;
+                                    if (tv.value > maxV) maxV = tv.value;
+                                }
+                            }
+                            observed++;
+                        } catch (err) {
+                            log.warn(`SOS GetObservation failed for ${station.id}: ${err?.message || err}`);
+                        }
+                    };
+
+                    // Concurrency=3 — same cap the stream loaders use.
+                    const queue = stations.slice();
+                    const workers = [];
+                    const MAX_CONCURRENCY = 3;
+                    for (let i = 0; i < MAX_CONCURRENCY; i++) {
+                        workers.push((async () => {
+                            while (queue.length > 0) {
+                                const st = queue.shift();
+                                await fetchOne(st);
+                            }
+                        })());
+                    }
+                    await Promise.all(workers);
+
+                    if (!Number.isFinite(minT) || !Number.isFinite(maxT)) {
+                        APP.remoteDataPanel?._setStatus?.(
+                            `SOS: parsed ${observed}/${stations.length} responses, no observations in window`,
+                            'warn'
+                        );
+                        return;
+                    }
+                    if (!Number.isFinite(minV) || !Number.isFinite(maxV) || minV === maxV) {
+                        // Value-space degenerate — widen so colormap has
+                        // a non-zero span (LUT falls back to midpoint).
+                        minV = 0;
+                        maxV = 1;
+                    }
+                    dataset.sosMetadata.timeRange = { min: minT, max: maxT };
+                    dataset.sosMetadata.valueRange = { min: minV, max: maxV };
+                    dataset.sosMetadata.decodedAt = Date.now();
+                    dataset.sosMetadata.stations = stations;
+                    renderer.setStations(stations);
+                    renderer.setTimeRange(minT, maxT);
+                    renderer.setValueRange(minV, maxV);
+                    renderer.setProgress(0);
+                    APP._updateSosStations();
+
+                    // Register a timeline adapter so the scrubber can
+                    // update station colours in real time.
+                    if (APP.timelineAnimator) {
+                        const adapter = {
+                            setProgress(progress) {
+                                const r = APP._sosStations?.get(dataset.id);
+                                if (r) r.setProgress(progress);
+                            },
+                        };
+                        APP._sosTimelineAdapters = APP._sosTimelineAdapters || new Map();
+                        APP._sosTimelineAdapters.set(dataset.id, adapter);
+                        APP.timelineAnimator.registerRenderer(adapter);
+                    }
+                    if (APP.timelinePanel && maxT > 0) {
+                        APP.timelinePanel.setTimeRange({ min: minT, max: maxT });
+                    }
+                    APP.remoteDataPanel?._setStatus?.(
+                        `SOS ready: ${observed}/${stations.length} stations${uom ? ', unit=' + uom : ''}`,
+                        'success'
+                    );
+                    log.info(
+                        `SOS stations ready: ${dataset.name} (${observed}/${stations.length} observed, value=[${minV.toFixed(3)}, ${maxV.toFixed(3)}])`
+                    );
+                })();
+
+                log.info(`SOS stations registered: ${dataset.name} (offering=${sm.offeringId})`);
+            });
+
+            eventBus.on(ProjectEvents.DATASET_REMOVED, ({ datasetId }) => {
+                const renderer = APP._sosStations?.get(datasetId);
+                if (!renderer) return;
+                renderer.dispose();
+                APP._sosStations.delete(datasetId);
+                const adapter = APP._sosTimelineAdapters?.get(datasetId);
+                if (adapter && APP.timelineAnimator) {
+                    APP.timelineAnimator.unregisterRenderer(adapter);
+                    APP._sosTimelineAdapters.delete(datasetId);
+                }
+                log.info(`SOS stations disposed: ${datasetId}`);
             });
 
             // Listen for dataset render order changes (Outliner drag-and-drop)

@@ -28,6 +28,7 @@ export const DataSpec = {
     WMS_OVERLAY: 'WMS Overlay', // OGC WMS raster overlay (pre-rendered GetMap tile)
     WFS_VECTOR: 'WFS Vector', // OGC WFS vector overlay (points/lines/polygons from GeoJSON)
     WCS_COVERAGE: 'WCS Coverage', // OGC WCS gridded coverage (GeoTIFF-decoded Float32 elevation grid)
+    SOS_STATIONS: 'SOS Stations', // OGC SOS sensor stations (points + per-station timeseries)
     OVERLAY_2D: '2D Overlay', // Generic 2D overlay (future)
 };
 
@@ -218,6 +219,24 @@ export class Dataset {
             color: 0xffd95a,
             pointSize: 6,
             ...options.wfsMetadata,
+        };
+
+        // SOS station metadata (for SOS_STATIONS type). Stations are
+        // populated AFTER the DATASET_IMPORTED handler finishes its
+        // GetObservation fan-out. `timeRange` / `valueRange` are filled
+        // in the same pass. `stations[]` holds per-station timeseries.
+        this.sosMetadata = {
+            serverUrl: '',
+            offeringId: '',
+            observedProperty: '',
+            version: '2.0.0',
+            responseFormats: [],
+            stations: [], // [{id, lat, lon, name, timeseries:[{time,value}], uom}]
+            bbox: null, // { west, south, east, north }
+            timeRange: { min: 0, max: 0 }, // ms-epoch window
+            valueRange: null, // { min, max } — resolved post-fetch
+            decodedAt: 0,
+            ...options.sosMetadata,
         };
 
         // WCS coverage metadata (for WCS_COVERAGE type). `valueRange`/`bbox`
@@ -461,6 +480,20 @@ export class Dataset {
                     supportsLighting: true,
                     supportsOpacity: true,
                     supportsGradient: true,
+                };
+            case DataSpec.SOS_STATIONS:
+                return {
+                    renderModes: [{ value: 'points', label: 'Station Points' }],
+                    projections: [
+                        { value: 'planar', label: 'Planar' },
+                        { value: 'spherical', label: 'Spherical' },
+                    ],
+                    supportsClipping: false,
+                    supportsLasso: false,
+                    supportsTrilinear: false,
+                    supportsLighting: false,
+                    supportsOpacity: true,
+                    supportsTimeline: true,
                 };
             case DataSpec.OVERLAY_2D:
                 return {
@@ -900,6 +933,30 @@ export class Dataset {
                         options: { min: 0.1, max: 20, step: 0.1, unit: '×' },
                         lockable: true,
                         default: 1.0,
+                    },
+                ];
+
+            case DataSpec.SOS_STATIONS:
+                return [
+                    {
+                        id: 'opacity',
+                        label: 'Opacity',
+                        type: 'slider',
+                        group: 'Rendering',
+                        valueKey: 'visualization.opacity',
+                        options: { min: 0, max: 1, step: 0.01, unit: '%' },
+                        lockable: true,
+                        default: 0.92,
+                    },
+                    {
+                        id: 'sos_point_size',
+                        label: 'Point Size',
+                        type: 'slider',
+                        group: 'Rendering',
+                        valueKey: 'sosMetadata.pointSize',
+                        options: { min: 2, max: 40, step: 1, unit: 'px' },
+                        lockable: true,
+                        default: 10,
                     },
                 ];
 

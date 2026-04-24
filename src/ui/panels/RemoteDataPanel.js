@@ -18,6 +18,7 @@ import { THREDDSAdapter } from '../../data/adapters/THREDDSAdapter.js';
 import { WMSAdapter } from '../../data/adapters/WMSAdapter.js';
 import { WFSAdapter } from '../../data/adapters/WFSAdapter.js';
 import { WCSAdapter } from '../../data/adapters/WCSAdapter.js';
+import { SOSAdapter } from '../../data/adapters/SOSAdapter.js';
 import { ERDDAPStreamLoader, runWithConcurrency } from '../../data/loaders/ERDDAPStreamLoader.js';
 import { OPeNDAPStreamLoader } from '../../data/loaders/OPeNDAPStreamLoader.js';
 import { Dataset, DataSpec } from '../../project/Dataset.js';
@@ -42,7 +43,7 @@ const PROTOCOL_REGISTRY = [
     { id: 'wms', label: 'WMS / WMTS', factory: () => new WMSAdapter() },
     { id: 'wfs', label: 'WFS', factory: () => new WFSAdapter() },
     { id: 'wcs', label: 'WCS', factory: () => new WCSAdapter() },
-    { id: 'sos', label: 'SOS', factory: null },
+    { id: 'sos', label: 'SOS', factory: () => new SOSAdapter() },
     { id: 'cmems', label: 'Copernicus Marine', factory: null },
 ];
 
@@ -839,6 +840,21 @@ export class RemoteDataPanel {
             this._refreshActionLabel();
             return;
         }
+
+        // SOS branch: the "parameter" is an observed-property × station
+        // bundle. Value range is unknown until the post-import
+        // GetObservation fan-out completes; mirror the WCS branch and
+        // seed a dummy sub-range so the Import gate unblocks.
+        if (this._isSosAdapter()) {
+            this._selectedParameter = this._parameters.find((p) => p.id === id) || null;
+            this._valueSubRange = { min: 0, max: 1 };
+            this._valueRangeContainer.innerHTML = '';
+            this._valueRangeContainer.style.display = 'none';
+            this._importBtn.style.display = 'block';
+            this._importBtn.disabled = false;
+            this._refreshActionLabel();
+            return;
+        }
         // Phase C1: the "Currents (u, v)" pseudo-option has no matching entry
         // in `this._parameters` — resolve it to the synthetic descriptor.
         this._selectedParameter =
@@ -1137,6 +1153,9 @@ export class RemoteDataPanel {
         // WCS delivers one binary blob via GetCoverage + GeoTIFFDecoder,
         // bypassing the numeric stream loaders entirely.
         if (this._isWcsAdapter()) return false;
+        // SOS delivers per-station timeseries via GetObservation,
+        // bypassing the numeric stream loaders entirely.
+        if (this._isSosAdapter()) return false;
         const hasLat = !!this._extents.lat;
         const hasLon = !!this._extents.lon;
         if (!hasLat || !hasLon) return false;
@@ -1161,6 +1180,11 @@ export class RemoteDataPanel {
         return this._adapter?.name === 'WCS';
     }
 
+    /** @private — true when the active protocol adapter is SOS. */
+    _isSosAdapter() {
+        return this._adapter?.name === 'SOS';
+    }
+
     /**
      * Update the action button label based on streamability and mode.
      * Re-access mode (Outliner dblclick on a streamed dataset) always
@@ -1182,6 +1206,10 @@ export class RemoteDataPanel {
         }
         if (this._isWcsAdapter()) {
             this._importBtn.textContent = 'Import Coverage';
+            return;
+        }
+        if (this._isSosAdapter()) {
+            this._importBtn.textContent = 'Import Stations';
             return;
         }
         const kind = this._isStreamable();
@@ -4627,6 +4655,14 @@ export class RemoteDataPanel {
             return;
         }
 
+        // SOS branch: station points + per-station timeseries. The
+        // DATASET_IMPORTED handler fires GetObservation for each station
+        // post-import. Sibling of the WMS / WFS / WCS paths.
+        if (this._isSosAdapter()) {
+            this._importSosDataset();
+            return;
+        }
+
         // Defence-in-depth: the button is also `disabled` when this fails.
         if (!this._resolveActualRange()) {
             this._setStatus('Parameter metadata lacks value extents — enter min/max manually', 'warn');
@@ -4907,6 +4943,106 @@ export class RemoteDataPanel {
         if (this.onImport) this.onImport(dataset, null);
 
         this._setStatus(`Importing coverage: ${dataset.name}...`, 'info');
+    }
+
+    /**
+     * Import an SOS offering as a station-points Dataset. The actual
+     * GetObservation fan-out (one request per station) happens in
+     * prism-app.html's DATASET_IMPORTED handler — it needs access to the
+     * APP._sosStations registry + the SOSStationRenderer. This method
+     * only constructs the Dataset shell + emits the event. Sibling of
+     * `_importWcsDataset` — bypasses the numeric stream path.
+     * @private
+     */
+    _importSosDataset() {
+        const param = this._selectedParameter;
+        if (!param?.sosOffering) {
+            this._setStatus('SOS offering metadata missing — cannot import', 'error');
+            return;
+        }
+        const offering = param.sosOffering;
+        const stations = param.sosStations || [];
+        const bbox =
+            offering.bbox ||
+            (() => {
+                if (stations.length === 0) {
+                    return { west: -180, east: 180, south: -90, north: 90 };
+                }
+                let w = Infinity,
+                    e = -Infinity,
+                    s = Infinity,
+                    n = -Infinity;
+                for (const st of stations) {
+                    if (st.lon < w) w = st.lon;
+                    if (st.lon > e) e = st.lon;
+                    if (st.lat < s) s = st.lat;
+                    if (st.lat > n) n = st.lat;
+                }
+                if (!Number.isFinite(w)) return { west: -180, east: 180, south: -90, north: 90 };
+                return { west: w, east: e, south: s, north: n };
+            })();
+
+        // Offering's advertised phenomenonTime → ms-epoch window, when
+        // available. Fed to the renderer via setTimeRange after the
+        // DATASET_IMPORTED fan-out finishes.
+        let timeRange = { min: 0, max: 0 };
+        if (offering.phenomenonTime) {
+            const minMs = Date.parse(offering.phenomenonTime.min || '');
+            const maxMs = Date.parse(offering.phenomenonTime.max || '');
+            if (Number.isFinite(minMs) && Number.isFinite(maxMs)) {
+                timeRange = { min: minMs, max: maxMs };
+            }
+        }
+
+        const dataset = new Dataset({
+            name: `${offering.name || offering.id} — ${param.name}`,
+            dataSpec: DataSpec.SOS_STATIONS,
+            dataSource: {
+                type: 'sos',
+                path: param.sosServerUrl || this._selectedServer || '',
+                format: 'sos',
+                serverUrl: param.sosServerUrl || this._selectedServer || '',
+                offeringId: offering.id,
+                observedProperty: param.sosObservedProperty,
+                version: param.sosVersion || '2.0.0',
+            },
+            dataMetadata: {
+                description: offering.description || '',
+                bounds: {
+                    lon: [bbox.west, bbox.east],
+                    lat: [bbox.south, bbox.north],
+                    depth: [0, 0],
+                },
+                unit: '',
+                group: 'Remote Streams',
+            },
+            sosMetadata: {
+                serverUrl: param.sosServerUrl || this._selectedServer || '',
+                offeringId: offering.id,
+                observedProperty: param.sosObservedProperty,
+                version: param.sosVersion || '2.0.0',
+                responseFormats: param.sosResponseFormats || [],
+                stations: stations.map((s) => ({ ...s, timeseries: [], uom: '' })),
+                bbox: { ...bbox },
+                timeRange,
+                valueRange: null,
+                decodedAt: 0,
+            },
+            visualization: {
+                visible: true,
+                projection: (typeof window !== 'undefined' && window.APP?.currentProjection) || 'planar',
+                opacity: 0.92,
+            },
+        });
+
+        log.info(
+            `Importing SOS stations: ${dataset.name} (offering=${offering.id}, property=${param.sosObservedProperty}, stations=${stations.length})`
+        );
+
+        eventBus.emit(RemoteDataEvents.DATASET_IMPORTED, { dataset, schema: null });
+        if (this.onImport) this.onImport(dataset, null);
+
+        this._setStatus(`Importing SOS: ${dataset.name}...`, 'info');
     }
 
     // ───────────────────────────────────────────────────────────────────
