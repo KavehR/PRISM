@@ -13,7 +13,9 @@ import * as THREE from 'three';
 import { eventBus } from '../../utils/EventBus.js';
 import { createLogger } from '../../utils/Logger.js';
 import { ERDDAPAdapter } from '../../data/adapters/ERDDAPAdapter.js';
+import { OPeNDAPAdapter } from '../../data/adapters/OPeNDAPAdapter.js';
 import { ERDDAPStreamLoader, runWithConcurrency } from '../../data/loaders/ERDDAPStreamLoader.js';
+import { OPeNDAPStreamLoader } from '../../data/loaders/OPeNDAPStreamLoader.js';
 import { Dataset, DataSpec } from '../../project/Dataset.js';
 import { PrismDialog } from '../components/PrismDialog.js';
 import { syncGlobalControls } from '../bridges/ControlBridges.js';
@@ -31,7 +33,7 @@ export const ERDDAPConnectorEvents = RemoteDataEvents;
 /** Registry of available protocol adapters */
 const PROTOCOL_REGISTRY = [
     { id: 'erddap', label: 'ERDDAP', factory: () => new ERDDAPAdapter() },
-    { id: 'opendap', label: 'OPeNDAP', factory: null },
+    { id: 'opendap', label: 'OPeNDAP', factory: () => new OPeNDAPAdapter() },
     { id: 'thredds', label: 'THREDDS', factory: null },
     { id: 'wms', label: 'WMS / WMTS', factory: null },
     { id: 'wfs', label: 'WFS', factory: null },
@@ -63,6 +65,21 @@ const NATIVE_GRID_DEG = 0.125;
 const CURRENTS_UV_PSEUDO_ID = '__currents_uv__';
 const CURRENTS_U_NAMES = ['water_u', 'u', 'eastward_sea_water_velocity', 'uo'];
 const CURRENTS_V_NAMES = ['water_v', 'v', 'northward_sea_water_velocity', 'vo'];
+
+/**
+ * Pick the right stream-loader class for the active adapter. Both loaders
+ * implement the same duck-typed contract (stream, fetchCoordinate,
+ * streamCurrentsSurface, fetchSurface, probeMinMax, abort, _ensureController),
+ * so every call site in the panel is protocol-agnostic once it routes through
+ * this helper.
+ */
+function _createStreamLoader(adapter, options) {
+    const ids = adapter?.protocols;
+    if (Array.isArray(ids) && (ids.includes('opendap') || ids.includes('dap') || ids.includes('dap2'))) {
+        return new OPeNDAPStreamLoader(options);
+    }
+    return new ERDDAPStreamLoader(options);
+}
 
 /**
  * Return {u, v} parameter descriptors when the given parameter list contains
@@ -974,7 +991,7 @@ export class RemoteDataPanel {
         // a user-initiated stream, so we prefer a 2-3 s failure that falls
         // through to the heuristic over the default 60 s exponential-backoff
         // loop in `_fetchWithRetry`.
-        const loader = new ERDDAPStreamLoader({ maxRetries: 1, backoffBaseMs: 1000 });
+        const loader = _createStreamLoader(this._adapter, { maxRetries: 1, backoffBaseMs: 1000 });
         this._probeLoader = loader;
 
         // Representative time: midpoint of the dataset's time axis, or the
@@ -1954,7 +1971,7 @@ export class RemoteDataPanel {
 
         let timestamps;
         try {
-            const loader = new ERDDAPStreamLoader();
+            const loader = _createStreamLoader(this._adapter);
             this._timeCoordLoader = loader;
             const raw = await loader.fetchCoordinate(serverUrl, datasetId, 'time');
             timestamps = raw.map((v) => new Date(v).getTime()).filter(Number.isFinite);
@@ -2450,7 +2467,7 @@ export class RemoteDataPanel {
         const lon = ev.lon || this._extents.lon;
         const depth = ev.depth || this._extents.depth;
 
-        const loader = new ERDDAPStreamLoader();
+        const loader = _createStreamLoader(this._adapter);
         this._streamLoader = loader;
 
         try {
@@ -2760,7 +2777,7 @@ export class RemoteDataPanel {
         const uName = this._currentsPair.u.id;
         const vName = this._currentsPair.v.id;
 
-        const loader = new ERDDAPStreamLoader();
+        const loader = _createStreamLoader(this._adapter);
         this._streamLoader = loader;
 
         try {
