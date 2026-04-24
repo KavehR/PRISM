@@ -182,6 +182,34 @@ export function createCoastlineBridge(app, datasetId) {
 }
 
 /**
+ * Create a bridge for WMS_OVERLAY datasets. Routes schema control changes
+ * (opacity, style, time, elevation) to the per-dataset WMSOverlayRenderer
+ * tracked in `app._wmsOverlays`.
+ */
+export function createWmsBridge(app, datasetId) {
+    return {
+        applyValue(controlId, value) {
+            const renderer = app._wmsOverlays?.get(datasetId);
+            if (!renderer) return;
+            switch (controlId) {
+                case 'opacity':
+                    renderer.setOpacity(value);
+                    break;
+                case 'wms_style':
+                    renderer.setStyle(value);
+                    break;
+                case 'wms_time':
+                    renderer.setTime(value);
+                    break;
+                case 'wms_elevation':
+                    renderer.setElevation(value);
+                    break;
+            }
+        },
+    };
+}
+
+/**
  * Create a bridge for S-102/S-104 IHO surface datasets.
  * Uses gradient adapter objects on APP that mimic DEMTileRenderer's gradient API.
  */
@@ -371,6 +399,8 @@ export function createBridgeForDataset(app, dataset) {
             return createIHOSurfaceBridge(app, dataset.id);
         case DataSpec.TS_WATER_COLUMN:
             return createTSBridge(app, dataset.id);
+        case DataSpec.WMS_OVERLAY:
+            return createWmsBridge(app, dataset.id);
         default:
             return { applyValue() {} };
     }

@@ -1,0 +1,538 @@
+/**
+ * WMSOverlayRenderer.js — OGC WMS raster overlay.
+ *
+ * WMS is a raster service: each refresh fetches one PNG/JPEG image from
+ * GetMap and uploads it as a THREE.Texture onto a plane (planar projection)
+ * or sphere segment (spherical projection) covering the layer's BBox. No
+ * numeric data — colour is baked by the remote server.
+ *
+ * Viewport-reactive: `setViewport(scaleX, scaleZ, lonMin, lonMax, latMin, latMax)`
+ * is called from LayerSync on every viewport change. The renderer:
+ *
+ *   1. Clips the layer's geographic BBox against the current viewport.
+ *   2. Recomputes the plane's scene position + scale to match the clipped
+ *      area in the viewport's current mesh projection.
+ *   3. Issues GetMap for the clipped BBox at the target pixel resolution
+ *      (256..1024 square, based on zoom level), debounced 300 ms so pan/
+ *      zoom doesn't fire one fetch per tick.
+ *
+ * Spherical mode bakes the layer's absolute BBox into a sphere-segment
+ * BufferGeometry (S-111 convention, same as S-102/S-104) — no viewport
+ * transform needed, because the sphere is world-sized.
+ *
+ * @license MIT
+ */
+
+import * as THREE from 'three';
+import { createLogger } from '../../utils/Logger.js';
+
+const log = createLogger('WMSOverlayRenderer');
+
+// Planar Y-slot — just above GEBCO plane (~0.251) and above S-102 (0.253),
+// below S-104 (0.254). Sea-level datum is Y=0; 0.255 sits well clear of
+// the volume top and provides a dedicated slot for raster overlays.
+const DEFAULT_Y_SLOT = 0.255;
+
+// Sphere radius for WMS overlays — matches GEBCO's 1.005 baseline plus a
+// small positive offset so raster overlays sit flush above the DEM globe.
+const WMS_SPHERE_R = 1.006;
+const DEG_TO_RAD = Math.PI / 180;
+
+// Debounce interval for GetMap re-issue on viewport change.
+const REFRESH_DEBOUNCE_MS = 300;
+
+// Clamp pixel resolution — small enough to avoid GPU upload thrash on
+// rapid pans, large enough to look crisp at typical zoom levels.
+const MIN_PIXELS = 256;
+const MAX_PIXELS = 1024;
+const TARGET_PIXELS = 512;
+
+const DEFAULT_TRANSPARENT_PIXEL =
+    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkAAIAAAoAAv/lxKUAAAAASUVORK5CYII=';
+
+/**
+ * Build a sphere-segment BufferGeometry covering a geographic bounding box.
+ * Duplicates the `_makeIHOSphereGeom` helper from prism-app.html so the
+ * WMS renderer is self-contained. Same S-111 convention: UVs u=west→east,
+ * v=south→north; positions bake `(radius, lat, lon)` into XYZ.
+ * @private
+ */
+function _makeSphereSegment(west, east, south, north, wSegs, hSegs, radius) {
+    const geom = new THREE.BufferGeometry();
+    const nVW = wSegs + 1;
+    const nVH = hSegs + 1;
+    const count = nVW * nVH;
+    const positions = new Float32Array(count * 3);
+    const uvs = new Float32Array(count * 2);
+    for (let j = 0; j < nVH; j++) {
+        const v = j / hSegs;
+        const lat = (south + v * (north - south)) * DEG_TO_RAD;
+        const cLat = Math.cos(lat),
+            sLat = Math.sin(lat);
+        for (let i = 0; i < nVW; i++) {
+            const u = i / wSegs;
+            const lon = (west + u * (east - west)) * DEG_TO_RAD;
+            const cLon = Math.cos(lon),
+                sLon = Math.sin(lon);
+            const idx = j * nVW + i;
+            positions[idx * 3] = radius * cLat * sLon;
+            positions[idx * 3 + 1] = radius * sLat;
+            positions[idx * 3 + 2] = radius * cLat * cLon;
+            uvs[idx * 2] = u;
+            uvs[idx * 2 + 1] = v;
+        }
+    }
+    const IndexArray = count > 65535 ? Uint32Array : Uint16Array;
+    const indices = new IndexArray(wSegs * hSegs * 6);
+    let io = 0;
+    for (let j = 0; j < hSegs; j++) {
+        for (let i = 0; i < wSegs; i++) {
+            const a = j * nVW + i;
+            const b = a + 1;
+            const c = a + nVW;
+            const d = c + 1;
+            indices[io++] = a;
+            indices[io++] = c;
+            indices[io++] = b;
+            indices[io++] = b;
+            indices[io++] = c;
+            indices[io++] = d;
+        }
+    }
+    geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geom.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    geom.setIndex(new THREE.BufferAttribute(indices, 1));
+    return geom;
+}
+
+/**
+ * Intersect a layer's native BBox with the current viewport BBox. Returns
+ * null when the two don't overlap.
+ * @private
+ */
+function _clipBBox(layerBBox, vpLonMin, vpLonMax, vpLatMin, vpLatMax) {
+    const west = Math.max(layerBBox.west, vpLonMin);
+    const east = Math.min(layerBBox.east, vpLonMax);
+    const south = Math.max(layerBBox.south, vpLatMin);
+    const north = Math.min(layerBBox.north, vpLatMax);
+    if (east <= west || north <= south) return null;
+    return { west, east, south, north };
+}
+
+/**
+ * Pick the first supported image/* MIME type from a server's advertised
+ * format list. Falls back to image/png — near-universally supported.
+ * @private
+ */
+function _pickImageFormat(formats) {
+    if (Array.isArray(formats)) {
+        for (const f of formats) {
+            const lf = f.toLowerCase();
+            if (lf === 'image/png' || lf === 'image/png; mode=8bit') return f;
+        }
+        for (const f of formats) {
+            if (/^image\/(jpeg|jpg)$/i.test(f)) return f;
+        }
+    }
+    return 'image/png';
+}
+
+export class WMSOverlayRenderer {
+    /**
+     * @param {THREE.Scene} scene
+     * @param {Object} options
+     * @param {string} options.serverUrl         — WMS service root (no query)
+     * @param {string} options.layerName         — LAYERS= parameter
+     * @param {string} [options.version='1.3.0'] — WMS version ('1.3.0' | '1.1.1')
+     * @param {Object} options.bbox              — { west, south, east, north } layer extent
+     * @param {string[]} [options.formats]       — server-advertised image/* list
+     * @param {string} [options.activeStyle='']
+     * @param {string} [options.activeTime='']
+     * @param {string} [options.activeElevation='']
+     * @param {number} [options.opacity=0.85]
+     * @param {number} [options.yPosition=DEFAULT_Y_SLOT]
+     * @param {string} [options.projection='planar'] — 'planar' | 'spherical'
+     */
+    constructor(scene, options = {}) {
+        this.scene = scene;
+        this.serverUrl = options.serverUrl || '';
+        this.layerName = options.layerName || '';
+        this.version = options.version || '1.3.0';
+        this.bbox = options.bbox || { west: -180, east: 180, south: -90, north: 90 };
+        this.formats = options.formats || [];
+        this.format = _pickImageFormat(this.formats);
+
+        this.activeStyle = options.activeStyle || '';
+        this.activeTime = options.activeTime || '';
+        this.activeElevation = options.activeElevation || '';
+        this.opacity = Number.isFinite(options.opacity) ? options.opacity : 0.85;
+        this.yPosition = Number.isFinite(options.yPosition) ? options.yPosition : DEFAULT_Y_SLOT;
+        this.projection = options.projection === 'spherical' ? 'spherical' : 'planar';
+
+        // Viewport state driven by LayerSync (updated via setViewport()).
+        this._vp = null;
+
+        // Abortable fetch for the in-flight image load.
+        this._abortController = null;
+
+        // Debounce timer for viewport-triggered refreshes.
+        this._refreshTimer = null;
+
+        // Placeholder transparent texture so the plane isn't black until the
+        // first GetMap completes. Reused forever — never disposed.
+        this._placeholderTexture = this._makePlaceholderTexture();
+
+        // Planar mesh (PlaneGeometry, rotated flat; scale + position set by setViewport).
+        this.planarMaterial = new THREE.MeshBasicMaterial({
+            map: this._placeholderTexture,
+            transparent: true,
+            opacity: this.opacity,
+            depthWrite: false,
+            side: THREE.DoubleSide,
+        });
+        this.planarGeometry = new THREE.PlaneGeometry(1, 1, 1, 1);
+        this.planarMesh = new THREE.Mesh(this.planarGeometry, this.planarMaterial);
+        this.planarMesh.rotation.x = -Math.PI / 2;
+        this.planarMesh.position.y = this.yPosition;
+        this.planarMesh.frustumCulled = false;
+        this.planarMesh.name = `wms-overlay-planar:${this.layerName}`;
+        this.planarMesh.visible = this.projection === 'planar';
+
+        // Spherical mesh — baked into the layer's BBox, never re-scaled.
+        const wSegs = 64;
+        const aspect = Math.max(
+            0.01,
+            (this.bbox.east - this.bbox.west) / Math.max(0.01, this.bbox.north - this.bbox.south)
+        );
+        const hSegs = Math.max(1, Math.round(wSegs / aspect));
+        this.sphereGeometry = _makeSphereSegment(
+            this.bbox.west,
+            this.bbox.east,
+            this.bbox.south,
+            this.bbox.north,
+            wSegs,
+            hSegs,
+            WMS_SPHERE_R
+        );
+        this.sphereMaterial = new THREE.MeshBasicMaterial({
+            map: this._placeholderTexture,
+            transparent: true,
+            opacity: this.opacity,
+            depthWrite: false,
+            side: THREE.DoubleSide,
+        });
+        this.sphereMesh = new THREE.Mesh(this.sphereGeometry, this.sphereMaterial);
+        this.sphereMesh.frustumCulled = false;
+        this.sphereMesh.name = `wms-overlay-sphere:${this.layerName}`;
+        this.sphereMesh.visible = this.projection === 'spherical';
+
+        this.scene.add(this.planarMesh);
+        this.scene.add(this.sphereMesh);
+
+        // Dataset-level visibility — driven by the Outliner eye toggle via
+        // prism-app.html's VISIBILITY_CHANGED handler.
+        this._datasetVisible = true;
+
+        log.info(`WMSOverlayRenderer created for ${this.layerName} (${this.version})`);
+    }
+
+    _makePlaceholderTexture() {
+        const tex = new THREE.TextureLoader().load(DEFAULT_TRANSPARENT_PIXEL);
+        tex.minFilter = THREE.LinearFilter;
+        tex.magFilter = THREE.LinearFilter;
+        tex.wrapS = THREE.ClampToEdgeWrapping;
+        tex.wrapT = THREE.ClampToEdgeWrapping;
+        return tex;
+    }
+
+    /**
+     * Accept the current viewport extent + mesh scale from LayerSync. Clips
+     * the layer BBox to the viewport, recomputes plane position/scale, and
+     * schedules a debounced GetMap refresh.
+     *
+     * @param {number} scaleX   — viewport mesh scale along X (lon axis)
+     * @param {number} scaleZ   — viewport mesh scale along Z (lat axis)
+     * @param {number} lonMin
+     * @param {number} lonMax
+     * @param {number} latMin
+     * @param {number} latMax
+     */
+    setViewport(scaleX, scaleZ, lonMin, lonMax, latMin, latMax) {
+        this._vp = { scaleX, scaleZ, lonMin, lonMax, latMin, latMax };
+        this._updatePlanarPlacement();
+        this._scheduleRefresh();
+    }
+
+    _updatePlanarPlacement() {
+        const vp = this._vp;
+        if (!vp) return;
+        const clip = _clipBBox(this.bbox, vp.lonMin, vp.lonMax, vp.latMin, vp.latMax);
+        if (!clip) {
+            this.planarMesh.visible = false;
+            return;
+        }
+        // Restore planar visibility when intersecting + in planar projection + dataset visible.
+        this.planarMesh.visible = this.projection === 'planar' && this._datasetVisible;
+
+        const lonRange = vp.lonMax - vp.lonMin;
+        const latRange = vp.latMax - vp.latMin;
+        if (lonRange <= 0 || latRange <= 0) return;
+
+        const clipCenterLon = (clip.west + clip.east) / 2;
+        const clipCenterLat = (clip.south + clip.north) / 2;
+
+        // Normalized viewport coords for the clipped BBox center (0..1 along each axis).
+        const normX = (clipCenterLon - vp.lonMin) / lonRange;
+        // v=0 is the north edge (matches S-111 + coastline convention)
+        const normY = (vp.latMax - clipCenterLat) / latRange;
+
+        // Scene XZ position (y = plane rotates flat, so X/Z is the plane surface).
+        const sceneX = (normX - 0.5) * vp.scaleX;
+        const sceneZ = (normY - 0.5) * vp.scaleZ;
+        this.planarMesh.position.set(sceneX, this.yPosition, sceneZ);
+
+        // Scale the unit PlaneGeometry to the clipped BBox's fraction of the
+        // viewport extent, times the viewport's mesh scale.
+        const spanX = (clip.east - clip.west) / lonRange;
+        const spanY = (clip.north - clip.south) / latRange;
+        // PlaneGeometry is X × Y; after -π/2 X rotation, geometry Y → world Z.
+        this.planarMesh.scale.set(spanX * vp.scaleX, spanY * vp.scaleZ, 1);
+    }
+
+    /** Debounce viewport-triggered refreshes so pan/zoom fires one GetMap, not dozens. */
+    _scheduleRefresh() {
+        if (this._refreshTimer) clearTimeout(this._refreshTimer);
+        this._refreshTimer = setTimeout(() => {
+            this._refreshTimer = null;
+            void this._refresh();
+        }, REFRESH_DEBOUNCE_MS);
+    }
+
+    /** Force an immediate refresh (used by style/time/elevation changes). */
+    forceRefresh() {
+        if (this._refreshTimer) {
+            clearTimeout(this._refreshTimer);
+            this._refreshTimer = null;
+        }
+        void this._refresh();
+    }
+
+    async _refresh() {
+        if (!this._datasetVisible) return;
+
+        const vp = this._vp;
+        let fetchBBox;
+        let pixelSpanLon, pixelSpanLat;
+        if (this.projection === 'planar' && vp) {
+            fetchBBox = _clipBBox(this.bbox, vp.lonMin, vp.lonMax, vp.latMin, vp.latMax);
+            if (!fetchBBox) return;
+            pixelSpanLon = fetchBBox.east - fetchBBox.west;
+            pixelSpanLat = fetchBBox.north - fetchBBox.south;
+        } else {
+            // Spherical or no-viewport-yet: fetch the full layer BBox.
+            fetchBBox = { ...this.bbox };
+            pixelSpanLon = fetchBBox.east - fetchBBox.west;
+            pixelSpanLat = fetchBBox.north - fetchBBox.south;
+        }
+
+        // Pick pixel dims proportional to the BBox aspect ratio, clamped.
+        const aspect = pixelSpanLon / Math.max(0.0001, pixelSpanLat);
+        let width, height;
+        if (aspect >= 1) {
+            width = TARGET_PIXELS;
+            height = Math.round(TARGET_PIXELS / aspect);
+        } else {
+            height = TARGET_PIXELS;
+            width = Math.round(TARGET_PIXELS * aspect);
+        }
+        width = Math.max(MIN_PIXELS, Math.min(MAX_PIXELS, width));
+        height = Math.max(MIN_PIXELS, Math.min(MAX_PIXELS, height));
+
+        const url = this._buildGetMapUrl(fetchBBox, width, height);
+        if (!url) return;
+
+        // Cancel any in-flight image load.
+        if (this._abortController) {
+            try {
+                this._abortController.abort();
+            } catch {}
+        }
+        const ctrl = new AbortController();
+        this._abortController = ctrl;
+
+        try {
+            const img = await this._loadImage(url, ctrl.signal);
+            if (ctrl.signal.aborted) return;
+            this._applyImageTexture(img);
+        } catch (err) {
+            if (err?.name === 'AbortError') return;
+            log.warn(`WMS GetMap failed for ${this.layerName}: ${err?.message || err}`);
+        } finally {
+            if (this._abortController === ctrl) this._abortController = null;
+        }
+    }
+
+    _buildGetMapUrl(bbox, width, height) {
+        if (!this.serverUrl) return null;
+        let u;
+        try {
+            u = new URL(this.serverUrl);
+        } catch {
+            return null;
+        }
+        const params = u.searchParams;
+        params.set('SERVICE', 'WMS');
+        params.set('VERSION', this.version);
+        params.set('REQUEST', 'GetMap');
+        params.set('LAYERS', this.layerName);
+        params.set('STYLES', this.activeStyle || '');
+        params.set('FORMAT', this.format);
+        params.set('TRANSPARENT', 'TRUE');
+        params.set('WIDTH', String(width));
+        params.set('HEIGHT', String(height));
+        // Axis-order footgun: 1.3.0 EPSG:4326 = south,west,north,east;
+        // 1.1.1 = west,south,east,north. CRS:84 is always lon-first (safer
+        // for 1.3.0 servers that support it), but fall through to EPSG:4326
+        // with the right order so both posture servers succeed.
+        if (this.version === '1.3.0') {
+            params.set('CRS', 'CRS:84');
+            params.set('BBOX', `${bbox.west},${bbox.south},${bbox.east},${bbox.north}`);
+        } else {
+            params.set('SRS', 'EPSG:4326');
+            params.set('BBOX', `${bbox.west},${bbox.south},${bbox.east},${bbox.north}`);
+        }
+        if (this.activeTime) params.set('TIME', this.activeTime);
+        if (this.activeElevation) params.set('ELEVATION', this.activeElevation);
+        return u.toString();
+    }
+
+    _loadImage(url, signal) {
+        return new Promise((resolve, reject) => {
+            const img = new Image();
+            img.crossOrigin = 'anonymous';
+            const onAbort = () => {
+                img.src = '';
+                const e = new Error('aborted');
+                e.name = 'AbortError';
+                reject(e);
+            };
+            if (signal) {
+                if (signal.aborted) {
+                    onAbort();
+                    return;
+                }
+                signal.addEventListener('abort', onAbort, { once: true });
+            }
+            img.onload = () => {
+                if (signal) signal.removeEventListener('abort', onAbort);
+                resolve(img);
+            };
+            img.onerror = () => {
+                if (signal) signal.removeEventListener('abort', onAbort);
+                reject(new Error(`image load failed for ${url}`));
+            };
+            img.src = url;
+        });
+    }
+
+    _applyImageTexture(img) {
+        const texture = new THREE.Texture(img);
+        texture.minFilter = THREE.LinearFilter;
+        texture.magFilter = THREE.LinearFilter;
+        texture.wrapS = THREE.ClampToEdgeWrapping;
+        texture.wrapT = THREE.ClampToEdgeWrapping;
+        texture.colorSpace = THREE.SRGBColorSpace;
+        texture.needsUpdate = true;
+
+        // Swap the texture on both materials (planar + spherical share the
+        // same image content — different geometry). Dispose the previous
+        // non-placeholder texture to free GPU memory.
+        const prevPlanar = this.planarMaterial.map;
+        const prevSphere = this.sphereMaterial.map;
+        this.planarMaterial.map = texture;
+        this.sphereMaterial.map = texture;
+        this.planarMaterial.needsUpdate = true;
+        this.sphereMaterial.needsUpdate = true;
+        if (prevPlanar && prevPlanar !== this._placeholderTexture) {
+            try {
+                prevPlanar.dispose();
+            } catch {}
+        }
+        if (prevSphere && prevSphere !== prevPlanar && prevSphere !== this._placeholderTexture) {
+            try {
+                prevSphere.dispose();
+            } catch {}
+        }
+    }
+
+    setOpacity(opacity) {
+        this.opacity = Math.max(0, Math.min(1, Number(opacity) || 0));
+        this.planarMaterial.opacity = this.opacity;
+        this.sphereMaterial.opacity = this.opacity;
+    }
+
+    setStyle(styleName) {
+        if (styleName === this.activeStyle) return;
+        this.activeStyle = styleName || '';
+        this.forceRefresh();
+    }
+
+    setTime(timeValue) {
+        if (timeValue === this.activeTime) return;
+        this.activeTime = timeValue || '';
+        this.forceRefresh();
+    }
+
+    setElevation(elevValue) {
+        if (elevValue === this.activeElevation) return;
+        this.activeElevation = elevValue || '';
+        this.forceRefresh();
+    }
+
+    setProjection(projection) {
+        this.projection = projection === 'spherical' ? 'spherical' : 'planar';
+        this.planarMesh.visible = this.projection === 'planar' && this._datasetVisible;
+        this.sphereMesh.visible = this.projection === 'spherical' && this._datasetVisible;
+    }
+
+    setVisible(visible) {
+        this._datasetVisible = !!visible;
+        // setProjection updates both meshes against current projection + visibility.
+        this.setProjection(this.projection);
+    }
+
+    dispose() {
+        if (this._refreshTimer) {
+            clearTimeout(this._refreshTimer);
+            this._refreshTimer = null;
+        }
+        if (this._abortController) {
+            try {
+                this._abortController.abort();
+            } catch {}
+            this._abortController = null;
+        }
+        if (this.planarMesh) this.scene.remove(this.planarMesh);
+        if (this.sphereMesh) this.scene.remove(this.sphereMesh);
+        const disposeMap = (mat) => {
+            if (mat?.map && mat.map !== this._placeholderTexture) {
+                try {
+                    mat.map.dispose();
+                } catch {}
+            }
+            mat?.dispose?.();
+        };
+        disposeMap(this.planarMaterial);
+        disposeMap(this.sphereMaterial);
+        this.planarGeometry?.dispose?.();
+        this.sphereGeometry?.dispose?.();
+        // Intentionally leaving placeholderTexture for potential reuse if
+        // a new WMS overlay is created in the same session — but it'll be
+        // GC'd anyway once refs drop. Explicit dispose for cleanliness.
+        this._placeholderTexture?.dispose?.();
+        this._placeholderTexture = null;
+        log.info(`WMSOverlayRenderer disposed for ${this.layerName}`);
+    }
+}
+
+export default WMSOverlayRenderer;

@@ -646,6 +646,8 @@ export class OutlinerPanel {
                     return 'dataspec-coastlines';
                 } else if (node.data.dataSpec === DataSpec.OVERLAY_2D) {
                     return 'dataspec-overlay';
+                } else if (node.data.dataSpec === DataSpec.WMS_OVERLAY) {
+                    return 'dataspec-overlay';
                 }
                 return 'dataspec-default';
             },

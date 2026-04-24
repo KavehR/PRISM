@@ -25,6 +25,7 @@ export const DataSpec = {
     S102_BATHYMETRY: 'S-102 Bathymetry', // IHO S-102 bathymetric surface
     S104_WATER_LEVEL: 'S-104 Water Level', // IHO S-104 tidal water level
     TS_WATER_COLUMN: 'TS Water Column', // Time-series water column (4D DVR)
+    WMS_OVERLAY: 'WMS Overlay', // OGC WMS raster overlay (pre-rendered GetMap tile)
     OVERLAY_2D: '2D Overlay', // Generic 2D overlay (future)
 };
 
@@ -181,6 +182,24 @@ export class Dataset {
             depths: [],
             temperature: null,
             ...options.tsMetadata,
+        };
+
+        // WMS overlay metadata (for WMS_OVERLAY type). The renderer re-reads
+        // `activeStyle` / `activeTime` / `activeElevation` on each refresh,
+        // and `version` + `serverUrl` + `layerName` to build GetMap URLs.
+        // `styles` / `dimensions` are the catalog snapshot the style/time
+        // pickers bind against.
+        this.wmsMetadata = {
+            serverUrl: '',
+            layerName: '',
+            version: '1.3.0',
+            styles: [], // [{ name, title, legendUrl? }]
+            dimensions: {}, // { time?: {values[], default}, elevation?: {values[], default, units} }
+            formats: [], // server-advertised MIME list (first supported image/* wins)
+            activeStyle: '',
+            activeTime: '',
+            activeElevation: '',
+            ...options.wmsMetadata,
         };
 
         // Comparison settings for curtain comparison
@@ -365,6 +384,22 @@ export class Dataset {
                     supportsOpacity: true,
                     supportsTimeline: true,
                 };
+            case DataSpec.WMS_OVERLAY: {
+                const hasTime = !!this.wmsMetadata?.dimensions?.time?.values?.length;
+                return {
+                    renderModes: [{ value: 'overlay', label: 'Raster Overlay' }],
+                    projections: [
+                        { value: 'planar', label: 'Planar' },
+                        { value: 'spherical', label: 'Spherical' },
+                    ],
+                    supportsClipping: false,
+                    supportsLasso: false,
+                    supportsTrilinear: false,
+                    supportsLighting: false,
+                    supportsOpacity: true,
+                    supportsTimeline: hasTime,
+                };
+            }
             case DataSpec.OVERLAY_2D:
                 return {
                     renderModes: [],
@@ -747,6 +782,70 @@ export class Dataset {
                         default: 1.0,
                     },
                 ];
+
+            case DataSpec.WMS_OVERLAY: {
+                const wm = this.wmsMetadata || {};
+                const styleChoices = (wm.styles || []).map((s) => ({
+                    value: s.name,
+                    label: s.title || s.name,
+                }));
+                const timeVals = wm.dimensions?.time?.values || [];
+                const elevVals = wm.dimensions?.elevation?.values || [];
+                const schema = [
+                    {
+                        id: 'opacity',
+                        label: 'Opacity',
+                        type: 'slider',
+                        group: 'Rendering',
+                        valueKey: 'visualization.opacity',
+                        options: { min: 0, max: 1, step: 0.01, unit: '%' },
+                        lockable: true,
+                        default: 0.85,
+                    },
+                ];
+                if (styleChoices.length > 0) {
+                    schema.push({
+                        id: 'wms_style',
+                        label: 'Style',
+                        type: 'dropdown',
+                        group: 'Rendering',
+                        valueKey: 'wmsMetadata.activeStyle',
+                        options: { choices: styleChoices },
+                        lockable: false,
+                        default: styleChoices[0].value,
+                    });
+                }
+                if (timeVals.length > 0) {
+                    schema.push({
+                        id: 'wms_time',
+                        label: 'Time',
+                        type: 'dropdown',
+                        group: 'Rendering',
+                        valueKey: 'wmsMetadata.activeTime',
+                        options: { choices: timeVals.map((v) => ({ value: v, label: v })) },
+                        lockable: false,
+                        default: wm.dimensions?.time?.default || timeVals[0],
+                    });
+                }
+                if (elevVals.length > 0) {
+                    schema.push({
+                        id: 'wms_elevation',
+                        label: 'Elevation',
+                        type: 'dropdown',
+                        group: 'Rendering',
+                        valueKey: 'wmsMetadata.activeElevation',
+                        options: {
+                            choices: elevVals.map((v) => ({
+                                value: v,
+                                label: wm.dimensions?.elevation?.units ? `${v} ${wm.dimensions.elevation.units}` : v,
+                            })),
+                        },
+                        lockable: false,
+                        default: wm.dimensions?.elevation?.default || elevVals[0],
+                    });
+                }
+                return schema;
+            }
 
             default:
                 return [];

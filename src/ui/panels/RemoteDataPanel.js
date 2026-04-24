@@ -15,6 +15,7 @@ import { createLogger } from '../../utils/Logger.js';
 import { ERDDAPAdapter } from '../../data/adapters/ERDDAPAdapter.js';
 import { OPeNDAPAdapter } from '../../data/adapters/OPeNDAPAdapter.js';
 import { THREDDSAdapter } from '../../data/adapters/THREDDSAdapter.js';
+import { WMSAdapter } from '../../data/adapters/WMSAdapter.js';
 import { ERDDAPStreamLoader, runWithConcurrency } from '../../data/loaders/ERDDAPStreamLoader.js';
 import { OPeNDAPStreamLoader } from '../../data/loaders/OPeNDAPStreamLoader.js';
 import { Dataset, DataSpec } from '../../project/Dataset.js';
@@ -36,7 +37,7 @@ const PROTOCOL_REGISTRY = [
     { id: 'erddap', label: 'ERDDAP', factory: () => new ERDDAPAdapter() },
     { id: 'opendap', label: 'OPeNDAP', factory: () => new OPeNDAPAdapter() },
     { id: 'thredds', label: 'THREDDS', factory: () => new THREDDSAdapter() },
-    { id: 'wms', label: 'WMS / WMTS', factory: null },
+    { id: 'wms', label: 'WMS / WMTS', factory: () => new WMSAdapter() },
     { id: 'wfs', label: 'WFS', factory: null },
     { id: 'wcs', label: 'WCS', factory: null },
     { id: 'sos', label: 'SOS', factory: null },
@@ -794,6 +795,20 @@ export class RemoteDataPanel {
             this._importBtn.style.display = 'none';
             return;
         }
+
+        // WMS branch: the "parameter" is a synthetic layer descriptor (no
+        // numeric range). Skip the probe / value-range row entirely and seed
+        // a dummy sub-range so `_updateImportGate` unblocks the Import button.
+        if (this._isWmsAdapter()) {
+            this._selectedParameter = this._parameters.find((p) => p.id === id) || null;
+            this._valueSubRange = { min: 0, max: 1 };
+            this._valueRangeContainer.innerHTML = '';
+            this._valueRangeContainer.style.display = 'none';
+            this._importBtn.style.display = 'block';
+            this._importBtn.disabled = false;
+            this._refreshActionLabel();
+            return;
+        }
         // Phase C1: the "Currents (u, v)" pseudo-option has no matching entry
         // in `this._parameters` — resolve it to the synthetic descriptor.
         this._selectedParameter =
@@ -1085,6 +1100,8 @@ export class RemoteDataPanel {
     /** Detect whether the current selection can be streamed as gridded data. */
     _isStreamable() {
         if (!this._selectedParameter || !this._extents) return false;
+        // WMS imports a raster overlay — never streams numeric data.
+        if (this._isWmsAdapter()) return false;
         const hasLat = !!this._extents.lat;
         const hasLon = !!this._extents.lon;
         if (!hasLat || !hasLon) return false;
@@ -1092,6 +1109,11 @@ export class RemoteDataPanel {
         // currents — S-111 renderer consumes one cell per surface point.
         if (this._selectedParameter.id === CURRENTS_UV_PSEUDO_ID) return 'currents';
         return this._extents.depth ? 'volume' : 'surface';
+    }
+
+    /** @private — true when the active protocol adapter is WMS. */
+    _isWmsAdapter() {
+        return this._adapter?.name === 'WMS';
     }
 
     /**
@@ -1103,6 +1125,10 @@ export class RemoteDataPanel {
     _refreshActionLabel() {
         if (this._reaccessDataset) {
             this._importBtn.textContent = 'Apply';
+            return;
+        }
+        if (this._isWmsAdapter()) {
+            this._importBtn.textContent = 'Import Overlay';
             return;
         }
         const kind = this._isStreamable();
@@ -4528,6 +4554,12 @@ export class RemoteDataPanel {
     _importDataset() {
         if (!this._selectedDataset || !this._selectedParameter) return;
 
+        // WMS branch: raster overlay — no streaming, no value range, no .dds.
+        if (this._isWmsAdapter()) {
+            this._importWmsDataset();
+            return;
+        }
+
         // Defence-in-depth: the button is also `disabled` when this fails.
         if (!this._resolveActualRange()) {
             this._setStatus('Parameter metadata lacks value extents — enter min/max manually', 'warn');
@@ -4614,6 +4646,73 @@ export class RemoteDataPanel {
         if (this.onImport) {
             this.onImport(dataset, schema);
         }
+
+        this._setStatus(`Imported: ${dataset.name}`, 'success');
+    }
+
+    /**
+     * Import a WMS layer as a raster overlay Dataset. Bypasses the numeric
+     * stream path — no value range, no .dds/.das, no voxel allocation. The
+     * renderer (WMSOverlayRenderer) is spawned by prism-app.html's
+     * DATASET_IMPORTED handler against the active projection + viewport.
+     * @private
+     */
+    _importWmsDataset() {
+        const param = this._selectedParameter;
+        if (!param?.wmsLayer) {
+            this._setStatus('WMS layer metadata missing — cannot import', 'error');
+            return;
+        }
+        const layer = param.wmsLayer;
+        const bbox = layer.bbox || { west: -180, east: 180, south: -90, north: 90 };
+
+        const defaultStyle = (layer.styles && layer.styles[0]?.name) || '';
+        const defaultTime = layer.dimensions?.time?.default || layer.dimensions?.time?.values?.[0] || '';
+        const defaultElev = layer.dimensions?.elevation?.default || layer.dimensions?.elevation?.values?.[0] || '';
+
+        const dataset = new Dataset({
+            name: layer.title || param.id,
+            dataSpec: DataSpec.WMS_OVERLAY,
+            dataSource: {
+                type: 'wms',
+                path: param.wmsServerUrl || this._selectedServer || '',
+                format: 'wms',
+                serverUrl: param.wmsServerUrl || this._selectedServer || '',
+                layerName: param.id,
+                version: param.wmsVersion || '1.3.0',
+            },
+            dataMetadata: {
+                description: layer.abstract || '',
+                bounds: {
+                    lon: [bbox.west, bbox.east],
+                    lat: [bbox.south, bbox.north],
+                    depth: [0, 0],
+                },
+                unit: '',
+                group: 'Remote Streams',
+            },
+            wmsMetadata: {
+                serverUrl: param.wmsServerUrl || this._selectedServer || '',
+                layerName: param.id,
+                version: param.wmsVersion || '1.3.0',
+                styles: layer.styles || [],
+                dimensions: layer.dimensions || {},
+                formats: param.wmsFormats || [],
+                activeStyle: defaultStyle,
+                activeTime: defaultTime,
+                activeElevation: defaultElev,
+            },
+            visualization: {
+                visible: true,
+                projection: (typeof window !== 'undefined' && window.APP?.currentProjection) || 'planar',
+                opacity: 0.85,
+            },
+        });
+
+        log.info(`Importing WMS overlay: ${dataset.name} (layer=${param.id})`);
+
+        eventBus.emit(RemoteDataEvents.DATASET_IMPORTED, { dataset, schema: null });
+        if (this.onImport) this.onImport(dataset, null);
 
         this._setStatus(`Imported: ${dataset.name}`, 'success');
     }

@@ -214,7 +214,7 @@
             "./src/rendering/renderers/VolumeRenderer.js":"./src/rendering/renderers/VolumeRenderer.js?v=21",
             "./src/ui/tools/LassoTool.js":                "./src/ui/tools/LassoTool.js?v=42",
             "./src/rendering/renderers/DEMTileRenderer.js":"./src/rendering/renderers/DEMTileRenderer.js?v=39",
-            "./src/ui/bridges/ControlBridges.js":           "./src/ui/bridges/ControlBridges.js?v=9",
+            "./src/ui/bridges/ControlBridges.js":           "./src/ui/bridges/ControlBridges.js?v=10",
             "./src/data/loaders/TrackingDataLoader.js":     "./src/data/loaders/TrackingDataLoader.js?v=6",
             "./src/data/import/csvColumnDetect.js":         "./src/data/import/csvColumnDetect.js?v=2",
             "./src/ui/components/ColumnBindingDialog.js":    "./src/ui/components/ColumnBindingDialog.js?v=1",
@@ -241,19 +241,22 @@
             "./src/ui/components/ControlFactory.js":         "./src/ui/components/ControlFactory.js?v=3",
             "./src/ui/Formatters.js":                          "./src/ui/Formatters.js?v=2",
             "./src/project/ProjectManager.js":              "./src/project/ProjectManager.js?v=2",
-            "./src/project/Dataset.js":                     "./src/project/Dataset.js?v=7",
+            "./src/project/Dataset.js":                     "./src/project/Dataset.js?v=8",
             "./src/utils/PrismStorage.js":                  "./src/utils/PrismStorage.js?v=1",
             "./src/utils/GebcoDepth.js":                    "./src/utils/GebcoDepth.js?v=1",
             "./src/ui/TooltipManager.js":                    "./src/ui/TooltipManager.js?v=1",
             "./src/ui/TooltipDispatcher.js":                 "./src/ui/TooltipDispatcher.js?v=1",
             "./src/ui/providers/TrackingTooltipProvider.js": "./src/ui/providers/TrackingTooltipProvider.js?v=1",
             "./src/ui/providers/S111TooltipProvider.js":     "./src/ui/providers/S111TooltipProvider.js?v=2",
-            "./src/ui/panels/RemoteDataPanel.js":            "./src/ui/panels/RemoteDataPanel.js?v=27",
+            "./src/ui/panels/RemoteDataPanel.js":            "./src/ui/panels/RemoteDataPanel.js?v=28",
             "./src/data/adapters/ProtocolAdapter.js":        "./src/data/adapters/ProtocolAdapter.js?v=1",
             "./src/data/adapters/ERDDAPAdapter.js":          "./src/data/adapters/ERDDAPAdapter.js?v=2",
             "./src/data/adapters/ERDDAPCanonicalInfo.js":    "./src/data/adapters/ERDDAPCanonicalInfo.js?v=2",
             "./src/data/adapters/OPeNDAPAdapter.js":         "./src/data/adapters/OPeNDAPAdapter.js?v=1",
             "./src/data/adapters/THREDDSAdapter.js":         "./src/data/adapters/THREDDSAdapter.js?v=1",
+            "./src/data/adapters/WMSAdapter.js":             "./src/data/adapters/WMSAdapter.js?v=1",
+            "./src/data/parsers/wms/WmsCapabilitiesParser.js": "./src/data/parsers/wms/WmsCapabilitiesParser.js?v=1",
+            "./src/rendering/renderers/WMSOverlayRenderer.js": "./src/rendering/renderers/WMSOverlayRenderer.js?v=1",
             "./src/data/loaders/ERDDAPLoader.js":            "./src/data/loaders/ERDDAPLoader.js?v=2",
             "./src/data/loaders/ERDDAPStreamLoader.js":      "./src/data/loaders/ERDDAPStreamLoader.js?v=11",
             "./src/data/loaders/OPeNDAPStreamLoader.js":     "./src/data/loaders/OPeNDAPStreamLoader.js?v=1",
@@ -333,6 +336,7 @@
         import { TrackingRenderer } from './src/rendering/renderers/TrackingRenderer.js';
         import { TSRenderer } from './src/rendering/renderers/TSRenderer.js';
         import { S111Renderer } from './src/rendering/renderers/S111Renderer.js';
+        import { WMSOverlayRenderer } from './src/rendering/renderers/WMSOverlayRenderer.js';
         import { TooltipDispatcher } from './src/ui/TooltipDispatcher.js';
         import { createTrackingTooltipProvider } from './src/ui/providers/TrackingTooltipProvider.js';
         import { createS111TooltipProvider } from './src/ui/providers/S111TooltipProvider.js';
@@ -3121,8 +3125,26 @@
             log.info('Coastlines HD Dataset created:', coastlineHDDataset.id);
         }
 
+        // Per-dataset WMS overlay registry. Populated on DATASET_IMPORTED for
+        // WMS_OVERLAY datasets (below) and drained on DATASET_REMOVED. The
+        // global `APP._updateWmsOverlays` fan-out is appended to every
+        // viewport-sync path (`updateCoastlines` + `updateDEMTrackingPosition`)
+        // so GetMap re-issues are debounced per-renderer but triggered by the
+        // same cadence as the existing layer-sync chain.
+        APP._wmsOverlays = new Map();
+        APP._updateWmsOverlays = () => {
+            if (!APP._wmsOverlays || APP._wmsOverlays.size === 0) return;
+            const vp = layerSync._computeViewportScale();
+            for (const renderer of APP._wmsOverlays.values()) {
+                renderer.setViewport(vp.scaleX, vp.scaleZ, vp.lonMin, vp.lonMax, vp.latMin, vp.latMax);
+            }
+        };
+
         // Coastline + DEM + Tracking sync — delegated to shared LayerSync
-        const updateCoastlines = () => layerSync.updateCoastlines();
+        const updateCoastlines = () => {
+            layerSync.updateCoastlines();
+            APP._updateWmsOverlays();
+        };
 
         // Update mesh scale — delegated to ViewportManager
         const updateMeshScale = () => viewportManager.updateMeshScale();
@@ -3278,6 +3300,9 @@
                 if (APP.demRendererGEBCO) APP.demRendererGEBCO.setProjection(mode);
                 if (APP.demRendererVGG) APP.demRendererVGG.setProjection(mode);
                 if (APP.trackingRenderer) APP.trackingRenderer.setProjection(mode);
+                if (APP._wmsOverlays) {
+                    for (const r of APP._wmsOverlays.values()) r.setProjection(mode);
+                }
 
                 // Update projection state (BEFORE redraw so layers read the new mode)
                 APP.currentProjection = mode;
@@ -3970,7 +3995,10 @@
          * Calculate and apply position offset for DEM/Tracking renderers
          * to align with the current volume viewport
          */
-        const updateDEMTrackingPosition = () => layerSync.updateDEMTrackingPosition();
+        const updateDEMTrackingPosition = () => {
+            layerSync.updateDEMTrackingPosition();
+            APP._updateWmsOverlays();
+        };
         APP.updateDEMTrackingPosition = updateDEMTrackingPosition;
         APP.updateClippingUniforms = updateClippingUniforms;
         // APP.xToLon and APP.yToLat are set by ViewportManager constructor
@@ -4679,6 +4707,14 @@
                     log.info('Yelkouan Tracking visibility changed:', visible);
                 }
 
+                // Handle WMS_OVERLAY visibility — each WMS dataset owns a
+                // dedicated WMSOverlayRenderer tracked on APP._wmsOverlays.
+                const wmsRenderer = APP._wmsOverlays?.get(datasetId);
+                if (wmsRenderer) {
+                    wmsRenderer.setVisible(visible);
+                    log.info(`WMS overlay visibility changed (${datasetId}):`, visible);
+                }
+
                 // Handle S-111 Surface Current visibility — for BOTH the
                 // legacy IHO S-111 auto-load and streamed currents datasets
                 // (Phase C1, group 'Remote Streams'). The hierarchy-scoped
@@ -4834,6 +4870,48 @@
                 }
 
                 log.info(`Streamed currents dataset cleaned up: ${dataset?.name || datasetId}`);
+            });
+
+            // ── WMS overlay lifecycle ──────────────────────────────────────
+            // Spawn a per-dataset WMSOverlayRenderer when the RemoteDataPanel
+            // imports a WMS layer. Fan-out (viewport sync, projection flip,
+            // visibility toggle, removal) mirrors the other renderer paths
+            // above but stays self-contained — no BaseRenderer inheritance.
+            eventBus.on(RemoteDataEvents.DATASET_IMPORTED, ({ dataset }) => {
+                if (dataset?.dataSpec !== DataSpec.WMS_OVERLAY) return;
+                const wm = dataset.wmsMetadata || {};
+                const bounds = dataset.dataMetadata?.bounds || {};
+                const bbox = {
+                    west: bounds.lon?.[0] ?? -180,
+                    east: bounds.lon?.[1] ?? 180,
+                    south: bounds.lat?.[0] ?? -90,
+                    north: bounds.lat?.[1] ?? 90,
+                };
+                const renderer = new WMSOverlayRenderer(APP.scene, {
+                    serverUrl: wm.serverUrl,
+                    layerName: wm.layerName,
+                    version: wm.version || '1.3.0',
+                    bbox,
+                    formats: wm.formats || [],
+                    activeStyle: wm.activeStyle || '',
+                    activeTime: wm.activeTime || '',
+                    activeElevation: wm.activeElevation || '',
+                    opacity: Number.isFinite(dataset.visualization?.opacity) ? dataset.visualization.opacity : 0.85,
+                    projection: APP.currentProjection || 'planar',
+                });
+                APP._wmsOverlays.set(dataset.id, renderer);
+                // Kick the first viewport sync so GetMap fires immediately
+                // against the current source region (if one exists yet).
+                APP._updateWmsOverlays();
+                log.info(`WMS overlay registered: ${dataset.name} (${wm.layerName})`);
+            });
+
+            eventBus.on(ProjectEvents.DATASET_REMOVED, ({ datasetId }) => {
+                const renderer = APP._wmsOverlays?.get(datasetId);
+                if (!renderer) return;
+                renderer.dispose();
+                APP._wmsOverlays.delete(datasetId);
+                log.info(`WMS overlay disposed: ${datasetId}`);
             });
 
             // Listen for dataset render order changes (Outliner drag-and-drop)
