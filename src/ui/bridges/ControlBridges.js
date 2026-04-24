@@ -210,6 +210,31 @@ export function createWmsBridge(app, datasetId) {
 }
 
 /**
+ * Create a bridge for WFS_VECTOR datasets. Routes schema control changes
+ * (opacity, color, point size) to the per-dataset WFSVectorRenderer
+ * tracked in `app._wfsVectors`.
+ */
+export function createWfsBridge(app, datasetId) {
+    return {
+        applyValue(controlId, value) {
+            const renderer = app._wfsVectors?.get(datasetId);
+            if (!renderer) return;
+            switch (controlId) {
+                case 'opacity':
+                    renderer.setOpacity(value);
+                    break;
+                case 'wfs_color':
+                    renderer.setColor(value);
+                    break;
+                case 'wfs_point_size':
+                    renderer.setPointSize(value);
+                    break;
+            }
+        },
+    };
+}
+
+/**
  * Create a bridge for S-102/S-104 IHO surface datasets.
  * Uses gradient adapter objects on APP that mimic DEMTileRenderer's gradient API.
  */
@@ -401,6 +426,8 @@ export function createBridgeForDataset(app, dataset) {
             return createTSBridge(app, dataset.id);
         case DataSpec.WMS_OVERLAY:
             return createWmsBridge(app, dataset.id);
+        case DataSpec.WFS_VECTOR:
+            return createWfsBridge(app, dataset.id);
         default:
             return { applyValue() {} };
     }

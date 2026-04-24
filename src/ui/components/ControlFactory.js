@@ -154,6 +154,9 @@ export class ControlFactory {
             case 'vec2Slider':
                 this._buildVec2Slider(folder, id, label, options, initialValue, onChange, formatter);
                 break;
+            case 'color':
+                this._buildColor(folder, id, label, initialValue, onChange);
+                break;
             default:
                 log.warn(`Unknown control type: ${type} for ${id}`);
         }
@@ -232,6 +235,22 @@ export class ControlFactory {
     /**
      * @private
      */
+    _buildColor(folder, id, label, initialValue, onChange) {
+        // addColor expects a CSS hex string (e.g. '#ffd95a'). Schemas
+        // store numeric THREE-style 0x hex — convert both directions.
+        const toHexString = (v) => {
+            if (typeof v === 'string') return v.startsWith('#') ? v : `#${v}`;
+            const n = Number(v);
+            if (!Number.isFinite(n)) return '#ffffff';
+            return '#' + (n & 0xffffff).toString(16).padStart(6, '0');
+        };
+        folder.addColor(label, toHexString(initialValue), (hex) => {
+            const asNum = parseInt(hex.replace('#', ''), 16);
+            onChange(Number.isFinite(asNum) ? asNum : hex);
+        });
+        this._schemaControls.set(id, { type: 'color', folderId: folder.title, label });
+    }
+
     _buildVec2Slider(folder, id, label, options, initialValue, onChange, formatter) {
         const { min = -180, max = 180, step = 0.1 } = options;
         const vals = Array.isArray(initialValue) ? initialValue : [min, max];

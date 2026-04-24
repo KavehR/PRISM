@@ -16,6 +16,7 @@ import { ERDDAPAdapter } from '../../data/adapters/ERDDAPAdapter.js';
 import { OPeNDAPAdapter } from '../../data/adapters/OPeNDAPAdapter.js';
 import { THREDDSAdapter } from '../../data/adapters/THREDDSAdapter.js';
 import { WMSAdapter } from '../../data/adapters/WMSAdapter.js';
+import { WFSAdapter } from '../../data/adapters/WFSAdapter.js';
 import { ERDDAPStreamLoader, runWithConcurrency } from '../../data/loaders/ERDDAPStreamLoader.js';
 import { OPeNDAPStreamLoader } from '../../data/loaders/OPeNDAPStreamLoader.js';
 import { Dataset, DataSpec } from '../../project/Dataset.js';
@@ -38,7 +39,7 @@ const PROTOCOL_REGISTRY = [
     { id: 'opendap', label: 'OPeNDAP', factory: () => new OPeNDAPAdapter() },
     { id: 'thredds', label: 'THREDDS', factory: () => new THREDDSAdapter() },
     { id: 'wms', label: 'WMS / WMTS', factory: () => new WMSAdapter() },
-    { id: 'wfs', label: 'WFS', factory: null },
+    { id: 'wfs', label: 'WFS', factory: () => new WFSAdapter() },
     { id: 'wcs', label: 'WCS', factory: null },
     { id: 'sos', label: 'SOS', factory: null },
     { id: 'cmems', label: 'Copernicus Marine', factory: null },
@@ -809,6 +810,19 @@ export class RemoteDataPanel {
             this._refreshActionLabel();
             return;
         }
+
+        // WFS branch: same shape as WMS — the "parameter" wraps a feature
+        // type, not a numeric variable. No probe, no value-range row.
+        if (this._isWfsAdapter()) {
+            this._selectedParameter = this._parameters.find((p) => p.id === id) || null;
+            this._valueSubRange = { min: 0, max: 1 };
+            this._valueRangeContainer.innerHTML = '';
+            this._valueRangeContainer.style.display = 'none';
+            this._importBtn.style.display = 'block';
+            this._importBtn.disabled = false;
+            this._refreshActionLabel();
+            return;
+        }
         // Phase C1: the "Currents (u, v)" pseudo-option has no matching entry
         // in `this._parameters` — resolve it to the synthetic descriptor.
         this._selectedParameter =
@@ -1102,6 +1116,8 @@ export class RemoteDataPanel {
         if (!this._selectedParameter || !this._extents) return false;
         // WMS imports a raster overlay — never streams numeric data.
         if (this._isWmsAdapter()) return false;
+        // WFS imports a GeoJSON vector overlay — never streams either.
+        if (this._isWfsAdapter()) return false;
         const hasLat = !!this._extents.lat;
         const hasLon = !!this._extents.lon;
         if (!hasLat || !hasLon) return false;
@@ -1114,6 +1130,11 @@ export class RemoteDataPanel {
     /** @private — true when the active protocol adapter is WMS. */
     _isWmsAdapter() {
         return this._adapter?.name === 'WMS';
+    }
+
+    /** @private — true when the active protocol adapter is WFS. */
+    _isWfsAdapter() {
+        return this._adapter?.name === 'WFS';
     }
 
     /**
@@ -1129,6 +1150,10 @@ export class RemoteDataPanel {
         }
         if (this._isWmsAdapter()) {
             this._importBtn.textContent = 'Import Overlay';
+            return;
+        }
+        if (this._isWfsAdapter()) {
+            this._importBtn.textContent = 'Import Features';
             return;
         }
         const kind = this._isStreamable();
@@ -4560,6 +4585,13 @@ export class RemoteDataPanel {
             return;
         }
 
+        // WFS branch: vector overlay — GeoJSON feature collection, no
+        // numeric streaming. Sibling path to the WMS branch above.
+        if (this._isWfsAdapter()) {
+            this._importWfsDataset();
+            return;
+        }
+
         // Defence-in-depth: the button is also `disabled` when this fails.
         if (!this._resolveActualRange()) {
             this._setStatus('Parameter metadata lacks value extents — enter min/max manually', 'warn');
@@ -4710,6 +4742,66 @@ export class RemoteDataPanel {
         });
 
         log.info(`Importing WMS overlay: ${dataset.name} (layer=${param.id})`);
+
+        eventBus.emit(RemoteDataEvents.DATASET_IMPORTED, { dataset, schema: null });
+        if (this.onImport) this.onImport(dataset, null);
+
+        this._setStatus(`Imported: ${dataset.name}`, 'success');
+    }
+
+    /**
+     * Import a WFS feature type as a vector overlay Dataset. Sibling to
+     * `_importWmsDataset` — bypasses the numeric stream path. The
+     * WFSVectorRenderer is spawned by prism-app.html's DATASET_IMPORTED
+     * handler and triggers the initial GetFeature fetch itself.
+     * @private
+     */
+    _importWfsDataset() {
+        const param = this._selectedParameter;
+        if (!param?.wfsFeatureType) {
+            this._setStatus('WFS feature type metadata missing — cannot import', 'error');
+            return;
+        }
+        const ft = param.wfsFeatureType;
+        const bbox = ft.bbox || { west: -180, east: 180, south: -90, north: 90 };
+
+        const dataset = new Dataset({
+            name: ft.title || param.id,
+            dataSpec: DataSpec.WFS_VECTOR,
+            dataSource: {
+                type: 'wfs',
+                path: param.wfsServerUrl || this._selectedServer || '',
+                format: 'wfs',
+                serverUrl: param.wfsServerUrl || this._selectedServer || '',
+                typeName: param.id,
+                version: param.wfsVersion || '2.0.0',
+            },
+            dataMetadata: {
+                description: ft.abstract || '',
+                bounds: {
+                    lon: [bbox.west, bbox.east],
+                    lat: [bbox.south, bbox.north],
+                    depth: [0, 0],
+                },
+                unit: '',
+                group: 'Remote Streams',
+            },
+            wfsMetadata: {
+                serverUrl: param.wfsServerUrl || this._selectedServer || '',
+                typeName: param.id,
+                version: param.wfsVersion || '2.0.0',
+                outputFormats: param.wfsOutputFormats || [],
+                featureCount: 0,
+                truncated: false,
+            },
+            visualization: {
+                visible: true,
+                projection: (typeof window !== 'undefined' && window.APP?.currentProjection) || 'planar',
+                opacity: 0.85,
+            },
+        });
+
+        log.info(`Importing WFS overlay: ${dataset.name} (typeName=${param.id})`);
 
         eventBus.emit(RemoteDataEvents.DATASET_IMPORTED, { dataset, schema: null });
         if (this.onImport) this.onImport(dataset, null);

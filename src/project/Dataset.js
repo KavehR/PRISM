@@ -26,6 +26,7 @@ export const DataSpec = {
     S104_WATER_LEVEL: 'S-104 Water Level', // IHO S-104 tidal water level
     TS_WATER_COLUMN: 'TS Water Column', // Time-series water column (4D DVR)
     WMS_OVERLAY: 'WMS Overlay', // OGC WMS raster overlay (pre-rendered GetMap tile)
+    WFS_VECTOR: 'WFS Vector', // OGC WFS vector overlay (points/lines/polygons from GeoJSON)
     OVERLAY_2D: '2D Overlay', // Generic 2D overlay (future)
 };
 
@@ -200,6 +201,22 @@ export class Dataset {
             activeTime: '',
             activeElevation: '',
             ...options.wmsMetadata,
+        };
+
+        // WFS vector metadata (for WFS_VECTOR type). GeoJSON is fetched
+        // once at import-time by the renderer; `color` / `pointSize` are
+        // cosmetic only. `outputFormats` is a snapshot of the server's
+        // advertised GetFeature outputFormat list.
+        this.wfsMetadata = {
+            serverUrl: '',
+            typeName: '',
+            version: '2.0.0',
+            outputFormats: [],
+            featureCount: 0,
+            truncated: false,
+            color: 0xffd95a,
+            pointSize: 6,
+            ...options.wfsMetadata,
         };
 
         // Comparison settings for curtain comparison
@@ -400,6 +417,20 @@ export class Dataset {
                     supportsTimeline: hasTime,
                 };
             }
+            case DataSpec.WFS_VECTOR:
+                return {
+                    renderModes: [{ value: 'vector', label: 'Vector Overlay' }],
+                    projections: [
+                        { value: 'planar', label: 'Planar' },
+                        { value: 'spherical', label: 'Spherical' },
+                    ],
+                    supportsClipping: false,
+                    supportsLasso: false,
+                    supportsTrilinear: false,
+                    supportsLighting: false,
+                    supportsOpacity: true,
+                    supportsColor: true,
+                };
             case DataSpec.OVERLAY_2D:
                 return {
                     renderModes: [],
@@ -780,6 +811,40 @@ export class Dataset {
                         options: { min: 0, max: 1, step: 0.01, unit: '%' },
                         lockable: true,
                         default: 1.0,
+                    },
+                ];
+
+            case DataSpec.WFS_VECTOR:
+                return [
+                    {
+                        id: 'opacity',
+                        label: 'Opacity',
+                        type: 'slider',
+                        group: 'Rendering',
+                        valueKey: 'visualization.opacity',
+                        options: { min: 0, max: 1, step: 0.01, unit: '%' },
+                        lockable: true,
+                        default: 0.85,
+                    },
+                    {
+                        id: 'wfs_color',
+                        label: 'Color',
+                        type: 'color',
+                        group: 'Rendering',
+                        valueKey: 'wfsMetadata.color',
+                        options: {},
+                        lockable: true,
+                        default: 0xffd95a,
+                    },
+                    {
+                        id: 'wfs_point_size',
+                        label: 'Point Size',
+                        type: 'slider',
+                        group: 'Rendering',
+                        valueKey: 'wfsMetadata.pointSize',
+                        options: { min: 1, max: 30, step: 1, unit: 'px' },
+                        lockable: true,
+                        default: 6,
                     },
                 ];
 

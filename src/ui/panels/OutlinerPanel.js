@@ -648,6 +648,8 @@ export class OutlinerPanel {
                     return 'dataspec-overlay';
                 } else if (node.data.dataSpec === DataSpec.WMS_OVERLAY) {
                     return 'dataspec-overlay';
+                } else if (node.data.dataSpec === DataSpec.WFS_VECTOR) {
+                    return 'dataspec-overlay';
                 }
                 return 'dataspec-default';
             },
