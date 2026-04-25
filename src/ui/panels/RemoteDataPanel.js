@@ -1090,7 +1090,7 @@ export class RemoteDataPanel {
         // a user-initiated stream, so we prefer a 2-3 s failure that falls
         // through to the heuristic over the default 60 s exponential-backoff
         // loop in `_fetchWithRetry`.
-        const loader = _createStreamLoader(this._adapter, { maxRetries: 1, backoffBaseMs: 1000 });
+        const loader = _createStreamLoader(this._adapter, this._loaderOptions({ maxRetries: 1, backoffBaseMs: 1000 }));
         this._probeLoader = loader;
 
         // Representative time: midpoint of the dataset's time axis, or the
@@ -1191,6 +1191,24 @@ export class RemoteDataPanel {
         // currents — S-111 renderer consumes one cell per surface point.
         if (this._selectedParameter.id === CURRENTS_UV_PSEUDO_ID) return 'currents';
         return this._extents.depth ? 'volume' : 'surface';
+    }
+
+    /**
+     * Build the loader-options bag from the panel's current canonical info.
+     * Time-axis epoch + unit anchors (parsed by DASParser from CF time-units
+     * strings) are forwarded so the loader can convert raw numeric time
+     * values to Unix ms — without them, HYCOM-style "hours since 2000-01-01"
+     * coordinates collapse to 1970 and break both the time-density graph
+     * and `_resolveTimeIndex`. Caller-supplied options merge on top.
+     * @private
+     */
+    _loaderOptions(extra = {}) {
+        const t = this._canonicalInfo?.axes?.time;
+        const opts = { ...extra };
+        if (t && Number.isFinite(t.timeEpochMs) && Number.isFinite(t.timeUnitMs)) {
+            opts.timeAxis = { timeEpochMs: t.timeEpochMs, timeUnitMs: t.timeUnitMs };
+        }
+        return opts;
     }
 
     /** @private — true when the active protocol adapter is WMS. */
@@ -2127,10 +2145,13 @@ export class RemoteDataPanel {
 
         let timestamps;
         try {
-            const loader = _createStreamLoader(this._adapter);
+            const loader = _createStreamLoader(this._adapter, this._loaderOptions());
             this._timeCoordLoader = loader;
-            const raw = await loader.fetchCoordinate(serverUrl, datasetId, 'time');
-            timestamps = raw.map((v) => new Date(v).getTime()).filter(Number.isFinite);
+            // Use the loader's own time-aware normalizer so DAP2 axes carrying
+            // raw "hours since 2000-01-01" (HYCOM, plain THREDDS) come back as
+            // proper Unix milliseconds — naive `new Date(rawNum)` would
+            // collapse them all to 1970.
+            timestamps = await loader.fetchTimestamps(serverUrl, datasetId);
         } catch (err) {
             if (err.name === 'AbortError') return; // cascade reset; stay silent
             log.warn('Time coordinate fetch failed:', err.message);
@@ -2623,7 +2644,7 @@ export class RemoteDataPanel {
         const lon = ev.lon || this._extents.lon;
         const depth = ev.depth || this._extents.depth;
 
-        const loader = _createStreamLoader(this._adapter);
+        const loader = _createStreamLoader(this._adapter, this._loaderOptions());
         this._streamLoader = loader;
 
         try {
@@ -2933,7 +2954,7 @@ export class RemoteDataPanel {
         const uName = this._currentsPair.u.id;
         const vName = this._currentsPair.v.id;
 
-        const loader = _createStreamLoader(this._adapter);
+        const loader = _createStreamLoader(this._adapter, this._loaderOptions());
         this._streamLoader = loader;
 
         try {
@@ -3545,12 +3566,13 @@ export class RemoteDataPanel {
             return [{ iso: startISO, ms: startMs }];
         }
 
-        // Multi-frame: enumerate native timestamps in range.
+        // Multi-frame: enumerate native timestamps in range. Reuse the cached
+        // density-graph timestamps when available; otherwise fetch via the
+        // loader's normalizer so DAP2 raw values get the CF-units conversion.
         let timestamps = this._timeDensity?.timestamps;
         if (!timestamps?.length) {
             try {
-                const raw = await loader.fetchCoordinate(serverUrl, datasetId, 'time');
-                timestamps = raw.map((v) => new Date(v).getTime()).filter(Number.isFinite);
+                timestamps = await loader.fetchTimestamps(serverUrl, datasetId);
             } catch (err) {
                 log.warn('Time coordinate fetch failed mid-stream — falling back to single frame', err);
                 return [{ iso: startISO, ms: startMs }];

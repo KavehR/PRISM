@@ -262,6 +262,32 @@ export class ERDDAPStreamLoader {
         return rows.map((r) => (typeof r[0] === 'string' ? r[0] : Number(r[0])));
     }
 
+    /**
+     * Fetch the time coordinate as Unix milliseconds. Mirrors the
+     * `OPeNDAPStreamLoader.fetchTimestamps` contract so the panel can call
+     * the same method against either protocol. ERDDAP serves time as ISO
+     * strings (string branch) or seconds-since-epoch numerics (heuristic);
+     * neither path needs a CF-units anchor.
+     *
+     * @returns {Promise<number[]>} Unix ms timestamps
+     */
+    async fetchTimestamps(serverUrl, datasetId) {
+        const raw = await this.fetchCoordinate(serverUrl, datasetId, 'time');
+        if (!Array.isArray(raw) || raw.length === 0) return [];
+
+        if (typeof raw[0] === 'string') {
+            return raw.map((v) => Date.parse(v)).filter(Number.isFinite);
+        }
+
+        return raw
+            .map((v) => {
+                const n = Number(v);
+                if (!Number.isFinite(n)) return NaN;
+                return Math.abs(n) > 1e12 ? n : n * 1000;
+            })
+            .filter(Number.isFinite);
+    }
+
     // ───────────────────────────────────────────────────────────────────
     // URL construction
     // ───────────────────────────────────────────────────────────────────

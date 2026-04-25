@@ -74,8 +74,21 @@ export class OPeNDAPStreamLoader {
         this.requestDelayMs = options.requestDelayMs ?? DEFAULT_REQUEST_DELAY_MS;
         this.maxRetries = options.maxRetries ?? DEFAULT_MAX_RETRIES;
         this.backoffBaseMs = options.backoffBaseMs ?? DEFAULT_BACKOFF_BASE_MS;
+        // CF time-axis anchor `{timeEpochMs, timeUnitMs}` from DASParser.
+        // When present, `fetchTimestamps` and `_resolveTimeIndex` use it
+        // to convert raw axis values (e.g. HYCOM's "hours since 2000-01-01")
+        // to Unix milliseconds. Without it, numeric axes fall back to a
+        // legacy heuristic that treats large numbers as ms and small as s.
+        this._timeAxis = options.timeAxis || null;
         this._abortController = null;
         this._coordCache = new Map(); // `${datasetUrl}|${dim}` → Array
+    }
+
+    /** Update the time-axis anchor after construction (e.g. when the panel
+     *  finishes canonical-info enrichment). Stored separately from constructor
+     *  so the same loader instance can be reused across operations. */
+    setTimeAxis(timeAxis) {
+        this._timeAxis = timeAxis || null;
     }
 
     abort() {
@@ -509,14 +522,9 @@ export class OPeNDAPStreamLoader {
             return 0;
         }
         if (!timeCoord?.length) return 0;
-        // The coord values may be raw numbers in CF-convention time units; we
-        // can't decode them without the units string, so the caller is
-        // expected to either (a) pass timeISO already matching the native
-        // axis value form, or (b) rely on a numeric-index lookup. If a
-        // timeCoord entry looks ISO-ish (string parseable as Date), treat it
-        // as a Date; otherwise treat it as a numeric index directly.
-        const first = timeCoord[0];
-        if (typeof first === 'string') {
+
+        // String axis (ISO timestamps) — direct date parse.
+        if (typeof timeCoord[0] === 'string') {
             let best = 0;
             let bestDelta = Infinity;
             for (let i = 0; i < timeCoord.length; i++) {
@@ -527,10 +535,65 @@ export class OPeNDAPStreamLoader {
             }
             return best;
         }
-        // Numeric axis with no units — caller might have passed a literal
-        // index in timeISO. Try parseInt; fall back to 0.
+
+        // Numeric axis with CF-units anchor — convert each value to Unix ms
+        // and find nearest. Without an anchor we'd be matching apples (user's
+        // ISO timestamp) to oranges (raw "hours since 2000-01-01" etc.) and
+        // index 0 would always win.
+        const ta = this._timeAxis;
+        if (ta && Number.isFinite(ta.timeEpochMs) && Number.isFinite(ta.timeUnitMs)) {
+            let best = 0;
+            let bestDelta = Infinity;
+            for (let i = 0; i < timeCoord.length; i++) {
+                const t = ta.timeEpochMs + Number(timeCoord[i]) * ta.timeUnitMs;
+                if (!Number.isFinite(t)) continue;
+                const d = Math.abs(t - ts);
+                if (d < bestDelta) { bestDelta = d; best = i; }
+            }
+            return best;
+        }
+
+        // Numeric axis with no anchor — treat the input as a literal index
+        // (legacy escape hatch). `parseInt('2019-01-20')` happens to return
+        // 2019, which is unlikely to be valid; safer to return 0.
         const asIdx = parseInt(timeISO, 10);
         return Number.isFinite(asIdx) && asIdx >= 0 && asIdx < timeCoord.length ? asIdx : 0;
+    }
+
+    /**
+     * Fetch the time coordinate as Unix milliseconds. Normalizes across
+     * server flavours so the panel doesn't have to:
+     *   - String values (ISO timestamps from ERDDAP-style servers) → Date.parse
+     *   - Numeric values + CF-units anchor (DAP2 / HYCOM style)     → epoch + raw × unit
+     *   - Numeric values, no anchor                                  → seconds-or-ms heuristic
+     *
+     * @returns {Promise<number[]>} sorted Unix ms timestamps
+     */
+    async fetchTimestamps(serverUrl, datasetId) {
+        const raw = await this.fetchCoordinate(serverUrl, datasetId, 'time');
+        if (!Array.isArray(raw) || raw.length === 0) return [];
+
+        if (typeof raw[0] === 'string') {
+            return raw.map((v) => Date.parse(v)).filter(Number.isFinite);
+        }
+
+        const ta = this._timeAxis;
+        if (ta && Number.isFinite(ta.timeEpochMs) && Number.isFinite(ta.timeUnitMs)) {
+            const out = [];
+            for (let i = 0; i < raw.length; i++) {
+                const ms = ta.timeEpochMs + Number(raw[i]) * ta.timeUnitMs;
+                if (Number.isFinite(ms)) out.push(ms);
+            }
+            return out;
+        }
+
+        return raw
+            .map((v) => {
+                const n = Number(v);
+                if (!Number.isFinite(n)) return NaN;
+                return Math.abs(n) > 1e12 ? n : n * 1000;
+            })
+            .filter(Number.isFinite);
     }
 
     async _fetchText(url) {
