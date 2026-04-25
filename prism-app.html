@@ -285,7 +285,7 @@
             "./src/rendering/renderers/S111ParticleLayer3D.js": "./src/rendering/renderers/S111ParticleLayer3D.js?v=6",
             "./src/rendering/renderers/CoastlineRenderer.js":       "./src/rendering/renderers/CoastlineRenderer.js?v=2",
             "./src/rendering/renderers/CoastlineTileRenderer.js":   "./src/rendering/renderers/CoastlineTileRenderer.js?v=2",
-            "./src/ui/components/MenuBar.js":                  "./src/ui/components/MenuBar.js?v=2"
+            "./src/ui/components/MenuBar.js":                  "./src/ui/components/MenuBar.js?v=3"
         }
     }
     </script>
@@ -622,16 +622,45 @@
         //
         //   'minimal' (DEFAULT): Coastlines + GEBCO_2024 + UU-P07 only.
         //     Everything else is loadable on-demand via the Examples menu.
+        //   'bare': Coastlines + GEBCO_2024 only — even UU-P07 skipped.
+        //     Use for scenarios that don't need a baseline volume (e.g.
+        //     the HYCOM uv3z currents example). Auto-selected when the
+        //     scenario param is set; explicit via ?autoload=bare.
         //   'full': Full auto-load — matches the pre-S8.1 behaviour. Use
         //     for broad Playwright coverage (pass ?autoload=full).
         //   'none': Skip every auto-load (existing `?autoload=false` path).
         const _urlParamsAutoload = new URLSearchParams(window.location.search);
         const _autoloadRaw = _urlParamsAutoload.get('autoload');
+        // Scenario param: `?example=<key>` boots into a named example. Each
+        // example registers a `run(APP)` async function that drives panel
+        // state programmatically post-init. Boot defaults to 'bare' for
+        // scenario URLs so the heavy datasets don't compete for the slot
+        // pool the example wants to use. Explicit `?autoload=...` overrides.
+        const _exampleKey = _urlParamsAutoload.get('example') || null;
         const AUTOLOAD_MODE =
             _autoloadRaw === 'full' ? 'full' :
             (_autoloadRaw === 'false' || _autoloadRaw === 'none') ? 'none' :
+            _autoloadRaw === 'bare' ? 'bare' :
+            _autoloadRaw === 'minimal' ? 'minimal' :
+            _exampleKey ? 'bare' :
             'minimal';
         APP.autoloadMode = AUTOLOAD_MODE;
+        APP.exampleKey = _exampleKey;
+
+        // Examples registry — keyed lazy importers. Each example module
+        // exports an async `run(APP)` that drives panel state for a
+        // specific debug scenario / tutorial. New entries: add the import
+        // here AND a MenuBar item in `src/ui/components/MenuBar.js`. Keep
+        // the key URL-safe (lowercase, dashes).
+        const EXAMPLE_LOADERS = {
+            'hycom-uv3z': () => import('./src/ui/examples/HycomUv3zExample.js'),
+        };
+        async function loadExample(key) {
+            const importer = EXAMPLE_LOADERS[key];
+            if (!importer) throw new Error(`Unknown example key: ${key}`);
+            return importer();
+        }
+        APP.loadExample = loadExample;
 
         // Fixture-replay switch: ?fixture=<key> replays recorded ERDDAP
         // responses from data/fixtures/<key>/ without touching the network.
@@ -766,8 +795,14 @@
                     } catch (e) { log.warn('autoload.json not found, using defaults'); }
                     APP._autoloadCfg = _autoloadCfg;
 
-                    if (_autoloadCfg.volume?.enabled !== false) {
+                    // Volume (UU-P07) — minimal + full only. Bare boots
+                    // without it so scenario examples don't share the volume
+                    // slot pool with a baseline dataset that's irrelevant
+                    // to the bug they target.
+                    if (AUTOLOAD_MODE !== 'bare' && _autoloadCfg.volume?.enabled !== false) {
                         await autoLoadTestData(_autoloadCfg.volume?.path);
+                    } else if (AUTOLOAD_MODE === 'bare') {
+                        log.info('AUTOLOAD_MODE=bare: UU-P07 skipped (scenario boot)');
                     }
                     if (AUTOLOAD_MODE === 'full') {
                         if (_autoloadCfg.iho?.enabled !== false) {
@@ -778,10 +813,34 @@
                             await tsRenderer.autoLoad(_autoloadCfg.tropicalSignals);
                         }
                     } else {
-                        log.info('AUTOLOAD_MODE=minimal: IHO + TS skipped (Examples menu to load on demand)');
+                        log.info(`AUTOLOAD_MODE=${AUTOLOAD_MODE}: IHO + TS skipped (Examples menu to load on demand)`);
                     }
                 } else {
                     log.info('Auto-load disabled via ?autoload=none|false');
+                }
+
+                // Scenario dispatch: `?example=<key>` boots into a named
+                // example that programmatically sets up panel state for a
+                // specific debug repro / tutorial. Lazy-imported so the
+                // examples bundle doesn't ride in the main page weight.
+                if (_exampleKey) {
+                    try {
+                        log.info(`Booting example: ${_exampleKey}`);
+                        const example = await loadExample(_exampleKey);
+                        if (example?.run) {
+                            // Defer one frame so the splash hides cleanly
+                            // before the example takes over UI focus.
+                            await new Promise((r) => setTimeout(r, 50));
+                            await example.run(APP);
+                        }
+                    } catch (err) {
+                        log.error(`Example "${_exampleKey}" failed:`, err);
+                        PrismDialog.show({
+                            title: 'Example Failed',
+                            message: `Could not run example "${_exampleKey}".\n\n${err.message}`,
+                            level: 'error',
+                        });
+                    }
                 }
 
                 // Reveal GEBCO_2024 DEM once autoload has settled. Flipping
@@ -3723,6 +3782,14 @@
                     } else {
                         log.warn('loadAllDatasetTypes not wired yet');
                     }
+                    break;
+
+                case 'examples:hycom-uv3z':
+                    // Permalink reload into the bare scenario boot. Cleaner
+                    // than mutating live state — the example's setup script
+                    // runs against a known-empty slate so its assumptions
+                    // about extents / time / volume slots stay deterministic.
+                    window.location.href = window.location.pathname + '?example=hycom-uv3z';
                     break;
 
                 default:

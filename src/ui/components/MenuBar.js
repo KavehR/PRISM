@@ -128,12 +128,19 @@ export const DEFAULT_MENUS = {
             { id: 'window-reset', label: 'Reset Layout', action: 'window:reset-layout' },
         ],
     },
-    // Examples menu (S8.1): between Windows and About. Triggers the full
-    // dataset-group hydration on demand — minimal boot + opt-in expansion.
+    // Examples menu (S8.1): between Windows and About. "All dataset types"
+    // hydrates the full pre-S8.1 boot on demand. Below it, scenario
+    // examples — each one a bug-repro that's been promoted into a
+    // permanent tutorial entry. Click navigates to `?example=<key>` for a
+    // clean bare boot. New scenarios append in chronological commit order.
     examples: {
         id: 'examples',
         label: 'Examples',
-        items: [{ id: 'examples-all-datasets', label: 'All dataset types', action: 'examples:all-datasets' }],
+        items: [
+            { id: 'examples-all-datasets', label: 'All dataset types', action: 'examples:all-datasets' },
+            { type: 'separator' },
+            { id: 'examples-hycom-uv3z', label: 'HYCOM uv3z currents', action: 'examples:hycom-uv3z' },
+        ],
     },
     about: {
         id: 'about',
