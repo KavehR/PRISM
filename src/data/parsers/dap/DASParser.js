@@ -35,13 +35,22 @@ const log = createLogger('DASParser');
 /**
  * Parse a DAS document and return canonical-info-shaped metadata.
  *
+ * Axis classification and range derivation are independent concerns: the
+ * parser always emits an axis entry for any classified coordinate variable
+ * (so downstream adapters know what axes exist) but leaves `actual_range`
+ * / `storageOrder` / `ascending` as `null` when the DAS doesn't carry an
+ * `actual_range` attribute. ERDDAP-served DAP2 carries it; bare DAP2
+ * (HYCOM, plain THREDDS, Hyrax) typically doesn't, in which case the
+ * adapter is expected to enrich the axis records via coord-vector
+ * endpoint fetches before the panel reads them.
+ *
  * @param {string} text
  * @returns {{
  *   axes: Record<'lat'|'lon'|'depth'|'time', {
  *       name: string,
- *       actual_range: [number, number],
- *       storageOrder: [number, number],
- *       ascending: boolean,
+ *       actual_range: [number, number] | null,
+ *       storageOrder: [number, number] | null,
+ *       ascending: boolean | null,
  *       units: string|null,
  *       timeEpochMs?: number,
  *       timeUnitMs?: number,
@@ -94,23 +103,30 @@ export function parseDAS(text) {
         v[attr.name] = attr.value;
     }
 
-    // Classify variables as axes and derive storage-order / ascending flag
-    // from the raw `actual_range` tuple (before sorting).
+    // Classify variables as axes. Range information is derived from the
+    // `actual_range` tuple when present; otherwise the entry is emitted
+    // with null ranges and the adapter enriches it via coord-vector
+    // endpoint fetches. Splitting "is this an axis?" from "what's its
+    // range?" lets callers see the topology even when the server omits
+    // `actual_range` (HYCOM, most plain THREDDS deployments).
     for (const [name, attrs] of Object.entries(result.variables)) {
         const axis = classifyAxis(name, attrs);
         if (!axis) continue;
+
+        const units = typeof attrs.units === 'string' ? attrs.units : null;
+        const entry = { name, actual_range: null, storageOrder: null, ascending: null, units };
+
         const raw = attrs.actual_range;
-        if (!Array.isArray(raw) || raw.length < 2) continue;
-        const a = Number(raw[0]);
-        const b = Number(raw[1]);
-        if (!Number.isFinite(a) || !Number.isFinite(b)) continue;
-        const entry = {
-            name,
-            actual_range: [Math.min(a, b), Math.max(a, b)],
-            storageOrder: [a, b],
-            ascending: a <= b,
-            units: typeof attrs.units === 'string' ? attrs.units : null,
-        };
+        if (Array.isArray(raw) && raw.length >= 2) {
+            const a = Number(raw[0]);
+            const b = Number(raw[1]);
+            if (Number.isFinite(a) && Number.isFinite(b)) {
+                entry.actual_range = [Math.min(a, b), Math.max(a, b)];
+                entry.storageOrder = [a, b];
+                entry.ascending = a <= b;
+            }
+        }
+
         if (axis === 'time' && entry.units) {
             const ep = parseTimeUnits(entry.units);
             if (ep) {
@@ -118,13 +134,23 @@ export function parseDAS(text) {
                 entry.timeUnitMs = ep.unitMs;
             }
         }
+
         result.axes[axis] = entry;
     }
 
-    if (Object.keys(result.axes).length === 0 && Object.keys(result.variables).length > 0) {
+    const totalAxes = Object.keys(result.axes).length;
+    const totalVars = Object.keys(result.variables).length;
+    const rangeless = Object.values(result.axes).filter((a) => a.actual_range == null);
+
+    if (totalAxes === 0 && totalVars > 0) {
         log.warn(
-            `DAS parse yielded 0 coordinate axes from ${Object.keys(result.variables).length} variables — ` +
+            `DAS parse classified 0 coordinate axes from ${totalVars} variables — ` +
                 `downstream extents will use .dds dimension sizes only`,
+        );
+    } else if (rangeless.length > 0) {
+        log.info(
+            `DAS parse: ${totalAxes} axes classified, ${rangeless.length} need range enrichment ` +
+                `(${rangeless.map((a) => a.name).join(', ')}) — adapter will fetch endpoint coord values`,
         );
     }
 

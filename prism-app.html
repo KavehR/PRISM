@@ -249,11 +249,11 @@
             "./src/ui/providers/TrackingTooltipProvider.js": "./src/ui/providers/TrackingTooltipProvider.js?v=1",
             "./src/ui/providers/S111TooltipProvider.js":     "./src/ui/providers/S111TooltipProvider.js?v=2",
             "./src/ui/providers/SOSTooltipProvider.js":      "./src/ui/providers/SOSTooltipProvider.js?v=1",
-            "./src/ui/panels/RemoteDataPanel.js":            "./src/ui/panels/RemoteDataPanel.js?v=32",
+            "./src/ui/panels/RemoteDataPanel.js":            "./src/ui/panels/RemoteDataPanel.js?v=34",
             "./src/data/adapters/ProtocolAdapter.js":        "./src/data/adapters/ProtocolAdapter.js?v=1",
             "./src/data/adapters/ERDDAPAdapter.js":          "./src/data/adapters/ERDDAPAdapter.js?v=2",
             "./src/data/adapters/ERDDAPCanonicalInfo.js":    "./src/data/adapters/ERDDAPCanonicalInfo.js?v=2",
-            "./src/data/adapters/OPeNDAPAdapter.js":         "./src/data/adapters/OPeNDAPAdapter.js?v=1",
+            "./src/data/adapters/OPeNDAPAdapter.js":         "./src/data/adapters/OPeNDAPAdapter.js?v=2",
             "./src/data/adapters/THREDDSAdapter.js":         "./src/data/adapters/THREDDSAdapter.js?v=1",
             "./src/data/adapters/WMSAdapter.js":             "./src/data/adapters/WMSAdapter.js?v=1",
             "./src/data/adapters/WFSAdapter.js":             "./src/data/adapters/WFSAdapter.js?v=1",
@@ -277,7 +277,7 @@
             "./src/data/loaders/ERDDAPStreamLoader.js":      "./src/data/loaders/ERDDAPStreamLoader.js?v=11",
             "./src/data/loaders/OPeNDAPStreamLoader.js":     "./src/data/loaders/OPeNDAPStreamLoader.js?v=1",
             "./src/data/parsers/dap/DDSParser.js":           "./src/data/parsers/dap/DDSParser.js?v=1",
-            "./src/data/parsers/dap/DASParser.js":           "./src/data/parsers/dap/DASParser.js?v=1",
+            "./src/data/parsers/dap/DASParser.js":           "./src/data/parsers/dap/DASParser.js?v=2",
             "./src/data/parsers/thredds/ThreddsCatalogParser.js": "./src/data/parsers/thredds/ThreddsCatalogParser.js?v=1",
             "./src/data/cache/ERDDAPResponseCache.js":       "./src/data/cache/ERDDAPResponseCache.js?v=1",
             "./src/rendering/renderers/S111Renderer.js":        "./src/rendering/renderers/S111Renderer.js?v=10",
@@ -4524,13 +4524,32 @@
                 // VolumeRenderer. First activation registers the slot;
                 // subsequent activations just refresh textures and rebind
                 // the active-slot pointers.
+                //
+                // Defence-in-depth: a VOLUMETRIC_3D dataset without depth
+                // bounds previously fell back to UU-P07's hardcoded
+                // {topM:5000, bottomM:-2_815_000} altBounds — silently
+                // stamping Spakman's geometry onto whatever broken import
+                // produced the bounds-less Dataset (e.g. the OPeNDAP
+                // currents bug fixed in DASParser axis enrichment). Refuse
+                // to register the slot rather than render an empty blue
+                // volume on top of an unrelated layer. The dataset stays
+                // in projectManager (Outliner row visible) but renders
+                // nothing — user can delete it cleanly.
                 const slots = APP.volumeRenderer._datasetSlots;
                 if (slots && !slots.has(dataset.id)) {
                     const depth = dataset.dataMetadata?.bounds?.depth;
-                    const altBounds = Array.isArray(depth) && depth.length === 2
-                        && Number.isFinite(depth[0]) && Number.isFinite(depth[1])
-                        ? { topM: depth[0], bottomM: depth[1] }
-                        : { topM: 5000, bottomM: -2_815_000 };
+                    const hasValidDepthBounds = Array.isArray(depth) && depth.length === 2
+                        && Number.isFinite(depth[0]) && Number.isFinite(depth[1]);
+                    if (!hasValidDepthBounds) {
+                        log.error(
+                            `Refusing to register volume slot for "${dataset.name}" (${dataset.id}): ` +
+                            `dataMetadata.bounds.depth is missing or invalid. This usually means an ` +
+                            `OPeNDAP/ERDDAP import emitted a half-formed VOLUMETRIC_3D dataset. ` +
+                            `Remove the dataset from the Outliner.`
+                        );
+                        return;
+                    }
+                    const altBounds = { topM: depth[0], bottomM: depth[1] };
                     APP.volumeRenderer.registerDataset(dataset.id, {
                         altBounds,
                         planarTex: planarTex || undefined,

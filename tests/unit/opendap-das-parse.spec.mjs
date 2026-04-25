@@ -104,15 +104,81 @@ test.describe('DASParser — DAP2 DAS parsing', () => {
         expect(parsed.global.summary).toBe('A dataset with "embedded" quotes.');
     });
 
-    test('variables with no actual_range produce no axis entry', async ({ page }) => {
+    test('classified axes without actual_range still emit an entry with null ranges', async ({ page }) => {
+        // HYCOM and most plain THREDDS deployments serve coord vars with
+        // axis/standard_name attributes but no actual_range. The parser
+        // must still classify them — the adapter enriches ranges via
+        // .ascii endpoint fetches before the panel reads them.
         const das = `Attributes {
     lat {
+        String long_name "Latitude";
+        String standard_name "latitude";
         String units "degrees_north";
+        String axis "Y";
+    }
+    lon {
+        String long_name "Longitude";
+        String units "degrees_east";
+        String axis "X";
+    }
+    depth {
+        String standard_name "depth";
+        String units "m";
+        String axis "Z";
+        String positive "down";
+    }
+    time {
+        String long_name "Valid Time";
+        String units "hours since 2000-01-01 00:00:00";
+        String axis "T";
     }
 }`;
         const parsed = await parseText(page, das);
-        expect(parsed.variables.lat).toBeDefined();
-        expect(parsed.axes.lat).toBeUndefined();
+        expect(parsed.axes.lat).toBeDefined();
+        expect(parsed.axes.lat.name).toBe('lat');
+        expect(parsed.axes.lat.actual_range).toBeNull();
+        expect(parsed.axes.lat.storageOrder).toBeNull();
+        expect(parsed.axes.lat.ascending).toBeNull();
+        expect(parsed.axes.lat.units).toBe('degrees_north');
+
+        expect(parsed.axes.lon.actual_range).toBeNull();
+        expect(parsed.axes.depth.actual_range).toBeNull();
+
+        // Time axis still parses CF units even when range is null.
+        expect(parsed.axes.time.actual_range).toBeNull();
+        expect(parsed.axes.time.units).toBe('hours since 2000-01-01 00:00:00');
+        expect(parsed.axes.time.timeUnitMs).toBe(3600 * 1000);
+        expect(Number.isFinite(parsed.axes.time.timeEpochMs)).toBe(true);
+    });
+
+    test("mixed: some axes have actual_range, others don't", async ({ page }) => {
+        const das = `Attributes {
+    lat {
+        String units "degrees_north";
+        Float64 actual_range -89.0, 89.0;
+    }
+    lon {
+        String units "degrees_east";
+    }
+}`;
+        const parsed = await parseText(page, das);
+        expect(parsed.axes.lat.actual_range).toEqual([-89, 89]);
+        expect(parsed.axes.lat.ascending).toBe(true);
+        expect(parsed.axes.lon.actual_range).toBeNull();
+        expect(parsed.axes.lon.ascending).toBeNull();
+    });
+
+    test('non-coordinate variables (sst, etc.) never emit axis entries', async ({ page }) => {
+        const das = `Attributes {
+    sst {
+        String units "degC";
+        String long_name "Sea Surface Temperature";
+    }
+}`;
+        const parsed = await parseText(page, das);
+        expect(parsed.variables.sst).toBeDefined();
+        expect(parsed.axes.sst).toBeUndefined();
+        expect(Object.keys(parsed.axes)).toHaveLength(0);
     });
 
     test('parseTimeUnits handles common CF forms', async ({ page }) => {

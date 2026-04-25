@@ -706,14 +706,22 @@ export class RemoteDataPanel {
         if (canonical.axes.depth) {
             out.depth = { min: canonical.axes.depth.actual_range[0], max: canonical.axes.depth.actual_range[1] };
         }
-        if (canonical.axes.time) {
+        if (canonical.axes.time && Array.isArray(canonical.axes.time.actual_range)) {
             const t = canonical.axes.time;
-            // Time comes back as "seconds since epoch" by convention; convert to ISO.
+            // Prefer the CF time-units anchors parsed by DASParser
+            // (timeEpochMs + timeUnitMs from "<unit> since <epoch>"). Falls
+            // back to a seconds-since-epoch heuristic for legacy ERDDAP
+            // shapes where the loader pre-converted to numeric seconds.
             const toIso = (v) => {
                 const n = Number(v);
                 if (!Number.isFinite(n)) return String(v);
-                // Heuristic: values > 1e12 look like milliseconds; otherwise seconds.
-                const ms = Math.abs(n) > 1e12 ? n : n * 1000;
+                let ms;
+                if (Number.isFinite(t.timeEpochMs) && Number.isFinite(t.timeUnitMs)) {
+                    ms = t.timeEpochMs + n * t.timeUnitMs;
+                } else {
+                    // Legacy heuristic: > 1e12 looks like ms; else assume seconds.
+                    ms = Math.abs(n) > 1e12 ? n : n * 1000;
+                }
                 const d = new Date(ms);
                 return Number.isFinite(d.getTime()) ? d.toISOString() : String(v);
             };
@@ -4701,6 +4709,28 @@ export class RemoteDataPanel {
             return;
         }
 
+        const streamKind = this._isStreamable();
+
+        // Pseudo-parameters (currents pair) MUST take a stream path.
+        // The generic tabledap fallback below filters by single-variable
+        // name and produces an empty-variables Dataset that corrupts
+        // shared volume slots downstream. Refuse with a diagnostic
+        // before falling through.
+        if (this._selectedParameter.isPseudo) {
+            if (streamKind === 'currents') {
+                void this._streamCurrentsDataset();
+                return;
+            }
+            const reason =
+                !this._extents.lat || !this._extents.lon
+                    ? 'lat/lon extents unavailable — adapter could not derive coord ranges'
+                    : `pseudo-parameter "${this._selectedParameter.name}" has no streaming route ` +
+                      `for the current adapter (${this._adapter?.name || 'unknown'})`;
+            this._setStatus(`Cannot import: ${reason}`, 'error');
+            log.warn(`Refused pseudo-param import (${this._selectedParameter.id}): ${reason}`);
+            return;
+        }
+
         // Defence-in-depth: the button is also `disabled` when this fails.
         if (!this._resolveActualRange()) {
             this._setStatus('Parameter metadata lacks value extents — enter min/max manually', 'warn');
@@ -4708,7 +4738,6 @@ export class RemoteDataPanel {
         }
 
         // Streamable griddap → progressive 3D volume fill
-        const streamKind = this._isStreamable();
         if (streamKind === 'volume') {
             this._streamVolumeDataset();
             return;
@@ -4751,6 +4780,30 @@ export class RemoteDataPanel {
             dataSpec = DataSpec.TRACKING_DATA;
         }
 
+        // Defence-in-depth: a VOLUMETRIC_3D Dataset without spatial bounds
+        // forces _swapVolumeTexturesForDataset (prism-app.html) to fall back
+        // to UU-P07's hardcoded altBounds, producing an empty blue volume
+        // shaped like Spakman's. We reach this path only when extent
+        // enrichment failed upstream — refuse the emit so the user sees a
+        // clear error instead of silent state corruption.
+        const hasGeoExtents = !!(this._extents.lat && this._extents.lon);
+        if (dataSpec === DataSpec.VOLUMETRIC_3D && (!hasGeoExtents || !this._extents.depth)) {
+            const missing = [];
+            if (!this._extents.lat) missing.push('lat');
+            if (!this._extents.lon) missing.push('lon');
+            if (!this._extents.depth) missing.push('depth');
+            this._setStatus(
+                `Cannot import: 3D dataset is missing axis extents (${missing.join(', ')}). ` +
+                    `Adapter could not derive ranges from the server.`,
+                'error'
+            );
+            log.warn(
+                `Refused VOLUMETRIC_3D import (${this._selectedDataset.id}/${this._selectedParameter.id}): ` +
+                    `missing extents ${missing.join(', ')}`
+            );
+            return;
+        }
+
         const dataset = new Dataset({
             name: this._selectedDataset.title || this._selectedDataset.id,
             dataSpec,
@@ -4775,6 +4828,19 @@ export class RemoteDataPanel {
                 actualRange: actualRange ? { min: actualRange.min, max: actualRange.max } : null,
                 valueRange,
                 remoteQuery: this._buildRemoteQuery(),
+                // Populate spatial bounds from canonical extents so
+                // VOLUMETRIC_3D datasets land in the correct volume slot
+                // instead of the UU-P07 altBounds fallback. The
+                // VOLUMETRIC_3D refusal above guarantees these are present
+                // when dataSpec demands them.
+                bounds:
+                    this._extents.lat && this._extents.lon
+                        ? {
+                              lon: [this._extents.lon.min, this._extents.lon.max],
+                              lat: [this._extents.lat.min, this._extents.lat.max],
+                              depth: this._extents.depth ? [this._extents.depth.min, this._extents.depth.max] : [0, 0],
+                          }
+                        : null,
             },
         });
 
