@@ -164,8 +164,11 @@ export class DEMTileRenderer extends BaseRenderer {
         // Render versioning — prevents stale async renders from completing
         this._renderVersion = 0;
 
-        // Debounced render
-        this._renderTilesDebounced = this._debounce(this._renderTilesInternal.bind(this), 16);
+        // Adaptive debounce: 16ms for one-shot actions, 150ms during continuous
+        // zoom/pan (burst). Prevents the tile pipeline from firing 60×/sec
+        // during held +/- keys while keeping snappy response for single clicks.
+        this._lastRenderRequest = 0;
+        this._renderTimer = null;
 
         log.info('DEMTileRenderer created');
     }
@@ -1875,11 +1878,18 @@ export class DEMTileRenderer extends BaseRenderer {
     }
 
     /**
-     * Render tiles - public debounced method
+     * Render tiles — adaptive debounce.
+     * One-shot actions (single click, init) use 16ms delay for snappy response.
+     * Burst input (held +/- keys, rapid pan) extends to 150ms so the tile
+     * pipeline fires once after the viewport settles, not 60×/sec.
      */
     renderTiles() {
         this._renderVersion++;
-        this._renderTilesDebounced();
+        const now = performance.now();
+        const isBurst = now - this._lastRenderRequest < 100;
+        this._lastRenderRequest = now;
+        clearTimeout(this._renderTimer);
+        this._renderTimer = setTimeout(() => this._renderTilesInternal(), isBurst ? 150 : 16);
     }
 
     /**
@@ -2337,18 +2347,6 @@ export class DEMTileRenderer extends BaseRenderer {
     }
 
     /**
-     * Debounce utility
-     * @private
-     */
-    _debounce(fn, delay) {
-        let timer = null;
-        return (...args) => {
-            clearTimeout(timer);
-            timer = setTimeout(() => fn.apply(this, args), delay);
-        };
-    }
-
-    /**
      * Render method (called each frame)
      */
     render(data, options = {}) {
@@ -2465,6 +2463,8 @@ export class DEMTileRenderer extends BaseRenderer {
      * Dispose of all resources
      */
     dispose() {
+        clearTimeout(this._renderTimer);
+
         if (this._cacheAutoScaleTimer) {
             clearInterval(this._cacheAutoScaleTimer);
             this._cacheAutoScaleTimer = null;

@@ -123,17 +123,30 @@ export class LayerSync {
         // stream as the user zooms in. Manual dropdown override (sets _userZoom +
         // calls setZoomForProjection) wins for one sync; the next viewport change
         // re-asserts auto-streaming.
+        //
+        // Zoom level changes are deferred during rapid viewport updates (held
+        // +/- keys) to avoid geometry recreation at every threshold crossing.
+        // The pending zoom applies once the viewport settles (150ms quiet).
         const effectiveZoom = dem.getMaxZoomForCoverage(viewportLonRange);
         if (effectiveZoom !== dem.zoom) {
-            dem._lastResolutionChangeTime = 0;
-            dem.setZoomForProjection(effectiveZoom);
+            const demId = dem.options?.folder || 'dem';
+            if (!this._pendingZooms) this._pendingZooms = {};
+            this._pendingZooms[demId] = { dem, zoom: effectiveZoom };
+            clearTimeout(this['_zoomSettle_' + demId]);
+            this['_zoomSettle_' + demId] = setTimeout(() => {
+                const pending = this._pendingZooms?.[demId];
+                if (pending && pending.zoom !== pending.dem.zoom) {
+                    pending.dem._lastResolutionChangeTime = 0;
+                    pending.dem.setZoomForProjection(pending.zoom);
+                }
+                delete this._pendingZooms[demId];
+            }, 150);
         }
 
         // Re-center and reload tiles for the new area
         if (centerChanged) {
             dem.setViewportRange(viewportLonRange, viewportLatRange);
             dem.centerOnLatLon(centerLat, centerLon);
-            if (typeof dem.renderTiles === 'function') dem.renderTiles();
         }
 
         // Scale
