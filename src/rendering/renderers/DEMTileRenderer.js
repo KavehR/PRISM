@@ -168,13 +168,15 @@ export class DEMTileRenderer extends BaseRenderer {
         // Render versioning — prevents stale async renders from completing
         this._renderVersion = 0;
 
-        // Periodic + settle debounce for tile rendering:
-        // - One-shot (single click): fires in 16ms
-        // - Burst (held keys): fires every ~300ms for progressive updates
-        // - Settle: fires 150ms after last call for final definitive render
+        // Settle debounce for tile rendering:
+        // - One-shot (>100ms since last call): fires in 16ms
+        // - Burst (held keys): settle timer fires 150ms after last call.
+        //   During active zoom the old texture stays visible (deferred
+        //   disposal) and mesh scale adapts every frame — blurry-but-complete,
+        //   like Google Maps. No partial renders, no position oscillation.
         this._lastRenderRequest = 0;
-        this._renderTimer = null; // periodic timer (not restarted during burst)
-        this._settleTimer = null; // settle timer (always restarted)
+        this._renderTimer = null;
+        this._settleTimer = null;
 
         log.info('DEMTileRenderer created');
     }
@@ -1890,11 +1892,12 @@ export class DEMTileRenderer extends BaseRenderer {
     }
 
     /**
-     * Render tiles — periodic + settle debounce.
-     * - One-shot (>100ms since last call): fires in 16ms.
-     * - Burst (<100ms): periodic timer fires every 300ms for progressive
-     *   tile updates (not restarted each frame). Settle timer fires 150ms
-     *   after the last call for a final definitive render.
+     * Render tiles — settle debounce.
+     * - One-shot (>100ms since last call): fires in 16ms for snappy response.
+     * - Burst (held keys): only the settle timer fires 150ms after last call.
+     *   During zoom the old texture stays visible at adjusted scale (deferred
+     *   disposal + _syncDEM mesh scaling) — blurry-but-complete, no partial
+     *   renders, no position oscillation. Tiles refresh once on settle.
      */
     renderTiles() {
         this._renderVersion++;
@@ -1902,30 +1905,24 @@ export class DEMTileRenderer extends BaseRenderer {
         const isBurst = now - this._lastRenderRequest < 100;
         this._lastRenderRequest = now;
 
-        // Cancel in-flight main-thread fetches from previous render cycle —
-        // prevents stale tile requests from consuming bandwidth when the user
-        // reverses zoom direction (e.g., zoom far out then immediately in).
+        // Cancel in-flight main-thread fetches from previous render cycle.
         if (this._fetchAbort) this._fetchAbort.abort();
         this._fetchAbort = new AbortController();
 
-        // Settle timer: always fires 150ms after last call (final render)
+        // Settle timer: fires 150ms after last call (final definitive render)
         clearTimeout(this._settleTimer);
         this._settleTimer = setTimeout(() => this._renderTilesInternal(), 150);
 
         if (!isBurst) {
-            // One-shot: fire quickly
+            // One-shot: fire quickly (also clears any stale periodic timer)
             clearTimeout(this._renderTimer);
             this._renderTimer = setTimeout(() => {
                 this._renderTimer = null;
                 this._renderTilesInternal();
             }, 16);
-        } else if (!this._renderTimer) {
-            // Burst: schedule periodic render (don't restart if already queued)
-            this._renderTimer = setTimeout(() => {
-                this._renderTimer = null;
-                this._renderTilesInternal();
-            }, 300);
         }
+        // Burst: no periodic render — old texture scales smoothly via mesh
+        // transform. The settle timer handles the final tile refresh.
     }
 
     /**
