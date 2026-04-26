@@ -4202,15 +4202,16 @@
          */
         function onDEMTilesRendered(dem) {
             if (!dem || !dem.planeMesh) return;
-            const y = dem.planeMesh.position.y; // preserve Y (gebcoY or vggY)
-            dem.planeMesh.position.set(0, y, 0);
+
+            // Re-sync DEM scale/position after tiles arrive — ensures the
+            // mesh matches the current viewport even if zoom/planeSize changed
+            // since the last _syncDEM call (self-correction on idle).
+            updateDEMTrackingPosition();
 
             // Reveal mesh on first render (hidden at init to prevent Firefox
             // async tile race condition causing a visible position jump)
             // Only reveal if we're in planar mode — in spherical, planeMesh must stay hidden
             if (!dem.planeMesh.visible && dem._datasetVisible && dem.projection === 'planar') {
-                // Position/scale must be correct BEFORE mesh becomes visible (Firefox fix)
-                updateDEMTrackingPosition();
                 dem.planeMesh.visible = true;
             }
         }

@@ -168,11 +168,13 @@ export class DEMTileRenderer extends BaseRenderer {
         // Render versioning — prevents stale async renders from completing
         this._renderVersion = 0;
 
-        // Adaptive debounce: 16ms for one-shot actions, 150ms during continuous
-        // zoom/pan (burst). Prevents the tile pipeline from firing 60×/sec
-        // during held +/- keys while keeping snappy response for single clicks.
+        // Periodic + settle debounce for tile rendering:
+        // - One-shot (single click): fires in 16ms
+        // - Burst (held keys): fires every ~300ms for progressive updates
+        // - Settle: fires 150ms after last call for final definitive render
         this._lastRenderRequest = 0;
-        this._renderTimer = null;
+        this._renderTimer = null; // periodic timer (not restarted during burst)
+        this._settleTimer = null; // settle timer (always restarted)
 
         log.info('DEMTileRenderer created');
     }
@@ -1882,18 +1884,36 @@ export class DEMTileRenderer extends BaseRenderer {
     }
 
     /**
-     * Render tiles — adaptive debounce.
-     * One-shot actions (single click, init) use 16ms delay for snappy response.
-     * Burst input (held +/- keys, rapid pan) extends to 150ms so the tile
-     * pipeline fires once after the viewport settles, not 60×/sec.
+     * Render tiles — periodic + settle debounce.
+     * - One-shot (>100ms since last call): fires in 16ms.
+     * - Burst (<100ms): periodic timer fires every 300ms for progressive
+     *   tile updates (not restarted each frame). Settle timer fires 150ms
+     *   after the last call for a final definitive render.
      */
     renderTiles() {
         this._renderVersion++;
         const now = performance.now();
         const isBurst = now - this._lastRenderRequest < 100;
         this._lastRenderRequest = now;
-        clearTimeout(this._renderTimer);
-        this._renderTimer = setTimeout(() => this._renderTilesInternal(), isBurst ? 150 : 16);
+
+        // Settle timer: always fires 150ms after last call (final render)
+        clearTimeout(this._settleTimer);
+        this._settleTimer = setTimeout(() => this._renderTilesInternal(), 150);
+
+        if (!isBurst) {
+            // One-shot: fire quickly
+            clearTimeout(this._renderTimer);
+            this._renderTimer = setTimeout(() => {
+                this._renderTimer = null;
+                this._renderTilesInternal();
+            }, 16);
+        } else if (!this._renderTimer) {
+            // Burst: schedule periodic render (don't restart if already queued)
+            this._renderTimer = setTimeout(() => {
+                this._renderTimer = null;
+                this._renderTilesInternal();
+            }, 300);
+        }
     }
 
     /**
@@ -2549,6 +2569,7 @@ export class DEMTileRenderer extends BaseRenderer {
      */
     dispose() {
         clearTimeout(this._renderTimer);
+        clearTimeout(this._settleTimer);
 
         if (this._cacheAutoScaleTimer) {
             clearInterval(this._cacheAutoScaleTimer);

@@ -124,23 +124,14 @@ export class LayerSync {
         // calls setZoomForProjection) wins for one sync; the next viewport change
         // re-asserts auto-streaming.
         //
-        // Zoom level changes are deferred during rapid viewport updates (held
-        // +/- keys) to avoid geometry recreation at every threshold crossing.
-        // The pending zoom applies once the viewport settles (150ms quiet).
+        // setZoomForProjection runs immediately so dem.zoom and dem.planeSize
+        // are updated BEFORE the scale calculation below — keeps DEM and
+        // coastline scales in sync. The tile fetch itself is throttled by
+        // renderTiles()'s periodic+settle debounce inside DEMTileRenderer.
         const effectiveZoom = dem.getMaxZoomForCoverage(viewportLonRange);
         if (effectiveZoom !== dem.zoom) {
-            const demId = dem.options?.folder || 'dem';
-            if (!this._pendingZooms) this._pendingZooms = {};
-            this._pendingZooms[demId] = { dem, zoom: effectiveZoom };
-            clearTimeout(this['_zoomSettle_' + demId]);
-            this['_zoomSettle_' + demId] = setTimeout(() => {
-                const pending = this._pendingZooms?.[demId];
-                if (pending && pending.zoom !== pending.dem.zoom) {
-                    pending.dem._lastResolutionChangeTime = 0;
-                    pending.dem.setZoomForProjection(pending.zoom);
-                }
-                delete this._pendingZooms[demId];
-            }, 150);
+            dem._lastResolutionChangeTime = 0;
+            dem.setZoomForProjection(effectiveZoom);
         }
 
         // Re-center and reload tiles for the new area
