@@ -372,17 +372,10 @@ export class DEMTileRenderer extends BaseRenderer {
         this.planeMesh.frustumCulled = false;
         this.addToScene(this.planeMesh);
 
-        // Force displacement texture recreation
-        if (this.displacementTexture) {
-            this.displacementTexture.dispose();
-            this.displacementTexture = null;
-        }
-
-        // Update material uniform
-        if (this.planeMaterial) {
-            this.planeMaterial.uniforms.planeSize.value = newSize;
-            this.planeMaterial.uniforms.displacementMapSize.value.set(newSize, newSize);
-        }
+        // Keep the old displacement texture alive on the material so the mesh
+        // shows stale-but-visible terrain while new tiles load asynchronously.
+        // _updateDisplacementTexture() will atomically swap texture + uniforms
+        // once the new data is ready — no black flash.
 
         log.info(`Snapshot resolution changed: ${oldSize} -> ${newSize}`);
     }
@@ -2282,6 +2275,7 @@ export class DEMTileRenderer extends BaseRenderer {
 
             this.planeMaterial.uniforms.displacementMap.value = this.displacementTexture;
             this.planeMaterial.uniforms.displacementMapSize.value.set(this.planeSize, this.planeSize);
+            this.planeMaterial.uniforms.planeSize.value = this.planeSize;
 
             this.trackDisposable(this.displacementTexture);
         } else {
