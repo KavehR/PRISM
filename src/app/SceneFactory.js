@@ -140,8 +140,13 @@ export function createScene(APP, containerId = 'canvas-container', opts = {}) {
     APP.scene.add(dirLight);
 
     // ── Grid ─────────────────────────────────────────────────────────
+    // Renders on top of all scene content (DEM, volume, coastlines) so
+    // the reference grid is always visible as a spatial anchor.
     const grid = new THREE.GridHelper(cfg.gridSize, cfg.gridDivisions, cfg.gridColor1, cfg.gridColor2);
+    grid.material.depthTest = false;
+    grid.renderOrder = 9998;
     APP.scene.add(grid);
+    APP.SCENE_GRID_SIZE = cfg.gridSize;
 
     // ── Resize handler ───────────────────────────────────────────────
     function onWindowResize() {
