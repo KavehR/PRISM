@@ -63,8 +63,13 @@ export class LayerSync {
         const APP = this.APP;
         const { scaleX, scaleZ, lonMin, lonMax, latMin, latMax, lonRange, latRange } = this._computeViewportScale();
 
-        const viewportCenterLon = (lonMin + lonMax) / 2;
-        const viewportCenterLat = (latMin + latMax) / 2;
+        // Use the stable floating-point center (immune to integer-rounding
+        // jitter from zoomViewport). The integer-quantized center derived
+        // from sourceRegion oscillates ±0.5 data pixels each frame during
+        // zoom — for UU-P07 (21°/pixel) that's ±10° of wobble.
+        const stableCenter = this.vm.getStableGeoCenter();
+        const viewportCenterLon = stableCenter.lon;
+        const viewportCenterLat = stableCenter.lat;
 
         if (!APP._lastDEMCenter) APP._lastDEMCenter = { lat: 0, lon: 0 };
 
@@ -129,31 +134,39 @@ export class LayerSync {
         if (!dem?.planeMesh || !dem.metadata) return;
 
         // Auto-adjust zoom — follow viewport's max coverage so finer tiles
-        // stream as the user zooms in. Manual dropdown override (sets _userZoom +
-        // calls setZoomForProjection) wins for one sync; the next viewport change
-        // re-asserts auto-streaming.
-        //
-        // setZoomForProjection runs immediately so dem.zoom and dem.planeSize
-        // are updated BEFORE the scale calculation below — keeps DEM and
-        // coastline scales in sync. The tile fetch itself is throttled by
-        // renderTiles()'s periodic+settle debounce inside DEMTileRenderer.
+        // stream as the user zooms in.
         const effectiveZoom = dem.getMaxZoomForCoverage(viewportLonRange);
-        if (effectiveZoom !== dem.zoom) {
+        const zoomChanged = effectiveZoom !== dem.zoom;
+        if (zoomChanged) {
             dem._lastResolutionChangeTime = 0;
             dem.setZoomForProjection(effectiveZoom);
         }
 
-        // Always update DEM offset to track the viewport center precisely
-        // (prevents coastline/DEM misalignment on idle). Only trigger a tile
-        // render for significant center moves — zoom jitter just adjusts
-        // the offset silently, and the settle timer handles the final render.
+        // Always update DEM offset to track the viewport center precisely.
+        // With the stable floating-point center from ViewportManager, this
+        // offset is constant during zoom (no integer-quantization wobble).
         dem.setViewportRange(viewportLonRange, viewportLatRange);
         if (!centerChanged) dem._skipNextRender = true;
         dem.centerOnLatLon(centerLat, centerLon);
 
-        // Scale
-        const { zoom, planeSize, tileSize } = dem;
-        const mosaicSize = tileSize * Math.pow(2, zoom);
+        // After a zoom change, setZoomForProjection synced _renderedOffset to
+        // its own internal centerOnLatLon. Our centerOnLatLon above then
+        // overwrote this.offset with a different value (viewport center vs
+        // DEM's internal center). Sync _renderedOffset so getOffsetDelta()
+        // returns 0 instead of a cross-zoom delta that causes a mesh jump.
+        if (zoomChanged) {
+            dem._renderedOffset = { x: dem.offset.x, y: dem.offset.y };
+        }
+
+        // Scale — use the RENDERED zoom level so the mesh scale matches the
+        // currently-displayed texture. When zoom changes, the old texture stays
+        // visible (deferred disposal) but the mosaic coordinate space changed.
+        // Using the new zoom for scale would squish/stretch the old texture.
+        // Once _renderTilesInternal settles with new tiles, _renderedZoom
+        // catches up and the scale snaps to the correct value atomically.
+        const { planeSize, tileSize } = dem;
+        const scaleZoom = dem._renderedZoom ?? dem.zoom;
+        const mosaicSize = tileSize * Math.pow(2, scaleZoom);
         const demLonCoverage = (planeSize / mosaicSize) * 360;
         const aspectRatio = dem.metadata.width / dem.metadata.height;
         const demLatCoverage = (planeSize / mosaicSize) * 180 * aspectRatio;

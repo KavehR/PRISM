@@ -2058,8 +2058,11 @@ export class DEMTileRenderer extends BaseRenderer {
         // Update displacement texture
         this._updateDisplacementTexture();
 
-        // Record the offset and viewport range at which this render was done
+        // Record the offset, zoom, and viewport range at which this render was done.
+        // _renderedZoom lets _syncDEM match mesh scale to the displayed texture
+        // (prevents squishing old texture at new zoom before tiles settle).
         this._renderedOffset = { x: this.offset.x, y: this.offset.y };
+        this._renderedZoom = this.zoom;
         if (this._currentViewportRange) {
             this._renderedViewportRange = { ...this._currentViewportRange };
         }

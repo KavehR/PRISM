@@ -137,6 +137,45 @@ export class ViewportManager {
     }
 
     // ====================================================================
+    // STABLE GEO CENTER (jitter-free)
+    // ====================================================================
+
+    /**
+     * Floating-point geographic center immune to integer-rounding jitter.
+     *
+     * During zoom, `_zoomCenter` is fixed (set once, never updated until
+     * pan or setViewportFromGeo) → the returned center is perfectly stable
+     * even while `zoomViewport()` oscillates sourceRegion offsets ±1 pixel.
+     *
+     * During pan, `_zoomCenter` is null → falls back to the sourceRegion
+     * center, which moves by full data pixels (no sub-pixel oscillation).
+     *
+     * @returns {{lon: number, lat: number}}
+     */
+    getStableGeoCenter() {
+        const APP = this.APP;
+        const { lonMin, lonMax, latMax, latMin } = APP.DATA_EXTENTS;
+        const lonRange = lonMax - lonMin;
+        const latRange = latMax - latMin;
+        const W = APP.WORLD_SIZE.x;
+        const H = APP.WORLD_SIZE.y;
+
+        let cx, cy;
+        if (this._zoomCenter) {
+            cx = this._zoomCenter.x;
+            cy = this._zoomCenter.y;
+        } else {
+            cx = this.sourceRegion.offsetX + this.sourceRegion.sizeX / 2;
+            cy = this.sourceRegion.offsetY + this.sourceRegion.sizeY / 2;
+        }
+
+        return {
+            lon: lonMin + cx * (lonRange / W),
+            lat: latMax - cy * (latRange / H),
+        };
+    }
+
+    // ====================================================================
     // VIEWPORT STATE
     // ====================================================================
 
