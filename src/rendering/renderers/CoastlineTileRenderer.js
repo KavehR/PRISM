@@ -207,18 +207,23 @@ export class CoastlineTileRenderer {
         // Mark as fetching (prevent duplicate requests)
         this._tileCache.set(key, { lines: null, fetching: true });
 
-        const url = `${TILE_BASE_URL}/${key}.json`;
         try {
-            const resp = await fetch(url);
-            if (!resp.ok) {
-                // Tile doesn't exist (empty ocean area) — cache as empty
-                this._tileCache.set(key, { lines: [], fetching: false });
-                return;
+            // Try binary tile first (faster: no JSON.parse overhead)
+            let lines;
+            const binResp = await fetch(`${TILE_BASE_URL}/${key}.bin`);
+            if (binResp.ok) {
+                lines = this._parseBinaryTile(await binResp.arrayBuffer());
+            } else {
+                // Fall back to JSON tile
+                const jsonResp = await fetch(`${TILE_BASE_URL}/${key}.json`);
+                if (!jsonResp.ok) {
+                    this._tileCache.set(key, { lines: [], fetching: false });
+                    return;
+                }
+                lines = await jsonResp.json();
             }
-            const lines = await resp.json();
             this._tileCache.set(key, { lines, fetching: false });
             this._loadedTileKeys.add(key);
-            // Rebuild if this tile's zoom matches current zoom
             if (key.startsWith(`${this._currentZoom}/`)) {
                 this._rebuildGeometry();
             }
@@ -226,6 +231,33 @@ export class CoastlineTileRenderer {
             log.warn(`Failed to fetch tile ${key}:`, err.message);
             this._tileCache.set(key, { lines: [], fetching: false });
         }
+    }
+
+    /**
+     * Parse a binary coastline tile into the same lines format as JSON.
+     * Layout: uint32 numLinestrings, uint32[N] pointCounts, float32[] coords
+     * @private
+     */
+    _parseBinaryTile(buffer) {
+        const dv = new DataView(buffer);
+        const numLines = dv.getUint32(0, true);
+        if (numLines === 0) return [];
+
+        const headerEnd = 4 + numLines * 4;
+        const coords = new Float32Array(buffer, headerEnd);
+        const lines = new Array(numLines);
+        let ci = 0;
+
+        for (let i = 0; i < numLines; i++) {
+            const count = dv.getUint32(4 + i * 4, true);
+            const line = new Array(count);
+            for (let j = 0; j < count; j++) {
+                line[j] = [coords[ci], coords[ci + 1]];
+                ci += 2;
+            }
+            lines[i] = line;
+        }
+        return lines;
     }
 
     // ====================================================================
