@@ -31,28 +31,11 @@ export class LayerSync {
     }
 
     /**
-     * Compute volume mesh scale from current viewport aspect ratio.
-     * Returns { scaleX, scaleZ, lonMin, lonMax, latMin, latMax, lonRange, latRange }.
+     * Sub-rect dims from ViewportManager — preserved as a method for
+     * back-compat with prism-app.html call sites (`layerSync._computeViewportScale()`).
      */
     _computeViewportScale() {
-        const APP = this.APP;
-        const lonMin = this.vm.xToLon(this.vm.sourceRegion.offsetX);
-        const lonMax = this.vm.xToLon(this.vm.sourceRegion.offsetX + this.vm.sourceRegion.sizeX - 1);
-        const latMax = this.vm.yToLat(this.vm.sourceRegion.offsetY);
-        const latMin = this.vm.yToLat(this.vm.sourceRegion.offsetY + this.vm.sourceRegion.sizeY - 1);
-        const lonRange = lonMax - lonMin;
-        const latRange = latMax - latMin;
-        const geoAR = lonRange / latRange;
-        const meshAR = APP.VOLUME_SCALE.x / APP.VOLUME_SCALE.z;
-        let scaleX, scaleZ;
-        if (geoAR > meshAR) {
-            scaleX = APP.VOLUME_SCALE.x;
-            scaleZ = scaleX / geoAR;
-        } else {
-            scaleZ = APP.VOLUME_SCALE.z;
-            scaleX = scaleZ * geoAR;
-        }
-        return { scaleX, scaleZ, lonMin, lonMax, latMin, latMax, lonRange, latRange };
+        return this.vm.getSubRectDims();
     }
 
     // ====================================================================
@@ -136,19 +119,21 @@ export class LayerSync {
     ) {
         if (!dem?.planeMesh || !dem.metadata) return;
 
-        // Auto-adjust zoom
-        if (dem._userZoom === undefined) dem._userZoom = dem.zoom;
-        const maxZoom = dem.getMaxZoomForCoverage(viewportLonRange);
-        const effectiveZoom = Math.min(dem._userZoom, maxZoom);
+        // Auto-adjust zoom — follow viewport's max coverage so finer tiles
+        // stream as the user zooms in. Manual dropdown override (sets _userZoom +
+        // calls setZoomForProjection) wins for one sync; the next viewport change
+        // re-asserts auto-streaming.
+        const effectiveZoom = dem.getMaxZoomForCoverage(viewportLonRange);
         if (effectiveZoom !== dem.zoom) {
             dem._lastResolutionChangeTime = 0;
             dem.setZoomForProjection(effectiveZoom);
         }
 
-        // Re-center
+        // Re-center and reload tiles for the new area
         if (centerChanged) {
             dem.setViewportRange(viewportLonRange, viewportLatRange);
             dem.centerOnLatLon(centerLat, centerLon);
+            if (typeof dem.renderTiles === 'function') dem.renderTiles();
         }
 
         // Scale

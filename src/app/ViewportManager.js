@@ -79,6 +79,64 @@ export class ViewportManager {
     }
 
     // ====================================================================
+    // EFFECTIVE ROI / SUB-RECTANGLE
+    // ====================================================================
+    //
+    // setViewportFromGeo clamps sourceRegion to [0,W]×[0,H], so xToLon/
+    // yToLat already produce bounds equal to (requested ROI) ∩ world
+    // bounds. The sub-rectangle is the aspect-preserved fit of that
+    // effective ROI inside the Three.js grid (gridSize × gridSize
+    // square, centered at scene origin). Mesh IS the data area; outside
+    // the sub-rect, grid lines show through.
+
+    /**
+     * Geographic bounds of current viewport, clamped to world bounds.
+     * @returns {{lonMin:number, lonMax:number, latMin:number, latMax:number}}
+     */
+    getEffectiveLatLonRange() {
+        const sr = this.sourceRegion;
+        return {
+            lonMin: this.xToLon(sr.offsetX),
+            lonMax: this.xToLon(sr.offsetX + sr.sizeX - 1),
+            latMin: this.yToLat(sr.offsetY + sr.sizeY - 1),
+            latMax: this.yToLat(sr.offsetY),
+        };
+    }
+
+    /**
+     * Aspect-preserved fit of effective ROI inside gridSize × gridSize.
+     * Returned shape matches LayerSync._computeViewportScale's contract.
+     */
+    getSubRectDims(gridSize = this.APP.SCENE_GRID_SIZE ?? 2) {
+        const { lonMin, lonMax, latMin, latMax } = this.getEffectiveLatLonRange();
+        const lonRange = lonMax - lonMin;
+        const latRange = latMax - latMin;
+        const geoAR = lonRange / latRange;
+
+        let scaleX, scaleZ;
+        if (geoAR > 1) {
+            scaleX = gridSize;
+            scaleZ = scaleX / geoAR;
+        } else {
+            scaleZ = gridSize;
+            scaleX = scaleZ * geoAR;
+        }
+
+        return {
+            scaleX,
+            scaleZ,
+            width: scaleX,
+            height: scaleZ,
+            lonMin,
+            lonMax,
+            latMin,
+            latMax,
+            lonRange,
+            latRange,
+        };
+    }
+
+    // ====================================================================
     // VIEWPORT STATE
     // ====================================================================
 
@@ -130,15 +188,30 @@ export class ViewportManager {
         const yMin = Math.max(0, Math.floor(yfMin));
         const yMaxExcl = Math.min(H, Math.ceil(yfMax));
 
+        let sizeX = Math.max(1, xMaxExcl - xMin);
+        let sizeY = Math.max(1, yMaxExcl - yMin);
+
+        // Expand the shorter axis to fill the scene grid (geoAR ≈ 1) when
+        // enough world data is available. Same logic as zoomViewport.
+        const dppLon = lonRangeFull / W || 1;
+        const dppLat = latRangeFull / H || 1;
+        const targetY = Math.round((sizeX * dppLon) / dppLat);
+        if (targetY <= H) sizeY = targetY;
+
+        // Re-center the expanded axis within world bounds
+        const centerY = (yMin + yMaxExcl) / 2;
+        let offY = Math.round(centerY - sizeY / 2);
+        offY = Math.max(0, Math.min(H - sizeY, offY));
+
         this.sourceRegion.offsetX = xMin;
-        this.sourceRegion.offsetY = yMin;
+        this.sourceRegion.offsetY = offY;
         this.sourceRegion.offsetZ = 0;
-        this.sourceRegion.sizeX = Math.max(1, xMaxExcl - xMin);
-        this.sourceRegion.sizeY = Math.max(1, yMaxExcl - yMin);
+        this.sourceRegion.sizeX = sizeX;
+        this.sourceRegion.sizeY = sizeY;
         this.sourceRegion.sizeZ = this.APP.WORLD_SIZE.z;
 
-        this.viewportSize.x = this.sourceRegion.sizeX;
-        this.viewportSize.y = this.sourceRegion.sizeY;
+        this.viewportSize.x = sizeX;
+        this.viewportSize.y = sizeY;
         this.viewportSize.z = this.sourceRegion.sizeZ;
 
         log.info('Viewport set:', {
@@ -226,23 +299,7 @@ export class ViewportManager {
         const APP = this.APP;
         if (!APP.volumeRenderer) return;
 
-        const currentLonMin = this.xToLon(this.sourceRegion.offsetX);
-        const currentLonMax = this.xToLon(this.sourceRegion.offsetX + this.sourceRegion.sizeX - 1);
-        const currentLatMax = this.yToLat(this.sourceRegion.offsetY);
-        const currentLatMin = this.yToLat(this.sourceRegion.offsetY + this.sourceRegion.sizeY - 1);
-        const lonRangeDeg = currentLonMax - currentLonMin;
-        const latRangeDeg = currentLatMax - currentLatMin;
-        const geoAspectRatio = lonRangeDeg / latRangeDeg;
-        const baseAspectRatio = APP.VOLUME_SCALE.x / APP.VOLUME_SCALE.z;
-
-        let scaleX, scaleZ;
-        if (geoAspectRatio > baseAspectRatio) {
-            scaleX = APP.VOLUME_SCALE.x;
-            scaleZ = scaleX / geoAspectRatio;
-        } else {
-            scaleZ = APP.VOLUME_SCALE.z;
-            scaleX = scaleZ * geoAspectRatio;
-        }
+        const { scaleX, scaleZ } = this.getSubRectDims();
 
         // Unified elevation exaggeration (S9 Secondary B). Shallow datasets
         // (GEBCO, VGG, S-102, S-104, streamed NCOM) multiply their depth
@@ -352,25 +409,27 @@ export class ViewportManager {
         const cx = this._zoomCenter.x;
         const cy = this._zoomCenter.y;
 
-        // Preserve current aspect ratio through zoom
-        const aspect = this.sourceRegion.sizeX / this.sourceRegion.sizeY;
+        const zoomIn = factor < 1;
 
+        // X: round with guaranteed ±1 so every key press changes the data
         let newSizeX = Math.round(this.sourceRegion.sizeX * factor);
-        let newSizeY = Math.round(this.sourceRegion.sizeY * factor);
+        if (zoomIn && newSizeX >= this.sourceRegion.sizeX && this.sourceRegion.sizeX > 8)
+            newSizeX = this.sourceRegion.sizeX - 1;
+        if (!zoomIn && newSizeX <= this.sourceRegion.sizeX && this.sourceRegion.sizeX < APP.WORLD_SIZE.x)
+            newSizeX = this.sourceRegion.sizeX + 1;
+
+        // Y: derive from X to fill the grid (geoAR ≈ 1). When zoomed in
+        // enough that data surrounds the viewport, this makes sizeY ≈ sizeX
+        // so the mesh fills the entire scene grid. When zoomed out past the
+        // world bounds, Y clamps and the grid shows empty space — correct
+        // for earth-sized (2:1) datasets.
+        const dppLon = (APP.DATA_EXTENTS.lonMax - APP.DATA_EXTENTS.lonMin) / APP.WORLD_SIZE.x || 1;
+        const dppLat = (APP.DATA_EXTENTS.latMax - APP.DATA_EXTENTS.latMin) / APP.WORLD_SIZE.y || 1;
+        let newSizeY = Math.round((newSizeX * dppLon) / dppLat);
 
         // Clamp both axes
         newSizeX = Math.max(8, Math.min(APP.WORLD_SIZE.x, newSizeX));
         newSizeY = Math.max(8, Math.min(APP.WORLD_SIZE.y, newSizeY));
-
-        // Re-enforce aspect ratio after clamping (let the tighter clamp win)
-        const actualAspect = newSizeX / newSizeY;
-        if (Math.abs(actualAspect - aspect) > 0.01) {
-            if (actualAspect > aspect) {
-                newSizeX = Math.round(newSizeY * aspect);
-            } else {
-                newSizeY = Math.round(newSizeX / aspect);
-            }
-        }
 
         // Center on the stored zoom center, then clamp offset to world bounds
         let newOffsetX = Math.round(cx - newSizeX / 2);
@@ -378,6 +437,16 @@ export class ViewportManager {
 
         newOffsetX = Math.max(0, Math.min(APP.WORLD_SIZE.x - newSizeX, newOffsetX));
         newOffsetY = Math.max(0, Math.min(APP.WORLD_SIZE.y - newSizeY, newOffsetY));
+
+        // No-op guard — zoom hit a clamp (min/max world size); skip mutation + camera dolly
+        if (
+            newSizeX === this.sourceRegion.sizeX &&
+            newSizeY === this.sourceRegion.sizeY &&
+            newOffsetX === this.sourceRegion.offsetX &&
+            newOffsetY === this.sourceRegion.offsetY
+        ) {
+            return;
+        }
 
         this.sourceRegion.offsetX = newOffsetX;
         this.sourceRegion.offsetY = newOffsetY;
@@ -389,7 +458,7 @@ export class ViewportManager {
         this.fractionalOffsetX = 0;
         this.fractionalOffsetY = 0;
 
-        log.info('Zoom applied:', { factor, size: [newSizeX, newSizeY], aspect: aspect.toFixed(2) });
+        log.info('Zoom applied:', { factor, size: [newSizeX, newSizeY] });
     }
 
     // ====================================================================
@@ -463,14 +532,14 @@ export class ViewportManager {
             needsUpdate = true;
         }
 
+        // Continuous per-frame zoom — key held fires each frame, releases on keyup.
+        // Per-frame factor 0.97 ≈ 50% zoom per second at 60 fps; symmetric inverse for zoom-out.
         if (this.keys['+'] || this.keys['='] || this.keys['NumpadAdd']) {
-            this.zoomViewport(0.8);
-            this.keys['+'] = this.keys['='] = this.keys['NumpadAdd'] = false;
+            this.zoomViewport(0.97);
             needsUpdate = true;
         }
         if (this.keys['-'] || this.keys['_'] || this.keys['NumpadSubtract']) {
-            this.zoomViewport(1.25);
-            this.keys['-'] = this.keys['_'] = this.keys['NumpadSubtract'] = false;
+            this.zoomViewport(1.0309);
             needsUpdate = true;
         }
 

@@ -226,14 +226,14 @@
             "./src/rendering/renderers/TSRenderer.js":      "./src/rendering/renderers/TSRenderer.js?v=9",
             "./src/rendering/renderers/TrackingRenderer.js":"./src/rendering/renderers/TrackingRenderer.js?v=10",
             "./src/ui/panels/SpinoffPanel.js":              "./src/ui/panels/SpinoffPanel.js?v=16",
-            "./src/app/ViewportManager.js":                 "./src/app/ViewportManager.js?v=6",
-            "./src/app/SceneFactory.js":                    "./src/app/SceneFactory.js?v=3",
+            "./src/app/ViewportManager.js":                 "./src/app/ViewportManager.js?v=8",
+            "./src/app/SceneFactory.js":                    "./src/app/SceneFactory.js?v=4",
             "./src/app/ClippingManager.js":                 "./src/app/ClippingManager.js?v=11",
             "./src/ui/components/PrismDialog.js":           "./src/ui/components/PrismDialog.js?v=3",
             "./src/app/GradientManager.js":                 "./src/app/GradientManager.js?v=9",
-            "./src/app/CornerLabels.js":                    "./src/app/CornerLabels.js?v=3",
-            "./src/app/AppInitializer.js":                  "./src/app/AppInitializer.js?v=6",
-            "./src/app/LayerSync.js":                       "./src/app/LayerSync.js?v=4",
+            "./src/app/CornerLabels.js":                    "./src/app/CornerLabels.js?v=4",
+            "./src/app/AppInitializer.js":                  "./src/app/AppInitializer.js?v=7",
+            "./src/app/LayerSync.js":                       "./src/app/LayerSync.js?v=6",
             "./src/ui/panels/DataAnalysisPanel.js":          "./src/ui/panels/DataAnalysisPanel.js?v=11",
             "./src/data/loaders/TSLoader.js":               "./src/data/loaders/TSLoader.js?v=1",
             "./src/data/loaders/S102Loader.js":               "./src/data/loaders/S102Loader.js?v=1",
@@ -285,7 +285,8 @@
             "./src/rendering/renderers/S111ParticleLayer3D.js": "./src/rendering/renderers/S111ParticleLayer3D.js?v=6",
             "./src/rendering/renderers/CoastlineRenderer.js":       "./src/rendering/renderers/CoastlineRenderer.js?v=2",
             "./src/rendering/renderers/CoastlineTileRenderer.js":   "./src/rendering/renderers/CoastlineTileRenderer.js?v=2",
-            "./src/ui/components/MenuBar.js":                  "./src/ui/components/MenuBar.js?v=3"
+            "./src/ui/components/MenuBar.js":                  "./src/ui/components/MenuBar.js?v=4",
+            "./src/ui/examples/RecipeRunner.js":               "./src/ui/examples/RecipeRunner.js?v=1"
         }
     }
     </script>
@@ -311,6 +312,7 @@
         import { HistoryPanel } from './src/ui/panels/HistoryPanel.js';
         import { OutlinerPanel } from './src/ui/panels/OutlinerPanel.js';
         import { RemoteDataPanel, RemoteDataEvents } from './src/ui/panels/RemoteDataPanel.js';
+        import { loadExampleFile, runExample, EXAMPLE_FORMAT } from './src/ui/examples/RecipeRunner.js';
         import { ERDDAPStreamLoader } from './src/data/loaders/ERDDAPStreamLoader.js';
         import { SpinoffPanel } from './src/ui/panels/SpinoffPanel.js';
         import { DataImportPanel } from './src/ui/panels/DataImportPanel.js';
@@ -647,20 +649,14 @@
         APP.autoloadMode = AUTOLOAD_MODE;
         APP.exampleKey = _exampleKey;
 
-        // Examples registry — keyed lazy importers. Each example module
-        // exports an async `run(APP)` that drives panel state for a
-        // specific debug scenario / tutorial. New entries: add the import
-        // here AND a MenuBar item in `src/ui/components/MenuBar.js`. Keep
-        // the key URL-safe (lowercase, dashes).
-        const EXAMPLE_LOADERS = {
-            'hycom-uv3z': () => import('./src/ui/examples/HycomUv3zExample.js'),
-        };
-        async function loadExample(key) {
-            const importer = EXAMPLE_LOADERS[key];
-            if (!importer) throw new Error(`Unknown example key: ${key}`);
-            return importer();
-        }
-        APP.loadExample = loadExample;
+        // Examples are declarative `data/examples/<key>.prism` files
+        // (format `prism-example/v1`) walked by `RecipeRunner`. The URL
+        // boot path below uses `loadExampleFile(key) + runExample()`;
+        // the menu click path uses `handleExampleLoad(file)` which is
+        // wired up after init alongside `APP.bundleLoaders`. Adding a
+        // scenario = drop `data/examples/<key>.prism` + add one item to
+        // `MenuBar.examples`. No JS module per scenario.
+        APP.loadExample = (key) => loadExampleFile(key).then((data) => runExample(APP, data));
 
         // Fixture-replay switch: ?fixture=<key> replays recorded ERDDAP
         // responses from data/fixtures/<key>/ without touching the network.
@@ -819,20 +815,19 @@
                     log.info('Auto-load disabled via ?autoload=none|false');
                 }
 
-                // Scenario dispatch: `?example=<key>` boots into a named
-                // example that programmatically sets up panel state for a
-                // specific debug repro / tutorial. Lazy-imported so the
-                // examples bundle doesn't ride in the main page weight.
+                // Scenario dispatch: `?example=<key>` resolves to
+                // `data/examples/<key>.prism`, validates as
+                // `prism-example/v1`, then walks the recipe via the
+                // shared RecipeRunner. Same path as menu clicks once
+                // `handleExampleLoad` has decided no reload is needed.
                 if (_exampleKey) {
                     try {
                         log.info(`Booting example: ${_exampleKey}`);
-                        const example = await loadExample(_exampleKey);
-                        if (example?.run) {
-                            // Defer one frame so the splash hides cleanly
-                            // before the example takes over UI focus.
-                            await new Promise((r) => setTimeout(r, 50));
-                            await example.run(APP);
-                        }
+                        const data = await loadExampleFile(_exampleKey);
+                        // Defer one frame so the splash hides cleanly
+                        // before the example takes over UI focus.
+                        await new Promise((r) => setTimeout(r, 50));
+                        await runExample(APP, data);
                     } catch (err) {
                         log.error(`Example "${_exampleKey}" failed:`, err);
                         PrismDialog.show({
@@ -854,59 +849,106 @@
                 // for users wanting to visually verify that streamed volumes
                 // stay depth-synced with the terrain as the global exag changes.
                 if (APP.demRendererGEBCO) {
+                    // Sync with the (possibly expanded) viewport before first
+                    // tile render so GEBCO covers the full grid area.
+                    updateDEMTrackingPosition();
                     APP.demRendererGEBCO.setVisible(true);
                     if (APP.currentProjection !== 'spherical') {
                         APP.demRendererGEBCO.renderTiles();
                     }
                 }
 
-                // Expose a "load everything" entry point for the Examples
-                // menu + any code that needs to hydrate the scene from
-                // minimal → full on demand. Idempotent: re-entries fall
-                // through the per-group guards above.
-                APP.loadAllDatasetTypes = async function loadAllDatasetTypes() {
-                    if (APP._fullLoadInProgress) return;
-                    APP._fullLoadInProgress = true;
-                    try {
-                        log.info('Examples → All dataset types: hydrating full scene...');
-                        APP.loading.show('Loading all dataset types...');
+                // Bundle loaders — each named entry is an idempotent async
+                // hydrator for one logical dataset group, callable from a
+                // recipe `bundle.<name>` step (see RecipeRunner.js). The
+                // existing autoload helpers (`autoLoadTestData`, `_initVggDemRenderer`,
+                // `initTrackingRenderer`, `_ensureIHOShaders + autoLoadIHO`,
+                // `tsRenderer.autoLoad`) are scoped to this IIFE; the
+                // bundleLoaders surface them by name without exposing the
+                // raw functions on APP. `data/examples/all-datasets.prism`
+                // calls these in sequence to reproduce the pre-S8.1 boot.
+                APP.bundleLoaders = {
+                    volume: async () => {
+                        if (projectManager.volumeDatasetId) return;
                         const cfg = APP._autoloadCfg || {};
-
-                        if (!APP.trackingRenderer) {
-                            await initTrackingRenderer();
-                        }
-                        if (!APP.demRendererVGG || !APP.demRendererVGG.metadata) {
-                            await _initVggDemRenderer();
-                        }
-                        // Register Outliner datasets AFTER the tracking + VGG
-                        // renderers finish loading — createYelkouanDatasets is
-                        // idempotent but each entry gates on its renderer being
-                        // ready, so calling before a loader completes silently
-                        // skips that entry. GEBCO is registered at boot; this
-                        // call picks up VGG + Yelkouan once they exist.
+                        await autoLoadTestData(cfg.volume?.path);
+                    },
+                    vggDem: async () => {
+                        if (APP.demRendererVGG?.metadata) return;
+                        await _initVggDemRenderer();
+                        // Each createYelkouanDatasets call picks up Outliner
+                        // entries for whichever renderers are now ready.
                         createYelkouanDatasets();
-                        if (!APP._ihoAutoLoaded) {
-                            await _ensureIHOShaders();
-                            await autoLoadIHO(cfg.iho || {
-                                basePath: 'data/IHO/converted/',
-                            });
-                            APP._ihoAutoLoaded = true;
+                    },
+                    tracking: async () => {
+                        if (APP.trackingRenderer) return;
+                        await initTrackingRenderer();
+                        createYelkouanDatasets();
+                    },
+                    iho: async () => {
+                        if (APP._ihoAutoLoaded) return;
+                        const cfg = APP._autoloadCfg || {};
+                        await _ensureIHOShaders();
+                        await autoLoadIHO(cfg.iho || { basePath: 'data/IHO/converted/' });
+                        APP._ihoAutoLoaded = true;
+                    },
+                    tropicalSignals: async () => {
+                        if (APP._tsAutoLoaded) return;
+                        const cfg = APP._autoloadCfg || {};
+                        await tsRenderer.autoLoad(cfg.tropicalSignals || {});
+                        APP._tsAutoLoaded = true;
+                    },
+                };
+
+                // Menu click → load `data/examples/<key>.prism` and run.
+                // When the file declares a `boot` mode that doesn't match
+                // the current `AUTOLOAD_MODE` (and we're not already on
+                // the matching `?example=<key>` URL), navigate to that URL
+                // so the boot path delivers a clean slate before the
+                // recipe runs. Otherwise execute in-place against current
+                // state — preserves today's "All dataset types" UX of
+                // hydrating up from minimal without losing user state.
+                APP.handleExampleLoad = async function handleExampleLoad(filePath) {
+                    if (!filePath) {
+                        log.warn('handleExampleLoad called without file path');
+                        return;
+                    }
+                    const key = String(filePath).split('/').pop().replace(/\.prism$/i, '');
+                    let data;
+                    try {
+                        const res = await fetch(filePath);
+                        if (!res.ok) throw new Error(`HTTP ${res.status} for ${filePath}`);
+                        data = await res.json();
+                        if (data.format !== EXAMPLE_FORMAT) {
+                            throw new Error(`Not a ${EXAMPLE_FORMAT} file: ${filePath} (format=${data.format ?? '<missing>'})`);
                         }
-                        if (!APP._tsAutoLoaded) {
-                            await tsRenderer.autoLoad(cfg.tropicalSignals || {});
-                            APP._tsAutoLoaded = true;
-                        }
-                        log.info('Examples → All dataset types: done');
                     } catch (err) {
-                        log.error('Examples full-load failed:', err);
+                        log.error(`Failed to load example "${filePath}":`, err);
                         PrismDialog.show({
-                            title: 'Load Failed',
-                            message: err.message || 'Failed to load all dataset types.',
+                            title: 'Example Load Failed',
+                            message: err.message || String(err),
                             buttons: [{ label: 'OK', value: null, primary: true }],
                         });
-                    } finally {
-                        APP.loading.hide();
-                        APP._fullLoadInProgress = false;
+                        return;
+                    }
+
+                    const wantsBoot = data.boot;
+                    const onMatchingUrl = APP.exampleKey === key;
+                    if (wantsBoot && wantsBoot !== APP.autoloadMode && !onMatchingUrl) {
+                        log.info(`Example "${key}" requests boot=${wantsBoot} (current=${APP.autoloadMode}); navigating to ?example=${key}`);
+                        window.location.href = window.location.pathname + `?example=${encodeURIComponent(key)}`;
+                        return;
+                    }
+
+                    try {
+                        await runExample(APP, data);
+                    } catch (err) {
+                        log.error(`Example "${filePath}" failed:`, err);
+                        PrismDialog.show({
+                            title: 'Example Failed',
+                            message: err.message || String(err),
+                            buttons: [{ label: 'OK', value: null, primary: true }],
+                        });
                     }
                 };
 
@@ -1036,10 +1078,6 @@
             const minLon = 10, minLat = 6;
             let halfLon = Math.max(lonSpan * 0.75, minLon / 2);
             let halfLat = Math.max(latSpan * 0.75, minLat / 2);
-
-            // Enforce ~2:1 lon:lat aspect to match VOLUME_SCALE (1.0 : 0.5)
-            if (halfLon / halfLat < 2) halfLon = halfLat * 2;
-            else halfLat = halfLon / 2;
 
             setViewportFromGeo(
                 Math.max(-180, cLon - halfLon), Math.min(180, cLon + halfLon),
@@ -2709,6 +2747,11 @@
             tsRenderer.updatePositions();
         };
 
+        // Initial sync — setViewportFromGeo runs before this callback is
+        // wired, so fire it once now to push the expanded viewport to all
+        // layers (DEM, coastlines, S-111, etc.).
+        if (viewportManager.worldData) viewportManager.recreateTexture();
+
         // ====================================================================
         // CORNER LABELS
         // ====================================================================
@@ -3145,7 +3188,8 @@
             }
 
             APP.coastlineRenderer.init(APP.camera);
-            APP.coastlineRenderer.setMeshScale(APP.VOLUME_SCALE.x, APP.VOLUME_SCALE.z);
+            { const _sub = viewportManager.getSubRectDims();
+              APP.coastlineRenderer.setMeshScale(_sub.scaleX, _sub.scaleZ); }
             // S8 sea-level datum: coastlines at sea level + 1 m for
             // z-fighting headroom above the DEM surface. Prior absolute
             // world-Y value of 0.251 placed them at old-volume-top +1 mm.
@@ -3181,7 +3225,8 @@
             // Initialize HD Coastline Tile Renderer
             APP.coastlineTileRenderer = new CoastlineTileRenderer(APP.scene);
             APP.coastlineTileRenderer.setCamera(APP.camera);
-            APP.coastlineTileRenderer.setMeshScale(APP.VOLUME_SCALE.x, APP.VOLUME_SCALE.z);
+            { const _sub = viewportManager.getSubRectDims();
+              APP.coastlineTileRenderer.setMeshScale(_sub.scaleX, _sub.scaleZ); }
             // S8: sea level + 2 m (slightly above base coastlines for draw order).
             APP.coastlineTileRenderer.setPlanarYOffset(APP.metersToWorldY(2));
             APP.coastlineTileRenderer.setVisible(false);
@@ -3286,9 +3331,10 @@
             // the active slot's real mesh scale as soon as the first
             // dataset activates.
             const meshScale = APP.volumeRenderer?.meshPlanar?.scale;
-            const halfX = meshScale ? meshScale.x / 2 : APP.VOLUME_SCALE.x / 2;
+            const _sub = viewportManager.getSubRectDims();
+            const halfX = meshScale ? meshScale.x / 2 : _sub.scaleX / 2;
             const halfY = meshScale ? meshScale.z / 2 : APP.VOLUME_SCALE.y / 2;
-            const halfZ = meshScale ? meshScale.y / 2 : APP.VOLUME_SCALE.z / 2;
+            const halfZ = meshScale ? meshScale.y / 2 : _sub.scaleZ / 2;
             const volumeHalfSize = new THREE.Vector3(halfX, halfY, halfZ);
             log.info('LassoTool volumeHalfSize from actual mesh scale:', {
                 meshScale: meshScale ? meshScale.toArray() : 'default (no slot yet)',
@@ -3671,12 +3717,12 @@
 
             APP.menuBar.mount(document.body);
 
-            APP.menuBar.on('action', ({ action }) => {
-                handleMenuAction(action);
+            APP.menuBar.on('action', ({ action, item }) => {
+                handleMenuAction(action, item);
             });
         }
 
-        function handleMenuAction(action) {
+        function handleMenuAction(action, item) {
             log.debug('Menu action:', action);
 
             switch (action) {
@@ -3775,21 +3821,17 @@
                     projectManager.redo();
                     break;
 
-                case 'examples:all-datasets':
-                    // S8.1: hydrate minimal boot → full dataset set on demand.
-                    if (typeof APP.loadAllDatasetTypes === 'function') {
-                        APP.loadAllDatasetTypes();
+                case 'examples:load':
+                    // Single dispatch for every Examples menu entry.
+                    // `item.file` points at a `data/examples/<key>.prism`
+                    // file; `APP.handleExampleLoad` decides whether to
+                    // run in-place or navigate to a matching scenario
+                    // URL based on the file's `boot` field.
+                    if (typeof APP.handleExampleLoad === 'function') {
+                        APP.handleExampleLoad(item?.file);
                     } else {
-                        log.warn('loadAllDatasetTypes not wired yet');
+                        log.warn('handleExampleLoad not wired yet');
                     }
-                    break;
-
-                case 'examples:hycom-uv3z':
-                    // Permalink reload into the bare scenario boot. Cleaner
-                    // than mutating live state — the example's setup script
-                    // runs against a known-empty slate so its assumptions
-                    // about extents / time / volume slots stay deterministic.
-                    window.location.href = window.location.pathname + '?example=hycom-uv3z';
                     break;
 
                 default:
