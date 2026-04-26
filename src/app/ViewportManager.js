@@ -338,7 +338,17 @@ export class ViewportManager {
         const APP = this.APP;
         if (!APP.volumeRenderer) return;
 
-        const { scaleX, scaleZ } = this.getSubRectDims();
+        const { scaleX, scaleZ, lonMin, lonMax, latMin, latMax, lonRange, latRange } = this.getSubRectDims();
+
+        // The volume texture is sampled from integer-quantized sourceRegion
+        // whose center oscillates ±0.5 data pixels during zoom. DEM and
+        // coastlines now use the stable center. Shift the volume mesh so
+        // its texture content aligns with the stable reference frame.
+        const stableCenter = this.getStableGeoCenter();
+        const qCenterLon = (lonMin + lonMax) / 2;
+        const qCenterLat = (latMin + latMax) / 2;
+        const shiftX = lonRange > 0 ? ((qCenterLon - stableCenter.lon) / lonRange) * scaleX : 0;
+        const shiftZ = latRange > 0 ? ((stableCenter.lat - qCenterLat) / latRange) * scaleZ : 0;
 
         // Unified elevation exaggeration (S9 Secondary B). Shallow datasets
         // (GEBCO, VGG, S-102, S-104, streamed NCOM) multiply their depth
@@ -370,7 +380,7 @@ export class ViewportManager {
                 const depthScale = Math.abs(alt.topM - alt.bottomM) * APP.WORLD_Y_PER_METER * exag;
                 const midWorldY = ((alt.topM + alt.bottomM) / 2) * APP.WORLD_Y_PER_METER * exag;
                 slot.meshPlanar.scale.set(scaleX, scaleZ, depthScale || APP.VOLUME_SCALE.y);
-                slot.meshPlanar.position.y = midWorldY;
+                slot.meshPlanar.position.set(shiftX, midWorldY, shiftZ);
             }
             return;
         }
@@ -383,7 +393,7 @@ export class ViewportManager {
         const depthScale = Math.abs(alt.topM - alt.bottomM) * APP.WORLD_Y_PER_METER * exag;
         const midWorldY = ((alt.topM + alt.bottomM) / 2) * APP.WORLD_Y_PER_METER * exag;
         APP.volumeRenderer.meshPlanar.scale.set(scaleX, scaleZ, depthScale || APP.VOLUME_SCALE.y);
-        APP.volumeRenderer.meshPlanar.position.y = midWorldY;
+        APP.volumeRenderer.meshPlanar.position.set(shiftX, midWorldY, shiftZ);
     }
 
     /**
