@@ -1988,15 +1988,13 @@ export class DEMTileRenderer extends BaseRenderer {
             }
         }
 
-        // Fetch missing tiles
+        // Fetch missing tiles — distributed across the worker pool
         if (tilesToFetch.length > 0) {
             try {
-                const result = await this.workerPool.post({ batch: tilesToFetch });
+                const decompressedTiles = await this._fetchTilesDistributed(tilesToFetch);
 
                 // Bail out if a newer render was requested during the await
                 if (myVersion !== this._renderVersion) return;
-
-                const { decompressedTiles } = result;
 
                 for (const tileInfo of tilesToFetch) {
                     const buffer = decompressedTiles[tileInfo.key];
@@ -2045,9 +2043,35 @@ export class DEMTileRenderer extends BaseRenderer {
     }
 
     /**
-     * Copy tile data to assembled buffer
+     * Distribute tile fetches across all workers in the pool.
+     * Returns a merged { key: ArrayBuffer } map of decompressed tiles.
      * @private
      */
+    async _fetchTilesDistributed(tiles) {
+        const poolSize = this.workerPool.size;
+
+        // Single tile or single worker — no split needed
+        if (tiles.length <= 1 || poolSize <= 1) {
+            const result = await this.workerPool.post({ batch: tiles });
+            return result.decompressedTiles;
+        }
+
+        // Round-robin distribute tiles across sub-batches
+        const subBatches = Array.from({ length: Math.min(poolSize, tiles.length) }, () => []);
+        for (let i = 0; i < tiles.length; i++) {
+            subBatches[i % subBatches.length].push(tiles[i]);
+        }
+
+        const results = await Promise.all(subBatches.map((sb) => this.workerPool.post({ batch: sb })));
+
+        // Merge decompressed tiles from all workers
+        const merged = {};
+        for (const result of results) {
+            Object.assign(merged, result.decompressedTiles);
+        }
+        return merged;
+    }
+
     _copyTileToAssembled(floatData, localX, localY) {
         for (let row = 0; row < this.tileSize; row++) {
             const srcOffset = row * this.tileSize;
@@ -2142,10 +2166,8 @@ export class DEMTileRenderer extends BaseRenderer {
         schedule(() => {
             if (!this.workerPool || this.workerPool.getPendingCount() > 0) return;
 
-            this.workerPool
-                .post({ batch: tilesToPrefetch })
-                .then((result) => {
-                    const { decompressedTiles } = result;
+            this._fetchTilesDistributed(tilesToPrefetch)
+                .then((decompressedTiles) => {
                     for (const tileInfo of tilesToPrefetch) {
                         const buffer = decompressedTiles[tileInfo.key];
                         if (buffer && buffer.byteLength === this.tileSize * this.tileSize * 4) {
