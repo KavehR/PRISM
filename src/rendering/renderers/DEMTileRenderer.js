@@ -1902,6 +1902,12 @@ export class DEMTileRenderer extends BaseRenderer {
         const isBurst = now - this._lastRenderRequest < 100;
         this._lastRenderRequest = now;
 
+        // Cancel in-flight main-thread fetches from previous render cycle —
+        // prevents stale tile requests from consuming bandwidth when the user
+        // reverses zoom direction (e.g., zoom far out then immediately in).
+        if (this._fetchAbort) this._fetchAbort.abort();
+        this._fetchAbort = new AbortController();
+
         // Settle timer: always fires 150ms after last call (final render)
         clearTimeout(this._settleTimer);
         this._settleTimer = setTimeout(() => this._renderTilesInternal(), 150);
@@ -2019,11 +2025,13 @@ export class DEMTileRenderer extends BaseRenderer {
         }
 
         // Fetch missing tiles — raw .bin (fast, no worker) or .lz4 (worker pool)
+        // The abort signal cancels stale fetches when a newer render starts.
         if (tilesToFetch.length > 0) {
             try {
+                const signal = this._fetchAbort?.signal;
                 const decompressedTiles =
                     this.zoom <= RAW_TILE_MAX_ZOOM
-                        ? await this._fetchTilesRaw(tilesToFetch)
+                        ? await this._fetchTilesRaw(tilesToFetch, signal)
                         : await this._fetchTilesDistributed(tilesToFetch);
 
                 // Bail out if a newer render was requested during the await
@@ -2038,6 +2046,7 @@ export class DEMTileRenderer extends BaseRenderer {
                     }
                 }
             } catch (error) {
+                if (error.name === 'AbortError') return; // cancelled by newer render
                 log.error('Tile fetch error:', error);
             }
         }
@@ -2069,6 +2078,11 @@ export class DEMTileRenderer extends BaseRenderer {
 
         this.needsUpdate = true;
 
+        // Flag: true if no further renders are pending (viewport settled).
+        // The host uses this to decide whether a full layer re-sync is safe
+        // (avoids oscillation from re-sync during active zoom).
+        this._isSettled = myVersion === this._renderVersion;
+
         // Notify host that tiles have been rendered (so mesh position can be reset)
         if (this.onTilesRendered) {
             this.onTilesRendered(this);
@@ -2093,16 +2107,15 @@ export class DEMTileRenderer extends BaseRenderer {
      * Returns a { key: ArrayBuffer } map matching _fetchTilesDistributed's API.
      * @private
      */
-    async _fetchTilesRaw(tiles) {
+    async _fetchTilesRaw(tiles, signal) {
         const expected = this.tileSize * this.tileSize * 4;
         const results = {};
         const fallback = [];
         await Promise.all(
             tiles.map(async (tile) => {
                 try {
-                    const resp = await fetch(tile.url);
+                    const resp = await fetch(tile.url, { signal });
                     if (!resp.ok) {
-                        // .bin not available — queue for .lz4 worker fallback
                         fallback.push({ ...tile, url: tile.url.replace(/\.bin$/, '.lz4') });
                         return;
                     }
@@ -2110,7 +2123,8 @@ export class DEMTileRenderer extends BaseRenderer {
                     if (buf.byteLength === expected) {
                         results[tile.key] = buf;
                     }
-                } catch {
+                } catch (err) {
+                    if (err.name === 'AbortError') throw err; // propagate abort
                     fallback.push({ ...tile, url: tile.url.replace(/\.bin$/, '.lz4') });
                 }
             })
