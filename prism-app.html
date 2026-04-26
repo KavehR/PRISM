@@ -2736,15 +2736,22 @@
         const extractViewportData = () => viewportManager.extractViewportData();
         const recreateTexture = () => viewportManager.recreateTexture();
 
-        // Wire the post-viewport-change sync callback
+        // Wire the post-viewport-change sync callback.
+        // Corner labels + coastline/DEM scale are cheap (transform only).
+        // IHO + TS position updates are debounced to avoid 60×/sec overhead.
+        let _ihoSyncTimer = null;
         viewportManager.onViewportChanged = () => {
             updateCornerLabels();
             updateCoastlines();
             updateDEMTrackingPosition();
-            s111Renderer.updatePositions(); // keep S-111 arrows synced with viewport
-            updateS102Position();
-            updateS104Positions();
-            tsRenderer.updatePositions();
+            // Debounce heavier IHO/TS position updates (don't need 60fps)
+            clearTimeout(_ihoSyncTimer);
+            _ihoSyncTimer = setTimeout(() => {
+                s111Renderer.updatePositions();
+                updateS102Position();
+                updateS104Positions();
+                tsRenderer.updatePositions();
+            }, 50);
         };
 
         // Initial sync — setViewportFromGeo runs before this callback is

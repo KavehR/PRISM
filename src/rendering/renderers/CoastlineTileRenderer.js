@@ -90,7 +90,14 @@ export class CoastlineTileRenderer {
 
     setMeshScale(x, z) {
         this.meshScale = { x, z };
-        this._rebuildGeometry();
+
+        // Scale the group transform instead of rebuilding all geometry.
+        // Vertices are baked with _builtScale at rebuild time; the group
+        // transform applies the ratio to the current meshScale.
+        // This prevents 60×/sec geometry destruction during held zoom keys.
+        if (this.groupPlanar.children.length > 0 && this._builtScale) {
+            this.groupPlanar.scale.set(x / this._builtScale.x, 1, z / this._builtScale.z);
+        }
     }
 
     setPlanarYOffset(offset) {
@@ -266,6 +273,10 @@ export class CoastlineTileRenderer {
 
     _rebuildGeometry() {
         this._clearRendered();
+        // Store the meshScale at which vertices are baked, and reset group
+        // transform. setMeshScale will apply ratios against _builtScale.
+        this._builtScale = { ...this.meshScale };
+        this.groupPlanar.scale.set(1, 1, 1);
         if (!this.visible) return;
 
         if (this.projection === 'spherical') {
