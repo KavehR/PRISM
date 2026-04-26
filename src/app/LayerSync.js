@@ -67,8 +67,19 @@ export class LayerSync {
         const viewportCenterLat = (latMin + latMax) / 2;
 
         if (!APP._lastDEMCenter) APP._lastDEMCenter = { lat: 0, lon: 0 };
-        const centerChanged =
-            viewportCenterLat !== APP._lastDEMCenter.lat || viewportCenterLon !== APP._lastDEMCenter.lon;
+
+        // Suppress sub-pixel center jitter from zoomViewport's integer
+        // rounding (Math.round(cx - sizeX/2) oscillates ±0.5 data pixels).
+        // Only trigger DEM re-centering when the shift exceeds 1 data pixel
+        // (a real pan, not zoom noise). For UU-P07 (17×17 grid) each data
+        // pixel is ~21° — the ±10° jitter was the wobble source.
+        const dLon = Math.abs(viewportCenterLon - APP._lastDEMCenter.lon);
+        const dLat = Math.abs(viewportCenterLat - APP._lastDEMCenter.lat);
+        const W = APP.WORLD_SIZE?.x || 1;
+        const H = APP.WORLD_SIZE?.y || 1;
+        const dppLon = (APP.DATA_EXTENTS?.lonMax - APP.DATA_EXTENTS?.lonMin) / W || 1;
+        const dppLat = (APP.DATA_EXTENTS?.latMax - APP.DATA_EXTENTS?.latMin) / H || 1;
+        const centerChanged = dLon > dppLon * 0.9 || dLat > dppLat * 0.9;
 
         // Process each DEM renderer
         this._syncDEM(
