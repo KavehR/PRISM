@@ -26,7 +26,7 @@ const log = createLogger('DEMTileRenderer');
 
 // Default tile size
 const DEFAULT_TILE_SIZE = 256;
-const DEFAULT_PLANE_SIZE = 1024;
+const DEFAULT_PLANE_SIZE = 2048;
 // Zoom levels 0-RAW_TILE_MAX_ZOOM use raw .bin tiles (direct fetch, no
 // worker decompression). Higher zooms use .lz4 tiles via the worker pool.
 // At z0-z6 LZ4 saves <50% bandwidth but adds ~5ms/tile decompression.
@@ -300,27 +300,23 @@ export class DEMTileRenderer extends BaseRenderer {
     }
 
     /**
-     * Compute optimal snapshot resolution based on zoom level
-     * @returns {number} One of [512, 1024, 2048, 4096]
+     * Compute optimal snapshot resolution.
+     *
+     * Planar: fixed 2048. This ensures every tile zoom level (z0-z9) has
+     * a unique geographic coverage (halving each step) so none are skipped.
+     * Variable planeSize caused z2/z5/z7 to have identical coverage to
+     * z3/z6/z8, making them unreachable — zoom jumped 2 levels at each
+     * boundary, causing glitches from simultaneous geometry recreation +
+     * double mosaicSize jumps. Fixed 2048 also avoids the 64MB GPU upload
+     * cost of 4096×4096 that stuttered at z8-z9.
+     * @returns {number}
      * @private
      */
     _computeOptimalSnapshotSize() {
-        // In spherical mode, use globe-specific sizing
         if (this.projection === 'spherical') {
             return this._computeGlobePlaneSize(this._globeZoom ?? this.getBestGlobeZoom());
         }
-
-        let target;
-        if (this.zoom <= 2) target = 512;
-        else if (this.zoom <= 5) target = 1024;
-        else if (this.zoom <= 7) target = 2048;
-        else target = 4096;
-
-        // Clamp to GL max
-        while (target > this._maxTextureSize && target > 512) {
-            target = target / 2;
-        }
-        return target;
+        return Math.min(2048, this._maxTextureSize || 4096);
     }
 
     /**
@@ -1545,18 +1541,9 @@ export class DEMTileRenderer extends BaseRenderer {
      */
     getMaxZoomForCoverage(lonRange) {
         if (!this.metadata) return this.zoom;
-        // For each candidate zoom, compute what planeSize would be used,
-        // then check if coverage >= lonRange
+        // Fixed planeSize — every zoom level has unique coverage (halves each step)
+        const ps = this._computeOptimalSnapshotSize();
         for (let z = this.maxZoom; z >= 0; z--) {
-            // Replicate _computeOptimalSnapshotSize logic for this zoom
-            let ps;
-            if (z <= 2) ps = 512;
-            else if (z <= 5) ps = 1024;
-            else if (z <= 7) ps = 2048;
-            else ps = 4096;
-            if (this._maxTextureSize) {
-                while (ps > this._maxTextureSize && ps > 512) ps /= 2;
-            }
             const mosaicSize = this.tileSize * Math.pow(2, z);
             const coverage = (ps / mosaicSize) * 360;
             if (coverage >= lonRange) return z;
