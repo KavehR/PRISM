@@ -115,7 +115,7 @@ export class DEMTileRenderer extends BaseRenderer {
         this.sphereMaterial = null;
         this.sphereMesh = null;
         this._sphereTessellation = 3; // default level (256×128)
-        this._geoClippingEnabled = true; // geographic clipping enabled by default
+        this._geoClippingEnabled = false; // disabled by default — viewport clipping handles bounds
         this.projection = 'planar';
         this.sphereRadius = 1.005;
         this.camera = null;

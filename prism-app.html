@@ -213,7 +213,7 @@
             "./src/ui/components/PerformanceMonitor.js":  "./src/ui/components/PerformanceMonitor.js?v=6",
             "./src/rendering/renderers/VolumeRenderer.js":"./src/rendering/renderers/VolumeRenderer.js?v=21",
             "./src/ui/tools/LassoTool.js":                "./src/ui/tools/LassoTool.js?v=42",
-            "./src/rendering/renderers/DEMTileRenderer.js":"./src/rendering/renderers/DEMTileRenderer.js?v=39",
+            "./src/rendering/renderers/DEMTileRenderer.js":"./src/rendering/renderers/DEMTileRenderer.js?v=40",
             "./src/ui/bridges/ControlBridges.js":           "./src/ui/bridges/ControlBridges.js?v=13",
             "./src/data/loaders/TrackingDataLoader.js":     "./src/data/loaders/TrackingDataLoader.js?v=6",
             "./src/data/import/csvColumnDetect.js":         "./src/data/import/csvColumnDetect.js?v=2",
@@ -2750,7 +2750,12 @@
         // Initial sync — setViewportFromGeo runs before this callback is
         // wired, so fire it once now to push the expanded viewport to all
         // layers (DEM, coastlines, S-111, etc.).
-        if (viewportManager.worldData) viewportManager.recreateTexture();
+        if (viewportManager.worldData) {
+            viewportManager.recreateTexture();
+            // Refresh geographic clipping uniforms so DEMs see the expanded
+            // viewport bounds instead of the stale pre-expansion values.
+            updateClippingUniforms();
+        }
 
         // ====================================================================
         // CORNER LABELS
