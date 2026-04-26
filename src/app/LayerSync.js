@@ -105,9 +105,7 @@ export class LayerSync {
             _vggMetersY(APP)
         );
 
-        if (centerChanged) {
-            APP._lastDEMCenter = { lat: viewportCenterLat, lon: viewportCenterLon };
-        }
+        APP._lastDEMCenter = { lat: viewportCenterLat, lon: viewportCenterLon };
 
         // Tracking renderer
         if (APP.trackingRenderer) {
@@ -145,11 +143,13 @@ export class LayerSync {
             dem.setZoomForProjection(effectiveZoom);
         }
 
-        // Re-center and reload tiles for the new area
-        if (centerChanged) {
-            dem.setViewportRange(viewportLonRange, viewportLatRange);
-            dem.centerOnLatLon(centerLat, centerLon);
-        }
+        // Always update DEM offset to track the viewport center precisely
+        // (prevents coastline/DEM misalignment on idle). Only trigger a tile
+        // render for significant center moves — zoom jitter just adjusts
+        // the offset silently, and the settle timer handles the final render.
+        dem.setViewportRange(viewportLonRange, viewportLatRange);
+        if (!centerChanged) dem._skipNextRender = true;
+        dem.centerOnLatLon(centerLat, centerLon);
 
         // Scale
         const { zoom, planeSize, tileSize } = dem;

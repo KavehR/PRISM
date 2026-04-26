@@ -1680,7 +1680,11 @@ export class DEMTileRenderer extends BaseRenderer {
         };
 
         log.info(`Centered on lat=${lat}, lon=${lon}, zoom=${this.zoom}, offset=`, this.offset);
-        this.renderTiles();
+        if (this._skipNextRender) {
+            this._skipNextRender = false;
+        } else {
+            this.renderTiles();
+        }
     }
 
     /**
