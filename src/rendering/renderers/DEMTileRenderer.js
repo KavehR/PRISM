@@ -27,6 +27,10 @@ const log = createLogger('DEMTileRenderer');
 // Default tile size
 const DEFAULT_TILE_SIZE = 256;
 const DEFAULT_PLANE_SIZE = 1024;
+// Zoom levels 0-RAW_TILE_MAX_ZOOM use raw .bin tiles (direct fetch, no
+// worker decompression). Higher zooms use .lz4 tiles via the worker pool.
+// At z0-z6 LZ4 saves <50% bandwidth but adds ~5ms/tile decompression.
+const RAW_TILE_MAX_ZOOM = 6;
 // Firefox caps drawElements at 30M indices (webgl.max-vert-ids-per-draw).
 // A 4095×4095 segment plane = ~100M indices, exceeding this limit.
 // When planeSize exceeds this, we tile the geometry into a grid of sub-planes
@@ -1973,7 +1977,7 @@ export class DEMTileRenderer extends BaseRenderer {
                     // Queue for fetching
                     tilesToFetch.push({
                         key: cacheKey,
-                        url: `${this.options.folder}/${this.zoom}/${tileX}/${tileY}.lz4`,
+                        url: this._tileUrl(this.zoom, tileX, tileY),
                         localX,
                         localY,
                     });
@@ -1988,10 +1992,13 @@ export class DEMTileRenderer extends BaseRenderer {
             }
         }
 
-        // Fetch missing tiles — distributed across the worker pool
+        // Fetch missing tiles — raw .bin (fast, no worker) or .lz4 (worker pool)
         if (tilesToFetch.length > 0) {
             try {
-                const decompressedTiles = await this._fetchTilesDistributed(tilesToFetch);
+                const decompressedTiles =
+                    this.zoom <= RAW_TILE_MAX_ZOOM
+                        ? await this._fetchTilesRaw(tilesToFetch)
+                        : await this._fetchTilesDistributed(tilesToFetch);
 
                 // Bail out if a newer render was requested during the await
                 if (myVersion !== this._renderVersion) return;
@@ -2040,6 +2047,54 @@ export class DEMTileRenderer extends BaseRenderer {
         if (this.onTilesRendered) {
             this.onTilesRendered(this);
         }
+    }
+
+    /**
+     * Tile URL for a given zoom/x/y. Uses raw .bin at low zooms (no worker
+     * decompression needed), .lz4 at high zooms (better compression).
+     * @private
+     */
+    _tileUrl(zoom, tileX, tileY) {
+        const folder = this.options.folder || 'dem';
+        const ext = zoom <= RAW_TILE_MAX_ZOOM ? '.bin' : '.lz4';
+        return `${folder}/${zoom}/${tileX}/${tileY}${ext}`;
+    }
+
+    /**
+     * Fetch raw .bin tiles directly on the main thread (no worker needed).
+     * Tiles that 404 (e.g., VGG has no .bin pyramid) are collected into a
+     * fallback list and decompressed via the worker pool as .lz4.
+     * Returns a { key: ArrayBuffer } map matching _fetchTilesDistributed's API.
+     * @private
+     */
+    async _fetchTilesRaw(tiles) {
+        const expected = this.tileSize * this.tileSize * 4;
+        const results = {};
+        const fallback = [];
+        await Promise.all(
+            tiles.map(async (tile) => {
+                try {
+                    const resp = await fetch(tile.url);
+                    if (!resp.ok) {
+                        // .bin not available — queue for .lz4 worker fallback
+                        fallback.push({ ...tile, url: tile.url.replace(/\.bin$/, '.lz4') });
+                        return;
+                    }
+                    const buf = await resp.arrayBuffer();
+                    if (buf.byteLength === expected) {
+                        results[tile.key] = buf;
+                    }
+                } catch {
+                    fallback.push({ ...tile, url: tile.url.replace(/\.bin$/, '.lz4') });
+                }
+            })
+        );
+        // Decompress any tiles that only exist as .lz4
+        if (fallback.length > 0 && this.workerPool) {
+            const lz4Results = await this._fetchTilesDistributed(fallback);
+            Object.assign(results, lz4Results);
+        }
+        return results;
     }
 
     /**
@@ -2112,7 +2167,7 @@ export class DEMTileRenderer extends BaseRenderer {
 
                 tiles.push({
                     key: cacheKey,
-                    url: `${folder}/${this.zoom}/${tileX}/${tileY}.lz4`,
+                    url: this._tileUrl(this.zoom, tileX, tileY),
                 });
             }
         }
@@ -2145,7 +2200,7 @@ export class DEMTileRenderer extends BaseRenderer {
 
                 tiles.push({
                     key: cacheKey,
-                    url: `${folder}/${parentZoom}/${parentX}/${parentY}.lz4`,
+                    url: this._tileUrl(parentZoom, parentX, parentY),
                 });
             }
         }
@@ -2157,27 +2212,35 @@ export class DEMTileRenderer extends BaseRenderer {
      * @private
      */
     _schedulePrefetch(tilesToPrefetch) {
-        if (!tilesToPrefetch.length || !this.workerPool) return;
+        if (!tilesToPrefetch.length) return;
         // Don't compete with visible tile fetches
-        if (this.workerPool.getPendingCount() > 0) return;
+        if (this.workerPool?.getPendingCount() > 0) return;
 
         const schedule = typeof requestIdleCallback === 'function' ? requestIdleCallback : (fn) => setTimeout(fn, 100);
 
         schedule(() => {
-            if (!this.workerPool || this.workerPool.getPendingCount() > 0) return;
+            if (this.workerPool?.getPendingCount() > 0) return;
 
-            this._fetchTilesDistributed(tilesToPrefetch)
-                .then((decompressedTiles) => {
-                    for (const tileInfo of tilesToPrefetch) {
-                        const buffer = decompressedTiles[tileInfo.key];
-                        if (buffer && buffer.byteLength === this.tileSize * this.tileSize * 4) {
-                            this.tileCache.set(tileInfo.key, { floatData: new Float32Array(buffer) });
-                        }
+            // Split by format: raw .bin vs .lz4 (prefetch can mix zoom levels)
+            const rawTiles = tilesToPrefetch.filter((t) => t.url.endsWith('.bin'));
+            const lz4Tiles = tilesToPrefetch.filter((t) => t.url.endsWith('.lz4'));
+
+            const cacheTiles = (decompressedTiles) => {
+                for (const tileInfo of tilesToPrefetch) {
+                    const buffer = decompressedTiles[tileInfo.key];
+                    if (buffer && buffer.byteLength === this.tileSize * this.tileSize * 4) {
+                        this.tileCache.set(tileInfo.key, { floatData: new Float32Array(buffer) });
                     }
-                })
-                .catch((err) => {
-                    log.warn('Prefetch error:', err);
-                });
+                }
+            };
+
+            const fetches = [];
+            if (rawTiles.length) fetches.push(this._fetchTilesRaw(rawTiles));
+            if (lz4Tiles.length && this.workerPool) fetches.push(this._fetchTilesDistributed(lz4Tiles));
+
+            Promise.all(fetches)
+                .then((results) => cacheTiles(Object.assign({}, ...results)))
+                .catch((err) => log.warn('Prefetch error:', err));
         });
     }
 
