@@ -1608,6 +1608,12 @@ export class DEMTileRenderer extends BaseRenderer {
 
         // Now centerOnLatLon will use the correct (already-updated) planeSize
         this.centerOnLatLon(center.lat, center.lon, level);
+
+        // Sync _renderedOffset to the new coordinate system so getOffsetDelta()
+        // returns (0,0) instead of a cross-zoom-level delta that causes a jump.
+        // The old texture (still visible via deferred disposal) is correctly
+        // positioned by the geometry/scale change — no mesh shift needed.
+        this._renderedOffset = { x: this.offset.x, y: this.offset.y };
     }
 
     /**
@@ -2333,8 +2339,12 @@ export class DEMTileRenderer extends BaseRenderer {
         const alignX = Math.round(this.alignmentOffset.x * mosaicScale);
         const alignY = Math.round(this.alignmentOffset.y * mosaicScale);
 
-        const sampleOffsetX = Math.round(-this.offset.x) - this.assemblyOriginX + alignX;
-        const sampleOffsetY = Math.round(-this.offset.y) - this.assemblyOriginY + alignY;
+        // Use floor (not round) for consistent pixel alignment during smooth
+        // zoom. round oscillates ±1px at 0.5 boundaries → visible jitter.
+        // floor always rounds the same direction; the sub-pixel remainder is
+        // absorbed by the texture's linear filter.
+        const sampleOffsetX = Math.floor(-this.offset.x) - this.assemblyOriginX + alignX;
+        const sampleOffsetY = Math.floor(-this.offset.y) - this.assemblyOriginY + alignY;
 
         for (let i = 0; i < this.planeSize; i++) {
             // Flip Y axis: DEM tiles have north at top (row 0), but texture UV Y=0 is at bottom
