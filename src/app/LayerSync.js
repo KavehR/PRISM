@@ -44,7 +44,18 @@ export class LayerSync {
 
     updateCoastlines() {
         const APP = this.APP;
-        const { scaleX, scaleZ, lonMin, lonMax, latMin, latMax } = this._computeViewportScale();
+        const { scaleX, scaleZ, lonRange, latRange } = this._computeViewportScale();
+
+        // Derive bounds from the stable center so coastline vertices are
+        // normalized against the same geographic center as the DEM. The
+        // integer-quantized bounds from getEffectiveLatLonRange() jitter
+        // ±0.5 data pixels, shifting coastlines relative to GEBCO.
+        const center = this.vm.getStableGeoCenter();
+        const lonMin = center.lon - lonRange / 2;
+        const lonMax = center.lon + lonRange / 2;
+        const latMin = center.lat - latRange / 2;
+        const latMax = center.lat + latRange / 2;
+
         if (APP.coastlineRenderer) {
             APP.coastlineRenderer.setViewport(lonMin, lonMax, latMin, latMax);
             APP.coastlineRenderer.setMeshScale(scaleX, scaleZ);
@@ -61,7 +72,7 @@ export class LayerSync {
 
     updateDEMTrackingPosition() {
         const APP = this.APP;
-        const { scaleX, scaleZ, lonMin, lonMax, latMin, latMax, lonRange, latRange } = this._computeViewportScale();
+        const { scaleX, scaleZ, lonRange, latRange } = this._computeViewportScale();
 
         // Use the stable floating-point center (immune to integer-rounding
         // jitter from zoomViewport). The integer-quantized center derived
@@ -112,9 +123,13 @@ export class LayerSync {
 
         APP._lastDEMCenter = { lat: viewportCenterLat, lon: viewportCenterLon };
 
-        // Tracking renderer
+        // Tracking renderer — use stable bounds (same center as DEM/coastlines)
         if (APP.trackingRenderer) {
-            APP.trackingRenderer.setViewport(lonMin, lonMax, latMin, latMax);
+            const sLonMin = viewportCenterLon - lonRange / 2;
+            const sLonMax = viewportCenterLon + lonRange / 2;
+            const sLatMin = viewportCenterLat - latRange / 2;
+            const sLatMax = viewportCenterLat + latRange / 2;
+            APP.trackingRenderer.setViewport(sLonMin, sLonMax, sLatMin, sLatMax);
             APP.trackingRenderer.setMeshScale(scaleX, scaleZ);
             APP.trackingRenderer.updatePositions();
         }
