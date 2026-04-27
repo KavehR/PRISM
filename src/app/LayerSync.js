@@ -167,7 +167,23 @@ export class LayerSync {
         // With the stable floating-point center from ViewportManager, this
         // offset is constant during zoom (no integer-quantization wobble).
         dem.setViewportRange(viewportLonRange, viewportLatRange);
-        if (!centerChanged) dem._skipNextRender = true;
+
+        // During continuous pan, renderTiles() aborts in-flight fetches and
+        // increments the version counter, killing async tile renders before
+        // they complete (~100ms). Throttle actual tile renders to ~500ms so
+        // the DEM fetch→decompress→assemble pipeline has time to finish.
+        // The mesh position still updates every call via getOffsetDelta().
+        if (!centerChanged) {
+            dem._skipNextRender = true;
+        } else {
+            const now = performance.now();
+            const demKey = dem === this.APP.demRendererGEBCO ? '_gebcoLastRender' : '_vggLastRender';
+            if (this[demKey] && now - this[demKey] < 500) {
+                dem._skipNextRender = true;
+            } else {
+                this[demKey] = now;
+            }
+        }
         dem.centerOnLatLon(centerLat, centerLon);
 
         // After a zoom change, setZoomForProjection synced _renderedOffset to
