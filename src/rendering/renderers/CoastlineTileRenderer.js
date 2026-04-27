@@ -83,9 +83,21 @@ export class CoastlineTileRenderer {
 
     setViewport(lonMin, lonMax, latMin, latMax) {
         this.viewport = { lonMin, lonMax, latMin, latMax };
-        // Debounce tile loading (viewport changes rapidly during pan)
-        clearTimeout(this._updateTimer);
-        this._updateTimer = setTimeout(() => this._loadVisibleTiles(), 100);
+        // Throttle tile loading: fire immediately if ≥100ms since last load,
+        // otherwise schedule a trailing call. Pure debounce starved during
+        // continuous per-frame panning (timer reset every 16ms, never fired).
+        const now = performance.now();
+        if (!this._lastTileLoadTime || now - this._lastTileLoadTime >= 100) {
+            this._lastTileLoadTime = now;
+            clearTimeout(this._updateTimer);
+            this._loadVisibleTiles();
+        } else {
+            clearTimeout(this._updateTimer);
+            this._updateTimer = setTimeout(() => {
+                this._lastTileLoadTime = performance.now();
+                this._loadVisibleTiles();
+            }, 100);
+        }
     }
 
     setMeshScale(x, z) {

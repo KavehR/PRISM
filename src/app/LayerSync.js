@@ -121,7 +121,13 @@ export class LayerSync {
             _vggMetersY(APP)
         );
 
-        APP._lastDEMCenter = { lat: viewportCenterLat, lon: viewportCenterLon };
+        // Only save center when tiles actually re-render. During continuous
+        // per-frame panning, each frame's delta (0.25°) is below the jitter
+        // threshold (0.45°). If we saved every frame, the delta never
+        // accumulated past the threshold and tiles never loaded.
+        if (centerChanged) {
+            APP._lastDEMCenter = { lat: viewportCenterLat, lon: viewportCenterLon };
+        }
 
         // Tracking renderer — use stable bounds (same center as DEM/coastlines)
         if (APP.trackingRenderer) {
