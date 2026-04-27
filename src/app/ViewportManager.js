@@ -169,6 +169,17 @@ export class ViewportManager {
             cy = this.sourceRegion.offsetY + this.sourceRegion.sizeY / 2;
         }
 
+        // Clamp so the viewport centered on (cx, cy) stays within world
+        // bounds. When zooming out, _zoomCenter may be stale (e.g. centered
+        // on the Med while the viewport has expanded to the full globe) —
+        // the offset gets clamped in zoomViewport but _zoomCenter doesn't
+        // track that clamping. Without this, DEM/coastlines shift to the
+        // stale center while the volume shows the clamped (correct) area.
+        const halfW = this.sourceRegion.sizeX / 2;
+        const halfH = this.sourceRegion.sizeY / 2;
+        cx = Math.max(halfW, Math.min(W - halfW, cx));
+        cy = Math.max(halfH, Math.min(H - halfH, cy));
+
         return {
             lon: lonMin + cx * (lonRange / W),
             lat: latMax - cy * (latRange / H),
