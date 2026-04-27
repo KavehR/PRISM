@@ -2344,12 +2344,13 @@ export class DEMTileRenderer extends BaseRenderer {
         const alignX = Math.round(this.alignmentOffset.x * mosaicScale);
         const alignY = Math.round(this.alignmentOffset.y * mosaicScale);
 
-        // Use floor (not round) for consistent pixel alignment during smooth
-        // zoom. round oscillates ±1px at 0.5 boundaries → visible jitter.
-        // floor always rounds the same direction; the sub-pixel remainder is
-        // absorbed by the texture's linear filter.
-        const sampleOffsetX = Math.floor(-this.offset.x) - this.assemblyOriginX + alignX;
-        const sampleOffsetY = Math.floor(-this.offset.y) - this.assemblyOriginY + alignY;
+        // Round to nearest pixel. The stable-center fix (getStableGeoCenter)
+        // ensures the offset is constant within a zoom level, so round never
+        // oscillates at 0.5 boundaries. floor was used previously but biased
+        // the texture systematically west+north by up to 1 mosaic pixel —
+        // visible as coastline/DEM misalignment at z4-z7.
+        const sampleOffsetX = Math.round(-this.offset.x) - this.assemblyOriginX + alignX;
+        const sampleOffsetY = Math.round(-this.offset.y) - this.assemblyOriginY + alignY;
 
         for (let i = 0; i < this.planeSize; i++) {
             // Flip Y axis: DEM tiles have north at top (row 0), but texture UV Y=0 is at bottom
