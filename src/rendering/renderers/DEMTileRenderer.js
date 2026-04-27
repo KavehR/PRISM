@@ -2228,35 +2228,70 @@ export class DEMTileRenderer extends BaseRenderer {
     }
 
     /**
-     * Compute parent tiles (zoom-1) for visible range for prefetching
+     * Prefetch tiles at adjacent zoom levels so zoom-in/zoom-out transitions
+     * find tiles already cached (eliminates dark areas during zoom).
+     *
+     * Covers: zoom-1 parents, zoom-2 grandparents (for zoom-out),
+     * and zoom+1 children of the center area (for zoom-in).
      * @private
      */
-    _prefetchParentTiles(visibleRange) {
-        if (this.zoom <= 0) return [];
-
+    _prefetchParentTiles(visibleRange, validTxMin, validTxMax, validTyMin, validTyMax, dataExists) {
         const { startX, endX, startY, endY, numTiles } = visibleRange;
-        const parentZoom = this.zoom - 1;
         const folder = this.options.folder || 'dem';
         const seen = new Set();
         const tiles = [];
 
-        for (let i = startX; i <= endX; i++) {
-            for (let j = startY; j <= endY; j++) {
-                const tileX = this._mod(i, numTiles);
-                const tileY = this._mod(j, numTiles);
-                const parentX = Math.floor(tileX / 2);
-                const parentY = Math.floor(tileY / 2);
-                const cacheKey = `${folder}/${parentZoom}/${parentX}/${parentY}`;
+        // Helper: add a tile at a given zoom if it exists and isn't cached
+        const addTile = (z, tx, ty) => {
+            if (z < 0 || z > this.maxZoom) return;
+            const nz = Math.pow(2, z);
+            const wrappedX = this._mod(tx, nz);
+            const wrappedY = this._mod(ty, nz);
+            const key = `${folder}/${z}/${wrappedX}/${wrappedY}`;
+            if (seen.has(key) || this.tileCache.has(key)) return;
+            seen.add(key);
+            tiles.push({ key, url: this._tileUrl(z, wrappedX, wrappedY) });
+        };
 
-                if (seen.has(cacheKey) || this.tileCache.has(cacheKey)) continue;
-                seen.add(cacheKey);
-
-                tiles.push({
-                    key: cacheKey,
-                    url: this._tileUrl(parentZoom, parentX, parentY),
-                });
+        // zoom-1 parents (covers zoom-out by one level)
+        if (this.zoom > 0) {
+            for (let i = startX; i <= endX; i++) {
+                for (let j = startY; j <= endY; j++) {
+                    const tx = this._mod(i, numTiles);
+                    const ty = this._mod(j, numTiles);
+                    addTile(this.zoom - 1, Math.floor(tx / 2), Math.floor(ty / 2));
+                }
             }
         }
+
+        // zoom-2 grandparents (covers fast zoom-out)
+        if (this.zoom > 1) {
+            for (let i = startX; i <= endX; i++) {
+                for (let j = startY; j <= endY; j++) {
+                    const tx = this._mod(i, numTiles);
+                    const ty = this._mod(j, numTiles);
+                    addTile(this.zoom - 2, Math.floor(tx / 4), Math.floor(ty / 4));
+                }
+            }
+        }
+
+        // zoom+1 children of center tiles (covers zoom-in)
+        if (this.zoom < this.maxZoom) {
+            const cx = Math.floor((startX + endX) / 2);
+            const cy = Math.floor((startY + endY) / 2);
+            // Prefetch a 3×3 area of parent tiles → 6×6 children at zoom+1
+            for (let i = cx - 1; i <= cx + 1; i++) {
+                for (let j = cy - 1; j <= cy + 1; j++) {
+                    const tx = this._mod(i, numTiles);
+                    const ty = this._mod(j, numTiles);
+                    addTile(this.zoom + 1, tx * 2, ty * 2);
+                    addTile(this.zoom + 1, tx * 2 + 1, ty * 2);
+                    addTile(this.zoom + 1, tx * 2, ty * 2 + 1);
+                    addTile(this.zoom + 1, tx * 2 + 1, ty * 2 + 1);
+                }
+            }
+        }
+
         return tiles;
     }
 
