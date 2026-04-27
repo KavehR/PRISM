@@ -2190,15 +2190,12 @@ export class DEMTileRenderer extends BaseRenderer {
         const tiles = [];
         const folder = this.options.folder || 'dem';
 
-        // Widen the prefetch ring based on pan direction: 3 tiles ahead in
-        // the travel direction so the next several seconds of pan are
-        // pre-cached. Default 1 tile ring on sides without a direction hint.
-        const dx = this._panDx || 0;
-        const dy = this._panDy || 0;
-        const padW = dx < 0 ? 3 : 1;
-        const padE = dx > 0 ? 3 : 1;
-        const padN = dy < 0 ? 3 : 1;
-        const padS = dy > 0 ? 3 : 1;
+        // Wide omnidirectional prefetch ring (6 tiles in all directions)
+        // so panning in any direction finds tiles already cached.
+        const padW = 6;
+        const padE = 6;
+        const padN = 6;
+        const padS = 6;
 
         for (let i = startX - padW; i <= endX + padE; i++) {
             for (let j = startY - padN; j <= endY + padS; j++) {
