@@ -149,8 +149,10 @@ export class CoastlineTileRenderer {
         const lonRange = lonMax - lonMin;
 
         // For spherical mode: use z=3 for the whole globe
-        // For planar mode: skip HD tiles for very wide viewports
-        if (this.projection === 'planar' && lonRange > 180) {
+        // For planar mode: skip HD tiles for very wide viewports (z0-z2
+        // tiles are 30-60MB each). z3 tiles (32 tiles, ~52MB total binary)
+        // are fine — the cutoff only blocks the oversized z0-z2 range.
+        if (this.projection === 'planar' && lonRange > 360) {
             this._clearRendered();
             return;
         }
@@ -223,13 +225,19 @@ export class CoastlineTileRenderer {
             } else {
                 // Fall back to JSON tile
                 const jsonResp = await fetch(`${TILE_BASE_URL}/${key}.json`);
-                if (!jsonResp.ok) {
-                    this._tileCache.set(key, { lines: [], fetching: false });
-                    return;
+                if (jsonResp.ok) {
+                    lines = await jsonResp.json();
                 }
-                lines = await jsonResp.json();
             }
-            this._tileCache.set(key, { lines, fetching: false });
+
+            // LOD fallback: if tile is missing, try the parent zoom tile
+            // and clip its data to this child tile's geographic bounds.
+            // Covers gaps in the tile pyramid without re-generation.
+            if (!lines) {
+                lines = await this._fetchParentFallback(key);
+            }
+
+            this._tileCache.set(key, { lines: lines || [], fetching: false });
             this._loadedTileKeys.add(key);
             if (key.startsWith(`${this._currentZoom}/`)) {
                 this._rebuildGeometry();
@@ -238,6 +246,58 @@ export class CoastlineTileRenderer {
             log.warn(`Failed to fetch tile ${key}:`, err.message);
             this._tileCache.set(key, { lines: [], fetching: false });
         }
+    }
+
+    /**
+     * Fetch the parent tile (zoom-1) and clip its lines to the child tile's
+     * geographic bounds. Used as LOD fallback when a tile is missing.
+     * @private
+     */
+    async _fetchParentFallback(key) {
+        const parts = key.split('/');
+        const z = parseInt(parts[0], 10);
+        const tx = parseInt(parts[1], 10);
+        const ty = parseInt(parts[2], 10);
+        if (z <= 0) return null;
+
+        const pz = z - 1;
+        const px = Math.floor(tx / 2);
+        const py = Math.floor(ty / 2);
+        const parentKey = `${pz}/${px}/${py}`;
+
+        // Get parent lines (cache or fetch)
+        let parentLines;
+        const cached = this._tileCache.get(parentKey);
+        if (cached && cached.lines) {
+            parentLines = cached.lines;
+        } else {
+            const binResp = await fetch(`${TILE_BASE_URL}/${parentKey}.bin`);
+            if (binResp.ok) {
+                parentLines = this._parseBinaryTile(await binResp.arrayBuffer());
+            } else {
+                const jsonResp = await fetch(`${TILE_BASE_URL}/${parentKey}.json`);
+                if (jsonResp.ok) parentLines = await jsonResp.json();
+            }
+        }
+        if (!parentLines || parentLines.length === 0) return null;
+
+        // Child tile geographic bounds
+        const nx = 2 ** z;
+        const ny = 2 ** (z - 1);
+        const cLonMin = (tx / nx) * 360 - 180;
+        const cLonMax = ((tx + 1) / nx) * 360 - 180;
+        const cLatMax = 90 - (ty / ny) * 180;
+        const cLatMin = 90 - ((ty + 1) / ny) * 180;
+
+        // Clip parent lines to child bounds
+        const filtered = [];
+        for (const line of parentLines) {
+            const clipped = line.filter(
+                ([lon, lat]) => lon >= cLonMin && lon <= cLonMax && lat >= cLatMin && lat <= cLatMax
+            );
+            if (clipped.length >= 2) filtered.push(clipped);
+        }
+        return filtered.length > 0 ? filtered : null;
     }
 
     /**
