@@ -784,32 +784,48 @@ export class ViewportManager {
                 this._budgetSkippedTexture = true;
                 this._volumeTextureStale = true;
                 this.updateMeshScale();
-                if (this.onViewportChanged) this.onViewportChanged();
             } else {
                 this._budgetSkippedTexture = false;
                 this.recreateTexture();
             }
             if (onNavUpdate) onNavUpdate();
 
-            // Reset idle prefetch timer on every navigation frame
+            // During pan, throttle onViewportChanged (coastline/DEM sync)
+            // to ~150ms so their debounce/throttle timers can fire between
+            // calls. Without this, calling setViewport every 33ms starved
+            // coastline tile loading. Zoom calls every frame (no isPanning).
+            if (isPanning) {
+                this._wasPanning = true;
+                const now2 = performance.now();
+                if (!this._lastLayerSync || now2 - this._lastLayerSync >= 150) {
+                    this._lastLayerSync = now2;
+                    if (this.onViewportChanged) this.onViewportChanged();
+                }
+            } else {
+                if (this.onViewportChanged) this.onViewportChanged();
+            }
+
             clearTimeout(this._idleTimer);
             this._idleTimer = setTimeout(() => {
                 if (this.onIdlePrefetch) this.onIdlePrefetch(this._lastPanDx || 0, this._lastPanDy || 0);
             }, 500);
         } else if (isPanning) {
-            // Sub-pixel pan frame: fractional offset hasn't reached 1.0 yet,
-            // so no texture data change. Only update volume mesh position
-            // (cheap transform via getStableGeoCenter's fractional offset).
-            // Skip full onViewportChanged — calling coastline setViewport /
-            // DEM centerOnLatLon every 16ms starved their debounce timers,
-            // preventing tiles from loading during continuous pan. Coastline
-            // and DEM updates fire on integer-jump frames (needsUpdate path).
+            // Sub-pixel pan frame: only update volume mesh position (cheap).
+            this._wasPanning = true;
             this.updateMeshScale();
 
             clearTimeout(this._idleTimer);
             this._idleTimer = setTimeout(() => {
                 if (this.onIdlePrefetch) this.onIdlePrefetch(this._lastPanDx || 0, this._lastPanDy || 0);
             }, 500);
+        } else if (this._wasPanning) {
+            // First frame after pan release — final full sync so coastlines,
+            // DEM, and volume mesh all align at the current position
+            // (including any residual fractional offset).
+            this._wasPanning = false;
+            this._lastLayerSync = 0;
+            this.updateMeshScale();
+            if (this.onViewportChanged) this.onViewportChanged();
         } else if (this._budgetSkippedTexture && this._volumeTextureStale) {
             // Keys released after budget-throttled zoom — flush stale texture
             this._budgetSkippedTexture = false;
