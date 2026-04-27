@@ -414,7 +414,9 @@ export class CoastlineTileRenderer {
         if (verts.length > 0) {
             const geom = new THREE.BufferGeometry();
             geom.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
-            this.groupPlanar.add(new THREE.LineSegments(geom, this._planarMaterial));
+            const mesh = new THREE.LineSegments(geom, this._planarMaterial);
+            mesh.frustumCulled = false;
+            this.groupPlanar.add(mesh);
         }
 
         this.groupPlanar.position.y = this.planarYOffset;
