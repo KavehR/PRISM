@@ -2190,12 +2190,12 @@ export class DEMTileRenderer extends BaseRenderer {
         const tiles = [];
         const folder = this.options.folder || 'dem';
 
-        // Wide omnidirectional prefetch ring (6 tiles in all directions)
+        // Wide omnidirectional prefetch ring (4 tiles in all directions)
         // so panning in any direction finds tiles already cached.
-        const padW = 6;
-        const padE = 6;
-        const padN = 6;
-        const padS = 6;
+        const padW = 4;
+        const padE = 4;
+        const padN = 4;
+        const padS = 4;
 
         for (let i = startX - padW; i <= endX + padE; i++) {
             for (let j = startY - padN; j <= endY + padS; j++) {
