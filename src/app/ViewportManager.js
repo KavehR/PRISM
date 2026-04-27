@@ -37,7 +37,20 @@ export class ViewportManager {
         this._zoomCenter = APP._zoomCenter ?? null;
 
         // ── Volume world data (normalized Float32Array, previously APP.worldData) ──
-        this.worldData = null;
+        this._worldData = null;
+
+        // ── Tier 2: ViewportWorker (off-main-thread extraction) ──
+        this._viewportWorker = null;
+        this._workerSeq = 0;
+        this._pendingExtractDims = null;
+
+        // ── Tier 3: Budget-aware zoom throttle ──
+        this._prevFrameStart = 0;
+        this._budgetSkippedTexture = false;
+
+        // ── Tier 4: Idle prefetch callback ──
+        this._idleTimer = null;
+        this.onIdlePrefetch = null;
 
         // Expose coordinate helpers on APP for external access
         APP.xToLon = (x) => this.xToLon(x);
@@ -46,6 +59,90 @@ export class ViewportManager {
         // Callback fired after recreateTexture completes.
         // Wired by the host (prism-app or spin-off) to sync dependent layers.
         this.onViewportChanged = null;
+    }
+
+    // ── worldData getter/setter — lazy-syncs with ViewportWorker ──
+    // The setter marks data as needing sync; the actual transfer to the
+    // worker happens on the first _requestWorkerExtract call. This
+    // handles callers that assign an empty array then fill it in-place
+    // (e.g. AppInitializer) — the worker always gets populated data.
+    get worldData() {
+        return this._worldData;
+    }
+    set worldData(val) {
+        this._worldData = val;
+        this._workerNeedsData = true;
+        if (!val && this._viewportWorker) {
+            this._viewportWorker.postMessage({ type: 'clear' });
+            this._workerNeedsData = false;
+        }
+    }
+
+    // ====================================================================
+    // TIER 2: VIEWPORT WORKER (off-main-thread extraction)
+    // ====================================================================
+
+    initViewportWorker() {
+        try {
+            this._viewportWorker = new Worker('src/workers/viewportWorker.js');
+            this._viewportWorker.onmessage = (e) => this._onWorkerMessage(e.data);
+            this._viewportWorker.onerror = () => {
+                log.warn('ViewportWorker failed, falling back to main-thread extraction');
+                this._viewportWorker = null;
+            };
+            if (this._worldData) this._sendWorldDataToWorker();
+            log.info('ViewportWorker initialized');
+        } catch (err) {
+            log.warn('ViewportWorker unavailable:', err.message);
+        }
+    }
+
+    _sendWorldDataToWorker() {
+        if (!this._viewportWorker || !this._worldData) return;
+        const copy = this._worldData.buffer.slice(0);
+        this._viewportWorker.postMessage(
+            {
+                type: 'setWorldData',
+                buffer: copy,
+                worldW: this.APP.WORLD_SIZE.x,
+                worldH: this.APP.WORLD_SIZE.y,
+            },
+            [copy]
+        );
+    }
+
+    _requestWorkerExtract() {
+        // Lazy sync: send worldData to worker on first extract after change.
+        // postMessage ordering guarantees the worker processes setWorldData
+        // before the extract request that follows it.
+        if (this._workerNeedsData) {
+            this._sendWorldDataToWorker();
+            this._workerNeedsData = false;
+        }
+        const seq = ++this._workerSeq;
+        const { offsetX, offsetY, offsetZ, sizeX, sizeY, sizeZ } = this.sourceRegion;
+        this._viewportWorker.postMessage({
+            type: 'extract',
+            offsetX,
+            offsetY,
+            offsetZ,
+            sizeX,
+            sizeY,
+            sizeZ,
+            seq,
+        });
+        this._pendingExtractDims = { sizeX, sizeY, sizeZ, seq };
+    }
+
+    _onWorkerMessage(msg) {
+        if (msg.type === 'extracted') {
+            const pending = this._pendingExtractDims;
+            if (!pending || msg.seq !== pending.seq) return;
+            const viewportData = new Float32Array(msg.buffer);
+            if (this.APP.volumeRenderer) {
+                this.APP.volumeRenderer.createPlanarTexture(viewportData, pending.sizeX, pending.sizeY, pending.sizeZ);
+            }
+        }
     }
 
     // ====================================================================
@@ -332,6 +429,9 @@ export class ViewportManager {
 
     /**
      * Recreate the volume 3D texture from current viewport and sync all layers.
+     * When a ViewportWorker is available (Tier 2), extraction runs off the
+     * main thread — the GPU upload happens asynchronously when the result
+     * arrives (1-2 frames later, imperceptible during zoom).
      */
     recreateTexture() {
         if (!this.worldData || !this.APP.volumeRenderer) return;
@@ -341,14 +441,18 @@ export class ViewportManager {
         // the entire 16.67ms frame budget even when UU-P07 was hidden.
         // Mark texture stale so it rebuilds when a volume becomes visible.
         if (this._anyVolumeVisible()) {
-            const viewportData = this.extractViewportData();
-            if (viewportData) {
-                this.APP.volumeRenderer.createPlanarTexture(
-                    viewportData,
-                    this.viewportSize.x,
-                    this.viewportSize.y,
-                    this.viewportSize.z
-                );
+            if (this._viewportWorker) {
+                this._requestWorkerExtract();
+            } else {
+                const viewportData = this.extractViewportData();
+                if (viewportData) {
+                    this.APP.volumeRenderer.createPlanarTexture(
+                        viewportData,
+                        this.viewportSize.x,
+                        this.viewportSize.y,
+                        this.viewportSize.z
+                    );
+                }
             }
             this._volumeTextureStale = false;
         } else {
@@ -581,9 +685,22 @@ export class ViewportManager {
     /**
      * Called every frame. Processes arrow keys and zoom keys,
      * triggers recreateTexture when viewport changes.
+     *
+     * Tier 3 — budget-aware throttle: when the previous frame exceeded
+     * 14ms AND a volume is visible, skip the expensive extraction/upload
+     * but still update mesh scale + dependent layers (keeps zoom smooth).
+     * The skipped texture is flushed when keys are released.
+     *
+     * Tier 4 — idle prefetch: after 500ms of no keyboard activity, fires
+     * the onIdlePrefetch callback (wired to coastline tile prefetch).
+     *
      * @param {Function} [onNavUpdate] - Optional extra callback after navigation update
      */
     processKeyboardInput(onNavUpdate) {
+        const now = performance.now();
+        const overBudget = this._prevFrameStart > 0 && now - this._prevFrameStart > 14;
+        this._prevFrameStart = now;
+
         const APP = this.APP;
         let needsUpdate = false;
 
@@ -640,6 +757,27 @@ export class ViewportManager {
         }
 
         if (needsUpdate) {
+            if (overBudget && this._anyVolumeVisible()) {
+                // Tier 3: frame budget exceeded — skip extraction/upload,
+                // keep mesh scale + dependent layers smooth
+                this._budgetSkippedTexture = true;
+                this._volumeTextureStale = true;
+                this.updateMeshScale();
+                if (this.onViewportChanged) this.onViewportChanged();
+            } else {
+                this._budgetSkippedTexture = false;
+                this.recreateTexture();
+            }
+            if (onNavUpdate) onNavUpdate();
+
+            // Reset idle prefetch timer on every navigation frame
+            clearTimeout(this._idleTimer);
+            this._idleTimer = setTimeout(() => {
+                if (this.onIdlePrefetch) this.onIdlePrefetch();
+            }, 500);
+        } else if (this._budgetSkippedTexture && this._volumeTextureStale) {
+            // Keys released after budget-throttled zoom — flush stale texture
+            this._budgetSkippedTexture = false;
             this.recreateTexture();
             if (onNavUpdate) onNavUpdate();
         }

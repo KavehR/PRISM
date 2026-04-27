@@ -545,6 +545,53 @@ export class CoastlineTileRenderer {
         log.info(`HD spherical: ${totalSegments} segments, 1 draw call (z${zoom})`);
     }
 
+    // ====================================================================
+    // TIER 4: IDLE PREFETCH
+    // ====================================================================
+
+    /**
+     * Prefetch tiles for ±25% viewport shift in each direction.
+     * Called after 500ms of keyboard inactivity so the next pan/zoom
+     * finds tiles already cached.
+     */
+    prefetchSurrounding() {
+        if (!this.visible || this.projection !== 'planar') return;
+
+        const { lonMin, lonMax, latMin, latMax } = this.viewport;
+        const lonRange = lonMax - lonMin;
+        const latRange = latMax - latMin;
+        const pad = 0.25;
+
+        const eLonMin = lonMin - lonRange * pad;
+        const eLonMax = lonMax + lonRange * pad;
+        const eLatMin = latMin - latRange * pad;
+        const eLatMax = latMax + latRange * pad;
+
+        const eLonRange = eLonMax - eLonMin;
+        if (eLonRange > 360) return;
+
+        const z = Math.max(3, zoomForViewport(eLonRange));
+        const nx = 2 ** z;
+        const ny = 2 ** (z - 1);
+
+        const txMin = Math.max(0, Math.floor(((eLonMin + 180) / 360) * nx));
+        const txMax = Math.min(nx - 1, Math.floor(((eLonMax + 180) / 360) * nx));
+        const tyMin = Math.max(0, Math.floor(((90 - eLatMax) / 180) * ny));
+        const tyMax = Math.min(ny - 1, Math.floor(((90 - eLatMin) / 180) * ny));
+
+        let prefetched = 0;
+        for (let tx = txMin; tx <= txMax; tx++) {
+            for (let ty = tyMin; ty <= tyMax; ty++) {
+                const key = `${z}/${tx}/${ty}`;
+                if (!this._tileCache.has(key)) {
+                    this._fetchTile(key);
+                    prefetched++;
+                }
+            }
+        }
+        if (prefetched > 0) log.info(`Prefetched ${prefetched} surrounding HD tiles`);
+    }
+
     _clearRendered() {
         for (const grp of [this.groupPlanar, this.groupSpherical]) {
             while (grp.children.length > 0) {
