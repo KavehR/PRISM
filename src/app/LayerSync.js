@@ -28,6 +28,13 @@ export class LayerSync {
     constructor(APP, viewportManager) {
         this.APP = APP;
         this.vm = viewportManager;
+
+        // Wire callback so ViewportManager can reset the DEM render throttle
+        // on pan release (allows settle render to fire immediately).
+        viewportManager.onResetDEMThrottle = () => {
+            this._gebcoLastRender = 0;
+            this._vggLastRender = 0;
+        };
     }
 
     /**
@@ -167,6 +174,10 @@ export class LayerSync {
         // With the stable floating-point center from ViewportManager, this
         // offset is constant during zoom (no integer-quantization wobble).
         dem.setViewportRange(viewportLonRange, viewportLatRange);
+
+        // Pass pan direction hint so border prefetch extends further ahead
+        dem._panDx = this.vm._lastPanDx || 0;
+        dem._panDy = this.vm._lastPanDy || 0;
 
         // During continuous pan, renderTiles() aborts in-flight fetches and
         // increments the version counter, killing async tile renders before

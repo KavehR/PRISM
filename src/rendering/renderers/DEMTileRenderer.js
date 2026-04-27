@@ -2074,6 +2074,19 @@ export class DEMTileRenderer extends BaseRenderer {
         // (avoids oscillation from re-sync during active zoom).
         this._isSettled = myVersion === this._renderVersion;
 
+        // Post-render fill: if tiles were freshly fetched (not all from
+        // cache), some areas may still be empty (NaN) if prefetch tiles
+        // hadn't arrived yet. Schedule a follow-up render so any tiles
+        // that arrive in the next 300ms get assembled into the texture.
+        if (tilesToFetch.length > 0 && this._isSettled) {
+            clearTimeout(this._postRenderFillTimer);
+            this._postRenderFillTimer = setTimeout(() => {
+                if (this._renderVersion === myVersion) {
+                    this._renderTilesInternal();
+                }
+            }, 300);
+        }
+
         // Notify host that tiles have been rendered (so mesh position can be reset)
         if (this.onTilesRendered) {
             this.onTilesRendered(this);
@@ -2177,8 +2190,18 @@ export class DEMTileRenderer extends BaseRenderer {
         const tiles = [];
         const folder = this.options.folder || 'dem';
 
-        for (let i = startX - 1; i <= endX + 1; i++) {
-            for (let j = startY - 1; j <= endY + 1; j++) {
+        // Widen the prefetch ring based on pan direction: 3 tiles ahead in
+        // the travel direction so the next several seconds of pan are
+        // pre-cached. Default 1 tile ring on sides without a direction hint.
+        const dx = this._panDx || 0;
+        const dy = this._panDy || 0;
+        const padW = dx < 0 ? 3 : 1;
+        const padE = dx > 0 ? 3 : 1;
+        const padN = dy < 0 ? 3 : 1;
+        const padS = dy > 0 ? 3 : 1;
+
+        for (let i = startX - padW; i <= endX + padE; i++) {
+            for (let j = startY - padN; j <= endY + padS; j++) {
                 // Skip tiles already in the visible range
                 if (i >= startX && i <= endX && j >= startY && j <= endY) continue;
 

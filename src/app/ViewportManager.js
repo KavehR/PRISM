@@ -824,6 +824,9 @@ export class ViewportManager {
             // (including any residual fractional offset).
             this._wasPanning = false;
             this._lastLayerSync = 0;
+            // Clear DEM render throttle so the settle render fires immediately
+            // (otherwise the 500ms throttle blocks the final tile render).
+            if (this.onResetDEMThrottle) this.onResetDEMThrottle();
             this.updateMeshScale();
             if (this.onViewportChanged) this.onViewportChanged();
         } else if (this._budgetSkippedTexture && this._volumeTextureStale) {
