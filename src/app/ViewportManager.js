@@ -798,11 +798,13 @@ export class ViewportManager {
             }, 500);
         } else if (isPanning) {
             // Sub-pixel pan frame: fractional offset hasn't reached 1.0 yet,
-            // so no texture data change — but getStableGeoCenter() includes
-            // the fractional offset, so updating mesh positions makes all
-            // layers slide smoothly between integer grid jumps.
+            // so no texture data change. Only update volume mesh position
+            // (cheap transform via getStableGeoCenter's fractional offset).
+            // Skip full onViewportChanged — calling coastline setViewport /
+            // DEM centerOnLatLon every 16ms starved their debounce timers,
+            // preventing tiles from loading during continuous pan. Coastline
+            // and DEM updates fire on integer-jump frames (needsUpdate path).
             this.updateMeshScale();
-            if (this.onViewportChanged) this.onViewportChanged();
 
             clearTimeout(this._idleTimer);
             this._idleTimer = setTimeout(() => {
