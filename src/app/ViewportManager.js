@@ -274,6 +274,8 @@ export class ViewportManager {
 
     /**
      * Extract the current viewport subset from full world data.
+     * Reuses a persistent buffer to avoid GC pressure during zoom
+     * (previously allocated 4.2MB Float32Array every frame).
      * @returns {Float32Array|null}
      */
     extractViewportData() {
@@ -282,7 +284,13 @@ export class ViewportManager {
         const { offsetX, offsetY, offsetZ, sizeX, sizeY, sizeZ } = this.sourceRegion;
         const worldW = this.APP.WORLD_SIZE.x;
         const worldH = this.APP.WORLD_SIZE.y;
-        const data = new Float32Array(sizeX * sizeY * sizeZ);
+        const needed = sizeX * sizeY * sizeZ;
+
+        // Reuse buffer — only reallocate when dimensions grow
+        if (!this._viewportBuffer || this._viewportBuffer.length < needed) {
+            this._viewportBuffer = new Float32Array(needed);
+        }
+        const data = this._viewportBuffer;
 
         for (let z = 0; z < sizeZ; z++) {
             for (let y = 0; y < sizeY; y++) {
@@ -300,6 +308,24 @@ export class ViewportManager {
         return data;
     }
 
+    /**
+     * Check if any volume dataset slot has a visible planar mesh.
+     * @returns {boolean}
+     * @private
+     */
+    _anyVolumeVisible() {
+        const vr = this.APP.volumeRenderer;
+        if (!vr) return false;
+        const slots = vr._datasetSlots;
+        if (slots && slots.size > 0) {
+            for (const slot of slots.values()) {
+                if (slot.meshPlanar?.visible) return true;
+            }
+            return false;
+        }
+        return !!vr.meshPlanar?.visible;
+    }
+
     // ====================================================================
     // TEXTURE CREATION
     // ====================================================================
@@ -310,17 +336,27 @@ export class ViewportManager {
     recreateTexture() {
         if (!this.worldData || !this.APP.volumeRenderer) return;
 
-        const viewportData = this.extractViewportData();
-        if (!viewportData) return;
+        // Skip the expensive extraction + GPU upload when no volume is
+        // visible. The 4.2MB copy + 16MB texture upload was consuming
+        // the entire 16.67ms frame budget even when UU-P07 was hidden.
+        // Mark texture stale so it rebuilds when a volume becomes visible.
+        if (this._anyVolumeVisible()) {
+            const viewportData = this.extractViewportData();
+            if (viewportData) {
+                this.APP.volumeRenderer.createPlanarTexture(
+                    viewportData,
+                    this.viewportSize.x,
+                    this.viewportSize.y,
+                    this.viewportSize.z
+                );
+            }
+            this._volumeTextureStale = false;
+        } else {
+            this._volumeTextureStale = true;
+        }
 
-        this.APP.volumeRenderer.createPlanarTexture(
-            viewportData,
-            this.viewportSize.x,
-            this.viewportSize.y,
-            this.viewportSize.z
-        );
-
-        // Scale volume mesh and sync dependent layers
+        // Scale volume mesh and sync dependent layers (always needed —
+        // DEM, coastlines, tracking depend on this even without volume)
         this.updateMeshScale();
         if (this.onViewportChanged) this.onViewportChanged();
 

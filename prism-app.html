@@ -227,7 +227,7 @@
             "./src/rendering/renderers/TSRenderer.js":      "./src/rendering/renderers/TSRenderer.js?v=9",
             "./src/rendering/renderers/TrackingRenderer.js":"./src/rendering/renderers/TrackingRenderer.js?v=10",
             "./src/ui/panels/SpinoffPanel.js":              "./src/ui/panels/SpinoffPanel.js?v=16",
-            "./src/app/ViewportManager.js":                 "./src/app/ViewportManager.js?v=9",
+            "./src/app/ViewportManager.js":                 "./src/app/ViewportManager.js?v=10",
             "./src/app/SceneFactory.js":                    "./src/app/SceneFactory.js?v=4",
             "./src/app/ClippingManager.js":                 "./src/app/ClippingManager.js?v=11",
             "./src/ui/components/PrismDialog.js":           "./src/ui/components/PrismDialog.js?v=3",
@@ -285,7 +285,7 @@
             "./src/rendering/renderers/S111ParticleLayer.js":   "./src/rendering/renderers/S111ParticleLayer.js?v=4",
             "./src/rendering/renderers/S111ParticleLayer3D.js": "./src/rendering/renderers/S111ParticleLayer3D.js?v=6",
             "./src/rendering/renderers/CoastlineRenderer.js":       "./src/rendering/renderers/CoastlineRenderer.js?v=2",
-            "./src/rendering/renderers/CoastlineTileRenderer.js":   "./src/rendering/renderers/CoastlineTileRenderer.js?v=4",
+            "./src/rendering/renderers/CoastlineTileRenderer.js":   "./src/rendering/renderers/CoastlineTileRenderer.js?v=5",
             "./src/ui/components/MenuBar.js":                  "./src/ui/components/MenuBar.js?v=4",
             "./src/ui/examples/RecipeRunner.js":               "./src/ui/examples/RecipeRunner.js?v=1"
         }
@@ -4886,6 +4886,10 @@
                 if (volDs?.dataSpec === DataSpec.VOLUMETRIC_3D && APP.volumeRenderer) {
                     APP.volumeRenderer.setDatasetVisible(datasetId, visible);
                     log.info(`Volume visibility changed (${volDs.name}):`, visible);
+                    // Texture was skipped while volume was hidden — rebuild now
+                    if (visible && viewportManager._volumeTextureStale) {
+                        viewportManager.recreateTexture();
+                    }
                 }
 
                 // Handle Coastlines visibility

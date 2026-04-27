@@ -240,7 +240,11 @@ export class CoastlineTileRenderer {
             this._tileCache.set(key, { lines: lines || [], fetching: false });
             this._loadedTileKeys.add(key);
             if (key.startsWith(`${this._currentZoom}/`)) {
-                this._rebuildGeometry();
+                // Batch multiple tile arrivals into one rebuild (50ms window).
+                // At z3 full globe, 32 tiles arrive over ~200ms — without this,
+                // each triggers a full 6.7M-vertex rebuild (32× wasted work).
+                clearTimeout(this._tileRebuildTimer);
+                this._tileRebuildTimer = setTimeout(() => this._rebuildGeometry(), 50);
             }
         } catch (err) {
             log.warn(`Failed to fetch tile ${key}:`, err.message);
@@ -332,6 +336,24 @@ export class CoastlineTileRenderer {
     // ====================================================================
 
     _rebuildGeometry() {
+        // Skip rebuild if tile set + viewport haven't changed since last build.
+        // Prevents redundant 6.7M-vertex rebuilds during rapid setViewport calls.
+        const zoom = this._currentZoom;
+        const vp = this.viewport;
+        let tileCount = 0;
+        let tileHash = 0;
+        for (const key of this._loadedTileKeys) {
+            if (!key.startsWith(`${zoom}/`)) continue;
+            const c = this._tileCache.get(key);
+            if (c && c.lines && !c.fetching) {
+                tileCount++;
+                tileHash = (tileHash * 31 + key.length) | 0;
+            }
+        }
+        const buildKey = `${zoom}|${tileCount}|${tileHash}|${vp.lonMin}|${vp.lonMax}|${vp.latMin}|${vp.latMax}`;
+        if (buildKey === this._lastBuildKey) return;
+        this._lastBuildKey = buildKey;
+
         this._clearRendered();
         // Store the meshScale at which vertices are baked, and reset group
         // transform. setMeshScale will apply ratios against _builtScale.
