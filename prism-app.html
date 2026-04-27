@@ -4302,10 +4302,10 @@
             // Position DEM renderers to align with current viewport
             updateDEMTrackingPosition();
 
-            // Pass GL context for dynamic snapshot resolution
+            // Pass GL context + renderer for atlas init and dynamic snapshot resolution
             const glCtx = APP.renderer.getContext();
-            if (APP.demRendererGEBCO) APP.demRendererGEBCO.setGLContext(glCtx);
-            if (APP.demRendererVGG) APP.demRendererVGG.setGLContext(glCtx);
+            if (APP.demRendererGEBCO) APP.demRendererGEBCO.setGLContext(glCtx, APP.renderer);
+            if (APP.demRendererVGG) APP.demRendererVGG.setGLContext(glCtx, APP.renderer);
 
             // Store camera reference for spherical projection
             if (APP.demRendererGEBCO) APP.demRendererGEBCO.camera = APP.camera;
@@ -4354,7 +4354,7 @@
             if (APP.demRendererVGG.planeMesh) APP.demRendererVGG.planeMesh.frustumCulled = false;
 
             const glCtx = APP.renderer?.getContext();
-            if (glCtx) APP.demRendererVGG.setGLContext(glCtx);
+            if (glCtx) APP.demRendererVGG.setGLContext(glCtx, APP.renderer);
             APP.demRendererVGG.camera = APP.camera;
         }
 

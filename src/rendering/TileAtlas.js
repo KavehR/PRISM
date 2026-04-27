@@ -128,6 +128,17 @@ export class TileAtlas {
         if (layer !== undefined) this.layerAge[layer] = ++this._ageCounter;
     }
 
+    /**
+     * Force-initialize the GL texture for immediate use.
+     * Call after the renderer is ready but before the first upload.
+     * @returns {boolean}
+     */
+    initGL() {
+        if (this._glReady) return true;
+        this.renderer.initTexture(this.texture);
+        return this._ensureGL();
+    }
+
     /** Set filtering mode. */
     setFilter(linear) {
         this.texture.minFilter = linear ? THREE.LinearFilter : THREE.NearestFilter;

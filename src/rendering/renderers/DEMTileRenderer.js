@@ -15,6 +15,7 @@ import { WorkerPool } from '../../workers/WorkerPool.js';
 import { LRUCache } from '../../data/cache/LRUCache.js';
 import { eventBus } from '../../utils/EventBus.js';
 import { createLogger } from '../../utils/Logger.js';
+import { TileAtlas, supportsAtlas } from '../TileAtlas.js';
 import {
     calculateVisibleTileRange,
     calculateValidTileBounds,
@@ -178,6 +179,12 @@ export class DEMTileRenderer extends BaseRenderer {
         this._renderTimer = null;
         this._settleTimer = null;
 
+        // GPU Tile Atlas — zero-CPU-assembly rendering via TEXTURE_2D_ARRAY.
+        // Initialized in setGLContext() when WebGL2 is detected.
+        this.useAtlas = false;
+        this._tileAtlas = null;
+        this._cpuMaterial = null; // Reference to CPU-path material (for fallback)
+
         log.info('DEMTileRenderer created');
     }
 
@@ -289,13 +296,54 @@ export class DEMTileRenderer extends BaseRenderer {
     }
 
     /**
-     * Store GL context for querying max texture size
+     * Store GL context for querying max texture size.
+     * When a WebGLRenderer is provided, also initializes the GPU tile atlas
+     * if WebGL2 is available.
      * @param {WebGLRenderingContext} gl
+     * @param {THREE.WebGLRenderer} [renderer]
      */
-    setGLContext(gl) {
+    setGLContext(gl, renderer) {
         if (gl) {
             this._maxTextureSize = gl.getParameter(gl.MAX_TEXTURE_SIZE);
             log.info(`GL MAX_TEXTURE_SIZE: ${this._maxTextureSize}`);
+        }
+        if (renderer && !this._tileAtlas && supportsAtlas(renderer)) {
+            this._initAtlas(renderer);
+        }
+    }
+
+    /**
+     * Initialize GPU tile atlas for zero-CPU-assembly planar rendering.
+     * @param {THREE.WebGLRenderer} renderer
+     * @private
+     */
+    _initAtlas(renderer) {
+        try {
+            this._tileAtlas = new TileAtlas(renderer, this.tileSize);
+            this._tileAtlas.initGL();
+
+            // Create atlas material and swap it in
+            this._cpuMaterial = this.planeMaterial;
+            this._createAtlasMaterial();
+            this.planeMaterial = this._atlasMaterial;
+
+            // Update mesh material (single mesh or tiled group)
+            if (this.planeMesh) {
+                if (this.planeMesh.isMesh) {
+                    this.planeMesh.material = this.planeMaterial;
+                } else if (this.planeMesh.isGroup) {
+                    this.planeMesh.traverse((child) => {
+                        if (child.isMesh) child.material = this.planeMaterial;
+                    });
+                }
+            }
+
+            this.useAtlas = true;
+            log.info(`GPU Tile Atlas enabled (${this._tileAtlas.maxLayers} layers)`);
+        } catch (err) {
+            log.warn('GPU Tile Atlas init failed, falling back to CPU:', err.message);
+            this._tileAtlas = null;
+            this.useAtlas = false;
         }
     }
 
@@ -529,6 +577,60 @@ export class DEMTileRenderer extends BaseRenderer {
         });
 
         this.trackDisposable(this.planeMaterial);
+    }
+
+    /**
+     * Create GLSL3 ShaderMaterial for GPU tile atlas rendering.
+     * Includes all planeMaterial uniforms (for external code compatibility)
+     * plus atlas-specific ones (tileAtlas, tileLayerMap, etc.).
+     * @private
+     */
+    _createAtlasMaterial() {
+        this._atlasMaterial = new THREE.ShaderMaterial({
+            glslVersion: THREE.GLSL3,
+            uniforms: {
+                // ---- Atlas-specific uniforms ----
+                tileAtlas: { value: this._tileAtlas?.texture || null },
+                visibleTileCount: { value: new THREE.Vector2(1, 1) },
+                tileOrigin: { value: new THREE.Vector2(0, 0) },
+                tileLayerMap: { value: new Int32Array(256).fill(-1) },
+                mosaicOrigin: { value: new THREE.Vector2(0, 0) },
+                tileSize: { value: this.tileSize },
+                // ---- Same as planeMaterial (external code sets these) ----
+                displacementMap: { value: null },
+                displacementMapSize: { value: new THREE.Vector2(this.planeSize, this.planeSize) },
+                rampTexture: { value: this.gradientTexture || null },
+                mean: { value: 0 },
+                stdDev: { value: 1 },
+                stdDev_mult: { value: this.settings.stdDevMult },
+                normMin: { value: 0.0 },
+                normMax: { value: 0.0 },
+                planeSize: { value: this.planeSize },
+                sampleOffset: { value: new THREE.Vector2(0, 0) },
+                rescaleY: { value: this.settings.rescaleY },
+                opacity: { value: this.settings.opacity },
+                clipThreshold: { value: 0.5 },
+                clipSide: { value: 0 },
+                debugLandWater: { value: 0 },
+                viewportClipEnabled: { value: 0 },
+                viewportClipMin: { value: new THREE.Vector2(-1, -1) },
+                viewportClipMax: { value: new THREE.Vector2(1, 1) },
+                contourEnabled: { value: 0 },
+                contourInterval: { value: 100.0 },
+                contourMajorInterval: { value: 500.0 },
+                contourColor: { value: new THREE.Vector3(0, 0, 0) },
+                contourOpacity: { value: 0.6 },
+                contourWidth: { value: 1.5 },
+                contourMajorWidth: { value: 2.5 },
+                clippingValues: { value: [0.0, 0.0, 0.0, 1.0, 1.0, 1.0] },
+            },
+            vertexShader: this._getAtlasVertexShader(),
+            fragmentShader: this._getAtlasFragmentShader(),
+            side: THREE.DoubleSide,
+            transparent: true,
+            depthWrite: true,
+        });
+        this.trackDisposable(this._atlasMaterial);
     }
 
     /**
@@ -1116,6 +1218,193 @@ export class DEMTileRenderer extends BaseRenderer {
                 }
 
                 gl_FragColor = vec4(color.rgb, color.a * opacity);
+            }
+        `;
+    }
+
+    // ================================================================
+    //  GPU Tile Atlas shaders (GLSL 300 es — sampler2DArray)
+    // ================================================================
+
+    /**
+     * Atlas vertex shader — samples elevation from TEXTURE_2D_ARRAY via
+     * tile indirection (UV → mosaic coords → tile → atlas layer).
+     * Cross-tile normal sampling for seamless lighting at boundaries.
+     * @private
+     */
+    _getAtlasVertexShader() {
+        return `
+            precision highp sampler2DArray;
+
+            // Atlas-specific
+            uniform sampler2DArray tileAtlas;
+            uniform vec2 visibleTileCount;   // (tilesX, tilesY) as float
+            uniform vec2 tileOrigin;         // (startX, startY) as float
+            uniform int tileLayerMap[256];
+            uniform vec2 mosaicOrigin;
+            uniform float tileSize;
+
+            // Shared with CPU path
+            uniform float mean;
+            uniform float stdDev;
+            uniform float stdDev_mult;
+            uniform float normMin;
+            uniform float normMax;
+            uniform float planeSize;
+            uniform float rescaleY;
+
+            out vec2 vUv;
+            out float vElevation;
+            out float vRawElevation;
+            out float vElevGrad;
+            out vec3 vNormal;
+            out vec3 vPosition;
+            out vec3 vWorldPosition;
+
+            float sampleAtlas(vec2 mosaic) {
+                int gx = int(floor(mosaic.x / tileSize)) - int(tileOrigin.x);
+                int gy = int(floor(mosaic.y / tileSize)) - int(tileOrigin.y);
+                if (gx < 0 || gx >= int(visibleTileCount.x) ||
+                    gy < 0 || gy >= int(visibleTileCount.y))
+                    return 0.0;
+                int fi = gy * int(visibleTileCount.x) + gx;
+                if (fi < 0 || fi >= 256) return 0.0;
+                int layer = tileLayerMap[fi];
+                if (layer < 0) return 0.0;
+                vec2 localUV = fract(mosaic / tileSize);
+                return texture(tileAtlas, vec3(localUV, float(layer))).r;
+            }
+
+            void main() {
+                vUv = uv;
+
+                // UV → mosaic coordinates (Y-flip: UV.y=1 is north = low mosaic Y)
+                vec2 mosaic = vec2(
+                    mosaicOrigin.x + uv.x * planeSize,
+                    mosaicOrigin.y + (1.0 - uv.y) * planeSize
+                );
+
+                float elevation = sampleAtlas(mosaic);
+                vRawElevation = elevation;
+
+                // Normalize elevation (same as CPU path)
+                float minZ = (normMin != 0.0 || normMax != 0.0) ? normMin : mean - (stdDev_mult * stdDev);
+                float maxZ = (normMin != 0.0 || normMax != 0.0) ? normMax : mean + (stdDev_mult * stdDev);
+                float clampedElevation = clamp(elevation, minZ, maxZ);
+                float displacement = clampedElevation * rescaleY;
+                vElevation = (clampedElevation - minZ) / (maxZ - minZ);
+
+                vec3 displacedPosition = position;
+                displacedPosition.z = displacement;
+                vPosition = displacedPosition;
+
+                vec4 worldPos = modelMatrix * vec4(displacedPosition, 1.0);
+                vWorldPosition = worldPos.xyz;
+
+                // Cross-tile normal sampling (1 mosaic pixel step)
+                float left  = sampleAtlas(mosaic + vec2(-1.0, 0.0));
+                float right = sampleAtlas(mosaic + vec2( 1.0, 0.0));
+                float up    = sampleAtlas(mosaic + vec2(0.0, -1.0));
+                float down  = sampleAtlas(mosaic + vec2(0.0,  1.0));
+
+                vElevGrad = abs(right - left) + abs(down - up);
+
+                vec3 normal = normalize(vec3(
+                    (left - right) * rescaleY,
+                    2.0,
+                    (up - down) * rescaleY
+                ));
+                vNormal = normalMatrix * normal;
+
+                gl_Position = projectionMatrix * modelViewMatrix * vec4(displacedPosition, 1.0);
+            }
+        `;
+    }
+
+    /**
+     * Atlas fragment shader — identical to CPU-path fragment but in GLSL 300 es
+     * (in/out, texture(), explicit output variable).
+     * @private
+     */
+    _getAtlasFragmentShader() {
+        return `
+            precision highp float;
+
+            uniform sampler2D rampTexture;
+            uniform float opacity;
+            uniform float clipThreshold;
+            uniform float clipSide;
+            uniform float debugLandWater;
+            uniform float viewportClipEnabled;
+            uniform vec2 viewportClipMin;
+            uniform vec2 viewportClipMax;
+            uniform float contourEnabled;
+            uniform float contourInterval;
+            uniform float contourMajorInterval;
+            uniform vec3 contourColor;
+            uniform float contourOpacity;
+            uniform float contourWidth;
+            uniform float contourMajorWidth;
+            uniform float clippingValues[6];
+
+            in vec2 vUv;
+            in float vElevation;
+            in float vRawElevation;
+            in float vElevGrad;
+            in vec3 vNormal;
+            in vec3 vPosition;
+            in vec3 vWorldPosition;
+
+            layout(location = 0) out vec4 fragColor;
+
+            void main() {
+                // Geographic clipping
+                if (vUv.x < clippingValues[0] || vUv.x > clippingValues[3] ||
+                    vUv.y < clippingValues[1] || vUv.y > clippingValues[4]) discard;
+
+                // Viewport clipping
+                if (viewportClipEnabled > 0.5) {
+                    if (vWorldPosition.x < viewportClipMin.x || vWorldPosition.x > viewportClipMax.x) discard;
+                    if (vWorldPosition.z < viewportClipMin.y || vWorldPosition.z > viewportClipMax.y) discard;
+                }
+
+                // Curtain clipping
+                if (clipSide < 0.0 && vPosition.x > clipThreshold * 1024.0 - 512.0) discard;
+                if (clipSide > 0.0 && vPosition.x < clipThreshold * 1024.0 - 512.0) discard;
+
+                vec4 color;
+                if (debugLandWater > 0.5) {
+                    if (vRawElevation > 0.0) {
+                        float landIntensity = clamp(vRawElevation / 3000.0, 0.0, 1.0);
+                        color = vec4(1.0, landIntensity * 0.7, 0.0, 1.0);
+                    } else {
+                        float waterDepth = clamp(-vRawElevation / 5000.0, 0.0, 1.0);
+                        color = vec4(0.0, 0.3 + (1.0 - waterDepth) * 0.4, 0.7 + (1.0 - waterDepth) * 0.3, 1.0);
+                    }
+                } else {
+                    color = texture(rampTexture, vec2(vElevation, 0.5));
+                }
+
+                // Lighting
+                vec3 lightDir = normalize(vec3(0.5, 1.0, 0.3));
+                float diffuse = max(dot(normalize(vNormal), lightDir), 0.0);
+                float ambient = 0.3;
+                float lighting = ambient + diffuse * 0.7;
+                color.rgb *= lighting;
+
+                // Contour lines
+                if (contourEnabled > 0.5) {
+                    float elev = vRawElevation;
+                    float dElev = vElevGrad;
+                    float minorDist = abs(mod(elev + contourInterval * 0.5, contourInterval) - contourInterval * 0.5);
+                    float minorLine = 1.0 - smoothstep(0.0, dElev * contourWidth, minorDist);
+                    float majorDist = abs(mod(elev + contourMajorInterval * 0.5, contourMajorInterval) - contourMajorInterval * 0.5);
+                    float majorLine = 1.0 - smoothstep(0.0, dElev * contourMajorWidth, majorDist);
+                    float contourMask = max(minorLine * 0.5, majorLine);
+                    color.rgb = mix(color.rgb, contourColor, contourMask * contourOpacity);
+                }
+
+                fragColor = vec4(color.rgb, color.a * opacity);
             }
         `;
     }
@@ -1900,16 +2189,20 @@ export class DEMTileRenderer extends BaseRenderer {
         if (this._fetchAbort) this._fetchAbort.abort();
         this._fetchAbort = new AbortController();
 
+        // Route: GPU atlas (planar only) or CPU assembly
+        const doRender = () =>
+            this.useAtlas && this.projection === 'planar' ? this._renderTilesAtlas() : this._renderTilesInternal();
+
         // Settle timer: fires 150ms after last call (final definitive render)
         clearTimeout(this._settleTimer);
-        this._settleTimer = setTimeout(() => this._renderTilesInternal(), 150);
+        this._settleTimer = setTimeout(doRender, 150);
 
         if (!isBurst) {
             // One-shot: fire quickly (also clears any stale periodic timer)
             clearTimeout(this._renderTimer);
             this._renderTimer = setTimeout(() => {
                 this._renderTimer = null;
-                this._renderTilesInternal();
+                doRender();
             }, 16);
         }
         // Burst: no periodic render — old texture scales smoothly via mesh
@@ -2088,6 +2381,203 @@ export class DEMTileRenderer extends BaseRenderer {
         }
 
         // Notify host that tiles have been rendered (so mesh position can be reset)
+        if (this.onTilesRendered) {
+            this.onTilesRendered(this);
+        }
+    }
+
+    // ================================================================
+    //  GPU Tile Atlas render path
+    // ================================================================
+
+    /**
+     * Atlas render: upload visible tiles to TEXTURE_2D_ARRAY, set indirection
+     * uniforms, let the shader do tile lookup. Skips CPU snapshot sampling and
+     * full-texture upload — each tile is a single 64KB texSubImage3D call.
+     * @private
+     */
+    async _renderTilesAtlas() {
+        if (!this.metadata || !this.workerPool || !this._tileAtlas) {
+            return;
+        }
+
+        const myVersion = this._renderVersion;
+
+        // Dynamic geometry resolution (same as CPU path)
+        const optimalSize = this._computeOptimalSnapshotSize();
+        if (optimalSize !== this.planeSize) {
+            this._updateSnapshotResolution(optimalSize);
+        }
+
+        const { startX, endX, startY, endY, numTiles } = calculateVisibleTileRange(
+            this.zoom,
+            this.offset,
+            this.planeSize,
+            this.tileSize
+        );
+
+        const { validTxMin, validTxMax, validTyMin, validTyMax, dataExists } = calculateValidTileBounds(
+            this.metadata,
+            this.zoom,
+            this.maxZoom,
+            this.tileSize
+        );
+
+        const tilesX = endX - startX + 1;
+        const tilesY = endY - startY + 1;
+
+        // Safety: fall back to CPU if too many tiles for the uniform array
+        if (tilesX * tilesY > 256) {
+            return this._renderTilesInternal();
+        }
+
+        // Prepare CPU assembled data (for Data Analysis Panel)
+        const assembledSize = tilesX * this.tileSize;
+        this.assemblyOriginX = startX * this.tileSize;
+        this.assemblyOriginY = startY * this.tileSize;
+        if (!this.currentAssembledData || this.currentAssembledSize !== assembledSize) {
+            this.currentAssembledData = new Float32Array(assembledSize * assembledSize);
+            this.currentAssembledSize = assembledSize;
+        }
+        this.currentAssembledData.fill(NaN);
+
+        const layerMap = new Int32Array(256).fill(-1);
+        const tilesToFetch = [];
+
+        for (let i = startX; i <= endX; i++) {
+            const tileX = this._mod(i, numTiles);
+            const gridX = i - startX;
+            const localX = gridX * this.tileSize;
+
+            for (let j = startY; j <= endY; j++) {
+                const tileY = this._mod(j, numTiles);
+                const gridY = j - startY;
+                const localY = gridY * this.tileSize;
+                const flatIdx = gridY * tilesX + gridX;
+
+                const tileShouldExist =
+                    dataExists &&
+                    tileX >= validTxMin &&
+                    tileX <= validTxMax &&
+                    tileY >= validTyMin &&
+                    tileY <= validTyMax;
+
+                if (!tileShouldExist) continue;
+
+                const cacheKey = `${this.options.folder || 'dem'}/${this.zoom}/${tileX}/${tileY}`;
+
+                if (this.tileCache.has(cacheKey)) {
+                    const cached = this.tileCache.get(cacheKey);
+                    if (cached && cached.floatData) {
+                        // Upload to atlas (getLayer returns existing if already present)
+                        let layer = this._tileAtlas.getLayer(cacheKey);
+                        if (layer < 0) {
+                            layer = this._tileAtlas.upload(cacheKey, cached.floatData);
+                        }
+                        if (layer >= 0 && flatIdx < 256) {
+                            layerMap[flatIdx] = layer;
+                        }
+                        // CPU assembly for Data Analysis Panel
+                        this._copyTileToAssembled(cached.floatData, localX, localY);
+                    }
+                } else {
+                    tilesToFetch.push({
+                        key: cacheKey,
+                        url: this._tileUrl(this.zoom, tileX, tileY),
+                        localX,
+                        localY,
+                        flatIdx,
+                    });
+
+                    // LOD fallback for CPU assembly
+                    const parentInfo = this._getParentTileData(tileX, tileY, this.zoom);
+                    if (parentInfo) {
+                        const upsampled = this._upsampleParentTile(parentInfo);
+                        this._copyTileToAssembled(upsampled, localX, localY);
+                    }
+                }
+            }
+        }
+
+        // Fetch missing tiles
+        if (tilesToFetch.length > 0) {
+            try {
+                const signal = this._fetchAbort?.signal;
+                const decompressedTiles =
+                    this.zoom <= RAW_TILE_MAX_ZOOM
+                        ? await this._fetchTilesRaw(tilesToFetch, signal)
+                        : await this._fetchTilesDistributed(tilesToFetch);
+
+                if (myVersion !== this._renderVersion) return;
+
+                for (const tileInfo of tilesToFetch) {
+                    const buffer = decompressedTiles[tileInfo.key];
+                    if (buffer && buffer.byteLength === this.tileSize * this.tileSize * 4) {
+                        const floatData = new Float32Array(buffer);
+                        this.tileCache.set(tileInfo.key, { floatData });
+                        const layer = this._tileAtlas.upload(tileInfo.key, floatData);
+                        if (layer >= 0 && tileInfo.flatIdx < 256) {
+                            layerMap[tileInfo.flatIdx] = layer;
+                        }
+                        this._copyTileToAssembled(floatData, tileInfo.localX, tileInfo.localY);
+                    }
+                }
+            } catch (error) {
+                if (error.name === 'AbortError') return;
+                log.error('Atlas tile fetch error:', error);
+            }
+        }
+
+        if (myVersion !== this._renderVersion) return;
+
+        // Update atlas material uniforms
+        const u = this.planeMaterial.uniforms;
+        u.visibleTileCount.value.set(tilesX, tilesY);
+        u.tileOrigin.value.set(startX, startY);
+        u.tileLayerMap.value.set(layerMap);
+        u.tileAtlas.value = this._tileAtlas.texture;
+        u.tileSize.value = this.tileSize;
+        u.planeSize.value = this.planeSize;
+
+        // Mosaic origin (top-left of visible snapshot in mosaic pixel space)
+        const mosaicScale = (this.tileSize * Math.pow(2, this.zoom)) / this.metadata.width;
+        const alignX = Math.round(this.alignmentOffset.x * mosaicScale);
+        const alignY = Math.round(this.alignmentOffset.y * mosaicScale);
+        u.mosaicOrigin.value.set(Math.round(-this.offset.x) + alignX, Math.round(-this.offset.y) + alignY);
+
+        // Sync shared uniforms (mean, stdDev, rescaleY, etc.)
+        this._updateMaterialUniforms();
+
+        // Record rendered state
+        this._renderedOffset = { x: this.offset.x, y: this.offset.y };
+        this._renderedZoom = this.zoom;
+        if (this._currentViewportRange) {
+            this._renderedViewportRange = { ...this._currentViewportRange };
+        }
+
+        this.needsUpdate = true;
+        this._isSettled = myVersion === this._renderVersion;
+
+        // Prefetch border + parent tiles
+        const visibleRange = { startX, endX, startY, endY, numTiles };
+        const prefetchTiles = [
+            ...this._prefetchBorderTiles(visibleRange, validTxMin, validTxMax, validTyMin, validTyMax, dataExists),
+            ...this._prefetchParentTiles(visibleRange, validTxMin, validTxMax, validTyMin, validTyMax, dataExists),
+        ];
+        if (prefetchTiles.length > 0) {
+            this._schedulePrefetch(prefetchTiles);
+        }
+
+        // Post-render fill: tiles that arrive after initial render
+        if (tilesToFetch.length > 0 && this._isSettled) {
+            clearTimeout(this._postRenderFillTimer);
+            this._postRenderFillTimer = setTimeout(() => {
+                if (this._renderVersion === myVersion) {
+                    this._renderTilesAtlas();
+                }
+            }, 300);
+        }
+
         if (this.onTilesRendered) {
             this.onTilesRendered(this);
         }
