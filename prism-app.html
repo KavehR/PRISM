@@ -227,7 +227,7 @@
             "./src/rendering/renderers/TSRenderer.js":      "./src/rendering/renderers/TSRenderer.js?v=9",
             "./src/rendering/renderers/TrackingRenderer.js":"./src/rendering/renderers/TrackingRenderer.js?v=10",
             "./src/ui/panels/SpinoffPanel.js":              "./src/ui/panels/SpinoffPanel.js?v=16",
-            "./src/app/ViewportManager.js":                 "./src/app/ViewportManager.js?v=11",
+            "./src/app/ViewportManager.js":                 "./src/app/ViewportManager.js?v=12",
             "./src/app/SceneFactory.js":                    "./src/app/SceneFactory.js?v=4",
             "./src/app/ClippingManager.js":                 "./src/app/ClippingManager.js?v=11",
             "./src/ui/components/PrismDialog.js":           "./src/ui/components/PrismDialog.js?v=3",
@@ -3268,10 +3268,10 @@
             log.info('Coastlines HD Dataset created:', coastlineHDDataset.id);
 
             // Tier 4: idle prefetch — after 500ms of no keyboard input,
-            // pre-cache coastline HD tiles for ±25% viewport shift
-            viewportManager.onIdlePrefetch = () => {
+            // pre-cache coastline HD tiles (directional bias toward last pan)
+            viewportManager.onIdlePrefetch = (dx, dy) => {
                 if (APP.coastlineTileRenderer) {
-                    APP.coastlineTileRenderer.prefetchSurrounding();
+                    APP.coastlineTileRenderer.prefetchSurrounding(dx, dy);
                 }
             };
         }

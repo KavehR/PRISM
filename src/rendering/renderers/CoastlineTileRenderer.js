@@ -550,22 +550,33 @@ export class CoastlineTileRenderer {
     // ====================================================================
 
     /**
-     * Prefetch tiles for ±25% viewport shift in each direction.
-     * Called after 500ms of keyboard inactivity so the next pan/zoom
-     * finds tiles already cached.
+     * Prefetch tiles surrounding the viewport so the next pan/zoom
+     * finds them already cached.
+     *
+     * @param {number} [dx=0] — pan direction bias (-1 left, +1 right)
+     * @param {number} [dy=0] — pan direction bias (-1 up, +1 down)
+     *
+     * Base padding ±25% in every direction. When a pan direction is
+     * supplied, doubles the padding on that side (50%) for look-ahead.
      */
-    prefetchSurrounding() {
+    prefetchSurrounding(dx = 0, dy = 0) {
         if (!this.visible || this.projection !== 'planar') return;
 
         const { lonMin, lonMax, latMin, latMax } = this.viewport;
         const lonRange = lonMax - lonMin;
         const latRange = latMax - latMin;
-        const pad = 0.25;
+        const base = 0.25;
 
-        const eLonMin = lonMin - lonRange * pad;
-        const eLonMax = lonMax + lonRange * pad;
-        const eLatMin = latMin - latRange * pad;
-        const eLatMax = latMax + latRange * pad;
+        // Directional bias: 50% look-ahead in travel direction, 25% behind
+        const padW = base * (dx < 0 ? 2 : 1);
+        const padE = base * (dx > 0 ? 2 : 1);
+        const padN = base * (dy < 0 ? 2 : 1);
+        const padS = base * (dy > 0 ? 2 : 1);
+
+        const eLonMin = lonMin - lonRange * padW;
+        const eLonMax = lonMax + lonRange * padE;
+        const eLatMin = latMin - latRange * padS;
+        const eLatMax = latMax + latRange * padN;
 
         const eLonRange = eLonMax - eLonMin;
         if (eLonRange > 360) return;

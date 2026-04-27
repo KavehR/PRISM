@@ -244,8 +244,9 @@ export class ViewportManager {
      * pan or setViewportFromGeo) → the returned center is perfectly stable
      * even while `zoomViewport()` oscillates sourceRegion offsets ±1 pixel.
      *
-     * During pan, `_zoomCenter` is null → falls back to the sourceRegion
-     * center, which moves by full data pixels (no sub-pixel oscillation).
+     * During pan, includes the fractional sub-pixel offset so all layers
+     * (volume, DEM, coastlines, tracking) slide smoothly between integer
+     * grid jumps instead of jumping discretely.
      *
      * @returns {{lon: number, lat: number}}
      */
@@ -262,8 +263,12 @@ export class ViewportManager {
             cx = this._zoomCenter.x;
             cy = this._zoomCenter.y;
         } else {
-            cx = this.sourceRegion.offsetX + this.sourceRegion.sizeX / 2;
-            cy = this.sourceRegion.offsetY + this.sourceRegion.sizeY / 2;
+            // Include fractional pan offset for sub-pixel smooth sliding.
+            // fractionalOffsetX/Y accumulate per-frame while arrow keys are
+            // held; injecting them here makes all dependent layers (DEM,
+            // coastlines, tracking, volume mesh) track the sub-pixel shift.
+            cx = this.sourceRegion.offsetX + this.sourceRegion.sizeX / 2 + this.fractionalOffsetX;
+            cy = this.sourceRegion.offsetY + this.sourceRegion.sizeY / 2 + this.fractionalOffsetY;
         }
 
         // Clamp so the viewport centered on (cx, cy) stays within world
@@ -704,25 +709,41 @@ export class ViewportManager {
         const APP = this.APP;
         let needsUpdate = false;
 
+        // Continuous per-frame panning: keys stay true while held (set on
+        // keydown, cleared on keyup) — same pattern as zoom keys. Previously
+        // keys were cleared after each read, limiting pan to OS key-repeat
+        // rate (~30Hz). Now pans at full frame rate with sub-pixel smoothing
+        // via fractional offset in getStableGeoCenter().
+        let isPanning = false;
+        let panDx = 0,
+            panDy = 0;
         if (this.keys['ArrowRight']) {
             this.fractionalOffsetX += this.moveSpeed;
-            this.keys['ArrowRight'] = false;
-            this._zoomCenter = null; // panning resets zoom center
+            this._zoomCenter = null;
+            isPanning = true;
+            panDx = 1;
         }
         if (this.keys['ArrowLeft']) {
             this.fractionalOffsetX -= this.moveSpeed;
-            this.keys['ArrowLeft'] = false;
             this._zoomCenter = null;
+            isPanning = true;
+            panDx = -1;
         }
         if (this.keys['ArrowUp']) {
             this.fractionalOffsetY += this.moveSpeed;
-            this.keys['ArrowUp'] = false;
             this._zoomCenter = null;
+            isPanning = true;
+            panDy = -1;
         }
         if (this.keys['ArrowDown']) {
             this.fractionalOffsetY -= this.moveSpeed;
-            this.keys['ArrowDown'] = false;
             this._zoomCenter = null;
+            isPanning = true;
+            panDy = 1;
+        }
+        if (isPanning) {
+            this._lastPanDx = panDx;
+            this._lastPanDy = panDy;
         }
 
         if (Math.abs(this.fractionalOffsetX) >= 1.0) {
@@ -773,7 +794,19 @@ export class ViewportManager {
             // Reset idle prefetch timer on every navigation frame
             clearTimeout(this._idleTimer);
             this._idleTimer = setTimeout(() => {
-                if (this.onIdlePrefetch) this.onIdlePrefetch();
+                if (this.onIdlePrefetch) this.onIdlePrefetch(this._lastPanDx || 0, this._lastPanDy || 0);
+            }, 500);
+        } else if (isPanning) {
+            // Sub-pixel pan frame: fractional offset hasn't reached 1.0 yet,
+            // so no texture data change — but getStableGeoCenter() includes
+            // the fractional offset, so updating mesh positions makes all
+            // layers slide smoothly between integer grid jumps.
+            this.updateMeshScale();
+            if (this.onViewportChanged) this.onViewportChanged();
+
+            clearTimeout(this._idleTimer);
+            this._idleTimer = setTimeout(() => {
+                if (this.onIdlePrefetch) this.onIdlePrefetch(this._lastPanDx || 0, this._lastPanDy || 0);
             }, 500);
         } else if (this._budgetSkippedTexture && this._volumeTextureStale) {
             // Keys released after budget-throttled zoom — flush stale texture
