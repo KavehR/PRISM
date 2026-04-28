@@ -131,6 +131,9 @@ export class DEMTileRenderer extends BaseRenderer {
         this._globeZoom = null; // Globe zoom level (null = use max available)
         this._pendingGlobeReload = false; // Flag for queued globe reload
 
+        // Planar tessellation (segments per axis, default = planeSize - 1)
+        this._planarSegments = null; // null = auto (planeSize - 1)
+
         // Raw data buffer
         this.snapshotRawData = null;
         this.currentAssembledData = null;
@@ -184,6 +187,8 @@ export class DEMTileRenderer extends BaseRenderer {
         this.useAtlas = false;
         this._tileAtlas = null;
         this._cpuMaterial = null; // Reference to CPU-path material (for fallback)
+        this._lodBuffer = null; // Reusable buffer for LOD upsampling (avoids alloc per tile)
+        this._failedTiles = new Set(); // Cache keys that returned 404 — never re-fetch
 
         log.info('DEMTileRenderer created');
     }
@@ -339,12 +344,210 @@ export class DEMTileRenderer extends BaseRenderer {
             }
 
             this.useAtlas = true;
-            log.info(`GPU Tile Atlas enabled (${this._tileAtlas.maxLayers} layers)`);
+            log.info(`GPU Tile Atlas enabled (${this._tileAtlas.maxLayers} layers) — toggle: setUseAtlas(false)`);
         } catch (err) {
-            log.warn('GPU Tile Atlas init failed, falling back to CPU:', err.message);
+            log.warn('GPU Tile Atlas init failed:', err.message);
             this._tileAtlas = null;
             this.useAtlas = false;
         }
+    }
+
+    /**
+     * Toggle GPU tile atlas on/off at runtime. Swaps mesh material accordingly.
+     * Console: `APP.demRendererGEBCO.setUseAtlas(false)`
+     * @param {boolean} enabled
+     */
+    setUseAtlas(enabled) {
+        if (!this._tileAtlas || !this._cpuMaterial || !this._atlasMaterial) return;
+        this.useAtlas = !!enabled;
+        const mat = this.useAtlas ? this._atlasMaterial : this._cpuMaterial;
+        this.planeMaterial = mat;
+        if (this.planeMesh) {
+            if (this.planeMesh.isMesh) {
+                this.planeMesh.material = mat;
+            } else if (this.planeMesh.isGroup) {
+                this.planeMesh.traverse((c) => {
+                    if (c.isMesh) c.material = mat;
+                });
+            }
+        }
+        log.info(`GPU Tile Atlas ${this.useAtlas ? 'enabled' : 'disabled'}`);
+        this.renderTiles();
+    }
+
+    /**
+     * Lightweight atlas uniform update — runs every frame during pan.
+     * Zero allocation, minimal work. Only touches uniforms for cached tiles.
+     * Returns false when too many tiles are missing (caller falls back to
+     * the throttled renderTiles which fetches).
+     */
+    updateAtlasView() {
+        if (!this._tileAtlas || !this.metadata) return false;
+
+        const ts = this.tileSize;
+        const ox = this.offset.x;
+        const oy = this.offset.y;
+        const ps = this.planeSize;
+        const z = this.zoom;
+
+        // Visible tile range (inline — avoids object allocation)
+        const numTiles = 1 << z; // 2^zoom
+        const sX = Math.floor(-ox / ts);
+        const eX = Math.ceil((ps - ox) / ts);
+        const sY = Math.floor(-oy / ts);
+        const eY = Math.ceil((ps - oy) / ts);
+        const tilesX = eX - sX + 1;
+        const tilesY = eY - sY + 1;
+        const totalSlots = tilesX * tilesY;
+        if (totalSlots > 256) return false;
+
+        // Valid tile bounds — cache per zoom (doesn't change within a zoom)
+        if (this._validBoundsZoom !== z) {
+            const b = calculateValidTileBounds(this.metadata, z, this.maxZoom, ts);
+            this._vTxMin = b.validTxMin;
+            this._vTxMax = b.validTxMax;
+            this._vTyMin = b.validTyMin;
+            this._vTyMax = b.validTyMax;
+            this._vExists = b.dataExists;
+            this._validBoundsZoom = z;
+        }
+
+        // Scratch arrays (reuse, fill only used portion)
+        if (!this._atlasLayerMap) {
+            this._atlasLayerMap = new Int32Array(256);
+            this._atlasParentLMap = new Int32Array(256);
+            this._atlasParentZDiff = new Int32Array(256);
+        }
+        const lm = this._atlasLayerMap;
+        const plm = this._atlasParentLMap;
+        const pzd = this._atlasParentZDiff;
+        // Fill only the used portion
+        for (let k = 0; k < totalSlots; k++) {
+            lm[k] = -1;
+            plm[k] = -1;
+            pzd[k] = 0;
+        }
+
+        const atlas = this._tileAtlas;
+        const cache = this.tileCache.cache; // direct Map access (no LRU touch in fast path)
+        const failed = this._failedTiles;
+        const folder = this.options.folder || 'dem';
+        const vExists = this._vExists;
+        const txMin = this._vTxMin,
+            txMax = this._vTxMax;
+        const tyMin = this._vTyMin,
+            tyMax = this._vTyMax;
+
+        let filled = 0,
+            needed = 0;
+
+        for (let i = sX; i <= eX; i++) {
+            const tileX = ((i % numTiles) + numTiles) % numTiles;
+            const gx = i - sX;
+            for (let j = sY; j <= eY; j++) {
+                const tileY = ((j % numTiles) + numTiles) % numTiles;
+                const fi = (j - sY) * tilesX + gx;
+
+                if (!(vExists && tileX >= txMin && tileX <= txMax && tileY >= tyMin && tileY <= tyMax)) continue;
+
+                // Numeric-free key lookup: check atlas.tileToLayer directly
+                const cacheKey = `${folder}/${z}/${tileX}/${tileY}`;
+                if (failed.has(cacheKey)) continue; // no parent search in fast path
+
+                needed++;
+                // Atlas lookup (no LRU age bump — lightweight)
+                const layer = atlas.tileToLayer.get(cacheKey);
+                if (layer !== undefined) {
+                    lm[fi] = layer;
+                    filled++;
+                } else {
+                    // Try tile cache → atlas upload
+                    const cached = cache.get(cacheKey);
+                    if (cached?.floatData) {
+                        const l = atlas.upload(cacheKey, cached.floatData);
+                        if (l >= 0) {
+                            lm[fi] = l;
+                            filled++;
+                        }
+                    }
+                    // No parent LOD search in fast path — keep -1, shader returns mean
+                }
+            }
+        }
+
+        // Bail if <50% filled — let full render fetch missing tiles
+        if (needed > 0 && filled < needed >>> 1) return false;
+
+        // Commit to uniforms (write directly, no .set() copy for scalar/vec2)
+        const u = this.planeMaterial.uniforms;
+        u.visibleTileCount.value.x = tilesX;
+        u.visibleTileCount.value.y = tilesY;
+        u.tileOrigin.value.x = sX;
+        u.tileOrigin.value.y = sY;
+        u.tileLayerMap.value.set(lm);
+        u.parentLayerMap.value.set(plm);
+        u.parentZoomDiff.value.set(pzd);
+        u.tileSize.value = ts;
+        u.planeSize.value = ps;
+
+        // Mosaic origin (cached scale factor per zoom)
+        if (this._mosaicScaleZoom !== z) {
+            this._mosaicScaleCached = (ts * (1 << z)) / this.metadata.width;
+            this._mosaicScaleZoom = z;
+        }
+        const ms = this._mosaicScaleCached;
+        const ax = Math.round(this.alignmentOffset.x * ms);
+        const ay = Math.round(this.alignmentOffset.y * ms);
+        u.mosaicOrigin.value.x = Math.round(-ox) + ax;
+        u.mosaicOrigin.value.y = Math.round(-oy) + ay;
+
+        // Record rendered state (reuse object — no allocation)
+        if (!this._renderedOffset) this._renderedOffset = { x: 0, y: 0 };
+        this._renderedOffset.x = ox;
+        this._renderedOffset.y = oy;
+        this._renderedZoom = z;
+        this._atlasFilled = filled;
+        return true;
+    }
+
+    /**
+     * Sample elevation at mosaic pixel coords directly from tile cache.
+     * O(1) lookup — no assembled buffer needed. Falls back to parent tiles.
+     * @param {number} mosaicX — mosaic pixel X at current zoom
+     * @param {number} mosaicY — mosaic pixel Y at current zoom
+     * @returns {number} elevation in metres, or NaN if unavailable
+     */
+    sampleAtMosaic(mosaicX, mosaicY) {
+        const ts = this.tileSize;
+        const folder = this.options.folder || 'dem';
+
+        // Current zoom tile
+        const tileX = Math.floor(mosaicX / ts);
+        const tileY = Math.floor(mosaicY / ts);
+        const key = `${folder}/${this.zoom}/${tileX}/${tileY}`;
+        const cached = this.tileCache.get(key);
+        if (cached?.floatData) {
+            const lx = Math.floor(mosaicX) - tileX * ts;
+            const ly = Math.floor(mosaicY) - tileY * ts;
+            if (lx >= 0 && lx < ts && ly >= 0 && ly < ts) return cached.floatData[ly * ts + lx];
+        }
+
+        // Walk up parent zoom levels
+        for (let z = this.zoom - 1; z >= 0; z--) {
+            const scale = Math.pow(2, this.zoom - z);
+            const pmx = mosaicX / scale;
+            const pmy = mosaicY / scale;
+            const ptx = Math.floor(pmx / ts);
+            const pty = Math.floor(pmy / ts);
+            const pk = `${folder}/${z}/${ptx}/${pty}`;
+            const pc = this.tileCache.get(pk);
+            if (pc?.floatData) {
+                const lx = Math.floor(pmx) - ptx * ts;
+                const ly = Math.floor(pmy) - pty * ts;
+                if (lx >= 0 && lx < ts && ly >= 0 && ly < ts) return pc.floatData[ly * ts + lx];
+            }
+        }
+        return NaN;
     }
 
     /**
@@ -440,7 +643,7 @@ export class DEMTileRenderer extends BaseRenderer {
      * @private
      */
     _createPlaneGeometry() {
-        const totalSegments = this.planeSize - 1;
+        const totalSegments = this._planarSegments ?? this.planeSize - 1;
 
         if (totalSegments <= MAX_SEGMENTS_PER_TILE) {
             // Single plane — fits within Firefox's index limit
@@ -594,6 +797,8 @@ export class DEMTileRenderer extends BaseRenderer {
                 visibleTileCount: { value: new THREE.Vector2(1, 1) },
                 tileOrigin: { value: new THREE.Vector2(0, 0) },
                 tileLayerMap: { value: new Int32Array(256).fill(-1) },
+                parentLayerMap: { value: new Int32Array(256).fill(-1) },
+                parentZoomDiff: { value: new Int32Array(256).fill(0) },
                 mosaicOrigin: { value: new THREE.Vector2(0, 0) },
                 tileSize: { value: this.tileSize },
                 // ---- Same as planeMaterial (external code sets these) ----
@@ -737,6 +942,62 @@ export class DEMTileRenderer extends BaseRenderer {
 
         log.info(`Sphere tessellation set to level ${level} (${w}×${h} segments)`);
         return true;
+    }
+
+    /** Available planar tessellation presets: segments → label */
+    static PLANAR_TESS_PRESETS = [
+        { segs: 64, label: '64 (4K verts)' },
+        { segs: 128, label: '128 (16K verts)' },
+        { segs: 256, label: '256 (66K verts)' },
+        { segs: 512, label: '512 (262K verts)' },
+        { segs: 1024, label: '1024 (1M verts)' },
+        { segs: 2047, label: '2047 (4.2M verts)' },
+    ];
+
+    /**
+     * Get the current planar segment count.
+     */
+    get planarSegments() {
+        return this._planarSegments ?? this.planeSize - 1;
+    }
+
+    /**
+     * Set planar tessellation and rebuild geometry.
+     * @param {number} segments - total segments per axis
+     */
+    setPlanarTessellation(segments) {
+        segments = Math.max(8, Math.min(this.planeSize - 1, segments));
+        if (segments === this.planarSegments) return;
+        this._planarSegments = segments;
+
+        // Rebuild plane geometry + mesh, preserving transform
+        const savedTransform = this.planeMesh
+            ? {
+                  position: this.planeMesh.position.clone(),
+                  scale: this.planeMesh.scale.clone(),
+                  rotation: this.planeMesh.rotation.clone(),
+                  visible: this.planeMesh.visible,
+              }
+            : null;
+
+        if (this.planeMesh) {
+            this.root.remove(this.planeMesh);
+            this._disposePlaneGeometry();
+        }
+        this._createPlaneGeometry();
+        this.planeMesh = this._createPlaneMesh();
+        this.planeMesh.name = 'dem-plane';
+        if (savedTransform) {
+            this.planeMesh.position.copy(savedTransform.position);
+            this.planeMesh.scale.copy(savedTransform.scale);
+            this.planeMesh.rotation.copy(savedTransform.rotation);
+            this.planeMesh.visible = savedTransform.visible;
+        }
+        this.planeMesh.frustumCulled = false;
+        this.addToScene(this.planeMesh);
+
+        log.info(`Planar tessellation: ${segments}×${segments} segments`);
+        this.renderTiles();
     }
 
     /**
@@ -1241,6 +1502,8 @@ export class DEMTileRenderer extends BaseRenderer {
             uniform vec2 visibleTileCount;   // (tilesX, tilesY) as float
             uniform vec2 tileOrigin;         // (startX, startY) as float
             uniform int tileLayerMap[256];
+            uniform int parentLayerMap[256]; // LOD: parent tile atlas layer (-1 = none)
+            uniform int parentZoomDiff[256]; // LOD: zoom levels up to parent
             uniform vec2 mosaicOrigin;
             uniform float tileSize;
 
@@ -1269,10 +1532,29 @@ export class DEMTileRenderer extends BaseRenderer {
                     return 0.0;
                 int fi = gy * int(visibleTileCount.x) + gx;
                 if (fi < 0 || fi >= 256) return 0.0;
+
                 int layer = tileLayerMap[fi];
-                if (layer < 0) return 0.0;
                 vec2 localUV = fract(mosaic / tileSize);
-                return texture(tileAtlas, vec3(localUV, float(layer))).r;
+
+                if (layer >= 0) {
+                    return texture(tileAtlas, vec3(localUV, float(layer))).r;
+                }
+
+                // LOD: sample parent tile at sub-quadrant UV
+                int parentLayer = parentLayerMap[fi];
+                if (parentLayer < 0) return mean;
+
+                int zd = parentZoomDiff[fi];
+                int scale = 1 << zd;
+                int childTX = int(tileOrigin.x) + gx;
+                int childTY = int(tileOrigin.y) + gy;
+                // Bitwise AND gives correct positive modulo for power-of-2
+                // (GLSL int division truncates toward zero — wrong for negatives)
+                int qx = childTX & (scale - 1);
+                int qy = childTY & (scale - 1);
+
+                vec2 parentUV = (localUV + vec2(float(qx), float(qy))) / float(scale);
+                return texture(tileAtlas, vec3(parentUV, float(parentLayer))).r;
             }
 
             void main() {
@@ -1899,7 +2181,9 @@ export class DEMTileRenderer extends BaseRenderer {
      * @param {number} level - Zoom level (0 to maxZoom)
      */
     setZoom(level) {
-        this.zoom = Math.max(0, Math.min(this.maxZoom, level));
+        const newZoom = Math.max(0, Math.min(this.maxZoom, level));
+        if (newZoom !== this.zoom) this._failedTiles.clear(); // new zoom = new tile set
+        this.zoom = newZoom;
         this.renderTiles();
     }
 
@@ -2403,6 +2687,12 @@ export class DEMTileRenderer extends BaseRenderer {
 
         const myVersion = this._renderVersion;
 
+        // Snapshot offset + zoom at the START of this render. this.offset
+        // mutates across the await boundary (_syncDEM runs on other frames),
+        // so every computation in this render must use the frozen values.
+        const renderOffset = { x: this.offset.x, y: this.offset.y };
+        const renderZoom = this.zoom;
+
         // Dynamic geometry resolution (same as CPU path)
         const optimalSize = this._computeOptimalSnapshotSize();
         if (optimalSize !== this.planeSize) {
@@ -2410,8 +2700,8 @@ export class DEMTileRenderer extends BaseRenderer {
         }
 
         const { startX, endX, startY, endY, numTiles } = calculateVisibleTileRange(
-            this.zoom,
-            this.offset,
+            renderZoom,
+            renderOffset,
             this.planeSize,
             this.tileSize
         );
@@ -2431,28 +2721,30 @@ export class DEMTileRenderer extends BaseRenderer {
             return this._renderTilesInternal();
         }
 
-        // Prepare CPU assembled data (for Data Analysis Panel)
-        const assembledSize = tilesX * this.tileSize;
-        this.assemblyOriginX = startX * this.tileSize;
-        this.assemblyOriginY = startY * this.tileSize;
-        if (!this.currentAssembledData || this.currentAssembledSize !== assembledSize) {
-            this.currentAssembledData = new Float32Array(assembledSize * assembledSize);
-            this.currentAssembledSize = assembledSize;
+        // Atlas path: NO CPU assembled buffer — external consumers use sampleAtMosaic()
+        // Pre-allocated scratch arrays (avoid 3× Int32Array(256) alloc per render).
+        // Written locally, committed to uniforms only after all checks pass.
+        if (!this._atlasLayerMap) {
+            this._atlasLayerMap = new Int32Array(256);
+            this._atlasParentLMap = new Int32Array(256);
+            this._atlasParentZDiff = new Int32Array(256);
         }
-        this.currentAssembledData.fill(NaN);
-
-        const layerMap = new Int32Array(256).fill(-1);
+        const layerMap = this._atlasLayerMap;
+        const parentLMap = this._atlasParentLMap;
+        const parentZDiff = this._atlasParentZDiff;
+        layerMap.fill(-1);
+        parentLMap.fill(-1);
+        parentZDiff.fill(0);
         const tilesToFetch = [];
+        const folder = this.options.folder || 'dem';
 
         for (let i = startX; i <= endX; i++) {
             const tileX = this._mod(i, numTiles);
             const gridX = i - startX;
-            const localX = gridX * this.tileSize;
 
             for (let j = startY; j <= endY; j++) {
                 const tileY = this._mod(j, numTiles);
                 const gridY = j - startY;
-                const localY = gridY * this.tileSize;
                 const flatIdx = gridY * tilesX + gridX;
 
                 const tileShouldExist =
@@ -2464,37 +2756,35 @@ export class DEMTileRenderer extends BaseRenderer {
 
                 if (!tileShouldExist) continue;
 
-                const cacheKey = `${this.options.folder || 'dem'}/${this.zoom}/${tileX}/${tileY}`;
+                const cacheKey = `${folder}/${renderZoom}/${tileX}/${tileY}`;
+
+                // Skip tiles that previously 404'd (never re-fetch)
+                if (this._failedTiles.has(cacheKey)) {
+                    this._findParentInAtlas(tileX, tileY, flatIdx, parentLMap, parentZDiff, renderZoom);
+                    continue;
+                }
 
                 if (this.tileCache.has(cacheKey)) {
                     const cached = this.tileCache.get(cacheKey);
-                    if (cached && cached.floatData) {
-                        // Upload to atlas (getLayer returns existing if already present)
-                        let layer = this._tileAtlas.getLayer(cacheKey);
-                        if (layer < 0) {
-                            layer = this._tileAtlas.upload(cacheKey, cached.floatData);
-                        }
-                        if (layer >= 0 && flatIdx < 256) {
-                            layerMap[flatIdx] = layer;
-                        }
-                        // CPU assembly for Data Analysis Panel
-                        this._copyTileToAssembled(cached.floatData, localX, localY);
+                    // Try atlas first (tile may already be on GPU with CPU data freed)
+                    let layer = this._tileAtlas.getLayer(cacheKey);
+                    if (layer < 0 && cached?.floatData) {
+                        layer = this._tileAtlas.upload(cacheKey, cached.floatData);
+                    }
+                    if (layer >= 0 && flatIdx < 256) {
+                        layerMap[flatIdx] = layer;
+                    } else if (!cached?.floatData) {
+                        this._findParentInAtlas(tileX, tileY, flatIdx, parentLMap, parentZDiff, renderZoom);
                     }
                 } else {
                     tilesToFetch.push({
                         key: cacheKey,
-                        url: this._tileUrl(this.zoom, tileX, tileY),
-                        localX,
-                        localY,
+                        url: this._tileUrl(renderZoom, tileX, tileY),
                         flatIdx,
                     });
 
-                    // LOD fallback for CPU assembly
-                    const parentInfo = this._getParentTileData(tileX, tileY, this.zoom);
-                    if (parentInfo) {
-                        const upsampled = this._upsampleParentTile(parentInfo);
-                        this._copyTileToAssembled(upsampled, localX, localY);
-                    }
+                    // GPU LOD: find nearest ancestor in atlas — shader samples sub-quadrant
+                    this._findParentInAtlas(tileX, tileY, flatIdx, parentLMap, parentZDiff, renderZoom);
                 }
             }
         }
@@ -2504,7 +2794,7 @@ export class DEMTileRenderer extends BaseRenderer {
             try {
                 const signal = this._fetchAbort?.signal;
                 const decompressedTiles =
-                    this.zoom <= RAW_TILE_MAX_ZOOM
+                    renderZoom <= RAW_TILE_MAX_ZOOM
                         ? await this._fetchTilesRaw(tilesToFetch, signal)
                         : await this._fetchTilesDistributed(tilesToFetch);
 
@@ -2519,7 +2809,9 @@ export class DEMTileRenderer extends BaseRenderer {
                         if (layer >= 0 && tileInfo.flatIdx < 256) {
                             layerMap[tileInfo.flatIdx] = layer;
                         }
-                        this._copyTileToAssembled(floatData, tileInfo.localX, tileInfo.localY);
+                    } else {
+                        // No data returned (404 or wrong size) — mark as permanently failed
+                        this._failedTiles.add(tileInfo.key);
                     }
                 }
             } catch (error) {
@@ -2530,33 +2822,84 @@ export class DEMTileRenderer extends BaseRenderer {
 
         if (myVersion !== this._renderVersion) return;
 
-        // Update atlas material uniforms
+        // Count filled tiles in the NEW render
+        const totalSlots = tilesX * tilesY;
+        let newFilled = 0;
+        for (let k = 0; k < totalSlots; k++) if (layerMap[k] >= 0) newFilled++;
+
+        // Deferred disposal: if this render is WORSE than what's currently
+        // displayed (fewer filled tiles), keep the old uniforms and let the
+        // mesh slide via getOffsetDelta(). This prevents dark flashes mid-pan.
+        // Always commit on settle (final definitive render) or first render.
+        const isSettled = myVersion === this._renderVersion;
+        const prevFilled = this._atlasFilled ?? 0;
+        if (!isSettled && newFilled < prevFilled && prevFilled > 0) {
+            // Skip commit — old uniforms are better. Schedule a retry.
+            clearTimeout(this._postRenderFillTimer);
+            this._postRenderFillTimer = setTimeout(() => this._renderTilesAtlas(), 200);
+            return;
+        }
+        this._atlasFilled = newFilled;
+
+        // Commit scratch arrays to material uniforms (atomic swap — shader
+        // sees either all-old or all-new, never a partial mix)
         const u = this.planeMaterial.uniforms;
         u.visibleTileCount.value.set(tilesX, tilesY);
         u.tileOrigin.value.set(startX, startY);
         u.tileLayerMap.value.set(layerMap);
+        u.parentLayerMap.value.set(parentLMap);
+        u.parentZoomDiff.value.set(parentZDiff);
         u.tileAtlas.value = this._tileAtlas.texture;
         u.tileSize.value = this.tileSize;
         u.planeSize.value = this.planeSize;
 
-        // Mosaic origin (top-left of visible snapshot in mosaic pixel space)
-        const mosaicScale = (this.tileSize * Math.pow(2, this.zoom)) / this.metadata.width;
+        // Mosaic origin — MUST use renderOffset (frozen at top), not this.offset
+        // which may have drifted across the await boundary.
+        const mosaicScale = (this.tileSize * Math.pow(2, renderZoom)) / this.metadata.width;
         const alignX = Math.round(this.alignmentOffset.x * mosaicScale);
         const alignY = Math.round(this.alignmentOffset.y * mosaicScale);
-        u.mosaicOrigin.value.set(Math.round(-this.offset.x) + alignX, Math.round(-this.offset.y) + alignY);
+        u.mosaicOrigin.value.set(Math.round(-renderOffset.x) + alignX, Math.round(-renderOffset.y) + alignY);
 
         // Sync shared uniforms (mean, stdDev, rescaleY, etc.)
         this._updateMaterialUniforms();
 
-        // Record rendered state
-        this._renderedOffset = { x: this.offset.x, y: this.offset.y };
-        this._renderedZoom = this.zoom;
+        // Record rendered state — frozen offset, not the drifted this.offset
+        this._renderedOffset = { x: renderOffset.x, y: renderOffset.y };
+        this._renderedZoom = renderZoom;
         if (this._currentViewportRange) {
             this._renderedViewportRange = { ...this._currentViewportRange };
         }
 
         this.needsUpdate = true;
-        this._isSettled = myVersion === this._renderVersion;
+        this._isSettled = isSettled;
+
+        // ---- Diagnostic snapshot (inspect via window._atlasDiag) ----
+        const parentCount = parentLMap.reduce((n, v) => n + (v >= 0 ? 1 : 0), 0);
+        window._atlasDiag = {
+            ts: performance.now().toFixed(0),
+            zoom: renderZoom,
+            planeSize: this.planeSize,
+            tilesX,
+            tilesY,
+            totalSlots,
+            filled: newFilled,
+            missing: totalSlots - newFilled,
+            parentLOD: parentCount,
+            fetching: tilesToFetch.length,
+            mosaicOrigin: { x: u.mosaicOrigin.value.x, y: u.mosaicOrigin.value.y },
+            tileOrigin: { x: startX, y: startY },
+            offset: { x: this.offset.x.toFixed(1), y: this.offset.y.toFixed(1) },
+            renderedOffset: { x: this._renderedOffset.x.toFixed(1), y: this._renderedOffset.y.toFixed(1) },
+            delta: this.getOffsetDelta(),
+            settled: this._isSettled,
+            atlasSize: this._tileAtlas.size,
+            version: myVersion,
+        };
+        if (this._isSettled) {
+            log.info(
+                `Atlas render z${renderZoom}: ${newFilled}/${totalSlots} tiles, ${parentCount} LOD, ${tilesToFetch.length} fetching, origin(${startX},${startY}), mosaic(${u.mosaicOrigin.value.x},${u.mosaicOrigin.value.y})`
+            );
+        }
 
         // Prefetch border + parent tiles
         const visibleRange = { startX, endX, startY, endY, numTiles };
@@ -2568,15 +2911,17 @@ export class DEMTileRenderer extends BaseRenderer {
             this._schedulePrefetch(prefetchTiles);
         }
 
-        // Post-render fill: tiles that arrive after initial render
+        // Post-render fill: re-render after 300ms to pick up tiles that
+        // arrived late. Unconditional — don't gate on _renderVersion because
+        // onTilesRendered → _syncDEM can bump the version even when idle.
+        // The _failedTiles set prevents infinite 404 loops.
         if (tilesToFetch.length > 0 && this._isSettled) {
             clearTimeout(this._postRenderFillTimer);
-            this._postRenderFillTimer = setTimeout(() => {
-                if (this._renderVersion === myVersion) {
-                    this._renderTilesAtlas();
-                }
-            }, 300);
+            this._postRenderFillTimer = setTimeout(() => this._renderTilesAtlas(), 300);
         }
+
+        // Free CPU-side tile data for tiles safely on GPU
+        this._enforceTileBudget();
 
         if (this.onTilesRendered) {
             this.onTilesRendered(this);
@@ -2855,18 +3200,87 @@ export class DEMTileRenderer extends BaseRenderer {
     }
 
     /**
+     * Find nearest ancestor tile in the atlas for GPU-side LOD fallback.
+     * If ancestor is in tileCache but not atlas, uploads it.
+     * Writes to parentLayerMap and parentZoomDiff arrays at flatIdx.
+     * @private
+     */
+    _findParentInAtlas(tileX, tileY, flatIdx, parentLMap, parentZDiff, zoom) {
+        const folder = this.options.folder || 'dem';
+        const atZoom = zoom ?? this.zoom;
+        for (let z = atZoom - 1; z >= 0; z--) {
+            const diff = atZoom - z;
+            const scale = 1 << diff;
+            const parentX = Math.floor(tileX / scale);
+            const parentY = Math.floor(tileY / scale);
+            const parentKey = `${folder}/${z}/${parentX}/${parentY}`;
+
+            // Already in atlas?
+            let layer = this._tileAtlas.getLayer(parentKey);
+            if (layer >= 0) {
+                parentLMap[flatIdx] = layer;
+                parentZDiff[flatIdx] = diff;
+                return;
+            }
+
+            // In tile cache but not atlas? Upload it.
+            const cached = this.tileCache.get(parentKey);
+            if (cached?.floatData) {
+                layer = this._tileAtlas.upload(parentKey, cached.floatData);
+                if (layer >= 0) {
+                    parentLMap[flatIdx] = layer;
+                    parentZDiff[flatIdx] = diff;
+                    return;
+                }
+            }
+        }
+    }
+
+    /**
+     * Free CPU-side floatData for tiles safely resident in the atlas.
+     * Keeps the most recent tiles for sampleAtMosaic() and CPU fallback.
+     * @private
+     */
+    _enforceTileBudget() {
+        const CPU_TILE_BUDGET = 200; // ~50MB max CPU tile data
+        const cacheMap = this.tileCache.cache; // LRUCache wraps a Map
+        if (cacheMap.size <= CPU_TILE_BUDGET) return;
+
+        const toFree = [];
+        for (const [key, val] of cacheMap) {
+            if (!val?.floatData) continue;
+            // Keep low-zoom tiles (z0-3) — essential LOD parents
+            const slashIdx = key.lastIndexOf('/');
+            const slash2 = key.lastIndexOf('/', slashIdx - 1);
+            const slash3 = key.lastIndexOf('/', slash2 - 1);
+            const z = parseInt(key.substring(slash3 + 1, slash2));
+            if (z <= 3) continue;
+            if (this._tileAtlas.has(key)) {
+                toFree.push(key);
+            }
+        }
+
+        // Free oldest first (Map preserves insertion order)
+        const excess = cacheMap.size - CPU_TILE_BUDGET;
+        for (let i = 0; i < Math.min(excess, toFree.length); i++) {
+            const val = cacheMap.get(toFree[i]);
+            if (val) val.floatData = null;
+        }
+    }
+
+    /**
      * Upsample a sub-region of a parent tile to fill a child tile
      * @param {Object} parentInfo - { floatData, subX, subY, scale }
      * @returns {Float32Array} Upsampled tile data at this.tileSize^2
      * @private
      */
-    _upsampleParentTile(parentInfo) {
+    _upsampleParentTile(parentInfo, outBuffer) {
         const { floatData, subX, subY, scale } = parentInfo;
         const ts = this.tileSize;
         const subSize = ts / scale;
         const startX = subX * subSize;
         const startY = subY * subSize;
-        const result = new Float32Array(ts * ts);
+        const result = outBuffer || new Float32Array(ts * ts);
 
         for (let row = 0; row < ts; row++) {
             const srcRow = Math.min(Math.floor(row / scale) + startY, ts - 1);

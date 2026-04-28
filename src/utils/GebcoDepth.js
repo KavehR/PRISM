@@ -35,10 +35,8 @@
  */
 export function sampleGebcoDepthFromDem(dem, lon, lat) {
     if (!dem) return Infinity;
-    const data = dem.currentAssembledData;
-    const size = dem.currentAssembledSize;
     const meta = dem.metadata;
-    if (!data || !size || !meta) return Infinity;
+    if (!meta) return Infinity;
     if (!Number.isFinite(lon) || !Number.isFinite(lat)) return Infinity;
 
     const origW = meta.width;
@@ -62,25 +60,35 @@ export function sampleGebcoDepthFromDem(dem, lon, lat) {
     srcCol = mod(srcCol, origW);
     srcRow = mod(srcRow, origH);
 
-    // source → mosaic pixel → local assembled index
     const mosaicX = srcCol * scale;
     const mosaicY = srcRow * scale + offsetY;
-    const lx = mosaicX - (dem.assemblyOriginX || 0);
-    const ly = mosaicY - (dem.assemblyOriginY || 0);
-    if (lx < 0 || ly < 0 || lx > size - 1 || ly > size - 1) return Infinity;
 
-    // Bilinear sample with NaN-corner fallback to nearest valid neighbour.
-    const x0 = Math.floor(lx);
-    const x1 = Math.min(x0 + 1, size - 1);
-    const y0 = Math.floor(ly);
-    const y1 = Math.min(y0 + 1, size - 1);
-    const fx = lx - x0;
-    const fy = ly - y0;
+    // Bilinear sample — source depends on atlas vs CPU path
+    const useTileCache = dem.useAtlas && dem.sampleAtMosaic;
+    const data = !useTileCache ? dem.currentAssembledData : null;
+    const size = !useTileCache ? dem.currentAssembledSize : 0;
 
-    const v00 = data[y0 * size + x0];
-    const v10 = data[y0 * size + x1];
-    const v01 = data[y1 * size + x0];
-    const v11 = data[y1 * size + x1];
+    if (!useTileCache && (!data || !size)) return Infinity;
+
+    // Sample function: tile-cache-direct (atlas) or assembled buffer (CPU)
+    const sample = useTileCache
+        ? (mx, my) => dem.sampleAtMosaic(mx, my)
+        : (mx, my) => {
+              const lx = mx - (dem.assemblyOriginX || 0);
+              const ly = my - (dem.assemblyOriginY || 0);
+              if (lx < 0 || ly < 0 || lx > size - 1 || ly > size - 1) return NaN;
+              return data[Math.floor(ly) * size + Math.floor(lx)];
+          };
+
+    const x0 = Math.floor(mosaicX);
+    const y0 = Math.floor(mosaicY);
+    const fx = mosaicX - x0;
+    const fy = mosaicY - y0;
+
+    const v00 = sample(x0, y0);
+    const v10 = sample(x0 + 1, y0);
+    const v01 = sample(x0, y0 + 1);
+    const v11 = sample(x0 + 1, y0 + 1);
     const ok00 = !Number.isNaN(v00);
     const ok10 = !Number.isNaN(v10);
     const ok01 = !Number.isNaN(v01);
@@ -92,7 +100,6 @@ export function sampleGebcoDepthFromDem(dem, lon, lat) {
     if (okCount === 4) {
         elev = v00 * (1 - fx) * (1 - fy) + v10 * fx * (1 - fy) + v01 * (1 - fx) * fy + v11 * fx * fy;
     } else {
-        // Nearest valid corner by sub-cell distance
         let bestD = Infinity;
         elev = NaN;
         if (ok00) {

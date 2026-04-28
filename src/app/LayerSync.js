@@ -174,28 +174,25 @@ export class LayerSync {
         // With the stable floating-point center from ViewportManager, this
         // offset is constant during zoom (no integer-quantization wobble).
         dem.setViewportRange(viewportLonRange, viewportLatRange);
-
-        // Pass pan direction hint so border prefetch extends further ahead
         dem._panDx = this.vm._lastPanDx || 0;
         dem._panDy = this.vm._lastPanDy || 0;
 
-        // During continuous pan, renderTiles() aborts in-flight fetches and
-        // increments the version counter, killing async tile renders before
-        // they complete (~100ms). Throttle actual tile renders to ~500ms so
-        // the DEM fetch→decompress→assemble pipeline has time to finish.
-        // The mesh position still updates every call via getOffsetDelta().
-        if (!centerChanged) {
-            dem._skipNextRender = true;
-        } else {
+        // Update offset to track the viewport center.
+        dem._skipNextRender = true; // always skip — we control renders below
+        dem.centerOnLatLon(centerLat, centerLon);
+
+        // During pan the old atlas/texture stays visible — the mesh slides
+        // via getOffsetDelta() (same mechanism that makes zoom smooth).
+        // renderTiles() fires on the 500ms throttle + 150ms settle to fetch
+        // missing tiles and update uniforms/texture. Zero per-frame atlas work.
+        if (centerChanged) {
             const now = performance.now();
             const demKey = dem === this.APP.demRendererGEBCO ? '_gebcoLastRender' : '_vggLastRender';
-            if (this[demKey] && now - this[demKey] < 500) {
-                dem._skipNextRender = true;
-            } else {
+            if (!this[demKey] || now - this[demKey] >= 500) {
                 this[demKey] = now;
+                dem.renderTiles();
             }
         }
-        dem.centerOnLatLon(centerLat, centerLon);
 
         // After a zoom change, setZoomForProjection synced _renderedOffset to
         // its own internal centerOnLatLon. Our centerOnLatLon above then

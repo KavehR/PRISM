@@ -790,20 +790,13 @@ export class ViewportManager {
             }
             if (onNavUpdate) onNavUpdate();
 
-            // During pan, throttle onViewportChanged (coastline/DEM sync)
-            // to ~150ms so their debounce/throttle timers can fire between
-            // calls. Without this, calling setViewport every 33ms starved
-            // coastline tile loading. Zoom calls every frame (no isPanning).
-            if (isPanning) {
-                this._wasPanning = true;
-                const now2 = performance.now();
-                if (!this._lastLayerSync || now2 - this._lastLayerSync >= 150) {
-                    this._lastLayerSync = now2;
-                    if (this.onViewportChanged) this.onViewportChanged();
-                }
-            } else {
-                if (this.onViewportChanged) this.onViewportChanged();
-            }
+            // Fire layer sync every frame during pan. Individual layers have
+            // their own throttles (coastline tiles: 100ms, DEM renders: 500ms)
+            // so they won't overload. The DEM mesh position (getOffsetDelta)
+            // and coastline group transform are trivial and need every-frame
+            // updates for fluid panning.
+            if (isPanning) this._wasPanning = true;
+            if (this.onViewportChanged) this.onViewportChanged();
 
             clearTimeout(this._idleTimer);
             this._idleTimer = setTimeout(() => {

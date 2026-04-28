@@ -50,13 +50,18 @@ export class PerformanceMonitor {
         // Memory data
         this.jsHeapUsed = 0;
         this.jsHeapTotal = 0;
+        this.jsHeapSupported = typeof performance !== 'undefined' && !!performance.memory;
 
         // System metrics
         this.cpuLoad = 0; // Estimated CPU load (0-100%)
         this.cpuLoadHistory = new Array(60).fill(0);
-        this.vramEstimate = 0; // Estimated VRAM usage in MB
+        this.vramEstimate = 0; // Tracked VRAM usage in MB
+        this._vramTracked = new Map(); // id → bytes (manual GPU allocation tracking)
         this.gpuRenderer = ''; // GPU renderer string
         this.gpuVendor = ''; // GPU vendor string
+
+        // Three.js renderer reference (for renderer.info stats)
+        this.threeRenderer = null;
 
         // WebGL context reference (set via setWebGLContext)
         this.gl = null;
@@ -236,10 +241,14 @@ export class PerformanceMonitor {
         }
 
         if (mode === 'memory' || mode === 'all') {
-            const heapMB = (this.jsHeapUsed / 1024 / 1024).toFixed(1);
-            const heapPercent = this.jsHeapTotal > 0 ? (this.jsHeapUsed / this.jsHeapTotal) * 100 : 0;
-            const memClass = heapPercent < 50 ? 'good' : heapPercent < 80 ? 'warn' : 'bad';
-            html += `<div class="prism-perf-stat"><span class="label">JS Heap</span><span class="value ${memClass}">${heapMB}MB</span></div>`;
+            if (this.jsHeapSupported) {
+                const heapMB = (this.jsHeapUsed / 1024 / 1024).toFixed(1);
+                const heapPercent = this.jsHeapTotal > 0 ? (this.jsHeapUsed / this.jsHeapTotal) * 100 : 0;
+                const memClass = heapPercent < 50 ? 'good' : heapPercent < 80 ? 'warn' : 'bad';
+                html += `<div class="prism-perf-stat"><span class="label">JS Heap</span><span class="value ${memClass}">${heapMB}MB</span></div>`;
+            } else {
+                html += `<div class="prism-perf-stat"><span class="label">JS Heap</span><span class="value" style="color:#666;">N/A</span></div>`;
+            }
         }
 
         if (mode === 'gpu' || mode === 'all') {
@@ -256,10 +265,17 @@ export class PerformanceMonitor {
                 html += `<div class="prism-perf-stat"><span class="label">CPU Load*</span><span class="value ${cpuClass}">${this.cpuLoad.toFixed(0)}%</span></div>`;
             }
 
-            // VRAM estimate
-            if (this.vramEstimate > 0) {
-                const vramClass = this.vramEstimate < 500 ? 'good' : this.vramEstimate < 1000 ? 'warn' : 'bad';
-                html += `<div class="prism-perf-stat"><span class="label">VRAM*</span><span class="value ${vramClass}">${this.vramEstimate.toFixed(0)}MB</span></div>`;
+            // VRAM (tracked allocations)
+            const vramClass = this.vramEstimate < 500 ? 'good' : this.vramEstimate < 1000 ? 'warn' : 'bad';
+            html += `<div class="prism-perf-stat"><span class="label">VRAM</span><span class="value ${vramClass}">${this.vramEstimate.toFixed(0)}MB</span></div>`;
+
+            // Three.js renderer stats
+            if (this.threeRenderer) {
+                const info = this.threeRenderer.info;
+                html += `<div class="prism-perf-stat"><span class="label">Draw Calls</span><span class="value">${info.render.calls}</span></div>`;
+                html += `<div class="prism-perf-stat"><span class="label">Triangles</span><span class="value">${(info.render.triangles / 1000).toFixed(0)}K</span></div>`;
+                html += `<div class="prism-perf-stat"><span class="label">Textures</span><span class="value">${info.memory.textures}</span></div>`;
+                html += `<div class="prism-perf-stat"><span class="label">Geometries</span><span class="value">${info.memory.geometries}</span></div>`;
             }
 
             // GPU renderer (full text, spans both columns)
@@ -580,11 +596,13 @@ export class PerformanceMonitor {
     }
 
     /**
-     * Set the WebGL context for GPU metrics
-     * @param {WebGLRenderingContext|WebGL2RenderingContext} gl - WebGL context
+     * Set the WebGL context for GPU metrics.
+     * @param {WebGLRenderingContext|WebGL2RenderingContext} gl
+     * @param {THREE.WebGLRenderer} [threeRenderer] — optional Three.js renderer for info stats
      */
-    setWebGLContext(gl) {
+    setWebGLContext(gl, threeRenderer) {
         this.gl = gl;
+        if (threeRenderer) this.threeRenderer = threeRenderer;
 
         // Get GPU info via debug extension
         const debugInfo = gl.getExtension('WEBGL_debug_renderer_info');
@@ -621,42 +639,53 @@ export class PerformanceMonitor {
     }
 
     /**
-     * Update VRAM usage estimate
-     * Note: This is an approximation based on tracked resources
+     * Update VRAM usage from tracked allocations + canvas buffers.
+     * If a vramCallback is set, calls it first to refresh tracked allocations.
      * @private
      */
     _updateVRAMEstimate() {
-        if (!this.gl) return;
+        // Let the host app refresh tracked allocations
+        if (this._vramCallback) this._vramCallback();
 
-        // Try to get memory info from WebGL extension (WEBGL_memory_info - non-standard)
-        const memInfo = this.gl.getExtension('WEBGL_memory_info');
-        if (memInfo) {
-            // This extension provides actual GPU memory info (mainly on Chrome)
-            const totalMemory = this.gl.getParameter(memInfo.GPU_MEMORY_INFO_TOTAL_AVAILABLE_MEMORY_NVX);
-            const currentMemory = this.gl.getParameter(memInfo.GPU_MEMORY_INFO_CURRENT_AVAILABLE_VIDMEM_NVX);
-            if (totalMemory && currentMemory) {
-                this.vramEstimate = (totalMemory - currentMemory) / 1024; // Convert KB to MB
-                return;
+        let totalBytes = 0;
+
+        // Canvas buffers (front + back RGBA + depth)
+        if (this.gl) {
+            const canvas = this.gl.canvas;
+            if (canvas) {
+                totalBytes += canvas.width * canvas.height * 4 * 2; // front + back
+                totalBytes += canvas.width * canvas.height * 4; // depth/stencil
             }
         }
 
-        // Fallback: estimate based on canvas size and typical texture allocations
-        // This is very rough - actual VRAM usage depends on textures, buffers, etc.
-        const canvas = this.gl.canvas;
-        if (canvas) {
-            // Estimate: canvas buffer (RGBA * 2 for front/back) + depth buffer
-            const canvasMemory = canvas.width * canvas.height * 4 * 2;
-            const depthBuffer = canvas.width * canvas.height * 4;
-            this.vramEstimate = (canvasMemory + depthBuffer) / (1024 * 1024); // Convert to MB
+        // Sum all tracked GPU allocations
+        for (const bytes of this._vramTracked.values()) {
+            totalBytes += bytes;
+        }
+
+        this.vramEstimate = totalBytes / (1024 * 1024);
+    }
+
+    /**
+     * Report a GPU allocation for VRAM tracking.
+     * Call when creating textures, geometry buffers, etc.
+     * @param {string} id — unique identifier (e.g. 'dem-atlas', 'volume-planar')
+     * @param {number} bytes — size in bytes (0 to clear)
+     */
+    reportVRAM(id, bytes) {
+        if (bytes <= 0) {
+            this._vramTracked.delete(id);
+        } else {
+            this._vramTracked.set(id, bytes);
         }
     }
 
     /**
-     * Manually set VRAM estimate (call from VolumeRenderer after creating textures)
-     * @param {number} megabytes - Estimated VRAM usage in MB
+     * Clear a tracked VRAM allocation.
+     * @param {string} id
      */
-    setVRAMEstimate(megabytes) {
-        this.vramEstimate = megabytes;
+    clearVRAM(id) {
+        this._vramTracked.delete(id);
     }
 
     /**

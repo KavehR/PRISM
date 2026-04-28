@@ -26,9 +26,14 @@ export function createDEMBridge(app, datasetId) {
             if (!dem) return;
 
             switch (controlId) {
-                case 'render_mode':
-                    log.info('DEM render mode:', value);
+                case 'render_mode': {
+                    const wire = value === 'wireframe';
+                    if (dem.planeMaterial) dem.planeMaterial.wireframe = wire;
+                    if (dem._cpuMaterial) dem._cpuMaterial.wireframe = wire;
+                    if (dem._atlasMaterial) dem._atlasMaterial.wireframe = wire;
+                    dem.settings.wireframe = wire;
                     break;
+                }
                 case 'opacity':
                     if (dem.setOpacity) dem.setOpacity(value);
                     break;

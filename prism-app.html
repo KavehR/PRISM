@@ -7,6 +7,18 @@
 <html lang="en">
 <head>
     <title>PRISM - Scientific Visualization Platform</title>
+    <!-- Spector.js — WebGL frame debugger (remove after atlas debugging) -->
+    <script src="libs/spectorjs/spector.bundle.js"></script>
+    <script>
+        // Auto-init Spector.js with floating UI for frame capture
+        window.addEventListener('DOMContentLoaded', () => {
+            if (typeof SPECTOR !== 'undefined') {
+                window._spector = new SPECTOR.Spector();
+                window._spector.displayUI();
+                console.log('[DIAG] Spector.js loaded — click the red circle to capture a frame');
+            }
+        });
+    </script>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, user-scalable=no, minimum-scale=1.0, maximum-scale=1.0">
     <link rel="stylesheet" href="src/ui/styles/main.css">
@@ -124,6 +136,7 @@
         <span class="status-item">Mode: <span class="status-value" id="mode-value">Planar</span></span>
         <span class="status-item">Data: <span class="status-value" id="data-value">No data loaded</span></span>
         <span class="status-item">Zoom: <span class="status-value" id="zoom-value">--</span></span>
+        <span class="status-item">Tess: <span class="status-value" id="tess-value">--</span></span>
     </div>
 
     <div id="gradient-editor-container">
@@ -211,11 +224,11 @@
             "three/addons/": "./libs/three.js-master/examples/jsm/",
             "xlsx": "./node_modules/xlsx/xlsx.mjs",
             "./src/ui/components/ControlPanel.js":        "./src/ui/components/ControlPanel.js?v=11",
-            "./src/ui/components/PerformanceMonitor.js":  "./src/ui/components/PerformanceMonitor.js?v=6",
+            "./src/ui/components/PerformanceMonitor.js":  "./src/ui/components/PerformanceMonitor.js?v=7",
             "./src/rendering/renderers/VolumeRenderer.js":"./src/rendering/renderers/VolumeRenderer.js?v=21",
             "./src/ui/tools/LassoTool.js":                "./src/ui/tools/LassoTool.js?v=42",
-            "./src/rendering/renderers/DEMTileRenderer.js":"./src/rendering/renderers/DEMTileRenderer.js?v=46",
-            "./src/ui/bridges/ControlBridges.js":           "./src/ui/bridges/ControlBridges.js?v=13",
+            "./src/rendering/renderers/DEMTileRenderer.js":"./src/rendering/renderers/DEMTileRenderer.js?v=56",
+            "./src/ui/bridges/ControlBridges.js":           "./src/ui/bridges/ControlBridges.js?v=14",
             "./src/data/loaders/TrackingDataLoader.js":     "./src/data/loaders/TrackingDataLoader.js?v=6",
             "./src/data/import/csvColumnDetect.js":         "./src/data/import/csvColumnDetect.js?v=2",
             "./src/ui/components/ColumnBindingDialog.js":    "./src/ui/components/ColumnBindingDialog.js?v=1",
@@ -227,15 +240,15 @@
             "./src/rendering/renderers/TSRenderer.js":      "./src/rendering/renderers/TSRenderer.js?v=9",
             "./src/rendering/renderers/TrackingRenderer.js":"./src/rendering/renderers/TrackingRenderer.js?v=10",
             "./src/ui/panels/SpinoffPanel.js":              "./src/ui/panels/SpinoffPanel.js?v=16",
-            "./src/app/ViewportManager.js":                 "./src/app/ViewportManager.js?v=15",
+            "./src/app/ViewportManager.js":                 "./src/app/ViewportManager.js?v=16",
             "./src/app/SceneFactory.js":                    "./src/app/SceneFactory.js?v=4",
             "./src/app/ClippingManager.js":                 "./src/app/ClippingManager.js?v=11",
             "./src/ui/components/PrismDialog.js":           "./src/ui/components/PrismDialog.js?v=3",
             "./src/app/GradientManager.js":                 "./src/app/GradientManager.js?v=9",
             "./src/app/CornerLabels.js":                    "./src/app/CornerLabels.js?v=4",
             "./src/app/AppInitializer.js":                  "./src/app/AppInitializer.js?v=7",
-            "./src/app/LayerSync.js":                       "./src/app/LayerSync.js?v=10",
-            "./src/ui/panels/DataAnalysisPanel.js":          "./src/ui/panels/DataAnalysisPanel.js?v=11",
+            "./src/app/LayerSync.js":                       "./src/app/LayerSync.js?v=13",
+            "./src/ui/panels/DataAnalysisPanel.js":          "./src/ui/panels/DataAnalysisPanel.js?v=12",
             "./src/data/loaders/TSLoader.js":               "./src/data/loaders/TSLoader.js?v=1",
             "./src/data/loaders/S102Loader.js":               "./src/data/loaders/S102Loader.js?v=1",
             "./src/data/loaders/S104Loader.js":               "./src/data/loaders/S104Loader.js?v=1",
@@ -244,7 +257,7 @@
             "./src/project/ProjectManager.js":              "./src/project/ProjectManager.js?v=2",
             "./src/project/Dataset.js":                     "./src/project/Dataset.js?v=11",
             "./src/utils/PrismStorage.js":                  "./src/utils/PrismStorage.js?v=1",
-            "./src/utils/GebcoDepth.js":                    "./src/utils/GebcoDepth.js?v=1",
+            "./src/utils/GebcoDepth.js":                    "./src/utils/GebcoDepth.js?v=2",
             "./src/ui/TooltipManager.js":                    "./src/ui/TooltipManager.js?v=1",
             "./src/ui/TooltipDispatcher.js":                 "./src/ui/TooltipDispatcher.js?v=1",
             "./src/ui/providers/TrackingTooltipProvider.js": "./src/ui/providers/TrackingTooltipProvider.js?v=1",
@@ -646,7 +659,7 @@
             _autoloadRaw === 'bare' ? 'bare' :
             _autoloadRaw === 'minimal' ? 'minimal' :
             _exampleKey ? 'bare' :
-            'minimal';
+            'bare';  // was 'minimal' — bare skips UU-P07 for atlas debugging
         APP.autoloadMode = AUTOLOAD_MODE;
         APP.exampleKey = _exampleKey;
 
@@ -766,9 +779,9 @@
                 // Setup project event listeners
                 initProjectEventListeners();
 
-                // Pass WebGL context to performance monitor for GPU metrics
+                // Pass WebGL context + Three.js renderer to performance monitor
                 if (APP.perfMonitor && APP.renderer) {
-                    APP.perfMonitor.setWebGLContext(APP.renderer.getContext());
+                    APP.perfMonitor.setWebGLContext(APP.renderer.getContext(), APP.renderer);
                 }
 
                 startRenderLoop();
@@ -3650,6 +3663,18 @@
                 }
             });
 
+            // Planar Tessellation dropdown (controls vertex density for DEM displacement)
+            const planarTessOptions = DEMTileRenderer.PLANAR_TESS_PRESETS.map(p =>
+                ({ value: String(p.segs), label: p.label }));
+            const defaultPlanarSegs = APP.demRendererGEBCO?.planarSegments ?? 2047;
+            projFolder.addDropdown('Planar Detail', planarTessOptions,
+                String(defaultPlanarSegs), (value) => {
+                const segs = parseInt(value);
+                if (APP.demRendererGEBCO) APP.demRendererGEBCO.setPlanarTessellation(segs);
+                if (APP.demRendererVGG) APP.demRendererVGG.setPlanarTessellation(segs);
+                if (APP.updateDEMTrackingPosition) APP.updateDEMTrackingPosition();
+            });
+
             // Initialize ControlFactory for schema-driven per-dataset controls
             APP.controlFactory = new ControlFactory(APP.controlPanel);
 
@@ -4219,13 +4244,13 @@
          */
         function onDEMTilesRendered(dem) {
             if (!dem || !dem.planeMesh) return;
-            const y = dem.planeMesh.position.y;
-            dem.planeMesh.position.set(0, y, 0);
 
-            // Full layer re-sync only on settle (no pending renders).
-            // During active zoom, periodic renders update tiles but a full
-            // re-sync would oscillate scale/position → shaky visual.
+            // Only reset mesh position + full re-sync on settle. During active
+            // pan/zoom the mesh slides smoothly via getOffsetDelta() — resetting
+            // to (0,y,0) mid-pan causes a 1-frame position jump (the "lag").
             if (dem._isSettled) {
+                const y = dem.planeMesh.position.y;
+                dem.planeMesh.position.set(0, y, 0);
                 updateDEMTrackingPosition();
             }
 
@@ -4307,11 +4332,109 @@
             if (APP.demRendererGEBCO) APP.demRendererGEBCO.setGLContext(glCtx, APP.renderer);
             if (APP.demRendererVGG) APP.demRendererVGG.setGLContext(glCtx, APP.renderer);
 
+            // ---- Atlas diagnostic helpers (console: atlasFlip(), atlasDiag()) ----
+            window.atlasFlip = () => {
+                const dem = APP.demRendererGEBCO;
+                if (!dem) return;
+                dem.setUseAtlas(!dem.useAtlas);
+                console.log(`[DIAG] Atlas ${dem.useAtlas ? 'ON (GPU)' : 'OFF (CPU)'}`);
+            };
+            window.atlasDiag = () => {
+                console.table(window._atlasDiag || {});
+                const dem = APP.demRendererGEBCO;
+                if (!dem) return;
+                console.log('[DIAG] offset:', dem.offset, 'rendered:', dem._renderedOffset, 'delta:', dem.getOffsetDelta());
+                console.log('[DIAG] zoom:', dem.zoom, 'renderedZoom:', dem._renderedZoom, 'planeSize:', dem.planeSize);
+                if (dem.planeMaterial?.uniforms?.mosaicOrigin) {
+                    const u = dem.planeMaterial.uniforms;
+                    console.log('[DIAG] mosaicOrigin:', u.mosaicOrigin.value.x, u.mosaicOrigin.value.y);
+                    console.log('[DIAG] tileOrigin:', u.tileOrigin.value.x, u.tileOrigin.value.y);
+                    console.log('[DIAG] visibleTileCount:', u.visibleTileCount.value.x, u.visibleTileCount.value.y);
+                    const lm = u.tileLayerMap.value;
+                    const total = u.visibleTileCount.value.x * u.visibleTileCount.value.y;
+                    const filled = lm.slice(0, total).filter(v => v >= 0).length;
+                    console.log(`[DIAG] layerMap: ${filled}/${total} filled, ${total - filled} missing`);
+                }
+            };
+
+            // Wire VRAM tracking callback for performance monitor
+            _wireVRAMTracking();
+
             // Store camera reference for spherical projection
             if (APP.demRendererGEBCO) APP.demRendererGEBCO.camera = APP.camera;
             if (APP.demRendererVGG) APP.demRendererVGG.camera = APP.camera;
 
             log.info('DEM renderers initialized');
+        }
+
+        /**
+         * Wire VRAM tracking callback — the performance monitor calls this
+         * every stats cycle (~100ms) to refresh GPU allocation data.
+         */
+        function _wireVRAMTracking() {
+            const pm = APP.perfMonitor;
+            if (!pm) return;
+            pm._vramCallback = () => {
+                // DEM atlas + displacement textures
+                for (const [label, dem] of [['gebco', APP.demRendererGEBCO], ['vgg', APP.demRendererVGG]]) {
+                    if (!dem) continue;
+                    const atlas = dem._tileAtlas;
+                    if (atlas) {
+                        pm.reportVRAM(`dem-${label}-atlas`,
+                            atlas.maxLayers * atlas.tileSize * atlas.tileSize * 4);
+                    }
+                    const dm = dem.planeMaterial?.uniforms?.displacementMap?.value;
+                    if (dm?.image) {
+                        pm.reportVRAM(`dem-${label}-disp`,
+                            dm.image.width * dm.image.height * 4);
+                    }
+                }
+
+                // Volume textures (planar + spherical)
+                const vr = APP.volumeRenderer;
+                if (vr) {
+                    for (const [id, tex] of [['vol-planar', vr.volumeTexture], ['vol-spherical', vr.sphericalTexture]]) {
+                        if (tex?.image) {
+                            const img = tex.image;
+                            const bpp = tex.type === THREE.FloatType ? 4 :
+                                        tex.type === THREE.HalfFloatType ? 2 : 1;
+                            const channels = tex.format === THREE.RGBAFormat ? 4 :
+                                             tex.format === THREE.RedFormat ? 1 : 4;
+                            pm.reportVRAM(id, img.width * img.height * (img.depth || 1) * bpp * channels);
+                        } else {
+                            pm.reportVRAM(id, 0);
+                        }
+                    }
+                }
+
+                // S-102 / S-104 elevation DataTextures
+                if (typeof _s102Mesh !== 'undefined' && _s102Mesh?.material?.uniforms?.elevationMap?.value?.image) {
+                    const img = _s102Mesh.material.uniforms.elevationMap.value.image;
+                    pm.reportVRAM('s102-elev', img.width * img.height * 4);
+                }
+                if (typeof _s104Layers !== 'undefined' && _s104Layers) {
+                    let s104total = 0;
+                    for (const layer of _s104Layers) {
+                        const em = layer?.material?.uniforms?.elevationMap?.value?.image;
+                        if (em) s104total += em.width * em.height * 4;
+                    }
+                    pm.reportVRAM('s104-elev', s104total);
+                }
+
+                // DEM plane geometry (vertex buffer)
+                for (const [label, dem] of [['gebco', APP.demRendererGEBCO], ['vgg', APP.demRendererVGG]]) {
+                    if (!dem?.planeMesh?.geometry) continue;
+                    const attrs = dem.planeMesh.geometry.attributes;
+                    let geomBytes = 0;
+                    for (const key of Object.keys(attrs)) {
+                        const a = attrs[key];
+                        geomBytes += a.count * a.itemSize * (a.array?.BYTES_PER_ELEMENT || 4);
+                    }
+                    const idx = dem.planeMesh.geometry.index;
+                    if (idx) geomBytes += idx.count * (idx.array?.BYTES_PER_ELEMENT || 2);
+                    pm.reportVRAM(`dem-${label}-geom`, geomBytes);
+                }
+            };
         }
 
         /**
@@ -6075,6 +6198,9 @@
             const _gz = APP.demRendererGEBCO?.zoom ?? '-';
             document.getElementById('zoom-value').textContent =
                 `${_sr.sizeX}×${_sr.sizeY} (GEBCO z${_gz})`;
+            // Tessellation: planar segment count
+            const _ts = APP.demRendererGEBCO?.planarSegments ?? '-';
+            document.getElementById('tess-value').textContent = `${_ts}×${_ts}`;
 
             // Performance monitor end
             if (APP.perfMonitor) APP.perfMonitor.end();

@@ -23,7 +23,7 @@ export class TileAtlas {
      * @param {number} tileSize — tile dimension in pixels (default 256)
      * @param {number} maxLayers — max tiles in atlas (default 512)
      */
-    constructor(renderer, tileSize = 256, maxLayers = 512) {
+    constructor(renderer, tileSize = 256, maxLayers = 2048) {
         this.renderer = renderer;
         this.tileSize = tileSize;
         this._glReady = false;

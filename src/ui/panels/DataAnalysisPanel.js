@@ -707,31 +707,37 @@ export class DataAnalysisPanel {
     _sampleDEMAtMouse() {
         const APP = this.APP;
         const dem = APP.demRendererGEBCO || APP.demRendererVGG;
-        if (!dem?.currentAssembledData) return null;
+        if (!dem) return null;
 
         const isSph = APP.currentProjection === 'spherical';
         const demMesh = isSph ? dem.sphereMesh : dem.planeMesh;
         if (!demMesh?.visible) return null;
 
-        // Raycast against the DEM mesh (plane or sphere)
         this._raycaster.setFromCamera(this._mouse, APP.camera);
         const hits = this._raycaster.intersectObject(demMesh, false);
         if (hits.length === 0) return null;
 
-        const data = dem.currentAssembledData;
-        const size = dem.currentAssembledSize;
-        if (!size || size === 0) return null;
-
         const uv = hits[0].uv;
         if (!uv) return null;
 
-        const col = Math.max(0, Math.min(size - 1, Math.floor(uv.x * size)));
-        const row = Math.max(0, Math.min(size - 1, Math.floor((1 - uv.y) * size)));
-
-        const elevation = data[row * size + col];
+        let elevation;
+        if (dem.useAtlas && dem.sampleAtMosaic && dem.planeMaterial?.uniforms?.mosaicOrigin) {
+            // Atlas path: UV → mosaic coords → tile cache lookup
+            const u = dem.planeMaterial.uniforms;
+            const mx = u.mosaicOrigin.value.x + uv.x * u.planeSize.value;
+            const my = u.mosaicOrigin.value.y + (1.0 - uv.y) * u.planeSize.value;
+            elevation = dem.sampleAtMosaic(mx, my);
+        } else {
+            // CPU path: assembled buffer
+            const data = dem.currentAssembledData;
+            const size = dem.currentAssembledSize;
+            if (!data || !size) return null;
+            const col = Math.max(0, Math.min(size - 1, Math.floor(uv.x * size)));
+            const row = Math.max(0, Math.min(size - 1, Math.floor((1 - uv.y) * size)));
+            elevation = data[row * size + col];
+        }
         if (isNaN(elevation)) return null;
 
-        // DEM values are already in meters
         return {
             samples: [{ depth: 0, value: elevation, norm: 0, u: uv.x, v: uv.y, w: 0 }],
             unit: 'm',
