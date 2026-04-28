@@ -224,7 +224,7 @@
             "./src/ui/components/PerformanceMonitor.js":  "./src/ui/components/PerformanceMonitor.js?v=7",
             "./src/rendering/renderers/VolumeRenderer.js":"./src/rendering/renderers/VolumeRenderer.js?v=21",
             "./src/ui/tools/LassoTool.js":                "./src/ui/tools/LassoTool.js?v=42",
-            "./src/rendering/renderers/DEMTileRenderer.js":"./src/rendering/renderers/DEMTileRenderer.js?v=59",
+            "./src/rendering/renderers/DEMTileRenderer.js":"./src/rendering/renderers/DEMTileRenderer.js?v=61",
             "./src/ui/bridges/ControlBridges.js":           "./src/ui/bridges/ControlBridges.js?v=14",
             "./src/data/loaders/TrackingDataLoader.js":     "./src/data/loaders/TrackingDataLoader.js?v=6",
             "./src/data/import/csvColumnDetect.js":         "./src/data/import/csvColumnDetect.js?v=2",
@@ -244,7 +244,7 @@
             "./src/app/GradientManager.js":                 "./src/app/GradientManager.js?v=9",
             "./src/app/CornerLabels.js":                    "./src/app/CornerLabels.js?v=4",
             "./src/app/AppInitializer.js":                  "./src/app/AppInitializer.js?v=7",
-            "./src/app/LayerSync.js":                       "./src/app/LayerSync.js?v=15",
+            "./src/app/LayerSync.js":                       "./src/app/LayerSync.js?v=16",
             "./src/ui/panels/DataAnalysisPanel.js":          "./src/ui/panels/DataAnalysisPanel.js?v=12",
             "./src/data/loaders/TSLoader.js":               "./src/data/loaders/TSLoader.js?v=1",
             "./src/data/loaders/S102Loader.js":               "./src/data/loaders/S102Loader.js?v=1",
@@ -3569,26 +3569,26 @@
                 log.info('Projection mode:', mode);
             });
 
-            // Data Resolution dropdown (controls tile pyramid zoom level for tiled map renderers)
-            const zoomOptions = [];
+            // Data Resolution dropdown (controls tile pyramid zoom level)
+            const zoomOptions = [{ value: 'auto', label: 'Auto (follow viewport)' }];
             for (let z = 0; z <= 9; z++) {
                 const px = 256 * Math.pow(2, z);
                 zoomOptions.push({ value: String(z), label: `Level ${z} (${px}px)` });
             }
-            projFolder.addDropdown('Data Resolution', zoomOptions, '8', (value) => {
-                const zoom = parseInt(value);
-                if (APP.demRendererGEBCO) {
-                    APP.demRendererGEBCO._userZoom = zoom;
-                    APP.demRendererGEBCO.setZoomForProjection(zoom);
-                }
-                if (APP.demRendererVGG) {
-                    APP.demRendererVGG._userZoom = zoom;
-                    APP.demRendererVGG.setZoomForProjection(zoom);
-                }
-                // Recompute mesh scale/position for new zoom+planeSize
-                if (APP.updateDEMTrackingPosition) {
-                    APP.updateDEMTrackingPosition();
-                }
+            projFolder.addDropdown('Data Resolution', zoomOptions, 'auto', (value) => {
+                const setZoom = (dem, val) => {
+                    if (!dem) return;
+                    if (val === 'auto') {
+                        dem._userZoom = null; // re-enable auto-zoom
+                    } else {
+                        const zoom = parseInt(val);
+                        dem._userZoom = zoom;
+                        dem.setZoomForProjection(zoom);
+                    }
+                };
+                setZoom(APP.demRendererGEBCO, value);
+                setZoom(APP.demRendererVGG, value);
+                if (APP.updateDEMTrackingPosition) APP.updateDEMTrackingPosition();
             });
 
             // Sphere Tessellation dropdown (controls displacement mesh resolution)
@@ -4291,7 +4291,7 @@
                 // Center on Cyprus area at zoom level 8 for better resolution
                 // Viewport is 29°E-37°E, 32°N-37°N, so center at (33°E, 34.5°N)
                 APP.demRendererGEBCO.centerOnLatLon(34.5, 33.0, 8);
-                APP.demRendererGEBCO._userZoom = 8;
+                APP.demRendererGEBCO._userZoom = null; // auto-zoom follows viewport
                 // Hide mesh until first onDEMTilesRendered (prevents Firefox position jump)
                 if (APP.demRendererGEBCO.planeMesh) APP.demRendererGEBCO.planeMesh.visible = false;
 
@@ -4465,7 +4465,7 @@
                 APP.demRendererVGG.setBaseRescales(APP.WORLD_Y_PER_METER, 0.000005);
 
                 APP.demRendererVGG.centerOnLatLon(34.5, 33.0, 7);
-                APP.demRendererVGG._userZoom = 7;
+                APP.demRendererVGG._userZoom = null; // auto-zoom follows viewport
                 if (APP.demRendererVGG.planeMesh) APP.demRendererVGG.planeMesh.visible = false;
 
                 APP.demRendererVGG.setAlignmentOffset(-1, -1);

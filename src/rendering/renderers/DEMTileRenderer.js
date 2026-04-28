@@ -371,6 +371,15 @@ export class DEMTileRenderer extends BaseRenderer {
                 });
             }
         }
+
+        if (!this.useAtlas) {
+            // Switching to CPU path — reset assembled buffer so
+            // _renderTilesInternal rebuilds it at the correct size/zoom.
+            this.currentAssembledData = null;
+            this.currentAssembledSize = 0;
+            this.displacementTexture = null;
+        }
+
         log.info(`GPU Tile Atlas ${this.useAtlas ? 'enabled' : 'disabled'}`);
         this.renderTiles();
     }
@@ -566,6 +575,17 @@ export class DEMTileRenderer extends BaseRenderer {
     _computeOptimalSnapshotSize() {
         if (this.projection === 'spherical') {
             return this._computeGlobePlaneSize(this._globeZoom ?? this.getBestGlobeZoom());
+        }
+        // When zoom is user-locked, planeSize must cover the viewport at that
+        // zoom level. At z8 with tileSize=256: mosaicSize=65536. To cover 45°
+        // of viewport: planeSize = ceil(45/360 * 65536) = 8192. Clamped to
+        // maxTextureSize and rounded to next power of 2.
+        if (this._userZoom != null && this._currentViewportRange) {
+            const mosaicSize = this.tileSize * (1 << this._userZoom);
+            const needed = Math.ceil((this._currentViewportRange.lon / 360) * mosaicSize);
+            // Round up to next power of 2 for clean tiling
+            const po2 = Math.pow(2, Math.ceil(Math.log2(Math.max(256, needed))));
+            return Math.min(po2, this._maxTextureSize || 4096);
         }
         return Math.min(2048, this._maxTextureSize || 4096);
     }
