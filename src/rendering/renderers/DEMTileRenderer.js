@@ -372,12 +372,30 @@ export class DEMTileRenderer extends BaseRenderer {
             }
         }
 
-        if (!this.useAtlas) {
+        if (this.useAtlas) {
+            // Re-entering atlas: clear stale layer mappings so the shader
+            // doesn't use tiles from the previous ON session at wrong grid
+            // positions. Tiles are re-uploaded from tileCache on demand.
+            this._tileAtlas.clear();
+            this._atlasFilled = 0;
+        } else {
             // Switching to CPU path — reset assembled buffer so
             // _renderTilesInternal rebuilds it at the correct size/zoom.
             this.currentAssembledData = null;
             this.currentAssembledSize = 0;
             this.displacementTexture = null;
+
+            // Sync uniforms that external setters may have updated on
+            // _atlasMaterial while it was the active planeMaterial.
+            const au = this._atlasMaterial.uniforms;
+            const cu = this._cpuMaterial.uniforms;
+            cu.rampTexture.value = this.gradientTexture;
+            cu.clippingValues.value = au.clippingValues.value.slice();
+            cu.contourEnabled.value = au.contourEnabled.value;
+            cu.contourInterval.value = au.contourInterval.value;
+            cu.contourMajorInterval.value = au.contourMajorInterval.value;
+            cu.contourOpacity.value = au.contourOpacity.value;
+            cu.viewportClipEnabled.value = au.viewportClipEnabled.value;
         }
 
         log.info(`GPU Tile Atlas ${this.useAtlas ? 'enabled' : 'disabled'}`);
@@ -2589,14 +2607,12 @@ export class DEMTileRenderer extends BaseRenderer {
                     continue;
                 }
 
-                if (this.tileCache.has(cacheKey)) {
+                const cached = this.tileCache.get(cacheKey);
+                if (cached?.floatData) {
                     // Use cached tile
-                    const cached = this.tileCache.get(cacheKey);
-                    if (cached && cached.floatData) {
-                        this._copyTileToAssembled(cached.floatData, localX, localY);
-                    }
+                    this._copyTileToAssembled(cached.floatData, localX, localY);
                 } else {
-                    // Queue for fetching
+                    // Queue for fetching (not cached, or floatData freed by atlas budget)
                     tilesToFetch.push({
                         key: cacheKey,
                         url: this._tileUrl(this.zoom, tileX, tileY),

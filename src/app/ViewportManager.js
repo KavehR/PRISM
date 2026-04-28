@@ -730,16 +730,16 @@ export class ViewportManager {
             panDx = -1;
         }
         if (this.keys['ArrowUp']) {
-            this.fractionalOffsetY += this.moveSpeed;
-            this._zoomCenter = null;
-            isPanning = true;
-            panDy = -1;
-        }
-        if (this.keys['ArrowDown']) {
             this.fractionalOffsetY -= this.moveSpeed;
             this._zoomCenter = null;
             isPanning = true;
             panDy = 1;
+        }
+        if (this.keys['ArrowDown']) {
+            this.fractionalOffsetY += this.moveSpeed;
+            this._zoomCenter = null;
+            isPanning = true;
+            panDy = -1;
         }
         if (isPanning) {
             this._lastPanDx = panDx;

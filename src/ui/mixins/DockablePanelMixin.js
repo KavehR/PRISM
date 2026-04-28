@@ -179,6 +179,12 @@ export function applyDockableBehavior(panel, dockManager) {
 
     // Double-click header — intentionally disabled to prevent accidental dock/undock
 
+    // Blur focused elements when mouse leaves panel so keyboard
+    // shortcuts (arrow keys, zoom) return to the canvas immediately.
+    el.addEventListener('mouseleave', () => {
+        if (el.contains(document.activeElement)) document.activeElement.blur();
+    });
+
     // ========================================================================
     // DRAG (with dock zone detection)
     // ========================================================================

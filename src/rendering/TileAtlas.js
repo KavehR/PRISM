@@ -178,6 +178,19 @@ export class TileAtlas {
         return victim;
     }
 
+    /**
+     * Reset bookkeeping without destroying the GPU texture.
+     * Tiles must be re-uploaded but the texture array stays allocated.
+     */
+    clear() {
+        this.tileToLayer.clear();
+        this.layerToTile.fill(null);
+        this.layerAge.fill(0);
+        this.freeLayers.length = 0;
+        for (let i = this.maxLayers - 1; i >= 0; i--) this.freeLayers.push(i);
+        this._ageCounter = 0;
+    }
+
     dispose() {
         this.texture.dispose();
         this.tileToLayer.clear();
