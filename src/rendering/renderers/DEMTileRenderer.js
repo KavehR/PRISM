@@ -967,7 +967,11 @@ export class DEMTileRenderer extends BaseRenderer {
      * @param {number} segments - total segments per axis
      */
     setPlanarTessellation(segments) {
-        segments = Math.max(8, Math.min(this.planeSize - 1, segments));
+        // Upper bound: 8192 segments (8193² = 67M verts). The tiled geometry
+        // system splits into sub-planes of MAX_SEGMENTS_PER_TILE each, so the
+        // WebGL index limit is respected per draw call. No planeSize clamp —
+        // the atlas shader samples at UV coords independent of vertex density.
+        segments = Math.max(8, Math.min(8192, segments));
         if (segments === this.planarSegments) return;
         this._planarSegments = segments;
 
