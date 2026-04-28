@@ -944,14 +944,15 @@ export class DEMTileRenderer extends BaseRenderer {
         return true;
     }
 
-    /** Available planar tessellation presets: segments → label */
+    /** Available planar tessellation presets (segments = verts - 1) */
     static PLANAR_TESS_PRESETS = [
-        { segs: 64, label: '64 (4K verts)' },
-        { segs: 128, label: '128 (16K verts)' },
-        { segs: 256, label: '256 (66K verts)' },
-        { segs: 512, label: '512 (262K verts)' },
-        { segs: 1024, label: '1024 (1M verts)' },
-        { segs: 2047, label: '2047 (4.2M verts)' },
+        { segs: 63, label: '64×64 (4K verts)' },
+        { segs: 127, label: '128×128 (16K verts)' },
+        { segs: 255, label: '256×256 (65K verts)' },
+        { segs: 511, label: '512×512 (262K verts)' },
+        { segs: 1023, label: '1024×1024 (1M verts)' },
+        { segs: 2047, label: '2048×2048 (4.2M verts)' },
+        { segs: 4095, label: '4096×4096 (16.8M verts)' },
     ];
 
     /**

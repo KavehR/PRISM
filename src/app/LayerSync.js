@@ -186,6 +186,10 @@ export class LayerSync {
         // renderTiles() fires on the 500ms throttle + 150ms settle to fetch
         // missing tiles and update uniforms/texture. Zero per-frame atlas work.
         if (centerChanged) {
+            // Atlas fast-path: remap cached tiles every frame (no fetch, no abort).
+            // The full renderTiles() still fires at 500ms to fetch missing tiles.
+            if (dem.useAtlas) dem.updateAtlasView();
+
             const now = performance.now();
             const demKey = dem === this.APP.demRendererGEBCO ? '_gebcoLastRender' : '_vggLastRender';
             if (!this[demKey] || now - this[demKey] >= 500) {

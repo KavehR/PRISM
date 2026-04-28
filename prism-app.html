@@ -7,15 +7,12 @@
 <html lang="en">
 <head>
     <title>PRISM - Scientific Visualization Platform</title>
-    <!-- Spector.js — WebGL frame debugger (remove after atlas debugging) -->
+    <!-- Spector.js — WebGL frame debugger (enable via console: _spector.displayUI()) -->
     <script src="libs/spectorjs/spector.bundle.js"></script>
     <script>
-        // Auto-init Spector.js with floating UI for frame capture
         window.addEventListener('DOMContentLoaded', () => {
             if (typeof SPECTOR !== 'undefined') {
                 window._spector = new SPECTOR.Spector();
-                window._spector.displayUI();
-                console.log('[DIAG] Spector.js loaded — click the red circle to capture a frame');
             }
         });
     </script>
@@ -227,7 +224,7 @@
             "./src/ui/components/PerformanceMonitor.js":  "./src/ui/components/PerformanceMonitor.js?v=7",
             "./src/rendering/renderers/VolumeRenderer.js":"./src/rendering/renderers/VolumeRenderer.js?v=21",
             "./src/ui/tools/LassoTool.js":                "./src/ui/tools/LassoTool.js?v=42",
-            "./src/rendering/renderers/DEMTileRenderer.js":"./src/rendering/renderers/DEMTileRenderer.js?v=56",
+            "./src/rendering/renderers/DEMTileRenderer.js":"./src/rendering/renderers/DEMTileRenderer.js?v=58",
             "./src/ui/bridges/ControlBridges.js":           "./src/ui/bridges/ControlBridges.js?v=14",
             "./src/data/loaders/TrackingDataLoader.js":     "./src/data/loaders/TrackingDataLoader.js?v=6",
             "./src/data/import/csvColumnDetect.js":         "./src/data/import/csvColumnDetect.js?v=2",
@@ -247,7 +244,7 @@
             "./src/app/GradientManager.js":                 "./src/app/GradientManager.js?v=9",
             "./src/app/CornerLabels.js":                    "./src/app/CornerLabels.js?v=4",
             "./src/app/AppInitializer.js":                  "./src/app/AppInitializer.js?v=7",
-            "./src/app/LayerSync.js":                       "./src/app/LayerSync.js?v=13",
+            "./src/app/LayerSync.js":                       "./src/app/LayerSync.js?v=15",
             "./src/ui/panels/DataAnalysisPanel.js":          "./src/ui/panels/DataAnalysisPanel.js?v=12",
             "./src/data/loaders/TSLoader.js":               "./src/data/loaders/TSLoader.js?v=1",
             "./src/data/loaders/S102Loader.js":               "./src/data/loaders/S102Loader.js?v=1",
@@ -3663,6 +3660,13 @@
                 }
             });
 
+            // GPU Atlas toggle (CPU displacement texture vs GPU tile atlas shader)
+            const atlasDefault = APP.demRendererGEBCO?.useAtlas ?? false;
+            projFolder.addToggle('GPU Atlas', atlasDefault, (enabled) => {
+                if (APP.demRendererGEBCO) APP.demRendererGEBCO.setUseAtlas(enabled);
+                if (APP.demRendererVGG) APP.demRendererVGG.setUseAtlas(enabled);
+            });
+
             // Planar Tessellation dropdown (controls vertex density for DEM displacement)
             const planarTessOptions = DEMTileRenderer.PLANAR_TESS_PRESETS.map(p =>
                 ({ value: String(p.segs), label: p.label }));
@@ -6199,8 +6203,9 @@
             document.getElementById('zoom-value').textContent =
                 `${_sr.sizeX}×${_sr.sizeY} (GEBCO z${_gz})`;
             // Tessellation: planar segment count
-            const _ts = APP.demRendererGEBCO?.planarSegments ?? '-';
-            document.getElementById('tess-value').textContent = `${_ts}×${_ts}`;
+            const _ts = APP.demRendererGEBCO?.planarSegments;
+            const _tv = _ts != null ? _ts + 1 : '-';
+            document.getElementById('tess-value').textContent = `${_tv}×${_tv}`;
 
             // Performance monitor end
             if (APP.perfMonitor) APP.perfMonitor.end();
