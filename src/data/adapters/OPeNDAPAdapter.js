@@ -57,6 +57,12 @@ export const OPENDAP_PRESETS = [
         status: 'unknown',
     },
     {
+        id: 'opendap-hycom-uv3z',
+        name: 'HYCOM GLBy0.08 — global currents (u/v, 40 depths)',
+        url: 'http://localhost/prism/api/cors-proxy.php/tds.hycom.org/thredds/dodsC/GLBy0.08/expt_93.0/uv3z',
+        status: 'ok',
+    },
+    {
         id: 'opendap-gesdisc-auth',
         name: 'NASA GES DISC (requires Earthdata Login)',
         url: 'https://opendap.earthdata.nasa.gov/',

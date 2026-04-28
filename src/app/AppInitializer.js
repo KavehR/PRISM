@@ -173,7 +173,8 @@ export class AppInitializer {
             log.error('Failed to load coastlines:', e);
         }
         APP.coastlineRenderer.init(APP.camera);
-        APP.coastlineRenderer.setMeshScale(APP.VOLUME_SCALE.x, APP.VOLUME_SCALE.z);
+        const _sub = this.vm.getSubRectDims();
+        APP.coastlineRenderer.setMeshScale(_sub.scaleX, _sub.scaleZ);
         // S8 sea-level datum: sea level + 1 m z-fighting offset.
         APP.coastlineRenderer.setPlanarYOffset(APP.metersToWorldY?.(1) ?? 0.251);
         APP.coastlineRenderer.setVisible(true);

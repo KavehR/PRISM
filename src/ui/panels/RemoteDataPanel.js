@@ -3117,11 +3117,40 @@ export class RemoteDataPanel {
      * @returns {Object} derived state consumed by `_renderCurrentsLayer`
      * @private
      */
+
+    /**
+     * Extract CF-convention scale_factor / add_offset / _FillValue for the
+     * active currents pair from the DAS cache. ERDDAP applies these server-
+     * side (returns physical values + NaN for fill), so the defaults
+     * (scale=1, offset=0, fill=NaN) are identity. OPeNDAP/THREDDS returns
+     * raw packed integers (e.g. HYCOM Int16 × 0.001, fill=-30000).
+     * @private
+     */
+    _currentsCFUnpack() {
+        const dasVars = this._canonicalInfo?.variables;
+        const uName = this._currentsPair?.u?.id;
+        const attrs = (uName && dasVars?.[uName]) || {};
+        const scale = Number.isFinite(attrs.scale_factor) ? attrs.scale_factor : 1;
+        const offset = Number.isFinite(attrs.add_offset) ? attrs.add_offset : 0;
+        const fill = Number.isFinite(attrs._FillValue)
+            ? attrs._FillValue
+            : Number.isFinite(attrs.missing_value)
+              ? attrs.missing_value
+              : null;
+        return { scale, offset, fill };
+    }
+
     _buildCurrentsDerivedState(frames, opts, ds) {
         const frame0 = frames[0];
         const { nLat, nLon, lats, lons } = frame0;
         const cellCount = nLat * nLon;
         const steps = frames.length;
+
+        // CF unpack: OPeNDAP/THREDDS returns raw packed integers (e.g.
+        // HYCOM Int16 × 0.001). ERDDAP applies scale server-side so
+        // scale=1/offset=0/fill=NaN. Reading from DAS attributes keeps
+        // both paths correct without protocol branching.
+        const { scale, offset, fill } = this._currentsCFUnpack();
 
         const speedAll = new Float32Array(cellCount * steps);
         const dirAll = new Float32Array(cellCount * steps);
@@ -3138,21 +3167,23 @@ export class RemoteDataPanel {
                 const srcRow = flipRows ? nLat - 1 - r : r;
                 for (let c = 0; c < nLon; c++) {
                     const srcIdx = srcRow * nLon + c;
-                    const uu = u[srcIdx];
-                    const vv = v[srcIdx];
+                    const rawU = u[srcIdx];
+                    const rawV = v[srcIdx];
                     let spd, dir;
-                    // Propagate the -9999 no-data sentinel from the parser
-                    // so downstream samplers can reject land/masked cells
-                    // without also dropping legitimate slow flow. Real
-                    // zero-flow cells (uu=vv=0) keep spd=0 and render as
-                    // calm water (stationary dot / short trail) rather
-                    // than being thrown out as "no data".
-                    if (uu === -9999 || vv === -9999 || !Number.isFinite(uu) || !Number.isFinite(vv)) {
+                    if (
+                        rawU === fill ||
+                        rawV === fill ||
+                        rawU === -9999 ||
+                        rawV === -9999 ||
+                        !Number.isFinite(rawU) ||
+                        !Number.isFinite(rawV)
+                    ) {
                         spd = -9999;
                         dir = 0;
                     } else {
+                        const uu = rawU * scale + offset;
+                        const vv = rawV * scale + offset;
                         spd = Math.hypot(uu, vv);
-                        // Compass bearing (flow-to, north-clockwise) in degrees.
                         let d = (Math.atan2(uu, vv) * 180) / Math.PI;
                         if (d < 0) d += 360;
                         dir = d;
@@ -3226,6 +3257,8 @@ export class RemoteDataPanel {
         const volumeSize = nDepth * sliceSize;
         const steps = frames.length;
 
+        const { scale, offset, fill } = this._currentsCFUnpack();
+
         const speedAll = new Float32Array(steps * sliceSize);
         const dirAll = new Float32Array(steps * sliceSize);
         const speed3D = new Float32Array(steps * volumeSize);
@@ -3247,17 +3280,22 @@ export class RemoteDataPanel {
                     const srcRow = flipRows ? nLat - 1 - r : r;
                     for (let c = 0; c < nLon; c++) {
                         const srcIdx = srcDepthOff + srcRow * nLon + c;
-                        const uu = u[srcIdx];
-                        const vv = v[srcIdx];
+                        const rawU = u[srcIdx];
+                        const rawV = v[srcIdx];
                         let spd, dir;
-                        // Propagate the -9999 no-data sentinel from the
-                        // parser; zero-flow cells keep spd=0 and render
-                        // as calm water. See `_buildCurrentsDerivedState`
-                        // for the same logic on the 2D path.
-                        if (uu === -9999 || vv === -9999 || !Number.isFinite(uu) || !Number.isFinite(vv)) {
+                        if (
+                            rawU === fill ||
+                            rawV === fill ||
+                            rawU === -9999 ||
+                            rawV === -9999 ||
+                            !Number.isFinite(rawU) ||
+                            !Number.isFinite(rawV)
+                        ) {
                             spd = -9999;
                             dir = 0;
                         } else {
+                            const uu = rawU * scale + offset;
+                            const vv = rawV * scale + offset;
                             spd = Math.hypot(uu, vv);
                             let d = (Math.atan2(uu, vv) * 180) / Math.PI;
                             if (d < 0) d += 360;

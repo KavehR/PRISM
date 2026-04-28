@@ -128,18 +128,30 @@ export const DEFAULT_MENUS = {
             { id: 'window-reset', label: 'Reset Layout', action: 'window:reset-layout' },
         ],
     },
-    // Examples menu (S8.1): between Windows and About. "All dataset types"
-    // hydrates the full pre-S8.1 boot on demand. Below it, scenario
-    // examples — each one a bug-repro that's been promoted into a
-    // permanent tutorial entry. Click navigates to `?example=<key>` for a
-    // clean bare boot. New scenarios append in chronological commit order.
+    // Examples menu (S8.1): between Windows and About. Each entry is a
+    // declarative `data/examples/<key>.prism` file (format
+    // `prism-example/v1`) — datasets serialise statically and `recipes`
+    // drives any cascade automation. The single `examples:load` action
+    // dispatches via `item.file`; adding a scenario = drop a .prism file
+    // and append one item below. New scenarios in chronological commit
+    // order so the menu reads like a session-by-session changelog.
     examples: {
         id: 'examples',
         label: 'Examples',
         items: [
-            { id: 'examples-all-datasets', label: 'All dataset types', action: 'examples:all-datasets' },
+            {
+                id: 'examples-all-datasets',
+                label: 'All dataset types',
+                action: 'examples:load',
+                file: 'data/examples/all-datasets.prism',
+            },
             { type: 'separator' },
-            { id: 'examples-hycom-uv3z', label: 'HYCOM uv3z currents', action: 'examples:hycom-uv3z' },
+            {
+                id: 'examples-hycom-uv3z',
+                label: 'HYCOM uv3z currents',
+                action: 'examples:load',
+                file: 'data/examples/hycom-uv3z.prism',
+            },
         ],
     },
     about: {
@@ -276,6 +288,11 @@ export class MenuBar {
                     dropdownItem.classList.add('has-submenu');
                 }
                 dropdownItem.dataset.action = item.action;
+                // Stash the full item on the DOM element so the click
+                // handler can pass arbitrary fields (e.g. `file` for
+                // Examples menu entries) through to action callbacks
+                // without enlarging the dataset/string surface.
+                dropdownItem._menuItem = item;
 
                 // Label
                 const label = document.createElement('span');
@@ -317,7 +334,8 @@ export class MenuBar {
             const dropdownItem = e.target.closest('.prism-menu-dropdown-item');
             if (dropdownItem && !dropdownItem.classList.contains('disabled')) {
                 const action = dropdownItem.dataset.action;
-                this._executeAction(action);
+                const item = dropdownItem._menuItem;
+                this._executeAction(action, item);
                 this._closeAllMenus();
                 e.stopPropagation();
             }
@@ -401,18 +419,19 @@ export class MenuBar {
     /**
      * Execute a menu action
      * @param {string} action - Action identifier
+     * @param {Object} [item] - The full menu item descriptor (forwarded to callbacks/listeners)
      * @private
      */
-    _executeAction(action) {
+    _executeAction(action, item) {
         log.debug('Menu action:', action);
 
         // Check for registered callback
         if (this._actionCallbacks.has(action)) {
-            this._actionCallbacks.get(action)();
+            this._actionCallbacks.get(action)(item);
         }
 
         // Emit global event
-        eventBus.emit(MenuBarEvents.ACTION, { action });
+        eventBus.emit(MenuBarEvents.ACTION, { action, item });
     }
 
     /**

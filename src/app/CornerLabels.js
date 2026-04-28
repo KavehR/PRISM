@@ -71,17 +71,8 @@ export class CornerLabels {
         const displayedLatMin = viewportLatMin + this.vm.fractionalOffsetY * pixelSizeLat;
         const displayedLatMax = viewportLatMax + this.vm.fractionalOffsetY * pixelSizeLat;
 
-        // Mesh scaling
-        const geoAR = lonRangeDeg / latRangeDeg;
-        const meshAR = APP.VOLUME_SCALE.x / APP.VOLUME_SCALE.z;
-        let scaleX, scaleZ;
-        if (geoAR > meshAR) {
-            scaleX = APP.VOLUME_SCALE.x;
-            scaleZ = scaleX / geoAR;
-        } else {
-            scaleZ = APP.VOLUME_SCALE.z;
-            scaleX = scaleZ * geoAR;
-        }
+        // Mesh scaling — sub-rect (aspect-preserved fit in grid)
+        const { scaleX, scaleZ } = this.vm.getSubRectDims();
 
         // Follow the active mesh's top Y (world-space). Since Operation
         // Sea Level Datum (S8), the mesh is centered at a non-zero Y

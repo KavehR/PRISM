@@ -973,8 +973,18 @@ export class S111Renderer {
      */
     _getScale() {
         const vp = this._getViewport();
-        const msX = this._app.volumeRenderer?.meshPlanar?.scale?.x || 1;
-        const msZ = this._app.volumeRenderer?.meshPlanar?.scale?.y || 1; // mesh Y -> scene Z
+        // Use ViewportManager.getSubRectDims() — the single source of truth
+        // for aspect-preserved scene scale. Previous code read from
+        // volumeRenderer.meshPlanar.scale which falls back to 1×1 when no
+        // volume is loaded, while DEM/coastlines/corner-labels use gridSize=2.
+        const vm = this._app.viewportManager;
+        if (vm) {
+            const sub = vm.getSubRectDims();
+            return { scaleX: sub.scaleX, scaleZ: sub.scaleZ, vp };
+        }
+        // Fallback (pre-boot): fit against VOLUME_SCALE
+        const msX = this._app.VOLUME_SCALE?.x || 1;
+        const msZ = this._app.VOLUME_SCALE?.z || 1;
         const lonRange = vp.lonMax - vp.lonMin;
         const latRange = vp.latMax - vp.latMin;
         const geoAspect = lonRange / latRange;
