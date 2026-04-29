@@ -1320,6 +1320,7 @@ export class DEMTileRenderer extends BaseRenderer {
         // Displacement is still per-vertex (geometry limited by tessellation),
         // but COLOR uses full texture resolution for sharp visual detail.
         return `
+            uniform mat4 modelViewMatrix;
             uniform sampler2D displacementMap;
             uniform vec2 displacementMapSize;
             uniform sampler2D rampTexture;
@@ -1519,6 +1520,7 @@ export class DEMTileRenderer extends BaseRenderer {
      */
     _getFragmentShader() {
         return `
+            uniform mat4 modelViewMatrix;
             uniform sampler2D rampTexture;
             uniform float opacity;
             uniform float clipThreshold;
