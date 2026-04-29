@@ -90,6 +90,7 @@ export class LayerSync {
         const viewportCenterLat = stableCenter.lat;
 
         if (!APP._lastDEMCenter) APP._lastDEMCenter = { lat: 0, lon: 0 };
+        if (!this._lastDEMLonRange) this._lastDEMLonRange = 0;
 
         // Suppress sub-pixel center jitter from zoomViewport's integer
         // rounding (Math.round(cx - sizeX/2) oscillates ±0.5 data pixels).
@@ -102,7 +103,15 @@ export class LayerSync {
         const H = APP.WORLD_SIZE?.y || 1;
         const dppLon = (APP.DATA_EXTENTS?.lonMax - APP.DATA_EXTENTS?.lonMin) / W || 1;
         const dppLat = (APP.DATA_EXTENTS?.latMax - APP.DATA_EXTENTS?.latMin) / H || 1;
-        const centerChanged = dLon > dppLon * 0.9 || dLat > dppLat * 0.9;
+        const centerMoved = dLon > dppLon * 0.9 || dLat > dppLat * 0.9;
+
+        // Also trigger when the viewport SIZE changes (zoom in/out without
+        // panning).  Without this, centered zoom-out at a locked Data
+        // Resolution never calls renderTiles() — the planeSize stays stuck
+        // at the narrow-viewport value and tiles only fill a small patch.
+        const rangeChanged = Math.abs(lonRange - this._lastDEMLonRange) > 1;
+
+        const centerChanged = centerMoved || rangeChanged;
 
         // Process each DEM renderer
         this._syncDEM(
@@ -134,6 +143,7 @@ export class LayerSync {
         // accumulated past the threshold and tiles never loaded.
         if (centerChanged) {
             APP._lastDEMCenter = { lat: viewportCenterLat, lon: viewportCenterLon };
+            this._lastDEMLonRange = lonRange;
         }
 
         // Tracking renderer — use stable bounds (same center as DEM/coastlines)
