@@ -421,6 +421,49 @@ export class DEMTileRenderer extends BaseRenderer {
     }
 
     /**
+     * Lightweight material swap between atlas and CPU shaders.
+     * Used by _renderTilesAtlas when the tile count exceeds the 256-slot
+     * uniform limit (zoom ≥ 5 on full-globe viewport) and the CPU path
+     * must take over.  When the atlas can handle the tile count again
+     * (e.g. user zooms back in), the atlas material is restored.
+     *
+     * Unlike setUseAtlas(), this does NOT clear caches or trigger a render —
+     * it is safe to call inside an in-flight render cycle.
+     * @param {boolean} atlas - true = atlas material, false = CPU material
+     * @private
+     */
+    _ensurePlanarMaterial(atlas) {
+        const target = atlas ? this._atlasMaterial : this._cpuMaterial;
+        if (!target || this.planeMaterial === target) return;
+
+        // Sync shared uniforms atlas → CPU so gradient/clipping aren't stale
+        if (!atlas && this._atlasMaterial) {
+            const au = this._atlasMaterial.uniforms;
+            const cu = this._cpuMaterial.uniforms;
+            cu.rampTexture.value = this.gradientTexture;
+            const cv = au.clippingValues.value;
+            cu.clippingValues.value = Array.isArray(cv) ? cv.slice() : cv;
+            cu.contourEnabled.value = au.contourEnabled.value;
+            cu.contourInterval.value = au.contourInterval.value;
+            cu.contourMajorInterval.value = au.contourMajorInterval.value;
+            cu.contourOpacity.value = au.contourOpacity.value;
+            cu.viewportClipEnabled.value = au.viewportClipEnabled.value;
+        }
+
+        this.planeMaterial = target;
+        this.useAtlas = atlas;
+        if (this.planeMesh) {
+            if (this.planeMesh.isMesh) {
+                this.planeMesh.material = target;
+            } else if (this.planeMesh.isGroup) {
+                this.planeMesh.traverse((c) => {
+                    if (c.isMesh) c.material = target;
+                });
+            }
+        }
+    }
+
+    /**
      * Lightweight atlas uniform update — runs every frame during pan.
      * Zero allocation, minimal work. Only touches uniforms for cached tiles.
      * Returns false when too many tiles are missing (caller falls back to
@@ -438,9 +481,9 @@ export class DEMTileRenderer extends BaseRenderer {
         // Visible tile range (inline — avoids object allocation)
         const numTiles = 1 << z; // 2^zoom
         const sX = Math.floor(-ox / ts);
-        const eX = Math.ceil((ps - ox) / ts);
+        const eX = Math.floor((ps - ox - 1) / ts);
         const sY = Math.floor(-oy / ts);
-        const eY = Math.ceil((ps - oy) / ts);
+        const eY = Math.floor((ps - oy - 1) / ts);
         const tilesX = eX - sX + 1;
         const tilesY = eY - sY + 1;
         const totalSlots = tilesX * tilesY;
@@ -2972,8 +3015,12 @@ export class DEMTileRenderer extends BaseRenderer {
 
         // Safety: fall back to CPU if too many tiles for the uniform array
         if (tilesX * tilesY > 256) {
+            this._ensurePlanarMaterial(false);
             return this._renderTilesInternal();
         }
+
+        // Restore atlas material if a previous render fell back to CPU
+        this._ensurePlanarMaterial(true);
 
         // Atlas path: NO CPU assembled buffer — external consumers use sampleAtMosaic()
         // Pre-allocated scratch arrays (avoid 3× Int32Array(256) alloc per render).

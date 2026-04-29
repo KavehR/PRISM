@@ -31,7 +31,7 @@ export const INNER_RADIUS = (EARTH_RADIUS_KM - MAX_DEPTH_KM) / EARTH_RADIUS_KM;
 /**
  * Depth range constants (in km, negative values below surface)
  */
-export const DEPTH_MIN = -5.0;    // Shallowest depth (km)
+export const DEPTH_MIN = -5.0; // Shallowest depth (km)
 export const DEPTH_MAX = -2815.5; // Deepest depth (km) - near core-mantle boundary
 
 /**
@@ -45,9 +45,8 @@ export const SPHERE_OUTER_RADIUS = 1.0;
  * Used for discrete depth slicing in volumetric data
  */
 export const DEPTH_VALUES_KM = [
-    5.00, 15.00, 27.50, 52.50, 90.00, 135.00, 185.00, 235.00, 285.00, 335.00,
-    385.00, 440.00, 500.00, 562.50, 627.50, 710.00, 810.00, 920.00, 1040.00, 1175.00,
-    1325.00, 1500.00, 1700.00, 1900.00, 2100.00, 2300.00, 2480.00, 2650.00, 2815.50
+    5.0, 15.0, 27.5, 52.5, 90.0, 135.0, 185.0, 235.0, 285.0, 335.0, 385.0, 440.0, 500.0, 562.5, 627.5, 710.0, 810.0,
+    920.0, 1040.0, 1175.0, 1325.0, 1500.0, 1700.0, 1900.0, 2100.0, 2300.0, 2480.0, 2650.0, 2815.5,
 ];
 
 /**
@@ -63,7 +62,7 @@ export const DATA_EXTENTS = {
     lonMin: -179.75,
     lonMax: 179.75,
     latMin: -89.75,
-    latMax: 89.75
+    latMax: 89.75,
 };
 
 /**
@@ -334,10 +333,7 @@ export function haversineDistance(lon1, lat1, lon2, lat2) {
 
     const a =
         Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-        Math.cos((lat1 * Math.PI) / 180) *
-            Math.cos((lat2 * Math.PI) / 180) *
-            Math.sin(dLon / 2) *
-            Math.sin(dLon / 2);
+        Math.cos((lat1 * Math.PI) / 180) * Math.cos((lat2 * Math.PI) / 180) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
 
     const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
     return R * c;
@@ -395,7 +391,17 @@ export function inverseLerp(a, b, value) {
  * @param {number} [rescaleY=1] - Vertical exaggeration factor
  * @returns {Object} { x, y, z } in scene coordinates
  */
-export function latLonToTiledScene(lat, lon, altitude, metadata, zoom, offset, planeSize, tileSize = 256, rescaleY = 1) {
+export function latLonToTiledScene(
+    lat,
+    lon,
+    altitude,
+    metadata,
+    zoom,
+    offset,
+    planeSize,
+    tileSize = 256,
+    rescaleY = 1
+) {
     const origW = metadata.width;
     const origH = metadata.height;
     const mosaicSize = tileSize * Math.pow(2, zoom);
@@ -459,7 +465,7 @@ export function tiledSceneToLatLon(x, z, metadata, zoom, offset, planeSize, tile
     const wrappedX = ((pixelX % mosaicSize) + mosaicSize) % mosaicSize;
 
     // Wrap vertically within data band
-    const wrappedY = ((pixelY - offsetY) % scaledH + scaledH) % scaledH + offsetY;
+    const wrappedY = ((((pixelY - offsetY) % scaledH) + scaledH) % scaledH) + offsetY;
 
     // Convert to dataset-space indices
     let col = wrappedX / scale;
@@ -532,7 +538,7 @@ export function mosaicPixelToLatLon(pixelX, pixelY, metadata, zoom, tileSize = 2
     const wrappedX = ((pixelX % mosaicSize) + mosaicSize) % mosaicSize;
 
     // Wrap vertically within data band
-    const wrappedY = ((pixelY - offsetY) % scaledH + scaledH) % scaledH + offsetY;
+    const wrappedY = ((((pixelY - offsetY) % scaledH) + scaledH) % scaledH) + offsetY;
 
     // Dataset-space indices
     let col = wrappedX / scale;
@@ -561,8 +567,13 @@ export function calculateVisibleTileRange(zoom, offset, planeSize, tileSize = 25
     const numTiles = Math.pow(2, zoom);
     const startX = Math.floor(-offset.x / tileSize);
     const startY = Math.floor(-offset.y / tileSize);
-    const endX = Math.ceil((planeSize - offset.x) / tileSize);
-    const endY = Math.ceil((planeSize - offset.y) / tileSize);
+    // Last visible pixel is (planeSize - offset - 1); floor gives the tile index
+    // that contains it.  The old ceil() formula produced an extra boundary tile
+    // when planeSize was exactly divisible by tileSize (e.g. 4096/256 = 16 → tile
+    // index 16 wraps to tile 0, a harmless duplicate in the CPU path but pushes
+    // the atlas path past its 256-slot uniform limit at zoom ≥ 4).
+    const endX = Math.floor((planeSize - offset.x - 1) / tileSize);
+    const endY = Math.floor((planeSize - offset.y - 1) / tileSize);
 
     return { startX, endX, startY, endY, numTiles };
 }
@@ -590,9 +601,10 @@ export function calculateValidTileBounds(metadata, zoom, maxZoom, tileSize = 256
     const n = Math.pow(2, zoom);
     const mosaicSize = tileSize * n;
 
-    const scale = zoom < maxZoom
-        ? Math.min(1.0, mosaicSize / origW, mosaicSize / origH)
-        : Math.min(mosaicSize / origW, mosaicSize / origH);
+    const scale =
+        zoom < maxZoom
+            ? Math.min(1.0, mosaicSize / origW, mosaicSize / origH)
+            : Math.min(mosaicSize / origW, mosaicSize / origH);
 
     const sw = origW * scale;
     const sh = origH * scale;
