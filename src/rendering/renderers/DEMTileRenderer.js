@@ -29,9 +29,10 @@ const log = createLogger('DEMTileRenderer');
 const DEFAULT_TILE_SIZE = 256;
 const DEFAULT_PLANE_SIZE = 2048;
 // Zoom levels 0-RAW_TILE_MAX_ZOOM use raw .bin tiles (direct fetch, no
-// worker decompression). Higher zooms use .lz4 tiles via the worker pool.
-// At z0-z6 LZ4 saves <50% bandwidth but adds ~5ms/tile decompression.
-const RAW_TILE_MAX_ZOOM = 6;
+// worker decompression). Higher zooms fall back to .lz4 via the worker
+// pool.  Set to 9 (max zoom) so the primary path is always raw .bin —
+// .lz4 is kept as a fallback for datasets that lack .bin at some levels.
+const RAW_TILE_MAX_ZOOM = 9;
 // Firefox caps drawElements at 30M indices (webgl.max-vert-ids-per-draw).
 // A 4095×4095 segment plane = ~100M indices, exceeding this limit.
 // When planeSize exceeds this, we tile the geometry into a grid of sub-planes
