@@ -1774,6 +1774,7 @@ export class DEMTileRenderer extends BaseRenderer {
         return `
             precision highp float;
 
+            uniform mat4 modelViewMatrix;
             uniform sampler2D rampTexture;
             uniform float opacity;
             uniform float clipThreshold;
