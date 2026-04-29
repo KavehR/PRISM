@@ -158,7 +158,11 @@ export class TileAtlas {
         const glTex = props.__webglTexture;
         gl.bindTexture(gl.TEXTURE_2D_ARRAY, glTex);
         gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, layer, this.tileSize, this.tileSize, 1, gl.RED, gl.FLOAT, data);
+        // Unbind AND reset Three.js's internal texture-unit state so it doesn't
+        // skip rebinding the atlas on the next render pass.  Raw gl.bindTexture
+        // desynchronises Three.js's cached bound-texture tracker.
         gl.bindTexture(gl.TEXTURE_2D_ARRAY, null);
+        this.renderer.state.unbindTexture();
     }
 
     /** @private */

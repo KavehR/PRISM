@@ -589,6 +589,9 @@ export class DEMTileRenderer extends BaseRenderer {
         u.mosaicOrigin.value.x = Math.round(-ox) + ax;
         u.mosaicOrigin.value.y = Math.round(-oy) + ay;
 
+        // Force uniform re-upload (same reasoning as _renderTilesAtlas commit)
+        this.planeMaterial.uniformsNeedUpdate = true;
+
         // Record rendered state (reuse object — no allocation)
         if (!this._renderedOffset) this._renderedOffset = { x: 0, y: 0 };
         this._renderedOffset.x = ox;
@@ -3163,6 +3166,12 @@ export class DEMTileRenderer extends BaseRenderer {
 
         // Sync shared uniforms (mean, stdDev, rescaleY, etc.)
         this._updateMaterialUniforms();
+
+        // Force Three.js to re-upload ALL uniforms to the GPU.
+        // After atlas off→on toggle the int[256] tileLayerMap may contain the
+        // same layer indices (0,1,2,…) as the previous session, causing Three.js
+        // uniform cache to skip the gl.uniform1iv() call.
+        this.planeMaterial.uniformsNeedUpdate = true;
 
         // Record rendered state — frozen offset, not the drifted this.offset
         this._renderedOffset = { x: renderOffset.x, y: renderOffset.y };
