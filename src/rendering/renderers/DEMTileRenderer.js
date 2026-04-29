@@ -3375,12 +3375,11 @@ export class DEMTileRenderer extends BaseRenderer {
     }
 
     _copyTileToAssembled(floatData, localX, localY) {
-        for (let row = 0; row < this.tileSize; row++) {
-            const srcOffset = row * this.tileSize;
-            const dstOffset = (localY + row) * this.currentAssembledSize + localX;
-            for (let col = 0; col < this.tileSize; col++) {
-                this.currentAssembledData[dstOffset + col] = floatData[srcOffset + col];
-            }
+        const ts = this.tileSize;
+        const as = this.currentAssembledSize;
+        const dst = this.currentAssembledData;
+        for (let row = 0; row < ts; row++) {
+            dst.set(floatData.subarray(row * ts, row * ts + ts), (localY + row) * as + localX);
         }
     }
 
@@ -3665,45 +3664,42 @@ export class DEMTileRenderer extends BaseRenderer {
      * @private
      */
     _sampleToSnapshot() {
-        // Calculate the offset from assembled buffer origin to visible plane origin
-        // The visible plane displays mosaic pixels starting at (-offset.x, -offset.y)
-        // The assembled buffer stores mosaic pixels starting at (assemblyOriginX, assemblyOriginY)
-        // The alignment offset allows fine-tuning the position (in mosaic pixels at current zoom)
+        const ps = this.planeSize;
+        const as = this.currentAssembledSize;
+        const snap = this.snapshotRawData;
+        const asm = this.currentAssembledData;
+
         const mosaicScale = this.metadata ? (this.tileSize * Math.pow(2, this.zoom)) / this.metadata.width : 1;
         const alignX = Math.round(this.alignmentOffset.x * mosaicScale);
         const alignY = Math.round(this.alignmentOffset.y * mosaicScale);
-
-        // Round to nearest pixel. The stable-center fix (getStableGeoCenter)
-        // ensures the offset is constant within a zoom level, so round never
-        // oscillates at 0.5 boundaries. floor was used previously but biased
-        // the texture systematically west+north by up to 1 mosaic pixel —
-        // visible as coastline/DEM misalignment at z4-z7.
         const sampleOffsetX = Math.round(-this.offset.x) - this.assemblyOriginX + alignX;
         const sampleOffsetY = Math.round(-this.offset.y) - this.assemblyOriginY + alignY;
 
-        for (let i = 0; i < this.planeSize; i++) {
-            // Flip Y axis: DEM tiles have north at top (row 0), but texture UV Y=0 is at bottom
-            // So we need to sample from the bottom of the source to the top of the destination
-            const srcY = sampleOffsetY + (this.planeSize - 1 - i);
+        // Pre-compute the valid X column range (constant across all rows)
+        const xStart = Math.max(0, -sampleOffsetX); // first valid dst column
+        const xEnd = Math.min(ps, as - sampleOffsetX); // one past last valid dst column
+        const validWidth = xEnd - xStart;
 
-            // Clamp to buffer bounds (don't wrap - that causes discontinuities)
-            if (srcY < 0 || srcY >= this.currentAssembledSize) {
-                // Fill with NaN for out-of-bounds rows
-                for (let j = 0; j < this.planeSize; j++) {
-                    this.snapshotRawData[i * this.planeSize + j] = NaN;
-                }
+        for (let i = 0; i < ps; i++) {
+            const dstBase = i * ps;
+            // Y-flip: texture UV Y=0 is south (bottom of source)
+            const srcY = sampleOffsetY + (ps - 1 - i);
+
+            if (srcY < 0 || srcY >= as || validWidth <= 0) {
+                // Entire row out of bounds — native memset
+                snap.fill(NaN, dstBase, dstBase + ps);
                 continue;
             }
-            const rowOffset = srcY * this.currentAssembledSize;
 
-            for (let j = 0; j < this.planeSize; j++) {
-                const srcX = sampleOffsetX + j;
-                if (srcX < 0 || srcX >= this.currentAssembledSize) {
-                    this.snapshotRawData[i * this.planeSize + j] = NaN;
-                } else {
-                    this.snapshotRawData[i * this.planeSize + j] = this.currentAssembledData[rowOffset + srcX];
-                }
-            }
+            // Left NaN margin
+            if (xStart > 0) snap.fill(NaN, dstBase, dstBase + xStart);
+
+            // Bulk copy valid columns — native memcpy (~100× faster than per-element)
+            const srcStart = srcY * as + sampleOffsetX + xStart;
+            snap.set(asm.subarray(srcStart, srcStart + validWidth), dstBase + xStart);
+
+            // Right NaN margin
+            if (xEnd < ps) snap.fill(NaN, dstBase + xEnd, dstBase + ps);
         }
     }
 
