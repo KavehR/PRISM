@@ -1398,7 +1398,8 @@ export class DEMTileRenderer extends BaseRenderer {
                         diff = vSlopeFactor;
                     } else {
                         vec3 N = normalize(vNormal);
-                        vec3 lightView = normalize((viewMatrix * vec4(dirFromAzEl(uLightAzimuth, uLightElevation), 0.0)).xyz);
+                        vec3 localLight = dirFromAzEl(uLightAzimuth, uLightElevation);
+                        vec3 lightView = normalize(mat3(modelViewMatrix) * localLight);
                         diff = max(dot(N, lightView), 0.0);
                         if (shadingModel == 2) {
                             vec3 viewDir = normalize(-vViewPosition);
@@ -1597,9 +1598,11 @@ export class DEMTileRenderer extends BaseRenderer {
                         // vSlopeFactor = local normal Y (1.0=flat, <1=slope)
                         diff = vSlopeFactor;
                     } else {
-                        // Lambert / Blinn-Phong: directional in view space
+                        // Lambert / Blinn-Phong: light in local space (Y=up),
+                        // transformed to view space via modelViewMatrix
                         vec3 N = normalize(vNormal);
-                        vec3 lightView = normalize((viewMatrix * vec4(dirFromAzEl(uLightAzimuth, uLightElevation), 0.0)).xyz);
+                        vec3 localLight = dirFromAzEl(uLightAzimuth, uLightElevation);
+                        vec3 lightView = normalize(mat3(modelViewMatrix) * localLight);
                         diff = max(dot(N, lightView), 0.0);
                         if (shadingModel == 2) {
                             vec3 viewDir = normalize(-vViewPosition);
@@ -1849,7 +1852,8 @@ export class DEMTileRenderer extends BaseRenderer {
                         diff = vSlopeFactor;
                     } else {
                         vec3 N = normalize(vNormal);
-                        vec3 lightView = normalize((viewMatrix * vec4(dirFromAzEl(uLightAzimuth, uLightElevation), 0.0)).xyz);
+                        vec3 localLight = dirFromAzEl(uLightAzimuth, uLightElevation);
+                        vec3 lightView = normalize(mat3(modelViewMatrix) * localLight);
                         diff = max(dot(N, lightView), 0.0);
                         if (shadingModel == 2) {
                             vec3 viewDir = normalize(-vViewPosition);
