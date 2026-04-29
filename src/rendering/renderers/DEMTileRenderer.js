@@ -1212,6 +1212,7 @@ export class DEMTileRenderer extends BaseRenderer {
             varying float vElevGrad;
             varying vec3 vNormal;
             varying vec3 vWorldPosition;
+            varying vec3 vViewPosition;
             varying float vAO;
 
             // Convert UV (with Y already flipped) to sphere direction
@@ -1300,7 +1301,9 @@ export class DEMTileRenderer extends BaseRenderer {
                 float curvature = neighborAvg - elevation;
                 vAO = clamp(curvature / (stdDev * 0.1 + 1.0), 0.0, 1.0);
 
-                gl_Position = projectionMatrix * modelViewMatrix * vec4(displacedPosition, 1.0);
+                vec4 viewPos = modelViewMatrix * vec4(displacedPosition, 1.0);
+                vViewPosition = viewPos.xyz;
+                gl_Position = projectionMatrix * viewPos;
             }
         `;
     }
@@ -1352,6 +1355,7 @@ export class DEMTileRenderer extends BaseRenderer {
             varying float vElevGrad;
             varying vec3 vNormal;
             varying vec3 vWorldPosition;
+            varying vec3 vViewPosition;
             varying float vAO;
 
             vec3 dirFromAzEl(float az, float el) {
@@ -1381,27 +1385,27 @@ export class DEMTileRenderer extends BaseRenderer {
 
                 vec4 color = texture2D(rampTexture, vec2(fragNorm, 0.5));
 
-                // Lighting
+                // Lighting — all in view space
                 if (shadingModel != 3) {
                     vec3 N = normalize(vNormal);
-                    vec3 lightDir;
-                    if (shadingModel == 0) {
-                        lightDir = normalize(cameraPosition - vWorldPosition);
-                    } else {
-                        lightDir = dirFromAzEl(uLightAzimuth, uLightElevation);
-                    }
-                    float diff = max(dot(N, lightDir), 0.0);
-                    float lighting = uAmbient + diff * uDiffuseIntensity;
+                    vec3 viewDir = normalize(-vViewPosition);
+                    float diff;
+                    float specTerm = 0.0;
 
-                    if (shadingModel == 2) {
-                        vec3 viewDir = normalize(cameraPosition - vWorldPosition);
-                        vec3 halfVec = normalize(lightDir + viewDir);
-                        float spec = pow(max(dot(N, halfVec), 0.0), uShininess);
-                        lighting += spec * uSpecularIntensity;
+                    if (shadingModel == 0) {
+                        vec3 upView = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
+                        diff = max(max(dot(N, upView), dot(N, viewDir)), 0.0);
+                    } else {
+                        vec3 lightView = normalize((viewMatrix * vec4(dirFromAzEl(uLightAzimuth, uLightElevation), 0.0)).xyz);
+                        diff = max(dot(N, lightView), 0.0);
+                        if (shadingModel == 2) {
+                            vec3 halfVec = normalize(lightView + viewDir);
+                            specTerm = pow(max(dot(N, halfVec), 0.0), uShininess) * uSpecularIntensity;
+                        }
                     }
 
                     float ao = 1.0 - vAO * uAoIntensity;
-                    lighting *= ao;
+                    float lighting = (uAmbient + diff * uDiffuseIntensity + specTerm) * ao;
                     color.rgb *= clamp(lighting, 0.0, 1.5);
                 }
 
@@ -1452,6 +1456,7 @@ export class DEMTileRenderer extends BaseRenderer {
             varying vec3 vNormal;
             varying vec3 vPosition;
             varying vec3 vWorldPosition;
+            varying vec3 vViewPosition;
             varying float vAO;
 
             void main() {
@@ -1473,6 +1478,7 @@ export class DEMTileRenderer extends BaseRenderer {
 
                 vec4 worldPos = modelMatrix * vec4(displacedPosition, 1.0);
                 vWorldPosition = worldPos.xyz;
+                vViewPosition = (modelViewMatrix * vec4(displacedPosition, 1.0)).xyz;
 
                 float texelSize = 1.0 / planeSize;
                 float left  = texture2D(displacementMap, texCoord - vec2(texelSize, 0.0)).r;
@@ -1489,7 +1495,6 @@ export class DEMTileRenderer extends BaseRenderer {
                 ));
                 vNormal = normalMatrix * normal;
 
-                // Heightmap AO: Laplacian curvature (positive in valleys)
                 float neighborAvg = (left + right + up + down) * 0.25;
                 float curvature = neighborAvg - elevation;
                 vAO = clamp(curvature / (stdDev * 0.1 + 1.0), 0.0, 1.0);
@@ -1539,6 +1544,7 @@ export class DEMTileRenderer extends BaseRenderer {
             varying vec3 vNormal;
             varying vec3 vPosition;
             varying vec3 vWorldPosition;
+            varying vec3 vViewPosition;
             varying float vAO;
 
             vec3 dirFromAzEl(float az, float el) {
@@ -1572,29 +1578,29 @@ export class DEMTileRenderer extends BaseRenderer {
                     color = texture2D(rampTexture, vec2(vElevation, 0.5));
                 }
 
-                // Lighting
-                if (shadingModel != 3) { // not Flat
+                // Lighting — all in view space (vNormal is view-space via normalMatrix)
+                if (shadingModel != 3) {
                     vec3 N = normalize(vNormal);
-                    vec3 lightDir;
+                    vec3 viewDir = normalize(-vViewPosition);
+                    float diff;
+                    float specTerm = 0.0;
+
                     if (shadingModel == 0) {
-                        lightDir = normalize(cameraPosition - vWorldPosition);
+                        // Headlamp: overhead (world Y+) + camera fill, both in view space
+                        vec3 upView = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
+                        diff = max(max(dot(N, upView), dot(N, viewDir)), 0.0);
                     } else {
-                        lightDir = dirFromAzEl(uLightAzimuth, uLightElevation);
-                    }
-                    float diff = max(dot(N, lightDir), 0.0);
-                    float lighting = uAmbient + diff * uDiffuseIntensity;
-
-                    if (shadingModel == 2) {
-                        vec3 viewDir = normalize(cameraPosition - vWorldPosition);
-                        vec3 halfVec = normalize(lightDir + viewDir);
-                        float spec = pow(max(dot(N, halfVec), 0.0), uShininess);
-                        lighting += spec * uSpecularIntensity;
+                        // Lambert / Blinn-Phong: directional, transformed to view space
+                        vec3 lightView = normalize((viewMatrix * vec4(dirFromAzEl(uLightAzimuth, uLightElevation), 0.0)).xyz);
+                        diff = max(dot(N, lightView), 0.0);
+                        if (shadingModel == 2) {
+                            vec3 halfVec = normalize(lightView + viewDir);
+                            specTerm = pow(max(dot(N, halfVec), 0.0), uShininess) * uSpecularIntensity;
+                        }
                     }
 
-                    // Heightmap AO
                     float ao = 1.0 - vAO * uAoIntensity;
-                    lighting *= ao;
-
+                    float lighting = (uAmbient + diff * uDiffuseIntensity + specTerm) * ao;
                     color.rgb *= clamp(lighting, 0.0, 1.5);
                 }
 
@@ -1655,6 +1661,7 @@ export class DEMTileRenderer extends BaseRenderer {
             out vec3 vNormal;
             out vec3 vPosition;
             out vec3 vWorldPosition;
+            out vec3 vViewPosition;
             out float vAO;
 
             float sampleAtlas(vec2 mosaic) {
@@ -1715,6 +1722,7 @@ export class DEMTileRenderer extends BaseRenderer {
 
                 vec4 worldPos = modelMatrix * vec4(displacedPosition, 1.0);
                 vWorldPosition = worldPos.xyz;
+                vViewPosition = (modelViewMatrix * vec4(displacedPosition, 1.0)).xyz;
 
                 // Cross-tile normal sampling (1 mosaic pixel step)
                 float left  = sampleAtlas(mosaic + vec2(-1.0, 0.0));
@@ -1784,6 +1792,7 @@ export class DEMTileRenderer extends BaseRenderer {
             in vec3 vNormal;
             in vec3 vPosition;
             in vec3 vWorldPosition;
+            in vec3 vViewPosition;
             in float vAO;
 
             layout(location = 0) out vec4 fragColor;
@@ -1819,27 +1828,27 @@ export class DEMTileRenderer extends BaseRenderer {
                     color = texture(rampTexture, vec2(vElevation, 0.5));
                 }
 
-                // Lighting
+                // Lighting — all in view space
                 if (shadingModel != 3) {
                     vec3 N = normalize(vNormal);
-                    vec3 lightDir;
-                    if (shadingModel == 0) {
-                        lightDir = normalize(cameraPosition - vWorldPosition);
-                    } else {
-                        lightDir = dirFromAzEl(uLightAzimuth, uLightElevation);
-                    }
-                    float diff = max(dot(N, lightDir), 0.0);
-                    float lighting = uAmbient + diff * uDiffuseIntensity;
+                    vec3 viewDir = normalize(-vViewPosition);
+                    float diff;
+                    float specTerm = 0.0;
 
-                    if (shadingModel == 2) {
-                        vec3 viewDir = normalize(cameraPosition - vWorldPosition);
-                        vec3 halfVec = normalize(lightDir + viewDir);
-                        float spec = pow(max(dot(N, halfVec), 0.0), uShininess);
-                        lighting += spec * uSpecularIntensity;
+                    if (shadingModel == 0) {
+                        vec3 upView = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
+                        diff = max(max(dot(N, upView), dot(N, viewDir)), 0.0);
+                    } else {
+                        vec3 lightView = normalize((viewMatrix * vec4(dirFromAzEl(uLightAzimuth, uLightElevation), 0.0)).xyz);
+                        diff = max(dot(N, lightView), 0.0);
+                        if (shadingModel == 2) {
+                            vec3 halfVec = normalize(lightView + viewDir);
+                            specTerm = pow(max(dot(N, halfVec), 0.0), uShininess) * uSpecularIntensity;
+                        }
                     }
 
                     float ao = 1.0 - vAO * uAoIntensity;
-                    lighting *= ao;
+                    float lighting = (uAmbient + diff * uDiffuseIntensity + specTerm) * ao;
                     color.rgb *= clamp(lighting, 0.0, 1.5);
                 }
 
