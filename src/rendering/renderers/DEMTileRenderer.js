@@ -658,18 +658,25 @@ export class DEMTileRenderer extends BaseRenderer {
         if (this.projection === 'spherical') {
             return this._computeGlobePlaneSize(this._globeZoom ?? this.getBestGlobeZoom());
         }
+        // Hard cap: 4096^2 × 4 = 64 MB per Float32 buffer.  The CPU path
+        // allocates 3 buffers (snapshot + assembled + DataTexture) → ~200 MB.
+        // At 8192 that triples to 750 MB → RangeError: Array buffer allocation
+        // failed, crashing the WebGL context.  The GPU atlas path doesn't
+        // benefit from larger planeSizes (it samples per-tile, not from the
+        // assembled texture), so 4096 is safe for both paths.
+        const MAX_PLANE = 4096;
+
         // When zoom is user-locked, planeSize must cover the viewport at that
         // zoom level. At z8 with tileSize=256: mosaicSize=65536. To cover 45°
         // of viewport: planeSize = ceil(45/360 * 65536) = 8192. Clamped to
-        // maxTextureSize and rounded to next power of 2.
+        // MAX_PLANE so we never OOM.
         if (this._userZoom != null && this._currentViewportRange) {
             const mosaicSize = this.tileSize * (1 << this._userZoom);
             const needed = Math.ceil((this._currentViewportRange.lon / 360) * mosaicSize);
-            // Round up to next power of 2 for clean tiling
             const po2 = Math.pow(2, Math.ceil(Math.log2(Math.max(256, needed))));
-            return Math.min(po2, this._maxTextureSize || 4096);
+            return Math.min(po2, MAX_PLANE, this._maxTextureSize || 4096);
         }
-        return Math.min(2048, this._maxTextureSize || 4096);
+        return Math.min(2048, MAX_PLANE, this._maxTextureSize || 4096);
     }
 
     /**
@@ -683,10 +690,28 @@ export class DEMTileRenderer extends BaseRenderer {
         this._lastResolutionChangeTime = now;
 
         const oldSize = this.planeSize;
-        this.planeSize = newSize;
+
+        // Guard against OOM: if the allocation would exceed ~64 MB, halve until it fits.
+        let safeSize = newSize;
+        while (safeSize > 256) {
+            try {
+                const test = new Float32Array(safeSize * safeSize);
+                // eslint-disable-next-line no-unused-vars
+                void test; // allocation succeeded
+                break;
+            } catch {
+                log.warn(`Float32Array(${safeSize}×${safeSize}) OOM — halving to ${safeSize >> 1}`);
+                safeSize >>= 1;
+            }
+        }
+        if (safeSize !== newSize) {
+            log.warn(`planeSize clamped ${newSize} → ${safeSize} to avoid OOM`);
+        }
+
+        this.planeSize = safeSize;
 
         // Recreate raw data buffer
-        this.snapshotRawData = new Float32Array(newSize * newSize);
+        this.snapshotRawData = new Float32Array(safeSize * safeSize);
 
         // Recreate geometry, preserving world-space transform
         const savedTransform = this.planeMesh
