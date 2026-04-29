@@ -667,26 +667,15 @@ export class DEMTileRenderer extends BaseRenderer {
         // assembled texture), so 4096 is safe for both paths.
         const MAX_PLANE = 4096;
 
-        // When zoom is user-locked, planeSize must cover the viewport.
-        // If the user's zoom needs more pixels than MAX_PLANE, step down to
-        // the highest zoom that fits — the user's preference is a ceiling,
-        // not an obligation.  Without this, zooming out at a high locked zoom
-        // leaves tiles in a small central patch (planeSize covers only a
-        // fraction of the mosaic, so the mesh doesn't fill the viewport).
+        // When zoom is user-locked, planeSize covers the viewport at the
+        // CURRENT zoom (which _syncDEM may have clamped below _userZoom).
+        // Pure computation — must NOT change this.zoom (the offset, tile
+        // range, and mosaic coordinates all depend on it).
         if (this._userZoom != null && this._currentViewportRange) {
-            const lonRange = this._currentViewportRange.lon;
-            for (let z = this._userZoom; z >= 0; z--) {
-                const mosaicSize = this.tileSize * (1 << z);
-                const needed = Math.ceil((lonRange / 360) * mosaicSize);
-                const po2 = Math.pow(2, Math.ceil(Math.log2(Math.max(256, needed))));
-                if (po2 <= MAX_PLANE) {
-                    if (z !== this.zoom) this.zoom = z;
-                    return Math.min(po2, this._maxTextureSize || 4096);
-                }
-            }
-            // Even z0 can't fit (shouldn't happen) — use MAX_PLANE
-            this.zoom = 0;
-            return MAX_PLANE;
+            const mosaicSize = this.tileSize * (1 << this.zoom);
+            const needed = Math.ceil((this._currentViewportRange.lon / 360) * mosaicSize);
+            const po2 = Math.pow(2, Math.ceil(Math.log2(Math.max(256, needed))));
+            return Math.min(po2, MAX_PLANE, this._maxTextureSize || 4096);
         }
         return Math.min(2048, MAX_PLANE, this._maxTextureSize || 4096);
     }
@@ -2463,6 +2452,25 @@ export class DEMTileRenderer extends BaseRenderer {
             const mosaicSize = this.tileSize * Math.pow(2, z);
             const coverage = (ps / mosaicSize) * 360;
             if (coverage >= lonRange) return z;
+        }
+        return 0;
+    }
+
+    /**
+     * Highest zoom ≤ ceiling where planeSize fits within MAX_PLANE (4096).
+     * Used by _syncDEM to clamp _userZoom so the plane always covers the
+     * viewport without OOM.
+     * @param {number} lonRange - viewport longitude range in degrees
+     * @param {number} ceiling  - maximum zoom to consider (default: _userZoom or maxZoom)
+     * @returns {number}
+     */
+    getMaxZoomForPlane(lonRange, ceiling = this.maxZoom) {
+        const MAX_PLANE = 4096;
+        for (let z = ceiling; z >= 0; z--) {
+            const mosaicSize = this.tileSize * (1 << z);
+            const needed = Math.ceil((lonRange / 360) * mosaicSize);
+            const po2 = Math.pow(2, Math.ceil(Math.log2(Math.max(256, needed))));
+            if (po2 <= MAX_PLANE) return z;
         }
         return 0;
     }
