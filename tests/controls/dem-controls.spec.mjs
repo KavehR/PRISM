@@ -15,13 +15,19 @@ test.describe('DEM Controls', () => {
         expect(folders).toContain('Appearance');
     });
 
-    test('GEBCO Rendering has only Render Mode + Opacity', async ({ prismPage: page }) => {
+    test('GEBCO Rendering has shading, material and light controls', async ({ prismPage: page }) => {
         await activateDataset(page, 'gebcoDatasetId');
         await page.waitForTimeout(800);
 
         const ctrls = await getControlLabelsInFolder(page, 'Rendering');
         expect(ctrls).toContain('Render Mode');
+        expect(ctrls).toContain('Shading');
         expect(ctrls).toContain('Opacity');
+        expect(ctrls).toContain('Ambient');
+        expect(ctrls).toContain('Diffuse');
+        expect(ctrls).toContain('Ambient Occlusion');
+        expect(ctrls).toContain('Light Azimuth');
+        expect(ctrls).toContain('Light Elevation');
         // Should NOT have volume controls
         expect(ctrls).not.toContain('Threshold Min');
         expect(ctrls).not.toContain('Ray Steps');

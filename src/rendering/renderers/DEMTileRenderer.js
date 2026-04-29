@@ -78,6 +78,15 @@ export class DEMTileRenderer extends BaseRenderer {
             clipValue: 0.5,
             clipSide: 0,
             compareWith: null,
+            // Shading / lighting
+            shadingModel: 0, // 0=headlamp 1=lambert 2=blinn-phong 3=flat
+            ambient: 0.35,
+            diffuseIntensity: 0.75,
+            specularIntensity: 0.3,
+            shininess: 32.0,
+            aoIntensity: 0.2,
+            lightAzimuth: 315.0, // degrees, NW = classic cartographic hillshade
+            lightElevation: 45.0, // degrees above horizon
         };
 
         // Elevation exaggeration multiplier (1.0 = default, user-adjustable per layer)
@@ -396,6 +405,15 @@ export class DEMTileRenderer extends BaseRenderer {
             cu.contourMajorInterval.value = au.contourMajorInterval.value;
             cu.contourOpacity.value = au.contourOpacity.value;
             cu.viewportClipEnabled.value = au.viewportClipEnabled.value;
+            // Sync shading uniforms
+            cu.shadingModel.value = au.shadingModel.value;
+            cu.uAmbient.value = au.uAmbient.value;
+            cu.uDiffuseIntensity.value = au.uDiffuseIntensity.value;
+            cu.uSpecularIntensity.value = au.uSpecularIntensity.value;
+            cu.uShininess.value = au.uShininess.value;
+            cu.uAoIntensity.value = au.uAoIntensity.value;
+            cu.uLightAzimuth.value = au.uLightAzimuth.value;
+            cu.uLightElevation.value = au.uLightElevation.value;
         }
 
         log.info(`GPU Tile Atlas ${this.useAtlas ? 'enabled' : 'disabled'}`);
@@ -809,6 +827,15 @@ export class DEMTileRenderer extends BaseRenderer {
                 contourMajorWidth: { value: 2.5 },
                 // Geographic clipping (shared with volume renderer)
                 clippingValues: { value: [0.0, 0.0, 0.0, 1.0, 1.0, 1.0] },
+                // Shading / lighting
+                shadingModel: { value: this.settings.shadingModel },
+                uAmbient: { value: this.settings.ambient },
+                uDiffuseIntensity: { value: this.settings.diffuseIntensity },
+                uSpecularIntensity: { value: this.settings.specularIntensity },
+                uShininess: { value: this.settings.shininess },
+                uAoIntensity: { value: this.settings.aoIntensity },
+                uLightAzimuth: { value: this.settings.lightAzimuth },
+                uLightElevation: { value: this.settings.lightElevation },
             },
             vertexShader: this._getVertexShader(),
             fragmentShader: this._getFragmentShader(),
@@ -866,6 +893,15 @@ export class DEMTileRenderer extends BaseRenderer {
                 contourWidth: { value: 1.5 },
                 contourMajorWidth: { value: 2.5 },
                 clippingValues: { value: [0.0, 0.0, 0.0, 1.0, 1.0, 1.0] },
+                // Shading / lighting
+                shadingModel: { value: this.settings.shadingModel },
+                uAmbient: { value: this.settings.ambient },
+                uDiffuseIntensity: { value: this.settings.diffuseIntensity },
+                uSpecularIntensity: { value: this.settings.specularIntensity },
+                uShininess: { value: this.settings.shininess },
+                uAoIntensity: { value: this.settings.aoIntensity },
+                uLightAzimuth: { value: this.settings.lightAzimuth },
+                uLightElevation: { value: this.settings.lightElevation },
             },
             vertexShader: this._getAtlasVertexShader(),
             fragmentShader: this._getAtlasFragmentShader(),
@@ -1133,6 +1169,15 @@ export class DEMTileRenderer extends BaseRenderer {
                 contourMajorWidth: { value: 2.5 },
                 // Geographic clipping (shared with volume renderer)
                 clippingValues: { value: [0.0, 0.0, 0.0, 1.0, 1.0, 1.0] },
+                // Shading / lighting
+                shadingModel: { value: this.settings.shadingModel },
+                uAmbient: { value: this.settings.ambient },
+                uDiffuseIntensity: { value: this.settings.diffuseIntensity },
+                uSpecularIntensity: { value: this.settings.specularIntensity },
+                uShininess: { value: this.settings.shininess },
+                uAoIntensity: { value: this.settings.aoIntensity },
+                uLightAzimuth: { value: this.settings.lightAzimuth },
+                uLightElevation: { value: this.settings.lightElevation },
             },
             vertexShader: this._getSphericalVertexShader(),
             fragmentShader: this._getSphericalFragmentShader(),
@@ -1167,6 +1212,7 @@ export class DEMTileRenderer extends BaseRenderer {
             varying float vElevGrad;
             varying vec3 vNormal;
             varying vec3 vWorldPosition;
+            varying float vAO;
 
             // Convert UV (with Y already flipped) to sphere direction
             // tc.x: 0..1 → longitude 0..2π
@@ -1249,6 +1295,11 @@ export class DEMTileRenderer extends BaseRenderer {
                 vec4 worldPos = modelMatrix * vec4(displacedPosition, 1.0);
                 vWorldPosition = worldPos.xyz;
 
+                // Heightmap AO: Laplacian curvature (positive in valleys)
+                float neighborAvg = (left + right + up + down) * 0.25;
+                float curvature = neighborAvg - elevation;
+                vAO = clamp(curvature / (stdDev * 0.1 + 1.0), 0.0, 1.0);
+
                 gl_Position = projectionMatrix * modelViewMatrix * vec4(displacedPosition, 1.0);
             }
         `;
@@ -1281,9 +1332,19 @@ export class DEMTileRenderer extends BaseRenderer {
             uniform float contourOpacity;
             uniform float contourWidth;
             uniform float contourMajorWidth;
-            uniform float clippingValues[6]; // minX, minY, minZ, maxX, maxY, maxZ (normalized 0-1)
+            uniform float clippingValues[6];
             uniform float dataYMin;
             uniform float dataYMax;
+
+            // Shading
+            uniform int shadingModel;
+            uniform float uAmbient;
+            uniform float uDiffuseIntensity;
+            uniform float uSpecularIntensity;
+            uniform float uShininess;
+            uniform float uAoIntensity;
+            uniform float uLightAzimuth;
+            uniform float uLightElevation;
 
             varying vec2 vUv;
             varying float vElevation;
@@ -1291,14 +1352,17 @@ export class DEMTileRenderer extends BaseRenderer {
             varying float vElevGrad;
             varying vec3 vNormal;
             varying vec3 vWorldPosition;
+            varying float vAO;
+
+            vec3 dirFromAzEl(float az, float el) {
+                float a = radians(az);
+                float e = radians(el);
+                return normalize(vec3(sin(a)*cos(e), sin(e), cos(a)*cos(e)));
+            }
 
             void main() {
-                // Geographic clipping (same normalized space as volume renderer)
-                // vUv.x = uv.x + 0.25, which equals (lon+180)/360 — already in clipping space
                 float clipX = fract(vUv.x);
-                // vUv.y is in texture space (dataYMin..dataYMax); map back to geographic 0-1
                 float clipY = (vUv.y - dataYMin) / (dataYMax - dataYMin);
-                // Handle wrap-around: if clipping crosses antimeridian (min > max), invert the test
                 if (clippingValues[0] <= clippingValues[3]) {
                     if (clipX < clippingValues[0] || clipX > clippingValues[3]) discard;
                 } else {
@@ -1306,32 +1370,44 @@ export class DEMTileRenderer extends BaseRenderer {
                 }
                 if (clipY < clippingValues[1] || clipY > clippingValues[4]) discard;
 
-                // Per-fragment elevation sampling for high-res color
                 float fragElevation = texture2D(displacementMap, vUv).r;
                 float minZ = (normMin != 0.0 || normMax != 0.0) ? normMin : mean - (stdDev_mult * stdDev);
                 float maxZ = (normMin != 0.0 || normMax != 0.0) ? normMax : mean + (stdDev_mult * stdDev);
 
-                // Handle NaN (out-of-bounds tiles filled with NaN):
-                // NaN != NaN is true in GLSL, use this to detect and fallback
                 bool hasData = (fragElevation == fragElevation);
                 float safeElev = hasData ? fragElevation : 0.0;
                 float fragClamped = clamp(safeElev, minZ, maxZ);
                 float fragNorm = (fragClamped - minZ) / (maxZ - minZ);
 
-                // Color from gradient ramp at per-fragment resolution
                 vec4 color = texture2D(rampTexture, vec2(fragNorm, 0.5));
 
-                // Diffuse lighting using per-vertex normals (still tessellation-limited)
-                vec3 n = normalize(vNormal);
-                vec3 lightDir = normalize(vec3(0.3, 1.0, 0.5));
-                float diffuse = max(dot(n, lightDir), 0.0);
-                float lighting = 0.82 + 0.18 * diffuse;
-                color.rgb *= lighting;
+                // Lighting
+                if (shadingModel != 3) {
+                    vec3 N = normalize(vNormal);
+                    vec3 lightDir;
+                    if (shadingModel == 0) {
+                        lightDir = normalize(cameraPosition - vWorldPosition);
+                    } else {
+                        lightDir = dirFromAzEl(uLightAzimuth, uLightElevation);
+                    }
+                    float diff = max(dot(N, lightDir), 0.0);
+                    float lighting = uAmbient + diff * uDiffuseIntensity;
+
+                    if (shadingModel == 2) {
+                        vec3 viewDir = normalize(cameraPosition - vWorldPosition);
+                        vec3 halfVec = normalize(lightDir + viewDir);
+                        float spec = pow(max(dot(N, halfVec), 0.0), uShininess);
+                        lighting += spec * uSpecularIntensity;
+                    }
+
+                    float ao = 1.0 - vAO * uAoIntensity;
+                    lighting *= ao;
+                    color.rgb *= clamp(lighting, 0.0, 1.5);
+                }
 
                 // Contour lines using per-fragment elevation
                 if (contourEnabled > 0.5) {
                     float elev = fragElevation;
-                    // Compute gradient from texture neighbors for sharp contours
                     vec2 texelSize = 1.0 / displacementMapSize;
                     float elevL = texture2D(displacementMap, vUv - vec2(texelSize.x, 0.0)).r;
                     float elevR = texture2D(displacementMap, vUv + vec2(texelSize.x, 0.0)).r;
@@ -1371,51 +1447,39 @@ export class DEMTileRenderer extends BaseRenderer {
 
             varying vec2 vUv;
             varying float vElevation;
-            varying float vRawElevation;  // Raw elevation in meters for land/water detection
-            varying float vElevGrad;      // Elevation gradient magnitude for contour anti-aliasing
+            varying float vRawElevation;
+            varying float vElevGrad;
             varying vec3 vNormal;
             varying vec3 vPosition;
-            varying vec3 vWorldPosition;  // World position for viewport clipping
+            varying vec3 vWorldPosition;
+            varying float vAO;
 
             void main() {
                 vUv = uv;
 
-                // Sample elevation from displacement map
                 vec2 texCoord = uv;
                 float elevation = texture2D(displacementMap, texCoord).r;
-
-                // Store raw elevation for land/water detection (positive = land, negative = water)
                 vRawElevation = elevation;
 
-                // Clamp to statistical range
                 float minZ = (normMin != 0.0 || normMax != 0.0) ? normMin : mean - (stdDev_mult * stdDev);
                 float maxZ = (normMin != 0.0 || normMax != 0.0) ? normMax : mean + (stdDev_mult * stdDev);
                 float clampedElevation = clamp(elevation, minZ, maxZ);
-
-                // Apply vertical scaling
                 float displacement = clampedElevation * rescaleY;
-
-                // Normalize elevation for color mapping
                 vElevation = (clampedElevation - minZ) / (maxZ - minZ);
 
-                // Calculate displaced position
                 vec3 displacedPosition = position;
                 displacedPosition.z = displacement;
-
                 vPosition = displacedPosition;
 
-                // Calculate world position for viewport clipping
                 vec4 worldPos = modelMatrix * vec4(displacedPosition, 1.0);
                 vWorldPosition = worldPos.xyz;
 
-                // Calculate normal from neighboring samples
                 float texelSize = 1.0 / planeSize;
-                float left = texture2D(displacementMap, texCoord - vec2(texelSize, 0.0)).r;
+                float left  = texture2D(displacementMap, texCoord - vec2(texelSize, 0.0)).r;
                 float right = texture2D(displacementMap, texCoord + vec2(texelSize, 0.0)).r;
-                float up = texture2D(displacementMap, texCoord - vec2(0.0, texelSize)).r;
-                float down = texture2D(displacementMap, texCoord + vec2(0.0, texelSize)).r;
+                float up    = texture2D(displacementMap, texCoord - vec2(0.0, texelSize)).r;
+                float down  = texture2D(displacementMap, texCoord + vec2(0.0, texelSize)).r;
 
-                // Elevation gradient for contour anti-aliasing (replaces fwidth in fragment)
                 vElevGrad = abs(right - left) + abs(down - up);
 
                 vec3 normal = normalize(vec3(
@@ -1424,6 +1488,11 @@ export class DEMTileRenderer extends BaseRenderer {
                     (up - down) * rescaleY
                 ));
                 vNormal = normalMatrix * normal;
+
+                // Heightmap AO: Laplacian curvature (positive in valleys)
+                float neighborAvg = (left + right + up + down) * 0.25;
+                float curvature = neighborAvg - elevation;
+                vAO = clamp(curvature / (stdDev * 0.1 + 1.0), 0.0, 1.0);
 
                 gl_Position = projectionMatrix * modelViewMatrix * vec4(displacedPosition, 1.0);
             }
@@ -1435,9 +1504,6 @@ export class DEMTileRenderer extends BaseRenderer {
      * @private
      */
     _getFragmentShader() {
-        // Elevation gradient (vElevGrad) is computed in vertex shader from
-        // neighboring texel samples, avoiding dFdx/dFdy/fwidth which cause
-        // Three.js to inject #extension GL_OES_standard_derivatives (breaks ESSL3)
         return `
             uniform sampler2D rampTexture;
             uniform float opacity;
@@ -1447,8 +1513,6 @@ export class DEMTileRenderer extends BaseRenderer {
             uniform float viewportClipEnabled;
             uniform vec2 viewportClipMin;
             uniform vec2 viewportClipMax;
-
-            // Contour line uniforms
             uniform float contourEnabled;
             uniform float contourInterval;
             uniform float contourMajorInterval;
@@ -1456,7 +1520,17 @@ export class DEMTileRenderer extends BaseRenderer {
             uniform float contourOpacity;
             uniform float contourWidth;
             uniform float contourMajorWidth;
-            uniform float clippingValues[6]; // minX, minY, minZ, maxX, maxY, maxZ (normalized 0-1)
+            uniform float clippingValues[6];
+
+            // Shading
+            uniform int shadingModel; // 0=headlamp 1=lambert 2=blinn-phong 3=flat
+            uniform float uAmbient;
+            uniform float uDiffuseIntensity;
+            uniform float uSpecularIntensity;
+            uniform float uShininess;
+            uniform float uAoIntensity;
+            uniform float uLightAzimuth;
+            uniform float uLightElevation;
 
             varying vec2 vUv;
             varying float vElevation;
@@ -1465,56 +1539,71 @@ export class DEMTileRenderer extends BaseRenderer {
             varying vec3 vNormal;
             varying vec3 vPosition;
             varying vec3 vWorldPosition;
+            varying float vAO;
+
+            vec3 dirFromAzEl(float az, float el) {
+                float a = radians(az);
+                float e = radians(el);
+                return normalize(vec3(sin(a)*cos(e), sin(e), cos(a)*cos(e)));
+            }
 
             void main() {
-                // Geographic clipping (same normalized space as volume renderer)
                 if (vUv.x < clippingValues[0] || vUv.x > clippingValues[3] ||
                     vUv.y < clippingValues[1] || vUv.y > clippingValues[4]) discard;
 
-                // Viewport clipping (in world coordinates)
                 if (viewportClipEnabled > 0.5) {
                     if (vWorldPosition.x < viewportClipMin.x || vWorldPosition.x > viewportClipMax.x) discard;
                     if (vWorldPosition.z < viewportClipMin.y || vWorldPosition.z > viewportClipMax.y) discard;
                 }
 
-                // Curtain clipping
                 if (clipSide < 0.0 && vPosition.x > clipThreshold * 1024.0 - 512.0) discard;
                 if (clipSide > 0.0 && vPosition.x < clipThreshold * 1024.0 - 512.0) discard;
 
                 vec4 color;
-
                 if (debugLandWater > 0.5) {
-                    // Debug mode: Land (elevation > 0) in red/orange, Water in blue
                     if (vRawElevation > 0.0) {
-                        // Land: red to yellow based on elevation
                         float landIntensity = clamp(vRawElevation / 3000.0, 0.0, 1.0);
                         color = vec4(1.0, landIntensity * 0.7, 0.0, 1.0);
                     } else {
-                        // Water: dark blue to light blue based on depth
                         float waterDepth = clamp(-vRawElevation / 5000.0, 0.0, 1.0);
                         color = vec4(0.0, 0.3 + (1.0 - waterDepth) * 0.4, 0.7 + (1.0 - waterDepth) * 0.3, 1.0);
                     }
                 } else {
-                    // Normal mode: use gradient ramp
                     color = texture2D(rampTexture, vec2(vElevation, 0.5));
                 }
 
-                // Simple lighting
-                vec3 lightDir = normalize(vec3(0.5, 1.0, 0.3));
-                float diffuse = max(dot(normalize(vNormal), lightDir), 0.0);
-                float ambient = 0.3;
-                float lighting = ambient + diffuse * 0.7;
+                // Lighting
+                if (shadingModel != 3) { // not Flat
+                    vec3 N = normalize(vNormal);
+                    vec3 lightDir;
+                    if (shadingModel == 0) {
+                        lightDir = normalize(cameraPosition - vWorldPosition);
+                    } else {
+                        lightDir = dirFromAzEl(uLightAzimuth, uLightElevation);
+                    }
+                    float diff = max(dot(N, lightDir), 0.0);
+                    float lighting = uAmbient + diff * uDiffuseIntensity;
 
-                color.rgb *= lighting;
+                    if (shadingModel == 2) {
+                        vec3 viewDir = normalize(cameraPosition - vWorldPosition);
+                        vec3 halfVec = normalize(lightDir + viewDir);
+                        float spec = pow(max(dot(N, halfVec), 0.0), uShininess);
+                        lighting += spec * uSpecularIntensity;
+                    }
 
-                // Contour lines (anti-aliased via vertex-computed elevation gradient)
+                    // Heightmap AO
+                    float ao = 1.0 - vAO * uAoIntensity;
+                    lighting *= ao;
+
+                    color.rgb *= clamp(lighting, 0.0, 1.5);
+                }
+
+                // Contour lines
                 if (contourEnabled > 0.5) {
                     float elev = vRawElevation;
                     float dElev = vElevGrad;
-                    // Minor contours
                     float minorDist = abs(mod(elev + contourInterval * 0.5, contourInterval) - contourInterval * 0.5);
                     float minorLine = 1.0 - smoothstep(0.0, dElev * contourWidth, minorDist);
-                    // Major contours
                     float majorDist = abs(mod(elev + contourMajorInterval * 0.5, contourMajorInterval) - contourMajorInterval * 0.5);
                     float majorLine = 1.0 - smoothstep(0.0, dElev * contourMajorWidth, majorDist);
                     float contourMask = max(minorLine * 0.5, majorLine);
@@ -1566,6 +1655,7 @@ export class DEMTileRenderer extends BaseRenderer {
             out vec3 vNormal;
             out vec3 vPosition;
             out vec3 vWorldPosition;
+            out float vAO;
 
             float sampleAtlas(vec2 mosaic) {
                 int gx = int(floor(mosaic.x / tileSize)) - int(tileOrigin.x);
@@ -1641,13 +1731,18 @@ export class DEMTileRenderer extends BaseRenderer {
                 ));
                 vNormal = normalMatrix * normal;
 
+                // Heightmap AO: Laplacian curvature (positive in valleys)
+                float neighborAvg = (left + right + up + down) * 0.25;
+                float curvature = neighborAvg - elevation;
+                vAO = clamp(curvature / (stdDev * 0.1 + 1.0), 0.0, 1.0);
+
                 gl_Position = projectionMatrix * modelViewMatrix * vec4(displacedPosition, 1.0);
             }
         `;
     }
 
     /**
-     * Atlas fragment shader — identical to CPU-path fragment but in GLSL 300 es
+     * Atlas fragment shader — GLSL 300 es with full shading model support.
      * (in/out, texture(), explicit output variable).
      * @private
      */
@@ -1672,6 +1767,16 @@ export class DEMTileRenderer extends BaseRenderer {
             uniform float contourMajorWidth;
             uniform float clippingValues[6];
 
+            // Shading
+            uniform int shadingModel;
+            uniform float uAmbient;
+            uniform float uDiffuseIntensity;
+            uniform float uSpecularIntensity;
+            uniform float uShininess;
+            uniform float uAoIntensity;
+            uniform float uLightAzimuth;
+            uniform float uLightElevation;
+
             in vec2 vUv;
             in float vElevation;
             in float vRawElevation;
@@ -1679,21 +1784,25 @@ export class DEMTileRenderer extends BaseRenderer {
             in vec3 vNormal;
             in vec3 vPosition;
             in vec3 vWorldPosition;
+            in float vAO;
 
             layout(location = 0) out vec4 fragColor;
 
+            vec3 dirFromAzEl(float az, float el) {
+                float a = radians(az);
+                float e = radians(el);
+                return normalize(vec3(sin(a)*cos(e), sin(e), cos(a)*cos(e)));
+            }
+
             void main() {
-                // Geographic clipping
                 if (vUv.x < clippingValues[0] || vUv.x > clippingValues[3] ||
                     vUv.y < clippingValues[1] || vUv.y > clippingValues[4]) discard;
 
-                // Viewport clipping
                 if (viewportClipEnabled > 0.5) {
                     if (vWorldPosition.x < viewportClipMin.x || vWorldPosition.x > viewportClipMax.x) discard;
                     if (vWorldPosition.z < viewportClipMin.y || vWorldPosition.z > viewportClipMax.y) discard;
                 }
 
-                // Curtain clipping
                 if (clipSide < 0.0 && vPosition.x > clipThreshold * 1024.0 - 512.0) discard;
                 if (clipSide > 0.0 && vPosition.x < clipThreshold * 1024.0 - 512.0) discard;
 
@@ -1711,11 +1820,28 @@ export class DEMTileRenderer extends BaseRenderer {
                 }
 
                 // Lighting
-                vec3 lightDir = normalize(vec3(0.5, 1.0, 0.3));
-                float diffuse = max(dot(normalize(vNormal), lightDir), 0.0);
-                float ambient = 0.3;
-                float lighting = ambient + diffuse * 0.7;
-                color.rgb *= lighting;
+                if (shadingModel != 3) {
+                    vec3 N = normalize(vNormal);
+                    vec3 lightDir;
+                    if (shadingModel == 0) {
+                        lightDir = normalize(cameraPosition - vWorldPosition);
+                    } else {
+                        lightDir = dirFromAzEl(uLightAzimuth, uLightElevation);
+                    }
+                    float diff = max(dot(N, lightDir), 0.0);
+                    float lighting = uAmbient + diff * uDiffuseIntensity;
+
+                    if (shadingModel == 2) {
+                        vec3 viewDir = normalize(cameraPosition - vWorldPosition);
+                        vec3 halfVec = normalize(lightDir + viewDir);
+                        float spec = pow(max(dot(N, halfVec), 0.0), uShininess);
+                        lighting += spec * uSpecularIntensity;
+                    }
+
+                    float ao = 1.0 - vAO * uAoIntensity;
+                    lighting *= ao;
+                    color.rgb *= clamp(lighting, 0.0, 1.5);
+                }
 
                 // Contour lines
                 if (contourEnabled > 0.5) {
@@ -1874,6 +2000,54 @@ export class DEMTileRenderer extends BaseRenderer {
         if (this.sphereMaterial) {
             this.sphereMaterial.uniforms.opacity.value = value;
         }
+    }
+
+    /**
+     * Set a shading uniform across all materials (planar CPU, atlas, spherical).
+     * @param {string} name - Uniform name (e.g. 'shadingModel')
+     * @param {*} value
+     */
+    _setShadingUniform(name, value) {
+        const mats = [this.planeMaterial, this._cpuMaterial, this._atlasMaterial, this.sphereMaterial];
+        for (const m of mats) {
+            if (m && m.uniforms[name]) m.uniforms[name].value = value;
+        }
+    }
+
+    setShadingModel(mode) {
+        const map = { headlamp: 0, lambert: 1, 'blinn-phong': 2, flat: 3 };
+        const v = typeof mode === 'string' ? (map[mode] ?? 0) : mode;
+        this.settings.shadingModel = v;
+        this._setShadingUniform('shadingModel', v);
+    }
+
+    setAmbient(v) {
+        this.settings.ambient = v;
+        this._setShadingUniform('uAmbient', v);
+    }
+    setDiffuseIntensity(v) {
+        this.settings.diffuseIntensity = v;
+        this._setShadingUniform('uDiffuseIntensity', v);
+    }
+    setSpecularIntensity(v) {
+        this.settings.specularIntensity = v;
+        this._setShadingUniform('uSpecularIntensity', v);
+    }
+    setShininess(v) {
+        this.settings.shininess = v;
+        this._setShadingUniform('uShininess', v);
+    }
+    setAoIntensity(v) {
+        this.settings.aoIntensity = v;
+        this._setShadingUniform('uAoIntensity', v);
+    }
+    setLightAzimuth(v) {
+        this.settings.lightAzimuth = v;
+        this._setShadingUniform('uLightAzimuth', v);
+    }
+    setLightElevation(v) {
+        this.settings.lightElevation = v;
+        this._setShadingUniform('uLightElevation', v);
     }
 
     /**

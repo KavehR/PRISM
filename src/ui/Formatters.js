@@ -19,6 +19,7 @@ export const FORMATTERS = {
     km: (v) => v.toFixed(0) + ' km',
     m: (v) => v.toFixed(1) + ' m',
     '%': (v) => (v * 100).toFixed(0) + '%',
+    deg: (v) => Math.round(v) + '\u00b0',
 };
 
 /**

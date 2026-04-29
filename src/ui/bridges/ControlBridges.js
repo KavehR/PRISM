@@ -48,6 +48,30 @@ export function createDEMBridge(app, datasetId) {
                         dem.setElevationExaggeration(value);
                     }
                     break;
+                case 'shading_model':
+                    if (dem.setShadingModel) dem.setShadingModel(value);
+                    break;
+                case 'ambient':
+                    if (dem.setAmbient) dem.setAmbient(value);
+                    break;
+                case 'diffuse_intensity':
+                    if (dem.setDiffuseIntensity) dem.setDiffuseIntensity(value);
+                    break;
+                case 'specular_intensity':
+                    if (dem.setSpecularIntensity) dem.setSpecularIntensity(value);
+                    break;
+                case 'shininess':
+                    if (dem.setShininess) dem.setShininess(value);
+                    break;
+                case 'ao_intensity':
+                    if (dem.setAoIntensity) dem.setAoIntensity(value);
+                    break;
+                case 'light_azimuth':
+                    if (dem.setLightAzimuth) dem.setLightAzimuth(value);
+                    break;
+                case 'light_elevation':
+                    if (dem.setLightElevation) dem.setLightElevation(value);
+                    break;
                 case 'color_ramp':
                     if (typeof app.loadGradientForDEM === 'function') {
                         app.loadGradientForDEM(dem);
