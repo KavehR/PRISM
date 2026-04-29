@@ -687,7 +687,13 @@ export class DEMTileRenderer extends BaseRenderer {
      */
     _updateSnapshotResolution(newSize) {
         const now = performance.now();
-        if (now - this._lastResolutionChangeTime < 500) return;
+        // Hysteresis: skip rapid shrink to prevent oscillation.
+        // GROWING is always allowed — the viewport expanded and needs more
+        // tiles immediately.  Without this bypass, the settle render after
+        // zoom-out hits the 500ms gate and planeSize stays permanently small
+        // (no further renderTiles is triggered once the viewport is stable).
+        const isGrowing = newSize > this.planeSize;
+        if (!isGrowing && now - this._lastResolutionChangeTime < 500) return;
         this._lastResolutionChangeTime = now;
 
         const oldSize = this.planeSize;
