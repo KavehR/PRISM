@@ -659,25 +659,14 @@ export class DEMTileRenderer extends BaseRenderer {
         if (this.projection === 'spherical') {
             return this._computeGlobePlaneSize(this._globeZoom ?? this.getBestGlobeZoom());
         }
-        // Hard cap: 4096^2 × 4 = 64 MB per Float32 buffer.  The CPU path
-        // allocates 3 buffers (snapshot + assembled + DataTexture) → ~200 MB.
-        // At 8192 that triples to 750 MB → RangeError: Array buffer allocation
-        // failed, crashing the WebGL context.  The GPU atlas path doesn't
-        // benefit from larger planeSizes (it samples per-tile, not from the
-        // assembled texture), so 4096 is safe for both paths.
-        const MAX_PLANE = 4096;
-
-        // When zoom is user-locked, planeSize covers the viewport at the
-        // CURRENT zoom (which _syncDEM may have clamped below _userZoom).
-        // Pure computation — must NOT change this.zoom (the offset, tile
-        // range, and mosaic coordinates all depend on it).
-        if (this._userZoom != null && this._currentViewportRange) {
-            const mosaicSize = this.tileSize * (1 << this.zoom);
-            const needed = Math.ceil((this._currentViewportRange.lon / 360) * mosaicSize);
-            const po2 = Math.pow(2, Math.ceil(Math.log2(Math.max(256, needed))));
-            return Math.min(po2, MAX_PLANE, this._maxTextureSize || 4096);
-        }
-        return Math.min(2048, MAX_PLANE, this._maxTextureSize || 4096);
+        // Planar: fixed 2048.  Data Resolution (tile zoom) and planeSize
+        // (texture resolution) are decoupled — zoom controls tile quality,
+        // planeSize controls display resolution.  Keeping planeSize constant
+        // eliminates geometry rebuilds, OOM risks, and small-patch bugs that
+        // plagued the previous viewport-dependent sizing.  Higher-zoom tiles
+        // are downsampled into the fixed texture when they exceed its
+        // resolution — same visual quality as auto-zoom at the matching level.
+        return Math.min(DEFAULT_PLANE_SIZE, this._maxTextureSize || 4096);
     }
 
     /**
@@ -687,13 +676,9 @@ export class DEMTileRenderer extends BaseRenderer {
      */
     _updateSnapshotResolution(newSize) {
         const now = performance.now();
-        // Hysteresis: skip rapid shrink to prevent oscillation.
-        // GROWING is always allowed — the viewport expanded and needs more
-        // tiles immediately.  Without this bypass, the settle render after
-        // zoom-out hits the 500ms gate and planeSize stays permanently small
-        // (no further renderTiles is triggered once the viewport is stable).
-        const isGrowing = newSize > this.planeSize;
-        if (!isGrowing && now - this._lastResolutionChangeTime < 500) return;
+        // With decoupled planeSize (fixed by _computeOptimalSnapshotSize),
+        // this is only called on Planar Detail changes or init — no
+        // hysteresis needed since it doesn't fluctuate during zoom.
         this._lastResolutionChangeTime = now;
 
         const oldSize = this.planeSize;

@@ -171,15 +171,12 @@ export class LayerSync {
     ) {
         if (!dem?.planeMesh || !dem.metadata) return;
 
-        // Auto-adjust zoom — follow viewport's max coverage so finer tiles
-        // stream as the user zooms in. When the user locked a specific zoom
-        // via Data Resolution, clamp it to the highest level whose planeSize
-        // fits within 4096 for this viewport width (prevents small-patch bug
-        // where the plane can't cover the viewport at high zoom + wide FOV).
-        const effectiveZoom =
-            dem._userZoom != null
-                ? dem.getMaxZoomForPlane(viewportLonRange, dem._userZoom)
-                : dem.getMaxZoomForCoverage(viewportLonRange);
+        // Auto-adjust zoom — highest zoom whose planeSize covers the
+        // viewport.  When the user locked a zoom via Data Resolution,
+        // clamp it to that ceiling (a preference, not an obligation —
+        // the plane must always cover the viewport to avoid blank edges).
+        const maxCoverage = dem.getMaxZoomForCoverage(viewportLonRange);
+        const effectiveZoom = dem._userZoom != null ? Math.min(dem._userZoom, maxCoverage) : maxCoverage;
         const zoomChanged = effectiveZoom !== dem.zoom;
         if (zoomChanged) {
             dem._lastResolutionChangeTime = 0;
