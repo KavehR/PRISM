@@ -698,71 +698,78 @@ export class DEMTileRenderer extends BaseRenderer {
 
         const oldSize = this.planeSize;
 
-        // Guard against OOM: if the allocation would exceed ~64 MB, halve until it fits.
+        // Guard against OOM: allocate the buffer directly; halve on failure.
         let safeSize = newSize;
+        let newBuffer = null;
         while (safeSize > 256) {
             try {
-                const test = new Float32Array(safeSize * safeSize);
-                // eslint-disable-next-line no-unused-vars
-                void test; // allocation succeeded
+                newBuffer = new Float32Array(safeSize * safeSize);
                 break;
             } catch {
                 log.warn(`Float32Array(${safeSize}×${safeSize}) OOM — halving to ${safeSize >> 1}`);
                 safeSize >>= 1;
             }
         }
+        if (!newBuffer) newBuffer = new Float32Array(safeSize * safeSize);
         if (safeSize !== newSize) {
             log.warn(`planeSize clamped ${newSize} → ${safeSize} to avoid OOM`);
         }
 
         this.planeSize = safeSize;
+        this.snapshotRawData = newBuffer;
 
-        // Recreate raw data buffer
-        this.snapshotRawData = new Float32Array(safeSize * safeSize);
+        // Fast path: when tessellation (segment count) hasn't changed, skip
+        // the expensive geometry disposal + recreation (4.2M-vertex rebuild)
+        // and just rescale the existing mesh.  Only the texture extent changes.
+        const segments = this._planarSegments ?? safeSize - 1;
+        const oldSegments = this.planeGeometry ? (this.planeGeometry.parameters?.widthSegments ?? oldSize - 1) : -1;
+        const canRescale = this.planeMesh && segments === oldSegments;
 
-        // Recreate geometry, preserving world-space transform
-        const savedTransform = this.planeMesh
-            ? {
-                  position: this.planeMesh.position.clone(),
-                  scale: this.planeMesh.scale.clone(),
-                  rotation: this.planeMesh.rotation.clone(),
-                  visible: this.planeMesh.visible,
-              }
-            : null;
-
-        if (this.planeMesh) {
-            this.root.remove(this.planeMesh);
-            this._disposePlaneGeometry();
-        }
-
-        this._createPlaneGeometry();
-
-        this.planeMesh = this._createPlaneMesh();
-        this.planeMesh.name = 'dem-plane';
-
-        if (savedTransform) {
-            // Restore position and rotation from old mesh
-            this.planeMesh.position.copy(savedTransform.position);
-            this.planeMesh.rotation.copy(savedTransform.rotation);
-            // Respect current projection — don't restore stale visibility from planar mode
-            this.planeMesh.visible = this._datasetVisible && this.projection === 'planar';
-            // Adjust horizontal: world_size = old_planeSize * old_scale = new_planeSize * new_scale.
-            // Vertical scale.z is pinned to 1.0 — rescaleY already encodes
-            // metres→world-Y, so any stale saved scale.z would silently break
-            // the depth-glue invariant on reload.
-            const ratio = oldSize / newSize;
-            this.planeMesh.scale.set(savedTransform.scale.x * ratio, savedTransform.scale.y * ratio, 1.0);
+        if (canRescale) {
+            const ratio = oldSize / safeSize;
+            this.planeMesh.scale.x *= ratio;
+            this.planeMesh.scale.y *= ratio;
+            log.info(`Snapshot resolution rescaled: ${oldSize} -> ${safeSize} (geometry reused)`);
         } else {
-            this.planeMesh.rotation.x = -Math.PI / 2;
-            if (this.coordinateScale !== 1.0) {
-                const scaleFactor = this.coordinateScale * (DEFAULT_PLANE_SIZE / newSize);
-                this.planeMesh.scale.set(scaleFactor, scaleFactor, 1.0);
-            }
-            this.planeMesh.visible = this._datasetVisible && this.projection === 'planar';
-        }
+            // Full rebuild — segment count changed or first creation
+            const savedTransform = this.planeMesh
+                ? {
+                      position: this.planeMesh.position.clone(),
+                      scale: this.planeMesh.scale.clone(),
+                      rotation: this.planeMesh.rotation.clone(),
+                      visible: this.planeMesh.visible,
+                  }
+                : null;
 
-        this.planeMesh.frustumCulled = false;
-        this.addToScene(this.planeMesh);
+            if (this.planeMesh) {
+                this.root.remove(this.planeMesh);
+                this._disposePlaneGeometry();
+            }
+
+            this._createPlaneGeometry();
+
+            this.planeMesh = this._createPlaneMesh();
+            this.planeMesh.name = 'dem-plane';
+
+            if (savedTransform) {
+                this.planeMesh.position.copy(savedTransform.position);
+                this.planeMesh.rotation.copy(savedTransform.rotation);
+                this.planeMesh.visible = this._datasetVisible && this.projection === 'planar';
+                const ratio = oldSize / safeSize;
+                this.planeMesh.scale.set(savedTransform.scale.x * ratio, savedTransform.scale.y * ratio, 1.0);
+            } else {
+                this.planeMesh.rotation.x = -Math.PI / 2;
+                if (this.coordinateScale !== 1.0) {
+                    const scaleFactor = this.coordinateScale * (DEFAULT_PLANE_SIZE / safeSize);
+                    this.planeMesh.scale.set(scaleFactor, scaleFactor, 1.0);
+                }
+                this.planeMesh.visible = this._datasetVisible && this.projection === 'planar';
+            }
+
+            this.planeMesh.frustumCulled = false;
+            this.addToScene(this.planeMesh);
+            log.info(`Snapshot resolution changed: ${oldSize} -> ${safeSize} (geometry rebuilt)`);
+        }
 
         // Keep the old displacement texture alive on the material so the mesh
         // shows stale-but-visible terrain while new tiles load asynchronously.
