@@ -1397,16 +1397,18 @@ export class DEMTileRenderer extends BaseRenderer {
 
                     if (shadingModel == 0) {
                         diff = vSlopeFactor;
-                    } else {
+                    } else if (shadingModel == 1) {
                         vec3 N = normalize(vNormal);
                         vec3 localLight = dirFromAzEl(uLightAzimuth, uLightElevation);
                         vec3 lightView = normalize(mat3(modelViewMatrix) * localLight);
                         diff = max(dot(N, lightView), 0.0);
-                        if (shadingModel == 2) {
-                            vec3 viewDir = normalize(-vViewPosition);
-                            vec3 halfVec = normalize(lightView + viewDir);
-                            specTerm = pow(max(dot(N, halfVec), 0.0), uShininess) * uSpecularIntensity;
-                        }
+                    } else {
+                        // Blinn-Phong: camera-relative point light for sphere
+                        vec3 N = normalize(vNormal);
+                        vec3 viewDir = normalize(-vViewPosition);
+                        diff = max(dot(N, viewDir), 0.0);
+                        vec3 halfVec = normalize(viewDir + viewDir);
+                        specTerm = pow(max(dot(N, halfVec), 0.0), uShininess) * uSpecularIntensity;
                     }
 
                     float ao = 1.0 - vAO * uAoIntensity;
@@ -1521,6 +1523,7 @@ export class DEMTileRenderer extends BaseRenderer {
     _getFragmentShader() {
         return `
             uniform mat4 modelViewMatrix;
+            uniform float planeSize;
             uniform sampler2D rampTexture;
             uniform float opacity;
             uniform float clipThreshold;
@@ -1599,18 +1602,22 @@ export class DEMTileRenderer extends BaseRenderer {
                         // Headlamp: camera-independent slope shading
                         // vSlopeFactor = local normal Y (1.0=flat, <1=slope)
                         diff = vSlopeFactor;
-                    } else {
-                        // Lambert / Blinn-Phong: light in local space (Y=up),
-                        // transformed to view space via modelViewMatrix
+                    } else if (shadingModel == 1) {
+                        // Lambert: directional hillshade
                         vec3 N = normalize(vNormal);
                         vec3 localLight = dirFromAzEl(uLightAzimuth, uLightElevation);
                         vec3 lightView = normalize(mat3(modelViewMatrix) * localLight);
                         diff = max(dot(N, lightView), 0.0);
-                        if (shadingModel == 2) {
-                            vec3 viewDir = normalize(-vViewPosition);
-                            vec3 halfVec = normalize(lightView + viewDir);
-                            specTerm = pow(max(dot(N, halfVec), 0.0), uShininess) * uSpecularIntensity;
-                        }
+                    } else {
+                        // Blinn-Phong: point light for distributed specular
+                        vec3 N = normalize(vNormal);
+                        vec3 localLightPos = dirFromAzEl(uLightAzimuth, uLightElevation) * planeSize * 0.3;
+                        vec3 localLightDir = normalize(localLightPos - vPosition);
+                        vec3 lightView = normalize(mat3(modelViewMatrix) * localLightDir);
+                        diff = max(dot(N, lightView), 0.0);
+                        vec3 viewDir = normalize(-vViewPosition);
+                        vec3 halfVec = normalize(lightView + viewDir);
+                        specTerm = pow(max(dot(N, halfVec), 0.0), uShininess) * uSpecularIntensity;
                     }
 
                     float ao = 1.0 - vAO * uAoIntensity;
@@ -1775,6 +1782,7 @@ export class DEMTileRenderer extends BaseRenderer {
             precision highp float;
 
             uniform mat4 modelViewMatrix;
+            uniform float planeSize;
             uniform sampler2D rampTexture;
             uniform float opacity;
             uniform float clipThreshold;
@@ -1853,16 +1861,20 @@ export class DEMTileRenderer extends BaseRenderer {
 
                     if (shadingModel == 0) {
                         diff = vSlopeFactor;
-                    } else {
+                    } else if (shadingModel == 1) {
                         vec3 N = normalize(vNormal);
                         vec3 localLight = dirFromAzEl(uLightAzimuth, uLightElevation);
                         vec3 lightView = normalize(mat3(modelViewMatrix) * localLight);
                         diff = max(dot(N, lightView), 0.0);
-                        if (shadingModel == 2) {
-                            vec3 viewDir = normalize(-vViewPosition);
-                            vec3 halfVec = normalize(lightView + viewDir);
-                            specTerm = pow(max(dot(N, halfVec), 0.0), uShininess) * uSpecularIntensity;
-                        }
+                    } else {
+                        vec3 N = normalize(vNormal);
+                        vec3 localLightPos = dirFromAzEl(uLightAzimuth, uLightElevation) * planeSize * 0.3;
+                        vec3 localLightDir = normalize(localLightPos - vPosition);
+                        vec3 lightView = normalize(mat3(modelViewMatrix) * localLightDir);
+                        diff = max(dot(N, lightView), 0.0);
+                        vec3 viewDir = normalize(-vViewPosition);
+                        vec3 halfVec = normalize(lightView + viewDir);
+                        specTerm = pow(max(dot(N, halfVec), 0.0), uShininess) * uSpecularIntensity;
                     }
 
                     float ao = 1.0 - vAO * uAoIntensity;
