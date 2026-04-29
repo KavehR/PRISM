@@ -667,15 +667,26 @@ export class DEMTileRenderer extends BaseRenderer {
         // assembled texture), so 4096 is safe for both paths.
         const MAX_PLANE = 4096;
 
-        // When zoom is user-locked, planeSize must cover the viewport at that
-        // zoom level. At z8 with tileSize=256: mosaicSize=65536. To cover 45°
-        // of viewport: planeSize = ceil(45/360 * 65536) = 8192. Clamped to
-        // MAX_PLANE so we never OOM.
+        // When zoom is user-locked, planeSize must cover the viewport.
+        // If the user's zoom needs more pixels than MAX_PLANE, step down to
+        // the highest zoom that fits — the user's preference is a ceiling,
+        // not an obligation.  Without this, zooming out at a high locked zoom
+        // leaves tiles in a small central patch (planeSize covers only a
+        // fraction of the mosaic, so the mesh doesn't fill the viewport).
         if (this._userZoom != null && this._currentViewportRange) {
-            const mosaicSize = this.tileSize * (1 << this._userZoom);
-            const needed = Math.ceil((this._currentViewportRange.lon / 360) * mosaicSize);
-            const po2 = Math.pow(2, Math.ceil(Math.log2(Math.max(256, needed))));
-            return Math.min(po2, MAX_PLANE, this._maxTextureSize || 4096);
+            const lonRange = this._currentViewportRange.lon;
+            for (let z = this._userZoom; z >= 0; z--) {
+                const mosaicSize = this.tileSize * (1 << z);
+                const needed = Math.ceil((lonRange / 360) * mosaicSize);
+                const po2 = Math.pow(2, Math.ceil(Math.log2(Math.max(256, needed))));
+                if (po2 <= MAX_PLANE) {
+                    if (z !== this.zoom) this.zoom = z;
+                    return Math.min(po2, this._maxTextureSize || 4096);
+                }
+            }
+            // Even z0 can't fit (shouldn't happen) — use MAX_PLANE
+            this.zoom = 0;
+            return MAX_PLANE;
         }
         return Math.min(2048, MAX_PLANE, this._maxTextureSize || 4096);
     }
