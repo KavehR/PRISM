@@ -1686,7 +1686,7 @@ export class DEMTileRenderer extends BaseRenderer {
                     } else {
                         // Blinn-Phong: point light with Schlick Fresnel
                         vec3 N = normalize(vNormal);
-                        vec3 localLightPos = dirFromAzEl(uLightAzimuth, uLightElevation) * planeSize * 0.3;
+                        vec3 localLightPos = dirFromAzEl(uLightAzimuth, uLightElevation) * 1.0;
                         vec3 localLightDir = normalize(localLightPos - vPosition);
                         vec3 lightView = normalize(mat3(modelViewMatrix) * localLightDir);
                         diff = max(dot(N, lightView), 0.0);
@@ -1948,7 +1948,7 @@ export class DEMTileRenderer extends BaseRenderer {
                     } else {
                         // Blinn-Phong: point light with Schlick Fresnel
                         vec3 N = normalize(vNormal);
-                        vec3 localLightPos = dirFromAzEl(uLightAzimuth, uLightElevation) * planeSize * 0.3;
+                        vec3 localLightPos = dirFromAzEl(uLightAzimuth, uLightElevation) * 1.0;
                         vec3 localLightDir = normalize(localLightPos - vPosition);
                         vec3 lightView = normalize(mat3(modelViewMatrix) * localLightDir);
                         diff = max(dot(N, lightView), 0.0);
