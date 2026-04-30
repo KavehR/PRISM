@@ -803,9 +803,17 @@ export class ViewportManager {
                 if (this.onIdlePrefetch) this.onIdlePrefetch(this._lastPanDx || 0, this._lastPanDy || 0);
             }, 500);
         } else if (isPanning) {
-            // Sub-pixel pan frame: only update volume mesh position (cheap).
+            // Sub-pixel pan frame: reposition ALL layers so DEM, coastlines,
+            // and tracking track the fractional offset every frame.  Without
+            // this, single-axis pan at moveSpeed 0.5 alternates between a
+            // frozen frame and a 1-pixel jump — visible 30 Hz wobble.
+            // getStableGeoCenter() already includes fractional offsets, so
+            // _syncDEM / coastline setViewport produce smooth sub-pixel
+            // interpolation.  Expensive operations (tile re-render) are
+            // guarded by the centerChanged threshold + 500 ms throttle.
             this._wasPanning = true;
             this.updateMeshScale();
+            if (this.onViewportChanged) this.onViewportChanged();
 
             clearTimeout(this._idleTimer);
             this._idleTimer = setTimeout(() => {

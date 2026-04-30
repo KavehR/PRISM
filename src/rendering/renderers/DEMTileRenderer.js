@@ -2809,18 +2809,24 @@ export class DEMTileRenderer extends BaseRenderer {
      *   renders, no position oscillation. Tiles refresh once on settle.
      */
     renderTiles() {
-        this._renderVersion++;
         const now = performance.now();
         const isBurst = now - this._lastRenderRequest < 100;
         this._lastRenderRequest = now;
 
-        // Cancel in-flight main-thread fetches from previous render cycle.
-        if (this._fetchAbort) this._fetchAbort.abort();
-        this._fetchAbort = new AbortController();
-
-        // Route: GPU atlas (planar only) or CPU assembly
-        const doRender = () =>
-            this.useAtlas && this.projection === 'planar' ? this._renderTilesAtlas() : this._renderTilesInternal();
+        // Route: GPU atlas (planar only) or CPU assembly.
+        // Each doRender() execution gets its own render version and abort
+        // controller.  This prevents the 16ms quick-fire and 150ms settle
+        // from racing on the shared assembled buffer: when the settle fires
+        // it bumps the version, so any in-flight quick-fire bails at its
+        // version check after the next await.
+        const doRender = () => {
+            this._renderVersion++;
+            if (this._fetchAbort) this._fetchAbort.abort();
+            this._fetchAbort = new AbortController();
+            return this.useAtlas && this.projection === 'planar'
+                ? this._renderTilesAtlas()
+                : this._renderTilesInternal();
+        };
 
         // Settle timer: fires 150ms after last call (final definitive render)
         clearTimeout(this._settleTimer);
@@ -2853,6 +2859,13 @@ export class DEMTileRenderer extends BaseRenderer {
         // stale tiles from being displayed (fixes Firefox double-draw jump).
         const myVersion = this._renderVersion;
 
+        // Snapshot offset + zoom at the START of this render.  this.offset
+        // mutates across the await boundary (_syncDEM calls centerOnLatLon
+        // every frame), so every computation in this render must use the
+        // frozen values — same pattern as the atlas path.
+        const renderOffset = { x: this.offset.x, y: this.offset.y };
+        const renderZoom = this.zoom;
+
         // Dynamic snapshot resolution based on zoom
         const optimalSize = this._computeOptimalSnapshotSize();
         if (optimalSize !== this.planeSize) {
@@ -2860,8 +2873,8 @@ export class DEMTileRenderer extends BaseRenderer {
         }
 
         const { startX, endX, startY, endY, numTiles } = calculateVisibleTileRange(
-            this.zoom,
-            this.offset,
+            renderZoom,
+            renderOffset,
             this.planeSize,
             this.tileSize
         );
@@ -2972,8 +2985,10 @@ export class DEMTileRenderer extends BaseRenderer {
         // Final version check before committing to texture
         if (myVersion !== this._renderVersion) return;
 
-        // Sample assembled data to snapshot buffer
-        this._sampleToSnapshot();
+        // Sample assembled data to snapshot buffer (using the frozen offset
+        // captured at render start — not the live this.offset which may have
+        // drifted during the await).
+        this._sampleToSnapshot(renderOffset);
 
         // Update displacement texture
         this._updateDisplacementTexture();
@@ -2981,8 +2996,8 @@ export class DEMTileRenderer extends BaseRenderer {
         // Record the offset, zoom, and viewport range at which this render was done.
         // _renderedZoom lets _syncDEM match mesh scale to the displayed texture
         // (prevents squishing old texture at new zoom before tiles settle).
-        this._renderedOffset = { x: this.offset.x, y: this.offset.y };
-        this._renderedZoom = this.zoom;
+        this._renderedOffset = { x: renderOffset.x, y: renderOffset.y };
+        this._renderedZoom = renderZoom;
         if (this._currentViewportRange) {
             this._renderedViewportRange = { ...this._currentViewportRange };
         }
@@ -3648,17 +3663,22 @@ export class DEMTileRenderer extends BaseRenderer {
      * Sample assembled data to snapshot buffer for rendering
      * @private
      */
-    _sampleToSnapshot() {
+    _sampleToSnapshot(renderOffset) {
         const ps = this.planeSize;
         const as = this.currentAssembledSize;
         const snap = this.snapshotRawData;
         const asm = this.currentAssembledData;
 
+        // Use the frozen offset captured at render start when provided,
+        // so assembly and sampling use the same coordinate frame even
+        // when this.offset mutates across an await boundary.
+        const ox = renderOffset ? renderOffset.x : this.offset.x;
+        const oy = renderOffset ? renderOffset.y : this.offset.y;
         const mosaicScale = this.metadata ? (this.tileSize * Math.pow(2, this.zoom)) / this.metadata.width : 1;
         const alignX = Math.round(this.alignmentOffset.x * mosaicScale);
         const alignY = Math.round(this.alignmentOffset.y * mosaicScale);
-        const sampleOffsetX = Math.round(-this.offset.x) - this.assemblyOriginX + alignX;
-        const sampleOffsetY = Math.round(-this.offset.y) - this.assemblyOriginY + alignY;
+        const sampleOffsetX = Math.round(-ox) - this.assemblyOriginX + alignX;
+        const sampleOffsetY = Math.round(-oy) - this.assemblyOriginY + alignY;
 
         // Pre-compute the valid X column range (constant across all rows)
         const xStart = Math.max(0, -sampleOffsetX); // first valid dst column
