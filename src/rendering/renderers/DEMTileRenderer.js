@@ -79,13 +79,14 @@ export class DEMTileRenderer extends BaseRenderer {
             clipValue: 0.5,
             clipSide: 0,
             compareWith: null,
-            // Shading / lighting
-            shadingModel: 0, // 0=headlamp 1=lambert 2=blinn-phong 3=flat
-            ambient: 0.35,
-            diffuseIntensity: 0.75,
-            specularIntensity: 0.5,
-            shininess: 48.0,
-            aoIntensity: 0.2,
+            // Shading / lighting — Blinn-Phong default with Schlick Fresnel
+            // tuned to match the metallic bathymetric look of the 2020 prototype
+            shadingModel: 2, // 0=headlamp 1=lambert 2=blinn-phong 3=flat
+            ambient: 0.25,
+            diffuseIntensity: 0.85,
+            specularIntensity: 0.6,
+            shininess: 55.0,
+            aoIntensity: 0.25,
             lightAzimuth: 315.0, // degrees, NW = classic cartographic hillshade
             lightElevation: 45.0, // degrees above horizon
         };
