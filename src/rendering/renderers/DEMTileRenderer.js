@@ -1474,14 +1474,16 @@ export class DEMTileRenderer extends BaseRenderer {
                         vec3 lightView = normalize(mat3(modelViewMatrix) * localLight);
                         diff = max(dot(N, lightView), 0.0);
                     } else {
-                        // Blinn-Phong: camera-relative with Schlick Fresnel
+                        // Blinn-Phong: directional light with Schlick Fresnel
                         vec3 N = normalize(vNormal);
+                        vec3 localLight = dirFromAzEl(uLightAzimuth, uLightElevation);
+                        vec3 lightView = normalize(mat3(modelViewMatrix) * localLight);
+                        diff = max(dot(N, lightView), 0.0);
                         vec3 viewDir = normalize(-vViewPosition);
-                        diff = max(dot(N, viewDir), 0.0);
-                        vec3 halfVec = normalize(viewDir + viewDir);
+                        vec3 halfVec = normalize(lightView + viewDir);
                         float specW = pow(max(dot(N, halfVec), 0.0), uShininess);
                         float specNorm = (uShininess + 2.0) / 8.0;
-                        float LdH = max(dot(viewDir, halfVec), 0.0);
+                        float LdH = max(dot(lightView, halfVec), 0.0);
                         float fresnel = uSpecularIntensity + (1.0 - uSpecularIntensity) * pow(1.0 - LdH, 5.0);
                         specTerm = specW * fresnel * specNorm * diff;
                     }
@@ -1571,16 +1573,17 @@ export class DEMTileRenderer extends BaseRenderer {
 
                 vElevGrad = abs(right - left) + abs(down - up);
 
+                // Z-up: plane lies in XY, displacement in Z
                 vec3 localNormal = normalize(vec3(
                     (left - right) * rescaleY,
-                    2.0,
-                    (up - down) * rescaleY
+                    (up - down) * rescaleY,
+                    2.0
                 ));
                 vNormal = normalMatrix * localNormal;
 
                 // Slope factor: how flat the surface is in local space (1.0=flat, <1=slope)
                 // Camera-independent — used by headlamp mode
-                vSlopeFactor = localNormal.y;
+                vSlopeFactor = localNormal.z;
 
                 float neighborAvg = (left + right + up + down) * 0.25;
                 float curvature = neighborAvg - elevation;
@@ -1637,10 +1640,11 @@ export class DEMTileRenderer extends BaseRenderer {
             varying float vAO;
             varying float vSlopeFactor;
 
+            // Planar: plane lies in XY, Z = elevation (up)
             vec3 dirFromAzEl(float az, float el) {
                 float a = radians(az);
                 float e = radians(el);
-                return normalize(vec3(sin(a)*cos(e), sin(e), cos(a)*cos(e)));
+                return normalize(vec3(sin(a)*cos(e), cos(a)*cos(e), sin(e)));
             }
 
             void main() {
@@ -1833,13 +1837,14 @@ export class DEMTileRenderer extends BaseRenderer {
 
                 vElevGrad = abs(right - left) + abs(down - up);
 
+                // Z-up: plane lies in XY, displacement in Z
                 vec3 localNormal = normalize(vec3(
                     (left - right) * rescaleY,
-                    2.0,
-                    (up - down) * rescaleY
+                    (up - down) * rescaleY,
+                    2.0
                 ));
                 vNormal = normalMatrix * localNormal;
-                vSlopeFactor = localNormal.y;
+                vSlopeFactor = localNormal.z;
 
                 // Heightmap AO: Laplacian curvature (positive in valleys)
                 float neighborAvg = (left + right + up + down) * 0.25;
@@ -1902,10 +1907,11 @@ export class DEMTileRenderer extends BaseRenderer {
 
             layout(location = 0) out vec4 fragColor;
 
+            // Planar: plane lies in XY, Z = elevation (up)
             vec3 dirFromAzEl(float az, float el) {
                 float a = radians(az);
                 float e = radians(el);
-                return normalize(vec3(sin(a)*cos(e), sin(e), cos(a)*cos(e)));
+                return normalize(vec3(sin(a)*cos(e), cos(a)*cos(e), sin(e)));
             }
 
             void main() {
