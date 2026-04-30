@@ -1473,12 +1473,16 @@ export class DEMTileRenderer extends BaseRenderer {
                         vec3 lightView = normalize(mat3(modelViewMatrix) * localLight);
                         diff = max(dot(N, lightView), 0.0);
                     } else {
-                        // Blinn-Phong: camera-relative point light for sphere
+                        // Blinn-Phong: camera-relative with Schlick Fresnel
                         vec3 N = normalize(vNormal);
                         vec3 viewDir = normalize(-vViewPosition);
                         diff = max(dot(N, viewDir), 0.0);
                         vec3 halfVec = normalize(viewDir + viewDir);
-                        specTerm = pow(max(dot(N, halfVec), 0.0), uShininess) * uSpecularIntensity;
+                        float specW = pow(max(dot(N, halfVec), 0.0), uShininess);
+                        float specNorm = (uShininess + 2.0) / 8.0;
+                        float LdH = max(dot(viewDir, halfVec), 0.0);
+                        float fresnel = uSpecularIntensity + (1.0 - uSpecularIntensity) * pow(1.0 - LdH, 5.0);
+                        specTerm = specW * fresnel * specNorm * diff;
                     }
 
                     float ao = 1.0 - vAO * uAoIntensity;
@@ -1679,7 +1683,7 @@ export class DEMTileRenderer extends BaseRenderer {
                         vec3 lightView = normalize(mat3(modelViewMatrix) * localLight);
                         diff = max(dot(N, lightView), 0.0);
                     } else {
-                        // Blinn-Phong: point light for distributed specular
+                        // Blinn-Phong: point light with Schlick Fresnel
                         vec3 N = normalize(vNormal);
                         vec3 localLightPos = dirFromAzEl(uLightAzimuth, uLightElevation) * planeSize * 0.3;
                         vec3 localLightDir = normalize(localLightPos - vPosition);
@@ -1687,7 +1691,11 @@ export class DEMTileRenderer extends BaseRenderer {
                         diff = max(dot(N, lightView), 0.0);
                         vec3 viewDir = normalize(-vViewPosition);
                         vec3 halfVec = normalize(lightView + viewDir);
-                        specTerm = pow(max(dot(N, halfVec), 0.0), uShininess) * uSpecularIntensity;
+                        float specW = pow(max(dot(N, halfVec), 0.0), uShininess);
+                        float specNorm = (uShininess + 2.0) / 8.0;
+                        float LdH = max(dot(lightView, halfVec), 0.0);
+                        float fresnel = uSpecularIntensity + (1.0 - uSpecularIntensity) * pow(1.0 - LdH, 5.0);
+                        specTerm = specW * fresnel * specNorm * diff;
                     }
 
                     float ao = 1.0 - vAO * uAoIntensity;
@@ -1937,6 +1945,7 @@ export class DEMTileRenderer extends BaseRenderer {
                         vec3 lightView = normalize(mat3(modelViewMatrix) * localLight);
                         diff = max(dot(N, lightView), 0.0);
                     } else {
+                        // Blinn-Phong: point light with Schlick Fresnel
                         vec3 N = normalize(vNormal);
                         vec3 localLightPos = dirFromAzEl(uLightAzimuth, uLightElevation) * planeSize * 0.3;
                         vec3 localLightDir = normalize(localLightPos - vPosition);
@@ -1944,7 +1953,11 @@ export class DEMTileRenderer extends BaseRenderer {
                         diff = max(dot(N, lightView), 0.0);
                         vec3 viewDir = normalize(-vViewPosition);
                         vec3 halfVec = normalize(lightView + viewDir);
-                        specTerm = pow(max(dot(N, halfVec), 0.0), uShininess) * uSpecularIntensity;
+                        float specW = pow(max(dot(N, halfVec), 0.0), uShininess);
+                        float specNorm = (uShininess + 2.0) / 8.0;
+                        float LdH = max(dot(lightView, halfVec), 0.0);
+                        float fresnel = uSpecularIntensity + (1.0 - uSpecularIntensity) * pow(1.0 - LdH, 5.0);
+                        specTerm = specW * fresnel * specNorm * diff;
                     }
 
                     float ao = 1.0 - vAO * uAoIntensity;
