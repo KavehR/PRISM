@@ -83,8 +83,8 @@ export class DEMTileRenderer extends BaseRenderer {
             shadingModel: 0, // 0=headlamp 1=lambert 2=blinn-phong 3=flat
             ambient: 0.35,
             diffuseIntensity: 0.75,
-            specularIntensity: 0.3,
-            shininess: 32.0,
+            specularIntensity: 0.5,
+            shininess: 48.0,
             aoIntensity: 0.2,
             lightAzimuth: 315.0, // degrees, NW = classic cartographic hillshade
             lightElevation: 45.0, // degrees above horizon
@@ -1482,8 +1482,8 @@ export class DEMTileRenderer extends BaseRenderer {
                     }
 
                     float ao = 1.0 - vAO * uAoIntensity;
-                    float lighting = (uAmbient + diff * uDiffuseIntensity + specTerm) * ao;
-                    color.rgb *= clamp(lighting, 0.0, 1.5);
+                    float diffLight = (uAmbient + diff * uDiffuseIntensity) * ao;
+                    color.rgb = color.rgb * clamp(diffLight, 0.0, 1.5) + vec3(specTerm * ao);
                 }
 
                 // Contour lines using per-fragment elevation
@@ -1691,8 +1691,8 @@ export class DEMTileRenderer extends BaseRenderer {
                     }
 
                     float ao = 1.0 - vAO * uAoIntensity;
-                    float lighting = (uAmbient + diff * uDiffuseIntensity + specTerm) * ao;
-                    color.rgb *= clamp(lighting, 0.0, 1.5);
+                    float diffLight = (uAmbient + diff * uDiffuseIntensity) * ao;
+                    color.rgb = color.rgb * clamp(diffLight, 0.0, 1.5) + vec3(specTerm * ao);
                 }
 
                 // Contour lines
@@ -1948,8 +1948,8 @@ export class DEMTileRenderer extends BaseRenderer {
                     }
 
                     float ao = 1.0 - vAO * uAoIntensity;
-                    float lighting = (uAmbient + diff * uDiffuseIntensity + specTerm) * ao;
-                    color.rgb *= clamp(lighting, 0.0, 1.5);
+                    float diffLight = (uAmbient + diff * uDiffuseIntensity) * ao;
+                    color.rgb = color.rgb * clamp(diffLight, 0.0, 1.5) + vec3(specTerm * ao);
                 }
 
                 // Contour lines
