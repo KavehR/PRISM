@@ -660,13 +660,20 @@ export class DEMTileRenderer extends BaseRenderer {
         if (this.projection === 'spherical') {
             return this._computeGlobePlaneSize(this._globeZoom ?? this.getBestGlobeZoom());
         }
-        // Planar: fixed 2048.  Data Resolution (tile zoom) and planeSize
-        // (texture resolution) are decoupled — zoom controls tile quality,
-        // planeSize controls display resolution.  Keeping planeSize constant
-        // eliminates geometry rebuilds, OOM risks, and small-patch bugs that
-        // plagued the previous viewport-dependent sizing.  Higher-zoom tiles
-        // are downsampled into the fixed texture when they exceed its
-        // resolution — same visual quality as auto-zoom at the matching level.
+        // When user locked a zoom via Data Resolution, grow planeSize so
+        // the tile assembly covers the viewport at that zoom.  The assembly
+        // fetches more tiles into the larger canvas, so the mesh keeps
+        // filling the viewport.  OOM handler in _updateSnapshotResolution
+        // halves the size if JS heap exhausts.
+        if (this._userZoom != null && this._currentViewportRange) {
+            const lonRange = this._currentViewportRange.lon || 360;
+            const mosaicSize = this.tileSize * (1 << this._userZoom);
+            const needed = Math.ceil((lonRange / 360) * mosaicSize);
+            const po2 = Math.pow(2, Math.ceil(Math.log2(Math.max(256, needed))));
+            const maxSafe = this._maxTextureSize || 4096;
+            return Math.max(DEFAULT_PLANE_SIZE, Math.min(po2, maxSafe));
+        }
+        // Auto mode: fixed 2048 — stable, no resizing during zoom/pan
         return Math.min(DEFAULT_PLANE_SIZE, this._maxTextureSize || 4096);
     }
 

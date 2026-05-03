@@ -133,6 +133,7 @@
         <span class="status-item">Mode: <span class="status-value" id="mode-value">Planar</span></span>
         <span class="status-item">Data: <span class="status-value" id="data-value">No data loaded</span></span>
         <span class="status-item">Zoom: <span class="status-value" id="zoom-value">--</span></span>
+        <span class="status-item">Data Res: <span class="status-value" id="datares-value">--</span></span>
         <span class="status-item">Tess: <span class="status-value" id="tess-value">--</span></span>
     </div>
 
@@ -224,7 +225,7 @@
             "./src/ui/components/PerformanceMonitor.js":  "./src/ui/components/PerformanceMonitor.js?v=7",
             "./src/rendering/renderers/VolumeRenderer.js":"./src/rendering/renderers/VolumeRenderer.js?v=21",
             "./src/ui/tools/LassoTool.js":                "./src/ui/tools/LassoTool.js?v=42",
-            "./src/rendering/renderers/DEMTileRenderer.js":"./src/rendering/renderers/DEMTileRenderer.js?v=62",
+            "./src/rendering/renderers/DEMTileRenderer.js":"./src/rendering/renderers/DEMTileRenderer.js?v=63",
             "./src/ui/bridges/ControlBridges.js":           "./src/ui/bridges/ControlBridges.js?v=14",
             "./src/data/loaders/TrackingDataLoader.js":     "./src/data/loaders/TrackingDataLoader.js?v=6",
             "./src/data/import/csvColumnDetect.js":         "./src/data/import/csvColumnDetect.js?v=2",
@@ -244,7 +245,7 @@
             "./src/app/GradientManager.js":                 "./src/app/GradientManager.js?v=9",
             "./src/app/CornerLabels.js":                    "./src/app/CornerLabels.js?v=4",
             "./src/app/AppInitializer.js":                  "./src/app/AppInitializer.js?v=7",
-            "./src/app/LayerSync.js":                       "./src/app/LayerSync.js?v=16",
+            "./src/app/LayerSync.js":                       "./src/app/LayerSync.js?v=17",
             "./src/ui/panels/DataAnalysisPanel.js":          "./src/ui/panels/DataAnalysisPanel.js?v=12",
             "./src/data/loaders/TSLoader.js":               "./src/data/loaders/TSLoader.js?v=1",
             "./src/data/loaders/S102Loader.js":               "./src/data/loaders/S102Loader.js?v=1",
@@ -6202,6 +6203,15 @@
             const _gz = APP.demRendererGEBCO?.zoom ?? '-';
             document.getElementById('zoom-value').textContent =
                 `${_sr.sizeX}×${_sr.sizeY} (GEBCO z${_gz})`;
+            // Data Resolution: effective level + texture size
+            const _dem = APP.demRendererGEBCO;
+            if (_dem) {
+                const _uz = _dem._userZoom;
+                const _ez = _dem.zoom ?? 0;
+                const _ps = _dem.planeSize ?? '-';
+                document.getElementById('datares-value').textContent =
+                    _uz != null ? `L${_ez} tex:${_ps}` : `Auto L${_ez}`;
+            }
             // Tessellation: planar segment count
             const _ts = APP.demRendererGEBCO?.planarSegments;
             const _tv = _ts != null ? _ts + 1 : '-';

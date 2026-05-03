@@ -172,15 +172,23 @@ export class LayerSync {
         if (!dem?.planeMesh || !dem.metadata) return;
 
         // Auto-adjust zoom — highest zoom whose planeSize covers the
-        // viewport.  When the user locked a zoom via Data Resolution,
-        // clamp it to that ceiling (a preference, not an obligation —
-        // the plane must always cover the viewport to avoid blank edges).
+        // viewport.  Manual override is honored directly — planeSize scales
+        // to cover the viewport at the requested zoom (up to GPU limits).
         const maxCoverage = dem.getMaxZoomForCoverage(viewportLonRange);
-        const effectiveZoom = dem._userZoom != null ? Math.min(dem._userZoom, maxCoverage) : maxCoverage;
+        const effectiveZoom = dem._userZoom != null ? dem._userZoom : maxCoverage;
         const zoomChanged = effectiveZoom !== dem.zoom;
         if (zoomChanged) {
             dem._lastResolutionChangeTime = 0;
             dem.setZoomForProjection(effectiveZoom);
+        }
+        // In manual mode, viewport zoom may require planeSize to grow/shrink
+        // even if the tile zoom level hasn't changed.
+        if (dem._userZoom != null && !zoomChanged) {
+            const optSize = dem._computeOptimalSnapshotSize();
+            if (optSize !== dem.planeSize) {
+                dem._lastResolutionChangeTime = 0;
+                dem.setZoomForProjection(dem.zoom);
+            }
         }
 
         // Always update DEM offset to track the viewport center precisely.
