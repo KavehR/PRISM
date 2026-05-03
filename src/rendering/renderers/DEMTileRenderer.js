@@ -89,6 +89,7 @@ export class DEMTileRenderer extends BaseRenderer {
             aoIntensity: 0.25,
             lightAzimuth: 315.0, // degrees, NW = classic cartographic hillshade
             lightElevation: 45.0, // degrees above horizon
+            samplingMode: 0, // 0=per-vertex 1=per-fragment
         };
 
         // Elevation exaggeration multiplier (1.0 = default, user-adjustable per layer)
@@ -920,6 +921,7 @@ export class DEMTileRenderer extends BaseRenderer {
                 uAoIntensity: { value: this.settings.aoIntensity },
                 uLightAzimuth: { value: this.settings.lightAzimuth },
                 uLightElevation: { value: this.settings.lightElevation },
+                samplingMode: { value: this.settings.samplingMode },
             },
             vertexShader: this._getVertexShader(),
             fragmentShader: this._getFragmentShader(),
@@ -986,6 +988,7 @@ export class DEMTileRenderer extends BaseRenderer {
                 uAoIntensity: { value: this.settings.aoIntensity },
                 uLightAzimuth: { value: this.settings.lightAzimuth },
                 uLightElevation: { value: this.settings.lightElevation },
+                samplingMode: { value: this.settings.samplingMode },
             },
             vertexShader: this._getAtlasVertexShader(),
             fragmentShader: this._getAtlasFragmentShader(),
@@ -1632,6 +1635,16 @@ export class DEMTileRenderer extends BaseRenderer {
             uniform float contourMajorWidth;
             uniform float clippingValues[6];
 
+            // Per-fragment sampling uniforms
+            uniform sampler2D displacementMap;
+            uniform float texCoverageScale;
+            uniform float mean;
+            uniform float stdDev;
+            uniform float stdDev_mult;
+            uniform float normMin;
+            uniform float normMax;
+            uniform int samplingMode; // 0=per-vertex 1=per-fragment
+
             // Shading
             uniform int shadingModel; // 0=headlamp 1=lambert 2=blinn-phong 3=flat
             uniform float uAmbient;
@@ -1672,17 +1685,38 @@ export class DEMTileRenderer extends BaseRenderer {
                 if (clipSide < 0.0 && vPosition.x > clipThreshold * 1024.0 - 512.0) discard;
                 if (clipSide > 0.0 && vPosition.x < clipThreshold * 1024.0 - 512.0) discard;
 
+                // Elevation: per-vertex (interpolated) or per-fragment (texture lookup)
+                float fragElev = vElevation;
+                float fragRawElev = vRawElevation;
+                float fragElevGrad = vElevGrad;
+                if (samplingMode == 1) {
+                    vec2 texCoord = (vUv - 0.5) * texCoverageScale + 0.5;
+                    float rawE = texture2D(displacementMap, texCoord).r;
+                    fragRawElev = rawE;
+                    float minZ = (normMin != 0.0 || normMax != 0.0) ? normMin : mean - (stdDev_mult * stdDev);
+                    float maxZ = (normMin != 0.0 || normMax != 0.0) ? normMax : mean + (stdDev_mult * stdDev);
+                    float clamped = clamp(rawE, minZ, maxZ);
+                    fragElev = (clamped - minZ) / (maxZ - minZ);
+                    // Per-fragment gradient for contour lines
+                    float texel = 1.0 / planeSize;
+                    float eR = texture2D(displacementMap, texCoord + vec2(texel, 0.0)).r;
+                    float eL = texture2D(displacementMap, texCoord - vec2(texel, 0.0)).r;
+                    float eU = texture2D(displacementMap, texCoord - vec2(0.0, texel)).r;
+                    float eD = texture2D(displacementMap, texCoord + vec2(0.0, texel)).r;
+                    fragElevGrad = abs(eR - eL) + abs(eD - eU);
+                }
+
                 vec4 color;
                 if (debugLandWater > 0.5) {
-                    if (vRawElevation > 0.0) {
-                        float landIntensity = clamp(vRawElevation / 3000.0, 0.0, 1.0);
+                    if (fragRawElev > 0.0) {
+                        float landIntensity = clamp(fragRawElev / 3000.0, 0.0, 1.0);
                         color = vec4(1.0, landIntensity * 0.7, 0.0, 1.0);
                     } else {
-                        float waterDepth = clamp(-vRawElevation / 5000.0, 0.0, 1.0);
+                        float waterDepth = clamp(-fragRawElev / 5000.0, 0.0, 1.0);
                         color = vec4(0.0, 0.3 + (1.0 - waterDepth) * 0.4, 0.7 + (1.0 - waterDepth) * 0.3, 1.0);
                     }
                 } else {
-                    color = texture2D(rampTexture, vec2(vElevation, 0.5));
+                    color = texture2D(rampTexture, vec2(fragElev, 0.5));
                 }
 
                 // Lighting
@@ -1721,10 +1755,10 @@ export class DEMTileRenderer extends BaseRenderer {
                     color.rgb = color.rgb * clamp(diffLight, 0.0, 1.5) + vec3(specTerm * ao);
                 }
 
-                // Contour lines
+                // Contour lines (use per-fragment elevation when available)
                 if (contourEnabled > 0.5) {
-                    float elev = vRawElevation;
-                    float dElev = vElevGrad;
+                    float elev = fragRawElev;
+                    float dElev = fragElevGrad;
                     float minorDist = abs(mod(elev + contourInterval * 0.5, contourInterval) - contourInterval * 0.5);
                     float minorLine = 1.0 - smoothstep(0.0, dElev * contourWidth, minorDist);
                     float majorDist = abs(mod(elev + contourMajorInterval * 0.5, contourMajorInterval) - contourMajorInterval * 0.5);
@@ -1877,6 +1911,7 @@ export class DEMTileRenderer extends BaseRenderer {
     _getAtlasFragmentShader() {
         return `
             precision highp float;
+            precision highp sampler2DArray;
 
             uniform mat4 modelViewMatrix;
             uniform float planeSize;
@@ -1896,6 +1931,23 @@ export class DEMTileRenderer extends BaseRenderer {
             uniform float contourWidth;
             uniform float contourMajorWidth;
             uniform float clippingValues[6];
+
+            // Per-fragment sampling uniforms
+            uniform sampler2DArray tileAtlas;
+            uniform vec2 visibleTileCount;
+            uniform vec2 tileOrigin;
+            uniform int tileLayerMap[256];
+            uniform int parentLayerMap[256];
+            uniform int parentZoomDiff[256];
+            uniform vec2 mosaicOrigin;
+            uniform float tileSize;
+            uniform float texCoverageScale;
+            uniform float mean;
+            uniform float stdDev;
+            uniform float stdDev_mult;
+            uniform float normMin;
+            uniform float normMax;
+            uniform int samplingMode;
 
             // Shading
             uniform int shadingModel;
@@ -1920,6 +1972,30 @@ export class DEMTileRenderer extends BaseRenderer {
 
             layout(location = 0) out vec4 fragColor;
 
+            // Atlas sampling (duplicated from vertex shader for per-fragment path)
+            float sampleAtlasFrag(vec2 mosaic) {
+                int gx = int(floor(mosaic.x / tileSize)) - int(tileOrigin.x);
+                int gy = int(floor(mosaic.y / tileSize)) - int(tileOrigin.y);
+                if (gx < 0 || gx >= int(visibleTileCount.x) ||
+                    gy < 0 || gy >= int(visibleTileCount.y))
+                    return 0.0;
+                int fi = gy * int(visibleTileCount.x) + gx;
+                if (fi < 0 || fi >= 256) return 0.0;
+                int layer = tileLayerMap[fi];
+                vec2 localUV = fract(mosaic / tileSize);
+                if (layer >= 0) return texture(tileAtlas, vec3(localUV, float(layer))).r;
+                int parentLayer = parentLayerMap[fi];
+                if (parentLayer < 0) return mean;
+                int zd = parentZoomDiff[fi];
+                int scale = 1 << zd;
+                int childTX = int(tileOrigin.x) + gx;
+                int childTY = int(tileOrigin.y) + gy;
+                int qx = childTX & (scale - 1);
+                int qy = childTY & (scale - 1);
+                vec2 parentUV = (localUV + vec2(float(qx), float(qy))) / float(scale);
+                return texture(tileAtlas, vec3(parentUV, float(parentLayer))).r;
+            }
+
             // Planar: plane lies in XY, Z = elevation (up)
             vec3 dirFromAzEl(float az, float el) {
                 float a = radians(az);
@@ -1939,17 +2015,40 @@ export class DEMTileRenderer extends BaseRenderer {
                 if (clipSide < 0.0 && vPosition.x > clipThreshold * 1024.0 - 512.0) discard;
                 if (clipSide > 0.0 && vPosition.x < clipThreshold * 1024.0 - 512.0) discard;
 
+                // Elevation: per-vertex (interpolated) or per-fragment (atlas lookup)
+                float fragElev = vElevation;
+                float fragRawElev = vRawElevation;
+                float fragElevGrad = vElevGrad;
+                if (samplingMode == 1) {
+                    vec2 remappedUv = (vUv - 0.5) * texCoverageScale + 0.5;
+                    vec2 mosaic = vec2(
+                        mosaicOrigin.x + remappedUv.x * planeSize,
+                        mosaicOrigin.y + (1.0 - remappedUv.y) * planeSize
+                    );
+                    float rawE = sampleAtlasFrag(mosaic);
+                    fragRawElev = rawE;
+                    float minZ = (normMin != 0.0 || normMax != 0.0) ? normMin : mean - (stdDev_mult * stdDev);
+                    float maxZ = (normMin != 0.0 || normMax != 0.0) ? normMax : mean + (stdDev_mult * stdDev);
+                    float clamped = clamp(rawE, minZ, maxZ);
+                    fragElev = (clamped - minZ) / (maxZ - minZ);
+                    float eR = sampleAtlasFrag(mosaic + vec2(1.0, 0.0));
+                    float eL = sampleAtlasFrag(mosaic + vec2(-1.0, 0.0));
+                    float eU = sampleAtlasFrag(mosaic + vec2(0.0, -1.0));
+                    float eD = sampleAtlasFrag(mosaic + vec2(0.0, 1.0));
+                    fragElevGrad = abs(eR - eL) + abs(eD - eU);
+                }
+
                 vec4 color;
                 if (debugLandWater > 0.5) {
-                    if (vRawElevation > 0.0) {
-                        float landIntensity = clamp(vRawElevation / 3000.0, 0.0, 1.0);
+                    if (fragRawElev > 0.0) {
+                        float landIntensity = clamp(fragRawElev / 3000.0, 0.0, 1.0);
                         color = vec4(1.0, landIntensity * 0.7, 0.0, 1.0);
                     } else {
-                        float waterDepth = clamp(-vRawElevation / 5000.0, 0.0, 1.0);
+                        float waterDepth = clamp(-fragRawElev / 5000.0, 0.0, 1.0);
                         color = vec4(0.0, 0.3 + (1.0 - waterDepth) * 0.4, 0.7 + (1.0 - waterDepth) * 0.3, 1.0);
                     }
                 } else {
-                    color = texture(rampTexture, vec2(vElevation, 0.5));
+                    color = texture(rampTexture, vec2(fragElev, 0.5));
                 }
 
                 // Lighting
@@ -1985,10 +2084,10 @@ export class DEMTileRenderer extends BaseRenderer {
                     color.rgb = color.rgb * clamp(diffLight, 0.0, 1.5) + vec3(specTerm * ao);
                 }
 
-                // Contour lines
+                // Contour lines (use per-fragment elevation when available)
                 if (contourEnabled > 0.5) {
-                    float elev = vRawElevation;
-                    float dElev = vElevGrad;
+                    float elev = fragRawElev;
+                    float dElev = fragElevGrad;
                     float minorDist = abs(mod(elev + contourInterval * 0.5, contourInterval) - contourInterval * 0.5);
                     float minorLine = 1.0 - smoothstep(0.0, dElev * contourWidth, minorDist);
                     float majorDist = abs(mod(elev + contourMajorInterval * 0.5, contourMajorInterval) - contourMajorInterval * 0.5);
@@ -2190,6 +2289,10 @@ export class DEMTileRenderer extends BaseRenderer {
     setLightElevation(v) {
         this.settings.lightElevation = v;
         this._setShadingUniform('uLightElevation', v);
+    }
+    setSamplingMode(v) {
+        this.settings.samplingMode = v;
+        this._setShadingUniform('samplingMode', v);
     }
 
     /**

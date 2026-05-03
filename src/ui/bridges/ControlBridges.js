@@ -72,6 +72,9 @@ export function createDEMBridge(app, datasetId) {
                 case 'light_elevation':
                     if (dem.setLightElevation) dem.setLightElevation(value);
                     break;
+                case 'sampling_mode':
+                    if (dem.setSamplingMode) dem.setSamplingMode(parseInt(value));
+                    break;
                 case 'color_ramp':
                     if (typeof app.loadGradientForDEM === 'function') {
                         app.loadGradientForDEM(dem);

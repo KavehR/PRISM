@@ -784,6 +784,19 @@ export class Dataset {
                         lockable: true,
                         default: 45,
                     },
+                    {
+                        id: 'sampling_mode',
+                        label: 'Sampling',
+                        type: 'dropdown',
+                        group: 'Rendering',
+                        options: {
+                            choices: [
+                                { value: '0', label: 'Per vertex' },
+                                { value: '1', label: 'Per fragment' },
+                            ],
+                        },
+                        default: '0',
+                    },
                     // --- DEM Elevation ---
                     {
                         id: 'elevation_exaggeration',
