@@ -242,7 +242,10 @@ export class LayerSync {
         const demLatCoverage = (planeSize / mosaicSize) * 180 * aspectRatio;
         const demScaleX = volumeScaleX * (demLonCoverage / viewportLonRange);
         const demScaleZ = volumeScaleZ * (demLatCoverage / viewportLatRange);
-        const effectiveScale = 1 / planeSize;
+        // Use the geometry's actual physical size (may differ from planeSize
+        // when the texture grew but the geometry was not rebuilt).
+        const geoSize = dem._geoPhysSize ?? planeSize;
+        const effectiveScale = 1 / geoSize;
 
         // Horizontal (X/Z after rotation) tracks viewport coverage. Vertical
         // (local Z → world Y after −π/2 about X) is pinned to 1.0 so the

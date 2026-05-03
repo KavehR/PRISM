@@ -142,8 +142,10 @@ export class DEMTileRenderer extends BaseRenderer {
         this._globeZoom = null; // Globe zoom level (null = use max available)
         this._pendingGlobeReload = false; // Flag for queued globe reload
 
-        // Planar tessellation (segments per axis, default = planeSize - 1)
-        this._planarSegments = null; // null = auto (planeSize - 1)
+        // Planar tessellation — independent of data resolution (planeSize).
+        // Fixed default avoids coupling segments to planeSize.
+        this._planarSegments = DEFAULT_PLANE_SIZE - 1; // 2047
+        this._geoPhysSize = null; // actual physical dims of current PlaneGeometry
 
         // Raw data buffer
         this.snapshotRawData = null;
@@ -714,8 +716,11 @@ export class DEMTileRenderer extends BaseRenderer {
         // Fast path: when tessellation (segment count) hasn't changed, skip
         // the expensive geometry disposal + recreation (4.2M-vertex rebuild)
         // and just rescale the existing mesh.  Only the texture extent changes.
-        const segments = this._planarSegments ?? safeSize - 1;
-        const oldSegments = this.planeGeometry ? (this.planeGeometry.parameters?.widthSegments ?? oldSize - 1) : -1;
+        // _planarSegments is always set (never null), so this compare is stable.
+        const segments = this._planarSegments ?? DEFAULT_PLANE_SIZE - 1;
+        const oldSegments = this.planeGeometry
+            ? (this.planeGeometry.parameters?.widthSegments ?? DEFAULT_PLANE_SIZE - 1)
+            : -1;
         const canRescale = this.planeMesh && segments === oldSegments;
 
         if (canRescale) {
@@ -777,7 +782,8 @@ export class DEMTileRenderer extends BaseRenderer {
      * @private
      */
     _createPlaneGeometry() {
-        const totalSegments = this._planarSegments ?? this.planeSize - 1;
+        const totalSegments = this._planarSegments ?? DEFAULT_PLANE_SIZE - 1;
+        this._geoPhysSize = this.planeSize;
 
         if (totalSegments <= MAX_SEGMENTS_PER_TILE) {
             // Single plane — fits within Firefox's index limit
@@ -1111,7 +1117,7 @@ export class DEMTileRenderer extends BaseRenderer {
      * Get the current planar segment count.
      */
     get planarSegments() {
-        return this._planarSegments ?? this.planeSize - 1;
+        return this._planarSegments ?? DEFAULT_PLANE_SIZE - 1;
     }
 
     /**
