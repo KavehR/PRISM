@@ -3351,24 +3351,38 @@ export class DEMTileRenderer extends BaseRenderer {
         const expected = this.tileSize * this.tileSize * 4;
         const results = {};
         const fallback = [];
-        await Promise.all(
-            tiles.map(async (tile) => {
-                try {
-                    const resp = await fetch(tile.url, { signal });
-                    if (!resp.ok) {
-                        fallback.push({ ...tile, url: tile.url.replace(/\.bin$/, '.lz4') });
-                        return;
-                    }
-                    const buf = await resp.arrayBuffer();
-                    if (buf.byteLength === expected) {
-                        results[tile.key] = buf;
-                    }
-                } catch (err) {
-                    if (err.name === 'AbortError') throw err; // propagate abort
+        const CONCURRENCY = 6; // Chrome's per-domain connection limit
+
+        // Throttled fetch: process tiles in batches to avoid
+        // net::ERR_INSUFFICIENT_RESOURCES from too many concurrent requests.
+        let cursor = 0;
+        const fetchOne = async (tile) => {
+            try {
+                const resp = await fetch(tile.url, { signal });
+                if (!resp.ok) {
                     fallback.push({ ...tile, url: tile.url.replace(/\.bin$/, '.lz4') });
+                    return;
                 }
-            })
-        );
+                const buf = await resp.arrayBuffer();
+                if (buf.byteLength === expected) {
+                    results[tile.key] = buf;
+                }
+            } catch (err) {
+                if (err.name === 'AbortError') throw err;
+                fallback.push({ ...tile, url: tile.url.replace(/\.bin$/, '.lz4') });
+            }
+        };
+
+        // Semaphore: N workers pull from the shared cursor
+        const worker = async () => {
+            while (cursor < tiles.length) {
+                const idx = cursor++;
+                if (idx >= tiles.length) break;
+                await fetchOne(tiles[idx]);
+            }
+        };
+        await Promise.all(Array.from({ length: Math.min(CONCURRENCY, tiles.length) }, worker));
+
         // Decompress any tiles that only exist as .lz4
         if (fallback.length > 0 && this.workerPool) {
             const lz4Results = await this._fetchTilesDistributed(fallback);
