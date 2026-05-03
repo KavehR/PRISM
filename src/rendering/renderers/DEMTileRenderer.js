@@ -1635,9 +1635,8 @@ export class DEMTileRenderer extends BaseRenderer {
             uniform float contourMajorWidth;
             uniform float clippingValues[6];
 
-            // Per-fragment sampling uniforms
+            // Per-fragment sampling uniforms (shared with vertex shader)
             uniform sampler2D displacementMap;
-            uniform float texCoverageScale;
             uniform float mean;
             uniform float stdDev;
             uniform float stdDev_mult;
@@ -1690,8 +1689,8 @@ export class DEMTileRenderer extends BaseRenderer {
                 float fragRawElev = vRawElevation;
                 float fragElevGrad = vElevGrad;
                 if (samplingMode == 1) {
-                    vec2 texCoord = (vUv - 0.5) * texCoverageScale + 0.5;
-                    float rawE = texture2D(displacementMap, texCoord).r;
+                    // Sample displacement texture at full resolution per pixel
+                    float rawE = texture2D(displacementMap, vUv).r;
                     fragRawElev = rawE;
                     float minZ = (normMin != 0.0 || normMax != 0.0) ? normMin : mean - (stdDev_mult * stdDev);
                     float maxZ = (normMin != 0.0 || normMax != 0.0) ? normMax : mean + (stdDev_mult * stdDev);
@@ -1699,10 +1698,10 @@ export class DEMTileRenderer extends BaseRenderer {
                     fragElev = (clamped - minZ) / (maxZ - minZ);
                     // Per-fragment gradient for contour lines
                     float texel = 1.0 / planeSize;
-                    float eR = texture2D(displacementMap, texCoord + vec2(texel, 0.0)).r;
-                    float eL = texture2D(displacementMap, texCoord - vec2(texel, 0.0)).r;
-                    float eU = texture2D(displacementMap, texCoord - vec2(0.0, texel)).r;
-                    float eD = texture2D(displacementMap, texCoord + vec2(0.0, texel)).r;
+                    float eR = texture2D(displacementMap, vUv + vec2(texel, 0.0)).r;
+                    float eL = texture2D(displacementMap, vUv - vec2(texel, 0.0)).r;
+                    float eU = texture2D(displacementMap, vUv - vec2(0.0, texel)).r;
+                    float eD = texture2D(displacementMap, vUv + vec2(0.0, texel)).r;
                     fragElevGrad = abs(eR - eL) + abs(eD - eU);
                 }
 
@@ -1941,7 +1940,6 @@ export class DEMTileRenderer extends BaseRenderer {
             uniform int parentZoomDiff[256];
             uniform vec2 mosaicOrigin;
             uniform float tileSize;
-            uniform float texCoverageScale;
             uniform float mean;
             uniform float stdDev;
             uniform float stdDev_mult;
@@ -2020,10 +2018,10 @@ export class DEMTileRenderer extends BaseRenderer {
                 float fragRawElev = vRawElevation;
                 float fragElevGrad = vElevGrad;
                 if (samplingMode == 1) {
-                    vec2 remappedUv = (vUv - 0.5) * texCoverageScale + 0.5;
+                    // Same UV→mosaic mapping as vertex shader
                     vec2 mosaic = vec2(
-                        mosaicOrigin.x + remappedUv.x * planeSize,
-                        mosaicOrigin.y + (1.0 - remappedUv.y) * planeSize
+                        mosaicOrigin.x + vUv.x * planeSize,
+                        mosaicOrigin.y + (1.0 - vUv.y) * planeSize
                     );
                     float rawE = sampleAtlasFrag(mosaic);
                     fragRawElev = rawE;
