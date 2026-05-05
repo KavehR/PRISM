@@ -3552,6 +3552,7 @@
                 }
 
                 document.getElementById('mode-value').textContent = value;
+                _syncProjectionDetailVisibility(mode);
                 log.info('Projection mode:', mode);
             });
 
@@ -3646,13 +3647,6 @@
                 }
             });
 
-            // GPU Atlas toggle (CPU displacement texture vs GPU tile atlas shader)
-            const atlasDefault = APP.demRendererGEBCO?.useAtlas ?? false;
-            projFolder.addToggle('GPU Atlas', atlasDefault, (enabled) => {
-                if (APP.demRendererGEBCO) APP.demRendererGEBCO.setUseAtlas(enabled);
-                if (APP.demRendererVGG) APP.demRendererVGG.setUseAtlas(enabled);
-            });
-
             // Planar Tessellation dropdown (controls vertex density for DEM displacement)
             const planarTessOptions = DEMTileRenderer.PLANAR_TESS_PRESETS.map(p =>
                 ({ value: String(p.segs), label: p.label }));
@@ -3664,6 +3658,30 @@
                 if (APP.demRendererVGG) APP.demRendererVGG.setPlanarTessellation(segs);
                 if (APP.updateDEMTrackingPosition) APP.updateDEMTrackingPosition();
             });
+
+            // GPU Atlas toggle (CPU displacement texture vs GPU tile atlas shader)
+            const atlasDefault = APP.demRendererGEBCO?.useAtlas ?? false;
+            projFolder.addToggle('GPU Atlas', atlasDefault, (enabled) => {
+                if (APP.demRendererGEBCO) APP.demRendererGEBCO.setUseAtlas(enabled);
+                if (APP.demRendererVGG) APP.demRendererVGG.setUseAtlas(enabled);
+            });
+
+            // Show only the detail control matching the active projection
+            function _syncProjectionDetailVisibility(mode) {
+                const cp = APP.controlPanel;
+                if (!cp) return;
+                const show = (name, vis) => {
+                    const c = cp.controls.get(name);
+                    if (c?.element) {
+                        const row = c.element.closest('.prism-control-row');
+                        if (row) row.style.display = vis ? '' : 'none';
+                    }
+                };
+                const planar = mode === 'planar';
+                show('Planar Detail', planar);
+                show('Sphere Detail', !planar);
+            }
+            _syncProjectionDetailVisibility('planar');
 
             // Initialize ControlFactory for schema-driven per-dataset controls
             APP.controlFactory = new ControlFactory(APP.controlPanel);
