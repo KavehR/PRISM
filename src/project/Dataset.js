@@ -703,7 +703,7 @@ export class Dataset {
                             ],
                         },
                         lockable: false,
-                        default: 'blinn-phong',
+                        default: 'unlit',
                     },
                     {
                         id: 'sampling_mode',

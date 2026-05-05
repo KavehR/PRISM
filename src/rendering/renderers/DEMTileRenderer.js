@@ -80,7 +80,7 @@ export class DEMTileRenderer extends BaseRenderer {
             clipSide: 0,
             compareWith: null,
             // Shading / lighting — 0=unlit 1=lambert 2=phong 3=blinn-phong 4=anisotropic
-            shadingModel: 3, // default: blinn-phong
+            shadingModel: 0, // default: unlit
             ambient: 0.25,
             diffuseIntensity: 0.85,
             specularIntensity: 0.6,
