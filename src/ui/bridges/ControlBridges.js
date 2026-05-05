@@ -38,11 +38,7 @@ export function createDEMBridge(app, datasetId) {
                     if (dem.setOpacity) dem.setOpacity(value);
                     break;
                 case 'elevation_exaggeration':
-                    // Route through the global setter so GEBCO + VGG + all
-                    // IHO surfaces + shallow volumetric slots thicken in
-                    // lockstep, regardless of which per-dataset slider the
-                    // user dragged.
-                    if (typeof app.setElevationExaggeration === 'function') {
+                    if (app._elevationAllSync && typeof app.setElevationExaggeration === 'function') {
                         app.setElevationExaggeration(value);
                     } else {
                         dem.setElevationExaggeration(value);
@@ -336,9 +332,7 @@ export function createIHOSurfaceBridge(app, datasetId) {
         applyValue(controlId, value) {
             switch (controlId) {
                 case 'elevation_exaggeration':
-                    // Route through the global setter — same rationale as
-                    // DEM bridge: all sea-level surfaces/volumes sync.
-                    if (typeof app.setElevationExaggeration === 'function') {
+                    if (app._elevationAllSync && typeof app.setElevationExaggeration === 'function') {
                         app.setElevationExaggeration(value);
                     } else if (typeof app.setIHOElevationExaggeration === 'function') {
                         app.setIHOElevationExaggeration(value);

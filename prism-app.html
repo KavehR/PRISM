@@ -519,12 +519,9 @@
         // gate and reads `slot.independentExag` instead, driven by its own
         // "Exaggeration (independent)" per-dataset slider.
         APP.elevationExaggeration = 1;
+        APP._elevationAllSync = true; // "(all sync)" checkbox state
         APP._exagSyncing = false;
         APP.setElevationExaggeration = (mult) => {
-            // Re-entry guard: the per-dataset "Exaggeration" slider's onChange
-            // routes through this same setter via the DEM/IHO bridge. Without
-            // the guard, the slider-UI write-back below would re-invoke
-            // onChange for any mirrored slider and loop.
             if (APP._exagSyncing) return;
             APP._exagSyncing = true;
             try {
@@ -533,29 +530,8 @@
                 APP.viewportManager?.updateMeshScale?.();
                 APP.demRendererGEBCO?.setElevationExaggeration?.(m);
                 APP.demRendererVGG?.setElevationExaggeration?.(m);
-                // S-102 / S-104 displacement surfaces — also sea-level, so
-                // they track the same global. setIHOElevationExaggeration
-                // is defined later in initialization, so guard.
                 APP.setIHOElevationExaggeration?.(m);
-                // S-111 arrow field: yLayer is recomputed per-redraw from
-                // the current exag, so nudging every visible layer through
-                // reposition() picks up the new multiplier.
                 APP.s111Renderer?.updatePositions?.();
-                // Mirror into any visible "Exaggeration" slider. The global
-                // slider in the Elevation folder and the per-dataset slider
-                // (DEM/S-102/S-104) share the label "Exaggeration", so the
-                // Map entry points at whichever was registered last. Cached
-                // reference `_globalExagControl` keeps the global reachable
-                // even after a per-dataset slider has overwritten the Map.
-                const cp = APP.controlPanel;
-                if (cp) {
-                    const c = cp.controls.get('Exaggeration');
-                    if (c?.update) c.update(m);
-                    cp.values['Exaggeration'] = m;
-                    if (APP._globalExagControl && APP._globalExagControl !== c) {
-                        APP._globalExagControl.update?.(m);
-                    }
-                }
             } finally {
                 APP._exagSyncing = false;
             }
@@ -1306,6 +1282,15 @@
             _clearGroupPlaceholder();
             tsRenderer.deactivateCompositeTimeline();
             if (APP.dataAnalysisPanel) APP.dataAnalysisPanel.clearMHWGroupMode();
+        }
+
+        /** Attach "(all sync)" checkbox to DEM Elevation folder if present */
+        function _attachElevationSyncCheckbox() {
+            const folder = APP.controlPanel?.getFolder('DEM Elevation');
+            if (!folder || folder._headerCheckbox) return;
+            folder.setHeaderCheckbox(APP._elevationAllSync, (checked) => {
+                APP._elevationAllSync = checked;
+            }, { label: '(all sync)', title: 'When checked, exaggeration applies to all DEM layers. When unchecked, only the selected layer.' });
         }
 
         /** Show compact group header above merged controls (Phase 2) */
@@ -3692,22 +3677,6 @@
             // datasets (NCOM Region 2, future ocean/atmosphere). Deep-Earth
             // volumes like UU-P07 sit outside the ±50 km gate and keep their
             // own per-dataset "Exaggeration (independent)" slider.
-            // Named "Elevation" rather than "Rendering" because per-dataset
-            // schemas already use a "Rendering" folder title — two folders
-            // with the same title would confuse both the user and the
-            // ControlPanel.folders Map.
-            const elevationFolder = APP.controlPanel.addFolder('Elevation', true);
-            elevationFolder.addSlider(
-                'Exaggeration', 0.1, 500, 0.1, 1.0,
-                (value) => APP.setElevationExaggeration(value),
-                (v) => `${Number(v).toFixed(1)}x`,
-                { skipHistory: true }
-            );
-            // Cache the global slider's control. Per-dataset schemas register
-            // an "Exaggeration" slider under the same label, overwriting the
-            // Map entry — the cache keeps the global reachable anyway.
-            APP._globalExagControl = APP.controlPanel.controls.get('Exaggeration');
-
             // Lasso folder
             const lassoFolder = APP.controlPanel.addFolder('Lasso Tool', true);
             lassoFolder.addDropdown('Mode', ['Polygonal', 'Freehand'], 'Polygonal', (value) => {
@@ -4934,6 +4903,7 @@
                     // Use inferred schema if available (ERDDAP imports), otherwise standard schema
                     const schema = dataset._inferredSchema || dataset.getControlSchema();
                     APP.controlFactory.buildFromSchema(schema, dataset, bridge);
+                    _attachElevationSyncCheckbox();
                 }
 
                 // Sync global controls (projection, clipping, gradient editor, lasso)
@@ -4969,6 +4939,7 @@
                         const schema = child._inferredSchema || child.getControlSchema();
                         const bridge = createBridgeForDataset(APP, child);
                         APP.controlFactory.buildFromSchema(schema, child, bridge);
+                        _attachElevationSyncCheckbox();
                     }
                     syncGlobalControls(APP, child);
                     _updateGoToBar();
@@ -4982,6 +4953,7 @@
                     const schema = mergeGroupSchemas(childDatasets);
                     const mergedBridge = createMergedBridge(APP, childDatasets);
                     APP.controlFactory.buildFromSchema(schema, firstChild, mergedBridge);
+                    _attachElevationSyncCheckbox();
                     _showGroupHeader(groupKey, childDatasets.length);
 
                     // Sync global controls (projection, clipping, gradient) for the group
