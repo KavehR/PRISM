@@ -23,6 +23,8 @@ export class ControlFactory {
         this._schemaFolders = new Set();
         /** @type {Map<string, any>} controlId → widget reference */
         this._schemaControls = new Map();
+        /** @type {Array<{id: string, row: HTMLElement, rules: Object}>} */
+        this._visibilityRules = [];
     }
 
     /**
@@ -58,6 +60,14 @@ export class ControlFactory {
 
             for (const entry of entries) {
                 this._buildControl(folder, entry, dataset, bridge);
+            }
+        }
+
+        // Apply initial visibility for all dropdown drivers
+        for (const entry of filtered) {
+            if (entry.type === 'dropdown') {
+                const val = this._readValue(dataset, entry.valueKey, entry.default);
+                this._updateDependentVisibility(entry.id, val);
             }
         }
 
@@ -112,6 +122,7 @@ export class ControlFactory {
         }
         this._schemaFolders.clear();
         this._schemaControls.clear();
+        this._visibilityRules = [];
         log.info('Schema folders cleared');
     }
 
@@ -128,11 +139,12 @@ export class ControlFactory {
         // Resolve formatter
         const formatter = this._resolveFormatter(options.unit, options.step);
 
-        // onChange dispatches to bridge
+        // onChange dispatches to bridge + updates dependent visibility
         const onChange = (value) => {
             if (bridge && bridge.applyValue) {
                 bridge.applyValue(id, value);
             }
+            this._updateDependentVisibility(id, value);
         };
 
         switch (type) {
@@ -159,6 +171,14 @@ export class ControlFactory {
                 break;
             default:
                 log.warn(`Unknown control type: ${type} for ${id}`);
+        }
+
+        // Register visibility rule if this entry has visibleWhen
+        if (entry.visibleWhen) {
+            const row = folder.contentElement.lastElementChild;
+            if (row) {
+                this._visibilityRules.push({ id, row, rules: entry.visibleWhen });
+            }
         }
     }
 
@@ -269,6 +289,22 @@ export class ControlFactory {
         );
 
         this._schemaControls.set(id, { type: 'vec2Slider', folderId: folder.title, label });
+    }
+
+    /**
+     * Show/hide controls whose visibleWhen rules reference the given driver.
+     * @param {string} driverId - The control whose value changed
+     * @param {*} value - New value of the driver
+     * @private
+     */
+    _updateDependentVisibility(driverId, value) {
+        const strVal = String(value);
+        for (const rule of this._visibilityRules) {
+            if (rule.rules[driverId]) {
+                const allowed = rule.rules[driverId];
+                rule.row.style.display = allowed.includes(strVal) ? '' : 'none';
+            }
+        }
     }
 
     /**

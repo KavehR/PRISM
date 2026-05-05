@@ -79,13 +79,18 @@ export class DEMTileRenderer extends BaseRenderer {
             clipValue: 0.5,
             clipSide: 0,
             compareWith: null,
-            // Shading / lighting — Blinn-Phong default with Schlick Fresnel
-            // tuned to match the metallic bathymetric look of the 2020 prototype
-            shadingModel: 2, // 0=headlamp 1=lambert 2=blinn-phong 3=flat
+            // Shading / lighting — 0=unlit 1=lambert 2=phong 3=blinn-phong 4=anisotropic
+            shadingModel: 3, // default: blinn-phong
             ambient: 0.25,
             diffuseIntensity: 0.85,
             specularIntensity: 0.6,
+            specularColor: [1.0, 1.0, 1.0],
             shininess: 55.0,
+            glossiness: 0.43,
+            fresnelBoost: 0.5,
+            roughness: 0.4,
+            anisotropy: 0.5,
+            anisoRotation: 0.0,
             aoIntensity: 0.25,
             lightAzimuth: 315.0, // degrees, NW = classic cartographic hillshade
             lightElevation: 45.0, // degrees above horizon
@@ -917,7 +922,13 @@ export class DEMTileRenderer extends BaseRenderer {
                 uAmbient: { value: this.settings.ambient },
                 uDiffuseIntensity: { value: this.settings.diffuseIntensity },
                 uSpecularIntensity: { value: this.settings.specularIntensity },
+                uSpecularColor: { value: new THREE.Vector3(...this.settings.specularColor) },
                 uShininess: { value: this.settings.shininess },
+                uGlossiness: { value: this.settings.glossiness },
+                uFresnelBoost: { value: this.settings.fresnelBoost },
+                uRoughness: { value: this.settings.roughness },
+                uAnisotropy: { value: this.settings.anisotropy },
+                uAnisoRotation: { value: this.settings.anisoRotation },
                 uAoIntensity: { value: this.settings.aoIntensity },
                 uLightAzimuth: { value: this.settings.lightAzimuth },
                 uLightElevation: { value: this.settings.lightElevation },
@@ -984,7 +995,13 @@ export class DEMTileRenderer extends BaseRenderer {
                 uAmbient: { value: this.settings.ambient },
                 uDiffuseIntensity: { value: this.settings.diffuseIntensity },
                 uSpecularIntensity: { value: this.settings.specularIntensity },
+                uSpecularColor: { value: new THREE.Vector3(...this.settings.specularColor) },
                 uShininess: { value: this.settings.shininess },
+                uGlossiness: { value: this.settings.glossiness },
+                uFresnelBoost: { value: this.settings.fresnelBoost },
+                uRoughness: { value: this.settings.roughness },
+                uAnisotropy: { value: this.settings.anisotropy },
+                uAnisoRotation: { value: this.settings.anisoRotation },
                 uAoIntensity: { value: this.settings.aoIntensity },
                 uLightAzimuth: { value: this.settings.lightAzimuth },
                 uLightElevation: { value: this.settings.lightElevation },
@@ -1261,7 +1278,13 @@ export class DEMTileRenderer extends BaseRenderer {
                 uAmbient: { value: this.settings.ambient },
                 uDiffuseIntensity: { value: this.settings.diffuseIntensity },
                 uSpecularIntensity: { value: this.settings.specularIntensity },
+                uSpecularColor: { value: new THREE.Vector3(...this.settings.specularColor) },
                 uShininess: { value: this.settings.shininess },
+                uGlossiness: { value: this.settings.glossiness },
+                uFresnelBoost: { value: this.settings.fresnelBoost },
+                uRoughness: { value: this.settings.roughness },
+                uAnisotropy: { value: this.settings.anisotropy },
+                uAnisoRotation: { value: this.settings.anisoRotation },
                 uAoIntensity: { value: this.settings.aoIntensity },
                 uLightAzimuth: { value: this.settings.lightAzimuth },
                 uLightElevation: { value: this.settings.lightElevation },
@@ -1430,12 +1453,18 @@ export class DEMTileRenderer extends BaseRenderer {
             uniform float dataYMin;
             uniform float dataYMax;
 
-            // Shading
+            // Shading — 0=unlit 1=lambert 2=phong 3=blinn-phong 4=anisotropic
             uniform int shadingModel;
             uniform float uAmbient;
             uniform float uDiffuseIntensity;
             uniform float uSpecularIntensity;
+            uniform vec3 uSpecularColor;
             uniform float uShininess;
+            uniform float uGlossiness;
+            uniform float uFresnelBoost;
+            uniform float uRoughness;
+            uniform float uAnisotropy;
+            uniform float uAnisoRotation;
             uniform float uAoIntensity;
             uniform float uLightAzimuth;
             uniform float uLightElevation;
@@ -1450,6 +1479,7 @@ export class DEMTileRenderer extends BaseRenderer {
             varying float vAO;
             varying float vSlopeFactor;
 
+            // Spherical: Y-up convention
             vec3 dirFromAzEl(float az, float el) {
                 float a = radians(az);
                 float e = radians(el);
@@ -1477,36 +1507,55 @@ export class DEMTileRenderer extends BaseRenderer {
 
                 vec4 color = texture2D(rampTexture, vec2(fragNorm, 0.5));
 
-                // Lighting
-                if (shadingModel != 3) {
-                    float diff;
-                    float specTerm = 0.0;
+                // Lighting — 0=unlit skips entirely
+                if (shadingModel > 0) {
+                    vec3 N = normalize(vNormal);
+                    vec3 localLight = dirFromAzEl(uLightAzimuth, uLightElevation);
+                    vec3 L = normalize(mat3(modelViewMatrix) * localLight);
+                    vec3 V = normalize(-vViewPosition);
+                    float NdL = max(dot(N, L), 0.0);
+                    float diff = NdL;
+                    vec3 specTerm = vec3(0.0);
 
-                    if (shadingModel == 0) {
-                        diff = vSlopeFactor;
-                    } else if (shadingModel == 1) {
-                        vec3 N = normalize(vNormal);
-                        vec3 localLight = dirFromAzEl(uLightAzimuth, uLightElevation);
-                        vec3 lightView = normalize(mat3(modelViewMatrix) * localLight);
-                        diff = max(dot(N, lightView), 0.0);
-                    } else {
-                        // Blinn-Phong: directional light with Schlick Fresnel
-                        vec3 N = normalize(vNormal);
-                        vec3 localLight = dirFromAzEl(uLightAzimuth, uLightElevation);
-                        vec3 lightView = normalize(mat3(modelViewMatrix) * localLight);
-                        diff = max(dot(N, lightView), 0.0);
-                        vec3 viewDir = normalize(-vViewPosition);
-                        vec3 halfVec = normalize(lightView + viewDir);
-                        float specW = pow(max(dot(N, halfVec), 0.0), uShininess);
-                        float specNorm = (uShininess + 2.0) / 8.0;
-                        float LdH = max(dot(lightView, halfVec), 0.0);
-                        float fresnel = uSpecularIntensity + (1.0 - uSpecularIntensity) * pow(1.0 - LdH, 5.0);
-                        specTerm = specW * fresnel * specNorm * diff;
+                    if (shadingModel == 1) {
+                        diff = NdL;
+                    } else if (shadingModel == 2) {
+                        // Phong: reflection vector specular
+                        vec3 R = reflect(-L, N);
+                        float RdV = max(dot(R, V), 0.0);
+                        float spec = pow(RdV, uShininess);
+                        float specNorm = (uShininess + 2.0) / (2.0 * 3.14159);
+                        specTerm = uSpecularColor * uSpecularIntensity * spec * specNorm * NdL;
+                    } else if (shadingModel == 3) {
+                        // Blinn-Phong: half-vector with Schlick Fresnel
+                        vec3 H = normalize(L + V);
+                        float NdH = max(dot(N, H), 0.0);
+                        float exponent = exp2(uGlossiness * 10.0 + 1.0);
+                        float spec = pow(NdH, exponent);
+                        float specNorm = (exponent + 2.0) / 8.0;
+                        float LdH = max(dot(L, H), 0.0);
+                        float F0 = uFresnelBoost;
+                        float fresnel = F0 + (1.0 - F0) * pow(1.0 - LdH, 5.0);
+                        specTerm = uSpecularColor * uSpecularIntensity * spec * specNorm * fresnel * NdL;
+                    } else if (shadingModel == 4) {
+                        // Anisotropic: Ward model (Y-up tangent)
+                        vec3 H = normalize(L + V);
+                        float NdH = max(dot(N, H), 0.0);
+                        float rotRad = radians(uAnisoRotation);
+                        vec3 T = normalize(mat3(modelViewMatrix) * vec3(cos(rotRad), 0.0, sin(rotRad)));
+                        vec3 B = cross(N, T);
+                        float TdH = dot(T, H);
+                        float BdH = dot(B, H);
+                        float alphaT = uRoughness * (1.0 - uAnisotropy * 0.9);
+                        float alphaB = uRoughness;
+                        float exponent = -((TdH * TdH) / (alphaT * alphaT) + (BdH * BdH) / (alphaB * alphaB)) / max(NdH * NdH, 0.001);
+                        float ward = exp(exponent) / (4.0 * 3.14159 * alphaT * alphaB * sqrt(max(NdL * max(dot(N, V), 0.0), 0.001)));
+                        specTerm = uSpecularColor * uSpecularIntensity * ward * NdL;
                     }
 
                     float ao = 1.0 - vAO * uAoIntensity;
                     float diffLight = (uAmbient + diff * uDiffuseIntensity) * ao;
-                    color.rgb = color.rgb * clamp(diffLight, 0.0, 1.5) + vec3(specTerm * ao);
+                    color.rgb = color.rgb * clamp(diffLight, 0.0, 1.5) + specTerm * ao;
                 }
 
                 // Contour lines using per-fragment elevation
@@ -1644,12 +1693,18 @@ export class DEMTileRenderer extends BaseRenderer {
             uniform float normMax;
             uniform int samplingMode; // 0=per-vertex 1=per-fragment
 
-            // Shading
-            uniform int shadingModel; // 0=headlamp 1=lambert 2=blinn-phong 3=flat
+            // Shading — 0=unlit 1=lambert 2=phong 3=blinn-phong 4=anisotropic
+            uniform int shadingModel;
             uniform float uAmbient;
             uniform float uDiffuseIntensity;
             uniform float uSpecularIntensity;
+            uniform vec3 uSpecularColor;
             uniform float uShininess;
+            uniform float uGlossiness;
+            uniform float uFresnelBoost;
+            uniform float uRoughness;
+            uniform float uAnisotropy;
+            uniform float uAnisoRotation;
             uniform float uAoIntensity;
             uniform float uLightAzimuth;
             uniform float uLightElevation;
@@ -1689,14 +1744,12 @@ export class DEMTileRenderer extends BaseRenderer {
                 float fragRawElev = vRawElevation;
                 float fragElevGrad = vElevGrad;
                 if (samplingMode == 1) {
-                    // Sample displacement texture at full resolution per pixel
                     float rawE = texture2D(displacementMap, vUv).r;
                     fragRawElev = rawE;
                     float minZ = (normMin != 0.0 || normMax != 0.0) ? normMin : mean - (stdDev_mult * stdDev);
                     float maxZ = (normMin != 0.0 || normMax != 0.0) ? normMax : mean + (stdDev_mult * stdDev);
                     float clamped = clamp(rawE, minZ, maxZ);
                     fragElev = (clamped - minZ) / (maxZ - minZ);
-                    // Per-fragment gradient for contour lines
                     float texel = 1.0 / planeSize;
                     float eR = texture2D(displacementMap, vUv + vec2(texel, 0.0)).r;
                     float eL = texture2D(displacementMap, vUv - vec2(texel, 0.0)).r;
@@ -1718,40 +1771,58 @@ export class DEMTileRenderer extends BaseRenderer {
                     color = texture2D(rampTexture, vec2(fragElev, 0.5));
                 }
 
-                // Lighting
-                if (shadingModel != 3) {
-                    float diff;
-                    float specTerm = 0.0;
+                // Lighting — 0=unlit skips entirely
+                if (shadingModel > 0) {
+                    vec3 N = normalize(vNormal);
+                    vec3 localLight = dirFromAzEl(uLightAzimuth, uLightElevation);
+                    vec3 L = normalize(mat3(modelViewMatrix) * localLight);
+                    vec3 V = normalize(-vViewPosition);
+                    float NdL = max(dot(N, L), 0.0);
+                    float diff = NdL;
+                    vec3 specTerm = vec3(0.0);
 
-                    if (shadingModel == 0) {
-                        // Headlamp: camera-independent slope shading
-                        // vSlopeFactor = local normal Y (1.0=flat, <1=slope)
-                        diff = vSlopeFactor;
-                    } else if (shadingModel == 1) {
-                        // Lambert: directional hillshade
-                        vec3 N = normalize(vNormal);
-                        vec3 localLight = dirFromAzEl(uLightAzimuth, uLightElevation);
-                        vec3 lightView = normalize(mat3(modelViewMatrix) * localLight);
-                        diff = max(dot(N, lightView), 0.0);
-                    } else {
-                        // Blinn-Phong: point light with Schlick Fresnel
-                        vec3 N = normalize(vNormal);
-                        vec3 localLightPos = dirFromAzEl(uLightAzimuth, uLightElevation) * 1.0;
-                        vec3 localLightDir = normalize(localLightPos - vPosition);
-                        vec3 lightView = normalize(mat3(modelViewMatrix) * localLightDir);
-                        diff = max(dot(N, lightView), 0.0);
-                        vec3 viewDir = normalize(-vViewPosition);
-                        vec3 halfVec = normalize(lightView + viewDir);
-                        float specW = pow(max(dot(N, halfVec), 0.0), uShininess);
-                        float specNorm = (uShininess + 2.0) / 8.0;
-                        float LdH = max(dot(lightView, halfVec), 0.0);
-                        float fresnel = uSpecularIntensity + (1.0 - uSpecularIntensity) * pow(1.0 - LdH, 5.0);
-                        specTerm = specW * fresnel * specNorm * diff;
+                    if (shadingModel == 1) {
+                        // Lambert: diffuse only, no specular
+                        diff = NdL;
+                    } else if (shadingModel == 2) {
+                        // Phong: reflection vector specular
+                        vec3 R = reflect(-L, N);
+                        float RdV = max(dot(R, V), 0.0);
+                        float spec = pow(RdV, uShininess);
+                        float specNorm = (uShininess + 2.0) / (2.0 * 3.14159);
+                        specTerm = uSpecularColor * uSpecularIntensity * spec * specNorm * NdL;
+                    } else if (shadingModel == 3) {
+                        // Blinn-Phong: half-vector with Schlick Fresnel
+                        vec3 H = normalize(L + V);
+                        float NdH = max(dot(N, H), 0.0);
+                        float exponent = exp2(uGlossiness * 10.0 + 1.0);
+                        float spec = pow(NdH, exponent);
+                        float specNorm = (exponent + 2.0) / 8.0;
+                        float LdH = max(dot(L, H), 0.0);
+                        float F0 = uFresnelBoost;
+                        float fresnel = F0 + (1.0 - F0) * pow(1.0 - LdH, 5.0);
+                        specTerm = uSpecularColor * uSpecularIntensity * spec * specNorm * fresnel * NdL;
+                    } else if (shadingModel == 4) {
+                        // Anisotropic: Ward model
+                        vec3 H = normalize(L + V);
+                        float NdH = max(dot(N, H), 0.0);
+                        // Tangent from rotation angle (in XY plane, Z=up)
+                        float rotRad = radians(uAnisoRotation);
+                        vec3 T = normalize(mat3(modelViewMatrix) * vec3(cos(rotRad), sin(rotRad), 0.0));
+                        vec3 B = cross(N, T);
+                        float TdH = dot(T, H);
+                        float BdH = dot(B, H);
+                        float alphaT = uRoughness * (1.0 - uAnisotropy * 0.9);
+                        float alphaB = uRoughness;
+                        float exponent = -((TdH * TdH) / (alphaT * alphaT) + (BdH * BdH) / (alphaB * alphaB)) / max(NdH * NdH, 0.001);
+                        float ward = exp(exponent) / (4.0 * 3.14159 * alphaT * alphaB * sqrt(max(NdL * max(dot(N, V), 0.0), 0.001)));
+                        specTerm = uSpecularColor * uSpecularIntensity * ward * NdL;
                     }
 
                     float ao = 1.0 - vAO * uAoIntensity;
                     float diffLight = (uAmbient + diff * uDiffuseIntensity) * ao;
-                    color.rgb = color.rgb * clamp(diffLight, 0.0, 1.5) + vec3(specTerm * ao);
+                    // Energy conservation: clamp diffuse+specular
+                    color.rgb = color.rgb * clamp(diffLight, 0.0, 1.5) + specTerm * ao;
                 }
 
                 // Contour lines (use per-fragment elevation when available)
@@ -1947,12 +2018,18 @@ export class DEMTileRenderer extends BaseRenderer {
             uniform float normMax;
             uniform int samplingMode;
 
-            // Shading
+            // Shading — 0=unlit 1=lambert 2=phong 3=blinn-phong 4=anisotropic
             uniform int shadingModel;
             uniform float uAmbient;
             uniform float uDiffuseIntensity;
             uniform float uSpecularIntensity;
+            uniform vec3 uSpecularColor;
             uniform float uShininess;
+            uniform float uGlossiness;
+            uniform float uFresnelBoost;
+            uniform float uRoughness;
+            uniform float uAnisotropy;
+            uniform float uAnisoRotation;
             uniform float uAoIntensity;
             uniform float uLightAzimuth;
             uniform float uLightElevation;
@@ -2018,7 +2095,6 @@ export class DEMTileRenderer extends BaseRenderer {
                 float fragRawElev = vRawElevation;
                 float fragElevGrad = vElevGrad;
                 if (samplingMode == 1) {
-                    // Same UV→mosaic mapping as vertex shader
                     vec2 mosaic = vec2(
                         mosaicOrigin.x + vUv.x * planeSize,
                         mosaicOrigin.y + (1.0 - vUv.y) * planeSize
@@ -2049,37 +2125,55 @@ export class DEMTileRenderer extends BaseRenderer {
                     color = texture(rampTexture, vec2(fragElev, 0.5));
                 }
 
-                // Lighting
-                if (shadingModel != 3) {
-                    float diff;
-                    float specTerm = 0.0;
+                // Lighting — 0=unlit skips entirely
+                if (shadingModel > 0) {
+                    vec3 N = normalize(vNormal);
+                    vec3 localLight = dirFromAzEl(uLightAzimuth, uLightElevation);
+                    vec3 L = normalize(mat3(modelViewMatrix) * localLight);
+                    vec3 V = normalize(-vViewPosition);
+                    float NdL = max(dot(N, L), 0.0);
+                    float diff = NdL;
+                    vec3 specTerm = vec3(0.0);
 
-                    if (shadingModel == 0) {
-                        diff = vSlopeFactor;
-                    } else if (shadingModel == 1) {
-                        vec3 N = normalize(vNormal);
-                        vec3 localLight = dirFromAzEl(uLightAzimuth, uLightElevation);
-                        vec3 lightView = normalize(mat3(modelViewMatrix) * localLight);
-                        diff = max(dot(N, lightView), 0.0);
-                    } else {
-                        // Blinn-Phong: point light with Schlick Fresnel
-                        vec3 N = normalize(vNormal);
-                        vec3 localLightPos = dirFromAzEl(uLightAzimuth, uLightElevation) * 1.0;
-                        vec3 localLightDir = normalize(localLightPos - vPosition);
-                        vec3 lightView = normalize(mat3(modelViewMatrix) * localLightDir);
-                        diff = max(dot(N, lightView), 0.0);
-                        vec3 viewDir = normalize(-vViewPosition);
-                        vec3 halfVec = normalize(lightView + viewDir);
-                        float specW = pow(max(dot(N, halfVec), 0.0), uShininess);
-                        float specNorm = (uShininess + 2.0) / 8.0;
-                        float LdH = max(dot(lightView, halfVec), 0.0);
-                        float fresnel = uSpecularIntensity + (1.0 - uSpecularIntensity) * pow(1.0 - LdH, 5.0);
-                        specTerm = specW * fresnel * specNorm * diff;
+                    if (shadingModel == 1) {
+                        diff = NdL;
+                    } else if (shadingModel == 2) {
+                        // Phong: reflection vector specular
+                        vec3 R = reflect(-L, N);
+                        float RdV = max(dot(R, V), 0.0);
+                        float spec = pow(RdV, uShininess);
+                        float specNorm = (uShininess + 2.0) / (2.0 * 3.14159);
+                        specTerm = uSpecularColor * uSpecularIntensity * spec * specNorm * NdL;
+                    } else if (shadingModel == 3) {
+                        // Blinn-Phong: half-vector with Schlick Fresnel
+                        vec3 H = normalize(L + V);
+                        float NdH = max(dot(N, H), 0.0);
+                        float exponent = exp2(uGlossiness * 10.0 + 1.0);
+                        float spec = pow(NdH, exponent);
+                        float specNorm = (exponent + 2.0) / 8.0;
+                        float LdH = max(dot(L, H), 0.0);
+                        float F0 = uFresnelBoost;
+                        float fresnel = F0 + (1.0 - F0) * pow(1.0 - LdH, 5.0);
+                        specTerm = uSpecularColor * uSpecularIntensity * spec * specNorm * fresnel * NdL;
+                    } else if (shadingModel == 4) {
+                        // Anisotropic: Ward model
+                        vec3 H = normalize(L + V);
+                        float NdH = max(dot(N, H), 0.0);
+                        float rotRad = radians(uAnisoRotation);
+                        vec3 T = normalize(mat3(modelViewMatrix) * vec3(cos(rotRad), sin(rotRad), 0.0));
+                        vec3 B = cross(N, T);
+                        float TdH = dot(T, H);
+                        float BdH = dot(B, H);
+                        float alphaT = uRoughness * (1.0 - uAnisotropy * 0.9);
+                        float alphaB = uRoughness;
+                        float exponent = -((TdH * TdH) / (alphaT * alphaT) + (BdH * BdH) / (alphaB * alphaB)) / max(NdH * NdH, 0.001);
+                        float ward = exp(exponent) / (4.0 * 3.14159 * alphaT * alphaB * sqrt(max(NdL * max(dot(N, V), 0.0), 0.001)));
+                        specTerm = uSpecularColor * uSpecularIntensity * ward * NdL;
                     }
 
                     float ao = 1.0 - vAO * uAoIntensity;
                     float diffLight = (uAmbient + diff * uDiffuseIntensity) * ao;
-                    color.rgb = color.rgb * clamp(diffLight, 0.0, 1.5) + vec3(specTerm * ao);
+                    color.rgb = color.rgb * clamp(diffLight, 0.0, 1.5) + specTerm * ao;
                 }
 
                 // Contour lines (use per-fragment elevation when available)
@@ -2254,8 +2348,8 @@ export class DEMTileRenderer extends BaseRenderer {
     }
 
     setShadingModel(mode) {
-        const map = { headlamp: 0, lambert: 1, 'blinn-phong': 2, flat: 3 };
-        const v = typeof mode === 'string' ? (map[mode] ?? 0) : mode;
+        const map = { unlit: 0, lambert: 1, phong: 2, 'blinn-phong': 3, anisotropic: 4 };
+        const v = typeof mode === 'string' ? (map[mode] ?? 3) : mode;
         this.settings.shadingModel = v;
         this._setShadingUniform('shadingModel', v);
     }
@@ -2272,9 +2366,43 @@ export class DEMTileRenderer extends BaseRenderer {
         this.settings.specularIntensity = v;
         this._setShadingUniform('uSpecularIntensity', v);
     }
+    setSpecularColor(v) {
+        // v is a numeric hex (0xffffff) or already an array
+        if (typeof v === 'number') {
+            this.settings.specularColor = [((v >> 16) & 0xff) / 255, ((v >> 8) & 0xff) / 255, (v & 0xff) / 255];
+        } else {
+            this.settings.specularColor = v;
+        }
+        const mats = [this.planeMaterial, this._cpuMaterial, this._atlasMaterial, this.sphereMaterial];
+        for (const m of mats) {
+            if (m && m.uniforms.uSpecularColor) {
+                m.uniforms.uSpecularColor.value.set(...this.settings.specularColor);
+            }
+        }
+    }
     setShininess(v) {
         this.settings.shininess = v;
         this._setShadingUniform('uShininess', v);
+    }
+    setGlossiness(v) {
+        this.settings.glossiness = v;
+        this._setShadingUniform('uGlossiness', v);
+    }
+    setFresnelBoost(v) {
+        this.settings.fresnelBoost = v;
+        this._setShadingUniform('uFresnelBoost', v);
+    }
+    setRoughness(v) {
+        this.settings.roughness = v;
+        this._setShadingUniform('uRoughness', v);
+    }
+    setAnisotropy(v) {
+        this.settings.anisotropy = v;
+        this._setShadingUniform('uAnisotropy', v);
+    }
+    setAnisoRotation(v) {
+        this.settings.anisoRotation = v;
+        this._setShadingUniform('uAnisoRotation', v);
     }
     setAoIntensity(v) {
         this.settings.aoIntensity = v;

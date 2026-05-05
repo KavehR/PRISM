@@ -60,8 +60,26 @@ export function createDEMBridge(app, datasetId) {
                 case 'specular_intensity':
                     if (dem.setSpecularIntensity) dem.setSpecularIntensity(value);
                     break;
+                case 'specular_color':
+                    if (dem.setSpecularColor) dem.setSpecularColor(value);
+                    break;
                 case 'shininess':
                     if (dem.setShininess) dem.setShininess(value);
+                    break;
+                case 'glossiness':
+                    if (dem.setGlossiness) dem.setGlossiness(value);
+                    break;
+                case 'fresnel_boost':
+                    if (dem.setFresnelBoost) dem.setFresnelBoost(value);
+                    break;
+                case 'roughness':
+                    if (dem.setRoughness) dem.setRoughness(value);
+                    break;
+                case 'anisotropy':
+                    if (dem.setAnisotropy) dem.setAnisotropy(value);
+                    break;
+                case 'aniso_rotation':
+                    if (dem.setAnisoRotation) dem.setAnisoRotation(value);
                     break;
                 case 'ao_intensity':
                     if (dem.setAoIntensity) dem.setAoIntensity(value);
