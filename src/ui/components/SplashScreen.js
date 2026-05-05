@@ -35,7 +35,7 @@ const log = createLogger('SplashScreen');
 export const SplashScreenEvents = {
     SHOWN: 'splash:shown',
     HIDDEN: 'splash:hidden',
-    PROGRESS: 'splash:progress'
+    PROGRESS: 'splash:progress',
 };
 
 // ============================================================================
@@ -56,8 +56,8 @@ export class SplashScreen {
             logoUrl: options.logoUrl || 'logo/prism_logo_animated.mp4',
             logoType: options.logoType || 'video', // 'video' or 'image'
             title: options.title || 'CIESM PRISM',
-            subtitle: options.subtitle || 'Platform for Real-time Interactive Scientific Multi-dimensional visualization',
-            fadeOutDuration: options.fadeOutDuration || 500
+            subtitle: options.subtitle || 'Portable Real-time Interactive<br>Scientific Multidisciplinary modeling',
+            fadeOutDuration: options.fadeOutDuration || 500,
         };
 
         /**
@@ -192,7 +192,7 @@ export class SplashScreen {
 
         eventBus.emit(SplashScreenEvents.PROGRESS, {
             percent: this.progress,
-            status
+            status,
         });
     }
 
