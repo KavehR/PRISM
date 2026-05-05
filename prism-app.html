@@ -558,7 +558,7 @@
             logoUrl: 'logo/prism_logo_animated.mp4',
             logoType: 'video',
             title: 'CIESM PRISM',
-            subtitle: 'Platform for Real-time Interactive Scientific Multi-dimensional visualization'
+            subtitle: 'Platform for Real-time Interactive Scientific<br>Multidisciplinary visualization'
         });
 
         splash.show();
@@ -1282,6 +1282,59 @@
             _clearGroupPlaceholder();
             tsRenderer.deactivateCompositeTimeline();
             if (APP.dataAnalysisPanel) APP.dataAnalysisPanel.clearMHWGroupMode();
+        }
+
+        /** Update Data Info folder with active dataset metadata */
+        function _updateDataInfo(dataset) {
+            const folder = APP._dataInfoFolder;
+            if (!folder) return;
+            // Clear existing content
+            folder.contentElement.innerHTML = '';
+            if (!dataset) {
+                folder.addLabel('No data loaded');
+                return;
+            }
+            const add = (label, value) => {
+                if (value === undefined || value === null || value === '') return;
+                const row = document.createElement('div');
+                row.style.cssText = 'padding: 4px 15px; color: #9ab; font-size: 11px;';
+                const b = document.createElement('span');
+                b.style.color = '#cde';
+                b.textContent = label + ': ';
+                row.appendChild(b);
+                row.appendChild(document.createTextNode(String(value)));
+                folder.contentElement.appendChild(row);
+            };
+            add('Name', dataset.name);
+            add('Type', dataset.dataSpec);
+            const desc = dataset.dataMetadata?.description;
+            if (desc) add('Info', desc);
+            const src = dataset.dataSource;
+            if (src?.path) add('Source', src.path);
+            else if (src?.metadataPath) add('Source', src.metadataPath);
+            if (dataset.dataSpec === DataSpec.VOLUMETRIC_3D) {
+                const dims = dataset.dataMetadata?.dimensions;
+                if (dims) add('Grid', `${dims.x} × ${dims.y} × ${dims.z}`);
+                const bounds = dataset.dataMetadata?.bounds;
+                if (bounds?.depth) add('Depth', `${bounds.depth[0]} to ${bounds.depth[1]} km`);
+                if (dataset.dataMetadata?.unit) add('Unit', dataset.dataMetadata.unit);
+            }
+            if (dataset.dataSpec === DataSpec.DEM_TILED) {
+                const tm = dataset.tileMetadata;
+                if (tm?.width && tm?.height) add('Grid', `${tm.width} × ${tm.height}`);
+                if (tm?.statistics) {
+                    add('Min', `${tm.statistics.min?.toFixed(1)} m`);
+                    add('Max', `${tm.statistics.max?.toFixed(1)} m`);
+                }
+            }
+            if (dataset.dataSpec === DataSpec.TRACKING_DATA) {
+                const h = dataset.trackingMetadata?.hierarchy;
+                if (h) {
+                    add('Countries', Object.keys(h).length);
+                    add('Individuals', Object.values(h).reduce((s, a) => s + a.length, 0));
+                }
+            }
+            add('Projection', dataset.visualization?.projection);
         }
 
         /** Attach "(all sync)" checkbox to DEM Elevation folder if present */
@@ -3736,11 +3789,21 @@
                 log.info('Lasso cleared');
             });
 
-            // Data info folder
+            // Data info folder (last in the panel — reordered below)
             const dataFolder = APP.controlPanel.addFolder('Data Info', false);
             dataFolder.addLabel('No data loaded');
+            APP._dataInfoFolder = dataFolder;
 
             APP.controlPanel.mount(document.body);
+
+            // Reorder: dataset zone after Projection, Data Info last
+            const ce = APP.controlPanel.contentElement;
+            const dce = APP.controlPanel.datasetContentElement;
+            const projEl = projFolder.element;
+            if (projEl?.nextSibling) {
+                ce.insertBefore(dce, projEl.nextSibling);
+            }
+            ce.appendChild(dataFolder.element);
         }
 
         // Bridge functions imported from src/ui/bridges/ControlBridges.js
@@ -4925,6 +4988,9 @@
                 // Sync global controls (projection, clipping, gradient editor, lasso)
                 syncGlobalControls(APP, dataset);
 
+                // Update Data Info folder with active dataset metadata
+                _updateDataInfo(dataset);
+
                 // Camera stays put — only "Go to layer" repositions (Operation Stabilize Camera)
 
                 // Update "Go to layer" bar for newly selected dataset
@@ -4958,6 +5024,7 @@
                         _attachElevationSyncCheckbox();
                     }
                     syncGlobalControls(APP, child);
+                    _updateDataInfo(child);
                     _updateGoToBar();
                     _syncTimelineForDataset(child);
                     return;
