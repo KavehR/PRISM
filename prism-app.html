@@ -1510,7 +1510,7 @@
         function _ihoSphericalRescaleY() {
             const gebco = APP.demRendererGEBCO;
             if (gebco?.settings?.sphericalRescaleY) return gebco.settings.sphericalRescaleY;
-            return 0.000005 * _ihoElevationExaggeration;
+            return APP.WORLD_Y_PER_METER * _ihoElevationExaggeration;
         }
 
         /** Center of a {west, east, south, north} bounds on the IHO sphere — used by Go to layer. */
@@ -4252,11 +4252,9 @@
             // Load GEBCO metadata
             try {
                 await APP.demRendererGEBCO.loadMetadata('data/GEBCO_2024_metadata.json');
-                // Planar anchor matches WORLD_Y_PER_METER so DEM displacement
-                // glues to the volume slot's depth scale (scale.z is pinned
-                // to 1.0 in LayerSync._syncDEM). Spherical uses a globe-tuned
-                // magnitude, separate from the planar glue contract.
-                APP.demRendererGEBCO.setBaseRescales(APP.WORLD_Y_PER_METER, 0.000005);
+                // Both projections use the same base so the exaggeration
+                // multiplier produces visually matching displacement.
+                APP.demRendererGEBCO.setBaseRescales(APP.WORLD_Y_PER_METER, APP.WORLD_Y_PER_METER);
 
                 // Center on Cyprus area at zoom level 8 for better resolution
                 // Viewport is 29°E-37°E, 32°N-37°N, so center at (33°E, 34.5°N)
@@ -4432,7 +4430,7 @@
 
             try {
                 await APP.demRendererVGG.loadMetadata('data/vgg_smooth_Oct16_metadata.json');
-                APP.demRendererVGG.setBaseRescales(APP.WORLD_Y_PER_METER, 0.000005);
+                APP.demRendererVGG.setBaseRescales(APP.WORLD_Y_PER_METER, APP.WORLD_Y_PER_METER);
 
                 APP.demRendererVGG.centerOnLatLon(34.5, 33.0, 7);
                 APP.demRendererVGG._userZoom = null; // auto-zoom follows viewport

@@ -70,7 +70,7 @@ export class DEMTileRenderer extends BaseRenderer {
             wireframe: false,
             useGPU: true,
             rescaleY: 1.0,
-            sphericalRescaleY: 0.000005, // Separate scale for unit sphere
+            sphericalRescaleY: 8.333e-8, // Same as WORLD_Y_PER_METER for visual parity
             stdDevMult: 3.0,
             filter: 'linear',
             topography: true,
@@ -2220,7 +2220,8 @@ export class DEMTileRenderer extends BaseRenderer {
             if (this.metadata.sphericalRescaleY !== undefined) {
                 this.settings.sphericalRescaleY = this.metadata.sphericalRescaleY;
             } else if (this.metadata.rescaleY !== undefined) {
-                this.settings.sphericalRescaleY = this.metadata.rescaleY * 0.000001;
+                // Same base as planar for visual parity across projections
+                this.settings.sphericalRescaleY = this.metadata.rescaleY;
             }
             if (this.metadata.normMin !== undefined) {
                 this.settings.normMin = this.metadata.normMin;
