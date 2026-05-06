@@ -2668,21 +2668,23 @@ export class DEMTileRenderer extends BaseRenderer {
      * @private
      */
     _computeGlobePlaneSize(globeZoom) {
-        // Globe texture covers the full world. Use whichever is smaller:
-        // the mosaic size (to avoid oversampling) or GL max texture size.
+        // Globe texture covers the full world. Cap at 4096 to stay within
+        // memory on constrained devices (iPadOS Firefox OOMs above this —
+        // the snapshot + assembled buffer + geometry together exceed budget).
         const mosaicSize = this.tileSize * Math.pow(2, globeZoom);
-        return Math.min(mosaicSize, this._maxTextureSize);
+        return Math.min(mosaicSize, this._maxTextureSize, 4096);
     }
 
     /**
      * Get the best globe zoom level for maximum quality.
-     * This is the highest zoom where the full mosaic fits in one texture.
+     * Capped at zoom 4 (4096px) — higher zooms cause cascading OOM on
+     * mobile/tablet even when the GPU reports large MAX_TEXTURE_SIZE.
      * @returns {number}
      */
     getBestGlobeZoom() {
-        // Highest zoom where mosaicSize <= maxTextureSize (full-world coverage).
-        // No artificial cap — let the GPU decide the limit.
-        return Math.min(Math.floor(Math.log2(this._maxTextureSize / this.tileSize)), this.maxZoom);
+        const gpuMax = Math.floor(Math.log2(this._maxTextureSize / this.tileSize));
+        const memSafe = Math.floor(Math.log2(4096 / this.tileSize)); // zoom 4
+        return Math.min(gpuMax, memSafe, this.maxZoom);
     }
 
     /**
@@ -3173,10 +3175,15 @@ export class DEMTileRenderer extends BaseRenderer {
         this.assemblyOriginX = startX * this.tileSize;
         this.assemblyOriginY = startY * this.tileSize;
 
-        // Prepare assembled data buffer
+        // Prepare assembled data buffer (OOM guard for mobile/tablet)
         if (!this.currentAssembledData || this.currentAssembledSize !== assembledSize) {
-            this.currentAssembledData = new Float32Array(assembledSize * assembledSize);
-            this.currentAssembledSize = assembledSize;
+            try {
+                this.currentAssembledData = new Float32Array(assembledSize * assembledSize);
+                this.currentAssembledSize = assembledSize;
+            } catch {
+                log.warn(`Assembly buffer OOM (${assembledSize}²) — aborting tile render`);
+                return;
+            }
         }
         this.currentAssembledData.fill(NaN);
 
