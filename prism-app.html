@@ -4561,6 +4561,11 @@
                 log.warn('Error loading Yelkouan tracking data:', error.message);
             }
 
+            // Register with timeline animator for play-button animation
+            if (APP.timelineAnimator) {
+                APP.timelineAnimator.registerRenderer(APP.trackingRenderer);
+            }
+
             // Initially hide tracking renderer
             if (APP.trackingRenderer.root) {
                 APP.trackingRenderer.root.visible = false;
