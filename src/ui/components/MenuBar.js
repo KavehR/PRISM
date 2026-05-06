@@ -144,6 +144,12 @@ export const DEFAULT_MENUS = {
                 file: 'data/examples/all-datasets.prism',
             },
             {
+                id: 'examples-ciesm-c1',
+                label: 'CIESM Upper Mantle Temp Anomalies',
+                action: 'examples:load',
+                file: 'data/examples/ciesm-c1.prism',
+            },
+            {
                 id: 'examples-ciesm-hms',
                 label: 'CIESM Highly Migratory Species',
                 action: 'examples:load',

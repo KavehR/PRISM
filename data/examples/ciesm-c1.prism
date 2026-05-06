@@ -1,0 +1,15 @@
+{
+  "version": "1.0.0",
+  "format": "prism-example/v1",
+  "metadata": {
+    "name": "Upper Mantle Temp Anomalies",
+    "description": "Coastlines + GEBCO bathymetry + Prof. Wim Spakman UU-P07 upper mantle temperature anomalies (CIESM C1).",
+    "author": "PRISM"
+  },
+  "datasets": [],
+  "recipes": [
+    { "step": "loading.show", "message": "Loading CIESM C1 datasets..." },
+    { "step": "bundle.volume" },
+    { "step": "loading.hide" }
+  ]
+}
