@@ -2511,15 +2511,32 @@ export class DEMTileRenderer extends BaseRenderer {
         };
 
         // ---- Set globe-specific parameters ----
-        const globeZoom = this._globeZoom ?? this.getBestGlobeZoom();
-        const globePlaneSize = this._computeGlobePlaneSize(globeZoom);
-        log.info(
-            `Globe loading: zoom=${globeZoom}, planeSize=${globePlaneSize}, maxTexSize=${this._maxTextureSize}, bestZoom=${this.getBestGlobeZoom()}`
-        );
+        // Try the best zoom first; halve on OOM (iPadOS Firefox OOMs at 16384²)
+        let globeZoom = this._globeZoom ?? this.getBestGlobeZoom();
+        let globePlaneSize = this._computeGlobePlaneSize(globeZoom);
+        let rawData = null;
+        while (globeZoom >= 0) {
+            try {
+                rawData = new Float32Array(globePlaneSize * globePlaneSize);
+                break;
+            } catch (_oom) {
+                log.warn(
+                    `Globe OOM at zoom ${globeZoom} (${globePlaneSize}² = ${Math.round((globePlaneSize * globePlaneSize * 4) / 1e6)} MB), reducing`
+                );
+                globeZoom--;
+                globePlaneSize = this._computeGlobePlaneSize(globeZoom);
+            }
+        }
+        if (!rawData) {
+            log.error('Globe allocation failed at all zoom levels');
+            this._loadingGlobe = false;
+            return;
+        }
+        log.info(`Globe loading: zoom=${globeZoom}, planeSize=${globePlaneSize}, maxTexSize=${this._maxTextureSize}`);
         this.zoom = globeZoom;
         this.offset = { x: 0, y: 0 };
         this.planeSize = globePlaneSize;
-        this.snapshotRawData = new Float32Array(globePlaneSize * globePlaneSize);
+        this.snapshotRawData = rawData;
         this.displacementTexture = null; // force new texture creation
         this.currentAssembledData = null;
         this.currentAssembledSize = 0;
