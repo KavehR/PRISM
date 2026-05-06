@@ -155,8 +155,7 @@
     <!-- Mobile debug console overlay -->
     <script>
     (function() {
-        var isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
-        if (!isMobile) return;
+        // Debug console always available (toggle via bottom-right button)
 
         var overlay = document.createElement('div');
         overlay.id = 'mobile-console';
