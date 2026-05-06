@@ -143,6 +143,12 @@ export const DEFAULT_MENUS = {
                 action: 'examples:load',
                 file: 'data/examples/all-datasets.prism',
             },
+            {
+                id: 'examples-ciesm-hms',
+                label: 'CIESM Highly Migratory Species',
+                action: 'examples:load',
+                file: 'data/examples/ciesm-hms.prism',
+            },
             { type: 'separator' },
             {
                 id: 'examples-hycom-uv3z',
