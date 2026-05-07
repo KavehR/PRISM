@@ -1,0 +1,22 @@
+{
+  "format": "prism-project/v1",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "HYCOM uv3z currents",
+    "description": "Boots PRISM into a configured Remote Data Stream cascade pointed at HYCOM GLBy0.08/expt_93.0/uv3z through the xampp CORS proxy, with a Mediterranean ROI (lat 30..46, lon -6..36) and a 10-day window pre-filled. Stops short of clicking Stream Currents — user reviews and submits.",
+    "author": "PRISM"
+  },
+  "boot": "bare",
+  "datasets": [],
+  "recipes": [
+    { "step": "panel.openRemoteData" },
+    { "step": "panel.setProtocol", "value": "opendap", "adapterName": "OPeNDAP" },
+    { "step": "panel.setServer",   "value": "__custom__" },
+    { "step": "panel.setCustomUrl", "url": "http://localhost/prism/api/cors-proxy.php/tds.hycom.org/thredds/dodsC/GLBy0.08/expt_93.0/uv3z" },
+    { "step": "panel.setDataset", "id": "http://localhost/prism/api/cors-proxy.php/tds.hycom.org/thredds/dodsC/GLBy0.08/expt_93.0/uv3z", "expectCurrents": true, "timeoutMs": 30000 },
+    { "step": "panel.setParameter", "id": "__currents_uv__" },
+    { "step": "panel.setExtents", "lat": { "min": 30, "max": 46 }, "lon": { "min": -6, "max": 36 } },
+    { "step": "panel.setTimeRange", "start": "2024-08-25", "end": "2024-09-04" },
+    { "step": "panel.setStatus", "message": "Scenario \"HYCOM uv3z currents\" ready — review extents and click \"Stream Currents\" to begin streaming.", "level": "info" }
+  ]
+}

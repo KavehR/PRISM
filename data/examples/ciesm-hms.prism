@@ -1,6 +1,6 @@
 {
+  "format": "prism-project/v1",
   "version": "1.0.0",
-  "format": "prism-example/v1",
   "metadata": {
     "name": "CIESM Highly Migratory Species",
     "description": "Coastlines + GEBCO bathymetry + Yelkouan Shearwater tracking (CIESM HMS programme).",

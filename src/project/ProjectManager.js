@@ -356,9 +356,10 @@ class ProjectManager {
     }
 
     /**
-     * Load project from a file
-     * @param {File} file - The file to load
-     * @returns {Promise<void>}
+     * Load project from a file. Accepts both `prism-project/v1` and
+     * legacy `prism-example/v1` files (unified format since S9).
+     * @param {File|{name: string, text: () => Promise<string>}} file
+     * @returns {Promise<{recipes?: Array}>} Parsed data (caller can run recipes)
      */
     async loadProject(file) {
         log.info(`Loading project: ${file.name}`);
@@ -370,30 +371,28 @@ class ProjectManager {
                 try {
                     const data = JSON.parse(e.target.result);
 
-                    // Reject example files — those belong in the Examples menu
-                    if (data.format === 'prism-example/v1') {
-                        throw new Error(
-                            'This is an example file, not a project file. ' + 'Use the Examples menu to load examples.'
-                        );
+                    // Accept prism-project/v1, prism-example/v1, or legacy
+                    // (no format field) files that have a datasets array.
+                    const fmt = data.format;
+                    if (fmt && fmt !== PROJECT_FORMAT && fmt !== 'prism-example/v1') {
+                        throw new Error(`Unsupported project format: ${fmt}`);
                     }
-
-                    // Validate project file (accept prism-project/v1 or
-                    // legacy files without format that have datasets[])
-                    if (data.format && data.format !== PROJECT_FORMAT) {
-                        throw new Error(`Unsupported project format: ${data.format}`);
-                    }
-                    if (!data.datasets || !Array.isArray(data.datasets)) {
+                    if (!Array.isArray(data.datasets)) {
                         throw new Error('Invalid project file: missing datasets array');
                     }
 
                     // Clear current project
                     this.newProject();
 
-                    // Deserialize
+                    // Deserialize datasets, view, extensions
                     await this.deserialize(data);
 
                     this.filePath = file.name;
                     this.isDirty = false;
+
+                    if (data.metadata?.name) {
+                        this.metadata.name = data.metadata.name;
+                    }
 
                     log.info(`Project loaded: ${file.name}`);
                     eventBus.emit(ProjectEvents.PROJECT_LOADED, {
@@ -401,7 +400,8 @@ class ProjectManager {
                         project: this,
                     });
 
-                    resolve();
+                    // Return parsed data so caller can run recipes if present
+                    resolve(data);
                 } catch (error) {
                     log.error('Failed to load project:', error);
                     reject(error);

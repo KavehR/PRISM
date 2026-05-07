@@ -1,0 +1,19 @@
+{
+  "format": "prism-project/v1",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "All dataset types",
+    "description": "Hydrate every renderer: UU-P07 volume + SWOT VGGA DEM + Yelkouan tracking + IHO S-111/S-102/S-104 + CIESM Tropical Signals.",
+    "author": "PRISM"
+  },
+  "datasets": [],
+  "recipes": [
+    { "step": "loading.show", "message": "Loading all dataset types..." },
+    { "step": "bundle.volume" },
+    { "step": "bundle.vggDem" },
+    { "step": "bundle.tracking" },
+    { "step": "bundle.iho" },
+    { "step": "bundle.tropicalSignals" },
+    { "step": "loading.hide" }
+  ]
+}

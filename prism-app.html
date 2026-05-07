@@ -323,7 +323,7 @@
         import { HistoryPanel } from './src/ui/panels/HistoryPanel.js';
         import { OutlinerPanel } from './src/ui/panels/OutlinerPanel.js';
         import { RemoteDataPanel, RemoteDataEvents } from './src/ui/panels/RemoteDataPanel.js';
-        import { loadExampleFile, runExample, EXAMPLE_FORMAT } from './src/ui/examples/RecipeRunner.js';
+        import { loadExampleFile, runExample } from './src/ui/examples/RecipeRunner.js';
         import { ERDDAPStreamLoader } from './src/data/loaders/ERDDAPStreamLoader.js';
         import { SpinoffPanel } from './src/ui/panels/SpinoffPanel.js';
         import { DataImportPanel } from './src/ui/panels/DataImportPanel.js';
@@ -636,13 +636,10 @@
         APP.autoloadMode = AUTOLOAD_MODE;
         APP.exampleKey = _exampleKey;
 
-        // Examples are declarative `data/examples/<key>.prism` files
-        // (format `prism-example/v1`) walked by `RecipeRunner`. The URL
-        // boot path below uses `loadExampleFile(key) + runExample()`;
-        // the menu click path uses `handleExampleLoad(file)` which is
-        // wired up after init alongside `APP.bundleLoaders`. Adding a
-        // scenario = drop `data/examples/<key>.prism` + add one item to
-        // `MenuBar.examples`. No JS module per scenario.
+        // Examples are `data/examples/<key>.prism` files (unified
+        // `prism-project/v1` format with optional `recipes` array).
+        // Both File > Open Project and Examples menu use the same
+        // loadProject path; recipes run after deserialize if present.
         APP.loadExample = (key) => loadExampleFile(key).then((data) => runExample(APP, data));
 
         // Fixture-replay switch: ?fixture=<key> replays recorded ERDDAP
@@ -892,11 +889,10 @@
                 };
 
                 // Menu click → load `data/examples/<key>.prism` and run.
-                // Examples fully replace the current project (newProject()
-                // first). When the file declares a `boot` mode that
-                // doesn't match the current AUTOLOAD_MODE, navigate to
-                // `?example=<key>` so the boot path delivers a clean
-                // slate before the recipe runs.
+                // Uses the same loadProject path as File > Open Project.
+                // When the file declares a `boot` mode that doesn't match
+                // the current AUTOLOAD_MODE, navigate to `?example=<key>`
+                // so the boot path delivers a clean slate first.
                 APP.handleExampleLoad = async function handleExampleLoad(filePath) {
                     if (!filePath) {
                         log.warn('handleExampleLoad called without file path');
@@ -908,9 +904,6 @@
                         const res = await fetch(filePath);
                         if (!res.ok) throw new Error(`HTTP ${res.status} for ${filePath}`);
                         data = await res.json();
-                        if (data.format !== EXAMPLE_FORMAT) {
-                            throw new Error(`Not a ${EXAMPLE_FORMAT} file: ${filePath} (format=${data.format ?? '<missing>'})`);
-                        }
                     } catch (err) {
                         log.error(`Failed to load example "${filePath}":`, err);
                         PrismDialog.show({
@@ -929,16 +922,15 @@
                         return;
                     }
 
-                    // Full replacement: clear current project before running
-                    // the example recipe. Sets project name to the example
-                    // name so the title bar reflects the loaded example.
-                    projectManager.newProject();
-                    if (data.metadata?.name) {
-                        projectManager.setProjectName(data.metadata.name);
-                    }
-
                     try {
-                        await runExample(APP, data);
+                        // Wrap fetched JSON as a File-like for loadProject
+                        const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
+                        const file = new File([blob], filePath.split('/').pop());
+                        const loaded = await projectManager.loadProject(file);
+                        // Run recipes if present
+                        if (Array.isArray(loaded?.recipes) && loaded.recipes.length > 0) {
+                            await runExample(APP, loaded);
+                        }
                     } catch (err) {
                         log.error(`Example "${filePath}" failed:`, err);
                         PrismDialog.show({
@@ -2634,17 +2626,6 @@
 
                 if (APP.volumeRenderer?.root) APP.volumeRenderer.root.visible = true;
 
-                // Make coastlines visible and sync dataset visibility
-                if (APP.coastlineRenderer) {
-                    APP.coastlineRenderer.setVisible(true);
-
-                    // Sync coastline Dataset visibility
-                    const coastlineDataset = projectManager.getDataset(projectManager.coastlineDatasetId);
-                    if (coastlineDataset) {
-                        coastlineDataset.visualization.visible = true;
-                    }
-                }
-
                 document.getElementById('data-value').textContent = `sat_world.bin (${dims.x}x${dims.y}x${dims.z})`;
 
                 // S8.2: updateMeshScale / LassoTool / corner labels all
@@ -3991,7 +3972,11 @@
                 const file = e.target.files[0];
                 if (file) {
                     try {
-                        await projectManager.loadProject(file);
+                        const data = await projectManager.loadProject(file);
+                        // Run recipes if the file contains them (e.g. example files)
+                        if (Array.isArray(data?.recipes) && data.recipes.length > 0) {
+                            await runExample(APP, data);
+                        }
                         log.info('Project loaded successfully');
                     } catch (error) {
                         log.error('Failed to load project:', error);
@@ -4843,40 +4828,24 @@
             // Set up ProjectManager callbacks for scene integration
             projectManager.setCallbacks({
                 onClearScene: () => {
-                    // Clear scene when new project is created. S8.2:
-                    // hide every registered volumetric slot's meshes.
+                    // Full scene flush: hide all renderers via their
+                    // setVisible API (resets _datasetVisible flag) so
+                    // no render-tick or LayerSync re-shows them.
                     if (APP.volumeRenderer?._datasetSlots) {
                         for (const slot of APP.volumeRenderer._datasetSlots.values()) {
                             if (slot.meshPlanar) slot.meshPlanar.visible = false;
                             if (slot.meshSpherical) slot.meshSpherical.visible = false;
                         }
+                        if (APP.volumeRenderer.root) APP.volumeRenderer.root.visible = false;
                     }
-                    if (APP.coastlineRenderer) {
-                        APP.coastlineRenderer.setVisible(false);
-                    }
-                    if (APP.coastlineTileRenderer) {
-                        APP.coastlineTileRenderer.setVisible(false);
-                    }
-                    if (APP.lassoTool) {
-                        APP.lassoTool.clear();
-                    }
-                    // Hide Yelkouan tracking renderers
-                    if (APP.demRendererGEBCO) {
-                        if (APP.demRendererGEBCO.planeMesh) APP.demRendererGEBCO.planeMesh.visible = false;
-                        if (APP.demRendererGEBCO.sphereMesh) APP.demRendererGEBCO.sphereMesh.visible = false;
-                    }
-                    if (APP.demRendererVGG) {
-                        if (APP.demRendererVGG.planeMesh) APP.demRendererVGG.planeMesh.visible = false;
-                        if (APP.demRendererVGG.sphereMesh) APP.demRendererVGG.sphereMesh.visible = false;
-                    }
-                    if (APP.trackingRenderer && APP.trackingRenderer.root) {
-                        APP.trackingRenderer.root.visible = false;
-                    }
-                    // Clear S-111 layers
+                    if (APP.coastlineRenderer) APP.coastlineRenderer.setVisible(false);
+                    if (APP.coastlineTileRenderer) APP.coastlineTileRenderer.setVisible(false);
+                    if (APP.demRendererGEBCO) APP.demRendererGEBCO.setVisible(false);
+                    if (APP.demRendererVGG) APP.demRendererVGG.setVisible(false);
+                    if (APP.trackingRenderer?.root) APP.trackingRenderer.root.visible = false;
+                    if (APP.lassoTool) APP.lassoTool.clear();
                     s111Renderer.clearLayers();
-                    if (APP.timelinePanel) {
-                        APP.timelinePanel.hide();
-                    }
+                    if (APP.timelinePanel) APP.timelinePanel.hide();
                     APP.volumeData = null;
                     if (APP.volumeRenderer) {
                         APP.volumeRenderer.volumeTexture = null;
@@ -4885,7 +4854,6 @@
                     viewportManager.worldData = null;
 
                     // Reset bundle loader guard flags so they can re-run
-                    // when opening a project or loading an example.
                     APP._ihoAutoLoaded = false;
                     APP._tsAutoLoaded = false;
                     APP._tsLoadComplete = false;
