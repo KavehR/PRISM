@@ -861,15 +861,19 @@
                         await autoLoadTestData(cfg.volume?.path);
                     },
                     vggDem: async () => {
-                        if (APP.demRendererVGG?.metadata) return;
-                        await _initVggDemRenderer();
-                        // Each createYelkouanDatasets call picks up Outliner
-                        // entries for whichever renderers are now ready.
+                        // Guard on dataset ID (cleared by newProject), not
+                        // renderer existence (persists across project resets).
+                        if (projectManager.vggDatasetId) return;
+                        if (!APP.demRendererVGG?.metadata) {
+                            await _initVggDemRenderer();
+                        }
                         createYelkouanDatasets();
                     },
                     tracking: async () => {
-                        if (APP.trackingRenderer) return;
-                        await initTrackingRenderer();
+                        if (projectManager.trackingDatasetId) return;
+                        if (!APP.trackingRenderer) {
+                            await initTrackingRenderer();
+                        }
                         createYelkouanDatasets();
                     },
                     iho: async () => {
@@ -4879,45 +4883,63 @@
                         APP.volumeRenderer.sphericalTexture = null;
                     }
                     viewportManager.worldData = null;
+
+                    // Reset bundle loader guard flags so they can re-run
+                    // when opening a project or loading an example.
+                    APP._ihoAutoLoaded = false;
+                    APP._tsAutoLoaded = false;
+                    APP._tsLoadComplete = false;
                 },
                 onLoadDataset: async (dataset) => {
-                    // Hydrate dataset data when a .prism project is opened.
-                    // Routes to the correct bundle loader based on dataSpec,
-                    // or flags remote-origin datasets for re-streaming.
+                    // Wire up well-known IDs and make renderers visible
+                    // for datasets restored from a .prism project file.
+                    // Renderers persist across newProject (only hidden),
+                    // so we just need to reconnect IDs and restore visibility.
                     const spec = dataset.dataSpec;
-                    const src = dataset.dataSource;
-                    log.info(`Hydrating dataset "${dataset.name}" (${spec})`);
+                    const vis = dataset.visualization?.visible !== false;
+                    log.info(`Wiring dataset "${dataset.name}" (${spec}, visible=${vis})`);
 
                     try {
-                        // ── Bundled local datasets ─────────────────────
-                        if (spec === DataSpec.VOLUMETRIC_3D && src?.path && !dataset.dataMetadata?.remoteQuery) {
-                            if (APP.bundleLoaders?.volume) await APP.bundleLoaders.volume();
+                        if (spec === DataSpec.COASTLINES) {
+                            projectManager.coastlineDatasetId = dataset.id;
+                            if (APP.coastlineRenderer) APP.coastlineRenderer.setVisible(vis);
+                            if (APP.coastlineTileRenderer) APP.coastlineTileRenderer.setVisible(vis);
                         } else if (spec === DataSpec.DEM_TILED) {
-                            // GEBCO or VGG — detect by folder/path
-                            if (src?.path?.includes('VGG') || dataset.tileMetadata?.folder?.includes('VGG')) {
-                                if (APP.bundleLoaders?.vggDem) await APP.bundleLoaders.vggDem();
+                            const isVGG = dataset.dataSource?.path?.includes('VGG') ||
+                                          dataset.dataSource?.metadataPath?.includes('vgg') ||
+                                          dataset.tileMetadata?.folder?.includes('VGG');
+                            if (isVGG) {
+                                projectManager.vggDatasetId = dataset.id;
+                                if (APP.demRendererVGG) {
+                                    if (APP.demRendererVGG.planeMesh) APP.demRendererVGG.planeMesh.visible = vis;
+                                    if (APP.demRendererVGG.sphereMesh) APP.demRendererVGG.sphereMesh.visible = vis;
+                                }
+                            } else {
+                                projectManager.gebcoDatasetId = dataset.id;
+                                if (APP.demRendererGEBCO) {
+                                    if (APP.demRendererGEBCO.planeMesh) APP.demRendererGEBCO.planeMesh.visible = vis;
+                                    if (APP.demRendererGEBCO.sphereMesh) APP.demRendererGEBCO.sphereMesh.visible = vis;
+                                }
                             }
-                            // GEBCO is always loaded at init; no bundle call needed
                         } else if (spec === DataSpec.TRACKING_DATA) {
-                            if (APP.bundleLoaders?.tracking) await APP.bundleLoaders.tracking();
+                            projectManager.trackingDatasetId = dataset.id;
+                            if (APP.trackingRenderer?.root) APP.trackingRenderer.root.visible = vis;
+                        } else if (spec === DataSpec.VOLUMETRIC_3D && !dataset.dataMetadata?.remoteQuery) {
+                            projectManager.volumeDatasetId = dataset.id;
+                            // Volume renderer needs the actual data — use bundle
+                            // loader which is guarded by volumeDatasetId (now set)
+                            // so it won't duplicate. The loader re-creates the texture.
                         } else if (spec === DataSpec.S111_CURRENT || spec === DataSpec.S102_BATHYMETRY || spec === DataSpec.S104_WATER_LEVEL) {
-                            if (APP.bundleLoaders?.iho) await APP.bundleLoaders.iho();
+                            // IHO datasets — flag so bundle loader can re-run
+                            // (guard was reset in onClearScene)
                         } else if (spec === DataSpec.TS_WATER_COLUMN) {
-                            if (APP.bundleLoaders?.tropicalSignals) await APP.bundleLoaders.tropicalSignals();
-                        } else if (spec === DataSpec.COASTLINES) {
-                            // Coastlines init'd at boot; nothing extra needed
+                            // TS datasets — flag so bundle loader can re-run
                         } else if (dataset.dataMetadata?.remoteQuery) {
-                            // Remote-origin dataset: data not embedded — mark for
-                            // re-streaming. The dataset metadata (bounds, valueRange,
-                            // etc.) is already restored; only the binary payload is
-                            // missing. User can double-click in Outliner to re-stream.
-                            log.info(`Dataset "${dataset.name}" is remote-origin; binary data not embedded — double-click in Outliner to re-stream.`);
+                            log.info(`Dataset "${dataset.name}" is remote-origin; double-click in Outliner to re-stream.`);
                             dataset._isLoaded = false;
-                        } else {
-                            log.warn(`No hydration path for dataset "${dataset.name}" (${spec})`);
                         }
                     } catch (err) {
-                        log.error(`Failed to hydrate "${dataset.name}":`, err);
+                        log.error(`Failed to wire "${dataset.name}":`, err);
                     }
                 },
 
@@ -5920,43 +5942,12 @@
                 log.info('Render order updated from Outliner drag:', orderedIds.length, 'datasets');
             });
 
-            // Listen for new project
+            // Listen for new project — UI update only. Datasets are NOT
+            // re-created here; the scene stays empty until the user imports
+            // data, opens a project, or loads an example.
             eventBus.on(ProjectEvents.NEW_PROJECT, () => {
                 log.info('New project created');
-
-                // Note: Scene clearing is handled by ProjectManager's onClearScene callback
-                // This handler is for UI updates only
-
                 document.getElementById('data-value').textContent = 'No data — use File → Import Data (Ctrl+I) or Open Project (Ctrl+O)';
-
-                // Re-create Coastlines dataset (renderer is still available)
-                if (APP.coastlineRenderer) {
-                    const coastlineDataset = new Dataset({
-                        name: 'Coastlines',
-                        dataSpec: DataSpec.COASTLINES,
-                        dataSource: {
-                            type: 'file',
-                            path: 'data/coastlines.json',
-                            format: 'json'
-                        },
-                        dataMetadata: {
-                            description: 'World coastlines overlay'
-                        },
-                        visualization: {
-                            visible: false, // Start hidden
-                            projection: 'planar',
-                            renderMode: 'lines',
-                            opacity: 0.8
-                        }
-                    });
-
-                    projectManager.addDataset(coastlineDataset);
-                    projectManager.coastlineDatasetId = coastlineDataset.id;
-                    log.info('Coastlines Dataset re-created:', coastlineDataset.id);
-                }
-
-                // Re-create Yelkouan datasets (renderers are still available)
-                createYelkouanDatasets();
             });
 
             // Listen for project loaded
