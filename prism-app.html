@@ -865,6 +865,9 @@
                             await _initVggDemRenderer();
                         }
                         createYelkouanDatasets();
+                        // Bundle explicitly requested VGG — make it visible
+                        const ds = projectManager.getDataset(projectManager.vggDatasetId);
+                        if (ds && !ds.visualization.visible) ds.setVisible(true);
                     },
                     tracking: async () => {
                         if (projectManager.trackingDatasetId) return;
@@ -872,6 +875,9 @@
                             await initTrackingRenderer();
                         }
                         createYelkouanDatasets();
+                        // Bundle explicitly requested tracking — make it visible
+                        const ds = projectManager.getDataset(projectManager.trackingDatasetId);
+                        if (ds && !ds.visualization.visible) ds.setVisible(true);
                     },
                     iho: async () => {
                         if (APP._ihoAutoLoaded) return;
