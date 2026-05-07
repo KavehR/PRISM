@@ -26,10 +26,11 @@ export const ProjectEvents = {
 };
 
 /**
- * Project file version
+ * Project file version & format
  */
 const PROJECT_VERSION = '1.0.0';
 const PRISM_VERSION = '1.0.0';
+const PROJECT_FORMAT = 'prism-project/v1';
 
 /**
  * ProjectManager - Singleton managing project state
@@ -85,6 +86,8 @@ class ProjectManager {
         // Callbacks for scene integration
         this._onClearScene = null;
         this._onLoadDataset = null;
+        this._onSerializeView = null;
+        this._onApplyView = null;
 
         // Extension hooks — external modules register (key, {serialize, deserialize})
         // pairs to contribute their own state to the project file (e.g., dock layout).
@@ -98,6 +101,8 @@ class ProjectManager {
     setCallbacks(callbacks) {
         this._onClearScene = callbacks.onClearScene;
         this._onLoadDataset = callbacks.onLoadDataset;
+        if (callbacks.onSerializeView) this._onSerializeView = callbacks.onSerializeView;
+        if (callbacks.onApplyView) this._onApplyView = callbacks.onApplyView;
     }
 
     /**
@@ -360,9 +365,20 @@ class ProjectManager {
                 try {
                     const data = JSON.parse(e.target.result);
 
-                    // Validate project file
-                    if (!data.version || !data.datasets) {
-                        throw new Error('Invalid project file format');
+                    // Reject example files — those belong in the Examples menu
+                    if (data.format === 'prism-example/v1') {
+                        throw new Error(
+                            'This is an example file, not a project file. ' + 'Use the Examples menu to load examples.'
+                        );
+                    }
+
+                    // Validate project file (accept prism-project/v1 or
+                    // legacy files without format that have datasets[])
+                    if (data.format && data.format !== PROJECT_FORMAT) {
+                        throw new Error(`Unsupported project format: ${data.format}`);
+                    }
+                    if (!data.datasets || !Array.isArray(data.datasets)) {
+                        throw new Error('Invalid project file: missing datasets array');
                     }
 
                     // Clear current project
@@ -423,12 +439,17 @@ class ProjectManager {
                 }
             }
         }
+        // Capture live camera/projection state if callback is wired
+        const liveView = typeof this._onSerializeView === 'function' ? this._onSerializeView() : null;
+        const viewToSave = liveView ? { ...this.view, ...liveView } : { ...this.view };
+
         const data = {
+            format: PROJECT_FORMAT,
             version: PROJECT_VERSION,
             prismVersion: PRISM_VERSION,
             metadata: { ...this.metadata },
             datasets: this.getAllDatasets().map((ds) => ds.serialize()),
-            view: { ...this.view },
+            view: viewToSave,
             activeDatasetId: this.activeDatasetId,
         };
         if (Object.keys(extensions).length > 0) data.extensions = extensions;
@@ -457,8 +478,8 @@ class ProjectManager {
                 const dataset = Dataset.deserialize(dsData);
                 this.addDataset(dataset);
 
-                // Load data via callback if source is available
-                if (this._onLoadDataset && dataset.dataSource && dataset.dataSource.path) {
+                // Hydrate data via callback (local bundles, remote re-stream, etc.)
+                if (this._onLoadDataset) {
                     try {
                         await this._onLoadDataset(dataset);
                     } catch (error) {
@@ -491,6 +512,15 @@ class ProjectManager {
                         log.warn(`Extension ${key} deserialize failed:`, e.message);
                     }
                 }
+            }
+        }
+
+        // Apply camera / projection after datasets are loaded
+        if (data.view && typeof this._onApplyView === 'function') {
+            try {
+                this._onApplyView(data.view);
+            } catch (e) {
+                log.warn('View restore failed:', e.message);
             }
         }
 
@@ -576,3 +606,6 @@ export const projectManager = new ProjectManager();
 
 // Re-export DataSpec for convenience
 export { DataSpec } from './Dataset.js';
+
+// Export format constant for external validation
+export { PROJECT_FORMAT };

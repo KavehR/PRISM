@@ -20,7 +20,7 @@ export const DatasetHistoryEvents = {
     UNDO: 'dataset:history:undo',
     REDO: 'dataset:history:redo',
     COMMAND_ADDED: 'dataset:history:command:added',
-    COMMAND_DELETED: 'dataset:history:command:deleted'
+    COMMAND_DELETED: 'dataset:history:command:deleted',
 };
 
 /**
@@ -201,7 +201,7 @@ export class DatasetHistoryManager {
 
             eventBus.emit(DatasetHistoryEvents.UNDO, {
                 datasetId: this.datasetId,
-                command
+                command,
             });
             this._emitChanged();
 
@@ -230,7 +230,7 @@ export class DatasetHistoryManager {
 
             eventBus.emit(DatasetHistoryEvents.REDO, {
                 datasetId: this.datasetId,
-                command
+                command,
             });
             this._emitChanged();
 
@@ -277,7 +277,7 @@ export class DatasetHistoryManager {
 
         eventBus.emit(DatasetHistoryEvents.COMMAND_DELETED, {
             datasetId: this.datasetId,
-            commandId
+            commandId,
         });
         this._emitChanged();
 
@@ -323,83 +323,95 @@ export class DatasetHistoryManager {
     getState() {
         return {
             datasetId: this.datasetId,
-            commands: this.mainBranch.map(id => this.commands.get(id)).filter(Boolean),
+            commands: this.mainBranch.map((id) => this.commands.get(id)).filter(Boolean),
             currentIndex: this.currentIndex,
             canUndo: this.canUndo(),
             canRedo: this.canRedo(),
             branches: Array.from(this.branches.entries()).map(([id, branch]) => ({
                 id,
                 parentId: branch.parentId,
-                commandCount: branch.commands.length
-            }))
+                commandCount: branch.commands.length,
+            })),
         };
     }
 
     /**
-     * Serialize history for project save
+     * Serialize history for project save.
+     * Saves a display-friendly log of each command: name, type, timestamp,
+     * and old/new values where available. On reload, these become read-only
+     * entries in the History panel (no undo/redo — live closures don't
+     * survive serialization). New actions after load build a fresh chain.
      * @returns {Object} Serialized history data
      */
     serialize() {
         return {
-            commands: this.mainBranch.map(id => {
-                const cmd = this.commands.get(id);
-                if (!cmd) return null;
-                return {
-                    id: cmd.id,
-                    name: cmd.name,
-                    type: cmd.constructor.name,
-                    timestamp: cmd.timestamp,
-                    data: cmd.serialize ? cmd.serialize() : {}
-                };
-            }).filter(Boolean),
+            commands: this.mainBranch
+                .map((id) => {
+                    const cmd = this.commands.get(id);
+                    if (!cmd) return null;
+                    const entry = {
+                        id: cmd.id,
+                        name: cmd.name,
+                        type: cmd.constructor?.name || 'Command',
+                        timestamp: cmd.timestamp instanceof Date ? cmd.timestamp.toISOString() : cmd.timestamp,
+                    };
+                    // Persist old/new values for display (slider, toggle, dropdown)
+                    if (cmd.oldValue !== undefined) entry.oldValue = cmd.oldValue;
+                    if (cmd.newValue !== undefined) entry.newValue = cmd.newValue;
+                    // GroupCommand: summarize as first→last value
+                    if (cmd.commands && Array.isArray(cmd.commands)) {
+                        entry.type = 'GroupCommand';
+                        entry.childCount = cmd.commands.length;
+                        const first = cmd.commands[0];
+                        const last = cmd.commands[cmd.commands.length - 1];
+                        if (first?.oldValue !== undefined) entry.oldValue = first.oldValue;
+                        if (last?.newValue !== undefined) entry.newValue = last.newValue;
+                    }
+                    return entry;
+                })
+                .filter(Boolean),
             currentIndex: this.currentIndex,
-            branches: Array.from(this.branches.entries()).map(([id, branch]) => ({
-                id,
-                parentId: branch.parentId,
-                commands: branch.commands
-            }))
         };
     }
 
     /**
-     * Deserialize history from project load
-     * Note: This restores the history structure but commands need to be
-     * recreated with proper execute/undo functions by the caller
+     * Deserialize history from project load.
+     * Creates read-only stub commands that display in the History panel
+     * but cannot be undone/redone (the live closures are gone). New
+     * commands executed after load are fully functional.
      * @param {Object} data - Serialized history data
-     * @param {Function} commandFactory - Factory function to recreate commands
      */
-    deserialize(data, commandFactory = null) {
-        if (!data) return;
+    deserialize(data) {
+        if (!data || !Array.isArray(data.commands)) return;
 
-        this.clear();
+        this.commands.clear();
+        this.mainBranch = [];
+        this.branches.clear();
+        this.currentIndex = -1;
 
-        // Restore commands if factory is provided
-        if (commandFactory && data.commands) {
-            data.commands.forEach(cmdData => {
-                const command = commandFactory(cmdData);
-                if (command) {
-                    command.datasetId = this.datasetId;
-                    this.commands.set(command.id, command);
-                    this.mainBranch.push(command.id);
-                }
-            });
+        for (const entry of data.commands) {
+            if (!entry || !entry.id) continue;
+            // Lightweight stub — enough for History panel display.
+            // execute/undo are no-ops; the real values are already baked
+            // into the dataset state that was deserialized alongside.
+            const stub = new Command(entry.name || 'Unknown');
+            stub.id = entry.id;
+            stub.timestamp = entry.timestamp ? new Date(entry.timestamp) : new Date();
+            stub.datasetId = this.datasetId;
+            stub._restoredFromFile = true;
+            if (entry.oldValue !== undefined) stub.oldValue = entry.oldValue;
+            if (entry.newValue !== undefined) stub.newValue = entry.newValue;
+            // No-op execute/undo — values are already applied
+            stub.execute = () => {};
+            stub.undo = () => {};
+            this.commands.set(stub.id, stub);
+            this.mainBranch.push(stub.id);
         }
 
-        // Restore index (execute commands up to the saved point)
         this.currentIndex = Math.min(
-            data.currentIndex || -1,
+            typeof data.currentIndex === 'number' ? data.currentIndex : this.mainBranch.length - 1,
             this.mainBranch.length - 1
         );
-
-        // Restore branches
-        if (data.branches) {
-            data.branches.forEach(branch => {
-                this.branches.set(branch.id, {
-                    parentId: branch.parentId,
-                    commands: branch.commands
-                });
-            });
-        }
 
         this._emitChanged();
     }
@@ -418,7 +430,7 @@ export class DatasetHistoryManager {
         if (futureCommands.length > 0) {
             this.branches.set(branchId, {
                 parentId,
-                commands: futureCommands
+                commands: futureCommands,
             });
         }
 
@@ -444,7 +456,7 @@ export class DatasetHistoryManager {
     _emitChanged() {
         eventBus.emit(DatasetHistoryEvents.CHANGED, {
             datasetId: this.datasetId,
-            state: this.getState()
+            state: this.getState(),
         });
     }
 }

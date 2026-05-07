@@ -3943,19 +3943,36 @@
         // ====================================================================
         // PROJECT OPERATIONS
         // ====================================================================
-        function handleNewProject() {
+        async function handleNewProject() {
             if (projectManager.hasUnsavedChanges()) {
-                if (!confirm('You have unsaved changes. Create new project anyway?')) {
-                    return;
-                }
+                const result = await PrismDialog.show({
+                    title: 'Unsaved Changes',
+                    message: 'You have unsaved changes. Create a new project anyway?',
+                    buttons: [
+                        { label: 'Cancel', value: false },
+                        { label: 'New Project', value: true, primary: true },
+                    ],
+                });
+                if (!result) return;
             }
             projectManager.newProject();
         }
 
-        function handleOpenProject() {
+        async function handleOpenProject() {
+            if (projectManager.hasUnsavedChanges()) {
+                const result = await PrismDialog.show({
+                    title: 'Unsaved Changes',
+                    message: 'You have unsaved changes. Open a project anyway?',
+                    buttons: [
+                        { label: 'Cancel', value: false },
+                        { label: 'Open', value: true, primary: true },
+                    ],
+                });
+                if (!result) return;
+            }
             const input = document.createElement('input');
             input.type = 'file';
-            input.accept = '.prism,.json';
+            input.accept = '.prism';
             input.onchange = async (e) => {
                 const file = e.target.files[0];
                 if (file) {
@@ -3964,7 +3981,11 @@
                         log.info('Project loaded successfully');
                     } catch (error) {
                         log.error('Failed to load project:', error);
-                        alert('Failed to load project: ' + error.message);
+                        PrismDialog.show({
+                            title: 'Open Project Failed',
+                            message: error.message || String(error),
+                            buttons: [{ label: 'OK', value: null, primary: true }],
+                        });
                     }
                 }
             };
@@ -4794,12 +4815,90 @@
                     viewportManager.worldData = null;
                 },
                 onLoadDataset: async (dataset) => {
-                    // Load dataset from file when project is opened
-                    // This is called during deserialization if dataSource.path exists
-                    log.info('Loading dataset:', dataset.name, dataset.dataSource);
-                    // TODO: Implement actual file loading from path
-                    // For now, datasets need to be re-imported manually
-                }
+                    // Hydrate dataset data when a .prism project is opened.
+                    // Routes to the correct bundle loader based on dataSpec,
+                    // or flags remote-origin datasets for re-streaming.
+                    const spec = dataset.dataSpec;
+                    const src = dataset.dataSource;
+                    log.info(`Hydrating dataset "${dataset.name}" (${spec})`);
+
+                    try {
+                        // ── Bundled local datasets ─────────────────────
+                        if (spec === DataSpec.VOLUMETRIC_3D && src?.path && !dataset.dataMetadata?.remoteQuery) {
+                            if (APP.bundleLoaders?.volume) await APP.bundleLoaders.volume();
+                        } else if (spec === DataSpec.DEM_TILED) {
+                            // GEBCO or VGG — detect by folder/path
+                            if (src?.path?.includes('VGG') || dataset.tileMetadata?.folder?.includes('VGG')) {
+                                if (APP.bundleLoaders?.vggDem) await APP.bundleLoaders.vggDem();
+                            }
+                            // GEBCO is always loaded at init; no bundle call needed
+                        } else if (spec === DataSpec.TRACKING_DATA) {
+                            if (APP.bundleLoaders?.tracking) await APP.bundleLoaders.tracking();
+                        } else if (spec === DataSpec.S111_CURRENT || spec === DataSpec.S102_BATHYMETRY || spec === DataSpec.S104_WATER_LEVEL) {
+                            if (APP.bundleLoaders?.iho) await APP.bundleLoaders.iho();
+                        } else if (spec === DataSpec.TS_WATER_COLUMN) {
+                            if (APP.bundleLoaders?.tropicalSignals) await APP.bundleLoaders.tropicalSignals();
+                        } else if (spec === DataSpec.COASTLINES) {
+                            // Coastlines init'd at boot; nothing extra needed
+                        } else if (dataset.dataMetadata?.remoteQuery) {
+                            // Remote-origin dataset: data not embedded — mark for
+                            // re-streaming. The dataset metadata (bounds, valueRange,
+                            // etc.) is already restored; only the binary payload is
+                            // missing. User can double-click in Outliner to re-stream.
+                            log.info(`Dataset "${dataset.name}" is remote-origin; binary data not embedded — double-click in Outliner to re-stream.`);
+                            dataset._isLoaded = false;
+                        } else {
+                            log.warn(`No hydration path for dataset "${dataset.name}" (${spec})`);
+                        }
+                    } catch (err) {
+                        log.error(`Failed to hydrate "${dataset.name}":`, err);
+                    }
+                },
+
+                onSerializeView: () => {
+                    // Capture live camera + projection state for .prism save
+                    const cam = APP.camera;
+                    const ctrl = APP.controls;
+                    if (!cam || !ctrl) return null;
+                    return {
+                        camera: {
+                            position: [cam.position.x, cam.position.y, cam.position.z],
+                            target: [ctrl.target.x, ctrl.target.y, ctrl.target.z],
+                            up: [cam.up.x, cam.up.y, cam.up.z],
+                        },
+                        currentView: APP.currentView || 'persp',
+                        currentProjection: APP.currentProjection || 'planar',
+                        isOrthographic: APP.isOrthographic || false,
+                    };
+                },
+
+                onApplyView: (view) => {
+                    // Restore camera + projection from loaded .prism file
+                    if (view.camera) {
+                        const pos = view.camera.position;
+                        const tgt = view.camera.target;
+                        const up = view.camera.up;
+                        if (Array.isArray(pos) && pos.length === 3 && APP.camera) {
+                            APP.camera.position.set(pos[0], pos[1], pos[2]);
+                        }
+                        if (Array.isArray(tgt) && tgt.length === 3 && APP.controls) {
+                            APP.controls.target.set(tgt[0], tgt[1], tgt[2]);
+                        }
+                        if (Array.isArray(up) && up.length === 3 && APP.camera) {
+                            APP.camera.up.set(up[0], up[1], up[2]);
+                        }
+                        if (APP.camera) APP.camera.lookAt(APP.controls.target);
+                        if (APP.controls) APP.controls.update();
+                    }
+                    // Restore projection mode via control panel dropdown
+                    // (triggers the full projection-switch cascade)
+                    if (view.currentProjection && view.currentProjection !== APP.currentProjection) {
+                        const label = view.currentProjection === 'spherical' ? 'Spherical' : 'Planar';
+                        if (APP.controlPanel) {
+                            APP.controlPanel.setValue('Projection', label);
+                        }
+                    }
+                },
             });
 
             // Per-dataset planar + spherical texture swap (Session 5).

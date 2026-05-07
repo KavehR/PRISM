@@ -1535,6 +1535,7 @@ export class Dataset {
             dataSource: { ...this.dataSource },
             dataMetadata: { ...this.dataMetadata },
             visualization: { ...this.visualization },
+            gradientCss: this._gradientStopsCss || null,
             clipping: {
                 geo: { ...this.clipping.geo },
                 depth: { ...this.clipping.depth },
@@ -1543,6 +1544,14 @@ export class Dataset {
             lassoClipping: this.lassoClipping ? { ...this.lassoClipping } : null,
             tileMetadata: { ...this.tileMetadata },
             trackingMetadata: { ...this.trackingMetadata },
+            s111Metadata: { ...this.s111Metadata },
+            s102Metadata: { ...this.s102Metadata },
+            s104Metadata: { ...this.s104Metadata },
+            tsMetadata: { ...this.tsMetadata },
+            wmsMetadata: { ...this.wmsMetadata },
+            wfsMetadata: { ...this.wfsMetadata },
+            wcsMetadata: { ...this.wcsMetadata },
+            sosMetadata: { ...this.sosMetadata },
             comparison: { ...this.comparison },
             history: this.historyManager ? this.historyManager.serialize() : null,
         };
@@ -1573,8 +1582,21 @@ export class Dataset {
             lassoClipping: data.lassoClipping,
             tileMetadata: data.tileMetadata,
             trackingMetadata: data.trackingMetadata,
+            s111Metadata: data.s111Metadata,
+            s102Metadata: data.s102Metadata,
+            s104Metadata: data.s104Metadata,
+            tsMetadata: data.tsMetadata,
+            wmsMetadata: data.wmsMetadata,
+            wfsMetadata: data.wfsMetadata,
+            wcsMetadata: data.wcsMetadata,
+            sosMetadata: data.sosMetadata,
             comparison: data.comparison,
         });
+
+        // Restore gradient CSS stops (persisted since prism-project/v1)
+        if (data.gradientCss) {
+            dataset._gradientStopsCss = data.gradientCss;
+        }
 
         // History will be restored by ProjectManager after DatasetHistoryManager is attached
         dataset._serializedHistory = data.history;
