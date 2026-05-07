@@ -898,8 +898,8 @@
                                 dataMetadata: { description: 'World coastlines overlay' },
                                 visualization: { visible: true, projection: 'planar', renderMode: 'lines', opacity: 0.8 },
                             });
-                            projectManager.addDataset(coastDs);
                             projectManager.coastlineDatasetId = coastDs.id;
+                            projectManager.addDataset(coastDs);
                         }
                         if (!projectManager.gebcoDatasetId) {
                             createYelkouanDatasets(); // creates GEBCO entry (visible: true)
@@ -2716,8 +2716,8 @@
                 volumeDataset._viewportGeo = { lon: [29, 37], lat: [32, 37] };
 
                 // Add to project
-                projectManager.addDataset(volumeDataset);
                 projectManager.volumeDatasetId = volumeDataset.id;
+                projectManager.addDataset(volumeDataset);
                 projectManager.setProjectName('UU-P07 Sample');
 
                 // Setting the active dataset fires ACTIVE_DATASET_CHANGED
@@ -4776,8 +4776,8 @@
                         projection: 'planar'
                     }
                 });
-                projectManager.addDataset(gebcoDataset);
                 projectManager.gebcoDatasetId = gebcoDataset.id;
+                projectManager.addDataset(gebcoDataset);
                 log.info('GEBCO_2024 Dataset created:', gebcoDataset.id);
             }
 
@@ -4802,8 +4802,8 @@
                         projection: 'planar'
                     }
                 });
-                projectManager.addDataset(vggDataset);
                 projectManager.vggDatasetId = vggDataset.id;
+                projectManager.addDataset(vggDataset);
                 log.info('vgg_smooth_Oct16 Dataset created:', vggDataset.id);
             }
 
@@ -4834,8 +4834,8 @@
                         projection: 'planar'
                     }
                 });
-                projectManager.addDataset(trackingDataset);
                 projectManager.trackingDatasetId = trackingDataset.id;
+                projectManager.addDataset(trackingDataset);
                 log.info('Yelkouan Tracking Dataset created:', trackingDataset.id);
             }
         }
