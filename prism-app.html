@@ -886,6 +886,27 @@
                         await tsRenderer.autoLoad(cfg.tropicalSignals || {});
                         APP._tsAutoLoaded = true;
                     },
+                    coastlinesGebco: async () => {
+                        // Create Coastlines + GEBCO datasets and make
+                        // their renderers visible. Idempotent.
+                        if (!projectManager.coastlineDatasetId && APP.coastlineRenderer) {
+                            const coastDs = new Dataset({
+                                name: 'Coastlines',
+                                dataSpec: DataSpec.COASTLINES,
+                                dataSource: { type: 'file', path: 'data/coastlines.json', format: 'json' },
+                                dataMetadata: { description: 'World coastlines overlay' },
+                                visualization: { visible: true, projection: 'planar', renderMode: 'lines', opacity: 0.8 },
+                            });
+                            projectManager.addDataset(coastDs);
+                            projectManager.coastlineDatasetId = coastDs.id;
+                            APP.coastlineRenderer.setVisible(true);
+                            if (APP.coastlineTileRenderer) APP.coastlineTileRenderer.setVisible(true);
+                        }
+                        if (!projectManager.gebcoDatasetId) {
+                            createYelkouanDatasets(); // creates GEBCO entry
+                            if (APP.demRendererGEBCO) APP.demRendererGEBCO.setVisible(true);
+                        }
+                    },
                 };
 
                 // Menu click → load `data/examples/<key>.prism` and run.

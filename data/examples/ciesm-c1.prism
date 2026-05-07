@@ -10,6 +10,7 @@
   "recipes": [
     { "step": "loading.show", "message": "Loading CIESM C1 datasets..." },
     { "step": "bundle.volume" },
+    { "step": "bundle.coastlinesGebco" },
     { "step": "loading.hide" }
   ]
 }

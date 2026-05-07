@@ -2453,7 +2453,7 @@ export class DEMTileRenderer extends BaseRenderer {
             this.sphereMesh.visible = this._datasetVisible && mode === 'spherical';
         }
 
-        if (mode === 'spherical') {
+        if (mode === 'spherical' && this._datasetVisible) {
             // Use cached globe texture if available, otherwise load
             if (this._globeDisplacementTexture && this.sphereMaterial) {
                 const gps = this._globePlaneSize || DEFAULT_PLANE_SIZE;
@@ -2467,9 +2467,9 @@ export class DEMTileRenderer extends BaseRenderer {
                 }
                 this._loadGlobeTiles();
             }
-        } else if (mode === 'planar') {
+        } else if (mode === 'planar' && this._datasetVisible) {
             // If planar tiles were never loaded (e.g. GEBCO revealed in spherical only), load now
-            if (this._datasetVisible && !this.displacementTexture) {
+            if (!this.displacementTexture) {
                 this._lastResolutionChangeTime = 0;
                 this.renderTiles();
             }

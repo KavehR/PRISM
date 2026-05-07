@@ -10,6 +10,7 @@
   "recipes": [
     { "step": "loading.show", "message": "Loading CIESM HMS datasets..." },
     { "step": "bundle.tracking" },
+    { "step": "bundle.coastlinesGebco" },
     { "step": "loading.hide" }
   ]
 }
