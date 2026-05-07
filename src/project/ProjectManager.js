@@ -413,6 +413,75 @@ class ProjectManager {
     }
 
     /**
+     * Merge datasets from a project file into the current project.
+     * Additive — does NOT clear the scene or reset metadata.
+     * @param {File} file - The .prism file to merge from
+     * @returns {Promise<{merged: number}>} Count of merged datasets
+     */
+    async mergeProject(file) {
+        log.info(`Merging project: ${file.name}`);
+
+        return new Promise((resolve, reject) => {
+            const reader = new FileReader();
+
+            reader.onload = async (e) => {
+                try {
+                    const data = JSON.parse(e.target.result);
+
+                    // Reject example files
+                    if (data.format === 'prism-example/v1') {
+                        throw new Error(
+                            'This is an example file, not a project file. ' + 'Use the Examples menu to load examples.'
+                        );
+                    }
+
+                    // Validate
+                    if (data.format && data.format !== PROJECT_FORMAT) {
+                        throw new Error(`Unsupported project format: ${data.format}`);
+                    }
+                    if (!data.datasets || !Array.isArray(data.datasets)) {
+                        throw new Error('Invalid project file: missing datasets array');
+                    }
+
+                    let merged = 0;
+                    for (const dsData of data.datasets) {
+                        // Skip datasets whose ID already exists
+                        if (this.datasets.has(dsData.id)) {
+                            log.info(`Skipping duplicate dataset: ${dsData.name || dsData.id}`);
+                            continue;
+                        }
+                        const dataset = Dataset.deserialize(dsData);
+                        this.addDataset(dataset);
+
+                        if (this._onLoadDataset) {
+                            try {
+                                await this._onLoadDataset(dataset);
+                            } catch (error) {
+                                log.error(`Failed to hydrate merged dataset: ${dataset.name}`, error);
+                            }
+                        }
+                        merged++;
+                    }
+
+                    this._markDirty();
+                    log.info(`Merged ${merged} dataset(s) from ${file.name}`);
+                    resolve({ merged });
+                } catch (error) {
+                    log.error('Failed to merge project:', error);
+                    reject(error);
+                }
+            };
+
+            reader.onerror = () => {
+                log.error('File read error:', reader.error);
+                reject(reader.error);
+            };
+
+            reader.readAsText(file);
+        });
+    }
+
+    /**
      * Register a serialization extension. Its `serialize()` output lands
      * under `data.extensions[key]` in the project file, and `deserialize(value)`
      * receives the stored value on load.

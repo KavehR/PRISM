@@ -888,13 +888,11 @@
                 };
 
                 // Menu click → load `data/examples/<key>.prism` and run.
-                // When the file declares a `boot` mode that doesn't match
-                // the current `AUTOLOAD_MODE` (and we're not already on
-                // the matching `?example=<key>` URL), navigate to that URL
-                // so the boot path delivers a clean slate before the
-                // recipe runs. Otherwise execute in-place against current
-                // state — preserves today's "All dataset types" UX of
-                // hydrating up from minimal without losing user state.
+                // Examples fully replace the current project (newProject()
+                // first). When the file declares a `boot` mode that
+                // doesn't match the current AUTOLOAD_MODE, navigate to
+                // `?example=<key>` so the boot path delivers a clean
+                // slate before the recipe runs.
                 APP.handleExampleLoad = async function handleExampleLoad(filePath) {
                     if (!filePath) {
                         log.warn('handleExampleLoad called without file path');
@@ -925,6 +923,14 @@
                         log.info(`Example "${key}" requests boot=${wantsBoot} (current=${APP.autoloadMode}); navigating to ?example=${key}`);
                         window.location.href = window.location.pathname + `?example=${encodeURIComponent(key)}`;
                         return;
+                    }
+
+                    // Full replacement: clear current project before running
+                    // the example recipe. Sets project name to the example
+                    // name so the title bar reflects the loaded example.
+                    projectManager.newProject();
+                    if (data.metadata?.name) {
+                        projectManager.setProjectName(data.metadata.name);
                     }
 
                     try {
@@ -3844,6 +3850,10 @@
                     handleSaveProjectAs();
                     break;
 
+                case 'file:merge':
+                    handleMergeProject();
+                    break;
+
                 case 'file:import':
                     openFileImport();
                     break;
@@ -3983,6 +3993,29 @@
                         log.error('Failed to load project:', error);
                         PrismDialog.show({
                             title: 'Open Project Failed',
+                            message: error.message || String(error),
+                            buttons: [{ label: 'OK', value: null, primary: true }],
+                        });
+                    }
+                }
+            };
+            input.click();
+        }
+
+        function handleMergeProject() {
+            const input = document.createElement('input');
+            input.type = 'file';
+            input.accept = '.prism';
+            input.onchange = async (e) => {
+                const file = e.target.files[0];
+                if (file) {
+                    try {
+                        const { merged } = await projectManager.mergeProject(file);
+                        log.info(`Merged ${merged} dataset(s) from ${file.name}`);
+                    } catch (error) {
+                        log.error('Failed to merge project:', error);
+                        PrismDialog.show({
+                            title: 'Merge Project Failed',
                             message: error.message || String(error),
                             buttons: [{ label: 'OK', value: null, primary: true }],
                         });
