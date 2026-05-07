@@ -193,6 +193,14 @@ class ProjectManager {
         log.info(`Dataset added: ${dataset.name} (${dataset.id})`);
         eventBus.emit(ProjectEvents.DATASET_ADDED, { dataset });
 
+        // Sync renderer visibility: if the dataset is visible, fire
+        // VISIBILITY_CHANGED so the handler makes the renderer match.
+        // This ensures any code path that adds a dataset (bundle loaders,
+        // project load, merge) auto-syncs without scattered setVisible calls.
+        if (dataset.visualization?.visible) {
+            dataset.setVisible(true);
+        }
+
         return dataset;
     }
 
@@ -552,9 +560,9 @@ class ProjectManager {
         if (data.datasets && Array.isArray(data.datasets)) {
             for (const dsData of data.datasets) {
                 const dataset = Dataset.deserialize(dsData);
-                this.addDataset(dataset);
 
-                // Hydrate data via callback (local bundles, remote re-stream, etc.)
+                // Wire well-known IDs BEFORE addDataset so the
+                // VISIBILITY_CHANGED handler can find the renderer.
                 if (this._onLoadDataset) {
                     try {
                         await this._onLoadDataset(dataset);
@@ -562,6 +570,8 @@ class ProjectManager {
                         log.error(`Failed to load dataset data: ${dataset.name}`, error);
                     }
                 }
+
+                this.addDataset(dataset);
             }
         }
 

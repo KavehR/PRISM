@@ -887,8 +887,9 @@
                         APP._tsAutoLoaded = true;
                     },
                     coastlinesGebco: async () => {
-                        // Create Coastlines + GEBCO datasets and make
-                        // their renderers visible. Idempotent.
+                        // Create Coastlines + GEBCO datasets. Idempotent.
+                        // Renderer visibility is auto-synced by addDataset's
+                        // VISIBILITY_CHANGED event when visible: true.
                         if (!projectManager.coastlineDatasetId && APP.coastlineRenderer) {
                             const coastDs = new Dataset({
                                 name: 'Coastlines',
@@ -899,12 +900,9 @@
                             });
                             projectManager.addDataset(coastDs);
                             projectManager.coastlineDatasetId = coastDs.id;
-                            APP.coastlineRenderer.setVisible(true);
-                            if (APP.coastlineTileRenderer) APP.coastlineTileRenderer.setVisible(true);
                         }
                         if (!projectManager.gebcoDatasetId) {
-                            createYelkouanDatasets(); // creates GEBCO entry
-                            if (APP.demRendererGEBCO) APP.demRendererGEBCO.setVisible(true);
+                            createYelkouanDatasets(); // creates GEBCO entry (visible: true)
                         }
                     },
                 };
@@ -4880,55 +4878,30 @@
                     APP._tsLoadComplete = false;
                 },
                 onLoadDataset: async (dataset) => {
-                    // Wire up well-known IDs and make renderers visible
-                    // for datasets restored from a .prism project file.
-                    // Renderers persist across newProject (only hidden),
-                    // so we just need to reconnect IDs and restore visibility.
+                    // Wire well-known IDs for datasets restored from a
+                    // .prism file. Renderer visibility is auto-synced by
+                    // addDataset's VISIBILITY_CHANGED event — no manual
+                    // setVisible calls needed here.
                     const spec = dataset.dataSpec;
-                    const vis = dataset.visualization?.visible !== false;
-                    log.info(`Wiring dataset "${dataset.name}" (${spec}, visible=${vis})`);
+                    log.info(`Wiring dataset "${dataset.name}" (${spec})`);
 
-                    try {
-                        if (spec === DataSpec.COASTLINES) {
-                            projectManager.coastlineDatasetId = dataset.id;
-                            if (APP.coastlineRenderer) APP.coastlineRenderer.setVisible(vis);
-                            if (APP.coastlineTileRenderer) APP.coastlineTileRenderer.setVisible(vis);
-                        } else if (spec === DataSpec.DEM_TILED) {
-                            const isVGG = dataset.dataSource?.path?.includes('VGG') ||
-                                          dataset.dataSource?.metadataPath?.includes('vgg') ||
-                                          dataset.tileMetadata?.folder?.includes('VGG');
-                            if (isVGG) {
-                                projectManager.vggDatasetId = dataset.id;
-                                if (APP.demRendererVGG) {
-                                    if (APP.demRendererVGG.planeMesh) APP.demRendererVGG.planeMesh.visible = vis;
-                                    if (APP.demRendererVGG.sphereMesh) APP.demRendererVGG.sphereMesh.visible = vis;
-                                }
-                            } else {
-                                projectManager.gebcoDatasetId = dataset.id;
-                                if (APP.demRendererGEBCO) {
-                                    if (APP.demRendererGEBCO.planeMesh) APP.demRendererGEBCO.planeMesh.visible = vis;
-                                    if (APP.demRendererGEBCO.sphereMesh) APP.demRendererGEBCO.sphereMesh.visible = vis;
-                                }
-                            }
-                        } else if (spec === DataSpec.TRACKING_DATA) {
-                            projectManager.trackingDatasetId = dataset.id;
-                            if (APP.trackingRenderer?.root) APP.trackingRenderer.root.visible = vis;
-                        } else if (spec === DataSpec.VOLUMETRIC_3D && !dataset.dataMetadata?.remoteQuery) {
-                            projectManager.volumeDatasetId = dataset.id;
-                            // Volume renderer needs the actual data — use bundle
-                            // loader which is guarded by volumeDatasetId (now set)
-                            // so it won't duplicate. The loader re-creates the texture.
-                        } else if (spec === DataSpec.S111_CURRENT || spec === DataSpec.S102_BATHYMETRY || spec === DataSpec.S104_WATER_LEVEL) {
-                            // IHO datasets — flag so bundle loader can re-run
-                            // (guard was reset in onClearScene)
-                        } else if (spec === DataSpec.TS_WATER_COLUMN) {
-                            // TS datasets — flag so bundle loader can re-run
-                        } else if (dataset.dataMetadata?.remoteQuery) {
-                            log.info(`Dataset "${dataset.name}" is remote-origin; double-click in Outliner to re-stream.`);
-                            dataset._isLoaded = false;
+                    if (spec === DataSpec.COASTLINES) {
+                        projectManager.coastlineDatasetId = dataset.id;
+                    } else if (spec === DataSpec.DEM_TILED) {
+                        const isVGG = dataset.dataSource?.path?.includes('VGG') ||
+                                      dataset.dataSource?.metadataPath?.includes('vgg') ||
+                                      dataset.tileMetadata?.folder?.includes('VGG');
+                        if (isVGG) {
+                            projectManager.vggDatasetId = dataset.id;
+                        } else {
+                            projectManager.gebcoDatasetId = dataset.id;
                         }
-                    } catch (err) {
-                        log.error(`Failed to wire "${dataset.name}":`, err);
+                    } else if (spec === DataSpec.TRACKING_DATA) {
+                        projectManager.trackingDatasetId = dataset.id;
+                    } else if (spec === DataSpec.VOLUMETRIC_3D) {
+                        if (!dataset.dataMetadata?.remoteQuery) {
+                            projectManager.volumeDatasetId = dataset.id;
+                        }
                     }
                 },
 
