@@ -1524,11 +1524,15 @@ export class Dataset {
     }
 
     /**
-     * Serialize dataset for project file (excludes runtime data)
+     * Serialize dataset for project file.
+     * @param {Object} [options]
+     * @param {boolean} [options.embedRemoteData=false] - When true and this is
+     *   a remote-origin dataset with loaded volume data, base64-encode the
+     *   Float32Array payload into `embeddedData` so the file is self-contained.
      * @returns {Object} Serialized dataset
      */
-    serialize() {
-        return {
+    serialize(options = {}) {
+        const out = {
             id: this.id,
             name: this.name,
             dataSpec: this.dataSpec,
@@ -1555,6 +1559,60 @@ export class Dataset {
             comparison: { ...this.comparison },
             history: this.historyManager ? this.historyManager.serialize() : null,
         };
+
+        // Embed binary payload for remote-origin volumetric datasets
+        if (options.embedRemoteData && this.dataMetadata?.remoteQuery) {
+            const frames = this._streamedFrames;
+            if (frames && frames.length > 0) {
+                // Multi-frame streamed dataset: encode each frame
+                out.embeddedData = {
+                    type: 'streamedFrames',
+                    frames: frames.map((f) => ({
+                        base64: Dataset._float32ToBase64(f.planarArray),
+                        timeMs: f.timeMs,
+                    })),
+                    timeRange: this._streamedTimeRange
+                        ? { min: this._streamedTimeRange.min, max: this._streamedTimeRange.max }
+                        : null,
+                };
+            } else if (this._volumeData) {
+                // Single-frame volume
+                out.embeddedData = {
+                    type: 'volumeData',
+                    base64: Dataset._float32ToBase64(this._volumeData),
+                };
+            }
+        }
+
+        return out;
+    }
+
+    /**
+     * Encode a Float32Array as a base64 string.
+     * @param {Float32Array} f32
+     * @returns {string}
+     */
+    static _float32ToBase64(f32) {
+        const bytes = new Uint8Array(f32.buffer, f32.byteOffset, f32.byteLength);
+        let binary = '';
+        for (let i = 0; i < bytes.length; i++) {
+            binary += String.fromCharCode(bytes[i]);
+        }
+        return btoa(binary);
+    }
+
+    /**
+     * Decode a base64 string back to a Float32Array.
+     * @param {string} b64
+     * @returns {Float32Array}
+     */
+    static _base64ToFloat32(b64) {
+        const binary = atob(b64);
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i++) {
+            bytes[i] = binary.charCodeAt(i);
+        }
+        return new Float32Array(bytes.buffer);
     }
 
     /**
@@ -1596,6 +1654,23 @@ export class Dataset {
         // Restore gradient CSS stops (persisted since prism-project/v1)
         if (data.gradientCss) {
             dataset._gradientStopsCss = data.gradientCss;
+        }
+
+        // Restore embedded binary data (when user chose "embed" on save)
+        if (data.embeddedData) {
+            const ed = data.embeddedData;
+            if (ed.type === 'volumeData' && ed.base64) {
+                dataset._volumeData = Dataset._base64ToFloat32(ed.base64);
+                dataset._isLoaded = true;
+            } else if (ed.type === 'streamedFrames' && Array.isArray(ed.frames)) {
+                dataset._streamedFrames = ed.frames.map((f) => ({
+                    planarArray: Dataset._base64ToFloat32(f.base64),
+                    planarTexture: null, // GPU texture rebuilt by renderer on activation
+                    timeMs: f.timeMs,
+                }));
+                dataset._streamedTimeRange = ed.timeRange || null;
+                dataset._isLoaded = true;
+            }
         }
 
         // History will be restored by ProjectManager after DatasetHistoryManager is attached

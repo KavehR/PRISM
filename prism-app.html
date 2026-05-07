@@ -4025,16 +4025,49 @@
             input.click();
         }
 
-        function handleSaveProject() {
+        async function handleSaveProject() {
             const name = projectManager.getProjectName();
-            projectManager.saveProject(name);
+            const options = await _promptEmbedRemoteData();
+            if (options === null) return; // user cancelled
+            projectManager.saveProject(name, options);
         }
 
-        function handleSaveProjectAs() {
+        async function handleSaveProjectAs() {
             const name = prompt('Save project as:', projectManager.getProjectName());
-            if (name) {
-                projectManager.saveProject(name);
-            }
+            if (!name) return;
+            const options = await _promptEmbedRemoteData();
+            if (options === null) return; // user cancelled
+            projectManager.saveProject(name, options);
+        }
+
+        /**
+         * If the project contains remote-origin datasets with loaded data,
+         * ask the user whether to embed the binary payload or save query-only.
+         * Returns { embedRemoteData: bool } or null if cancelled.
+         */
+        async function _promptEmbedRemoteData() {
+            const remoteWithData = projectManager.getAllDatasets().filter(
+                (ds) => ds.dataMetadata?.remoteQuery && (ds._volumeData || ds._streamedFrames)
+            );
+            if (remoteWithData.length === 0) return {};
+
+            const names = remoteWithData.map((ds) => ds.name).join(', ');
+            const result = await PrismDialog.show({
+                title: 'Remote Data in Project',
+                message:
+                    `This project contains remotely streamed data:\n${names}\n\n` +
+                    'Embed data saves the binary payload inside the .prism file ' +
+                    '(larger file, works offline).\n\n' +
+                    'Query only saves the stream settings — data will be ' +
+                    're-downloaded when you open the project.',
+                buttons: [
+                    { label: 'Cancel', value: null },
+                    { label: 'Query only', value: false },
+                    { label: 'Embed data', value: true, primary: true },
+                ],
+            });
+            if (result === null) return null; // cancel
+            return { embedRemoteData: result };
         }
 
         // ====================================================================

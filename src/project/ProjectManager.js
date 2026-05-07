@@ -319,18 +319,23 @@ class ProjectManager {
     }
 
     /**
-     * Save project to a file (triggers download in browser)
+     * Save project to a file (triggers download in browser).
      * @param {string} fileName - File name (without extension)
+     * @param {Object} [options]
+     * @param {boolean} [options.embedRemoteData=false] - If true, base64-encode
+     *   binary payloads from remote-origin datasets into the file so they can
+     *   be restored without re-streaming. When false (default), only the
+     *   `remoteQuery` is saved and data must be re-streamed on open.
      * @returns {Promise<void>}
      */
-    async saveProject(fileName = null) {
+    async saveProject(fileName = null, options = {}) {
         const saveName = fileName || this.metadata.name || 'project';
 
         // Update modification time
         this.metadata.modified = new Date().toISOString();
 
-        // Serialize project
-        const projectData = this.serialize();
+        // Serialize project (pass embed flag down to Dataset.serialize)
+        const projectData = this.serialize(options);
         const json = JSON.stringify(projectData, null, 2);
 
         // Trigger download
@@ -494,9 +499,11 @@ class ProjectManager {
 
     /**
      * Serialize project to JSON-compatible object
+     * @param {Object} [options]
+     * @param {boolean} [options.embedRemoteData=false]
      * @returns {Object}
      */
-    serialize() {
+    serialize(options = {}) {
         const extensions = {};
         for (const [key, ext] of this._extensions) {
             if (typeof ext.serialize === 'function') {
@@ -517,7 +524,7 @@ class ProjectManager {
             version: PROJECT_VERSION,
             prismVersion: PRISM_VERSION,
             metadata: { ...this.metadata },
-            datasets: this.getAllDatasets().map((ds) => ds.serialize()),
+            datasets: this.getAllDatasets().map((ds) => ds.serialize(options)),
             view: viewToSave,
             activeDatasetId: this.activeDatasetId,
         };
