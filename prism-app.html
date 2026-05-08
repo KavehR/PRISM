@@ -864,7 +864,7 @@
                         if (!APP.demRendererVGG?.metadata) {
                             await _initVggDemRenderer();
                         }
-                        createYelkouanDatasets();
+                        createYelkouanDatasets({ gebco: true, vgg: true, tracking: false });
                         // Bundle explicitly requested VGG — make it visible
                         const ds = projectManager.getDataset(projectManager.vggDatasetId);
                         if (ds && !ds.visualization.visible) ds.setVisible(true);
@@ -874,7 +874,7 @@
                         if (!APP.trackingRenderer) {
                             await initTrackingRenderer();
                         }
-                        createYelkouanDatasets();
+                        createYelkouanDatasets({ gebco: true, vgg: false, tracking: true });
                         // Bundle explicitly requested tracking — make it visible
                         const ds = projectManager.getDataset(projectManager.trackingDatasetId);
                         if (ds && !ds.visualization.visible) ds.setVisible(true);
@@ -908,7 +908,7 @@
                             projectManager.addDataset(coastDs);
                         }
                         if (!projectManager.gebcoDatasetId) {
-                            createYelkouanDatasets(); // creates GEBCO entry (visible: true)
+                            createYelkouanDatasets({ gebco: true, vgg: false, tracking: false });
                         }
                     },
                 };
@@ -4759,13 +4759,13 @@
          * the "Examples → All dataset types" hydration path, and the New
          * Project reset path without double-registering.
          */
-        function createYelkouanDatasets() {
+        function createYelkouanDatasets({ gebco = true, vgg = true, tracking = true } = {}) {
             // GEBCO_2024 — always. Visible by default so the DEM surface
             // is immediately on screen; lets users visually verify that
             // the global elevation-exaggeration slider keeps streamed
             // volumes (NCOM salinity/currents, future ocean volumes) in
             // step with the DEM terrain they sit above.
-            if (!projectManager.gebcoDatasetId) {
+            if (gebco && !projectManager.gebcoDatasetId) {
                 const gebcoDataset = new Dataset({
                     name: 'GEBCO_2024',
                     dataSpec: DataSpec.DEM_TILED,
@@ -4790,7 +4790,7 @@
             // SWOT - VGGA 2025 (formerly vgg_smooth_Oct16) — full mode or
             // on-demand hydration only. Renderer must carry real metadata
             // before we surface the dataset in the Outliner.
-            if (!projectManager.vggDatasetId && APP.demRendererVGG?.metadata) {
+            if (vgg && !projectManager.vggDatasetId && APP.demRendererVGG?.metadata) {
                 const vggDataset = new Dataset({
                     name: 'SWOT - VGGA 2025',
                     dataSpec: DataSpec.DEM_TILED,
@@ -4816,7 +4816,7 @@
             // Yelkouan Tracking — same gate: real tracking data must be
             // loaded before registering, otherwise the Outliner surfaces
             // a dataset with empty hierarchy that can't be toggled on.
-            if (!projectManager.trackingDatasetId && APP.trackingRenderer?.dataLoader) {
+            if (tracking && !projectManager.trackingDatasetId && APP.trackingRenderer?.dataLoader) {
                 const hierarchy = APP.trackingRenderer.dataLoader.getHierarchy?.() || {};
                 const individualColors = APP.trackingRenderer.dataLoader.individualColors || {};
 
