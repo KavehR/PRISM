@@ -63,16 +63,52 @@ export class MEDSEAFrameCache {
     }
 
     /**
-     * Ensure frame idx is loaded. Returns immediately if cached,
-     * otherwise fetches the year file containing that frame.
+     * Ensure frame idx is loaded. Returns immediately if cached.
+     * For the first request, uses an HTTP Range fetch for just that
+     * single frame (~3 MB) instead of the full year file (which can
+     * be >1 GB for daily data). Subsequent frames from the same year
+     * trigger a full year-file fetch in the background.
      * @returns {Promise<Float32Array>}
      */
     async ensureFrame(idx) {
         if (this._frames[idx]) return this._frames[idx];
         const frameMeta = this.meta.frames[idx];
         if (!frameMeta) throw new Error(`MEDSEAFrameCache: invalid frame index ${idx}`);
-        await this._loadYearFile(frameMeta.binFile);
+
+        // If the year file is already loaded, frame should be cached
+        if (this._yearLoaded.has(frameMeta.binFile)) return this._frames[idx];
+
+        // If the year file is small enough (≤ 16 frames ≈ 48 MB), load
+        // the whole file. Otherwise Range-fetch just this one frame.
+        const yf = this.meta.yearFiles.find((y) => y.file === frameMeta.binFile);
+        if (yf && yf.frameCount <= 16) {
+            await this._loadYearFile(frameMeta.binFile);
+        } else {
+            await this._loadSingleFrame(idx);
+        }
         return this._frames[idx];
+    }
+
+    /**
+     * Fetch a single frame via HTTP Range request (~3 MB).
+     * @private
+     */
+    async _loadSingleFrame(idx) {
+        if (this._frames[idx]) return;
+        const frameMeta = this.meta.frames[idx];
+        const url = this.basePath + '/' + frameMeta.binFile;
+        const byteStart = frameMeta.frameInFile * this.meta.bytesPerFrame;
+        const byteEnd = byteStart + this.meta.bytesPerFrame - 1;
+
+        const res = await fetch(url, {
+            headers: { Range: `bytes=${byteStart}-${byteEnd}` },
+        });
+        if (!res.ok && res.status !== 206) {
+            throw new Error(`MEDSEALoader: ${url} Range fetch HTTP ${res.status}`);
+        }
+        const buf = await res.arrayBuffer();
+        this._frames[idx] = this._normalise(new Float32Array(buf));
+        log.info(`Frame ${idx} loaded via Range (${(buf.byteLength / 1024).toFixed(0)} KB)`);
     }
 
     /**
@@ -111,17 +147,25 @@ export class MEDSEAFrameCache {
     }
 
     /**
-     * Prefetch year files around a frame index (current ± window).
+     * Prefetch frames around a frame index (current ± window).
+     * For small year files (≤ 16 frames), loads the whole file.
+     * For large year files (daily data), Range-fetches individual frames.
      * Non-blocking — fires fetches and returns immediately.
      */
-    prefetch(idx, windowYears = 2) {
-        const frameMeta = this.meta.frames[idx];
-        if (!frameMeta) return;
-        const year = frameMeta.year;
-        for (let dy = -windowYears; dy <= windowYears; dy++) {
-            const yf = this.meta.yearFiles.find((y) => y.year === year + dy);
-            if (yf && !this._yearLoaded.has(yf.file)) {
+    prefetch(idx, windowFrames = 24) {
+        for (let d = -windowFrames; d <= windowFrames; d++) {
+            const fi = idx + d;
+            if (fi < 0 || fi >= this.totalFrames || this._frames[fi]) continue;
+            const fm = this.meta.frames[fi];
+            if (!fm) continue;
+
+            const yf = this.meta.yearFiles.find((y) => y.file === fm.binFile);
+            if (yf && yf.frameCount <= 16 && !this._yearLoaded.has(yf.file)) {
+                // Small file — load whole year
                 this._loadYearFile(yf.file).catch(() => {});
+            } else if (!this._frames[fi]) {
+                // Large file — Range-fetch single frame
+                this._loadSingleFrame(fi).catch(() => {});
             }
         }
     }
@@ -133,9 +177,13 @@ export class MEDSEAFrameCache {
         const fill = this._fill;
         const vMin = this._vMin;
         const vRange = this._vRange;
+        // Map valid data to [EPSILON, 1.0], fill to 0.0.
+        // The gap lets the shader's rangeMin threshold (0.01) cleanly
+        // separate no-data from the coldest valid temperature.
+        const EPS = 0.02;
         for (let i = 0; i < n; i++) {
             const v = raw[i];
-            norm[i] = v <= fill + 1 ? 0.0 : vRange > 0 ? (v - vMin) / vRange : 0.5;
+            norm[i] = v <= fill + 1 ? 0.0 : EPS + (1.0 - EPS) * (vRange > 0 ? (v - vMin) / vRange : 0.5);
         }
         // Flip Y axis: xarray outputs south→north, renderer expects north→south
         const nx = this._nx, ny = this._ny, nz = this._nz;

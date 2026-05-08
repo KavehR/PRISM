@@ -2784,7 +2784,6 @@
             const basePath = cfg.basePath;
             const jsonPath = basePath + '/' + cfg.jsonFile;
             const key = cfg.stateKey;
-            APP.loading.show(`Loading ${cfg.name} metadata...`);
 
             try {
                 const meta = await loadMEDSEAMetadata(jsonPath);
@@ -2794,7 +2793,6 @@
                 const gb = meta.geoBounds;
 
                 const cache = new MEDSEAFrameCache(basePath, meta);
-                APP.loading.show(`Loading ${cfg.name} first frames...`);
                 const firstFrame = await cache.ensureFrame(0);
 
                 const planarTex = VolumeRenderer._create3DTexture(firstFrame, nx, ny, nz);
@@ -2853,8 +2851,6 @@
                     message: err.message || String(err),
                     buttons: [{ label: 'OK', value: null, primary: true }],
                 });
-            } finally {
-                APP.loading.hide();
             }
         }
 
@@ -5255,6 +5251,12 @@
                 // slot (cloned materials default to ISO from the template).
                 const storedMode = dataset.visualization?.renderMode;
                 if (storedMode) APP.volumeRenderer.setRenderMode(storedMode);
+
+                // Push stored threshold range so the slot materials match
+                // the dataset's visualization (cloned templates default to 0/1).
+                const vis = dataset.visualization || {};
+                if (Number.isFinite(vis.thresholdMin)) APP.volumeRenderer.setRangeMin(vis.thresholdMin);
+                if (Number.isFinite(vis.thresholdMax)) APP.volumeRenderer.setRangeMax(vis.thresholdMax);
 
                 if (APP.volumeRenderer.applyProjectionTexture && APP.currentProjection) {
                     APP.volumeRenderer.applyProjectionTexture(APP.currentProjection);
