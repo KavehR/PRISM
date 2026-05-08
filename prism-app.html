@@ -897,6 +897,10 @@
                         if (APP._medseaDatasetId) return;
                         await _loadMEDSEA();
                     },
+                    medseaDaily: async () => {
+                        if (APP._medseaDailyDatasetId) return;
+                        await _loadMEDSEADaily();
+                    },
                     coastlinesGebco: async () => {
                         // Create Coastlines + GEBCO datasets. Idempotent.
                         // Renderer visibility is auto-synced by addDataset's
@@ -2766,51 +2770,53 @@
         // MEDSEA LOADER (CMEMS Mediterranean Sea 3D temperature)
         // ====================================================================
 
-        async function _loadMEDSEA() {
-            const basePath = 'data/MEDSEA/converted';
-            const jsonPath = basePath + '/medsea_temperature.json';
-            APP.loading.show('Loading MEDSEA metadata...');
+        /**
+         * Generic MEDSEA layer loader. Both monthly and daily call this
+         * with different paths, names, and APP storage keys.
+         * @param {Object} cfg
+         * @param {string} cfg.basePath   — directory with .json + .bin files
+         * @param {string} cfg.jsonFile   — metadata filename
+         * @param {string} cfg.name       — dataset display name
+         * @param {string} cfg.stateKey   — APP property prefix (e.g. '_medsea' or '_medseaDaily')
+         * @param {boolean} [cfg.setViewport=true] — set viewport to Med bounds (first layer only)
+         */
+        async function _loadMEDSEALayer(cfg) {
+            const basePath = cfg.basePath;
+            const jsonPath = basePath + '/' + cfg.jsonFile;
+            const key = cfg.stateKey;
+            APP.loading.show(`Loading ${cfg.name} metadata...`);
 
             try {
                 const meta = await loadMEDSEAMetadata(jsonPath);
-                log.info('MEDSEA metadata:', meta.totalFrames, 'frames,', meta.grid);
+                log.info(`${cfg.name} metadata:`, meta.totalFrames, 'frames,', meta.grid);
 
                 const { nx, ny, nz } = meta.grid;
                 const gb = meta.geoBounds;
 
-                // Lazy frame cache — loads year files on demand (~36 MB each)
                 const cache = new MEDSEAFrameCache(basePath, meta);
-
-                // Load only the first year to show something immediately
-                APP.loading.show('Loading first year...');
+                APP.loading.show(`Loading ${cfg.name} first frames...`);
                 const firstFrame = await cache.ensureFrame(0);
 
-                // Create the Data3DTexture from the first frame
                 const planarTex = VolumeRenderer._create3DTexture(firstFrame, nx, ny, nz);
-                log.info('MEDSEA texture created:', nx, 'x', ny, 'x', nz);
-
                 if (APP.volumeRenderer?.root) APP.volumeRenderer.root.visible = true;
 
-                const medseaDataset = new Dataset({
-                    name: 'MEDSEA Temperature',
+                const first = meta.frames[0].timeISO.slice(0, 10);
+                const last = meta.frames[meta.frames.length - 1].timeISO.slice(0, 10);
+
+                const ds = new Dataset({
+                    name: cfg.name,
                     dataSpec: DataSpec.VOLUMETRIC_3D,
-                    dataSource: {
-                        type: 'tiled-binary',
-                        path: basePath,
-                        format: 'medsea-converted',
-                    },
+                    dataSource: { type: 'tiled-binary', path: basePath, format: 'medsea-converted' },
                     dataMetadata: {
                         dimensions: { x: nx, y: ny, z: nz },
                         bounds: {
                             lon: [gb.lonMin, gb.lonMax],
                             lat: [gb.latMin, gb.latMax],
-                            // Small positive topM lifts the volume above the DEM
-                            // surface to avoid z-fighting at low exaggeration.
                             depth: [100, -Math.round(gb.depthMax)],
                         },
                         valueRange: meta.valueRange,
                         unit: meta.units || 'degC',
-                        description: `CMEMS ${meta.product} monthly temperature (${meta.frames[0].timeISO.slice(0,7)} to ${meta.frames[meta.frames.length-1].timeISO.slice(0,7)})`,
+                        description: `CMEMS ${meta.product} temperature (${first} to ${last})`,
                         group: 'CIESM C1',
                         supportsTimeline: true,
                     },
@@ -2824,41 +2830,52 @@
                     },
                 });
 
-                medseaDataset.setVolumeData(firstFrame, planarTex);
+                ds.setVolumeData(firstFrame, planarTex);
 
-                // Do NOT set _viewportGeo — the swap handler's
-                // setViewportFromGeo expands the aspect ratio, stretching
-                // the volume beyond the Mediterranean. Instead, set the
-                // viewport directly without aspect expansion.
+                APP[key + 'Cache'] = cache;
+                APP[key + 'Meta'] = meta;
+                APP[key + 'DatasetId'] = ds.id;
+                APP[key + 'Texture'] = planarTex;
 
-                APP._medseaCache = cache;
-                APP._medseaMeta = meta;
-                APP._medseaDatasetId = medseaDataset.id;
-                APP._medseaTexture = planarTex;
+                _setupMEDSEATimeline(ds, meta, cache, planarTex);
 
-                _setupMEDSEATimeline(medseaDataset, meta, cache, planarTex);
+                if (cfg.setViewport !== false) _setMediterraneanViewport(gb);
+                projectManager.addDataset(ds);
+                projectManager.setActiveDataset(ds.id);
+                if (cfg.setViewport !== false) updateDEMTrackingPosition();
 
-                // Set viewport to exact Mediterranean bounds (no aspect
-                // expansion) so the volume mesh matches the GEBCO DEM.
-                _setMediterraneanViewport(gb);
-                projectManager.addDataset(medseaDataset);
-                projectManager.setActiveDataset(medseaDataset.id);
-                updateDEMTrackingPosition();
-
-                // Prefetch neighbouring years in the background
                 cache.prefetch(0, 3);
-
-                log.info('MEDSEA loaded:', medseaDataset.name, medseaDataset.id);
+                log.info(`${cfg.name} loaded:`, ds.id);
             } catch (err) {
-                log.error('MEDSEA load failed:', err);
+                log.error(`${cfg.name} load failed:`, err);
                 PrismDialog.show({
-                    title: 'MEDSEA Load Failed',
+                    title: `${cfg.name} Load Failed`,
                     message: err.message || String(err),
                     buttons: [{ label: 'OK', value: null, primary: true }],
                 });
             } finally {
                 APP.loading.hide();
             }
+        }
+
+        async function _loadMEDSEA() {
+            await _loadMEDSEALayer({
+                basePath: 'data/MEDSEA/converted',
+                jsonFile: 'medsea_temperature.json',
+                name: 'MEDSEA Monthly Temperature',
+                stateKey: '_medsea',
+                setViewport: true,
+            });
+        }
+
+        async function _loadMEDSEADaily() {
+            await _loadMEDSEALayer({
+                basePath: 'data/MEDSEA/converted_daily',
+                jsonFile: 'medsea_temperature.json',
+                name: 'MEDSEA Daily Temperature (2024-2025)',
+                stateKey: '_medseaDaily',
+                setViewport: !APP._medseaDatasetId, // only if monthly didn't set it
+            });
         }
 
         function _setMediterraneanViewport(gb) {
@@ -2900,33 +2917,30 @@
             const tMin = meta.frames[0].timeMs;
             const tMax = meta.frames[meta.frames.length - 1].timeMs;
             const total = meta.totalFrames;
+            const tex = texture; // close over this layer's own texture
             let _lastIdx = 0;
 
             const adapter = {
                 setProgress(progress) {
-                    if (!APP._medseaTexture) return;
+                    if (!tex) return;
                     let idx = Math.floor(progress * total);
                     if (idx < 0) idx = 0;
                     else if (idx >= total) idx = total - 1;
-                    if (idx === _lastIdx && cache.has(idx)) return; // no change
+                    if (idx === _lastIdx && cache.has(idx)) return;
                     _lastIdx = idx;
 
                     const frame = cache.getFrame(idx);
                     if (frame) {
-                        // Frame cached — swap into texture
-                        const tex = APP._medseaTexture;
                         tex.image.data.set(frame);
                         tex.needsUpdate = true;
                     } else {
-                        // Frame not cached — fetch year file, swap when ready
                         cache.ensureFrame(idx).then((f) => {
-                            if (_lastIdx === idx && APP._medseaTexture) {
-                                APP._medseaTexture.image.data.set(f);
-                                APP._medseaTexture.needsUpdate = true;
+                            if (_lastIdx === idx) {
+                                tex.image.data.set(f);
+                                tex.needsUpdate = true;
                             }
                         });
                     }
-                    // Prefetch ahead
                     cache.prefetch(idx, 2);
                 },
             };
@@ -5064,6 +5078,10 @@
                     APP._medseaCache = null;
                     APP._medseaMeta = null;
                     APP._medseaTexture = null;
+                    APP._medseaDailyDatasetId = null;
+                    APP._medseaDailyCache = null;
+                    APP._medseaDailyMeta = null;
+                    APP._medseaDailyTexture = null;
                 },
                 onLoadDataset: async (dataset) => {
                     // Wire well-known IDs for datasets restored from a
@@ -5232,6 +5250,11 @@
                 // (_getDataset3DCenter, CornerLabels, etc.) read the
                 // active slot's meshes + textures.
                 APP.volumeRenderer.setActiveDataset(dataset.id);
+
+                // Push the dataset's stored render mode to the newly-active
+                // slot (cloned materials default to ISO from the template).
+                const storedMode = dataset.visualization?.renderMode;
+                if (storedMode) APP.volumeRenderer.setRenderMode(storedMode);
 
                 if (APP.volumeRenderer.applyProjectionTexture && APP.currentProjection) {
                     APP.volumeRenderer.applyProjectionTexture(APP.currentProjection);

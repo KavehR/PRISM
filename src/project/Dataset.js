@@ -877,7 +877,7 @@ export class Dataset {
                         type: 'slider',
                         group: 'DEM Elevation',
                         valueKey: 'tileMetadata.rescaleY',
-                        options: { min: 0.1, max: 200, step: 0.1, unit: 'x' },
+                        options: { min: 0.1, max: 500, step: 0.1, unit: 'x' },
                         lockable: true,
                         default: 1.0,
                     },

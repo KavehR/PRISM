@@ -2,14 +2,15 @@
   "format": "prism-project/v1",
   "version": "1.0.0",
   "metadata": {
-    "name": "MEDSEA Temperature (1987-2026)",
-    "description": "CMEMS Mediterranean Sea multiyear physics reanalysis — monthly mean sea water potential temperature, 256x96x32 3D volume with Coastlines + GEBCO.",
+    "name": "MEDSEA Temperature",
+    "description": "CMEMS Mediterranean Sea multiyear physics reanalysis — monthly (1987-2026) + daily (2024-2025) sea water potential temperature, 256x96x32 3D volumes with Coastlines + GEBCO.",
     "author": "PRISM"
   },
   "datasets": [],
   "recipes": [
     { "step": "loading.show", "message": "Loading MEDSEA 3D temperature..." },
     { "step": "bundle.medsea" },
+    { "step": "bundle.medseaDaily" },
     { "step": "bundle.coastlinesGebco" },
     { "step": "loading.hide" }
   ]
