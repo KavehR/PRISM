@@ -14,7 +14,8 @@
  *   - HTTPS upstream only
  *   - Host allowlist (no SSRF surface beyond known oceanographic servers)
  *   - GET/HEAD only
- *   - Inbound Authorization / Cookie not forwarded
+ *   - Inbound Authorization forwarded only to allowlisted hosts (CMEMS etc.)
+ *   - Cookie not forwarded
  */
 
 declare(strict_types=1);
@@ -25,6 +26,8 @@ const ALLOWED_HOSTS = [
     'upwell.pfeg.noaa.gov',
     'oceanwatch.pfeg.noaa.gov',
     'polarwatch.noaa.gov',
+    'my.cmems-du.eu',
+    'nrt.cmems-du.eu',
 ];
 
 const TIMEOUT_SECONDS    = 60;
@@ -33,7 +36,7 @@ const MAX_RESPONSE_BYTES = 64 * 1024 * 1024;
 
 header('Access-Control-Allow-Origin: *');
 header('Access-Control-Allow-Methods: GET, HEAD, OPTIONS');
-header('Access-Control-Allow-Headers: Accept, Range');
+header('Access-Control-Allow-Headers: Accept, Range, Authorization');
 header('Access-Control-Max-Age: 86400');
 
 $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
@@ -94,6 +97,7 @@ curl_setopt_array($ch, [
     CURLOPT_USERAGENT       => 'PRISM-CORS-Proxy/1.0 (+local)',
     CURLOPT_HTTPHEADER      => array_filter([
         isset($_SERVER['HTTP_RANGE']) ? 'Range: ' . $_SERVER['HTTP_RANGE'] : null,
+        isset($_SERVER['HTTP_AUTHORIZATION']) ? 'Authorization: ' . $_SERVER['HTTP_AUTHORIZATION'] : null,
         'Accept: */*',
     ]),
     CURLOPT_HEADERFUNCTION  => function ($_ch, string $headerLine) use (&$headersReceived) {

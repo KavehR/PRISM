@@ -1,0 +1,157 @@
+/**
+ * MEDSEALoader.js — Lazy-loading manager for CMEMS MEDSEA binary tiles.
+ *
+ * Loads the metadata JSON produced by tools/medsea_convert.py, fetches
+ * year .bin files ON DEMAND (not all 1.4 GB upfront), normalises frames
+ * to [0,1], and caches them in a sparse array.
+ *
+ * The timeline adapter calls `getFrame(idx)` which returns immediately
+ * if cached or triggers a background fetch for the year file.
+ *
+ * @license MIT
+ */
+
+import { createLogger } from '../../utils/Logger.js';
+
+const log = createLogger('MEDSEALoader');
+
+/**
+ * Load the MEDSEA metadata JSON.
+ * @param {string} jsonPath
+ * @returns {Promise<Object>}
+ */
+export async function loadMEDSEAMetadata(jsonPath) {
+    const res = await fetch(jsonPath);
+    if (!res.ok) throw new Error(`MEDSEALoader: ${jsonPath} HTTP ${res.status}`);
+    return res.json();
+}
+
+/**
+ * Manages lazy frame loading + normalisation + caching.
+ */
+export class MEDSEAFrameCache {
+    constructor(basePath, meta) {
+        this.basePath = basePath;
+        this.meta = meta;
+        this.totalFrames = meta.totalFrames;
+
+        const { valueRange, fillValue, bytesPerFrame, grid } = meta;
+        this._vMin = valueRange.min;
+        this._vRange = valueRange.max - valueRange.min;
+        this._fill = fillValue ?? -999;
+        this._cellsPerFrame = bytesPerFrame / 4;
+        this._nx = grid.nx;
+        this._ny = grid.ny;
+        this._nz = grid.nz;
+
+        // Sparse frame cache: index → normalised Float32Array
+        this._frames = new Array(this.totalFrames);
+        // Year file fetch promises (dedup concurrent requests)
+        this._yearLoading = new Map();
+        // Track which year files are fully loaded
+        this._yearLoaded = new Set();
+    }
+
+    /** True when frame idx is ready in cache. */
+    has(idx) {
+        return idx >= 0 && idx < this.totalFrames && this._frames[idx] != null;
+    }
+
+    /** Get a cached frame (null if not loaded yet). */
+    getFrame(idx) {
+        return this._frames[idx] || null;
+    }
+
+    /**
+     * Ensure frame idx is loaded. Returns immediately if cached,
+     * otherwise fetches the year file containing that frame.
+     * @returns {Promise<Float32Array>}
+     */
+    async ensureFrame(idx) {
+        if (this._frames[idx]) return this._frames[idx];
+        const frameMeta = this.meta.frames[idx];
+        if (!frameMeta) throw new Error(`MEDSEAFrameCache: invalid frame index ${idx}`);
+        await this._loadYearFile(frameMeta.binFile);
+        return this._frames[idx];
+    }
+
+    /**
+     * Load a single year's .bin file, normalise its frames, cache them.
+     * Deduplicates concurrent requests for the same file.
+     */
+    async _loadYearFile(binFile) {
+        if (this._yearLoaded.has(binFile)) return;
+        if (this._yearLoading.has(binFile)) return this._yearLoading.get(binFile);
+
+        const promise = (async () => {
+            const url = this.basePath + '/' + binFile;
+            log.info(`Fetching ${binFile}...`);
+            const res = await fetch(url);
+            if (!res.ok) throw new Error(`MEDSEALoader: ${url} HTTP ${res.status}`);
+            const buf = await res.arrayBuffer();
+            const raw = new Float32Array(buf);
+
+            // Find which frames belong to this file
+            const yf = this.meta.yearFiles.find((y) => y.file === binFile);
+            if (!yf) return;
+
+            for (let f = 0; f < yf.frameCount; f++) {
+                const offset = f * this._cellsPerFrame;
+                const frameRaw = raw.subarray(offset, offset + this._cellsPerFrame);
+                this._frames[yf.startIndex + f] = this._normalise(frameRaw);
+            }
+
+            this._yearLoaded.add(binFile);
+            this._yearLoading.delete(binFile);
+            log.info(`${binFile} cached (${yf.frameCount} frames)`);
+        })();
+
+        this._yearLoading.set(binFile, promise);
+        return promise;
+    }
+
+    /**
+     * Prefetch year files around a frame index (current ± window).
+     * Non-blocking — fires fetches and returns immediately.
+     */
+    prefetch(idx, windowYears = 2) {
+        const frameMeta = this.meta.frames[idx];
+        if (!frameMeta) return;
+        const year = frameMeta.year;
+        for (let dy = -windowYears; dy <= windowYears; dy++) {
+            const yf = this.meta.yearFiles.find((y) => y.year === year + dy);
+            if (yf && !this._yearLoaded.has(yf.file)) {
+                this._loadYearFile(yf.file).catch(() => {});
+            }
+        }
+    }
+
+    /** @private */
+    _normalise(raw) {
+        const n = raw.length;
+        const norm = new Float32Array(n);
+        const fill = this._fill;
+        const vMin = this._vMin;
+        const vRange = this._vRange;
+        for (let i = 0; i < n; i++) {
+            const v = raw[i];
+            norm[i] = v <= fill + 1 ? 0.0 : vRange > 0 ? (v - vMin) / vRange : 0.5;
+        }
+        // Flip Y axis: xarray outputs south→north, renderer expects north→south
+        const nx = this._nx, ny = this._ny, nz = this._nz;
+        const halfY = ny >> 1;
+        for (let z = 0; z < nz; z++) {
+            for (let y = 0; y < halfY; y++) {
+                const y2 = ny - 1 - y;
+                const r1 = z * ny * nx + y * nx;
+                const r2 = z * ny * nx + y2 * nx;
+                for (let x = 0; x < nx; x++) {
+                    const tmp = norm[r1 + x];
+                    norm[r1 + x] = norm[r2 + x];
+                    norm[r2 + x] = tmp;
+                }
+            }
+        }
+        return norm;
+    }
+}

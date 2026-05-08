@@ -156,6 +156,12 @@ export const DEFAULT_MENUS = {
                 action: 'examples:load',
                 file: 'data/examples/ciesm-hms.prism',
             },
+            {
+                id: 'examples-medsea-temp',
+                label: 'MEDSEA Temperature (1987-2026)',
+                action: 'examples:load',
+                file: 'data/examples/medsea-temperature.prism',
+            },
             { type: 'separator' },
             {
                 id: 'examples-hycom-uv3z',

@@ -56,8 +56,17 @@ export function stripFormattedDisplay(formatted) {
  * @param {number} [step] - Step value to infer decimal places for unknown units
  * @returns {Function|null} Formatter function (value → display string)
  */
-export function resolveFormatter(unit, step) {
+export function resolveFormatter(unit, step, valueRange) {
     if (!unit) return null;
+    // When a valueRange is provided, map normalized [0,1] → physical units
+    if (valueRange && Number.isFinite(valueRange.min) && Number.isFinite(valueRange.max)) {
+        const vMin = valueRange.min;
+        const vRange = valueRange.max - valueRange.min;
+        return (v) => {
+            const phys = vMin + v * vRange;
+            return phys.toFixed(1) + ' ' + unit;
+        };
+    }
     if (FORMATTERS[unit]) return FORMATTERS[unit];
     return (v) => {
         const decimals = step ? step.toString().split('.')[1]?.length || 0 : 2;

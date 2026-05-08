@@ -192,6 +192,7 @@ export class RemoteDataPanel {
         this._selectedDataset = null;
         this._selectedParameter = null;
         this._customServerUrl = '';
+        this._authHeaders = null;
 
         // User-selected gradient-mapping sub-range for the active parameter.
         // Data is still quantized over the full `param.range` at stream
@@ -544,6 +545,22 @@ export class RemoteDataPanel {
 
         if (!val) return;
         this._selectedServer = val;
+
+        // Prompt for credentials when the selected server requires auth
+        const preset = this._servers?.find((s) => s.url === val);
+        if (preset?.status === 'auth') {
+            const serviceId = preset.credentialServiceId || 'cmems';
+            const authOk = await this._ensureAuthHeaders(serviceId);
+            if (!authOk) {
+                this._setStatus('Authentication cancelled', 'warn');
+                return;
+            }
+        } else {
+            // Clear auth headers when switching to a non-auth server
+            this._authHeaders = null;
+            if (this._adapter) this._adapter.authHeaders = null;
+        }
+
         await this._fetchDatasets(val);
     }
 
@@ -1208,7 +1225,30 @@ export class RemoteDataPanel {
         if (t && Number.isFinite(t.timeEpochMs) && Number.isFinite(t.timeUnitMs)) {
             opts.timeAxis = { timeEpochMs: t.timeEpochMs, timeUnitMs: t.timeUnitMs };
         }
+        if (this._authHeaders) opts.authHeaders = this._authHeaders;
         return opts;
+    }
+
+    /**
+     * Prompt for credentials (or reuse cached ones) and wire auth headers
+     * onto the adapter instance. Returns true when headers are ready.
+     * @private
+     */
+    async _ensureAuthHeaders(serviceId) {
+        if (!credentialManager.hasCredentials(serviceId)) {
+            const creds = await credentialManager.promptForCredentials(serviceId, () =>
+                CredentialDialog.show({
+                    title: 'Sign in — Copernicus Marine',
+                    message: 'Enter your Copernicus Marine Service credentials.',
+                })
+            );
+            if (!creds) return false;
+        }
+        const authValue = credentialManager.buildBasicAuthHeader(serviceId);
+        if (!authValue) return false;
+        this._authHeaders = { Authorization: authValue };
+        if (this._adapter) this._adapter.authHeaders = this._authHeaders;
+        return true;
     }
 
     /** @private — true when the active protocol adapter is WMS. */

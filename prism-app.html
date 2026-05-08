@@ -335,6 +335,7 @@
         import { loadS102 } from './src/data/loaders/S102Loader.js';
         import { loadS104 } from './src/data/loaders/S104Loader.js';
         import { loadTSMetadata, loadTSPeriodBin } from './src/data/loaders/TSLoader.js';
+        import { loadMEDSEAMetadata, MEDSEAFrameCache } from './src/data/loaders/MEDSEALoader.js';
         import { DockManager } from './src/ui/DockManager.js';
         import { applyDockableBehavior } from './src/ui/mixins/DockablePanelMixin.js';
         import { createBridgeForDataset, createMergedBridge, mergeGroupSchemas, syncGlobalControls } from './src/ui/bridges/ControlBridges.js';
@@ -891,6 +892,10 @@
                         const cfg = APP._autoloadCfg || {};
                         await tsRenderer.autoLoad(cfg.tropicalSignals || {});
                         APP._tsAutoLoaded = true;
+                    },
+                    medsea: async () => {
+                        if (APP._medseaDatasetId) return;
+                        await _loadMEDSEA();
                     },
                     coastlinesGebco: async () => {
                         // Create Coastlines + GEBCO datasets. Idempotent.
@@ -2755,6 +2760,179 @@
             } finally {
                 APP.loading.hide();
             }
+        }
+
+        // ====================================================================
+        // MEDSEA LOADER (CMEMS Mediterranean Sea 3D temperature)
+        // ====================================================================
+
+        async function _loadMEDSEA() {
+            const basePath = 'data/MEDSEA/converted';
+            const jsonPath = basePath + '/medsea_temperature.json';
+            APP.loading.show('Loading MEDSEA metadata...');
+
+            try {
+                const meta = await loadMEDSEAMetadata(jsonPath);
+                log.info('MEDSEA metadata:', meta.totalFrames, 'frames,', meta.grid);
+
+                const { nx, ny, nz } = meta.grid;
+                const gb = meta.geoBounds;
+
+                // Lazy frame cache — loads year files on demand (~36 MB each)
+                const cache = new MEDSEAFrameCache(basePath, meta);
+
+                // Load only the first year to show something immediately
+                APP.loading.show('Loading first year...');
+                const firstFrame = await cache.ensureFrame(0);
+
+                // Create the Data3DTexture from the first frame
+                const planarTex = VolumeRenderer._create3DTexture(firstFrame, nx, ny, nz);
+                log.info('MEDSEA texture created:', nx, 'x', ny, 'x', nz);
+
+                if (APP.volumeRenderer?.root) APP.volumeRenderer.root.visible = true;
+
+                const medseaDataset = new Dataset({
+                    name: 'MEDSEA Temperature',
+                    dataSpec: DataSpec.VOLUMETRIC_3D,
+                    dataSource: {
+                        type: 'tiled-binary',
+                        path: basePath,
+                        format: 'medsea-converted',
+                    },
+                    dataMetadata: {
+                        dimensions: { x: nx, y: ny, z: nz },
+                        bounds: {
+                            lon: [gb.lonMin, gb.lonMax],
+                            lat: [gb.latMin, gb.latMax],
+                            // Small positive topM lifts the volume above the DEM
+                            // surface to avoid z-fighting at low exaggeration.
+                            depth: [100, -Math.round(gb.depthMax)],
+                        },
+                        valueRange: meta.valueRange,
+                        unit: meta.units || 'degC',
+                        description: `CMEMS ${meta.product} monthly temperature (${meta.frames[0].timeISO.slice(0,7)} to ${meta.frames[meta.frames.length-1].timeISO.slice(0,7)})`,
+                        group: 'CIESM C1',
+                        supportsTimeline: true,
+                    },
+                    visualization: {
+                        visible: true,
+                        projection: APP.volumeRenderer?.projection || 'planar',
+                        renderMode: 'mip',
+                        thresholdMin: 0.01,
+                        thresholdMax: 1.0,
+                        opacity: 0.8,
+                    },
+                });
+
+                medseaDataset.setVolumeData(firstFrame, planarTex);
+
+                // Do NOT set _viewportGeo — the swap handler's
+                // setViewportFromGeo expands the aspect ratio, stretching
+                // the volume beyond the Mediterranean. Instead, set the
+                // viewport directly without aspect expansion.
+
+                APP._medseaCache = cache;
+                APP._medseaMeta = meta;
+                APP._medseaDatasetId = medseaDataset.id;
+                APP._medseaTexture = planarTex;
+
+                _setupMEDSEATimeline(medseaDataset, meta, cache, planarTex);
+
+                // Set viewport to exact Mediterranean bounds (no aspect
+                // expansion) so the volume mesh matches the GEBCO DEM.
+                _setMediterraneanViewport(gb);
+                projectManager.addDataset(medseaDataset);
+                projectManager.setActiveDataset(medseaDataset.id);
+                updateDEMTrackingPosition();
+
+                // Prefetch neighbouring years in the background
+                cache.prefetch(0, 3);
+
+                log.info('MEDSEA loaded:', medseaDataset.name, medseaDataset.id);
+            } catch (err) {
+                log.error('MEDSEA load failed:', err);
+                PrismDialog.show({
+                    title: 'MEDSEA Load Failed',
+                    message: err.message || String(err),
+                    buttons: [{ label: 'OK', value: null, primary: true }],
+                });
+            } finally {
+                APP.loading.hide();
+            }
+        }
+
+        function _setMediterraneanViewport(gb) {
+            // Map geographic bounds to pixel coords on the global grid
+            // WITHOUT aspect-ratio expansion (which would stretch the volume).
+            const de = APP.DATA_EXTENTS;
+            const W = APP.WORLD_SIZE.x;
+            const H = APP.WORLD_SIZE.y;
+            const lonRange = (de.lonMax - de.lonMin) || 1;
+            const latRange = (de.latMax - de.latMin) || 1;
+
+            const xMin = Math.max(0, Math.floor(((gb.lonMin - de.lonMin) / lonRange) * W));
+            const xMax = Math.min(W, Math.ceil(((gb.lonMax - de.lonMin) / lonRange) * W));
+            const yMin = Math.max(0, Math.floor(((de.latMax - gb.latMax) / latRange) * H));
+            const yMax = Math.min(H, Math.ceil(((de.latMax - gb.latMin) / latRange) * H));
+
+            const vm = viewportManager;
+            vm.fractionalOffsetX = 0;
+            vm.fractionalOffsetY = 0;
+            vm._zoomCenter = null;
+            vm.sourceRegion.offsetX = xMin;
+            vm.sourceRegion.offsetY = yMin;
+            vm.sourceRegion.offsetZ = 0;
+            vm.sourceRegion.sizeX = xMax - xMin;
+            vm.sourceRegion.sizeY = yMax - yMin;
+            vm.sourceRegion.sizeZ = APP.WORLD_SIZE.z;
+            vm.viewportSize.x = xMax - xMin;
+            vm.viewportSize.y = yMax - yMin;
+            vm.viewportSize.z = APP.WORLD_SIZE.z;
+
+            log.info('Mediterranean viewport set:', {
+                lon: [gb.lonMin, gb.lonMax],
+                lat: [gb.latMin, gb.latMax],
+                pixels: [xMax - xMin, yMax - yMin],
+            });
+        }
+
+        function _setupMEDSEATimeline(dataset, meta, cache, texture) {
+            const tMin = meta.frames[0].timeMs;
+            const tMax = meta.frames[meta.frames.length - 1].timeMs;
+            const total = meta.totalFrames;
+            let _lastIdx = 0;
+
+            const adapter = {
+                setProgress(progress) {
+                    if (!APP._medseaTexture) return;
+                    let idx = Math.floor(progress * total);
+                    if (idx < 0) idx = 0;
+                    else if (idx >= total) idx = total - 1;
+                    if (idx === _lastIdx && cache.has(idx)) return; // no change
+                    _lastIdx = idx;
+
+                    const frame = cache.getFrame(idx);
+                    if (frame) {
+                        // Frame cached — swap into texture
+                        const tex = APP._medseaTexture;
+                        tex.image.data.set(frame);
+                        tex.needsUpdate = true;
+                    } else {
+                        // Frame not cached — fetch year file, swap when ready
+                        cache.ensureFrame(idx).then((f) => {
+                            if (_lastIdx === idx && APP._medseaTexture) {
+                                APP._medseaTexture.image.data.set(f);
+                                APP._medseaTexture.needsUpdate = true;
+                            }
+                        });
+                    }
+                    // Prefetch ahead
+                    cache.prefetch(idx, 2);
+                },
+            };
+
+            const frameSummary = meta.frames.map((f) => ({ timeMs: f.timeMs }));
+            dataset.setStreamedFrames(frameSummary, { min: tMin, max: tMax }, adapter);
         }
 
         // ====================================================================
@@ -4882,6 +5060,10 @@
                     APP._ihoAutoLoaded = false;
                     APP._tsAutoLoaded = false;
                     APP._tsLoadComplete = false;
+                    APP._medseaDatasetId = null;
+                    APP._medseaCache = null;
+                    APP._medseaMeta = null;
+                    APP._medseaTexture = null;
                 },
                 onLoadDataset: async (dataset) => {
                     // Wire well-known IDs for datasets restored from a

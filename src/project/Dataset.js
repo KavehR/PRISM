@@ -568,7 +568,7 @@ export class Dataset {
                         group: 'Threshold',
                         panel: 'analysis', // R5: routed to Data Analysis panel
                         valueKey: 'visualization.thresholdMin',
-                        options: { min: 0, max: 1, step: 0.001, unit: meta.unit || 'K' },
+                        options: { min: 0, max: 1, step: 0.001, unit: meta.unit || 'K', valueRange: meta.valueRange },
                         lockable: true,
                         default: 0.1,
                     },
@@ -579,7 +579,7 @@ export class Dataset {
                         group: 'Threshold',
                         panel: 'analysis', // R5: routed to Data Analysis panel
                         valueKey: 'visualization.thresholdMax',
-                        options: { min: 0, max: 1, step: 0.001, unit: meta.unit || 'K' },
+                        options: { min: 0, max: 1, step: 0.001, unit: meta.unit || 'K', valueRange: meta.valueRange },
                         lockable: true,
                         default: 0.9,
                     },

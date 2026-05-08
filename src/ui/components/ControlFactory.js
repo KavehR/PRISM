@@ -137,7 +137,7 @@ export class ControlFactory {
         const initialValue = this._readValue(dataset, entry.valueKey, entry.default);
 
         // Resolve formatter
-        const formatter = this._resolveFormatter(options.unit, options.step);
+        const formatter = this._resolveFormatter(options.unit, options.step, options.valueRange);
 
         // onChange dispatches to bridge + updates dependent visibility
         const onChange = (value) => {
@@ -346,8 +346,8 @@ export class ControlFactory {
      * Resolve a formatter from unit string.
      * @private
      */
-    _resolveFormatter(unit, step) {
-        return resolveFormatter(unit, step);
+    _resolveFormatter(unit, step, valueRange) {
+        return resolveFormatter(unit, step, valueRange);
     }
 }
 

@@ -63,6 +63,13 @@ export const OPENDAP_PRESETS = [
         status: 'ok',
     },
     {
+        id: 'opendap-cmems-medsea-phy',
+        name: 'CMEMS — MEDSEA multiyear physics (temp/sal/currents) 🔒',
+        url: 'http://localhost/prism/api/cors-proxy.php/my.cmems-du.eu/thredds/dodsC/cmems_mod_med_phy_my_4.28km_P1D-m',
+        status: 'auth',
+        credentialServiceId: 'cmems',
+    },
+    {
         id: 'opendap-gesdisc-auth',
         name: 'NASA GES DISC (requires Earthdata Login)',
         url: 'https://opendap.earthdata.nasa.gov/',
@@ -90,6 +97,8 @@ export class OPeNDAPAdapter extends ProtocolAdapter {
         super();
         this._abortControllers = new Set();
         this._canonicalCache = new Map(); // url → parsed DAS
+        /** Extra headers (e.g. Authorization) merged into every fetch. */
+        this.authHeaders = null;
         this._lastDatasetInfo = null;
     }
 
@@ -107,6 +116,7 @@ export class OPeNDAPAdapter extends ProtocolAdapter {
             name: p.status === 'auth' ? `${p.name} 🔒` : p.name,
             url: p.url,
             status: p.status,
+            ...(p.credentialServiceId ? { credentialServiceId: p.credentialServiceId } : {}),
         }));
     }
 
@@ -301,7 +311,7 @@ export class OPeNDAPAdapter extends ProtocolAdapter {
     }
 
     async _fetchText(url, signal) {
-        const res = await fetch(url, { signal, headers: { Accept: 'text/plain, */*' } });
+        const res = await fetch(url, { signal, headers: { Accept: 'text/plain, */*', ...this.authHeaders } });
         if (!res.ok) {
             const body = await res.text().catch(() => '');
             const err = new Error(`OPeNDAP: ${url} → HTTP ${res.status}: ${res.statusText}`);

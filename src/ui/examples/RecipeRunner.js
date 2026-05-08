@@ -153,6 +153,8 @@ async function dispatchStep(APP, step) {
             return bundleStep(APP, 'vggDem');
         case 'bundle.coastlinesGebco':
             return bundleStep(APP, 'coastlinesGebco');
+        case 'bundle.medsea':
+            return bundleStep(APP, 'medsea');
         case 'loading.show':
             return loadingShow(APP, step);
         case 'loading.hide':

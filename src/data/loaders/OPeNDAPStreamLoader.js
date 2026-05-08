@@ -80,6 +80,8 @@ export class OPeNDAPStreamLoader {
         // to Unix milliseconds. Without it, numeric axes fall back to a
         // legacy heuristic that treats large numbers as ms and small as s.
         this._timeAxis = options.timeAxis || null;
+        /** Extra headers (e.g. Authorization) merged into every fetch. */
+        this.authHeaders = options.authHeaders || null;
         this._abortController = null;
         this._coordCache = new Map(); // `${datasetUrl}|${dim}` → Array
     }
@@ -598,7 +600,7 @@ export class OPeNDAPStreamLoader {
 
     async _fetchText(url) {
         const ctrl = this._ensureController();
-        const res = await fetch(url, { signal: ctrl.signal, headers: { Accept: 'text/plain' } });
+        const res = await fetch(url, { signal: ctrl.signal, headers: { Accept: 'text/plain', ...this.authHeaders } });
         if (!res.ok) {
             const body = await res.text().catch(() => '');
             throw _enrichError(
@@ -614,7 +616,7 @@ export class OPeNDAPStreamLoader {
         while (true) {
             if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
             try {
-                const res = await fetch(url, { signal, headers: { Accept: 'text/plain' } });
+                const res = await fetch(url, { signal, headers: { Accept: 'text/plain', ...this.authHeaders } });
                 if (res.status === 429 || res.status === 503) {
                     attempt++;
                     if (attempt > this.maxRetries) {
