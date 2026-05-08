@@ -162,6 +162,12 @@ export const DEFAULT_MENUS = {
                 action: 'examples:load',
                 file: 'data/examples/medsea-temperature.prism',
             },
+            {
+                id: 'examples-medsea-sal',
+                label: 'MEDSEA Daily Salinity (2024-2025)',
+                action: 'examples:load',
+                file: 'data/examples/medsea-salinity.prism',
+            },
             { type: 'separator' },
             {
                 id: 'examples-hycom-uv3z',

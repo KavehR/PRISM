@@ -94,15 +94,32 @@ def main():
     ds = xr.open_mfdataset(nc_files, combine='by_coords', chunks='auto')
 
     # --- Detect variable name ---
+    KNOWN_VARS = {
+        'thetao': ('Sea Water Potential Temperature', 'degC'),
+        'votemper': ('Sea Water Temperature', 'degC'),
+        'temperature': ('Temperature', 'degC'),
+        'temp': ('Temperature', 'degC'),
+        'so': ('Sea Water Salinity', 'PSU'),
+        'vosaline': ('Sea Water Salinity', 'PSU'),
+        'salinity': ('Salinity', 'PSU'),
+        'sal': ('Salinity', 'PSU'),
+    }
     var_name = None
-    for candidate in ('thetao', 'votemper', 'temperature', 'temp'):
+    for candidate in KNOWN_VARS:
         if candidate in ds.data_vars:
             var_name = candidate
             break
     if var_name is None:
-        print(f"ERROR: temperature variable not found. Available: {list(ds.data_vars)}")
-        sys.exit(1)
-    print(f"Variable: {var_name}")
+        # Fall back to first data variable
+        avail = list(ds.data_vars)
+        if avail:
+            var_name = avail[0]
+            print(f"WARNING: no known variable found, using first: {var_name}")
+        else:
+            print(f"ERROR: no data variables found in dataset")
+            sys.exit(1)
+    var_long, var_units = KNOWN_VARS.get(var_name, (var_name, ''))
+    print(f"Variable: {var_name} ({var_long}, {var_units})")
 
     # --- Detect coordinate names ---
     lon_name = detect_coord_name(ds, ['longitude', 'lon', 'x'])
@@ -185,7 +202,7 @@ def main():
         resampled = np.nan_to_num(resampled, nan=FILL_VALUE)
 
         # Write to per-year .bin file
-        bin_name = f'medsea_temperature_{year}.bin'
+        bin_name = f'medsea_{var_name}_{year}.bin'
         bin_path = out_dir / bin_name
         mode = 'ab' if bin_name in year_files else 'wb'
         with open(bin_path, mode) as f:
@@ -216,10 +233,10 @@ def main():
     # --- Write metadata ---
     meta = {
         'variable': var_name,
-        'variableLong': 'Sea Water Potential Temperature',
-        'units': 'degC',
+        'variableLong': var_long,
+        'units': var_units,
         'product': 'MEDSEA_MULTIYEAR_PHY_006_004',
-        'subProduct': 'cmems_mod_med_phy_my_4.28km_P1M-m',
+        'subProduct': 'cmems_mod_med_phy_my_4.2km',
         'grid': {'nx': NX, 'ny': NY, 'nz': NZ},
         'geoBounds': {
             'lonMin': lon_min, 'lonMax': lon_max,
@@ -250,7 +267,7 @@ def main():
         'frames': frames_meta,
     }
 
-    meta_path = out_dir / 'medsea_temperature.json'
+    meta_path = out_dir / f'medsea_{var_name}.json'
     with open(meta_path, 'w') as f:
         json.dump(meta, f, indent=2)
 
@@ -261,7 +278,7 @@ def main():
     print(f"\nDone in {elapsed:.0f}s: {len(frames_meta)} frames across {len(year_files)} year files")
     print(f"  Total .bin size: {total_bytes / 1024 / 1024:.1f} MB")
     print(f"  Metadata: {meta_path}")
-    print(f"  Value range: [{meta['valueRange']['min']:.2f}, {meta['valueRange']['max']:.2f}] °C")
+    print(f"  Value range: [{meta['valueRange']['min']:.2f}, {meta['valueRange']['max']:.2f}] {var_units}")
     print(f"  Depth levels: {NZ} log-spaced, {target_depth[0]:.1f}m -> {target_depth[-1]:.1f}m")
 
 

@@ -901,6 +901,10 @@
                         if (APP._medseaDailyDatasetId) return;
                         await _loadMEDSEADaily();
                     },
+                    medseaDailySalinity: async () => {
+                        if (APP._medseaDailySalDatasetId) return;
+                        await _loadMEDSEADailySalinity();
+                    },
                     coastlinesGebco: async () => {
                         // Create Coastlines + GEBCO datasets. Idempotent.
                         // Renderer visibility is auto-synced by addDataset's
@@ -2870,7 +2874,17 @@
                 jsonFile: 'medsea_temperature.json',
                 name: 'MEDSEA Daily Temperature (2024-2025)',
                 stateKey: '_medseaDaily',
-                setViewport: !APP._medseaDatasetId, // only if monthly didn't set it
+                setViewport: !APP._medseaDatasetId,
+            });
+        }
+
+        async function _loadMEDSEADailySalinity() {
+            await _loadMEDSEALayer({
+                basePath: 'data/MEDSEA/converted_daily_sal',
+                jsonFile: 'medsea_so.json',
+                name: 'MEDSEA Daily Salinity (2024-2025)',
+                stateKey: '_medseaDailySal',
+                setViewport: !APP._medseaDatasetId && !APP._medseaDailyDatasetId,
             });
         }
 
@@ -5078,6 +5092,10 @@
                     APP._medseaDailyCache = null;
                     APP._medseaDailyMeta = null;
                     APP._medseaDailyTexture = null;
+                    APP._medseaDailySalDatasetId = null;
+                    APP._medseaDailySalCache = null;
+                    APP._medseaDailySalMeta = null;
+                    APP._medseaDailySalTexture = null;
                 },
                 onLoadDataset: async (dataset) => {
                     // Wire well-known IDs for datasets restored from a
