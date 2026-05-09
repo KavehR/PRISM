@@ -412,6 +412,11 @@ export class ControlPanel {
             const slider = control.element;
             slider.min = min;
             slider.max = max;
+            // Adapt step to fit the new range (~100 positions minimum)
+            const range = max - min;
+            if (range > 0 && parseFloat(slider.step) > range / 10) {
+                slider.step = range / 100;
+            }
 
             // Update current value if provided, or clamp existing value
             if (value !== undefined) {
