@@ -5270,11 +5270,17 @@
                 const storedMode = dataset.visualization?.renderMode;
                 if (storedMode) APP.volumeRenderer.setRenderMode(storedMode);
 
-                // Push stored threshold range so the slot materials match
+                // Push stored visualization state so the slot materials match
                 // the dataset's visualization (cloned templates default to 0/1).
                 const vis = dataset.visualization || {};
                 if (Number.isFinite(vis.thresholdMin)) APP.volumeRenderer.setRangeMin(vis.thresholdMin);
                 if (Number.isFinite(vis.thresholdMax)) APP.volumeRenderer.setRangeMax(vis.thresholdMax);
+                if (Number.isFinite(vis.opacity)) {
+                    if (APP.volumeRenderer.materialPlanar) APP.volumeRenderer.materialPlanar.uniforms.opacity.value = vis.opacity;
+                    if (APP.volumeRenderer.materialSpherical) APP.volumeRenderer.materialSpherical.uniforms.opacity.value = vis.opacity;
+                }
+                if (Number.isFinite(vis.lighting)) APP.volumeRenderer.setLightingIntensity(vis.lighting);
+                if (Number.isFinite(vis.raySteps)) APP.volumeRenderer.setSteps(vis.raySteps);
 
                 if (APP.volumeRenderer.applyProjectionTexture && APP.currentProjection) {
                     APP.volumeRenderer.applyProjectionTexture(APP.currentProjection);

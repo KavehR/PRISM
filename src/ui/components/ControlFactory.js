@@ -188,7 +188,7 @@ export class ControlFactory {
     _buildSlider(folder, id, label, options, initialValue, onChange, formatter) {
         const { min = 0, max = 1, step = 0.01 } = options;
         // Use label for display, register under both label and id
-        const displayParser = resolveDisplayParser(options.unit);
+        const displayParser = resolveDisplayParser(options.unit, options.valueRange);
         folder.addSlider(label, min, max, step, initialValue, onChange, formatter, {
             skipHistory: true,
             displayParser,

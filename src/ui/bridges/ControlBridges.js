@@ -106,11 +106,17 @@ export function createDEMBridge(app, datasetId) {
  * @returns {{ applyValue(controlId: string, value: any): void }}
  */
 export function createVolumeBridge(app, datasetId) {
+    const _vis = () => {
+        const ds = app.projectManager?.getDataset(datasetId);
+        return ds?.visualization;
+    };
     return {
         applyValue(controlId, value) {
             switch (controlId) {
                 case 'render_mode': {
                     if (app.volumeRenderer) app.volumeRenderer.setRenderMode(value);
+                    const v = _vis();
+                    if (v) v.renderMode = value;
                     break;
                 }
                 case 'interpolation': {
@@ -127,11 +133,19 @@ export function createVolumeBridge(app, datasetId) {
                     app.rangeMin = value;
                     if (app.volumeRenderer) app.volumeRenderer.setRangeMin(value);
                     if (typeof app.updateTemperatureLabels === 'function') app.updateTemperatureLabels();
+                    {
+                        const v = _vis();
+                        if (v) v.thresholdMin = value;
+                    }
                     break;
                 case 'threshold_max':
                     app.rangeMax = value;
                     if (app.volumeRenderer) app.volumeRenderer.setRangeMax(value);
                     if (typeof app.updateTemperatureLabels === 'function') app.updateTemperatureLabels();
+                    {
+                        const v = _vis();
+                        if (v) v.thresholdMax = value;
+                    }
                     break;
                 case 'threshold_to_material':
                     app.thresholdToMaterial = value;
@@ -147,12 +161,24 @@ export function createVolumeBridge(app, datasetId) {
                             app.volumeRenderer.materialSpherical.uniforms.opacity.value = value;
                         }
                     }
+                    {
+                        const v = _vis();
+                        if (v) v.opacity = value;
+                    }
                     break;
                 case 'lighting':
                     if (app.volumeRenderer) app.volumeRenderer.setLightingIntensity(value);
+                    {
+                        const v = _vis();
+                        if (v) v.lighting = value;
+                    }
                     break;
                 case 'ray_steps':
                     if (app.volumeRenderer) app.volumeRenderer.setSteps(value);
+                    {
+                        const v = _vis();
+                        if (v) v.raySteps = value;
+                    }
                     break;
                 case 'trilinear':
                     if (app.volumeRenderer) {

@@ -77,9 +77,18 @@ export function resolveFormatter(unit, step, valueRange) {
 /**
  * Resolve a display parser for a given unit (returns null if no inverse exists).
  * @param {string|null} unit - Unit identifier from control schema
+ * @param {{ min: number, max: number }|null} [valueRange] - Physical value range for dynamic formatters
  * @returns {Function|null} Parser function (str → raw value)
  */
-export function resolveDisplayParser(unit) {
+export function resolveDisplayParser(unit, valueRange) {
     if (!unit) return null;
+    if (valueRange && Number.isFinite(valueRange.min) && Number.isFinite(valueRange.max)) {
+        const vMin = valueRange.min;
+        const vRange = valueRange.max - valueRange.min;
+        return (str) => {
+            const num = parseFloat(String(str).replace(/[^\d.\-]/g, ''));
+            return isNaN(num) ? null : (num - vMin) / vRange;
+        };
+    }
     return DISPLAY_PARSERS[unit] || null;
 }
