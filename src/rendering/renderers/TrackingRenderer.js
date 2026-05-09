@@ -13,6 +13,8 @@ import * as THREE from 'three';
 import { Line2 } from 'three/addons/lines/Line2.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
+import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
+import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { BaseRenderer, RendererState } from './BaseRenderer.js';
 import { TrackingDataLoader, TRACK_COLOR_PALETTE } from '../../data/loaders/TrackingDataLoader.js';
@@ -100,6 +102,9 @@ export class TrackingRenderer extends BaseRenderer {
         this._birdRGB = []; // cached {r,g,b} per bird
         this._trailLength = ARROW_TRAIL_SEGS; // visible trail segments (0 = off)
         this._arrowScale = 1.0; // arrow size multiplier
+        this._trailWidth = 2; // trail thickness in px (LineSegments2)
+        this._trailMesh = null; // LineSegments2 for fat trails
+        this._trailMat = null; // LineMaterial for trail width
 
         log.info('TrackingRenderer created');
     }
@@ -241,6 +246,11 @@ export class TrackingRenderer extends BaseRenderer {
             this.removeFromScene(this._arrowMesh);
             this._arrowMesh = null;
             this._arrowGeom = null;
+        }
+        if (this._trailMesh) {
+            this.removeFromScene(this._trailMesh);
+            this._trailMesh = null;
+            this._trailMat = null;
         }
 
         this.trajectoryLines = {};
@@ -870,8 +880,9 @@ export class TrackingRenderer extends BaseRenderer {
             for (const key in this.line2Objects) this.line2Objects[key].line.visible = false;
             for (const key in this.positionDots) this.positionDots[key].points.visible = false;
             for (const key in this.markers) this.markers[key].marker.visible = false;
-        } else if (this._arrowMesh) {
-            this._arrowMesh.visible = false;
+        } else {
+            if (this._arrowMesh) this._arrowMesh.visible = false;
+            if (this._trailMesh) this._trailMesh.visible = false;
         }
         this._updateVisualization();
     }
@@ -893,6 +904,17 @@ export class TrackingRenderer extends BaseRenderer {
     setTrailLength(n) {
         this._trailLength = Math.max(0, Math.min(ARROW_TRAIL_SEGS, n));
         if (this.arrowMode) this._updateVisualization();
+    }
+
+    /**
+     * Set trail line width in pixels (LineSegments2 / LineMaterial).
+     * @param {number} px - Width in pixels (1-10)
+     */
+    setTrailWidth(px) {
+        this._trailWidth = Math.max(1, Math.min(10, px));
+        if (this._trailMat) {
+            this._trailMat.linewidth = this._trailWidth;
+        }
     }
 
     /**
@@ -998,6 +1020,27 @@ export class TrackingRenderer extends BaseRenderer {
         this.addToScene(this._arrowMesh);
         this._arrowGeom = geom;
 
+        // Fat-line trail mesh (LineSegments2 + LineMaterial for variable width)
+        const trailSegs = this._birdKeys.length * ARROW_TRAIL_SEGS;
+        const trailGeom = new LineSegmentsGeometry();
+        // Pre-allocate with dummy data; _renderArrows will fill real positions
+        trailGeom.setPositions(new Float32Array(trailSegs * 6));
+        trailGeom.setColors(new Float32Array(trailSegs * 6));
+        const trailMat = new LineMaterial({
+            vertexColors: true,
+            transparent: true,
+            opacity: 0.7,
+            linewidth: this._trailWidth,
+            depthTest: false,
+            depthWrite: false,
+        });
+        trailMat.resolution.set(window.innerWidth, window.innerHeight);
+        this._trailMat = trailMat;
+        this._trailMesh = new LineSegments2(trailGeom, trailMat);
+        this._trailMesh.renderOrder = 998; // below arrows (999)
+        this._trailMesh.visible = this.arrowMode;
+        this.addToScene(this._trailMesh);
+
         // Pre-parse bird colors to avoid per-frame THREE.Color allocation
         const birdColors = this.dataLoader.getIndividualColors();
         this._birdRGB = this._birdKeys.map((key) => {
@@ -1007,6 +1050,8 @@ export class TrackingRenderer extends BaseRenderer {
 
         this.trackDisposable(geom);
         this.trackDisposable(mat);
+        this.trackDisposable(trailGeom);
+        this.trackDisposable(trailMat);
     }
 
     /**
@@ -1273,12 +1318,52 @@ export class TrackingRenderer extends BaseRenderer {
             }
         }
 
-        // Mark GPU buffers dirty
+        // Mark arrow GPU buffers dirty
         this._arrowGeom.attributes.position.needsUpdate = true;
         this._arrowGeom.attributes.color.needsUpdate = true;
         this._arrowGeom.attributes.alpha.needsUpdate = true;
         this._arrowGeom.computeBoundingSphere();
         this._arrowMesh.visible = true;
+
+        // Update fat-line trail mesh (LineSegments2)
+        if (this._trailMesh) {
+            const totalTrailSegs = this._birdKeys.length * ARROW_TRAIL_SEGS;
+            const tPos = new Float32Array(totalTrailSegs * 6);
+            const tCol = new Float32Array(totalTrailSegs * 6);
+            for (let bi = 0; bi < this._birdKeys.length; bi++) {
+                const bv = bi * VERTS_PER_BIRD;
+                const rgb = this._birdRGB[bi];
+                for (let s = 0; s < ARROW_TRAIL_SEGS; s++) {
+                    const tv = bv + ARROW_VERTS + s * 2;
+                    const si = (bi * ARROW_TRAIL_SEGS + s) * 6;
+                    const sp = tv * 3;
+                    // Copy positions from arrow geom
+                    tPos[si] = posArr[sp];
+                    tPos[si + 1] = posArr[sp + 1];
+                    tPos[si + 2] = posArr[sp + 2];
+                    tPos[si + 3] = posArr[sp + 3];
+                    tPos[si + 4] = posArr[sp + 4];
+                    tPos[si + 5] = posArr[sp + 5];
+                    // Pre-multiply alpha into color for dark-background fade
+                    const a = alpArr[tv];
+                    tCol[si] = rgb.r * a;
+                    tCol[si + 1] = rgb.g * a;
+                    tCol[si + 2] = rgb.b * a;
+                    const a2 = alpArr[tv + 1];
+                    tCol[si + 3] = rgb.r * a2;
+                    tCol[si + 4] = rgb.g * a2;
+                    tCol[si + 5] = rgb.b * a2;
+                }
+            }
+            this._trailMesh.geometry.setPositions(tPos);
+            this._trailMesh.geometry.setColors(tCol);
+            this._trailMesh.computeLineDistances();
+            this._trailMesh.visible = true;
+            // Keep resolution up to date
+            if (this._trailMat) {
+                this._trailMat.resolution.set(window.innerWidth, window.innerHeight);
+            }
+        }
     }
 
     /**

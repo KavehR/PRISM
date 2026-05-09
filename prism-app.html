@@ -2286,6 +2286,12 @@
                                style="width:60px;accent-color:#4fc3f7;cursor:pointer;">
                         <span class="scale-val" style="color:#aaa;font-size:11px;min-width:28px;">15px</span>
                     </span>
+                    <span style="display:flex;align-items:center;gap:4px;">
+                        <span style="color:#888;font-size:11px;white-space:nowrap;">Width</span>
+                        <input type="range" class="width-slider" min="1" max="10" value="2" step="0.5"
+                               style="width:60px;accent-color:#4fc3f7;cursor:pointer;">
+                        <span class="width-val" style="color:#aaa;font-size:11px;min-width:28px;">2px</span>
+                    </span>
                 </span>
             `;
             const checkbox = container.querySelector('.arrow-cb');
@@ -2313,6 +2319,14 @@
                 const v = parseInt(scaleSlider.value);
                 scaleVal.textContent = v + 'px';
                 if (APP.trackingRenderer) APP.trackingRenderer.setArrowScale(v / 15);
+            });
+
+            const widthSlider = container.querySelector('.width-slider');
+            const widthVal = container.querySelector('.width-val');
+            widthSlider.addEventListener('input', () => {
+                const v = parseFloat(widthSlider.value);
+                widthVal.textContent = v + 'px';
+                if (APP.trackingRenderer) APP.trackingRenderer.setTrailWidth(v);
             });
 
             // Insert into timeline header (same pattern as S-111 trail slider)
