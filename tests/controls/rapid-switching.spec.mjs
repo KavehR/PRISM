@@ -56,12 +56,12 @@ test.describe('Rapid Switching', () => {
         await activateDataset(page, 'vggDatasetId');
         await page.waitForTimeout(800);
         const folders = await getVisibleFolders(page);
-        expect(folders).toContain('DEM Elevation');
+        expect(folders).toContain('Elevation');
 
         await activateDataset(page, 'volumeDatasetId');
         await page.waitForTimeout(800);
         const folders2 = await getVisibleFolders(page);
-        expect(folders2).not.toContain('DEM Elevation');
+        expect(folders2).toContain('Elevation');
         expect(folders2).toContain('Rendering');
     });
 });

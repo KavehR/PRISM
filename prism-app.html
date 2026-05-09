@@ -518,23 +518,51 @@
         // lockstep when raised. UU-P07 (2815 km mantle) is excluded by the
         // gate and reads `slot.independentExag` instead, driven by its own
         // "Exaggeration (independent)" per-dataset slider.
-        APP.elevationExaggeration = 1;
+        APP.elevationExaggerationSurface = 1;
+        APP.elevationExaggerationDepth = 1;
+        APP.elevationExaggeration = 1; // legacy compat (max of surface/depth)
         APP._elevationAllSync = true; // "(all sync)" checkbox state
         APP._exagSyncing = false;
+
+        function _fanOutElevationExaggeration() {
+            const s = APP.elevationExaggerationSurface;
+            const d = APP.elevationExaggerationDepth;
+            APP.elevationExaggeration = Math.max(s, d); // legacy compat
+            APP.viewportManager?.updateMeshScale?.();
+            APP.demRendererGEBCO?.setElevationExaggeration?.(s, d);
+            APP.demRendererVGG?.setElevationExaggeration?.(s, d);
+            APP.setIHOElevationExaggeration?.();
+            APP.s111Renderer?.updatePositions?.();
+        }
+
+        APP.setSurfaceExaggeration = (mult) => {
+            if (APP._exagSyncing) return;
+            APP._exagSyncing = true;
+            try {
+                APP.elevationExaggerationSurface = Math.max(0.1, Number(mult) || 1);
+                _fanOutElevationExaggeration();
+            } finally { APP._exagSyncing = false; }
+        };
+
+        APP.setDepthExaggeration = (mult) => {
+            if (APP._exagSyncing) return;
+            APP._exagSyncing = true;
+            try {
+                APP.elevationExaggerationDepth = Math.max(0.1, Number(mult) || 1);
+                _fanOutElevationExaggeration();
+            } finally { APP._exagSyncing = false; }
+        };
+
+        // Backward compat: sets both surface and depth to the same value
         APP.setElevationExaggeration = (mult) => {
             if (APP._exagSyncing) return;
             APP._exagSyncing = true;
             try {
                 const m = Math.max(0.1, Number(mult) || 1);
-                APP.elevationExaggeration = m;
-                APP.viewportManager?.updateMeshScale?.();
-                APP.demRendererGEBCO?.setElevationExaggeration?.(m);
-                APP.demRendererVGG?.setElevationExaggeration?.(m);
-                APP.setIHOElevationExaggeration?.(m);
-                APP.s111Renderer?.updatePositions?.();
-            } finally {
-                APP._exagSyncing = false;
-            }
+                APP.elevationExaggerationSurface = m;
+                APP.elevationExaggerationDepth = m;
+                _fanOutElevationExaggeration();
+            } finally { APP._exagSyncing = false; }
         };
 
         // Per-slot independent exaggeration for deep-Earth volumes
@@ -1376,13 +1404,13 @@
             add('Projection', dataset.visualization?.projection);
         }
 
-        /** Attach "(all sync)" checkbox to DEM Elevation folder if present */
+        /** Attach "(all sync)" checkbox to Elevation folder if present */
         function _attachElevationSyncCheckbox() {
-            const folder = APP.controlPanel?.getFolder('DEM Elevation');
+            const folder = APP.controlPanel?.getFolder('Elevation');
             if (!folder || folder._headerCheckbox) return;
             folder.setHeaderCheckbox(APP._elevationAllSync, (checked) => {
                 APP._elevationAllSync = checked;
-            }, { label: '(all sync)', title: 'When checked, exaggeration applies to all DEM layers. When unchecked, only the selected layer.' });
+            }, { label: '(all sync)', title: 'When checked, exaggeration applies to all layers. When unchecked, only the selected layer.' });
         }
 
         /** Show compact group header above merged controls (Phase 2) */
@@ -1602,7 +1630,7 @@
         function _ihoSphericalRescaleY() {
             const gebco = APP.demRendererGEBCO;
             if (gebco?.settings?.sphericalRescaleY) return gebco.settings.sphericalRescaleY;
-            return APP.WORLD_Y_PER_METER * _ihoElevationExaggeration;
+            return APP.WORLD_Y_PER_METER * APP.elevationExaggerationDepth;
         }
 
         /** Center of a {west, east, south, north} bounds on the IHO sphere — used by Go to layer. */
@@ -1732,9 +1760,7 @@
          * IHO:  world_Y = elevation * rescaleY * meshScaleZ
          * Match: rescaleY = gebcoRescaleY * gebcoScaleZ / meshScaleZ
          */
-        let _ihoElevationExaggeration = 1.0; // user-adjustable multiplier
-        APP.setIHOElevationExaggeration = (v) => {
-            _ihoElevationExaggeration = v;
+        APP.setIHOElevationExaggeration = () => {
             updateS102Position();
             updateS104Positions();
             // Sphere surfaces track GEBCO's live sphericalRescaleY — refresh.
@@ -1745,14 +1771,14 @@
             }
         };
 
-        function _ihoMatchedRescaleY(meshScaleZ) {
+        function _ihoMatchedRescaleY(meshScaleZ, exagMult) {
             const gebco = APP.demRendererGEBCO;
             if (gebco?.planeMesh && meshScaleZ > 0) {
                 const gRescale = gebco.settings?.rescaleY || 0.005;
                 const gScaleZ = gebco.planeMesh.scale.z || 1;
-                return (gRescale * gScaleZ / meshScaleZ) * _ihoElevationExaggeration;
+                return (gRescale * gScaleZ / meshScaleZ) * exagMult;
             }
-            return 0.0001 * _ihoElevationExaggeration;
+            return 0.0001 * exagMult;
         }
 
         function updateS102Position() {
@@ -1768,9 +1794,9 @@
             _s102Mesh.position.x = (x1 + x2) / 2;
             _s102Mesh.position.z = (z1 + z2) / 2;
             _s102Mesh.scale.set(w, h, w);
-            // Match GEBCO vertical exaggeration
+            // Match GEBCO vertical exaggeration (S-102 = bathymetry → depth exag)
             if (_s102Material && w > 0) {
-                _s102Material.uniforms.rescaleY.value = _ihoMatchedRescaleY(w);
+                _s102Material.uniforms.rescaleY.value = _ihoMatchedRescaleY(w, APP.elevationExaggerationDepth);
             }
         }
 
@@ -1959,9 +1985,9 @@
                     mesh.position.x = (x1 + x2) / 2;
                     mesh.position.z = (z1 + z2) / 2;
                     mesh.scale.set(w, h, w);
-                    // Match GEBCO vertical exaggeration
+                    // Match GEBCO vertical exaggeration (S-104 = water level → surface exag)
                     if (material && w > 0) {
-                        material.uniforms.rescaleY.value = _ihoMatchedRescaleY(w);
+                        material.uniforms.rescaleY.value = _ihoMatchedRescaleY(w, APP.elevationExaggerationSurface);
                     }
                 },
                 setStep(step) {

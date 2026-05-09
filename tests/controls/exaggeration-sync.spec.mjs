@@ -10,10 +10,11 @@ import { test, expect } from '../fixtures/prism-app.fixture.mjs';
 import { activateDataset, folderVisible, getControlLabelsInFolder } from '../helpers/app-helpers.mjs';
 
 test.describe('Unified elevation exaggeration', () => {
-    test('Global Elevation folder exposes Exaggeration slider', async ({ prismPage: page }) => {
+    test('Global Elevation folder exposes surface and depth sliders', async ({ prismPage: page }) => {
         expect(await folderVisible(page, 'Elevation')).toBe(true);
         const ctrls = await getControlLabelsInFolder(page, 'Elevation');
-        expect(ctrls).toContain('Exaggeration');
+        expect(ctrls).toContain('Exaggeration (surface)');
+        expect(ctrls).toContain('Exaggeration (depth)');
     });
 
     test('Dragging global → DEM renderer + DEM slider UI match', async ({ prismPage: page }) => {
@@ -23,35 +24,41 @@ test.describe('Unified elevation exaggeration', () => {
         const result = await page.evaluate(() => {
             APP.setElevationExaggeration(5);
             return {
-                global: APP.elevationExaggeration,
-                sliderValue: APP.controlPanel.values['Exaggeration'],
-                gebcoRescaleY: APP.demRendererGEBCO?.settings?.rescaleY,
+                surfExag: APP.elevationExaggerationSurface,
+                depthExag: APP.elevationExaggerationDepth,
+                surfSlider: APP.controlPanel.values['Exaggeration (surface)'],
+                depthSlider: APP.controlPanel.values['Exaggeration (depth)'],
+                gebcoSurf: APP.demRendererGEBCO?.planeMaterial?.uniforms?.rescaleYSurface?.value,
+                gebcoDepth: APP.demRendererGEBCO?.planeMaterial?.uniforms?.rescaleYDepth?.value,
                 gebcoBase: APP.demRendererGEBCO?._baseRescaleY,
-                vggRescaleY: APP.demRendererVGG?.settings?.rescaleY,
-                vggBase: APP.demRendererVGG?._baseRescaleY,
             };
         });
-        expect(result.global).toBe(5);
-        expect(result.sliderValue).toBe(5);
-        expect(result.gebcoRescaleY).toBeCloseTo(result.gebcoBase * 5, 5);
-        expect(result.vggRescaleY).toBeCloseTo(result.vggBase * 5, 5);
+        expect(result.surfExag).toBe(5);
+        expect(result.depthExag).toBe(5);
+        expect(result.surfSlider).toBe(5);
+        expect(result.depthSlider).toBe(5);
+        expect(result.gebcoSurf).toBeCloseTo(result.gebcoBase * 5, 5);
+        expect(result.gebcoDepth).toBeCloseTo(result.gebcoBase * 5, 5);
     });
 
     test('Per-dataset DEM slider onChange lifts global', async ({ prismPage: page }) => {
         await activateDataset(page, 'gebcoDatasetId');
         await page.waitForTimeout(600);
 
-        // The DEM bridge's onChange calls APP.setElevationExaggeration(value).
-        // Simulate it at the same boundary the slider would.
         const result = await page.evaluate(() => {
-            APP.setElevationExaggeration(3);
+            APP.setSurfaceExaggeration(3);
+            APP.setDepthExaggeration(7);
             return {
-                global: APP.elevationExaggeration,
-                slider: APP.controlPanel.values['Exaggeration'],
+                surface: APP.elevationExaggerationSurface,
+                depth: APP.elevationExaggerationDepth,
+                surfSlider: APP.controlPanel.values['Exaggeration (surface)'],
+                depthSlider: APP.controlPanel.values['Exaggeration (depth)'],
             };
         });
-        expect(result.global).toBe(3);
-        expect(result.slider).toBe(3);
+        expect(result.surface).toBe(3);
+        expect(result.depth).toBe(7);
+        expect(result.surfSlider).toBe(3);
+        expect(result.depthSlider).toBe(7);
     });
 
     test('UU-P07 activation reveals "Exaggeration (independent)" in Rendering folder', async ({ prismPage: page }) => {
@@ -128,13 +135,14 @@ test.describe('Unified elevation exaggeration', () => {
             const out = [];
             try {
                 for (const exag of values) {
-                    APP.setElevationExaggeration(exag);
+                    APP.setElevationExaggeration(exag); // sets both surface + depth
                     APP.viewportManager.updateMeshScale();
                     const slot = APP.volumeRenderer._datasetSlots.get(slotId);
                     const altSpan = Math.abs(slot.altBounds.topM - slot.altBounds.bottomM);
                     const volumeWorldYPerM = slot.meshPlanar.scale.z / altSpan;
                     const gebco = APP.demRendererGEBCO;
-                    const demWorldYPerM = gebco.settings.rescaleY * gebco.planeMesh.scale.z;
+                    // With split exag, depth uniform tracks depthExag
+                    const demWorldYPerM = gebco.planeMaterial.uniforms.rescaleYDepth.value * gebco.planeMesh.scale.z;
                     const expectedWorldYPerM = APP.WORLD_Y_PER_METER * exag;
                     out.push({
                         exag,

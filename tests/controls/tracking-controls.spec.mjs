@@ -29,7 +29,7 @@ test.describe('Tracking Controls', () => {
 
     test('no DEM or Appearance folders', async ({ prismPage: page }) => {
         const folders = await getVisibleFolders(page);
-        expect(folders).not.toContain('DEM Elevation');
+        expect(folders).toContain('Elevation');
         expect(folders).not.toContain('Appearance');
     });
 });

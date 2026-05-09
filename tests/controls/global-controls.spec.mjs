@@ -12,10 +12,10 @@ test.describe('Global Controls', () => {
         }
     });
 
-    test('old hard-coded Volume and DEM Elevation folders absent', async ({ prismPage: page }) => {
+    test('old hard-coded Volume folder absent, Elevation present', async ({ prismPage: page }) => {
         const folders = await getVisibleFolders(page);
         expect(folders).not.toContain('Volume');
-        expect(folders).not.toContain('DEM Elevation');
+        expect(folders).toContain('Elevation');
     });
 
     test('View folder has Camera and Orthographic', async ({ prismPage: page }) => {

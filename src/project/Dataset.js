@@ -534,6 +534,7 @@ export class Dataset {
         switch (this.dataSpec) {
             case DataSpec.VOLUMETRIC_3D: {
                 const volSchema = [
+                    ...Dataset.elevationEntries(),
                     // --- Rendering ---
                     {
                         id: 'render_mode',
@@ -870,17 +871,8 @@ export class Dataset {
                         lockable: true,
                         default: 1.0,
                     },
-                    // --- DEM Elevation ---
-                    {
-                        id: 'elevation_exaggeration',
-                        label: 'Exaggeration',
-                        type: 'slider',
-                        group: 'DEM Elevation',
-                        valueKey: 'tileMetadata.rescaleY',
-                        options: { min: 0.1, max: 500, step: 0.1, unit: 'x' },
-                        lockable: true,
-                        default: 1.0,
-                    },
+                    // --- Elevation (global, split surface/depth) ---
+                    ...Dataset.elevationEntries(),
                     // --- Appearance ---
                     {
                         id: 'color_ramp',
@@ -896,6 +888,7 @@ export class Dataset {
 
             case DataSpec.TRACKING_DATA:
                 return [
+                    ...Dataset.elevationEntries(),
                     // --- Rendering ---
                     {
                         id: 'render_mode',
@@ -938,6 +931,7 @@ export class Dataset {
 
             case DataSpec.S111_CURRENT:
                 return [
+                    ...Dataset.elevationEntries(),
                     {
                         id: 'opacity',
                         label: 'Opacity',
@@ -952,16 +946,7 @@ export class Dataset {
 
             case DataSpec.S102_BATHYMETRY:
                 return [
-                    {
-                        id: 'elevation_exaggeration',
-                        label: 'Exaggeration',
-                        type: 'slider',
-                        group: 'DEM Elevation',
-                        valueKey: 's102Metadata.exaggeration',
-                        options: { min: 0.1, max: 50, step: 0.1, unit: 'x' },
-                        lockable: true,
-                        default: 1.0,
-                    },
+                    ...Dataset.elevationEntries(),
                     {
                         id: 'color_ramp',
                         label: 'Gradient Editor',
@@ -976,16 +961,7 @@ export class Dataset {
 
             case DataSpec.S104_WATER_LEVEL:
                 return [
-                    {
-                        id: 'elevation_exaggeration',
-                        label: 'Exaggeration',
-                        type: 'slider',
-                        group: 'DEM Elevation',
-                        valueKey: 's104Metadata.exaggeration',
-                        options: { min: 0.1, max: 50, step: 0.1, unit: 'x' },
-                        lockable: true,
-                        default: 1.0,
-                    },
+                    ...Dataset.elevationEntries(),
                     {
                         id: 'color_ramp',
                         label: 'Gradient Editor',
@@ -1000,6 +976,7 @@ export class Dataset {
 
             case DataSpec.TS_WATER_COLUMN:
                 return [
+                    ...Dataset.elevationEntries(),
                     {
                         id: 'ts_render_mode',
                         label: 'Interpolation',
@@ -1039,6 +1016,7 @@ export class Dataset {
 
             case DataSpec.COASTLINES:
                 return [
+                    ...Dataset.elevationEntries(),
                     {
                         id: 'opacity',
                         label: 'Opacity',
@@ -1053,6 +1031,7 @@ export class Dataset {
 
             case DataSpec.WFS_VECTOR:
                 return [
+                    ...Dataset.elevationEntries(),
                     {
                         id: 'opacity',
                         label: 'Opacity',
@@ -1087,6 +1066,7 @@ export class Dataset {
 
             case DataSpec.WCS_COVERAGE:
                 return [
+                    ...Dataset.elevationEntries(),
                     {
                         id: 'opacity',
                         label: 'Opacity',
@@ -1111,6 +1091,7 @@ export class Dataset {
 
             case DataSpec.SOS_STATIONS:
                 return [
+                    ...Dataset.elevationEntries(),
                     {
                         id: 'opacity',
                         label: 'Opacity',
@@ -1142,6 +1123,7 @@ export class Dataset {
                 const timeVals = wm.dimensions?.time?.values || [];
                 const elevVals = wm.dimensions?.elevation?.values || [];
                 const schema = [
+                    ...Dataset.elevationEntries(),
                     {
                         id: 'opacity',
                         label: 'Opacity',
@@ -1620,6 +1602,31 @@ export class Dataset {
      * @param {Object} data - Serialized dataset data
      * @returns {Dataset}
      */
+    static elevationEntries() {
+        return [
+            {
+                id: 'exaggeration_surface',
+                label: 'Exaggeration (surface)',
+                type: 'slider',
+                group: 'Elevation',
+                valueKey: null,
+                options: { min: 0.1, max: 500, step: 0.1, unit: 'x' },
+                lockable: true,
+                default: 1.0,
+            },
+            {
+                id: 'exaggeration_depth',
+                label: 'Exaggeration (depth)',
+                type: 'slider',
+                group: 'Elevation',
+                valueKey: null,
+                options: { min: 0.1, max: 500, step: 0.1, unit: 'x' },
+                lockable: true,
+                default: 1.0,
+            },
+        ];
+    }
+
     static deserialize(data) {
         // Legacy .prism files pre-date the actualRange/valueRange split;
         // mirror valueRange into actualRange so the gradient rebuild's

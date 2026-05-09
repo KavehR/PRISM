@@ -5,13 +5,13 @@ import { test, expect } from '../fixtures/prism-app.fixture.mjs';
 import { activateDataset, getVisibleFolders, getControlLabelsInFolder } from '../helpers/app-helpers.mjs';
 
 test.describe('DEM Controls', () => {
-    test('GEBCO shows Rendering, DEM Elevation, Appearance', async ({ prismPage: page }) => {
+    test('GEBCO shows Rendering, Elevation, Appearance', async ({ prismPage: page }) => {
         await activateDataset(page, 'gebcoDatasetId');
         await page.waitForTimeout(800);
 
         const folders = await getVisibleFolders(page);
         expect(folders).toContain('Rendering');
-        expect(folders).toContain('DEM Elevation');
+        expect(folders).toContain('Elevation');
         expect(folders).toContain('Appearance');
     });
 
@@ -33,12 +33,13 @@ test.describe('DEM Controls', () => {
         expect(ctrls).not.toContain('Ray Steps');
     });
 
-    test('DEM Elevation has Exaggeration slider', async ({ prismPage: page }) => {
+    test('Elevation has surface and depth Exaggeration sliders', async ({ prismPage: page }) => {
         await activateDataset(page, 'gebcoDatasetId');
         await page.waitForTimeout(800);
 
-        const ctrls = await getControlLabelsInFolder(page, 'DEM Elevation');
-        expect(ctrls).toContain('Exaggeration');
+        const ctrls = await getControlLabelsInFolder(page, 'Elevation');
+        expect(ctrls).toContain('Exaggeration (surface)');
+        expect(ctrls).toContain('Exaggeration (depth)');
     });
 
     test('VGG switch rebuilds same DEM controls', async ({ prismPage: page }) => {
@@ -47,7 +48,7 @@ test.describe('DEM Controls', () => {
 
         const folders = await getVisibleFolders(page);
         expect(folders).toContain('Rendering');
-        expect(folders).toContain('DEM Elevation');
+        expect(folders).toContain('Elevation');
         expect(folders).toContain('Appearance');
     });
 });

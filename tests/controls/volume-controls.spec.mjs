@@ -33,7 +33,7 @@ test.describe('Volume Controls', () => {
     test('no old hard-coded folders', async ({ prismPage: page }) => {
         const folders = await getVisibleFolders(page);
         expect(folders).not.toContain('Volume');
-        expect(folders).not.toContain('DEM Elevation');
+        expect(folders).toContain('Elevation');
     });
 
     test('global folders remain intact', async ({ prismPage: page }) => {

@@ -898,7 +898,9 @@ export class DEMTileRenderer extends BaseRenderer {
                 normMax: { value: 0.0 },
                 planeSize: { value: this.planeSize },
                 sampleOffset: { value: new THREE.Vector2(0, 0) },
-                rescaleY: { value: this.settings.rescaleY },
+                rescaleY: { value: this.settings.rescaleY }, // legacy (normals compat)
+                rescaleYSurface: { value: this.settings.rescaleY },
+                rescaleYDepth: { value: this.settings.rescaleY },
                 opacity: { value: this.settings.opacity },
                 clipThreshold: { value: 0.5 },
                 clipSide: { value: 0 },
@@ -974,7 +976,9 @@ export class DEMTileRenderer extends BaseRenderer {
                 normMax: { value: 0.0 },
                 planeSize: { value: this.planeSize },
                 sampleOffset: { value: new THREE.Vector2(0, 0) },
-                rescaleY: { value: this.settings.rescaleY },
+                rescaleY: { value: this.settings.rescaleY }, // legacy
+                rescaleYSurface: { value: this.settings.rescaleY },
+                rescaleYDepth: { value: this.settings.rescaleY },
                 opacity: { value: this.settings.opacity },
                 clipThreshold: { value: 0.5 },
                 clipSide: { value: 0 },
@@ -1256,7 +1260,9 @@ export class DEMTileRenderer extends BaseRenderer {
                 stdDev_mult: { value: this.settings.stdDevMult },
                 normMin: { value: 0.0 },
                 normMax: { value: 0.0 },
-                rescaleY: { value: this.settings.sphericalRescaleY },
+                rescaleY: { value: this.settings.sphericalRescaleY }, // legacy
+                rescaleYSurface: { value: this.settings.sphericalRescaleY },
+                rescaleYDepth: { value: this.settings.sphericalRescaleY },
                 opacity: { value: this.settings.opacity },
                 // cameraPosition is provided by Three.js automatically
                 sphereRadius: { value: this.sphereRadius },
@@ -1312,6 +1318,8 @@ export class DEMTileRenderer extends BaseRenderer {
             uniform float normMin;
             uniform float normMax;
             uniform float rescaleY;
+            uniform float rescaleYSurface;
+            uniform float rescaleYDepth;
             uniform float sphereRadius;
             uniform float dataYMin;
             uniform float dataYMax;
@@ -1325,6 +1333,10 @@ export class DEMTileRenderer extends BaseRenderer {
             varying vec3 vViewPosition;
             varying float vAO;
             varying float vSlopeFactor;
+
+            float splitDisp(float e) {
+                return e * (e >= 0.0 ? rescaleYSurface : rescaleYDepth);
+            }
 
             // Convert UV (with Y already flipped) to sphere direction
             // tc.x: 0..1 → longitude 0..2π
@@ -1378,7 +1390,7 @@ export class DEMTileRenderer extends BaseRenderer {
                 vElevation = (clampedElevation - minZ) / (maxZ - minZ);
 
                 // Displace along sphere normal (radial direction)
-                float displacement = clampedElevation * rescaleY;
+                float displacement = splitDisp(clampedElevation);
                 vec3 dir = normalize(position);
                 vec3 displacedPosition = position + dir * displacement;
 
@@ -1394,10 +1406,10 @@ export class DEMTileRenderer extends BaseRenderer {
                 vec3 dirU = uvToSphereDir(sphU);
                 vec3 dirD = uvToSphereDir(sphD);
 
-                vec3 posL = dirL * (sphereRadius + clamp(left, minZ, maxZ) * rescaleY);
-                vec3 posR = dirR * (sphereRadius + clamp(right, minZ, maxZ) * rescaleY);
-                vec3 posU = dirU * (sphereRadius + clamp(up, minZ, maxZ) * rescaleY);
-                vec3 posD = dirD * (sphereRadius + clamp(down, minZ, maxZ) * rescaleY);
+                vec3 posL = dirL * (sphereRadius + splitDisp(clamp(left, minZ, maxZ)));
+                vec3 posR = dirR * (sphereRadius + splitDisp(clamp(right, minZ, maxZ)));
+                vec3 posU = dirU * (sphereRadius + splitDisp(clamp(up, minZ, maxZ)));
+                vec3 posD = dirD * (sphereRadius + splitDisp(clamp(down, minZ, maxZ)));
 
                 vec3 tangent = posR - posL;
                 vec3 bitangent = posD - posU;
@@ -1597,6 +1609,8 @@ export class DEMTileRenderer extends BaseRenderer {
             uniform float planeSize;
             uniform vec2 sampleOffset;
             uniform float rescaleY;
+            uniform float rescaleYSurface;
+            uniform float rescaleYDepth;
 
             varying vec2 vUv;
             varying float vElevation;
@@ -1609,6 +1623,10 @@ export class DEMTileRenderer extends BaseRenderer {
             varying float vAO;
             varying float vSlopeFactor;
 
+            float splitDisp(float e) {
+                return e * (e >= 0.0 ? rescaleYSurface : rescaleYDepth);
+            }
+
             void main() {
                 vUv = uv;
 
@@ -1619,7 +1637,7 @@ export class DEMTileRenderer extends BaseRenderer {
                 float minZ = (normMin != 0.0 || normMax != 0.0) ? normMin : mean - (stdDev_mult * stdDev);
                 float maxZ = (normMin != 0.0 || normMax != 0.0) ? normMax : mean + (stdDev_mult * stdDev);
                 float clampedElevation = clamp(elevation, minZ, maxZ);
-                float displacement = clampedElevation * rescaleY;
+                float displacement = splitDisp(clampedElevation);
                 vElevation = (clampedElevation - minZ) / (maxZ - minZ);
 
                 vec3 displacedPosition = position;
@@ -1640,8 +1658,8 @@ export class DEMTileRenderer extends BaseRenderer {
 
                 // Z-up: plane lies in XY, displacement in Z
                 vec3 localNormal = normalize(vec3(
-                    (left - right) * rescaleY,
-                    (up - down) * rescaleY,
+                    splitDisp(left) - splitDisp(right),
+                    splitDisp(up) - splitDisp(down),
                     2.0
                 ));
                 vNormal = normalMatrix * localNormal;
@@ -1874,6 +1892,12 @@ export class DEMTileRenderer extends BaseRenderer {
             uniform float normMax;
             uniform float planeSize;
             uniform float rescaleY;
+            uniform float rescaleYSurface;
+            uniform float rescaleYDepth;
+
+            float splitDisp(float e) {
+                return e * (e >= 0.0 ? rescaleYSurface : rescaleYDepth);
+            }
 
             out vec2 vUv;
             out float vElevation;
@@ -1935,7 +1959,7 @@ export class DEMTileRenderer extends BaseRenderer {
                 float minZ = (normMin != 0.0 || normMax != 0.0) ? normMin : mean - (stdDev_mult * stdDev);
                 float maxZ = (normMin != 0.0 || normMax != 0.0) ? normMax : mean + (stdDev_mult * stdDev);
                 float clampedElevation = clamp(elevation, minZ, maxZ);
-                float displacement = clampedElevation * rescaleY;
+                float displacement = splitDisp(clampedElevation);
                 vElevation = (clampedElevation - minZ) / (maxZ - minZ);
 
                 vec3 displacedPosition = position;
@@ -1956,8 +1980,8 @@ export class DEMTileRenderer extends BaseRenderer {
 
                 // Z-up: plane lies in XY, displacement in Z
                 vec3 localNormal = normalize(vec3(
-                    (left - right) * rescaleY,
-                    (up - down) * rescaleY,
+                    splitDisp(left) - splitDisp(right),
+                    splitDisp(up) - splitDisp(down),
                     2.0
                 ));
                 vNormal = normalMatrix * localNormal;
@@ -2296,7 +2320,8 @@ export class DEMTileRenderer extends BaseRenderer {
         this.settings.rescaleY = baseY;
         this.settings.sphericalRescaleY = baseSphericalY;
         if (this.planeMaterial) {
-            this.planeMaterial.uniforms.rescaleY.value = baseY;
+            this.planeMaterial.uniforms.rescaleYSurface.value = baseY;
+            this.planeMaterial.uniforms.rescaleYDepth.value = baseY;
         }
         this._baseRescaleY = baseY;
         this._baseSphericalRescaleY = baseSphericalY;
@@ -2306,18 +2331,32 @@ export class DEMTileRenderer extends BaseRenderer {
      * Set elevation exaggeration multiplier.
      * @param {number} mult - Multiplier (1.0 = default, 0.1 = flat, 50 = extreme)
      */
-    setElevationExaggeration(mult) {
-        this._elevationExaggeration = mult;
+    setElevationExaggeration(surfMult, depthMult) {
+        // Accept (surfMult, depthMult) or single (mult) for backward compat
+        if (depthMult === undefined) depthMult = surfMult;
+        this._elevationExaggeration = surfMult; // legacy compat
+        this._surfaceExaggeration = surfMult;
+        this._depthExaggeration = depthMult;
         if (this._baseRescaleY !== null) {
-            this.settings.rescaleY = this._baseRescaleY * mult;
+            this.settings.rescaleY = this._baseRescaleY * surfMult; // legacy
+            const rySurf = this._baseRescaleY * surfMult;
+            const ryDepth = this._baseRescaleY * depthMult;
             if (this.planeMaterial) {
-                this.planeMaterial.uniforms.rescaleY.value = this.settings.rescaleY;
+                this.planeMaterial.uniforms.rescaleYSurface.value = rySurf;
+                this.planeMaterial.uniforms.rescaleYDepth.value = ryDepth;
+            }
+            if (this._atlasMaterial) {
+                this._atlasMaterial.uniforms.rescaleYSurface.value = rySurf;
+                this._atlasMaterial.uniforms.rescaleYDepth.value = ryDepth;
             }
         }
         if (this._baseSphericalRescaleY !== null) {
-            this.settings.sphericalRescaleY = this._baseSphericalRescaleY * mult;
+            this.settings.sphericalRescaleY = this._baseSphericalRescaleY * surfMult; // legacy
+            const sRySurf = this._baseSphericalRescaleY * surfMult;
+            const sRyDepth = this._baseSphericalRescaleY * depthMult;
             if (this.sphereMaterial) {
-                this.sphereMaterial.uniforms.rescaleY.value = this.settings.sphericalRescaleY;
+                this.sphereMaterial.uniforms.rescaleYSurface.value = sRySurf;
+                this.sphereMaterial.uniforms.rescaleYDepth.value = sRyDepth;
             }
         }
     }

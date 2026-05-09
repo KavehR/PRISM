@@ -37,11 +37,18 @@ export function createDEMBridge(app, datasetId) {
                 case 'opacity':
                     if (dem.setOpacity) dem.setOpacity(value);
                     break;
-                case 'elevation_exaggeration':
-                    if (app._elevationAllSync && typeof app.setElevationExaggeration === 'function') {
-                        app.setElevationExaggeration(value);
+                case 'exaggeration_surface':
+                    if (app._elevationAllSync && typeof app.setSurfaceExaggeration === 'function') {
+                        app.setSurfaceExaggeration(value);
                     } else {
-                        dem.setElevationExaggeration(value);
+                        dem.setElevationExaggeration(value, dem._depthExaggeration || 1);
+                    }
+                    break;
+                case 'exaggeration_depth':
+                    if (app._elevationAllSync && typeof app.setDepthExaggeration === 'function') {
+                        app.setDepthExaggeration(value);
+                    } else {
+                        dem.setElevationExaggeration(dem._surfaceExaggeration || 1, value);
                     }
                     break;
                 case 'shading_model':
@@ -357,11 +364,18 @@ export function createIHOSurfaceBridge(app, datasetId) {
     return {
         applyValue(controlId, value) {
             switch (controlId) {
-                case 'elevation_exaggeration':
-                    if (app._elevationAllSync && typeof app.setElevationExaggeration === 'function') {
-                        app.setElevationExaggeration(value);
+                case 'exaggeration_surface':
+                    if (app._elevationAllSync && typeof app.setSurfaceExaggeration === 'function') {
+                        app.setSurfaceExaggeration(value);
                     } else if (typeof app.setIHOElevationExaggeration === 'function') {
-                        app.setIHOElevationExaggeration(value);
+                        app.setIHOElevationExaggeration();
+                    }
+                    break;
+                case 'exaggeration_depth':
+                    if (app._elevationAllSync && typeof app.setDepthExaggeration === 'function') {
+                        app.setDepthExaggeration(value);
+                    } else if (typeof app.setIHOElevationExaggeration === 'function') {
+                        app.setIHOElevationExaggeration();
                     }
                     break;
                 case 'color_ramp': {
@@ -522,32 +536,60 @@ export function createMergedBridge(app, childDatasets) {
     };
 }
 
+function _wrapWithElevation(app, inner) {
+    return {
+        applyValue(controlId, value) {
+            if (controlId === 'exaggeration_surface') {
+                if (typeof app.setSurfaceExaggeration === 'function') app.setSurfaceExaggeration(value);
+                return;
+            }
+            if (controlId === 'exaggeration_depth') {
+                if (typeof app.setDepthExaggeration === 'function') app.setDepthExaggeration(value);
+                return;
+            }
+            inner.applyValue(controlId, value);
+        },
+    };
+}
+
 export function createBridgeForDataset(app, dataset) {
+    let inner;
     switch (dataset.dataSpec) {
         case DataSpec.VOLUMETRIC_3D:
-            return createVolumeBridge(app, dataset.id);
+            inner = createVolumeBridge(app, dataset.id);
+            break;
         case DataSpec.DEM_TILED:
-            return createDEMBridge(app, dataset.id);
+            inner = createDEMBridge(app, dataset.id);
+            break;
         case DataSpec.TRACKING_DATA:
-            return createTrackingBridge(app, dataset.id);
+            inner = createTrackingBridge(app, dataset.id);
+            break;
         case DataSpec.COASTLINES:
-            return createCoastlineBridge(app, dataset.id);
+            inner = createCoastlineBridge(app, dataset.id);
+            break;
         case DataSpec.S102_BATHYMETRY:
         case DataSpec.S104_WATER_LEVEL:
-            return createIHOSurfaceBridge(app, dataset.id);
+            inner = createIHOSurfaceBridge(app, dataset.id);
+            break;
         case DataSpec.TS_WATER_COLUMN:
-            return createTSBridge(app, dataset.id);
+            inner = createTSBridge(app, dataset.id);
+            break;
         case DataSpec.WMS_OVERLAY:
-            return createWmsBridge(app, dataset.id);
+            inner = createWmsBridge(app, dataset.id);
+            break;
         case DataSpec.WFS_VECTOR:
-            return createWfsBridge(app, dataset.id);
+            inner = createWfsBridge(app, dataset.id);
+            break;
         case DataSpec.WCS_COVERAGE:
-            return createWcsBridge(app, dataset.id);
+            inner = createWcsBridge(app, dataset.id);
+            break;
         case DataSpec.SOS_STATIONS:
-            return createSosBridge(app, dataset.id);
+            inner = createSosBridge(app, dataset.id);
+            break;
         default:
-            return { applyValue() {} };
+            inner = { applyValue() {} };
     }
+    return _wrapWithElevation(app, inner);
 }
 
 /**
@@ -609,16 +651,18 @@ export function syncGlobalControls(app, dataset) {
     //   `independentExag` into the "Exaggeration (independent)" slider
     //   so the UI mirrors whatever the slot is currently rendering with
     //   across activations.
-    if (
-        dataset.dataSpec === DataSpec.DEM_TILED ||
-        dataset.dataSpec === DataSpec.S102_BATHYMETRY ||
-        dataset.dataSpec === DataSpec.S104_WATER_LEVEL
-    ) {
-        const current = Number.isFinite(app.elevationExaggeration) ? app.elevationExaggeration : 1;
-        if (app.controlPanel.controls.has('Exaggeration')) {
-            app.controlPanel.setValue('Exaggeration', current);
-        }
-    } else if (dataset.dataSpec === DataSpec.VOLUMETRIC_3D) {
+    // Push split elevation exaggeration values to the Elevation folder sliders
+    // (present on ALL dataset types now).
+    const surfExag = Number.isFinite(app.elevationExaggerationSurface) ? app.elevationExaggerationSurface : 1;
+    const depthExag = Number.isFinite(app.elevationExaggerationDepth) ? app.elevationExaggerationDepth : 1;
+    if (app.controlPanel.controls.has('Exaggeration (surface)')) {
+        app.controlPanel.setValue('Exaggeration (surface)', surfExag);
+    }
+    if (app.controlPanel.controls.has('Exaggeration (depth)')) {
+        app.controlPanel.setValue('Exaggeration (depth)', depthExag);
+    }
+
+    if (dataset.dataSpec === DataSpec.VOLUMETRIC_3D) {
         const slot = app.volumeRenderer?._datasetSlots?.get(dataset.id);
         const indep = Number.isFinite(slot?.independentExag) ? slot.independentExag : 1;
         if (app.controlPanel.controls.has('Exaggeration (independent)')) {

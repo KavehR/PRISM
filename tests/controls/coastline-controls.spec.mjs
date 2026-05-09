@@ -2,7 +2,12 @@
  * Test: Coastline dataset schema-driven controls.
  */
 import { test, expect } from '../fixtures/prism-app.fixture.mjs';
-import { activateDataset, getVisibleFolders, getControlLabelsInFolder, folderVisible } from '../helpers/app-helpers.mjs';
+import {
+    activateDataset,
+    getVisibleFolders,
+    getControlLabelsInFolder,
+    folderVisible,
+} from '../helpers/app-helpers.mjs';
 
 test.describe('Coastline Controls', () => {
     test.beforeEach(async ({ prismPage: page }) => {
@@ -18,7 +23,7 @@ test.describe('Coastline Controls', () => {
 
     test('no DEM or Appearance folders', async ({ prismPage: page }) => {
         const folders = await getVisibleFolders(page);
-        expect(folders).not.toContain('DEM Elevation');
+        expect(folders).toContain('Elevation');
         expect(folders).not.toContain('Appearance');
     });
 
