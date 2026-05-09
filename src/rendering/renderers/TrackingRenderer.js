@@ -911,7 +911,7 @@ export class TrackingRenderer extends BaseRenderer {
      * @param {number} px - Width in pixels (1-10)
      */
     setTrailWidth(px) {
-        this._trailWidth = Math.max(1, Math.min(10, px));
+        this._trailWidth = Math.max(1, Math.min(20, px));
         if (this._trailMat) {
             this._trailMat.linewidth = this._trailWidth;
         }
@@ -1026,14 +1026,37 @@ export class TrackingRenderer extends BaseRenderer {
         // Pre-allocate with dummy data; _renderArrows will fill real positions
         trailGeom.setPositions(new Float32Array(trailSegs * 6));
         trailGeom.setColors(new Float32Array(trailSegs * 6));
+        // Per-instance alpha (2 floats per segment: start + end)
+        this._trailAlphas = new Float32Array(trailSegs * 2);
+        const alphaAttr = new THREE.InstancedBufferAttribute(this._trailAlphas, 2);
+        trailGeom.setAttribute('instanceAlpha', alphaAttr);
+
         const trailMat = new LineMaterial({
             vertexColors: true,
             transparent: true,
-            opacity: 0.7,
+            opacity: 1.0,
             linewidth: this._trailWidth,
             depthTest: false,
             depthWrite: false,
         });
+        // Inject per-instance alpha into LineMaterial shader.
+        // LineMaterial has NO #include <color_vertex> — it uses inline
+        // #ifdef USE_COLOR, so we inject the assignment right after
+        // void main() { where position.y is already available.
+        trailMat.onBeforeCompile = (shader) => {
+            shader.vertexShader = shader.vertexShader.replace(
+                'void main() {',
+                'attribute vec2 instanceAlpha;\nvarying float vInstanceAlpha;\nvoid main() {\nvInstanceAlpha = ( position.y < 0.5 ) ? instanceAlpha.x : instanceAlpha.y;'
+            );
+            shader.fragmentShader = shader.fragmentShader.replace(
+                'uniform float opacity;',
+                'uniform float opacity;\nvarying float vInstanceAlpha;'
+            );
+            shader.fragmentShader = shader.fragmentShader.replace(
+                'gl_FragColor = vec4( diffuseColor.rgb, alpha );',
+                'gl_FragColor = vec4( diffuseColor.rgb, alpha * vInstanceAlpha );'
+            );
+        };
         trailMat.resolution.set(window.innerWidth, window.innerHeight);
         this._trailMat = trailMat;
         this._trailMesh = new LineSegments2(trailGeom, trailMat);
@@ -1326,16 +1349,18 @@ export class TrackingRenderer extends BaseRenderer {
         this._arrowMesh.visible = true;
 
         // Update fat-line trail mesh (LineSegments2)
-        if (this._trailMesh) {
+        if (this._trailMesh && this._trailAlphas) {
             const totalTrailSegs = this._birdKeys.length * ARROW_TRAIL_SEGS;
             const tPos = new Float32Array(totalTrailSegs * 6);
             const tCol = new Float32Array(totalTrailSegs * 6);
+            const tAlp = this._trailAlphas;
             for (let bi = 0; bi < this._birdKeys.length; bi++) {
                 const bv = bi * VERTS_PER_BIRD;
                 const rgb = this._birdRGB[bi];
                 for (let s = 0; s < ARROW_TRAIL_SEGS; s++) {
                     const tv = bv + ARROW_VERTS + s * 2;
                     const si = (bi * ARROW_TRAIL_SEGS + s) * 6;
+                    const ai = (bi * ARROW_TRAIL_SEGS + s) * 2;
                     const sp = tv * 3;
                     // Copy positions from arrow geom
                     tPos[si] = posArr[sp];
@@ -1344,19 +1369,25 @@ export class TrackingRenderer extends BaseRenderer {
                     tPos[si + 3] = posArr[sp + 3];
                     tPos[si + 4] = posArr[sp + 4];
                     tPos[si + 5] = posArr[sp + 5];
-                    // Pre-multiply alpha into color for dark-background fade
-                    const a = alpArr[tv];
-                    tCol[si] = rgb.r * a;
-                    tCol[si + 1] = rgb.g * a;
-                    tCol[si + 2] = rgb.b * a;
-                    const a2 = alpArr[tv + 1];
-                    tCol[si + 3] = rgb.r * a2;
-                    tCol[si + 4] = rgb.g * a2;
-                    tCol[si + 5] = rgb.b * a2;
+                    // Full bird color (true alpha via instanceAlpha attribute)
+                    tCol[si] = rgb.r;
+                    tCol[si + 1] = rgb.g;
+                    tCol[si + 2] = rgb.b;
+                    tCol[si + 3] = rgb.r;
+                    tCol[si + 4] = rgb.g;
+                    tCol[si + 5] = rgb.b;
+                    // Per-instance alpha (start, end of segment)
+                    tAlp[ai] = alpArr[tv];
+                    tAlp[ai + 1] = alpArr[tv + 1];
+                    // Zero thin-line trail in arrow mesh (fat-line mesh owns trails)
+                    alpArr[tv] = 0;
+                    alpArr[tv + 1] = 0;
                 }
             }
+            this._arrowGeom.attributes.alpha.needsUpdate = true;
             this._trailMesh.geometry.setPositions(tPos);
             this._trailMesh.geometry.setColors(tCol);
+            this._trailMesh.geometry.attributes.instanceAlpha.needsUpdate = true;
             this._trailMesh.computeLineDistances();
             this._trailMesh.visible = true;
             // Keep resolution up to date
