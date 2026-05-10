@@ -2881,6 +2881,7 @@
 
                 _setupMEDSEATimeline(ds, meta, cache, planarTex);
 
+                ds._viewportGeo = { lon: [gb.lonMin, gb.lonMax], lat: [gb.latMin, gb.latMax] };
                 if (cfg.setViewport !== false) _setMediterraneanViewport(gb);
                 projectManager.addDataset(ds);
                 projectManager.setActiveDataset(ds.id);
@@ -5274,6 +5275,13 @@
                         return;
                     }
                     const altBounds = { topM: depth[0], bottomM: depth[1] };
+                    // Regional volumes (MEDSEA, streamed ERDDAP) carry a
+                    // fixed geographic extent — updateMeshScale positions
+                    // them within the viewport instead of stretching to
+                    // fill it. UU-P07 is excluded: its texture is recreated
+                    // from worldData on every viewport change.
+                    const isRegional = !!dataset._viewportGeo
+                        && dataset.id !== APP.projectManager?.volumeDatasetId;
                     APP.volumeRenderer.registerDataset(dataset.id, {
                         altBounds,
                         planarTex: planarTex || undefined,
@@ -5284,6 +5292,7 @@
                         independentExag: Number.isFinite(dataset.visualization?.independentExaggeration)
                             ? dataset.visualization.independentExaggeration
                             : 1,
+                        viewportGeo: isRegional ? dataset._viewportGeo : undefined,
                     });
                 } else if (slots) {
                     // Slot exists — refresh its texture references in case

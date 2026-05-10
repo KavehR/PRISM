@@ -523,6 +523,11 @@ export class ViewportManager {
         // Spakman's 2820 km mantle and NCOM's 5 km slab coexist with
         // accurate sea-level anchoring. Falls back to the active-dataset
         // path when there are no registered slots yet (e.g. pre-boot).
+        //
+        // Regional/streamed volumes (slot.viewportGeo) keep their mesh
+        // pinned to a fixed geographic extent — they scale and translate
+        // relative to the current viewport instead of filling it, so
+        // panning/zooming moves them correctly like DEM/coastlines.
         const slots = APP.volumeRenderer._datasetSlots;
         if (slots && slots.size > 0) {
             for (const slot of slots.values()) {
@@ -537,8 +542,25 @@ export class ViewportManager {
                 const botWorld = alt.bottomM * APP.WORLD_Y_PER_METER * botExag;
                 const depthScale = Math.abs(topWorld - botWorld);
                 const midWorldY = (topWorld + botWorld) / 2;
-                slot.meshPlanar.scale.set(scaleX, scaleZ, depthScale || APP.VOLUME_SCALE.y);
-                slot.meshPlanar.position.set(shiftX, midWorldY, shiftZ);
+
+                const vg = slot.viewportGeo;
+                if (vg?.lon && vg?.lat && lonRange > 0 && latRange > 0) {
+                    // Regional volume: position within the viewport
+                    const slotLonRange = vg.lon[1] - vg.lon[0];
+                    const slotLatRange = vg.lat[1] - vg.lat[0];
+                    const slotCenterLon = (vg.lon[0] + vg.lon[1]) / 2;
+                    const slotCenterLat = (vg.lat[0] + vg.lat[1]) / 2;
+                    const sx = (slotLonRange / lonRange) * scaleX;
+                    const sz = (slotLatRange / latRange) * scaleZ;
+                    const px = ((slotCenterLon - stableCenter.lon) / lonRange) * scaleX;
+                    const pz = ((stableCenter.lat - slotCenterLat) / latRange) * scaleZ;
+                    slot.meshPlanar.scale.set(sx, sz, depthScale || APP.VOLUME_SCALE.y);
+                    slot.meshPlanar.position.set(px, midWorldY, pz);
+                } else {
+                    // Full-viewport volume (e.g. UU-P07): fill the viewport
+                    slot.meshPlanar.scale.set(scaleX, scaleZ, depthScale || APP.VOLUME_SCALE.y);
+                    slot.meshPlanar.position.set(shiftX, midWorldY, shiftZ);
+                }
             }
             return;
         }

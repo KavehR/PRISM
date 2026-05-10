@@ -464,6 +464,10 @@ export class VolumeRenderer extends BaseRenderer {
             // (|alt| > ±50 km, e.g. UU-P07). ViewportManager.updateMeshScale
             // folds this into the mesh Y scale — 1 = pass-through.
             independentExag: Number.isFinite(opts.independentExag) ? opts.independentExag : 1,
+            // Fixed geographic extent for regional/streamed volumes.
+            // updateMeshScale positions the mesh within the viewport
+            // instead of filling it. null = fill the viewport (default).
+            viewportGeo: opts.viewportGeo || null,
         };
         this._datasetSlots.set(datasetId, slot);
 
