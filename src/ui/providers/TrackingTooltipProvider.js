@@ -87,10 +87,9 @@ export function createTrackingTooltipProvider(app) {
             if (tr?.arrowMode && tr._arrowMesh?.visible) {
                 const info = tr.getArrowBirdInfo(hit.index);
                 if (!info) return null;
-                const recIdx = info.numPoints - 1;
                 lastHoveredKey = info.key;
-                lastHoveredIndex = recIdx;
-                return formatRecord(info.key, recIdx);
+                lastHoveredIndex = info.recordIndex;
+                return formatRecord(info.key, info.recordIndex);
             }
 
             // Normal mode

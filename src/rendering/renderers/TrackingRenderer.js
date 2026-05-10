@@ -955,12 +955,24 @@ export class TrackingRenderer extends BaseRenderer {
         }
         if (numPoints === 0) return null;
 
+        // Map vertex to the specific trail record (not just the latest)
+        const localVert = vertexIndex % VERTS_PER_BIRD;
+        let recordIndex = numPoints - 1; // default: arrow head → latest
+        if (localVert >= ARROW_VERTS) {
+            const segIdx = Math.floor((localVert - ARROW_VERTS) / 2);
+            if (segIdx >= this._trailLength) return null; // disabled segment
+            const vtxInSeg = (localVert - ARROW_VERTS) % 2;
+            recordIndex = numPoints - 1 - segIdx - vtxInSeg;
+            if (recordIndex < 0) return null;
+        }
+
         return {
             key,
             individual,
-            record: records[numPoints - 1],
+            record: records[recordIndex],
             color: this.dataLoader.individualColors[key] || '#4fc3f7',
             numPoints,
+            recordIndex,
         };
     }
 
