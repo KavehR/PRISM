@@ -561,6 +561,23 @@ export class ViewportManager {
                     slot.meshPlanar.scale.set(scaleX, scaleZ, depthScale || APP.VOLUME_SCALE.y);
                     slot.meshPlanar.position.set(shiftX, midWorldY, shiftZ);
                 }
+
+                // Spherical: update depth radii + geo bounds
+                const ms = slot.materialSpherical;
+                if (ms) {
+                    const EARTH_R_M = 6_371_000;
+                    const oR = 1.0 + (alt.topM / EARTH_R_M) * topExag;
+                    const iR = 1.0 + (alt.bottomM / EARTH_R_M) * botExag;
+                    ms.uniforms.outerRadius.value = oR;
+                    ms.uniforms.innerRadius.value = iR;
+                    if (vg?.lon && vg?.lat) {
+                        const DEG = Math.PI / 180;
+                        ms.uniforms.geoLonMin.value = vg.lon[0] * DEG;
+                        ms.uniforms.geoLonMax.value = vg.lon[1] * DEG;
+                        ms.uniforms.geoLatMin.value = vg.lat[0] * DEG;
+                        ms.uniforms.geoLatMax.value = vg.lat[1] * DEG;
+                    }
+                }
             }
             return;
         }

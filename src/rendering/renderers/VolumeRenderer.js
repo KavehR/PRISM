@@ -340,6 +340,12 @@ export class VolumeRenderer extends BaseRenderer {
                 opacity: { value: this.params.opacity },
                 innerRadius: { value: INNER_RADIUS },
                 outerRadius: { value: 1.0 },
+                // Geographic bounds for regional volumes (radians).
+                // Full-globe defaults so UU-P07 works unchanged.
+                geoLonMin: { value: -Math.PI },
+                geoLonMax: { value: Math.PI },
+                geoLatMin: { value: -Math.PI / 2 },
+                geoLatMax: { value: Math.PI / 2 },
                 lightIntensity: { value: this.params.lightIntensity },
                 ambientLight: { value: this.params.ambientLight },
             },
@@ -1123,6 +1129,10 @@ export class VolumeRenderer extends BaseRenderer {
             uniform float opacity;
             uniform float innerRadius;
             uniform float outerRadius;
+            uniform float geoLonMin;
+            uniform float geoLonMax;
+            uniform float geoLatMin;
+            uniform float geoLatMax;
             uniform int raycastMode; // 0 = ISO-surface, 1 = MIP
             uniform bool Trilinear;  // Enable manual trilinear interpolation
             uniform float lightingIntensity; // 0 = flat color, 1 = full lighting
@@ -1391,13 +1401,17 @@ export class VolumeRenderer extends BaseRenderer {
                 return normalize(vec3(x, y, z));
             }
 
-            // Sample the shell at a given position - converts to lat/lon/depth texture coords
+            // Sample the shell at a given position - converts to lat/lon/depth texture coords.
+            // Uses geoLon/Lat bounds for regional volumes (full-globe defaults for UU-P07).
             vec4 sampleShell(vec3 pos) {
                 float r = length(pos);
                 float lat = asin(pos.y / r);
                 float lon = atan(pos.x, pos.z);
-                float x = (lon + 3.14159) / 6.28318;
-                float y = 0.5 - (lat / 3.14159);
+
+                // Map to regional texture coords (0-1 within geo bounds)
+                float x = (lon - geoLonMin) / (geoLonMax - geoLonMin);
+                float y = (geoLatMax - lat) / (geoLatMax - geoLatMin);
+                if (x < 0.0 || x > 1.0 || y < 0.0 || y > 1.0) return vec4(0.0);
                 float z = (outerRadius - r) / (outerRadius - innerRadius);
 
                 float d = sampleVolume(vec3(x, y, z));
@@ -1462,6 +1476,38 @@ export class VolumeRenderer extends BaseRenderer {
                 if (seg1Start >= 0.0) totalDistance += (seg1End - seg1Start);
                 if (seg2Start >= 0.0) totalDistance += (seg2End - seg2Start);
                 float delta = totalDistance / steps;
+
+                // Early-out for regional volumes: skip fragments whose ray
+                // cannot intersect the geographic data bounds. Prevents GPU
+                // hang from 300 empty raymarching steps on ~95% of pixels
+                // when a regional volume (MEDSEA, streamed NCOM) uses the
+                // full unit sphere mesh.
+                float _geoLonSpan = geoLonMax - geoLonMin;
+                float _geoLatSpan = geoLatMax - geoLatMin;
+                if (_geoLonSpan < 6.2 || _geoLatSpan < 3.0) {
+                    float endT = seg2End > 0.0 ? seg2End : seg1End;
+                    vec3 pA = vOrigin + seg1Start * rayDir;
+                    vec3 pB = vOrigin + endT * rayDir;
+                    vec3 pM = vOrigin + ((seg1Start + endT) * 0.5) * rayDir;
+
+                    float latA = asin(clamp(pA.y / length(pA), -1.0, 1.0));
+                    float lonA = atan(pA.x, pA.z);
+                    float latB = asin(clamp(pB.y / length(pB), -1.0, 1.0));
+                    float lonB = atan(pB.x, pB.z);
+                    float latM = asin(clamp(pM.y / length(pM), -1.0, 1.0));
+                    float lonM = atan(pM.x, pM.z);
+
+                    float rLatMin = min(min(latA, latB), latM);
+                    float rLatMax = max(max(latA, latB), latM);
+                    float rLonMin = min(min(lonA, lonB), lonM);
+                    float rLonMax = max(max(lonA, lonB), lonM);
+
+                    float margin = 0.12; // ~7 degrees safety for curved paths
+                    if (rLatMax < geoLatMin - margin || rLatMin > geoLatMax + margin ||
+                        rLonMax < geoLonMin - margin || rLonMin > geoLonMax + margin) {
+                        discard;
+                    }
+                }
 
                 // Compute ray-clipping intersection region ONCE
                 vec2 clipRegion = vec2(-1.0);
