@@ -1174,7 +1174,7 @@ export class VolumeRenderer extends BaseRenderer {
                         p += rayDir * delta;
                     }
                     discard;
-                } else {
+                } else if (raycastMode == 1) {
                     // MIP mode with depth cueing, gradient opacity + diffuse lighting
                     vec4 accColor = vec4(0.0);
                     float rayLen = bounds.y - bounds.x;
@@ -1817,7 +1817,7 @@ export class VolumeRenderer extends BaseRenderer {
                     }
 
                     discard;
-                } else {
+                } else if (raycastMode == 1) {
                     // MIP mode with depth cueing, gradient opacity + diffuse lighting
                     vec4 accColor = vec4(0.0);
                     float mipT0 = seg1Start >= 0.0 ? seg1Start : seg2Start;
