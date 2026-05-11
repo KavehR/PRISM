@@ -2873,6 +2873,7 @@
                 });
 
                 ds.setVolumeData(firstFrame, planarTex);
+                if (meta.depthLevels?.length > 1) ds._depthLevels = meta.depthLevels;
 
                 APP[key + 'Cache'] = cache;
                 APP[key + 'Meta'] = meta;
@@ -5293,6 +5294,7 @@
                             ? dataset.visualization.independentExaggeration
                             : 1,
                         viewportGeo: isRegional ? dataset._viewportGeo : undefined,
+                        depthLevels: dataset._depthLevels || undefined,
                     });
                 } else if (slots) {
                     // Slot exists — refresh its texture references in case

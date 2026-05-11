@@ -313,6 +313,9 @@ export class VolumeRenderer extends BaseRenderer {
             simpleClipEnabled: { value: false },
             simpleClipPlaneNormal: { value: new THREE.Vector3() },
             simpleClipPlaneConstant: { value: 0.0 },
+            // Depth-level remap LUT (non-uniform → uniform depth mapping)
+            depthRemapTex: { value: null },
+            useDepthRemap: { value: false },
         };
 
         // TEMPLATE planar material — slots clone this.
@@ -482,12 +485,104 @@ export class VolumeRenderer extends BaseRenderer {
         this.trackDisposable(materialPlanar);
         this.trackDisposable(materialSpherical);
 
+        // Apply depth-level remap if provided
+        if (opts.depthLevels?.length > 1) {
+            this.setSlotDepthRemap(datasetId, opts.depthLevels);
+        }
+
         log.info('Slot registered:', datasetId, {
             altBounds: slot.altBounds,
             visible: slot.visible,
             slotCount: this._datasetSlots.size,
         });
         return slot;
+    }
+
+    /**
+     * Build a 1D LUT texture that maps physical depth fraction [0,1] to
+     * the correct texture z-coordinate [0,1], compensating for non-uniform
+     * depth-level spacing in ocean models (MEDSEA, NCOM, HYCOM, etc.).
+     *
+     * @param {number[]} depthLevels — physical depth values per texture slice
+     * @param {number} [lutSize=256] — LUT resolution
+     * @returns {THREE.DataTexture|null}
+     */
+    static buildDepthRemapLUT(depthLevels, lutSize = 256) {
+        const n = depthLevels.length;
+        if (n <= 1) return null;
+
+        const dMin = Math.min(depthLevels[0], depthLevels[n - 1]);
+        const dMax = Math.max(depthLevels[0], depthLevels[n - 1]);
+        const dRange = dMax - dMin;
+        if (dRange <= 0) return null;
+
+        // (normDepth, texZ) pairs sorted by physical depth
+        const pairs = depthLevels.map((d, i) => ({
+            nd: (d - dMin) / dRange,
+            tz: i / (n - 1),
+        }));
+        pairs.sort((a, b) => a.nd - b.nd);
+
+        // Check if already (nearly) uniform — skip remap if spacing is even
+        let maxDeviation = 0;
+        for (let i = 0; i < n; i++) {
+            const expected = i / (n - 1);
+            maxDeviation = Math.max(maxDeviation, Math.abs(pairs[i].nd - expected));
+        }
+        if (maxDeviation < 0.02) return null; // uniform enough
+
+        const lutData = new Float32Array(lutSize);
+        for (let i = 0; i < lutSize; i++) {
+            const s = i / (lutSize - 1); // physical depth fraction
+            let lo = 0;
+            for (let j = 0; j < n - 1; j++) {
+                if (pairs[j + 1].nd >= s) {
+                    lo = j;
+                    break;
+                }
+                lo = j;
+            }
+            const range = pairs[lo + 1].nd - pairs[lo].nd;
+            const frac = range > 1e-12 ? (s - pairs[lo].nd) / range : 0;
+            lutData[i] = pairs[lo].tz + frac * (pairs[lo + 1].tz - pairs[lo].tz);
+        }
+
+        const tex = new THREE.DataTexture(lutData, lutSize, 1, THREE.RedFormat, THREE.FloatType);
+        tex.minFilter = THREE.LinearFilter;
+        tex.magFilter = THREE.LinearFilter;
+        tex.wrapS = THREE.ClampToEdgeWrapping;
+        tex.wrapT = THREE.ClampToEdgeWrapping;
+        tex.needsUpdate = true;
+        return tex;
+    }
+
+    /**
+     * Set depth-level remap on a dataset slot's materials. Builds a 1D LUT
+     * from the physical depth levels so the shader correctly maps physical
+     * depth to non-uniformly-spaced texture z-slices.
+     *
+     * @param {string} datasetId
+     * @param {number[]} depthLevels — physical depth values per texture slice
+     */
+    setSlotDepthRemap(datasetId, depthLevels) {
+        const slot = this._datasetSlots.get(datasetId);
+        if (!slot) return;
+
+        const lutTex = VolumeRenderer.buildDepthRemapLUT(depthLevels);
+        if (!lutTex) {
+            // Uniform spacing — disable remap
+            slot.materialPlanar.uniforms.useDepthRemap.value = false;
+            slot.materialSpherical.uniforms.useDepthRemap.value = false;
+            return;
+        }
+
+        slot.depthRemapTex?.dispose?.();
+        slot.depthRemapTex = lutTex;
+        slot.materialPlanar.uniforms.depthRemapTex.value = lutTex;
+        slot.materialPlanar.uniforms.useDepthRemap.value = true;
+        slot.materialSpherical.uniforms.depthRemapTex.value = lutTex;
+        slot.materialSpherical.uniforms.useDepthRemap.value = true;
+        log.info('Depth remap set for', datasetId, `(${depthLevels.length} levels)`);
     }
 
     /**
@@ -509,6 +604,7 @@ export class VolumeRenderer extends BaseRenderer {
         }
         slot.materialPlanar?.dispose?.();
         slot.materialSpherical?.dispose?.();
+        slot.depthRemapTex?.dispose?.();
 
         this._datasetSlots.delete(datasetId);
 
@@ -740,6 +836,11 @@ export class VolumeRenderer extends BaseRenderer {
             // Geographic clipping (bounding box)
             uniform float clippingValues[6]; // minX, minY, minZ, maxX, maxY, maxZ
             uniform float rotationValues[3]; // rotation around X, Y, Z
+
+            // Depth-level remap LUT (non-uniform depth spacing correction)
+            uniform sampler2D depthRemapTex;
+            uniform bool useDepthRemap;
+
             const float PI = 3.14159265359;
 
             // Rotation functions for clipping
@@ -965,16 +1066,19 @@ export class VolumeRenderer extends BaseRenderer {
             }
 
             // Sample function - uses trilinear if enabled, otherwise hardware filtering
-            // Applies geographic clipping bounds
+            // Applies geographic clipping, then remaps depth z for non-uniform levels
             float sampleVolume(vec3 coord) {
-                // Apply geographic clipping - return -1.0 to ensure it's outside threshold range
+                // Clipping in physical space (before depth remap)
                 if (isClipped(coord)) {
                     return -1.0;
                 }
+                // Remap z for non-uniform depth levels
+                vec3 tc = coord;
+                if (useDepthRemap) tc.z = texture(depthRemapTex, vec2(clamp(coord.z, 0.0, 1.0), 0.5)).r;
                 if (Trilinear) {
-                    return trilinearSample(coord);
+                    return trilinearSample(tc);
                 }
-                return texture(map, coord).r;
+                return texture(map, tc).r;
             }
 
             // Compute gradient-based normal for lighting
@@ -1160,6 +1264,11 @@ export class VolumeRenderer extends BaseRenderer {
             // Geographic clipping (bounding box)
             uniform float clippingValues[6]; // minX, minY, minZ, maxX, maxY, maxZ
             uniform float rotationValues[3]; // rotation around X, Y, Z
+
+            // Depth-level remap LUT (non-uniform depth spacing correction)
+            uniform sampler2D depthRemapTex;
+            uniform bool useDepthRemap;
+
             const float PI = 3.14159265359;
 
             // Rotation functions for clipping
@@ -1380,16 +1489,19 @@ export class VolumeRenderer extends BaseRenderer {
             }
 
             // Sample function - uses trilinear if enabled, otherwise hardware filtering
-            // Applies geographic clipping bounds
+            // Applies geographic clipping, then remaps depth z for non-uniform levels
             float sampleVolume(vec3 coord) {
-                // Apply geographic clipping - return -1.0 to ensure it's outside threshold range
+                // Clipping in physical space (before depth remap)
                 if (isClipped(coord)) {
                     return -1.0;
                 }
+                // Remap z for non-uniform depth levels
+                vec3 tc = coord;
+                if (useDepthRemap) tc.z = texture(depthRemapTex, vec2(clamp(coord.z, 0.0, 1.0), 0.5)).r;
                 if (Trilinear) {
-                    return trilinearSample(coord);
+                    return trilinearSample(tc);
                 }
-                return texture(map, coord).r;
+                return texture(map, tc).r;
             }
 
             // Compute gradient-based normal for lighting

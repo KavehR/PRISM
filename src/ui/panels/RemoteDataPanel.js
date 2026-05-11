@@ -2899,7 +2899,7 @@ export class RemoteDataPanel {
             return null;
         }
 
-        const { nLon, nLat, nDepth, lats, lons } = volumeInfo;
+        const { nLon, nLat, nDepth, lats, lons, depths } = volumeInfo;
 
         // Build the detached Data3DTexture. Commit 1 fills it immediately;
         // commit 2's progressive-upload pass will swap in a zero-filled
@@ -2918,6 +2918,7 @@ export class RemoteDataPanel {
             planarArray: processedArray,
             lats,
             lons,
+            depths,
             nLon,
             nLat,
             nDepth,
@@ -3911,6 +3912,7 @@ export class RemoteDataPanel {
         // in prism-app.html — which handles the viewport reposition +
         // layer-sync chain + mesh scale itself.
         dataset._viewportGeo = { lon: [lonMin, lonMax], lat: [latMin, latMax] };
+        if (frame0.depths?.length > 1) dataset._depthLevels = frame0.depths;
 
         if (APP.volumeRenderer?.root) APP.volumeRenderer.root.visible = true;
 
