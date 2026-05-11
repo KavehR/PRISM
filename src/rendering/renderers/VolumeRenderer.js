@@ -316,6 +316,8 @@ export class VolumeRenderer extends BaseRenderer {
             // Depth-level remap LUT (non-uniform → uniform depth mapping)
             depthRemapTex: { value: null },
             useDepthRemap: { value: false },
+            // Local ambient occlusion
+            aoEnabled: { value: false },
         };
 
         // TEMPLATE planar material — slots clone this.
@@ -841,6 +843,9 @@ export class VolumeRenderer extends BaseRenderer {
             uniform sampler2D depthRemapTex;
             uniform bool useDepthRemap;
 
+            // Local ambient occlusion
+            uniform bool aoEnabled;
+
             const float PI = 3.14159265359;
 
             // Rotation functions for clipping
@@ -1202,7 +1207,7 @@ export class VolumeRenderer extends BaseRenderer {
                                     );
                                     float gradMag = length(grad);
                                     // Gradient-magnitude opacity: surfaces stand out
-                                    alpha = opacity * 0.1 * (1.0 + gradMag * 20.0);
+                                    alpha = opacity * 0.1 * (1.0 + gradMag * 20.0) * depthFade;
                                     alpha = min(alpha, 0.5);
                                     // Diffuse lighting on surfaces
                                     if (gradMag > 0.001) {
@@ -1213,6 +1218,19 @@ export class VolumeRenderer extends BaseRenderer {
                                         float diff2 = max(dot(N, L2), 0.2);
                                         vec3 litColor = (diff1 + diff2) * gradColor;
                                         gradColor = mix(gradColor, litColor, lightingIntensity);
+                                    }
+                                    // Local ambient occlusion
+                                    if (aoEnabled) {
+                                        vec3 texSz = vec3(textureSize(map, 0));
+                                        vec3 aoR = 3.0 / texSz;
+                                        float occ = 0.0;
+                                        occ += step(rangeMin, sampleForNormal(coord + vec3(aoR.x, 0.0, 0.0)));
+                                        occ += step(rangeMin, sampleForNormal(coord - vec3(aoR.x, 0.0, 0.0)));
+                                        occ += step(rangeMin, sampleForNormal(coord + vec3(0.0, aoR.y, 0.0)));
+                                        occ += step(rangeMin, sampleForNormal(coord - vec3(0.0, aoR.y, 0.0)));
+                                        occ += step(rangeMin, sampleForNormal(coord + vec3(0.0, 0.0, aoR.z)));
+                                        occ += step(rangeMin, sampleForNormal(coord - vec3(0.0, 0.0, aoR.z)));
+                                        gradColor *= 1.0 - (occ / 6.0) * 0.5;
                                     }
                                 }
 
@@ -1306,6 +1324,9 @@ export class VolumeRenderer extends BaseRenderer {
             // Depth-level remap LUT (non-uniform depth spacing correction)
             uniform sampler2D depthRemapTex;
             uniform bool useDepthRemap;
+
+            // Local ambient occlusion
+            uniform bool aoEnabled;
 
             const float PI = 3.14159265359;
 
@@ -1788,7 +1809,7 @@ export class VolumeRenderer extends BaseRenderer {
                                             sampleForNormal(tc + vec3(0,0,-h)) - sampleForNormal(tc + vec3(0,0,h))
                                         );
                                         float gradMag = length(grad);
-                                        alpha = 0.1 * (1.0 + gradMag * 20.0);
+                                        alpha = 0.1 * (1.0 + gradMag * 20.0) * depthFade;
                                         alpha = min(alpha, 0.5);
                                         if (gradMag > 0.001) {
                                             vec3 N = grad / gradMag;
@@ -1796,6 +1817,19 @@ export class VolumeRenderer extends BaseRenderer {
                                             vec3 L2 = normalize(vec3(-1.0, 1.0, -1.0));
                                             float diff = max(dot(N, L1), 0.0) * 0.3 + max(dot(N, L2), 0.0) * 0.2 + 0.5;
                                             mipColor = samp.rgb * mix(1.0, diff, lightingIntensity);
+                                        }
+                                        // Local ambient occlusion
+                                        if (aoEnabled) {
+                                            vec3 texSz = vec3(textureSize(map, 0));
+                                            vec3 aoR = 3.0 / texSz;
+                                            float occ = 0.0;
+                                            occ += step(rangeMin, sampleForNormal(tc + vec3(aoR.x, 0.0, 0.0)));
+                                            occ += step(rangeMin, sampleForNormal(tc - vec3(aoR.x, 0.0, 0.0)));
+                                            occ += step(rangeMin, sampleForNormal(tc + vec3(0.0, aoR.y, 0.0)));
+                                            occ += step(rangeMin, sampleForNormal(tc - vec3(0.0, aoR.y, 0.0)));
+                                            occ += step(rangeMin, sampleForNormal(tc + vec3(0.0, 0.0, aoR.z)));
+                                            occ += step(rangeMin, sampleForNormal(tc - vec3(0.0, 0.0, aoR.z)));
+                                            mipColor *= 1.0 - (occ / 6.0) * 0.5;
                                         }
                                     }
 
@@ -1847,7 +1881,7 @@ export class VolumeRenderer extends BaseRenderer {
                                             sampleForNormal(tc + vec3(0,0,-h)) - sampleForNormal(tc + vec3(0,0,h))
                                         );
                                         float gradMag = length(grad);
-                                        alpha = 0.1 * (1.0 + gradMag * 20.0);
+                                        alpha = 0.1 * (1.0 + gradMag * 20.0) * depthFade;
                                         alpha = min(alpha, 0.5);
                                         if (gradMag > 0.001) {
                                             vec3 N = grad / gradMag;
@@ -1855,6 +1889,19 @@ export class VolumeRenderer extends BaseRenderer {
                                             vec3 L2 = normalize(vec3(-1.0, 1.0, -1.0));
                                             float diff = max(dot(N, L1), 0.0) * 0.3 + max(dot(N, L2), 0.0) * 0.2 + 0.5;
                                             mipColor = samp.rgb * mix(1.0, diff, lightingIntensity);
+                                        }
+                                        // Local ambient occlusion
+                                        if (aoEnabled) {
+                                            vec3 texSz = vec3(textureSize(map, 0));
+                                            vec3 aoR = 3.0 / texSz;
+                                            float occ = 0.0;
+                                            occ += step(rangeMin, sampleForNormal(tc + vec3(aoR.x, 0.0, 0.0)));
+                                            occ += step(rangeMin, sampleForNormal(tc - vec3(aoR.x, 0.0, 0.0)));
+                                            occ += step(rangeMin, sampleForNormal(tc + vec3(0.0, aoR.y, 0.0)));
+                                            occ += step(rangeMin, sampleForNormal(tc - vec3(0.0, aoR.y, 0.0)));
+                                            occ += step(rangeMin, sampleForNormal(tc + vec3(0.0, 0.0, aoR.z)));
+                                            occ += step(rangeMin, sampleForNormal(tc - vec3(0.0, 0.0, aoR.z)));
+                                            mipColor *= 1.0 - (occ / 6.0) * 0.5;
                                         }
                                     }
 
@@ -2131,13 +2178,14 @@ export class VolumeRenderer extends BaseRenderer {
         const modeValue = mode === 'iso' || mode === 0 ? RenderMode.ISO_SURFACE : RenderMode.MIP;
 
         this.params.renderMode = modeValue;
-        [this.materialPlanar, this.materialSpherical].forEach((mat) => {
-            if (mat) mat.uniforms.raycastMode.value = modeValue;
-        });
-        // Flat MIP: force lighting uniform to 0; ISO/MIP Lit: restore stored value
+        const aoOn = this._renderModeString === 'mip_ao';
+        // Flat MIP: force lighting to 0; ISO/MIP Lit/AO: restore stored value
         const litVal = this._renderModeString === 'mip' ? 0 : (this.params.lightingIntensity ?? 1);
         [this.materialPlanar, this.materialSpherical].forEach((mat) => {
-            if (mat) mat.uniforms.lightingIntensity.value = litVal;
+            if (!mat) return;
+            mat.uniforms.raycastMode.value = modeValue;
+            mat.uniforms.lightingIntensity.value = litVal;
+            mat.uniforms.aoEnabled.value = aoOn;
         });
         eventBus.emit(VolumeRendererEvents.RENDER_MODE_CHANGE, { mode: modeValue });
     }
