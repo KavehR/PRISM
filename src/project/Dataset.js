@@ -307,6 +307,7 @@ export class Dataset {
                     renderModes: [
                         { value: 'iso', label: 'ISO Surface' },
                         { value: 'mip', label: 'MIP' },
+                        { value: 'mip_lit', label: 'MIP Lit' },
                     ],
                     projections: [
                         { value: 'planar', label: 'Planar' },
@@ -624,6 +625,7 @@ export class Dataset {
                         options: { min: 0, max: 2, step: 0.01, unit: '' },
                         lockable: true,
                         default: 1.0,
+                        visibleWhen: { render_mode: ['iso', 'mip_lit'] },
                     },
                     {
                         id: 'trilinear',

@@ -2127,11 +2127,17 @@ export class VolumeRenderer extends BaseRenderer {
      * @param {RenderMode|string} mode - Render mode (0/'iso' or 1/'mip')
      */
     setRenderMode(mode) {
-        const modeValue = typeof mode === 'string' ? (mode === 'iso' ? RenderMode.ISO_SURFACE : RenderMode.MIP) : mode;
+        this._renderModeString = typeof mode === 'string' ? mode : mode === 0 ? 'iso' : 'mip';
+        const modeValue = mode === 'iso' || mode === 0 ? RenderMode.ISO_SURFACE : RenderMode.MIP;
 
         this.params.renderMode = modeValue;
         [this.materialPlanar, this.materialSpherical].forEach((mat) => {
             if (mat) mat.uniforms.raycastMode.value = modeValue;
+        });
+        // Flat MIP: force lighting uniform to 0; ISO/MIP Lit: restore stored value
+        const litVal = this._renderModeString === 'mip' ? 0 : (this.params.lightingIntensity ?? 1);
+        [this.materialPlanar, this.materialSpherical].forEach((mat) => {
+            if (mat) mat.uniforms.lightingIntensity.value = litVal;
         });
         eventBus.emit(VolumeRendererEvents.RENDER_MODE_CHANGE, { mode: modeValue });
     }
@@ -2186,6 +2192,8 @@ export class VolumeRenderer extends BaseRenderer {
      */
     setLightingIntensity(intensity) {
         this.params.lightingIntensity = intensity;
+        // In flat MIP mode the uniform stays at 0 (lighting disabled)
+        if (this._renderModeString === 'mip') return;
         [this.materialPlanar, this.materialSpherical].forEach((mat) => {
             if (mat) mat.uniforms.lightingIntensity.value = intensity;
         });

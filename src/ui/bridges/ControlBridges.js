@@ -121,7 +121,11 @@ export function createVolumeBridge(app, datasetId) {
         applyValue(controlId, value) {
             switch (controlId) {
                 case 'render_mode': {
-                    if (app.volumeRenderer) app.volumeRenderer.setRenderMode(value);
+                    if (app.volumeRenderer) {
+                        app.volumeRenderer.setRenderMode(value);
+                        // setRenderMode already forces lighting off for flat MIP
+                        // and restores the stored value for iso/mip_lit
+                    }
                     const v = _vis();
                     if (v) v.renderMode = value;
                     break;
