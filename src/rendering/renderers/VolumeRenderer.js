@@ -1081,13 +1081,23 @@ export class VolumeRenderer extends BaseRenderer {
                 return texture(map, tc).r;
             }
 
-            // Compute gradient-based normal for lighting
+            // Compute gradient-based normal for lighting.
+            // Clipped neighbors (returning -1) are replaced with the center
+            // value so clipping boundaries produce a flat cut, not a bright
+            // bevel from an artificial gradient spike.
             vec3 computeNormal(vec3 coord) {
                 float step = 0.01;
-                float x = sampleVolume(coord + vec3(-step, 0.0, 0.0)) - sampleVolume(coord + vec3(step, 0.0, 0.0));
-                float y = sampleVolume(coord + vec3(0.0, -step, 0.0)) - sampleVolume(coord + vec3(0.0, step, 0.0));
-                float z = sampleVolume(coord + vec3(0.0, 0.0, -step)) - sampleVolume(coord + vec3(0.0, 0.0, step));
-                return normalize(vec3(x, y, z));
+                float c = sampleVolume(coord);
+                float xm = sampleVolume(coord + vec3(-step, 0.0, 0.0));
+                float xp = sampleVolume(coord + vec3( step, 0.0, 0.0));
+                float ym = sampleVolume(coord + vec3(0.0, -step, 0.0));
+                float yp = sampleVolume(coord + vec3(0.0,  step, 0.0));
+                float zm = sampleVolume(coord + vec3(0.0, 0.0, -step));
+                float zp = sampleVolume(coord + vec3(0.0, 0.0,  step));
+                if (xm < 0.0) xm = c;  if (xp < 0.0) xp = c;
+                if (ym < 0.0) ym = c;  if (yp < 0.0) yp = c;
+                if (zm < 0.0) zm = c;  if (zp < 0.0) zp = c;
+                return normalize(vec3(xm - xp, ym - yp, zm - zp));
             }
 
             void main() {
@@ -1504,13 +1514,23 @@ export class VolumeRenderer extends BaseRenderer {
                 return texture(map, tc).r;
             }
 
-            // Compute gradient-based normal for lighting
+            // Compute gradient-based normal for lighting.
+            // Clipped neighbors (returning -1) are replaced with the center
+            // value so clipping boundaries produce a flat cut, not a bright
+            // bevel from an artificial gradient spike.
             vec3 computeNormal(vec3 coord) {
                 float step = 0.01;
-                float x = sampleVolume(coord + vec3(-step, 0.0, 0.0)) - sampleVolume(coord + vec3(step, 0.0, 0.0));
-                float y = sampleVolume(coord + vec3(0.0, -step, 0.0)) - sampleVolume(coord + vec3(0.0, step, 0.0));
-                float z = sampleVolume(coord + vec3(0.0, 0.0, -step)) - sampleVolume(coord + vec3(0.0, 0.0, step));
-                return normalize(vec3(x, y, z));
+                float c = sampleVolume(coord);
+                float xm = sampleVolume(coord + vec3(-step, 0.0, 0.0));
+                float xp = sampleVolume(coord + vec3( step, 0.0, 0.0));
+                float ym = sampleVolume(coord + vec3(0.0, -step, 0.0));
+                float yp = sampleVolume(coord + vec3(0.0,  step, 0.0));
+                float zm = sampleVolume(coord + vec3(0.0, 0.0, -step));
+                float zp = sampleVolume(coord + vec3(0.0, 0.0,  step));
+                if (xm < 0.0) xm = c;  if (xp < 0.0) xp = c;
+                if (ym < 0.0) ym = c;  if (yp < 0.0) yp = c;
+                if (zm < 0.0) zm = c;  if (zp < 0.0) zp = c;
+                return normalize(vec3(xm - xp, ym - yp, zm - zp));
             }
 
             // Sample the shell at a given position - converts to lat/lon/depth texture coords.
