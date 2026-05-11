@@ -1169,8 +1169,9 @@ export class VolumeRenderer extends BaseRenderer {
                     }
                     discard;
                 } else {
-                    // MIP mode with gradient-magnitude opacity + diffuse lighting
+                    // MIP mode with depth cueing, gradient opacity + diffuse lighting
                     vec4 accColor = vec4(0.0);
+                    float rayLen = bounds.y - bounds.x;
                     for (float t = bounds.x; t < bounds.y; t += delta) {
                         if (accColor.a > 0.98) break;
 
@@ -1187,7 +1188,9 @@ export class VolumeRenderer extends BaseRenderer {
                             if (d >= rangeMin && d <= rangeMax) {
                                 float gradPos = getGradientPosition(d);
                                 vec3 gradColor = texture(gradientMap, vec2(gradPos, 0.5)).rgb;
-                                float alpha = opacity * 0.1;
+                                // Depth cueing: front samples stronger, back fades
+                                float depthFade = 1.0 - (t - bounds.x) / rayLen * 0.5;
+                                float alpha = opacity * 0.1 * depthFade;
 
                                 if (lightingIntensity > 0.0) {
                                     vec3 coord = p + 0.5;
@@ -1740,8 +1743,9 @@ export class VolumeRenderer extends BaseRenderer {
 
                     discard;
                 } else {
-                    // MIP mode with SDF clipping
+                    // MIP mode with depth cueing, gradient opacity + diffuse lighting
                     vec4 accColor = vec4(0.0);
+                    float mipT0 = seg1Start >= 0.0 ? seg1Start : seg2Start;
 
                     // March through first segment
                     if (seg1Start >= 0.0) {
@@ -1763,7 +1767,9 @@ export class VolumeRenderer extends BaseRenderer {
                             if (shouldRender) {
                                 vec4 samp = sampleShell(pos);
                                 if (samp.a > 0.0) {
-                                    float alpha = 0.1;
+                                    // Depth cueing: front samples stronger, back fades
+                                    float depthFade = 1.0 - (t - mipT0) / totalDistance * 0.5;
+                                    float alpha = 0.1 * depthFade;
                                     vec3 mipColor = samp.rgb;
 
                                     if (lightingIntensity > 0.0) {
@@ -1820,7 +1826,9 @@ export class VolumeRenderer extends BaseRenderer {
                             if (shouldRender) {
                                 vec4 samp = sampleShell(pos);
                                 if (samp.a > 0.0) {
-                                    float alpha = 0.1;
+                                    // Depth cueing: front samples stronger, back fades
+                                    float depthFade = 1.0 - (t - mipT0) / totalDistance * 0.5;
+                                    float alpha = 0.1 * depthFade;
                                     vec3 mipColor = samp.rgb;
 
                                     if (lightingIntensity > 0.0) {
