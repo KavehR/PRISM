@@ -1081,31 +1081,26 @@ export class VolumeRenderer extends BaseRenderer {
                 return texture(map, tc).r;
             }
 
-            // Compute gradient-based normal for lighting.
-            // At clipping/box boundaries a neighbor sample returns -1 (clipped).
-            // Mirror the valid neighbor through the center value so the
-            // one-sided gradient has the same scale (2h) as the central
-            // difference used in the interior — prevents a lighting seam.
+            // Raw texture sample for normal computation — bypasses clipping
+            // so the gradient at clip boundaries reflects the true data
+            // surface, eliminating the lighting seam that appeared when
+            // clipped neighbors were approximated.
+            float sampleForNormal(vec3 coord) {
+                vec3 tc = coord;
+                if (useDepthRemap) tc.z = texture(depthRemapTex, vec2(clamp(coord.z, 0.0, 1.0), 0.5)).r;
+                return texture(map, tc).r;
+            }
+
+            // Gradient-based normal. Uses the unclipped data so the normal
+            // is continuous across clipping boundaries — clipping is a
+            // visual cut, not a data modification.
             vec3 computeNormal(vec3 coord) {
                 float h = 0.01;
-                float c = sampleVolume(coord);
-                float xm = sampleVolume(coord + vec3(-h, 0.0, 0.0));
-                float xp = sampleVolume(coord + vec3( h, 0.0, 0.0));
-                float ym = sampleVolume(coord + vec3(0.0, -h, 0.0));
-                float yp = sampleVolume(coord + vec3(0.0,  h, 0.0));
-                float zm = sampleVolume(coord + vec3(0.0, 0.0, -h));
-                float zp = sampleVolume(coord + vec3(0.0, 0.0,  h));
-                // Mirror through center: keeps gradient scale = 2h
-                if (xm < 0.0 && xp < 0.0) { xm = c; xp = c; }
-                else if (xm < 0.0) xm = 2.0 * c - xp;
-                else if (xp < 0.0) xp = 2.0 * c - xm;
-                if (ym < 0.0 && yp < 0.0) { ym = c; yp = c; }
-                else if (ym < 0.0) ym = 2.0 * c - yp;
-                else if (yp < 0.0) yp = 2.0 * c - ym;
-                if (zm < 0.0 && zp < 0.0) { zm = c; zp = c; }
-                else if (zm < 0.0) zm = 2.0 * c - zp;
-                else if (zp < 0.0) zp = 2.0 * c - zm;
-                return normalize(vec3(xm - xp, ym - yp, zm - zp));
+                return normalize(vec3(
+                    sampleForNormal(coord + vec3(-h, 0.0, 0.0)) - sampleForNormal(coord + vec3(h, 0.0, 0.0)),
+                    sampleForNormal(coord + vec3(0.0, -h, 0.0)) - sampleForNormal(coord + vec3(0.0, h, 0.0)),
+                    sampleForNormal(coord + vec3(0.0, 0.0, -h)) - sampleForNormal(coord + vec3(0.0, 0.0, h))
+                ));
             }
 
             void main() {
@@ -1522,31 +1517,26 @@ export class VolumeRenderer extends BaseRenderer {
                 return texture(map, tc).r;
             }
 
-            // Compute gradient-based normal for lighting.
-            // At clipping/box boundaries a neighbor sample returns -1 (clipped).
-            // Mirror the valid neighbor through the center value so the
-            // one-sided gradient has the same scale (2h) as the central
-            // difference used in the interior — prevents a lighting seam.
+            // Raw texture sample for normal computation — bypasses clipping
+            // so the gradient at clip boundaries reflects the true data
+            // surface, eliminating the lighting seam that appeared when
+            // clipped neighbors were approximated.
+            float sampleForNormal(vec3 coord) {
+                vec3 tc = coord;
+                if (useDepthRemap) tc.z = texture(depthRemapTex, vec2(clamp(coord.z, 0.0, 1.0), 0.5)).r;
+                return texture(map, tc).r;
+            }
+
+            // Gradient-based normal. Uses the unclipped data so the normal
+            // is continuous across clipping boundaries — clipping is a
+            // visual cut, not a data modification.
             vec3 computeNormal(vec3 coord) {
                 float h = 0.01;
-                float c = sampleVolume(coord);
-                float xm = sampleVolume(coord + vec3(-h, 0.0, 0.0));
-                float xp = sampleVolume(coord + vec3( h, 0.0, 0.0));
-                float ym = sampleVolume(coord + vec3(0.0, -h, 0.0));
-                float yp = sampleVolume(coord + vec3(0.0,  h, 0.0));
-                float zm = sampleVolume(coord + vec3(0.0, 0.0, -h));
-                float zp = sampleVolume(coord + vec3(0.0, 0.0,  h));
-                // Mirror through center: keeps gradient scale = 2h
-                if (xm < 0.0 && xp < 0.0) { xm = c; xp = c; }
-                else if (xm < 0.0) xm = 2.0 * c - xp;
-                else if (xp < 0.0) xp = 2.0 * c - xm;
-                if (ym < 0.0 && yp < 0.0) { ym = c; yp = c; }
-                else if (ym < 0.0) ym = 2.0 * c - yp;
-                else if (yp < 0.0) yp = 2.0 * c - ym;
-                if (zm < 0.0 && zp < 0.0) { zm = c; zp = c; }
-                else if (zm < 0.0) zm = 2.0 * c - zp;
-                else if (zp < 0.0) zp = 2.0 * c - zm;
-                return normalize(vec3(xm - xp, ym - yp, zm - zp));
+                return normalize(vec3(
+                    sampleForNormal(coord + vec3(-h, 0.0, 0.0)) - sampleForNormal(coord + vec3(h, 0.0, 0.0)),
+                    sampleForNormal(coord + vec3(0.0, -h, 0.0)) - sampleForNormal(coord + vec3(0.0, h, 0.0)),
+                    sampleForNormal(coord + vec3(0.0, 0.0, -h)) - sampleForNormal(coord + vec3(0.0, 0.0, h))
+                ));
             }
 
             // Sample the shell at a given position - converts to lat/lon/depth texture coords.
