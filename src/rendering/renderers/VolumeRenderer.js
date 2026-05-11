@@ -1169,7 +1169,7 @@ export class VolumeRenderer extends BaseRenderer {
                     }
                     discard;
                 } else {
-                    // MIP mode with SDF clipping
+                    // MIP mode with gradient-magnitude opacity + diffuse lighting
                     vec4 accColor = vec4(0.0);
                     for (float t = bounds.x; t < bounds.y; t += delta) {
                         if (accColor.a > 0.98) break;
@@ -1177,11 +1177,8 @@ export class VolumeRenderer extends BaseRenderer {
                         // Check clipping - always test when enabled
                         bool shouldRender = true;
                         if (sdfClipEnabled && sdfClipCount >= 3) {
-                            // Transform local position to world space for polygon test
                             vec3 worldP = (modelMatrix * vec4(p, 1.0)).xyz;
                             bool isInside = isInsideClippingPolygon(worldP);
-                            // Subtract mode (0): render if NOT inside polygon
-                            // Add mode (1): render ONLY if inside polygon
                             shouldRender = (sdfClipMode == 0) ? !isInside : isInside;
                         }
 
@@ -1191,6 +1188,31 @@ export class VolumeRenderer extends BaseRenderer {
                                 float gradPos = getGradientPosition(d);
                                 vec3 gradColor = texture(gradientMap, vec2(gradPos, 0.5)).rgb;
                                 float alpha = opacity * 0.1;
+
+                                if (lightingIntensity > 0.0) {
+                                    vec3 coord = p + 0.5;
+                                    float h = 0.01;
+                                    vec3 grad = vec3(
+                                        sampleForNormal(coord + vec3(-h,0,0)) - sampleForNormal(coord + vec3(h,0,0)),
+                                        sampleForNormal(coord + vec3(0,-h,0)) - sampleForNormal(coord + vec3(0,h,0)),
+                                        sampleForNormal(coord + vec3(0,0,-h)) - sampleForNormal(coord + vec3(0,0,h))
+                                    );
+                                    float gradMag = length(grad);
+                                    // Gradient-magnitude opacity: surfaces stand out
+                                    alpha = opacity * 0.1 * (1.0 + gradMag * 20.0);
+                                    alpha = min(alpha, 0.5);
+                                    // Diffuse lighting on surfaces
+                                    if (gradMag > 0.001) {
+                                        vec3 N = grad / gradMag;
+                                        vec3 L1 = normalize(vec3(-0.577, 0.577, 0.577));
+                                        vec3 L2 = normalize(vec3(-0.577, -0.577, -0.577));
+                                        float diff1 = max(dot(N, L1), 0.2);
+                                        float diff2 = max(dot(N, L2), 0.2);
+                                        vec3 litColor = (diff1 + diff2) * gradColor;
+                                        gradColor = mix(gradColor, litColor, lightingIntensity);
+                                    }
+                                }
+
                                 accColor.rgb += (1.0 - accColor.a) * alpha * gradColor;
                                 accColor.a += (1.0 - accColor.a) * alpha;
                             }
@@ -1742,7 +1764,36 @@ export class VolumeRenderer extends BaseRenderer {
                                 vec4 samp = sampleShell(pos);
                                 if (samp.a > 0.0) {
                                     float alpha = 0.1;
-                                    accColor.rgb += (1.0 - accColor.a) * alpha * samp.rgb;
+                                    vec3 mipColor = samp.rgb;
+
+                                    if (lightingIntensity > 0.0) {
+                                        float r = length(pos);
+                                        float lat = asin(pos.y / r);
+                                        float lon = atan(pos.x, pos.z);
+                                        vec3 tc = vec3(
+                                            (lon - geoLonMin) / (geoLonMax - geoLonMin),
+                                            (geoLatMax - lat) / (geoLatMax - geoLatMin),
+                                            (outerRadius - r) / (outerRadius - innerRadius)
+                                        );
+                                        float h = 0.01;
+                                        vec3 grad = vec3(
+                                            sampleForNormal(tc + vec3(-h,0,0)) - sampleForNormal(tc + vec3(h,0,0)),
+                                            sampleForNormal(tc + vec3(0,-h,0)) - sampleForNormal(tc + vec3(0,h,0)),
+                                            sampleForNormal(tc + vec3(0,0,-h)) - sampleForNormal(tc + vec3(0,0,h))
+                                        );
+                                        float gradMag = length(grad);
+                                        alpha = 0.1 * (1.0 + gradMag * 20.0);
+                                        alpha = min(alpha, 0.5);
+                                        if (gradMag > 0.001) {
+                                            vec3 N = grad / gradMag;
+                                            vec3 L1 = normalize(vec3(1.0, 1.0, 1.0));
+                                            vec3 L2 = normalize(vec3(-1.0, 1.0, -1.0));
+                                            float diff = max(dot(N, L1), 0.0) * 0.3 + max(dot(N, L2), 0.0) * 0.2 + 0.5;
+                                            mipColor = samp.rgb * mix(1.0, diff, lightingIntensity);
+                                        }
+                                    }
+
+                                    accColor.rgb += (1.0 - accColor.a) * alpha * mipColor;
                                     accColor.a += (1.0 - accColor.a) * alpha;
                                 }
                             }
@@ -1770,7 +1821,36 @@ export class VolumeRenderer extends BaseRenderer {
                                 vec4 samp = sampleShell(pos);
                                 if (samp.a > 0.0) {
                                     float alpha = 0.1;
-                                    accColor.rgb += (1.0 - accColor.a) * alpha * samp.rgb;
+                                    vec3 mipColor = samp.rgb;
+
+                                    if (lightingIntensity > 0.0) {
+                                        float r = length(pos);
+                                        float lat = asin(pos.y / r);
+                                        float lon = atan(pos.x, pos.z);
+                                        vec3 tc = vec3(
+                                            (lon - geoLonMin) / (geoLonMax - geoLonMin),
+                                            (geoLatMax - lat) / (geoLatMax - geoLatMin),
+                                            (outerRadius - r) / (outerRadius - innerRadius)
+                                        );
+                                        float h = 0.01;
+                                        vec3 grad = vec3(
+                                            sampleForNormal(tc + vec3(-h,0,0)) - sampleForNormal(tc + vec3(h,0,0)),
+                                            sampleForNormal(tc + vec3(0,-h,0)) - sampleForNormal(tc + vec3(0,h,0)),
+                                            sampleForNormal(tc + vec3(0,0,-h)) - sampleForNormal(tc + vec3(0,0,h))
+                                        );
+                                        float gradMag = length(grad);
+                                        alpha = 0.1 * (1.0 + gradMag * 20.0);
+                                        alpha = min(alpha, 0.5);
+                                        if (gradMag > 0.001) {
+                                            vec3 N = grad / gradMag;
+                                            vec3 L1 = normalize(vec3(1.0, 1.0, 1.0));
+                                            vec3 L2 = normalize(vec3(-1.0, 1.0, -1.0));
+                                            float diff = max(dot(N, L1), 0.0) * 0.3 + max(dot(N, L2), 0.0) * 0.2 + 0.5;
+                                            mipColor = samp.rgb * mix(1.0, diff, lightingIntensity);
+                                        }
+                                    }
+
+                                    accColor.rgb += (1.0 - accColor.a) * alpha * mipColor;
                                     accColor.a += (1.0 - accColor.a) * alpha;
                                 }
                             }
