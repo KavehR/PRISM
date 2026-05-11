@@ -60,6 +60,7 @@ export const INNER_RADIUS = (EARTH_RADIUS_KM - MAX_DEPTH_KM) / EARTH_RADIUS_KM;
 export const RenderMode = {
     ISO_SURFACE: 0,
     MIP: 1,
+    MIDA: 2,
 };
 
 /**
@@ -1242,6 +1243,59 @@ export class VolumeRenderer extends BaseRenderer {
                     }
                     if (accColor.a < 0.01) discard;
                     color = accColor;
+                } else if (raycastMode == 2) {
+                    // MIDA: Maximum Intensity Difference Accumulation
+                    // (Bruckner & Gröller 2009) — tracks running max along ray;
+                    // samples exceeding it get boosted opacity, preserving
+                    // front-to-back depth order while emphasising local maxima.
+                    vec4 accColor = vec4(0.0);
+                    float rayLen = bounds.y - bounds.x;
+                    float maxVal = 0.0;
+                    for (float t = bounds.x; t < bounds.y; t += delta) {
+                        if (accColor.a > 0.98) break;
+                        bool shouldRender = true;
+                        if (sdfClipEnabled && sdfClipCount >= 3) {
+                            vec3 worldP = (modelMatrix * vec4(p, 1.0)).xyz;
+                            bool isInside = isInsideClippingPolygon(worldP);
+                            shouldRender = (sdfClipMode == 0) ? !isInside : isInside;
+                        }
+                        if (shouldRender) {
+                            float d = sampleVolume(p + 0.5);
+                            if (d >= rangeMin && d <= rangeMax) {
+                                float gradPos = getGradientPosition(d);
+                                vec3 gradColor = texture(gradientMap, vec2(gradPos, 0.5)).rgb;
+                                float excess = max(d - maxVal, 0.0);
+                                maxVal = max(maxVal, d);
+                                float depthFade = 1.0 - (t - bounds.x) / rayLen * 0.5;
+                                float alpha = opacity * (0.05 + excess * 2.0) * depthFade;
+                                alpha = min(alpha, 0.8);
+                                if (lightingIntensity > 0.0) {
+                                    vec3 coord = p + 0.5;
+                                    float h = 0.01;
+                                    vec3 grad = vec3(
+                                        sampleForNormal(coord + vec3(-h,0,0)) - sampleForNormal(coord + vec3(h,0,0)),
+                                        sampleForNormal(coord + vec3(0,-h,0)) - sampleForNormal(coord + vec3(0,h,0)),
+                                        sampleForNormal(coord + vec3(0,0,-h)) - sampleForNormal(coord + vec3(0,0,h))
+                                    );
+                                    float gradMag = length(grad);
+                                    if (gradMag > 0.001) {
+                                        vec3 N = grad / gradMag;
+                                        vec3 L1 = normalize(vec3(-0.577, 0.577, 0.577));
+                                        vec3 L2 = normalize(vec3(-0.577, -0.577, -0.577));
+                                        float diff1 = max(dot(N, L1), 0.2);
+                                        float diff2 = max(dot(N, L2), 0.2);
+                                        vec3 litColor = (diff1 + diff2) * gradColor;
+                                        gradColor = mix(gradColor, litColor, lightingIntensity);
+                                    }
+                                }
+                                accColor.rgb += (1.0 - accColor.a) * alpha * gradColor;
+                                accColor.a += (1.0 - accColor.a) * alpha;
+                            }
+                        }
+                        p += rayDir * delta;
+                    }
+                    if (accColor.a < 0.01) discard;
+                    color = accColor;
                 }
             }
         `;
@@ -1914,6 +1968,119 @@ export class VolumeRenderer extends BaseRenderer {
 
                     if (accColor.a < 0.01) discard;
                     color = vec4(accColor.rgb, accColor.a * opacity);
+                } else if (raycastMode == 2) {
+                    // MIDA: Maximum Intensity Difference Accumulation
+                    vec4 accColor = vec4(0.0);
+                    float mipT0 = seg1Start >= 0.0 ? seg1Start : seg2Start;
+                    float maxVal = 0.0;
+
+                    if (seg1Start >= 0.0) {
+                        for (float t = seg1Start; t < seg1End; t += delta) {
+                            if (accColor.a > 0.98) break;
+                            vec3 pos = vOrigin + t * rayDir;
+                            bool shouldRender = true;
+                            if (sdfClipEnabled && sdfClipCount >= 3 && !skipClipTest) {
+                                if (sdfClipMode == 0 && (t < clipRegion.x || t > clipRegion.y)) {
+                                    shouldRender = true;
+                                } else {
+                                    bool isInside = isInsideClippingPolygon(pos);
+                                    shouldRender = (sdfClipMode == 0) ? !isInside : isInside;
+                                }
+                            }
+                            if (shouldRender) {
+                                vec4 samp = sampleShell(pos);
+                                if (samp.a > 0.0) {
+                                    float excess = max(samp.a - maxVal, 0.0);
+                                    maxVal = max(maxVal, samp.a);
+                                    float depthFade = 1.0 - (t - mipT0) / totalDistance * 0.5;
+                                    float alpha = (0.05 + excess * 2.0) * depthFade;
+                                    alpha = min(alpha, 0.8);
+                                    vec3 midaColor = samp.rgb;
+                                    if (lightingIntensity > 0.0) {
+                                        float r = length(pos);
+                                        float lat = asin(pos.y / r);
+                                        float lon = atan(pos.x, pos.z);
+                                        vec3 tc = vec3(
+                                            (lon - geoLonMin) / (geoLonMax - geoLonMin),
+                                            (geoLatMax - lat) / (geoLatMax - geoLatMin),
+                                            (outerRadius - r) / (outerRadius - innerRadius)
+                                        );
+                                        float h = 0.01;
+                                        vec3 grad = vec3(
+                                            sampleForNormal(tc + vec3(-h,0,0)) - sampleForNormal(tc + vec3(h,0,0)),
+                                            sampleForNormal(tc + vec3(0,-h,0)) - sampleForNormal(tc + vec3(0,h,0)),
+                                            sampleForNormal(tc + vec3(0,0,-h)) - sampleForNormal(tc + vec3(0,0,h))
+                                        );
+                                        float gradMag = length(grad);
+                                        if (gradMag > 0.001) {
+                                            vec3 N = grad / gradMag;
+                                            vec3 L1 = normalize(vec3(1.0, 1.0, 1.0));
+                                            vec3 L2 = normalize(vec3(-1.0, 1.0, -1.0));
+                                            float diff = max(dot(N, L1), 0.0) * 0.3 + max(dot(N, L2), 0.0) * 0.2 + 0.5;
+                                            midaColor = samp.rgb * mix(1.0, diff, lightingIntensity);
+                                        }
+                                    }
+                                    accColor.rgb += (1.0 - accColor.a) * alpha * midaColor;
+                                    accColor.a += (1.0 - accColor.a) * alpha;
+                                }
+                            }
+                        }
+                    }
+                    if (seg2Start >= 0.0) {
+                        for (float t = seg2Start; t < seg2End; t += delta) {
+                            if (accColor.a > 0.98) break;
+                            vec3 pos = vOrigin + t * rayDir;
+                            bool shouldRender = true;
+                            if (sdfClipEnabled && sdfClipCount >= 3 && !skipClipTest) {
+                                if (sdfClipMode == 0 && (t < clipRegion.x || t > clipRegion.y)) {
+                                    shouldRender = true;
+                                } else {
+                                    bool isInside = isInsideClippingPolygon(pos);
+                                    shouldRender = (sdfClipMode == 0) ? !isInside : isInside;
+                                }
+                            }
+                            if (shouldRender) {
+                                vec4 samp = sampleShell(pos);
+                                if (samp.a > 0.0) {
+                                    float excess = max(samp.a - maxVal, 0.0);
+                                    maxVal = max(maxVal, samp.a);
+                                    float depthFade = 1.0 - (t - mipT0) / totalDistance * 0.5;
+                                    float alpha = (0.05 + excess * 2.0) * depthFade;
+                                    alpha = min(alpha, 0.8);
+                                    vec3 midaColor = samp.rgb;
+                                    if (lightingIntensity > 0.0) {
+                                        float r = length(pos);
+                                        float lat = asin(pos.y / r);
+                                        float lon = atan(pos.x, pos.z);
+                                        vec3 tc = vec3(
+                                            (lon - geoLonMin) / (geoLonMax - geoLonMin),
+                                            (geoLatMax - lat) / (geoLatMax - geoLatMin),
+                                            (outerRadius - r) / (outerRadius - innerRadius)
+                                        );
+                                        float h = 0.01;
+                                        vec3 grad = vec3(
+                                            sampleForNormal(tc + vec3(-h,0,0)) - sampleForNormal(tc + vec3(h,0,0)),
+                                            sampleForNormal(tc + vec3(0,-h,0)) - sampleForNormal(tc + vec3(0,h,0)),
+                                            sampleForNormal(tc + vec3(0,0,-h)) - sampleForNormal(tc + vec3(0,0,h))
+                                        );
+                                        float gradMag = length(grad);
+                                        if (gradMag > 0.001) {
+                                            vec3 N = grad / gradMag;
+                                            vec3 L1 = normalize(vec3(1.0, 1.0, 1.0));
+                                            vec3 L2 = normalize(vec3(-1.0, 1.0, -1.0));
+                                            float diff = max(dot(N, L1), 0.0) * 0.3 + max(dot(N, L2), 0.0) * 0.2 + 0.5;
+                                            midaColor = samp.rgb * mix(1.0, diff, lightingIntensity);
+                                        }
+                                    }
+                                    accColor.rgb += (1.0 - accColor.a) * alpha * midaColor;
+                                    accColor.a += (1.0 - accColor.a) * alpha;
+                                }
+                            }
+                        }
+                    }
+
+                    if (accColor.a < 0.01) discard;
+                    color = vec4(accColor.rgb, accColor.a * opacity);
                 }
             }
         `;
@@ -2174,8 +2341,13 @@ export class VolumeRenderer extends BaseRenderer {
      * @param {RenderMode|string} mode - Render mode (0/'iso' or 1/'mip')
      */
     setRenderMode(mode) {
-        this._renderModeString = typeof mode === 'string' ? mode : mode === 0 ? 'iso' : 'mip';
-        const modeValue = mode === 'iso' || mode === 0 ? RenderMode.ISO_SURFACE : RenderMode.MIP;
+        this._renderModeString = typeof mode === 'string' ? mode : mode === 0 ? 'iso' : mode === 2 ? 'mida' : 'mip';
+        const modeValue =
+            mode === 'iso' || mode === 0
+                ? RenderMode.ISO_SURFACE
+                : mode === 'mida' || mode === 2
+                  ? RenderMode.MIDA
+                  : RenderMode.MIP;
 
         this.params.renderMode = modeValue;
         const aoOn = this._renderModeString === 'mip_ao';
