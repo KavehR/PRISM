@@ -15,6 +15,9 @@ import { createLogger } from '../../utils/Logger.js';
 
 const log = createLogger('MEDSEALoader');
 
+/** Max concurrent Range requests to avoid ERR_INSUFFICIENT_RESOURCES. */
+const MAX_CONCURRENT = 4;
+
 /**
  * Load the MEDSEA metadata JSON.
  * @param {string} jsonPath
@@ -50,6 +53,13 @@ export class MEDSEAFrameCache {
         this._yearLoading = new Map();
         // Track which year files are fully loaded
         this._yearLoaded = new Set();
+        // Single-frame fetch dedup: index → Promise
+        this._frameLoading = new Map();
+        // Failed frame indices (don't retry endlessly)
+        this._frameFailed = new Set();
+        // Concurrency semaphore for Range requests
+        this._inflight = 0;
+        this._queue = [];
     }
 
     /** True when frame idx is ready in cache. */
@@ -72,6 +82,7 @@ export class MEDSEAFrameCache {
      */
     async ensureFrame(idx) {
         if (this._frames[idx]) return this._frames[idx];
+        if (this._frameFailed.has(idx)) return null;
         const frameMeta = this.meta.frames[idx];
         if (!frameMeta) throw new Error(`MEDSEAFrameCache: invalid frame index ${idx}`);
 
@@ -91,24 +102,77 @@ export class MEDSEAFrameCache {
 
     /**
      * Fetch a single frame via HTTP Range request (~3 MB).
+     * Deduplicates concurrent requests for the same frame and
+     * respects the MAX_CONCURRENT concurrency limit.
      * @private
      */
     async _loadSingleFrame(idx) {
         if (this._frames[idx]) return;
-        const frameMeta = this.meta.frames[idx];
-        const url = this.basePath + '/' + frameMeta.binFile;
-        const byteStart = frameMeta.frameInFile * this.meta.bytesPerFrame;
-        const byteEnd = byteStart + this.meta.bytesPerFrame - 1;
+        if (this._frameFailed.has(idx)) return;
+        // Dedup: return existing promise if already in flight
+        if (this._frameLoading.has(idx)) return this._frameLoading.get(idx);
 
-        const res = await fetch(url, {
-            headers: { Range: `bytes=${byteStart}-${byteEnd}` },
+        const promise = this._enqueue(async () => {
+            if (this._frames[idx]) return; // check again after waiting in queue
+            const frameMeta = this.meta.frames[idx];
+            const url = this.basePath + '/' + frameMeta.binFile;
+            const byteStart = frameMeta.frameInFile * this.meta.bytesPerFrame;
+            const byteEnd = byteStart + this.meta.bytesPerFrame - 1;
+
+            const res = await fetch(url, {
+                headers: { Range: `bytes=${byteStart}-${byteEnd}` },
+            });
+            if (!res.ok && res.status !== 206) {
+                throw new Error(`MEDSEALoader: ${url} Range fetch HTTP ${res.status}`);
+            }
+            const buf = await res.arrayBuffer();
+            this._frames[idx] = this._normalise(new Float32Array(buf));
         });
-        if (!res.ok && res.status !== 206) {
-            throw new Error(`MEDSEALoader: ${url} Range fetch HTTP ${res.status}`);
+
+        this._frameLoading.set(idx, promise);
+        try {
+            await promise;
+        } catch (err) {
+            this._frameFailed.add(idx);
+            log.warn(`Frame ${idx} failed:`, err.message);
+        } finally {
+            this._frameLoading.delete(idx);
         }
-        const buf = await res.arrayBuffer();
-        this._frames[idx] = this._normalise(new Float32Array(buf));
-        log.info(`Frame ${idx} loaded via Range (${(buf.byteLength / 1024).toFixed(0)} KB)`);
+    }
+
+    /**
+     * Concurrency-limited task runner. Queues the task if MAX_CONCURRENT
+     * requests are already in flight.
+     * @private
+     */
+    _enqueue(task) {
+        return new Promise((resolve, reject) => {
+            const run = async () => {
+                this._inflight++;
+                try {
+                    await task();
+                    resolve();
+                } catch (err) {
+                    reject(err);
+                } finally {
+                    this._inflight--;
+                    this._drain();
+                }
+            };
+            if (this._inflight < MAX_CONCURRENT) {
+                run();
+            } else {
+                this._queue.push(run);
+            }
+        });
+    }
+
+    /** @private */
+    _drain() {
+        while (this._queue.length > 0 && this._inflight < MAX_CONCURRENT) {
+            const next = this._queue.shift();
+            next();
+        }
     }
 
     /**
@@ -151,11 +215,13 @@ export class MEDSEAFrameCache {
      * For small year files (≤ 16 frames), loads the whole file.
      * For large year files (daily data), Range-fetches individual frames.
      * Non-blocking — fires fetches and returns immediately.
+     * Respects concurrency limit via _enqueue.
      */
     prefetch(idx, windowFrames = 24) {
         for (let d = -windowFrames; d <= windowFrames; d++) {
             const fi = idx + d;
             if (fi < 0 || fi >= this.totalFrames || this._frames[fi]) continue;
+            if (this._frameFailed.has(fi) || this._frameLoading.has(fi)) continue;
             const fm = this.meta.frames[fi];
             if (!fm) continue;
 
@@ -164,7 +230,7 @@ export class MEDSEAFrameCache {
                 // Small file — load whole year
                 this._loadYearFile(yf.file).catch(() => {});
             } else if (!this._frames[fi]) {
-                // Large file — Range-fetch single frame
+                // Large file — Range-fetch single frame (concurrency-limited)
                 this._loadSingleFrame(fi).catch(() => {});
             }
         }
