@@ -254,7 +254,7 @@
             "./src/project/ProjectManager.js":              "./src/project/ProjectManager.js?v=2",
             "./src/project/Dataset.js":                     "./src/project/Dataset.js?v=15",
             "./src/data/loaders/ShapefileLoader.js":          "./src/data/loaders/ShapefileLoader.js?v=1",
-            "./src/rendering/renderers/GeoTectonicRenderer.js":"./src/rendering/renderers/GeoTectonicRenderer.js?v=2",
+            "./src/rendering/renderers/GeoTectonicRenderer.js":"./src/rendering/renderers/GeoTectonicRenderer.js?v=3",
             "./src/ui/providers/GeoTectonicTooltipProvider.js":"./src/ui/providers/GeoTectonicTooltipProvider.js?v=1",
             "./src/utils/PrismStorage.js":                  "./src/utils/PrismStorage.js?v=1",
             "./src/utils/GebcoDepth.js":                    "./src/utils/GebcoDepth.js?v=2",
@@ -538,6 +538,7 @@
             APP.demRendererVGG?.setElevationExaggeration?.(s, d);
             APP.setIHOElevationExaggeration?.();
             APP.s111Renderer?.updatePositions?.();
+            APP.geoTectonicRenderer?.drapeOnDEM?.();
         }
 
         APP.setSurfaceExaggeration = (mult) => {
@@ -2128,7 +2129,7 @@
         // ====================================================================
         // GEO-TECTONIC RENDERER (ESRI Shapefile vector features)
         // ====================================================================
-        const geoTectonicRenderer = new GeoTectonicRenderer();
+        const geoTectonicRenderer = new GeoTectonicRenderer(APP);
         APP.geoTectonicRenderer = geoTectonicRenderer;
 
         // S-111 SURFACE CURRENT RENDERER (extracted to S111Renderer.js — Phase 5 H8)
@@ -2711,6 +2712,8 @@
             }
 
             log.info(`Geo-tectonic: loaded ${loaded}/${total} layers`);
+            // Drape features on GEBCO DEM (if DEM data is already assembled)
+            geoTectonicRenderer.drapeOnDEM();
             APP.loading.hide();
         }
 

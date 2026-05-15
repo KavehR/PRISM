@@ -512,7 +512,11 @@ function _triangulatePlanar(ring, lonToX, latToZ) {
 // ============================================================================
 
 export class GeoTectonicRenderer {
-    constructor() {
+    /**
+     * @param {Object} [APP] - Global APP object (needed for DEM draping: demRendererGEBCO, WORLD_Y_PER_METER, exaggeration)
+     */
+    constructor(APP) {
+        this._APP = APP || null;
         this.layers = new Map();
         this.groupPlanar = new THREE.Group();
         this.groupPlanar.name = 'geotectonic-planar';
@@ -548,6 +552,61 @@ export class GeoTectonicRenderer {
 
     setMeshScale(scale) {
         this._meshScale.copy(scale);
+    }
+
+    /**
+     * Sample GEBCO elevation at (lon, lat) and convert to world-Y.
+     * Returns PLANAR_Y as fallback when DEM is unavailable.
+     */
+    _elevToWorldY(lon, lat) {
+        const APP = this._APP;
+        if (!APP || !APP.sampleGebcoDepthAt) return PLANAR_Y;
+
+        const depthBelow = APP.sampleGebcoDepthAt(lon, lat);
+        if (!Number.isFinite(depthBelow)) return PLANAR_Y;
+
+        // depthBelow is positive metres below sea level → elevation = -depthBelow
+        const elevM = -depthBelow;
+        const wypm = APP.WORLD_Y_PER_METER || 0;
+        const exag = elevM >= 0 ? APP.elevationExaggerationSurface || 1 : APP.elevationExaggerationDepth || 1;
+        const y = elevM * wypm * exag;
+        // Offset slightly above DEM surface to avoid z-fighting
+        return y + 0.0001;
+    }
+
+    /**
+     * Re-drape all planar meshes onto the current GEBCO DEM surface.
+     * Called after exaggeration changes or DEM tile updates.
+     * Uses inverse coordinate mapping: scene (X,Z) → (lon,lat) → GEBCO elevation → Y.
+     */
+    drapeOnDEM() {
+        const APP = this._APP;
+        if (!APP || !APP.demRendererGEBCO) return;
+        const vp = this._viewport;
+        if (!vp) return;
+
+        const scaleX = this._meshScale.x,
+            scaleZ = this._meshScale.z;
+        const lonRange = vp.lonMax - vp.lonMin,
+            latRange = vp.latMax - vp.latMin;
+        // Inverse transforms: scene coords → lon/lat
+        const xToLon = (x) => (x / scaleX + 0.5) * lonRange + vp.lonMin;
+        const zToLat = (z) => vp.latMax - (z / scaleZ + 0.5) * latRange;
+
+        for (const layer of this.layers.values()) {
+            for (const meshKey of ['meshLines', 'meshDecor', 'meshPoints', 'meshFill']) {
+                const mesh = layer[meshKey];
+                if (!mesh) continue;
+                const pos = mesh.geometry.attributes.position.array;
+                const yOff = meshKey === 'meshFill' ? -0.00005 : 0.0001;
+                for (let i = 0; i < pos.length; i += 3) {
+                    const lon = xToLon(pos[i]);
+                    const lat = zToLat(pos[i + 2]);
+                    pos[i + 1] = this._elevToWorldY(lon, lat) + yOff;
+                }
+                mesh.geometry.attributes.position.needsUpdate = true;
+            }
+        }
     }
 
     _updateGroupVisibility() {
@@ -632,6 +691,7 @@ export class GeoTectonicRenderer {
 
     _rebuildAllPlanar() {
         for (const layer of this.layers.values()) this._buildLayerPlanar(layer);
+        this.drapeOnDEM();
     }
 
     _buildLayerPlanar(layer) {
