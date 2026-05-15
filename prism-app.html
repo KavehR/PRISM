@@ -233,7 +233,7 @@
             "./src/ui/DockManager.js":                       "./src/ui/DockManager.js?v=9",
             "./src/ui/mixins/DockablePanelMixin.js":        "./src/ui/mixins/DockablePanelMixin.js?v=11",
             "./src/ui/panels/TimelinePanel.js":             "./src/ui/panels/TimelinePanel.js?v=6",
-            "./src/ui/panels/OutlinerPanel.js":             "./src/ui/panels/OutlinerPanel.js?v=23",
+            "./src/ui/panels/OutlinerPanel.js":             "./src/ui/panels/OutlinerPanel.js?v=24",
             "./src/rendering/renderers/TSRenderer.js":      "./src/rendering/renderers/TSRenderer.js?v=9",
             "./src/rendering/renderers/TrackingRenderer.js":"./src/rendering/renderers/TrackingRenderer.js?v=10",
             "./src/ui/panels/SpinoffPanel.js":              "./src/ui/panels/SpinoffPanel.js?v=16",
@@ -2675,27 +2675,33 @@
                 );
             }
 
-            // Register top-level dataset in ProjectManager
-            const geoDatasetId = 'mascle-geotectonic';
-            const topDataset = new Dataset({
-                id: geoDatasetId,
-                name: 'CIESM Geosciences',
-                dataSpec: DataSpec.GEO_TECTONIC,
-                dataSource: { type: 'local', path: BASE },
-                dataMetadata: {
-                    group: 'CIESM Geosciences',
-                    description: 'Geological & Morpho-tectonic Map of the Mediterranean (Mascle & Mascle, CCGM 2012)',
-                    bounds: { lon: [-10, 42], lat: [25, 48] },
-                },
-            });
-            projectManager.addDataset(topDataset);
-            APP.geoTectonicDatasetId = geoDatasetId;
+            // Register one dataset per category inside the "CIESM Geosciences" group.
+            // Each category gets its own Outliner entry with eye toggle.
+            APP._geoTectonicCategoryIds = {}; // categoryName → datasetId
+            APP._geoTectonicLayerMap = {};    // datasetId → [layerName, ...]
 
             let loaded = 0;
             const allLayerNames = Object.values(MASCLE_LAYERS).flat();
             const total = allLayerNames.length;
 
             for (const [category, names] of Object.entries(MASCLE_LAYERS)) {
+                const catId = 'mascle-' + category.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+                APP._geoTectonicCategoryIds[category] = catId;
+                APP._geoTectonicLayerMap[catId] = [];
+
+                const catDataset = new Dataset({
+                    id: catId,
+                    name: category,
+                    dataSpec: DataSpec.GEO_TECTONIC,
+                    dataSource: { type: 'local', path: BASE },
+                    dataMetadata: {
+                        group: 'CIESM Geosciences',
+                        description: `${category} — Mascle & Mascle, CCGM 2012`,
+                        bounds: { lon: [-10, 42], lat: [25, 48] },
+                    },
+                });
+                projectManager.addDataset(catDataset);
+
                 for (const name of names) {
                     try {
                         APP.loading.update(`Geo-tectonic: ${name} (${loaded + 1}/${total})`);
@@ -2704,6 +2710,7 @@
                             dbf: BASE + name + '.dbf',
                             prj: BASE + name + '.prj',
                         });
+                        APP._geoTectonicLayerMap[catId].push(name);
                         loaded++;
                     } catch (e) {
                         log.warn(`Geo-tectonic layer "${name}" failed:`, e.message);
@@ -2711,8 +2718,7 @@
                 }
             }
 
-            log.info(`Geo-tectonic: loaded ${loaded}/${total} layers`);
-            // Drape features on GEBCO DEM (if DEM data is already assembled)
+            log.info(`Geo-tectonic: loaded ${loaded}/${total} layers in ${Object.keys(MASCLE_LAYERS).length} categories`);
             geoTectonicRenderer.drapeOnDEM();
             APP.loading.hide();
         }
@@ -5720,10 +5726,13 @@
                     log.info(`SOS stations visibility changed (${datasetId}):`, visible);
                 }
 
-                // Handle GEO_TECTONIC visibility (Mascle geo-tectonic map)
-                if (datasetId === APP.geoTectonicDatasetId && APP.geoTectonicRenderer) {
-                    APP.geoTectonicRenderer.setVisible(visible);
-                    log.info('Geo-tectonic visibility changed:', visible);
+                // Handle GEO_TECTONIC visibility — per-category layer toggles
+                if (volDs?.dataSpec === DataSpec.GEO_TECTONIC && APP.geoTectonicRenderer) {
+                    const layerNames = APP._geoTectonicLayerMap?.[datasetId];
+                    if (layerNames) {
+                        for (const ln of layerNames) APP.geoTectonicRenderer.setLayerVisible(ln, visible);
+                        log.info(`Geo-tectonic category "${volDs.name}" visibility: ${visible} (${layerNames.length} layers)`);
+                    }
                 }
 
                 // Handle S-111 Surface Current visibility — for BOTH the
