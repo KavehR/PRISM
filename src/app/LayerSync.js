@@ -7,6 +7,7 @@
  * @license MIT
  */
 
+import * as THREE from 'three';
 import { createLogger } from '../utils/Logger.js';
 
 const log = createLogger('LayerSync');
@@ -70,6 +71,9 @@ export class LayerSync {
         if (APP.coastlineTileRenderer) {
             APP.coastlineTileRenderer.setViewport(lonMin, lonMax, latMin, latMax);
             APP.coastlineTileRenderer.setMeshScale(scaleX, scaleZ);
+        }
+        if (APP.geoTectonicRenderer) {
+            APP.geoTectonicRenderer.setViewport(lonMin, lonMax, latMin, latMax, new THREE.Vector3(scaleX, 1, scaleZ));
         }
     }
 

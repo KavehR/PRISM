@@ -244,7 +244,7 @@
             "./src/app/GradientManager.js":                 "./src/app/GradientManager.js?v=9",
             "./src/app/CornerLabels.js":                    "./src/app/CornerLabels.js?v=4",
             "./src/app/AppInitializer.js":                  "./src/app/AppInitializer.js?v=7",
-            "./src/app/LayerSync.js":                       "./src/app/LayerSync.js?v=18",
+            "./src/app/LayerSync.js":                       "./src/app/LayerSync.js?v=19",
             "./src/ui/panels/DataAnalysisPanel.js":          "./src/ui/panels/DataAnalysisPanel.js?v=12",
             "./src/data/loaders/TSLoader.js":               "./src/data/loaders/TSLoader.js?v=1",
             "./src/data/loaders/S102Loader.js":               "./src/data/loaders/S102Loader.js?v=1",
@@ -252,7 +252,10 @@
             "./src/ui/components/ControlFactory.js":         "./src/ui/components/ControlFactory.js?v=5",
             "./src/ui/Formatters.js":                          "./src/ui/Formatters.js?v=2",
             "./src/project/ProjectManager.js":              "./src/project/ProjectManager.js?v=2",
-            "./src/project/Dataset.js":                     "./src/project/Dataset.js?v=14",
+            "./src/project/Dataset.js":                     "./src/project/Dataset.js?v=15",
+            "./src/data/loaders/ShapefileLoader.js":          "./src/data/loaders/ShapefileLoader.js?v=1",
+            "./src/rendering/renderers/GeoTectonicRenderer.js":"./src/rendering/renderers/GeoTectonicRenderer.js?v=2",
+            "./src/ui/providers/GeoTectonicTooltipProvider.js":"./src/ui/providers/GeoTectonicTooltipProvider.js?v=1",
             "./src/utils/PrismStorage.js":                  "./src/utils/PrismStorage.js?v=1",
             "./src/utils/GebcoDepth.js":                    "./src/utils/GebcoDepth.js?v=2",
             "./src/ui/TooltipManager.js":                    "./src/ui/TooltipManager.js?v=1",
@@ -378,6 +381,8 @@
         import { createTrackingTooltipProvider } from './src/ui/providers/TrackingTooltipProvider.js';
         import { createS111TooltipProvider } from './src/ui/providers/S111TooltipProvider.js';
         import { createSOSTooltipProvider } from './src/ui/providers/SOSTooltipProvider.js';
+        import { GeoTectonicRenderer } from './src/rendering/renderers/GeoTectonicRenderer.js';
+        import { createGeoTectonicTooltipProvider } from './src/ui/providers/GeoTectonicTooltipProvider.js';
         import { TimelinePanel, TimelineEvents } from './src/ui/panels/TimelinePanel.js';
         import { TimelineAnimator, AnimatorEvents } from './src/rendering/controllers/TimelineAnimator.js';
 
@@ -754,6 +759,7 @@
                 APP.tooltipDispatcher.register(createS111TooltipProvider(APP, s111Renderer));
                 APP.tooltipDispatcher.register(createSOSTooltipProvider(APP));
                 APP.tooltipDispatcher.register(createTrackingTooltipProvider(APP));
+                APP.tooltipDispatcher.register(createGeoTectonicTooltipProvider(APP, geoTectonicRenderer));
 
                 splash.setProgress(98, 'Setting up timeline...');
                 initTimelineComponents();
@@ -824,6 +830,8 @@
                     } else {
                         log.info(`AUTOLOAD_MODE=${AUTOLOAD_MODE}: IHO + TS skipped (Examples menu to load on demand)`);
                     }
+                    // Mascle Geo-Tectonic Map — lightweight vector fetch, runs in bare+minimal+full
+                    try { await autoLoadGeoTectonic(); } catch (e) { log.warn('GeoTectonic autoload failed:', e.message); }
                 } else {
                     log.info('Auto-load disabled via ?autoload=none|false');
                 }
@@ -2118,6 +2126,11 @@
         }
 
         // ====================================================================
+        // GEO-TECTONIC RENDERER (ESRI Shapefile vector features)
+        // ====================================================================
+        const geoTectonicRenderer = new GeoTectonicRenderer();
+        APP.geoTectonicRenderer = geoTectonicRenderer;
+
         // S-111 SURFACE CURRENT RENDERER (extracted to S111Renderer.js — Phase 5 H8)
         // ====================================================================
         const s111Renderer = new S111Renderer(APP);
@@ -2594,6 +2607,110 @@
                 log.info(`S-104 auto-loaded: ${_s104Layers.length} layers`);
             } catch (e) { log.warn('S-104 autoload failed:', e.message, e); }
 
+            APP.loading.hide();
+        }
+
+        // ====================================================================
+        // AUTO-LOAD GEO-TECTONIC LAYERS (Mascle Mediterranean Map)
+        // ====================================================================
+
+        /**
+         * Layer categories for the Mascle geo-tectonic map.
+         * Each entry: [filename (without extension), outliner sub-group].
+         */
+        const MASCLE_LAYERS = {
+            'Tectonic (Active)': [
+                'TA_Failles_Normales', 'TA_Failles_Inverses',
+                'TA_Failles_Décrochantes', 'TA_Chevauchements',
+                'TA_Anticlinals', 'TA_Synclinals',
+            ],
+            'Tectonic (Tertiary)': [
+                'T_Failles_Normales', 'T_Failles_Inverses',
+                'T_Failles_Décrochantes', 'T_Chevauchements',
+                'T_Anticlinals', 'T_Synclinals',
+            ],
+            'Tectonic (Sub-surface)': [
+                'TS_Failles_Normales', 'TS_Failles_Inverses',
+                'TS_Failles_Décrochantes', 'TS_Chevauchements',
+                'TS_Anticlinals', 'TS_Synclinals',
+            ],
+            'Geological Domains': [
+                'Axe_accretion', 'Croute_Oceanique',
+                'Croute_Continentale_Amincie', 'Sel_Messinien',
+            ],
+            'Volcanism': [
+                'mud_volcanoes', 'Volcans_Arriere_Arc', 'Volcans_d_Extension',
+                'Diapirs_Saliferes', 'Sorties_Fluides', 'Brines',
+            ],
+            'Geohazards': [
+                'landslide_deposits', 'landslide_scart',
+            ],
+            'Seismicity': [
+                'Seismes_M4_M8_1974_2011', 'Seismes_M5_M9_74_2011',
+            ],
+            'Survey Data': [
+                'Canyons_Chenaux', 'Sens_Mouvement',
+                'dsdpsites', 'odpsites',
+            ],
+        };
+
+        async function autoLoadGeoTectonic() {
+            const BASE = 'data/Mascle/Sauvegarde SIG 20octobre2011/Bd_Geologique_2010/';
+            log.info('Auto-loading Mascle geo-tectonic layers...');
+            APP.loading.show('Loading Mascle Geo-Tectonic Map...');
+
+            // Add renderer to scene
+            geoTectonicRenderer.addToScene(APP.scene);
+            geoTectonicRenderer.setProjection(APP.currentProjection || 'planar');
+
+            // Push initial viewport so planar geometry builds correctly
+            if (viewportManager) {
+                const { scaleX, scaleZ, lonRange, latRange } = viewportManager.getSubRectDims();
+                const center = viewportManager.getStableGeoCenter();
+                geoTectonicRenderer.setViewport(
+                    center.lon - lonRange / 2, center.lon + lonRange / 2,
+                    center.lat - latRange / 2, center.lat + latRange / 2,
+                    new THREE.Vector3(scaleX, 1, scaleZ),
+                );
+            }
+
+            // Register top-level dataset in ProjectManager
+            const geoDatasetId = 'mascle-geotectonic';
+            const topDataset = new Dataset({
+                id: geoDatasetId,
+                name: 'CIESM Geosciences',
+                dataSpec: DataSpec.GEO_TECTONIC,
+                dataSource: { type: 'local', path: BASE },
+                dataMetadata: {
+                    group: 'CIESM Geosciences',
+                    description: 'Geological & Morpho-tectonic Map of the Mediterranean (Mascle & Mascle, CCGM 2012)',
+                    bounds: { lon: [-10, 42], lat: [25, 48] },
+                },
+            });
+            projectManager.addDataset(topDataset);
+            APP.geoTectonicDatasetId = geoDatasetId;
+
+            let loaded = 0;
+            const allLayerNames = Object.values(MASCLE_LAYERS).flat();
+            const total = allLayerNames.length;
+
+            for (const [category, names] of Object.entries(MASCLE_LAYERS)) {
+                for (const name of names) {
+                    try {
+                        APP.loading.update(`Geo-tectonic: ${name} (${loaded + 1}/${total})`);
+                        await geoTectonicRenderer.loadLayer(name, {
+                            shp: BASE + name + '.shp',
+                            dbf: BASE + name + '.dbf',
+                            prj: BASE + name + '.prj',
+                        });
+                        loaded++;
+                    } catch (e) {
+                        log.warn(`Geo-tectonic layer "${name}" failed:`, e.message);
+                    }
+                }
+            }
+
+            log.info(`Geo-tectonic: loaded ${loaded}/${total} layers`);
             APP.loading.hide();
         }
 
@@ -3837,6 +3954,9 @@
                         if (layer.sphereMesh) layer.sphereMesh.visible = vis && mode === 'spherical';
                     }
                 }
+
+                // Geo-tectonic vector layers: toggle planar/spherical groups
+                geoTectonicRenderer.setProjection(mode);
 
                 // TS Water Column: planar-only — hide all station meshes on spherical
                 for (const id in tsRenderer.stations) {
@@ -5595,6 +5715,12 @@
                 if (sosRenderer) {
                     sosRenderer.setVisible(visible);
                     log.info(`SOS stations visibility changed (${datasetId}):`, visible);
+                }
+
+                // Handle GEO_TECTONIC visibility (Mascle geo-tectonic map)
+                if (datasetId === APP.geoTectonicDatasetId && APP.geoTectonicRenderer) {
+                    APP.geoTectonicRenderer.setVisible(visible);
+                    log.info('Geo-tectonic visibility changed:', visible);
                 }
 
                 // Handle S-111 Surface Current visibility — for BOTH the

@@ -1,0 +1,1068 @@
+/**
+ * GeoTectonicRenderer.js — Renders vector geoscience features (faults, folds,
+ * volcanoes, seismicity, etc.) from ESRI Shapefiles over the GEBCO DEM.
+ *
+ * Built for Prof. Jean Mascle's Geological and Morpho-tectonic Map of the
+ * Mediterranean Domain (CCGM/CIESM, 2012, ~30 ArcGIS layers).
+ *
+ * Phase 2: FGDC geological symbology (tick marks, teeth, chevrons), earthquake
+ * magnitude/depth visualization, semi-transparent polygon fills.
+ *
+ * @license MIT
+ */
+
+import * as THREE from 'three';
+import { createLogger } from '../../utils/Logger.js';
+import { loadShapefile } from '../../data/loaders/ShapefileLoader.js';
+
+const log = createLogger('GeoTectonicRenderer');
+
+const DEG2RAD = Math.PI / 180;
+
+// ============================================================================
+// Decoration types — FGDC geological symbology
+// ============================================================================
+
+/** Decoration enum: what markers to place along fault/fold lines. */
+const DECOR = {
+    NONE: 0,
+    TICK: 1, // Normal faults: short perpendicular tick on downthrown side
+    TOOTH: 2, // Thrust/reverse: filled triangle (tooth) on overriding plate
+    HALF_ARROW: 3, // Strike-slip: half-arrow showing lateral sense
+    CHEVRON_OUT: 4, // Anticline: outward-pointing chevron (diverging from axis)
+    CHEVRON_IN: 5, // Syncline: inward-pointing chevron (converging to axis)
+    SPREAD: 6, // Accretion axis: spreading ridge double arrows
+};
+
+// ============================================================================
+// Layer style catalog — FGDC-inspired geoscience colors + decorations
+// ============================================================================
+
+const STYLE_CATALOG = {
+    // Active tectonic (TA_) — bold, high-contrast
+    TA_Failles_Normales: {
+        color: 0xff3333,
+        width: 1.5,
+        label: 'Normal Faults (Active)',
+        decor: DECOR.TICK,
+        decorSpacing: 0.35,
+    },
+    TA_Failles_Inverses: {
+        color: 0xff6600,
+        width: 1.5,
+        label: 'Reverse Faults (Active)',
+        decor: DECOR.TOOTH,
+        decorSpacing: 0.4,
+    },
+    TA_Failles_Decrochantes: {
+        color: 0xff0066,
+        width: 1.5,
+        label: 'Strike-Slip Faults (Active)',
+        decor: DECOR.HALF_ARROW,
+        decorSpacing: 0.4,
+    },
+    TA_Chevauchements: {
+        color: 0xff9900,
+        width: 2.0,
+        label: 'Thrust Faults (Active)',
+        decor: DECOR.TOOTH,
+        decorSpacing: 0.3,
+    },
+    TA_Anticlinals: {
+        color: 0x33cc66,
+        width: 1.5,
+        label: 'Anticlines (Active)',
+        decor: DECOR.CHEVRON_OUT,
+        decorSpacing: 0.5,
+    },
+    TA_Synclinals: {
+        color: 0x00cc99,
+        width: 1.5,
+        label: 'Synclines (Active)',
+        decor: DECOR.CHEVRON_IN,
+        decorSpacing: 0.5,
+    },
+    // Tertiary (T_)
+    T_Failles_Normales: {
+        color: 0xcc6644,
+        width: 1.0,
+        label: 'Normal Faults (Tertiary)',
+        decor: DECOR.TICK,
+        decorSpacing: 0.5,
+    },
+    T_Failles_Inverses: {
+        color: 0xcc8833,
+        width: 1.0,
+        label: 'Reverse Faults (Tertiary)',
+        decor: DECOR.TOOTH,
+        decorSpacing: 0.5,
+    },
+    T_Failles_Decrochantes: {
+        color: 0xbb5566,
+        width: 1.0,
+        label: 'Strike-Slip Faults (Tertiary)',
+        decor: DECOR.HALF_ARROW,
+        decorSpacing: 0.5,
+    },
+    T_Chevauchements: {
+        color: 0xcc7722,
+        width: 1.5,
+        label: 'Thrust Faults (Tertiary)',
+        decor: DECOR.TOOTH,
+        decorSpacing: 0.4,
+    },
+    T_Anticlinals: {
+        color: 0x669944,
+        width: 1.0,
+        label: 'Anticlines (Tertiary)',
+        decor: DECOR.CHEVRON_OUT,
+        decorSpacing: 0.6,
+    },
+    T_Synclinals: {
+        color: 0x448866,
+        width: 1.0,
+        label: 'Synclines (Tertiary)',
+        decor: DECOR.CHEVRON_IN,
+        decorSpacing: 0.6,
+    },
+    // Sub-surface (TS_)
+    TS_Failles_Normales: {
+        color: 0x5588cc,
+        width: 1.0,
+        label: 'Normal Faults (Sub-surface)',
+        decor: DECOR.TICK,
+        decorSpacing: 0.5,
+    },
+    TS_Failles_Inverses: {
+        color: 0x6699bb,
+        width: 1.0,
+        label: 'Reverse Faults (Sub-surface)',
+        decor: DECOR.TOOTH,
+        decorSpacing: 0.5,
+    },
+    TS_Failles_Decrochantes: {
+        color: 0x5577aa,
+        width: 1.0,
+        label: 'Strike-Slip Faults (Sub-surface)',
+        decor: DECOR.HALF_ARROW,
+        decorSpacing: 0.5,
+    },
+    TS_Chevauchements: {
+        color: 0x4488cc,
+        width: 1.5,
+        label: 'Thrust Faults (Sub-surface)',
+        decor: DECOR.TOOTH,
+        decorSpacing: 0.4,
+    },
+    TS_Anticlinals: {
+        color: 0x44aa88,
+        width: 1.0,
+        label: 'Anticlines (Sub-surface)',
+        decor: DECOR.CHEVRON_OUT,
+        decorSpacing: 0.6,
+    },
+    TS_Synclinals: {
+        color: 0x339977,
+        width: 1.0,
+        label: 'Synclines (Sub-surface)',
+        decor: DECOR.CHEVRON_IN,
+        decorSpacing: 0.6,
+    },
+    // Geological domains
+    Axe_accretion: { color: 0xff4444, width: 2.0, label: 'Accretion Axes', decor: DECOR.SPREAD, decorSpacing: 0.4 },
+    Croute_Oceanique: { color: 0x336699, width: 1.0, label: 'Oceanic Crust', fill: 0x2244667, fillOpacity: 0.18 },
+    Croute_Continentale_Amincie: {
+        color: 0x997744,
+        width: 1.0,
+        label: 'Thinned Continental Crust',
+        fill: 0x665533,
+        fillOpacity: 0.15,
+    },
+    Sel_Messinien: { color: 0xddaa55, width: 1.0, label: 'Messinian Salt', fill: 0xbbaa44, fillOpacity: 0.15 },
+    Sel_MessinienCopy: {
+        color: 0xddaa55,
+        width: 1.0,
+        label: 'Messinian Salt (copy)',
+        fill: 0xbbaa44,
+        fillOpacity: 0.15,
+    },
+    // Volcanism
+    mud_volcanoes: { color: 0xcc44cc, pointSize: 3.0, label: 'Mud Volcanoes' },
+    Volcans_Arriere_Arc: {
+        color: 0xee2222,
+        pointSize: 5.0,
+        label: 'Back-Arc Volcanoes',
+        fill: 0xcc2222,
+        fillOpacity: 0.25,
+    },
+    Volcans_d_Extension: {
+        color: 0xff5500,
+        pointSize: 5.0,
+        label: 'Extension Volcanoes',
+        fill: 0xdd4400,
+        fillOpacity: 0.25,
+    },
+    Diapirs_Saliferes: { color: 0xeeaa33, pointSize: 2.5, label: 'Salt Diapirs' },
+    Sorties_Fluides: { color: 0x33aadd, pointSize: 2.5, label: 'Fluid Seeps' },
+    Brines: { color: 0x00dddd, pointSize: 4.0, label: 'Brine Pools', fill: 0x00aaaa, fillOpacity: 0.25 },
+    // Geohazards
+    landslide_deposits: { color: 0xbb8844, width: 1.0, label: 'Landslide Deposits', fill: 0x996633, fillOpacity: 0.15 },
+    landslide_scart: { color: 0x996633, width: 1.5, label: 'Landslide Scarps' },
+    // Seismicity — special: magnitude→size, depth→color
+    Seismes_M4_M8_1974_2011: { color: 0xffcc00, pointSize: 2.0, label: 'Earthquakes M4-M8', seismicity: true },
+    Seismes_M5_M9_74_2011: { color: 0xff4400, pointSize: 4.0, label: 'Earthquakes M5-M9', seismicity: true },
+    // Survey data
+    Nav_total: { color: 0x555577, width: 0.5, label: 'Survey Navigation' },
+    PRISMED1: { color: 0x7777aa, width: 0.8, label: 'PRISMED1 Profiles' },
+    MULTITRACES: { color: 0x7777aa, width: 0.8, label: 'Multi-Trace Profiles' },
+    gebco_traits_cotes: { color: 0x888888, width: 0.5, label: 'GEBCO Coastlines' },
+    Canyons_Chenaux: { color: 0x4488aa, width: 1.0, label: 'Canyons & Channels' },
+    Sens_Mouvement: { color: 0xdd6666, width: 1.5, label: 'Movement Direction' },
+    // Drill sites
+    dsdpsites: { color: 0xaaaacc, pointSize: 3.0, label: 'DSDP Sites' },
+    odpsites: { color: 0xaaccaa, pointSize: 3.0, label: 'ODP Sites' },
+    Forages_ODP: { color: 0xaaccaa, pointSize: 3.0, label: 'ODP Drill Sites' },
+};
+
+const DEFAULT_LINE_STYLE = { color: 0xaaaaaa, width: 1.0, label: null };
+const DEFAULT_POINT_STYLE = { color: 0xcccccc, pointSize: 3.0, label: null };
+
+const PLANAR_Y = 0.2515;
+const PLANAR_Y_FILL = 0.2514; // fills sit just below outlines
+const SPHERE_R = 1.012;
+const SPHERE_R_FILL = 1.0118;
+
+// Seismicity depth→color ramp: shallow(red) → mid(yellow) → deep(blue)
+const DEPTH_COLORS = [
+    [0, 1.0, 0.2, 0.2], // 0 km — bright red
+    [15, 1.0, 0.6, 0.1], // 15 km — orange
+    [33, 1.0, 1.0, 0.2], // 33 km — yellow
+    [70, 0.4, 1.0, 0.3], // 70 km — green
+    [150, 0.2, 0.6, 1.0], // 150 km — blue
+    [300, 0.4, 0.2, 0.9], // 300 km — purple
+    [700, 0.6, 0.3, 0.6], // 700 km — dim magenta
+];
+
+function _depthToColor(depthKm) {
+    const d = Math.max(0, depthKm || 0);
+    for (let i = DEPTH_COLORS.length - 1; i >= 0; i--) {
+        if (d >= DEPTH_COLORS[i][0]) {
+            const lo = DEPTH_COLORS[i];
+            const hi = DEPTH_COLORS[i + 1] || lo;
+            if (lo === hi) return [lo[1], lo[2], lo[3]];
+            const t = Math.min(1, (d - lo[0]) / (hi[0] - lo[0]));
+            return [lo[1] + (hi[1] - lo[1]) * t, lo[2] + (hi[2] - lo[2]) * t, lo[3] + (hi[3] - lo[3]) * t];
+        }
+    }
+    return [1, 0.2, 0.2];
+}
+
+function _magnitudeToSize(mag) {
+    return Math.max(1.5, (mag - 3) * 2.0);
+}
+
+// ============================================================================
+// Decoration geometry generators (FGDC symbology)
+// ============================================================================
+
+/**
+ * Walk a polyline (array of [lon,lat]) and emit decoration vertices at
+ * regular intervals. Returns an array of line-segment vertex pairs
+ * (flat [x1,y1,z1, x2,y2,z2, ...]) for the decoration markers.
+ *
+ * @param {Array} coords - [[lon,lat], ...]
+ * @param {number} decorType - DECOR enum
+ * @param {number} spacing - degrees between decorations
+ * @param {Function} lonToX
+ * @param {Function} latToZ
+ * @param {number} y - planar Y
+ * @returns {number[]} flat vertex array for LineSegments
+ */
+function _buildDecorPlanar(coords, decorType, spacing, lonToX, latToZ, y) {
+    if (decorType === DECOR.NONE || coords.length < 2) return [];
+    const verts = [];
+    let accumDist = spacing * 0.5; // start half-spacing in
+
+    for (let i = 0; i < coords.length - 1; i++) {
+        const [lon0, lat0] = coords[i];
+        const [lon1, lat1] = coords[i + 1];
+        const dx = lon1 - lon0;
+        const dy = lat1 - lat0;
+        const segLen = Math.sqrt(dx * dx + dy * dy);
+        if (segLen < 1e-8) continue;
+
+        // Unit tangent and perpendicular (left-hand normal in lon/lat space)
+        const tx = dx / segLen,
+            ty = dy / segLen;
+        const nx = -ty,
+            ny = tx; // perpendicular (left of travel direction)
+
+        let pos = accumDist;
+        while (pos < segLen) {
+            const frac = pos / segLen;
+            const clon = lon0 + dx * frac;
+            const clat = lat0 + dy * frac;
+            const cx = lonToX(clon);
+            const cz = latToZ(clat);
+
+            // Scale factor: decoration size in degrees → scene units
+            const s = 0.12; // decoration arm length in degrees
+
+            const sx = lonToX(clon + nx * s) - cx;
+            const sz = latToZ(clat + ny * s) - cz;
+            const stx = lonToX(clon + tx * s * 0.6) - cx;
+            const stz = latToZ(clat + ty * s * 0.6) - cz;
+
+            switch (decorType) {
+                case DECOR.TICK:
+                    // Short perpendicular line on left side
+                    verts.push(cx, y, cz, cx + sx, y, cz + sz);
+                    break;
+
+                case DECOR.TOOTH:
+                    // Small triangle: base at line, tip perpendicular
+                    verts.push(cx - stx * 0.5, y, cz - stz * 0.5, cx + sx, y, cz + sz);
+                    verts.push(cx + sx, y, cz + sz, cx + stx * 0.5, y, cz + stz * 0.5);
+                    verts.push(cx + stx * 0.5, y, cz + stz * 0.5, cx - stx * 0.5, y, cz - stz * 0.5);
+                    break;
+
+                case DECOR.HALF_ARROW:
+                    // Half-arrow along tangent direction
+                    verts.push(cx, y, cz, cx + stx + sx * 0.4, y, cz + stz + sz * 0.4);
+                    verts.push(cx, y, cz, cx + stx - sx * 0.4, y, cz + stz - sz * 0.4);
+                    break;
+
+                case DECOR.CHEVRON_OUT:
+                    // Outward-pointing V (anticline): two arms diverging from axis
+                    verts.push(cx, y, cz, cx + stx * 0.7 + sx * 0.5, y, cz + stz * 0.7 + sz * 0.5);
+                    verts.push(cx, y, cz, cx + stx * 0.7 - sx * 0.5, y, cz + stz * 0.7 - sz * 0.5);
+                    break;
+
+                case DECOR.CHEVRON_IN:
+                    // Inward-pointing V (syncline): two arms converging
+                    verts.push(
+                        cx + stx * 0.7 + sx * 0.5,
+                        y,
+                        cz + stz * 0.7 + sz * 0.5,
+                        cx + stx * 1.2,
+                        y,
+                        cz + stz * 1.2
+                    );
+                    verts.push(
+                        cx + stx * 0.7 - sx * 0.5,
+                        y,
+                        cz + stz * 0.7 - sz * 0.5,
+                        cx + stx * 1.2,
+                        y,
+                        cz + stz * 1.2
+                    );
+                    break;
+
+                case DECOR.SPREAD:
+                    // Spreading ridge: double outward arrows
+                    verts.push(cx, y, cz, cx + sx * 0.8, y, cz + sz * 0.8);
+                    verts.push(cx, y, cz, cx - sx * 0.8, y, cz - sz * 0.8);
+                    // Arrowheads
+                    verts.push(
+                        cx + sx * 0.8,
+                        y,
+                        cz + sz * 0.8,
+                        cx + sx * 0.5 + stx * 0.3,
+                        y,
+                        cz + sz * 0.5 + stz * 0.3
+                    );
+                    verts.push(
+                        cx + sx * 0.8,
+                        y,
+                        cz + sz * 0.8,
+                        cx + sx * 0.5 - stx * 0.3,
+                        y,
+                        cz + sz * 0.5 - stz * 0.3
+                    );
+                    break;
+            }
+
+            pos += spacing;
+        }
+        accumDist = pos - segLen; // carry remainder to next segment
+    }
+    return verts;
+}
+
+/** Same for spherical projection. */
+function _buildDecorSpherical(coords, decorType, spacing, R, y_unused) {
+    if (decorType === DECOR.NONE || coords.length < 2) return [];
+    const verts = [];
+    let accumDist = spacing * 0.5;
+
+    const toS = (lon, lat) => {
+        const phi = lat * DEG2RAD,
+            theta = lon * DEG2RAD;
+        return [R * Math.cos(phi) * Math.sin(theta), R * Math.sin(phi), R * Math.cos(phi) * Math.cos(theta)];
+    };
+
+    for (let i = 0; i < coords.length - 1; i++) {
+        const [lon0, lat0] = coords[i];
+        const [lon1, lat1] = coords[i + 1];
+        const dx = lon1 - lon0,
+            dy = lat1 - lat0;
+        const segLen = Math.sqrt(dx * dx + dy * dy);
+        if (segLen < 1e-8) continue;
+
+        const tx = dx / segLen,
+            ty = dy / segLen;
+        const nx = -ty,
+            ny = tx;
+        let pos = accumDist;
+
+        while (pos < segLen) {
+            const frac = pos / segLen;
+            const clon = lon0 + dx * frac;
+            const clat = lat0 + dy * frac;
+            const s = 0.12;
+            const [cx, cy, cz] = toS(clon, clat);
+
+            // Generate decoration endpoints in lon/lat, then project
+            const emit = (dlon, dlat) => toS(clon + dlon, clat + dlat);
+
+            switch (decorType) {
+                case DECOR.TICK: {
+                    const [ex, ey, ez] = emit(nx * s, ny * s);
+                    verts.push(cx, cy, cz, ex, ey, ez);
+                    break;
+                }
+                case DECOR.TOOTH: {
+                    const [t1x, t1y, t1z] = emit(-tx * s * 0.3, -ty * s * 0.3);
+                    const [t2x, t2y, t2z] = emit(nx * s, ny * s);
+                    const [t3x, t3y, t3z] = emit(tx * s * 0.3, ty * s * 0.3);
+                    verts.push(t1x, t1y, t1z, t2x, t2y, t2z);
+                    verts.push(t2x, t2y, t2z, t3x, t3y, t3z);
+                    verts.push(t3x, t3y, t3z, t1x, t1y, t1z);
+                    break;
+                }
+                case DECOR.HALF_ARROW: {
+                    const [a1x, a1y, a1z] = emit(tx * s * 0.6 + nx * s * 0.4, ty * s * 0.6 + ny * s * 0.4);
+                    const [a2x, a2y, a2z] = emit(tx * s * 0.6 - nx * s * 0.4, ty * s * 0.6 - ny * s * 0.4);
+                    verts.push(cx, cy, cz, a1x, a1y, a1z);
+                    verts.push(cx, cy, cz, a2x, a2y, a2z);
+                    break;
+                }
+                case DECOR.CHEVRON_OUT: {
+                    const [v1x, v1y, v1z] = emit(tx * s * 0.5 + nx * s * 0.4, ty * s * 0.5 + ny * s * 0.4);
+                    const [v2x, v2y, v2z] = emit(tx * s * 0.5 - nx * s * 0.4, ty * s * 0.5 - ny * s * 0.4);
+                    verts.push(cx, cy, cz, v1x, v1y, v1z);
+                    verts.push(cx, cy, cz, v2x, v2y, v2z);
+                    break;
+                }
+                case DECOR.CHEVRON_IN: {
+                    const [v1x, v1y, v1z] = emit(tx * s * 0.5 + nx * s * 0.4, ty * s * 0.5 + ny * s * 0.4);
+                    const [v2x, v2y, v2z] = emit(tx * s * 0.5 - nx * s * 0.4, ty * s * 0.5 - ny * s * 0.4);
+                    const [tip] = [emit(tx * s * 0.9, ty * s * 0.9)];
+                    verts.push(v1x, v1y, v1z, tip[0], tip[1], tip[2]);
+                    verts.push(v2x, v2y, v2z, tip[0], tip[1], tip[2]);
+                    break;
+                }
+                case DECOR.SPREAD: {
+                    const [e1x, e1y, e1z] = emit(nx * s * 0.8, ny * s * 0.8);
+                    const [e2x, e2y, e2z] = emit(-nx * s * 0.8, -ny * s * 0.8);
+                    verts.push(cx, cy, cz, e1x, e1y, e1z);
+                    verts.push(cx, cy, cz, e2x, e2y, e2z);
+                    break;
+                }
+            }
+            pos += spacing;
+        }
+        accumDist = pos - segLen;
+    }
+    return verts;
+}
+
+// ============================================================================
+// Polygon fill triangulation (earcut via THREE.ShapeUtils)
+// ============================================================================
+
+function _triangulatePlanar(ring, lonToX, latToZ) {
+    if (ring.length < 3) return null;
+    const shape = new THREE.Shape();
+    shape.moveTo(lonToX(ring[0][0]), latToZ(ring[0][1]));
+    for (let i = 1; i < ring.length; i++) {
+        shape.lineTo(lonToX(ring[i][0]), latToZ(ring[i][1]));
+    }
+    try {
+        const geom = new THREE.ShapeGeometry(shape);
+        // ShapeGeometry is in XY; we need XZ. Swap Y→Z, set Y=PLANAR_Y_FILL
+        const pos = geom.attributes.position.array;
+        for (let i = 0; i < pos.length; i += 3) {
+            const x = pos[i],
+                yVal = pos[i + 1];
+            pos[i] = x;
+            pos[i + 1] = PLANAR_Y_FILL;
+            pos[i + 2] = yVal;
+        }
+        geom.attributes.position.needsUpdate = true;
+        geom.computeVertexNormals();
+        return geom;
+    } catch {
+        return null;
+    }
+}
+
+// ============================================================================
+// Renderer
+// ============================================================================
+
+export class GeoTectonicRenderer {
+    constructor() {
+        this.layers = new Map();
+        this.groupPlanar = new THREE.Group();
+        this.groupPlanar.name = 'geotectonic-planar';
+        this.groupSpherical = new THREE.Group();
+        this.groupSpherical.name = 'geotectonic-spherical';
+        this._projection = 'planar';
+        this._visible = true;
+        this._viewport = null;
+        this._meshScale = new THREE.Vector3(1, 1, 1);
+    }
+
+    addToScene(scene) {
+        scene.add(this.groupPlanar);
+        scene.add(this.groupSpherical);
+        this._updateGroupVisibility();
+    }
+
+    setProjection(mode) {
+        this._projection = mode;
+        this._updateGroupVisibility();
+    }
+
+    setVisible(visible) {
+        this._visible = visible;
+        this._updateGroupVisibility();
+    }
+
+    setViewport(lonMin, lonMax, latMin, latMax, meshScale) {
+        this._viewport = { lonMin, lonMax, latMin, latMax };
+        if (meshScale) this._meshScale.copy(meshScale);
+        this._rebuildAllPlanar();
+    }
+
+    setMeshScale(scale) {
+        this._meshScale.copy(scale);
+    }
+
+    _updateGroupVisibility() {
+        this.groupPlanar.visible = this._visible && this._projection === 'planar';
+        this.groupSpherical.visible = this._visible && this._projection === 'spherical';
+    }
+
+    // ========================================================================
+    // Layer management
+    // ========================================================================
+
+    async loadLayer(name, files) {
+        const data = await loadShapefile({ ...files, name });
+        const styleKey = _normalizeStyleKey(name);
+        const style = STYLE_CATALOG[styleKey]
+            ? { ...STYLE_CATALOG[styleKey] }
+            : data.geomType.includes('Point')
+              ? { ...DEFAULT_POINT_STYLE }
+              : { ...DEFAULT_LINE_STYLE };
+        if (!style.label) style.label = name;
+
+        const layer = {
+            name,
+            data,
+            style,
+            visible: true,
+            meshLines: null,
+            meshPoints: null,
+            meshFill: null,
+            meshDecor: null,
+            sphereLines: null,
+            spherePoints: null,
+            sphereFill: null,
+            sphereDecor: null,
+        };
+        this.layers.set(name, layer);
+        this._buildLayerPlanar(layer);
+        this._buildLayerSpherical(layer);
+        log.info(`Layer "${name}": ${data.features.length} features, geom=${data.geomType}`);
+        return layer;
+    }
+
+    setLayerVisible(name, visible) {
+        const layer = this.layers.get(name);
+        if (!layer) return;
+        layer.visible = visible;
+        const meshes = [
+            'meshLines',
+            'meshPoints',
+            'meshFill',
+            'meshDecor',
+            'sphereLines',
+            'spherePoints',
+            'sphereFill',
+            'sphereDecor',
+        ];
+        for (const k of meshes) {
+            if (layer[k]) layer[k].visible = visible;
+        }
+    }
+
+    getLayerNames() {
+        return [...this.layers.keys()];
+    }
+
+    getRaycastTargets() {
+        const targets = [];
+        const pfx = this._projection === 'planar' ? 'mesh' : 'sphere';
+        for (const layer of this.layers.values()) {
+            if (!layer.visible) continue;
+            const lines = layer[pfx + 'Lines'];
+            const points = layer[pfx + 'Points'];
+            if (lines) targets.push({ mesh: lines, layer });
+            if (points) targets.push({ mesh: points, layer });
+        }
+        return targets;
+    }
+
+    // ========================================================================
+    // Planar geometry
+    // ========================================================================
+
+    _rebuildAllPlanar() {
+        for (const layer of this.layers.values()) this._buildLayerPlanar(layer);
+    }
+
+    _buildLayerPlanar(layer) {
+        const vp = this._viewport;
+        if (!vp) return;
+
+        // Dispose old planar meshes
+        for (const k of ['meshLines', 'meshPoints', 'meshFill', 'meshDecor']) {
+            _disposeMesh(layer[k], this.groupPlanar);
+            layer[k] = null;
+        }
+
+        const features = layer.data.features;
+        const style = layer.style;
+        const scaleX = this._meshScale.x,
+            scaleZ = this._meshScale.z;
+        const lonRange = vp.lonMax - vp.lonMin,
+            latRange = vp.latMax - vp.latMin;
+        const lonToX = (lon) => ((lon - vp.lonMin) / lonRange - 0.5) * scaleX;
+        const latToZ = (lat) => ((vp.latMax - lat) / latRange - 0.5) * scaleZ;
+
+        const lineVerts = [],
+            pointVerts = [],
+            pointColors = [],
+            pointSizes = [];
+        const pointData = [],
+            lineData = [];
+        const decorVerts = [];
+        const fillGeoms = [];
+        const isSeismicity = !!style.seismicity;
+        const hasFill = style.fill != null;
+        const decorType = style.decor || DECOR.NONE;
+        const decorSpacing = style.decorSpacing || 0.5;
+
+        for (let fi = 0; fi < features.length; fi++) {
+            const f = features[fi];
+            const g = f.geometry;
+            if (!g) continue;
+
+            if (g.type === 'Point' || g.type === 'MultiPoint') {
+                const pts = g.type === 'Point' ? [g.coordinates] : g.coordinates;
+                for (const coord of pts) {
+                    pointVerts.push(lonToX(coord[0]), PLANAR_Y, latToZ(coord[1]));
+                    pointData.push(fi);
+                    if (isSeismicity) {
+                        const depth = coord[2] || f.properties?.Depth || 0;
+                        const mag = f.properties?.Magnitude || 4;
+                        const [r, gg, b] = _depthToColor(depth);
+                        pointColors.push(r, gg, b);
+                        pointSizes.push(_magnitudeToSize(mag));
+                    }
+                }
+            } else {
+                // Lines or polygons — extract coordinate arrays
+                let coordSets;
+                if (g.type === 'LineString') coordSets = [g.coordinates];
+                else if (g.type === 'MultiLineString') coordSets = g.coordinates;
+                else if (g.type === 'Polygon') coordSets = g.coordinates;
+                else continue;
+
+                for (const coords of coordSets) {
+                    for (let i = 0; i < coords.length - 1; i++) {
+                        lineVerts.push(
+                            lonToX(coords[i][0]),
+                            PLANAR_Y,
+                            latToZ(coords[i][1]),
+                            lonToX(coords[i + 1][0]),
+                            PLANAR_Y,
+                            latToZ(coords[i + 1][1])
+                        );
+                        lineData.push(fi);
+                    }
+
+                    // Decorations along polylines
+                    if (decorType !== DECOR.NONE) {
+                        const dv = _buildDecorPlanar(coords, decorType, decorSpacing, lonToX, latToZ, PLANAR_Y);
+                        for (let j = 0; j < dv.length; j++) decorVerts.push(dv[j]);
+                    }
+
+                    // Polygon fills
+                    if (hasFill && g.type === 'Polygon') {
+                        const tg = _triangulatePlanar(coords, lonToX, latToZ);
+                        if (tg) fillGeoms.push(tg);
+                    }
+                }
+            }
+        }
+
+        // Line mesh
+        if (lineVerts.length > 0) {
+            const geom = new THREE.BufferGeometry();
+            geom.setAttribute('position', new THREE.Float32BufferAttribute(lineVerts, 3));
+            const mat = new THREE.LineBasicMaterial({
+                color: style.color || 0xaaaaaa,
+                transparent: true,
+                opacity: 0.9,
+                depthTest: true,
+                depthWrite: false,
+            });
+            const mesh = new THREE.LineSegments(geom, mat);
+            mesh.renderOrder = 100;
+            mesh.userData = { layerName: layer.name, featureIndices: lineData, type: 'lines' };
+            mesh.frustumCulled = false;
+            mesh.visible = layer.visible;
+            layer.meshLines = mesh;
+            this.groupPlanar.add(mesh);
+        }
+
+        // Decoration mesh (same color, rendered on top of base lines)
+        if (decorVerts.length > 0) {
+            const geom = new THREE.BufferGeometry();
+            geom.setAttribute('position', new THREE.Float32BufferAttribute(decorVerts, 3));
+            const mat = new THREE.LineBasicMaterial({
+                color: style.color || 0xaaaaaa,
+                transparent: true,
+                opacity: 0.95,
+                depthTest: true,
+                depthWrite: false,
+            });
+            const mesh = new THREE.LineSegments(geom, mat);
+            mesh.renderOrder = 102;
+            mesh.frustumCulled = false;
+            mesh.visible = layer.visible;
+            layer.meshDecor = mesh;
+            this.groupPlanar.add(mesh);
+        }
+
+        // Point mesh — with per-vertex color/size for seismicity
+        if (pointVerts.length > 0) {
+            const geom = new THREE.BufferGeometry();
+            geom.setAttribute('position', new THREE.Float32BufferAttribute(pointVerts, 3));
+
+            let mat;
+            if (isSeismicity && pointColors.length > 0) {
+                geom.setAttribute('color', new THREE.Float32BufferAttribute(pointColors, 3));
+                // Per-point size via custom attribute (PointsMaterial only supports uniform size,
+                // so we use the average magnitude size as uniform and encode color per-vertex)
+                const avgSize = pointSizes.reduce((a, b) => a + b, 0) / pointSizes.length;
+                mat = new THREE.PointsMaterial({
+                    vertexColors: true,
+                    size: avgSize,
+                    sizeAttenuation: false,
+                    transparent: true,
+                    opacity: 0.85,
+                    depthTest: true,
+                    depthWrite: false,
+                });
+            } else {
+                mat = new THREE.PointsMaterial({
+                    color: style.color || 0xcccccc,
+                    size: style.pointSize || 3.0,
+                    sizeAttenuation: false,
+                    transparent: true,
+                    opacity: 0.9,
+                    depthTest: true,
+                    depthWrite: false,
+                });
+            }
+
+            const mesh = new THREE.Points(geom, mat);
+            mesh.renderOrder = 101;
+            mesh.userData = { layerName: layer.name, featureIndices: pointData, type: 'points' };
+            mesh.frustumCulled = false;
+            mesh.visible = layer.visible;
+            layer.meshPoints = mesh;
+            this.groupPlanar.add(mesh);
+        }
+
+        // Polygon fill mesh
+        if (fillGeoms.length > 0) {
+            const merged = _mergeGeometries(fillGeoms);
+            if (merged) {
+                const mat = new THREE.MeshBasicMaterial({
+                    color: style.fill,
+                    transparent: true,
+                    opacity: style.fillOpacity || 0.2,
+                    side: THREE.DoubleSide,
+                    depthTest: true,
+                    depthWrite: false,
+                });
+                const mesh = new THREE.Mesh(merged, mat);
+                mesh.renderOrder = 99;
+                mesh.frustumCulled = false;
+                mesh.visible = layer.visible;
+                layer.meshFill = mesh;
+                this.groupPlanar.add(mesh);
+            }
+        }
+    }
+
+    // ========================================================================
+    // Spherical geometry
+    // ========================================================================
+
+    _buildLayerSpherical(layer) {
+        for (const k of ['sphereLines', 'spherePoints', 'sphereFill', 'sphereDecor']) {
+            _disposeMesh(layer[k], this.groupSpherical);
+            layer[k] = null;
+        }
+
+        const features = layer.data.features;
+        const style = layer.style;
+        const isSeismicity = !!style.seismicity;
+        const decorType = style.decor || DECOR.NONE;
+        const decorSpacing = style.decorSpacing || 0.5;
+
+        const lineVerts = [],
+            pointVerts = [],
+            pointColors = [],
+            pointSizes = [];
+        const pointData = [],
+            lineData = [],
+            decorVerts = [];
+
+        const toSphere = (lon, lat, R) => {
+            const phi = lat * DEG2RAD,
+                theta = lon * DEG2RAD;
+            return [R * Math.cos(phi) * Math.sin(theta), R * Math.sin(phi), R * Math.cos(phi) * Math.cos(theta)];
+        };
+
+        for (let fi = 0; fi < features.length; fi++) {
+            const f = features[fi];
+            const g = f.geometry;
+            if (!g) continue;
+
+            if (g.type === 'Point' || g.type === 'MultiPoint') {
+                const pts = g.type === 'Point' ? [g.coordinates] : g.coordinates;
+                for (const coord of pts) {
+                    const [x, y, z] = toSphere(coord[0], coord[1], SPHERE_R);
+                    pointVerts.push(x, y, z);
+                    pointData.push(fi);
+                    if (isSeismicity) {
+                        const depth = coord[2] || f.properties?.Depth || 0;
+                        const mag = f.properties?.Magnitude || 4;
+                        const [r, gg, b] = _depthToColor(depth);
+                        pointColors.push(r, gg, b);
+                        pointSizes.push(_magnitudeToSize(mag));
+                    }
+                }
+            } else {
+                let coordSets;
+                if (g.type === 'LineString') coordSets = [g.coordinates];
+                else if (g.type === 'MultiLineString') coordSets = g.coordinates;
+                else if (g.type === 'Polygon') coordSets = g.coordinates;
+                else continue;
+
+                for (const coords of coordSets) {
+                    for (let i = 0; i < coords.length - 1; i++) {
+                        const [x1, y1, z1] = toSphere(coords[i][0], coords[i][1], SPHERE_R);
+                        const [x2, y2, z2] = toSphere(coords[i + 1][0], coords[i + 1][1], SPHERE_R);
+                        lineVerts.push(x1, y1, z1, x2, y2, z2);
+                        lineData.push(fi);
+                    }
+
+                    if (decorType !== DECOR.NONE) {
+                        const dv = _buildDecorSpherical(coords, decorType, decorSpacing, SPHERE_R);
+                        for (let j = 0; j < dv.length; j++) decorVerts.push(dv[j]);
+                    }
+                }
+            }
+        }
+
+        if (lineVerts.length > 0) {
+            const geom = new THREE.BufferGeometry();
+            geom.setAttribute('position', new THREE.Float32BufferAttribute(lineVerts, 3));
+            const mesh = new THREE.LineSegments(
+                geom,
+                new THREE.LineBasicMaterial({
+                    color: style.color || 0xaaaaaa,
+                    transparent: true,
+                    opacity: 0.85,
+                    depthTest: true,
+                    depthWrite: false,
+                })
+            );
+            mesh.renderOrder = 100;
+            mesh.userData = { layerName: layer.name, featureIndices: lineData, type: 'lines' };
+            mesh.frustumCulled = false;
+            mesh.visible = layer.visible;
+            layer.sphereLines = mesh;
+            this.groupSpherical.add(mesh);
+        }
+
+        if (decorVerts.length > 0) {
+            const geom = new THREE.BufferGeometry();
+            geom.setAttribute('position', new THREE.Float32BufferAttribute(decorVerts, 3));
+            const mesh = new THREE.LineSegments(
+                geom,
+                new THREE.LineBasicMaterial({
+                    color: style.color || 0xaaaaaa,
+                    transparent: true,
+                    opacity: 0.9,
+                    depthTest: true,
+                    depthWrite: false,
+                })
+            );
+            mesh.renderOrder = 102;
+            mesh.frustumCulled = false;
+            mesh.visible = layer.visible;
+            layer.sphereDecor = mesh;
+            this.groupSpherical.add(mesh);
+        }
+
+        if (pointVerts.length > 0) {
+            const geom = new THREE.BufferGeometry();
+            geom.setAttribute('position', new THREE.Float32BufferAttribute(pointVerts, 3));
+            let mat;
+            if (isSeismicity && pointColors.length > 0) {
+                geom.setAttribute('color', new THREE.Float32BufferAttribute(pointColors, 3));
+                const avgSize = pointSizes.reduce((a, b) => a + b, 0) / pointSizes.length;
+                mat = new THREE.PointsMaterial({
+                    vertexColors: true,
+                    size: avgSize,
+                    sizeAttenuation: false,
+                    transparent: true,
+                    opacity: 0.85,
+                    depthTest: true,
+                    depthWrite: false,
+                });
+            } else {
+                mat = new THREE.PointsMaterial({
+                    color: style.color || 0xcccccc,
+                    size: style.pointSize || 3.0,
+                    sizeAttenuation: false,
+                    transparent: true,
+                    opacity: 0.85,
+                    depthTest: true,
+                    depthWrite: false,
+                });
+            }
+            const mesh = new THREE.Points(geom, mat);
+            mesh.renderOrder = 101;
+            mesh.userData = { layerName: layer.name, featureIndices: pointData, type: 'points' };
+            mesh.frustumCulled = false;
+            mesh.visible = layer.visible;
+            layer.spherePoints = mesh;
+            this.groupSpherical.add(mesh);
+        }
+    }
+
+    // ========================================================================
+    // Tooltip
+    // ========================================================================
+
+    resolveHit(hit) {
+        const ud = hit.object?.userData;
+        if (!ud || !ud.layerName) return null;
+        const layer = this.layers.get(ud.layerName);
+        if (!layer) return null;
+
+        let featureIndex;
+        if (ud.type === 'points') {
+            featureIndex = ud.featureIndices[hit.index];
+        } else if (ud.type === 'lines') {
+            const segIdx = Math.floor(hit.index / 2);
+            featureIndex = ud.featureIndices[segIdx];
+        }
+        if (featureIndex == null) return null;
+        return { layer, feature: layer.data.features[featureIndex], featureIndex, style: layer.style };
+    }
+
+    // ========================================================================
+    // Cleanup
+    // ========================================================================
+
+    dispose() {
+        const keys = [
+            'meshLines',
+            'meshPoints',
+            'meshFill',
+            'meshDecor',
+            'sphereLines',
+            'spherePoints',
+            'sphereFill',
+            'sphereDecor',
+        ];
+        for (const layer of this.layers.values()) {
+            for (const k of keys) {
+                const group = k.startsWith('sphere') ? this.groupSpherical : this.groupPlanar;
+                _disposeMesh(layer[k], group);
+            }
+        }
+        this.layers.clear();
+    }
+}
+
+// ============================================================================
+// Helpers
+// ============================================================================
+
+function _disposeMesh(mesh, group) {
+    if (!mesh) return;
+    if (group) group.remove(mesh);
+    mesh.geometry?.dispose();
+    if (Array.isArray(mesh.material)) mesh.material.forEach((m) => m.dispose());
+    else mesh.material?.dispose();
+}
+
+function _normalizeStyleKey(name) {
+    return name
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-zA-Z0-9_]/g, '_')
+        .replace(/_+/g, '_')
+        .replace(/^_|_$/g, '');
+}
+
+function _mergeGeometries(geoms) {
+    if (geoms.length === 0) return null;
+    if (geoms.length === 1) return geoms[0];
+    // Manual merge: concatenate position buffers
+    let totalVerts = 0;
+    for (const g of geoms) totalVerts += g.attributes.position.count;
+    const merged = new Float32Array(totalVerts * 3);
+    const indices = [];
+    let vOffset = 0,
+        iOffset = 0;
+    for (const g of geoms) {
+        const pos = g.attributes.position.array;
+        merged.set(pos, vOffset * 3);
+        if (g.index) {
+            const idx = g.index.array;
+            for (let i = 0; i < idx.length; i++) indices.push(idx[i] + vOffset);
+        } else {
+            for (let i = 0; i < g.attributes.position.count; i++) indices.push(vOffset + i);
+        }
+        vOffset += g.attributes.position.count;
+        g.dispose();
+    }
+    const bg = new THREE.BufferGeometry();
+    bg.setAttribute('position', new THREE.Float32BufferAttribute(merged, 3));
+    bg.setIndex(indices);
+    return bg;
+}

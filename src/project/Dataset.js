@@ -30,6 +30,7 @@ export const DataSpec = {
     WCS_COVERAGE: 'WCS Coverage', // OGC WCS gridded coverage (GeoTIFF-decoded Float32 elevation grid)
     SOS_STATIONS: 'SOS Stations', // OGC SOS sensor stations (points + per-station timeseries)
     OVERLAY_2D: '2D Overlay', // Generic 2D overlay (future)
+    GEO_TECTONIC: 'Geo-Tectonic', // Vector geoscience features (shapefile-based)
 };
 
 /**
