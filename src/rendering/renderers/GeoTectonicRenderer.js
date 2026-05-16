@@ -817,24 +817,34 @@ export class GeoTectonicRenderer {
         if (lineVerts.length > 0) {
             const c = style.color || 0xaaaaaa;
 
-            // White outline behind dark lines (luminance < 0.35)
+            // White halo behind dark lines (luminance < 0.35).
+            // WebGL ignores linewidth so all lines are 1px — a white line
+            // would be fully occluded. Use Points as a glow halo instead:
+            // white dots at line vertices, slightly larger than the 1px line.
             if (_isDark(c)) {
-                const outGeom = new THREE.BufferGeometry();
-                outGeom.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(lineVerts), 3));
-                const outMat = new THREE.LineBasicMaterial({
-                    color: 0xffffff,
-                    transparent: true,
-                    opacity: 0.5,
-                    depthTest: true,
-                    depthWrite: false,
-                    linewidth: 1, // hint only — WebGL ignores, but keeps intent clear
-                });
-                const outMesh = new THREE.LineSegments(outGeom, outMat);
-                outMesh.renderOrder = 99;
-                outMesh.frustumCulled = false;
-                outMesh.visible = layer.visible;
-                layer.meshOutline = outMesh;
-                this.groupPlanar.add(outMesh);
+                const haloVerts = [];
+                for (let vi = 0; vi < lineVerts.length; vi += 6) {
+                    haloVerts.push(lineVerts[vi], lineVerts[vi + 1], lineVerts[vi + 2]);
+                }
+                if (haloVerts.length > 0) {
+                    const outGeom = new THREE.BufferGeometry();
+                    outGeom.setAttribute('position', new THREE.Float32BufferAttribute(haloVerts, 3));
+                    const outMat = new THREE.PointsMaterial({
+                        color: 0xffffff,
+                        size: 3.0,
+                        sizeAttenuation: false,
+                        transparent: true,
+                        opacity: 0.35,
+                        depthTest: true,
+                        depthWrite: false,
+                    });
+                    const outMesh = new THREE.Points(outGeom, outMat);
+                    outMesh.renderOrder = 99;
+                    outMesh.frustumCulled = false;
+                    outMesh.visible = layer.visible;
+                    layer.meshOutline = outMesh;
+                    this.groupPlanar.add(outMesh);
+                }
             }
 
             const geom = new THREE.BufferGeometry();
