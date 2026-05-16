@@ -12,6 +12,9 @@
  */
 
 import * as THREE from 'three';
+import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
+import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
+import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { createLogger } from '../../utils/Logger.js';
 import { loadShapefile } from '../../data/loaders/ShapefileLoader.js';
 
@@ -626,14 +629,30 @@ export class GeoTectonicRenderer {
             ]) {
                 const mesh = layer[meshKey];
                 if (!mesh) continue;
-                const pos = mesh.geometry.attributes.position.array;
                 const yOff = meshKey === 'meshFill' ? -0.00005 : 0.0001;
-                for (let i = 0; i < pos.length; i += 3) {
-                    const lon = xToLon(pos[i]);
-                    const lat = zToLat(pos[i + 2]);
-                    pos[i + 1] = this._elevToWorldY(lon, lat) + yOff;
+
+                // LineSegments2 uses instanceStart/instanceEnd (interleaved)
+                const isLSG = mesh.geometry?.attributes?.instanceStart != null;
+                if (isLSG) {
+                    const start = mesh.geometry.attributes.instanceStart;
+                    const end = mesh.geometry.attributes.instanceEnd;
+                    const sd = start.data.array; // interleaved: [x0,y0,z0, x1,y1,z1, ...]
+                    for (let i = 0; i < sd.length; i += 3) {
+                        const lon = xToLon(sd[i]);
+                        const lat = zToLat(sd[i + 2]);
+                        sd[i + 1] = this._elevToWorldY(lon, lat) + yOff;
+                    }
+                    start.data.needsUpdate = true;
+                    mesh.computeLineDistances();
+                } else {
+                    const pos = mesh.geometry.attributes.position.array;
+                    for (let i = 0; i < pos.length; i += 3) {
+                        const lon = xToLon(pos[i]);
+                        const lat = zToLat(pos[i + 2]);
+                        pos[i + 1] = this._elevToWorldY(lon, lat) + yOff;
+                    }
+                    mesh.geometry.attributes.position.needsUpdate = true;
                 }
-                mesh.geometry.attributes.position.needsUpdate = true;
             }
         }
     }
@@ -816,33 +835,71 @@ export class GeoTectonicRenderer {
         // Line mesh — with white outline for dark features
         if (lineVerts.length > 0) {
             const c = style.color || 0xaaaaaa;
+            const dark = _isDark(c);
 
-            // White stroke for dark features: rendered at a tiny Y offset
-            // above the black geometry so it peeks out around edges.
-            // Combines fault line path + teeth triangle edges into one mesh.
-            if (_isDark(c)) {
-                layer._outlineYOffset = 0.00015;
+            if (dark) {
+                // Dark features: fat lines via LineSegments2 (real pixel width).
+                // White 5px outline underneath, black 3px on top = visible white border.
+                const lsg = new LineSegmentsGeometry();
+                lsg.setPositions(lineVerts);
+                // White outline (5px)
+                const outMat = new LineMaterial({
+                    color: 0xffffff,
+                    linewidth: 5,
+                    transparent: true,
+                    opacity: 0.8,
+                    depthTest: true,
+                    depthWrite: false,
+                    resolution: new THREE.Vector2(window.innerWidth, window.innerHeight),
+                });
+                const outMesh = new LineSegments2(lsg, outMat);
+                outMesh.renderOrder = 98;
+                outMesh.frustumCulled = false;
+                outMesh.visible = layer.visible;
+                layer.meshOutline = outMesh;
+                this.groupPlanar.add(outMesh);
+
+                // Black inner (3px)
+                const lsg2 = new LineSegmentsGeometry();
+                lsg2.setPositions(lineVerts);
+                const innerMat = new LineMaterial({
+                    color: c,
+                    linewidth: 3,
+                    transparent: true,
+                    opacity: 0.95,
+                    depthTest: true,
+                    depthWrite: false,
+                    resolution: new THREE.Vector2(window.innerWidth, window.innerHeight),
+                });
+                const innerMesh = new LineSegments2(lsg2, innerMat);
+                innerMesh.renderOrder = 100;
+                innerMesh.userData = { layerName: layer.name, featureIndices: lineData, type: 'lines' };
+                innerMesh.frustumCulled = false;
+                innerMesh.visible = layer.visible;
+                layer.meshLines = innerMesh;
+                this.groupPlanar.add(innerMesh);
+            } else {
+                // Non-dark features: standard 1px LineSegments
+                const geom = new THREE.BufferGeometry();
+                geom.setAttribute('position', new THREE.Float32BufferAttribute(lineVerts, 3));
+                const mat = new THREE.LineBasicMaterial({
+                    color: c,
+                    transparent: true,
+                    opacity: 0.9,
+                    depthTest: true,
+                    depthWrite: false,
+                });
+                const mesh = new THREE.LineSegments(geom, mat);
+                mesh.renderOrder = 100;
+                mesh.userData = { layerName: layer.name, featureIndices: lineData, type: 'lines' };
+                mesh.frustumCulled = false;
+                mesh.visible = layer.visible;
+                layer.meshLines = mesh;
+                this.groupPlanar.add(mesh);
             }
-
-            const geom = new THREE.BufferGeometry();
-            geom.setAttribute('position', new THREE.Float32BufferAttribute(lineVerts, 3));
-            const mat = new THREE.LineBasicMaterial({
-                color: c,
-                transparent: true,
-                opacity: 0.9,
-                depthTest: true,
-                depthWrite: false,
-            });
-            const mesh = new THREE.LineSegments(geom, mat);
-            mesh.renderOrder = 100;
-            mesh.userData = { layerName: layer.name, featureIndices: lineData, type: 'lines' };
-            mesh.frustumCulled = false;
-            mesh.visible = layer.visible;
-            layer.meshLines = mesh;
-            this.groupPlanar.add(mesh);
         }
 
-        // Decoration mesh (same color, rendered on top of base lines)
+        // Decoration mesh (ticks, arrows, chevrons — thin lines)
         if (decorVerts.length > 0) {
             const geom = new THREE.BufferGeometry();
             geom.setAttribute('position', new THREE.Float32BufferAttribute(decorVerts, 3));
@@ -861,68 +918,24 @@ export class GeoTectonicRenderer {
             this.groupPlanar.add(mesh);
         }
 
-        // Filled triangle decorations (sawteeth on thrust/reverse faults)
+        // Filled teeth triangles — HIGHEST renderOrder so they cover
+        // any line segments passing through the triangle interior.
         if (decorTriVerts.length > 0) {
             const geom = new THREE.BufferGeometry();
             geom.setAttribute('position', new THREE.Float32BufferAttribute(decorTriVerts, 3));
             const mat = new THREE.MeshBasicMaterial({
                 color: style.color || 0x111111,
                 side: THREE.DoubleSide,
-                transparent: true,
-                opacity: 0.95,
+                transparent: false,
                 depthTest: true,
-                depthWrite: false,
+                depthWrite: true,
             });
             const mesh = new THREE.Mesh(geom, mat);
-            mesh.renderOrder = 103;
+            mesh.renderOrder = 105;
             mesh.frustumCulled = false;
             mesh.visible = layer.visible;
             layer.meshDecorFill = mesh;
             this.groupPlanar.add(mesh);
-        }
-
-        // White 1px stroke around dark features: fault lines + teeth edges.
-        // Rendered at a tiny Y offset above the black geometry.
-        if (layer._outlineYOffset) {
-            const strokeVerts = [];
-            const yOff = layer._outlineYOffset;
-            // 1) Fault line path (same verts, shifted up)
-            for (let vi = 0; vi < lineVerts.length; vi += 3) {
-                strokeVerts.push(lineVerts[vi], lineVerts[vi + 1] + yOff, lineVerts[vi + 2]);
-            }
-            // 2) Triangle edges from filled teeth (3 edges per triangle, shifted up)
-            for (let ti = 0; ti < decorTriVerts.length; ti += 9) {
-                const ax = decorTriVerts[ti],
-                    ay = decorTriVerts[ti + 1] + yOff,
-                    az = decorTriVerts[ti + 2];
-                const bx = decorTriVerts[ti + 3],
-                    by = decorTriVerts[ti + 4] + yOff,
-                    bz = decorTriVerts[ti + 5];
-                const cx = decorTriVerts[ti + 6],
-                    cy = decorTriVerts[ti + 7] + yOff,
-                    cz = decorTriVerts[ti + 8];
-                strokeVerts.push(ax, ay, az, bx, by, bz);
-                strokeVerts.push(bx, by, bz, cx, cy, cz);
-                strokeVerts.push(cx, cy, cz, ax, ay, az);
-            }
-            if (strokeVerts.length > 0) {
-                const outGeom = new THREE.BufferGeometry();
-                outGeom.setAttribute('position', new THREE.Float32BufferAttribute(strokeVerts, 3));
-                const outMat = new THREE.LineBasicMaterial({
-                    color: 0xffffff,
-                    transparent: true,
-                    opacity: 0.7,
-                    depthTest: false,
-                    depthWrite: false,
-                });
-                const outMesh = new THREE.LineSegments(outGeom, outMat);
-                outMesh.renderOrder = 104;
-                outMesh.frustumCulled = false;
-                outMesh.visible = layer.visible;
-                layer.meshOutline = outMesh;
-                this.groupPlanar.add(outMesh);
-            }
-            delete layer._outlineYOffset;
         }
 
         // Point mesh — with per-vertex color/size for seismicity
