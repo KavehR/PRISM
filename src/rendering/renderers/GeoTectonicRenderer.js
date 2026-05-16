@@ -616,7 +616,14 @@ export class GeoTectonicRenderer {
         const zToLat = (z) => vp.latMax - (z / scaleZ + 0.5) * latRange;
 
         for (const layer of this.layers.values()) {
-            for (const meshKey of ['meshLines', 'meshDecor', 'meshDecorFill', 'meshPoints', 'meshFill']) {
+            for (const meshKey of [
+                'meshLines',
+                'meshOutline',
+                'meshDecor',
+                'meshDecorFill',
+                'meshPoints',
+                'meshFill',
+            ]) {
                 const mesh = layer[meshKey];
                 if (!mesh) continue;
                 const pos = mesh.geometry.attributes.position.array;
@@ -677,6 +684,7 @@ export class GeoTectonicRenderer {
         layer.visible = visible;
         const meshes = [
             'meshLines',
+            'meshOutline',
             'meshPoints',
             'meshFill',
             'meshDecor',
@@ -722,7 +730,7 @@ export class GeoTectonicRenderer {
         if (!vp) return;
 
         // Dispose old planar meshes
-        for (const k of ['meshLines', 'meshPoints', 'meshFill', 'meshDecor', 'meshDecorFill']) {
+        for (const k of ['meshLines', 'meshOutline', 'meshPoints', 'meshFill', 'meshDecor', 'meshDecorFill']) {
             _disposeMesh(layer[k], this.groupPlanar);
             layer[k] = null;
         }
@@ -805,12 +813,34 @@ export class GeoTectonicRenderer {
             }
         }
 
-        // Line mesh
+        // Line mesh — with white outline for dark features
         if (lineVerts.length > 0) {
+            const c = style.color || 0xaaaaaa;
+
+            // White outline behind dark lines (luminance < 0.35)
+            if (_isDark(c)) {
+                const outGeom = new THREE.BufferGeometry();
+                outGeom.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(lineVerts), 3));
+                const outMat = new THREE.LineBasicMaterial({
+                    color: 0xffffff,
+                    transparent: true,
+                    opacity: 0.5,
+                    depthTest: true,
+                    depthWrite: false,
+                    linewidth: 1, // hint only — WebGL ignores, but keeps intent clear
+                });
+                const outMesh = new THREE.LineSegments(outGeom, outMat);
+                outMesh.renderOrder = 99;
+                outMesh.frustumCulled = false;
+                outMesh.visible = layer.visible;
+                layer.meshOutline = outMesh;
+                this.groupPlanar.add(outMesh);
+            }
+
             const geom = new THREE.BufferGeometry();
             geom.setAttribute('position', new THREE.Float32BufferAttribute(lineVerts, 3));
             const mat = new THREE.LineBasicMaterial({
-                color: style.color || 0xaaaaaa,
+                color: c,
                 transparent: true,
                 opacity: 0.9,
                 depthTest: true,
@@ -1106,6 +1136,7 @@ export class GeoTectonicRenderer {
     dispose() {
         const keys = [
             'meshLines',
+            'meshOutline',
             'meshPoints',
             'meshFill',
             'meshDecor',
@@ -1135,6 +1166,13 @@ function _disposeMesh(mesh, group) {
     mesh.geometry?.dispose();
     if (Array.isArray(mesh.material)) mesh.material.forEach((m) => m.dispose());
     else mesh.material?.dispose();
+}
+
+function _isDark(color) {
+    const r = (color >> 16) & 0xff,
+        g = (color >> 8) & 0xff,
+        b = color & 0xff;
+    return (r * 0.299 + g * 0.587 + b * 0.114) / 255 < 0.35;
 }
 
 function _normalizeStyleKey(name) {

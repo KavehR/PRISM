@@ -43,7 +43,26 @@ export function createGeoTectonicTooltipProvider(app, renderer) {
 
             const { layer, feature, style } = resolved;
             const props = feature.properties || {};
-            const colorHex = '#' + (style.color || 0xaaaaaa).toString(16).padStart(6, '0');
+
+            // Ensure tooltip title is readable: brighten dark colors
+            const rawColor = style.color || 0xaaaaaa;
+            const cr = (rawColor >> 16) & 0xff,
+                cg = (rawColor >> 8) & 0xff,
+                cb = rawColor & 0xff;
+            const lum = (cr * 0.299 + cg * 0.587 + cb * 0.114) / 255;
+            const colorHex =
+                lum < 0.35
+                    ? '#' +
+                      Math.min(255, cr + 140)
+                          .toString(16)
+                          .padStart(2, '0') +
+                      Math.min(255, cg + 140)
+                          .toString(16)
+                          .padStart(2, '0') +
+                      Math.min(255, cb + 140)
+                          .toString(16)
+                          .padStart(2, '0')
+                    : '#' + rawColor.toString(16).padStart(6, '0');
 
             // Notify Legend panel of hovered layer type
             eventBus.emit('geotectonic:hover', { layerLabel: style.label || layer.name, layerName: layer.name });
