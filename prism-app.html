@@ -254,7 +254,7 @@
             "./src/project/ProjectManager.js":              "./src/project/ProjectManager.js?v=2",
             "./src/project/Dataset.js":                     "./src/project/Dataset.js?v=15",
             "./src/data/loaders/ShapefileLoader.js":          "./src/data/loaders/ShapefileLoader.js?v=1",
-            "./src/rendering/renderers/GeoTectonicRenderer.js":"./src/rendering/renderers/GeoTectonicRenderer.js?v=3",
+            "./src/rendering/renderers/GeoTectonicRenderer.js":"./src/rendering/renderers/GeoTectonicRenderer.js?v=4",
             "./src/ui/providers/GeoTectonicTooltipProvider.js":"./src/ui/providers/GeoTectonicTooltipProvider.js?v=1",
             "./src/utils/PrismStorage.js":                  "./src/utils/PrismStorage.js?v=1",
             "./src/utils/GebcoDepth.js":                    "./src/utils/GebcoDepth.js?v=2",
@@ -523,9 +523,9 @@
         // lockstep when raised. UU-P07 (2815 km mantle) is excluded by the
         // gate and reads `slot.independentExag` instead, driven by its own
         // "Exaggeration (independent)" per-dataset slider.
-        APP.elevationExaggerationSurface = 1;
-        APP.elevationExaggerationDepth = 1;
-        APP.elevationExaggeration = 1; // legacy compat (max of surface/depth)
+        APP.elevationExaggerationSurface = 103;
+        APP.elevationExaggerationDepth = 250;
+        APP.elevationExaggeration = 250; // legacy compat (max of surface/depth)
         APP._elevationAllSync = true; // "(all sync)" checkbox state
         APP._exagSyncing = false;
 
@@ -2789,8 +2789,8 @@
                 viewportManager.worldData = normalizedData;
                 log.info('World data stored on ViewportManager');
 
-                // Set initial viewport to Cyprus area (29°E-37°E, 32°N-37°N)
-                setViewportFromGeo(29, 37, 32, 37);
+                // Set initial viewport to Mediterranean + Black Sea
+                setViewportFromGeo(-6, 42, 28, 47);
 
                 // Extract viewport data for initial display
                 const viewportData = extractViewportData();
@@ -4850,9 +4850,9 @@
                 // multiplier produces visually matching displacement.
                 APP.demRendererGEBCO.setBaseRescales(APP.WORLD_Y_PER_METER, APP.WORLD_Y_PER_METER);
 
-                // Center on Cyprus area at zoom level 8 for better resolution
-                // Viewport is 29°E-37°E, 32°N-37°N, so center at (33°E, 34.5°N)
-                APP.demRendererGEBCO.centerOnLatLon(34.5, 33.0, 8);
+                // Center on Mediterranean + Black Sea at zoom level 5 for full coverage
+                // Viewport is 6°W-42°E, 28°N-47°N, center at (18°E, 37.5°N)
+                APP.demRendererGEBCO.centerOnLatLon(37.5, 18.0, 5);
                 APP.demRendererGEBCO._userZoom = null; // auto-zoom follows viewport
                 // Hide mesh until first onDEMTilesRendered (prevents Firefox position jump)
                 if (APP.demRendererGEBCO.planeMesh) APP.demRendererGEBCO.planeMesh.visible = false;
@@ -4862,7 +4862,15 @@
                 // Offset (-1, -1) compensates for this half-pixel offset in both lon and lat
                 APP.demRendererGEBCO.setAlignmentOffset(-1, -1);
 
-                log.info('GEBCO_2024 DEM metadata loaded and centered on Cyprus');
+                // Blinn-Phong defaults for GEBCO (Kaveh's tuned values)
+                APP.demRendererGEBCO.setShadingModel('blinn-phong');
+                APP.demRendererGEBCO.setDiffuseIntensity(1.0);
+                APP.demRendererGEBCO.setAmbient(0.0);
+                APP.demRendererGEBCO.setSpecularIntensity(0.66);
+                APP.demRendererGEBCO.setGlossiness(0.19);
+                APP.demRendererGEBCO.setFresnelBoost(0.25);
+
+                log.info('GEBCO_2024 DEM metadata loaded, Blinn-Phong defaults applied');
             } catch (error) {
                 log.warn('Failed to load GEBCO_2024 metadata:', error.message);
             }

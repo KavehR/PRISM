@@ -38,161 +38,174 @@ const DECOR = {
 // Layer style catalog — FGDC-inspired geoscience colors + decorations
 // ============================================================================
 
+/**
+ * Standard geological map symbology (FGDC / CCGM / USGS conventions):
+ *   - ALL faults: BLACK lines — type distinguished by decoration shape
+ *   - Active faults: heavier weight (1.5px), Tertiary: medium (1.0), Sub-surface: lighter (0.8)
+ *   - Thrust/reverse: filled black triangular teeth (sawteeth) on overriding plate
+ *   - Normal: short perpendicular ticks on downthrown side
+ *   - Strike-slip: half-arrows showing lateral sense
+ *   - Anticlines: RED/magenta line with outward diverging arrows
+ *   - Synclines: BLUE line with inward converging arrows
+ *   - Spreading ridges: RED double arrows
+ *   - Volcanoes: RED (active), MAGENTA (mud), ORANGE (back-arc)
+ *   - Earthquakes: depth→color, magnitude→size (standard seismological convention)
+ */
 const STYLE_CATALOG = {
-    // Active tectonic (TA_) — bold, high-contrast
+    // === ACTIVE TECTONIC (TA_) — heavy black lines ===
     TA_Failles_Normales: {
-        color: 0xff3333,
+        color: 0x111111,
         width: 1.5,
         label: 'Normal Faults (Active)',
         decor: DECOR.TICK,
-        decorSpacing: 0.35,
+        decorSpacing: 0.3,
     },
     TA_Failles_Inverses: {
-        color: 0xff6600,
+        color: 0x111111,
         width: 1.5,
         label: 'Reverse Faults (Active)',
         decor: DECOR.TOOTH,
-        decorSpacing: 0.4,
+        decorSpacing: 0.35,
     },
     TA_Failles_Decrochantes: {
-        color: 0xff0066,
+        color: 0x111111,
         width: 1.5,
         label: 'Strike-Slip Faults (Active)',
         decor: DECOR.HALF_ARROW,
-        decorSpacing: 0.4,
+        decorSpacing: 0.35,
     },
     TA_Chevauchements: {
-        color: 0xff9900,
+        color: 0x111111,
         width: 2.0,
         label: 'Thrust Faults (Active)',
         decor: DECOR.TOOTH,
-        decorSpacing: 0.3,
+        decorSpacing: 0.25,
     },
     TA_Anticlinals: {
-        color: 0x33cc66,
+        color: 0xdd2266,
         width: 1.5,
         label: 'Anticlines (Active)',
         decor: DECOR.CHEVRON_OUT,
-        decorSpacing: 0.5,
+        decorSpacing: 0.45,
     },
     TA_Synclinals: {
-        color: 0x00cc99,
+        color: 0x2266dd,
         width: 1.5,
         label: 'Synclines (Active)',
         decor: DECOR.CHEVRON_IN,
-        decorSpacing: 0.5,
+        decorSpacing: 0.45,
     },
-    // Tertiary (T_)
+    // === TERTIARY (T_) — medium black lines ===
     T_Failles_Normales: {
-        color: 0xcc6644,
+        color: 0x333333,
         width: 1.0,
         label: 'Normal Faults (Tertiary)',
         decor: DECOR.TICK,
-        decorSpacing: 0.5,
+        decorSpacing: 0.45,
     },
     T_Failles_Inverses: {
-        color: 0xcc8833,
+        color: 0x333333,
         width: 1.0,
         label: 'Reverse Faults (Tertiary)',
         decor: DECOR.TOOTH,
-        decorSpacing: 0.5,
+        decorSpacing: 0.45,
     },
     T_Failles_Decrochantes: {
-        color: 0xbb5566,
+        color: 0x333333,
         width: 1.0,
         label: 'Strike-Slip Faults (Tertiary)',
         decor: DECOR.HALF_ARROW,
-        decorSpacing: 0.5,
+        decorSpacing: 0.45,
     },
     T_Chevauchements: {
-        color: 0xcc7722,
+        color: 0x333333,
         width: 1.5,
         label: 'Thrust Faults (Tertiary)',
         decor: DECOR.TOOTH,
-        decorSpacing: 0.4,
+        decorSpacing: 0.35,
     },
     T_Anticlinals: {
-        color: 0x669944,
+        color: 0xaa4466,
         width: 1.0,
         label: 'Anticlines (Tertiary)',
         decor: DECOR.CHEVRON_OUT,
-        decorSpacing: 0.6,
+        decorSpacing: 0.55,
     },
     T_Synclinals: {
-        color: 0x448866,
+        color: 0x4466aa,
         width: 1.0,
         label: 'Synclines (Tertiary)',
         decor: DECOR.CHEVRON_IN,
-        decorSpacing: 0.6,
+        decorSpacing: 0.55,
     },
-    // Sub-surface (TS_)
+    // === SUB-SURFACE (TS_) — lighter black/grey lines ===
     TS_Failles_Normales: {
-        color: 0x5588cc,
-        width: 1.0,
+        color: 0x555555,
+        width: 0.8,
         label: 'Normal Faults (Sub-surface)',
         decor: DECOR.TICK,
         decorSpacing: 0.5,
     },
     TS_Failles_Inverses: {
-        color: 0x6699bb,
-        width: 1.0,
+        color: 0x555555,
+        width: 0.8,
         label: 'Reverse Faults (Sub-surface)',
         decor: DECOR.TOOTH,
         decorSpacing: 0.5,
     },
     TS_Failles_Decrochantes: {
-        color: 0x5577aa,
-        width: 1.0,
+        color: 0x555555,
+        width: 0.8,
         label: 'Strike-Slip Faults (Sub-surface)',
         decor: DECOR.HALF_ARROW,
         decorSpacing: 0.5,
     },
     TS_Chevauchements: {
-        color: 0x4488cc,
-        width: 1.5,
+        color: 0x555555,
+        width: 1.0,
         label: 'Thrust Faults (Sub-surface)',
         decor: DECOR.TOOTH,
         decorSpacing: 0.4,
     },
     TS_Anticlinals: {
-        color: 0x44aa88,
-        width: 1.0,
+        color: 0x885577,
+        width: 0.8,
         label: 'Anticlines (Sub-surface)',
         decor: DECOR.CHEVRON_OUT,
         decorSpacing: 0.6,
     },
     TS_Synclinals: {
-        color: 0x339977,
-        width: 1.0,
+        color: 0x557788,
+        width: 0.8,
         label: 'Synclines (Sub-surface)',
         decor: DECOR.CHEVRON_IN,
         decorSpacing: 0.6,
     },
-    // Geological domains
-    Axe_accretion: { color: 0xff4444, width: 2.0, label: 'Accretion Axes', decor: DECOR.SPREAD, decorSpacing: 0.4 },
-    Croute_Oceanique: { color: 0x336699, width: 1.0, label: 'Oceanic Crust', fill: 0x2244667, fillOpacity: 0.18 },
+    // === GEOLOGICAL DOMAINS ===
+    Axe_accretion: { color: 0xdd2222, width: 2.0, label: 'Accretion Axes', decor: DECOR.SPREAD, decorSpacing: 0.35 },
+    Croute_Oceanique: { color: 0x4477aa, width: 1.0, label: 'Oceanic Crust', fill: 0x335588, fillOpacity: 0.18 },
     Croute_Continentale_Amincie: {
-        color: 0x997744,
+        color: 0x998866,
         width: 1.0,
         label: 'Thinned Continental Crust',
-        fill: 0x665533,
-        fillOpacity: 0.15,
+        fill: 0x887755,
+        fillOpacity: 0.12,
     },
-    Sel_Messinien: { color: 0xddaa55, width: 1.0, label: 'Messinian Salt', fill: 0xbbaa44, fillOpacity: 0.15 },
+    Sel_Messinien: { color: 0xccaa44, width: 1.0, label: 'Messinian Salt', fill: 0xbbaa33, fillOpacity: 0.15 },
     Sel_MessinienCopy: {
-        color: 0xddaa55,
+        color: 0xccaa44,
         width: 1.0,
         label: 'Messinian Salt (copy)',
-        fill: 0xbbaa44,
+        fill: 0xbbaa33,
         fillOpacity: 0.15,
     },
-    // Volcanism
-    mud_volcanoes: { color: 0xcc44cc, pointSize: 3.0, label: 'Mud Volcanoes' },
+    // === VOLCANISM — red/magenta/orange tones ===
+    mud_volcanoes: { color: 0xcc33cc, pointSize: 3.0, label: 'Mud Volcanoes' },
     Volcans_Arriere_Arc: {
         color: 0xee2222,
         pointSize: 5.0,
         label: 'Back-Arc Volcanoes',
-        fill: 0xcc2222,
+        fill: 0xcc1111,
         fillOpacity: 0.25,
     },
     Volcans_d_Extension: {
@@ -202,26 +215,26 @@ const STYLE_CATALOG = {
         fill: 0xdd4400,
         fillOpacity: 0.25,
     },
-    Diapirs_Saliferes: { color: 0xeeaa33, pointSize: 2.5, label: 'Salt Diapirs' },
+    Diapirs_Saliferes: { color: 0xddaa33, pointSize: 2.5, label: 'Salt Diapirs' },
     Sorties_Fluides: { color: 0x33aadd, pointSize: 2.5, label: 'Fluid Seeps' },
-    Brines: { color: 0x00dddd, pointSize: 4.0, label: 'Brine Pools', fill: 0x00aaaa, fillOpacity: 0.25 },
-    // Geohazards
-    landslide_deposits: { color: 0xbb8844, width: 1.0, label: 'Landslide Deposits', fill: 0x996633, fillOpacity: 0.15 },
-    landslide_scart: { color: 0x996633, width: 1.5, label: 'Landslide Scarps' },
-    // Seismicity — special: magnitude→size, depth→color
+    Brines: { color: 0x00cccc, pointSize: 4.0, label: 'Brine Pools', fill: 0x009999, fillOpacity: 0.25 },
+    // === GEOHAZARDS — brown/tan tones ===
+    landslide_deposits: { color: 0xaa7733, width: 1.0, label: 'Landslide Deposits', fill: 0x886622, fillOpacity: 0.15 },
+    landslide_scart: { color: 0x885522, width: 1.5, label: 'Landslide Scarps' },
+    // === SEISMICITY — depth→color, magnitude→size (standard seismological) ===
     Seismes_M4_M8_1974_2011: { color: 0xffcc00, pointSize: 2.0, label: 'Earthquakes M4-M8', seismicity: true },
     Seismes_M5_M9_74_2011: { color: 0xff4400, pointSize: 4.0, label: 'Earthquakes M5-M9', seismicity: true },
-    // Survey data
-    Nav_total: { color: 0x555577, width: 0.5, label: 'Survey Navigation' },
-    PRISMED1: { color: 0x7777aa, width: 0.8, label: 'PRISMED1 Profiles' },
-    MULTITRACES: { color: 0x7777aa, width: 0.8, label: 'Multi-Trace Profiles' },
-    gebco_traits_cotes: { color: 0x888888, width: 0.5, label: 'GEBCO Coastlines' },
+    // === SURVEY DATA — muted tones ===
+    Nav_total: { color: 0x555566, width: 0.5, label: 'Survey Navigation' },
+    PRISMED1: { color: 0x666688, width: 0.8, label: 'PRISMED1 Profiles' },
+    MULTITRACES: { color: 0x666688, width: 0.8, label: 'Multi-Trace Profiles' },
+    gebco_traits_cotes: { color: 0x777777, width: 0.5, label: 'GEBCO Coastlines' },
     Canyons_Chenaux: { color: 0x4488aa, width: 1.0, label: 'Canyons & Channels' },
-    Sens_Mouvement: { color: 0xdd6666, width: 1.5, label: 'Movement Direction' },
-    // Drill sites
-    dsdpsites: { color: 0xaaaacc, pointSize: 3.0, label: 'DSDP Sites' },
-    odpsites: { color: 0xaaccaa, pointSize: 3.0, label: 'ODP Sites' },
-    Forages_ODP: { color: 0xaaccaa, pointSize: 3.0, label: 'ODP Drill Sites' },
+    Sens_Mouvement: { color: 0xcc5555, width: 1.5, label: 'Movement Direction' },
+    // === DRILL SITES — muted point markers ===
+    dsdpsites: { color: 0x9999bb, pointSize: 3.0, label: 'DSDP Sites' },
+    odpsites: { color: 0x99bb99, pointSize: 3.0, label: 'ODP Sites' },
+    Forages_ODP: { color: 0x99bb99, pointSize: 3.0, label: 'ODP Drill Sites' },
 };
 
 const DEFAULT_LINE_STYLE = { color: 0xaaaaaa, width: 1.0, label: null };
