@@ -1156,11 +1156,14 @@
             if (APP.demRendererGEBCO) APP.demRendererGEBCO._lastResolutionChangeTime = 0;
             if (APP.demRendererVGG) APP.demRendererVGG._lastResolutionChangeTime = 0;
             viewportManager.recreateTexture();
+            // Sync all overlay layers to the new viewport immediately
+            layerSync.updateCoastlines();
             setTimeout(() => {
                 s111Renderer.updatePositions();
                 updateS102Position();
                 updateS104Positions();
                 tsRenderer.updatePositions();
+                layerSync.updateCoastlines(); // re-sync after DEM settles
             }, 150);
         }
 
