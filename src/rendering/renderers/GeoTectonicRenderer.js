@@ -817,34 +817,11 @@ export class GeoTectonicRenderer {
         if (lineVerts.length > 0) {
             const c = style.color || 0xaaaaaa;
 
-            // White halo behind dark lines (luminance < 0.35).
-            // WebGL ignores linewidth so all lines are 1px — a white line
-            // would be fully occluded. Use Points as a glow halo instead:
-            // white dots at line vertices, slightly larger than the 1px line.
+            // White stroke for dark features: rendered at a tiny Y offset
+            // above the black geometry so it peeks out around edges.
+            // Combines fault line path + teeth triangle edges into one mesh.
             if (_isDark(c)) {
-                const haloVerts = [];
-                for (let vi = 0; vi < lineVerts.length; vi += 6) {
-                    haloVerts.push(lineVerts[vi], lineVerts[vi + 1], lineVerts[vi + 2]);
-                }
-                if (haloVerts.length > 0) {
-                    const outGeom = new THREE.BufferGeometry();
-                    outGeom.setAttribute('position', new THREE.Float32BufferAttribute(haloVerts, 3));
-                    const outMat = new THREE.PointsMaterial({
-                        color: 0xffffff,
-                        size: 3.0,
-                        sizeAttenuation: false,
-                        transparent: true,
-                        opacity: 0.35,
-                        depthTest: true,
-                        depthWrite: false,
-                    });
-                    const outMesh = new THREE.Points(outGeom, outMat);
-                    outMesh.renderOrder = 99;
-                    outMesh.frustumCulled = false;
-                    outMesh.visible = layer.visible;
-                    layer.meshOutline = outMesh;
-                    this.groupPlanar.add(outMesh);
-                }
+                layer._outlineYOffset = 0.00015;
             }
 
             const geom = new THREE.BufferGeometry();
@@ -900,9 +877,52 @@ export class GeoTectonicRenderer {
             mesh.renderOrder = 103;
             mesh.frustumCulled = false;
             mesh.visible = layer.visible;
-            // Store as meshDecorFill — drapeOnDEM will sweep it
             layer.meshDecorFill = mesh;
             this.groupPlanar.add(mesh);
+        }
+
+        // White 1px stroke around dark features: fault lines + teeth edges.
+        // Rendered at a tiny Y offset above the black geometry.
+        if (layer._outlineYOffset) {
+            const strokeVerts = [];
+            const yOff = layer._outlineYOffset;
+            // 1) Fault line path (same verts, shifted up)
+            for (let vi = 0; vi < lineVerts.length; vi += 3) {
+                strokeVerts.push(lineVerts[vi], lineVerts[vi + 1] + yOff, lineVerts[vi + 2]);
+            }
+            // 2) Triangle edges from filled teeth (3 edges per triangle, shifted up)
+            for (let ti = 0; ti < decorTriVerts.length; ti += 9) {
+                const ax = decorTriVerts[ti],
+                    ay = decorTriVerts[ti + 1] + yOff,
+                    az = decorTriVerts[ti + 2];
+                const bx = decorTriVerts[ti + 3],
+                    by = decorTriVerts[ti + 4] + yOff,
+                    bz = decorTriVerts[ti + 5];
+                const cx = decorTriVerts[ti + 6],
+                    cy = decorTriVerts[ti + 7] + yOff,
+                    cz = decorTriVerts[ti + 8];
+                strokeVerts.push(ax, ay, az, bx, by, bz);
+                strokeVerts.push(bx, by, bz, cx, cy, cz);
+                strokeVerts.push(cx, cy, cz, ax, ay, az);
+            }
+            if (strokeVerts.length > 0) {
+                const outGeom = new THREE.BufferGeometry();
+                outGeom.setAttribute('position', new THREE.Float32BufferAttribute(strokeVerts, 3));
+                const outMat = new THREE.LineBasicMaterial({
+                    color: 0xffffff,
+                    transparent: true,
+                    opacity: 0.7,
+                    depthTest: false,
+                    depthWrite: false,
+                });
+                const outMesh = new THREE.LineSegments(outGeom, outMat);
+                outMesh.renderOrder = 104;
+                outMesh.frustumCulled = false;
+                outMesh.visible = layer.visible;
+                layer.meshOutline = outMesh;
+                this.groupPlanar.add(outMesh);
+            }
+            delete layer._outlineYOffset;
         }
 
         // Point mesh — with per-vertex color/size for seismicity
