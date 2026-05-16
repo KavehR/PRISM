@@ -31,8 +31,8 @@ export function createGeoTectonicTooltipProvider(app, renderer) {
         },
 
         getTargets(raycaster, camDist) {
-            raycaster.params.Line.threshold = 0.004 * camDist;
-            raycaster.params.Points.threshold = 0.006 * camDist;
+            raycaster.params.Line.threshold = 0.008 * camDist;
+            raycaster.params.Points.threshold = 0.012 * camDist;
             return renderer.getRaycastTargets().map((t) => t.mesh);
         },
 

@@ -289,11 +289,12 @@ function _magnitudeToSize(mag) {
  * @param {Function} lonToX
  * @param {Function} latToZ
  * @param {number} y - planar Y
- * @returns {number[]} flat vertex array for LineSegments
+ * @returns {{ lineVerts: number[], triVerts: number[] }}
  */
 function _buildDecorPlanar(coords, decorType, spacing, lonToX, latToZ, y) {
-    if (decorType === DECOR.NONE || coords.length < 2) return [];
+    if (decorType === DECOR.NONE || coords.length < 2) return { lineVerts: [], triVerts: [] };
     const verts = [];
+    const tris = []; // filled triangle vertices (x,y,z per vertex, 3 verts per triangle)
     let accumDist = spacing * 0.5; // start half-spacing in
 
     for (let i = 0; i < coords.length - 1; i++) {
@@ -333,10 +334,18 @@ function _buildDecorPlanar(coords, decorType, spacing, lonToX, latToZ, y) {
                     break;
 
                 case DECOR.TOOTH:
-                    // Small triangle: base at line, tip perpendicular
-                    verts.push(cx - stx * 0.5, y, cz - stz * 0.5, cx + sx, y, cz + sz);
-                    verts.push(cx + sx, y, cz + sz, cx + stx * 0.5, y, cz + stz * 0.5);
-                    verts.push(cx + stx * 0.5, y, cz + stz * 0.5, cx - stx * 0.5, y, cz - stz * 0.5);
+                    // FILLED black triangle (sawteeth) — standard geological convention
+                    tris.push(
+                        cx - stx * 0.5,
+                        y,
+                        cz - stz * 0.5,
+                        cx + sx,
+                        y,
+                        cz + sz,
+                        cx + stx * 0.5,
+                        y,
+                        cz + stz * 0.5
+                    );
                     break;
 
                 case DECOR.HALF_ARROW:
@@ -399,7 +408,7 @@ function _buildDecorPlanar(coords, decorType, spacing, lonToX, latToZ, y) {
         }
         accumDist = pos - segLen; // carry remainder to next segment
     }
-    return verts;
+    return { lineVerts: verts, triVerts: tris };
 }
 
 /** Same for spherical projection. */
@@ -607,7 +616,7 @@ export class GeoTectonicRenderer {
         const zToLat = (z) => vp.latMax - (z / scaleZ + 0.5) * latRange;
 
         for (const layer of this.layers.values()) {
-            for (const meshKey of ['meshLines', 'meshDecor', 'meshPoints', 'meshFill']) {
+            for (const meshKey of ['meshLines', 'meshDecor', 'meshDecorFill', 'meshPoints', 'meshFill']) {
                 const mesh = layer[meshKey];
                 if (!mesh) continue;
                 const pos = mesh.geometry.attributes.position.array;
@@ -671,6 +680,7 @@ export class GeoTectonicRenderer {
             'meshPoints',
             'meshFill',
             'meshDecor',
+            'meshDecorFill',
             'sphereLines',
             'spherePoints',
             'sphereFill',
@@ -712,7 +722,7 @@ export class GeoTectonicRenderer {
         if (!vp) return;
 
         // Dispose old planar meshes
-        for (const k of ['meshLines', 'meshPoints', 'meshFill', 'meshDecor']) {
+        for (const k of ['meshLines', 'meshPoints', 'meshFill', 'meshDecor', 'meshDecorFill']) {
             _disposeMesh(layer[k], this.groupPlanar);
             layer[k] = null;
         }
@@ -733,6 +743,7 @@ export class GeoTectonicRenderer {
         const pointData = [],
             lineData = [];
         const decorVerts = [];
+        const decorTriVerts = []; // filled triangles for sawteeth decorations
         const fillGeoms = [];
         const isSeismicity = !!style.seismicity;
         const hasFill = style.fill != null;
@@ -781,7 +792,8 @@ export class GeoTectonicRenderer {
                     // Decorations along polylines
                     if (decorType !== DECOR.NONE) {
                         const dv = _buildDecorPlanar(coords, decorType, decorSpacing, lonToX, latToZ, PLANAR_Y);
-                        for (let j = 0; j < dv.length; j++) decorVerts.push(dv[j]);
+                        for (let j = 0; j < dv.lineVerts.length; j++) decorVerts.push(dv.lineVerts[j]);
+                        for (let j = 0; j < dv.triVerts.length; j++) decorTriVerts.push(dv.triVerts[j]);
                     }
 
                     // Polygon fills
@@ -829,6 +841,27 @@ export class GeoTectonicRenderer {
             mesh.frustumCulled = false;
             mesh.visible = layer.visible;
             layer.meshDecor = mesh;
+            this.groupPlanar.add(mesh);
+        }
+
+        // Filled triangle decorations (sawteeth on thrust/reverse faults)
+        if (decorTriVerts.length > 0) {
+            const geom = new THREE.BufferGeometry();
+            geom.setAttribute('position', new THREE.Float32BufferAttribute(decorTriVerts, 3));
+            const mat = new THREE.MeshBasicMaterial({
+                color: style.color || 0x111111,
+                side: THREE.DoubleSide,
+                transparent: true,
+                opacity: 0.95,
+                depthTest: true,
+                depthWrite: false,
+            });
+            const mesh = new THREE.Mesh(geom, mat);
+            mesh.renderOrder = 103;
+            mesh.frustumCulled = false;
+            mesh.visible = layer.visible;
+            // Store as meshDecorFill — drapeOnDEM will sweep it
+            layer.meshDecorFill = mesh;
             this.groupPlanar.add(mesh);
         }
 
@@ -1076,6 +1109,7 @@ export class GeoTectonicRenderer {
             'meshPoints',
             'meshFill',
             'meshDecor',
+            'meshDecorFill',
             'sphereLines',
             'spherePoints',
             'sphereFill',

@@ -366,9 +366,39 @@ _buildLabelIndex();
 // Symbol drawing (canvas)
 // ============================================================================
 
+function _parseColor(hex) {
+    if (typeof hex !== 'string') return [128, 128, 128];
+    const m = hex.match(/^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i);
+    if (!m) return [128, 128, 128];
+    return [parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)];
+}
+
+function _roundRect(ctx, x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.lineTo(x + w - r, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+    ctx.lineTo(x + w, y + h - r);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+    ctx.lineTo(x + r, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+    ctx.lineTo(x, y + r);
+    ctx.quadraticCurveTo(x, y, x + r, y);
+    ctx.closePath();
+}
+
 function _drawSymbol(ctx, symbol, color, weight, x, y, w, h) {
     const cx = x + w / 2,
         cy = y + h / 2;
+
+    // Contrasting background: light for dark symbols, dark for bright symbols
+    const rgb = _parseColor(color);
+    const lum = (rgb[0] * 0.299 + rgb[1] * 0.587 + rgb[2] * 0.114) / 255;
+    const bgColor = lum < 0.45 ? 'rgba(200, 210, 220, 0.85)' : 'rgba(30, 30, 50, 0.85)';
+    ctx.fillStyle = bgColor;
+    _roundRect(ctx, x + 1, y + 1, w - 2, h - 2, 3);
+    ctx.fill();
+
     ctx.strokeStyle = color;
     ctx.fillStyle = color;
     ctx.lineWidth = weight || 1.5;

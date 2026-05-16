@@ -254,9 +254,9 @@
             "./src/project/ProjectManager.js":              "./src/project/ProjectManager.js?v=2",
             "./src/project/Dataset.js":                     "./src/project/Dataset.js?v=15",
             "./src/data/loaders/ShapefileLoader.js":          "./src/data/loaders/ShapefileLoader.js?v=1",
-            "./src/rendering/renderers/GeoTectonicRenderer.js":"./src/rendering/renderers/GeoTectonicRenderer.js?v=4",
-            "./src/ui/providers/GeoTectonicTooltipProvider.js":"./src/ui/providers/GeoTectonicTooltipProvider.js?v=2",
-            "./src/ui/panels/LegendPanel.js":                "./src/ui/panels/LegendPanel.js?v=1",
+            "./src/rendering/renderers/GeoTectonicRenderer.js":"./src/rendering/renderers/GeoTectonicRenderer.js?v=5",
+            "./src/ui/providers/GeoTectonicTooltipProvider.js":"./src/ui/providers/GeoTectonicTooltipProvider.js?v=3",
+            "./src/ui/panels/LegendPanel.js":                "./src/ui/panels/LegendPanel.js?v=2",
             "./src/utils/PrismStorage.js":                  "./src/utils/PrismStorage.js?v=1",
             "./src/utils/GebcoDepth.js":                    "./src/utils/GebcoDepth.js?v=2",
             "./src/ui/TooltipManager.js":                    "./src/ui/TooltipManager.js?v=1",
@@ -2723,6 +2723,33 @@
 
             log.info(`Geo-tectonic: loaded ${loaded}/${total} layers in ${Object.keys(MASCLE_LAYERS).length} categories`);
             geoTectonicRenderer.drapeOnDEM();
+
+            // Navigate to Mediterranean + Black Sea (same as "Go to layer")
+            _navigateToGeoBounds(-6, 42, 28, 47);
+            // Frame camera on the center of the viewport
+            setTimeout(() => {
+                const { scaleX, scaleZ } = viewportManager.getSubRectDims();
+                _frameCameraOnTarget(
+                    new THREE.Vector3(0, 0, 0),
+                    Math.max(scaleX, scaleZ) * 0.4,
+                );
+            }, 300);
+
+            // Apply GEBCO Blinn-Phong defaults through the proper API so both
+            // the shader uniforms AND the Visualization Controls UI update.
+            if (APP.demRendererGEBCO) {
+                APP.demRendererGEBCO.setShadingModel('blinn-phong');
+                APP.demRendererGEBCO.setDiffuseIntensity(1.0);
+                APP.demRendererGEBCO.setAmbient(0.0);
+                APP.demRendererGEBCO.setSpecularIntensity(0.66);
+                APP.demRendererGEBCO.setGlossiness(0.19);
+                APP.demRendererGEBCO.setFresnelBoost(0.25);
+            }
+
+            // Apply exaggeration through the fan-out (updates DEM + IHO + S-111 + geo-tectonic)
+            APP.setSurfaceExaggeration(103);
+            APP.setDepthExaggeration(250);
+
             APP.loading.hide();
         }
 
