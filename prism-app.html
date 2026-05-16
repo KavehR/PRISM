@@ -255,7 +255,8 @@
             "./src/project/Dataset.js":                     "./src/project/Dataset.js?v=15",
             "./src/data/loaders/ShapefileLoader.js":          "./src/data/loaders/ShapefileLoader.js?v=1",
             "./src/rendering/renderers/GeoTectonicRenderer.js":"./src/rendering/renderers/GeoTectonicRenderer.js?v=4",
-            "./src/ui/providers/GeoTectonicTooltipProvider.js":"./src/ui/providers/GeoTectonicTooltipProvider.js?v=1",
+            "./src/ui/providers/GeoTectonicTooltipProvider.js":"./src/ui/providers/GeoTectonicTooltipProvider.js?v=2",
+            "./src/ui/panels/LegendPanel.js":                "./src/ui/panels/LegendPanel.js?v=1",
             "./src/utils/PrismStorage.js":                  "./src/utils/PrismStorage.js?v=1",
             "./src/utils/GebcoDepth.js":                    "./src/utils/GebcoDepth.js?v=2",
             "./src/ui/TooltipManager.js":                    "./src/ui/TooltipManager.js?v=1",
@@ -383,6 +384,7 @@
         import { createSOSTooltipProvider } from './src/ui/providers/SOSTooltipProvider.js';
         import { GeoTectonicRenderer } from './src/rendering/renderers/GeoTectonicRenderer.js';
         import { createGeoTectonicTooltipProvider } from './src/ui/providers/GeoTectonicTooltipProvider.js';
+        import { LegendPanel } from './src/ui/panels/LegendPanel.js';
         import { TimelinePanel, TimelineEvents } from './src/ui/panels/TimelinePanel.js';
         import { TimelineAnimator, AnimatorEvents } from './src/rendering/controllers/TimelineAnimator.js';
 
@@ -726,6 +728,9 @@
 
                 // Initialize Data Analysis Panel (hidden by default)
                 initDataAnalysisPanel();
+
+                // Initialize Legend Panel (hidden by default)
+                initLegendPanel();
 
                 // Initialize History Panel (hidden by default)
                 initHistoryPanel();
@@ -3232,6 +3237,8 @@
                 'Numpad4': () => APP.remoteDataPanel && APP.remoteDataPanel.toggle(),
                 'Digit6': () => APP.dataAnalysisPanel && APP.dataAnalysisPanel.toggle(),
                 'Numpad6': () => APP.dataAnalysisPanel && APP.dataAnalysisPanel.toggle(),
+                'Digit7': () => APP.legendPanel && APP.legendPanel.toggle(),
+                'Numpad7': () => APP.legendPanel && APP.legendPanel.toggle(),
             };
 
             document.addEventListener('keydown', (e) => {
@@ -4301,6 +4308,10 @@
                     if (APP.dataAnalysisPanel) APP.dataAnalysisPanel.toggle();
                     break;
 
+                case 'window:legend':
+                    if (APP.legendPanel) APP.legendPanel.toggle();
+                    break;
+
                 case 'window:remote-data':
                     if (APP.remoteDataPanel) APP.remoteDataPanel.toggle();
                     break;
@@ -4474,6 +4485,11 @@
         function initDataAnalysisPanel() {
             APP.dataAnalysisPanel = new DataAnalysisPanel(document.body, { APP });
             log.info('DataAnalysisPanel initialized (press 6 or Windows > Data Analysis to show)');
+        }
+
+        function initLegendPanel() {
+            APP.legendPanel = new LegendPanel(document.body);
+            log.info('LegendPanel initialized (press 7 or Windows > Legend to show)');
         }
 
         // ====================================================================
@@ -4779,6 +4795,11 @@
                 APP.dataAnalysisPanel._dockManager = APP.dockManager;
                 APP.dockManager.registerPanel(APP.dataAnalysisPanel);
                 applyDockableBehavior(APP.dataAnalysisPanel, APP.dockManager);
+            }
+
+            if (APP.legendPanel) {
+                APP.dockManager.registerPanel(APP.legendPanel);
+                applyDockableBehavior(APP.legendPanel, APP.dockManager);
             }
 
             log.info('DockManager initialized');

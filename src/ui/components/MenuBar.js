@@ -121,6 +121,7 @@ export const DEFAULT_MENUS = {
             { id: 'window-remote-data', label: 'Remote Data Stream', action: 'window:remote-data', shortcut: '4' },
             { id: 'window-gradient', label: 'Gradient Editor', action: 'window:gradient', shortcut: '5' },
             { id: 'window-analysis', label: 'Data Analysis', action: 'window:analysis', shortcut: '6' },
+            { id: 'window-legend', label: 'Legend', action: 'window:legend', shortcut: '7' },
             { type: 'separator' },
             { id: 'window-fullscreen', label: 'Toggle Fullscreen', action: 'window:fullscreen', shortcut: 'F11' },
             { type: 'separator' },

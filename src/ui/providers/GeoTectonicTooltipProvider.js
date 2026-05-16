@@ -6,7 +6,10 @@
  * from the original shapefile DBF records.
  *
  * Registers with TooltipDispatcher at priority 15 (between S-111=10 and Tracking=20).
+ * Emits `geotectonic:hover` / `geotectonic:hover:clear` via EventBus for Legend panel sync.
  */
+
+import { eventBus } from '../../utils/EventBus.js';
 
 const SKIP_FIELDS = new Set(['Id', 'FID_1', 'Rowid_', 'Rowid_1', 'Rowid_12', 'Shape_Leng', 'SHAPE_len', 'Shape_Leng']);
 
@@ -41,6 +44,9 @@ export function createGeoTectonicTooltipProvider(app, renderer) {
             const { layer, feature, style } = resolved;
             const props = feature.properties || {};
             const colorHex = '#' + (style.color || 0xaaaaaa).toString(16).padStart(6, '0');
+
+            // Notify Legend panel of hovered layer type
+            eventBus.emit('geotectonic:hover', { layerLabel: style.label || layer.name, layerName: layer.name });
 
             let html = `<div style="font-size:12px;max-width:280px;">`;
             html += `<div style="font-weight:bold;color:${colorHex};margin-bottom:3px;">${style.label || layer.name}</div>`;
@@ -82,6 +88,7 @@ export function createGeoTectonicTooltipProvider(app, renderer) {
 
         onMiss() {
             lastHit = null;
+            eventBus.emit('geotectonic:hover:clear');
         },
     };
 }
