@@ -624,6 +624,7 @@ export class GeoTectonicRenderer {
                 'meshOutline',
                 'meshDecor',
                 'meshDecorFill',
+                'meshDecorEdge',
                 'meshPoints',
                 'meshFill',
             ]) {
@@ -708,6 +709,7 @@ export class GeoTectonicRenderer {
             'meshFill',
             'meshDecor',
             'meshDecorFill',
+            'meshDecorEdge',
             'sphereLines',
             'spherePoints',
             'sphereFill',
@@ -749,7 +751,15 @@ export class GeoTectonicRenderer {
         if (!vp) return;
 
         // Dispose old planar meshes
-        for (const k of ['meshLines', 'meshOutline', 'meshPoints', 'meshFill', 'meshDecor', 'meshDecorFill']) {
+        for (const k of [
+            'meshLines',
+            'meshOutline',
+            'meshPoints',
+            'meshFill',
+            'meshDecor',
+            'meshDecorFill',
+            'meshDecorEdge',
+        ]) {
             _disposeMesh(layer[k], this.groupPlanar);
             layer[k] = null;
         }
@@ -918,8 +928,7 @@ export class GeoTectonicRenderer {
             this.groupPlanar.add(mesh);
         }
 
-        // Filled teeth triangles — HIGHEST renderOrder so they cover
-        // any line segments passing through the triangle interior.
+        // Filled teeth triangles — covers line segments inside triangle area.
         if (decorTriVerts.length > 0) {
             const geom = new THREE.BufferGeometry();
             geom.setAttribute('position', new THREE.Float32BufferAttribute(decorTriVerts, 3));
@@ -936,6 +945,40 @@ export class GeoTectonicRenderer {
             mesh.visible = layer.visible;
             layer.meshDecorFill = mesh;
             this.groupPlanar.add(mesh);
+
+            // White edge outline around each tooth triangle (3 edges per tri)
+            if (_isDark(style.color || 0)) {
+                const edgeVerts = [];
+                for (let ti = 0; ti < decorTriVerts.length; ti += 9) {
+                    const ax = decorTriVerts[ti],
+                        ay = decorTriVerts[ti + 1],
+                        az = decorTriVerts[ti + 2];
+                    const bx = decorTriVerts[ti + 3],
+                        by = decorTriVerts[ti + 4],
+                        bz = decorTriVerts[ti + 5];
+                    const cx = decorTriVerts[ti + 6],
+                        cy = decorTriVerts[ti + 7],
+                        cz = decorTriVerts[ti + 8];
+                    edgeVerts.push(ax, ay, az, bx, by, bz);
+                    edgeVerts.push(bx, by, bz, cx, cy, cz);
+                    edgeVerts.push(cx, cy, cz, ax, ay, az);
+                }
+                const edgeGeom = new THREE.BufferGeometry();
+                edgeGeom.setAttribute('position', new THREE.Float32BufferAttribute(edgeVerts, 3));
+                const edgeMat = new THREE.LineBasicMaterial({
+                    color: 0xffffff,
+                    transparent: true,
+                    opacity: 0.8,
+                    depthTest: false,
+                    depthWrite: false,
+                });
+                const edgeMesh = new THREE.LineSegments(edgeGeom, edgeMat);
+                edgeMesh.renderOrder = 106;
+                edgeMesh.frustumCulled = false;
+                edgeMesh.visible = layer.visible;
+                layer.meshDecorEdge = edgeMesh;
+                this.groupPlanar.add(edgeMesh);
+            }
         }
 
         // Point mesh — with per-vertex color/size for seismicity
@@ -1184,6 +1227,7 @@ export class GeoTectonicRenderer {
             'meshFill',
             'meshDecor',
             'meshDecorFill',
+            'meshDecorEdge',
             'sphereLines',
             'spherePoints',
             'sphereFill',
