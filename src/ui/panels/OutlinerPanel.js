@@ -1102,6 +1102,7 @@ export class OutlinerPanel {
             'IHO S-104': 'anchor',
             'CIESM Tropical Signals': 'palm',
             'CIESM Geosciences': 'globe',
+            'Imported Shapefiles': 'globe',
             'Remote Streams': 'stream',
         };
         const grouped = [];

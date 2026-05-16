@@ -154,6 +154,32 @@ const SCANNERS = {
     },
 
     /**
+     * ESRI Shapefile (.shp + .dbf + .prj) — vector geoscience data.
+     * Groups companion files (.dbf, .prj, .shx) with the main .shp.
+     */
+    shapefile: (fileMap) => {
+        const candidates = [];
+        for (const [path, file] of fileMap) {
+            if (!/\.shp$/i.test(path)) continue;
+            const basePath = path.replace(/\.shp$/i, '');
+            const baseName = file.name.replace(/\.shp$/i, '');
+            const dbf = fileMap.get(basePath + '.dbf') || fileMap.get(basePath + '.DBF');
+            const prj = fileMap.get(basePath + '.prj') || fileMap.get(basePath + '.PRJ');
+            candidates.push({
+                id: 'shp:' + path,
+                name: baseName,
+                type: 'Shapefile' + (prj ? '' : ' (no .prj)'),
+                description: `${(file.size / 1024).toFixed(0)} KB` + (dbf ? ' + .dbf' : '') + (prj ? ' + .prj' : ''),
+                icon: '\u{1F5FA}', // world map emoji
+                files: { shp: file, dbf: dbf || null, prj: prj || null },
+                checked: true,
+                format: 'shapefile',
+            });
+        }
+        return candidates;
+    },
+
+    /**
      * XLS / XLSX — V2: real scanner. Emits one `xlsx-pending` stub per
      * file; the validation pass reads the workbook via SheetJS and fans
      * each sheet out into its own candidate (id: `xlsx:file.xlsx#SheetName`).
@@ -990,6 +1016,14 @@ export class DataImportPanel {
                         columnMap,
                         qualityFlagColumns: c.qualityFlagColumns || [],
                         qualityFilterEnabled: !!c.qualityFilterEnabled,
+                    });
+                } else if (c.format === 'shapefile') {
+                    // Shapefile → pass files through to onImport for GeoTectonicRenderer
+                    results.push({
+                        candidate: c,
+                        format: 'shapefile',
+                        name: c.name,
+                        files: c.files,
                     });
                 } else if (c.format === 'xlsx-tracking') {
                     // XLSX-tracking: read the sheet's rows via SheetJS (cached on
