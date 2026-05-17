@@ -5395,6 +5395,40 @@
                     }
                     viewportManager.worldData = null;
 
+                    // ── GeoTectonic (Prof. Mascle) ──────────────────
+                    if (APP.geoTectonicRenderer) {
+                        APP.geoTectonicRenderer.dispose();
+                        // Remove groups from scene so re-add works on next load
+                        APP.scene.remove(APP.geoTectonicRenderer.groupPlanar);
+                        APP.scene.remove(APP.geoTectonicRenderer.groupSpherical);
+                    }
+                    APP._geoTectonicLayerMap = {};
+
+                    // ── S-102 Bathymetric Surface ────────────────────
+                    if (_s102Mesh) { APP.scene.remove(_s102Mesh); _s102Mesh.geometry?.dispose(); _s102Mesh = null; }
+                    if (_s102SphereMesh) { APP.scene.remove(_s102SphereMesh); _s102SphereMesh.geometry?.dispose(); _s102SphereMesh = null; }
+                    if (_s102Material) { _s102Material.uniforms.elevationMap?.value?.dispose(); _s102Material.dispose(); _s102Material = null; }
+                    if (_s102SphereMaterial) { _s102SphereMaterial.dispose(); _s102SphereMaterial = null; }
+                    _s102Meta = null;
+                    APP.s102DatasetId = null;
+
+                    // ── S-104 Water Level ────────────────────────────
+                    for (const l of _s104Layers) {
+                        if (l.mesh) { APP.scene.remove(l.mesh); l.mesh.geometry?.dispose(); l.material?.dispose(); }
+                        if (l.sphereMesh) { APP.scene.remove(l.sphereMesh); l.sphereMesh.geometry?.dispose(); l.sphereMaterial?.dispose(); }
+                    }
+                    _s104Layers.length = 0;
+                    APP.s104DatasetId = null;
+
+                    // ── Tropical Signals ─────────────────────────────
+                    for (const [, st] of Object.entries(tsRenderer.stations)) {
+                        if (st.mesh) { st.mesh.visible = false; APP.scene.remove(st.mesh); }
+                    }
+                    tsRenderer._stations = {};
+                    tsRenderer._activeId = null;
+                    tsRenderer._meta = null;
+                    tsRenderer._periods = [];
+
                     // Reset bundle loader guard flags so they can re-run
                     APP._ihoAutoLoaded = false;
                     APP._tsAutoLoaded = false;
