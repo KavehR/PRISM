@@ -229,7 +229,7 @@
             "./src/data/loaders/TrackingDataLoader.js":     "./src/data/loaders/TrackingDataLoader.js?v=6",
             "./src/data/import/csvColumnDetect.js":         "./src/data/import/csvColumnDetect.js?v=2",
             "./src/ui/components/ColumnBindingDialog.js":    "./src/ui/components/ColumnBindingDialog.js?v=1",
-            "./src/ui/panels/DataImportPanel.js":            "./src/ui/panels/DataImportPanel.js?v=5",
+            "./src/ui/panels/DataImportPanel.js":            "./src/ui/panels/DataImportPanel.js?v=6",
             "./src/ui/DockManager.js":                       "./src/ui/DockManager.js?v=9",
             "./src/ui/mixins/DockablePanelMixin.js":        "./src/ui/mixins/DockablePanelMixin.js?v=11",
             "./src/ui/panels/TimelinePanel.js":             "./src/ui/panels/TimelinePanel.js?v=6",
@@ -254,7 +254,8 @@
             "./src/project/ProjectManager.js":              "./src/project/ProjectManager.js?v=2",
             "./src/project/Dataset.js":                     "./src/project/Dataset.js?v=15",
             "./src/data/loaders/ShapefileLoader.js":          "./src/data/loaders/ShapefileLoader.js?v=1",
-            "./src/rendering/renderers/GeoTectonicRenderer.js":"./src/rendering/renderers/GeoTectonicRenderer.js?v=10",
+            "./src/rendering/renderers/GeoTectonicRenderer.js":"./src/rendering/renderers/GeoTectonicRenderer.js?v=11",
+            "./src/data/loaders/GeoPackageLoader.js":        "./src/data/loaders/GeoPackageLoader.js?v=1",
             "./src/ui/providers/GeoTectonicTooltipProvider.js":"./src/ui/providers/GeoTectonicTooltipProvider.js?v=4",
             "./src/ui/panels/LegendPanel.js":                "./src/ui/panels/LegendPanel.js?v=2",
             "./src/utils/PrismStorage.js":                  "./src/utils/PrismStorage.js?v=1",
@@ -385,6 +386,7 @@
         import { GeoTectonicRenderer } from './src/rendering/renderers/GeoTectonicRenderer.js';
         import { createGeoTectonicTooltipProvider } from './src/ui/providers/GeoTectonicTooltipProvider.js';
         import { LegendPanel } from './src/ui/panels/LegendPanel.js';
+        import { loadGpkgLayer } from './src/data/loaders/GeoPackageLoader.js';
         import { TimelinePanel, TimelineEvents } from './src/ui/panels/TimelinePanel.js';
         import { TimelineAnimator, AnimatorEvents } from './src/rendering/controllers/TimelineAnimator.js';
 
@@ -4785,6 +4787,47 @@
                 log.info(`Shapefile imported: "${name}" → ${layer.data.features.length} features`);
             }
 
+            /**
+             * Import a GeoPackage layer into GeoTectonicRenderer + Outliner.
+             */
+            async function _importGeoPackage(result) {
+                const { name, file, layerName } = result;
+                // Ensure renderer is in scene
+                if (!geoTectonicRenderer.groupPlanar.parent) {
+                    geoTectonicRenderer.addToScene(APP.scene);
+                    geoTectonicRenderer.setProjection(APP.currentProjection || 'planar');
+                    if (viewportManager) {
+                        const { scaleX, scaleZ, lonRange, latRange } = viewportManager.getSubRectDims();
+                        const center = viewportManager.getStableGeoCenter();
+                        geoTectonicRenderer.setViewport(
+                            center.lon - lonRange / 2, center.lon + lonRange / 2,
+                            center.lat - latRange / 2, center.lat + latRange / 2,
+                            new THREE.Vector3(scaleX, 1, scaleZ),
+                        );
+                    }
+                }
+                const data = await loadGpkgLayer(file, layerName);
+                // Inject into renderer as a pre-parsed layer (bypass loadLayer's fetch)
+                const layer = await geoTectonicRenderer.loadLayerFromData(name, data);
+                const dsId = 'gpkg-' + name.toLowerCase().replace(/[^a-z0-9]+/g, '-') + '-' + Date.now();
+                const ds = new Dataset({
+                    id: dsId,
+                    name: layer.style.label || name,
+                    dataSpec: DataSpec.GEO_TECTONIC,
+                    dataSource: { type: 'geopackage', file: file.name, layer: layerName },
+                    dataMetadata: {
+                        group: 'Imported GeoPackages',
+                        description: `${data.features.length} features — ${data.geomType}`,
+                        bounds: data.bbox,
+                    },
+                });
+                projectManager.addDataset(ds);
+                if (!APP._geoTectonicLayerMap) APP._geoTectonicLayerMap = {};
+                APP._geoTectonicLayerMap[dsId] = name;
+                geoTectonicRenderer.drapeOnDEM();
+                log.info(`GeoPackage imported: "${layerName}" → ${data.features.length} features`);
+            }
+
             // Data Import Panel
             APP.dataImportPanel = new DataImportPanel(document.body, {
                 onImport: async (results) => {
@@ -4803,6 +4846,8 @@
                             await _importTabularTracking(r);
                         } else if (r.format === 'shapefile') {
                             await _importShapefile(r);
+                        } else if (r.format === 'geopackage') {
+                            await _importGeoPackage(r);
                         }
                     }
 

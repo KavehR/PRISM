@@ -698,6 +698,43 @@ export class GeoTectonicRenderer {
         return layer;
     }
 
+    /**
+     * Add a pre-parsed layer (from GeoPackageLoader or other source).
+     * Same as loadLayer but skips the shapefile fetch.
+     */
+    async loadLayerFromData(name, data) {
+        const styleKey = _normalizeStyleKey(name);
+        const style = STYLE_CATALOG[styleKey]
+            ? { ...STYLE_CATALOG[styleKey] }
+            : data.geomType.includes('Point') || data.geomType.includes('POINT')
+              ? { ...DEFAULT_POINT_STYLE }
+              : { ...DEFAULT_LINE_STYLE };
+        if (!style.label) style.label = name;
+
+        const layer = {
+            name,
+            data,
+            style,
+            visible: true,
+            meshLines: null,
+            meshOutline: null,
+            meshPoints: null,
+            meshFill: null,
+            meshDecor: null,
+            meshDecorFill: null,
+            meshDecorEdge: null,
+            sphereLines: null,
+            spherePoints: null,
+            sphereFill: null,
+            sphereDecor: null,
+        };
+        this.layers.set(name, layer);
+        this._buildLayerPlanar(layer);
+        this._buildLayerSpherical(layer);
+        log.info(`Layer "${name}" (pre-parsed): ${data.features.length} features, geom=${data.geomType}`);
+        return layer;
+    }
+
     setLayerVisible(name, visible) {
         const layer = this.layers.get(name);
         if (!layer) return;

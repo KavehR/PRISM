@@ -1103,6 +1103,7 @@ export class OutlinerPanel {
             'CIESM Tropical Signals': 'palm',
             'CIESM Geosciences': 'globe',
             'Imported Shapefiles': 'globe',
+            'Imported GeoPackages': 'globe',
             'Remote Streams': 'stream',
         };
         const grouped = [];

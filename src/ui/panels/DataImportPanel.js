@@ -19,6 +19,7 @@
 import { createLogger } from '../../utils/Logger.js';
 import { loadS102 } from '../../data/loaders/S102Loader.js';
 import { loadS111 } from '../../data/loaders/S111Loader.js';
+import { listGpkgLayers } from '../../data/loaders/GeoPackageLoader.js';
 import { PrismDialog } from '../components/PrismDialog.js';
 import { ColumnBindingDialog } from '../components/ColumnBindingDialog.js';
 import {
@@ -174,6 +175,29 @@ const SCANNERS = {
                 files: { shp: file, dbf: dbf || null, prj: prj || null },
                 checked: true,
                 format: 'shapefile',
+            });
+        }
+        return candidates;
+    },
+
+    /**
+     * OGC GeoPackage (.gpkg) — SQLite-based vector/raster container.
+     * Emits one `gpkg-pending` stub per file; the validation pass reads
+     * layers via listGpkgLayers() and fans out one candidate per layer.
+     */
+    geopackage: (fileMap) => {
+        const candidates = [];
+        for (const [path, file] of fileMap) {
+            if (!/\.gpkg$/i.test(path)) continue;
+            candidates.push({
+                id: 'gpkg:' + path,
+                name: file.name,
+                type: 'GeoPackage — scanning\u2026',
+                description: `${(file.size / (1024 * 1024)).toFixed(1)} MB`,
+                icon: '\u{1F4E6}', // package emoji
+                files: { gpkg: file },
+                checked: false,
+                format: 'gpkg-pending',
             });
         }
         return candidates;
@@ -465,6 +489,10 @@ export class DataImportPanel {
                 await this._sniffXlsxCandidate(c, appendAfter);
                 continue;
             }
+            if (c.format === 'gpkg-pending') {
+                await this._sniffGpkgCandidate(c, appendAfter);
+                continue;
+            }
             if (!c.files.json) continue;
             try {
                 const text = await c.files.json.text();
@@ -532,6 +560,46 @@ export class DataImportPanel {
      * first sheet. Additional sheets are pushed to `appendAfter`.
      * @private
      */
+    async _sniffGpkgCandidate(c, appendAfter) {
+        try {
+            const layers = await listGpkgLayers(c.files.gpkg);
+            if (layers.length === 0) {
+                c.type = 'GeoPackage (no vector layers)';
+                c.disabled = true;
+                return;
+            }
+            // Replace stub with first layer, add rest to appendAfter
+            const first = layers[0];
+            c.format = 'geopackage';
+            c.type = `GeoPackage \u2014 ${first.geomType}`;
+            c.name = first.name;
+            c.description = `${first.featureCount} features, SRS ${first.srsId}`;
+            c.checked = true;
+            c._gpkgLayerName = first.name;
+            c.id = `gpkg:${c.files.gpkg.name}#${first.name}`;
+
+            for (let i = 1; i < layers.length; i++) {
+                const l = layers[i];
+                appendAfter.push({
+                    id: `gpkg:${c.files.gpkg.name}#${l.name}`,
+                    name: l.name,
+                    type: `GeoPackage \u2014 ${l.geomType}`,
+                    description: `${l.featureCount} features, SRS ${l.srsId}`,
+                    icon: '\u{1F4E6}',
+                    files: { gpkg: c.files.gpkg },
+                    checked: false,
+                    format: 'geopackage',
+                    _gpkgLayerName: l.name,
+                });
+            }
+            log.info(`GeoPackage "${c.files.gpkg.name}": ${layers.length} layers found`);
+        } catch (err) {
+            log.warn(`GeoPackage sniff failed for ${c.name}:`, err.message);
+            c.type = 'GeoPackage (error)';
+            c.disabled = true;
+        }
+    }
+
     async _sniffXlsxCandidate(c, appendAfter) {
         try {
             const file = c.files.xlsx;
@@ -1018,12 +1086,19 @@ export class DataImportPanel {
                         qualityFilterEnabled: !!c.qualityFilterEnabled,
                     });
                 } else if (c.format === 'shapefile') {
-                    // Shapefile → pass files through to onImport for GeoTectonicRenderer
                     results.push({
                         candidate: c,
                         format: 'shapefile',
                         name: c.name,
                         files: c.files,
+                    });
+                } else if (c.format === 'geopackage') {
+                    results.push({
+                        candidate: c,
+                        format: 'geopackage',
+                        name: c._gpkgLayerName || c.name,
+                        file: c.files.gpkg,
+                        layerName: c._gpkgLayerName || c.name,
                     });
                 } else if (c.format === 'xlsx-tracking') {
                     // XLSX-tracking: read the sheet's rows via SheetJS (cached on
