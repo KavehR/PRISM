@@ -233,7 +233,7 @@
             "./src/ui/DockManager.js":                       "./src/ui/DockManager.js?v=9",
             "./src/ui/mixins/DockablePanelMixin.js":        "./src/ui/mixins/DockablePanelMixin.js?v=11",
             "./src/ui/panels/TimelinePanel.js":             "./src/ui/panels/TimelinePanel.js?v=6",
-            "./src/ui/panels/OutlinerPanel.js":             "./src/ui/panels/OutlinerPanel.js?v=24",
+            "./src/ui/panels/OutlinerPanel.js":             "./src/ui/panels/OutlinerPanel.js?v=25",
             "./src/rendering/renderers/TSRenderer.js":      "./src/rendering/renderers/TSRenderer.js?v=9",
             "./src/rendering/renderers/TrackingRenderer.js":"./src/rendering/renderers/TrackingRenderer.js?v=10",
             "./src/ui/panels/SpinoffPanel.js":              "./src/ui/panels/SpinoffPanel.js?v=16",
@@ -301,8 +301,8 @@
             "./src/rendering/renderers/S111ParticleLayer3D.js": "./src/rendering/renderers/S111ParticleLayer3D.js?v=6",
             "./src/rendering/renderers/CoastlineRenderer.js":       "./src/rendering/renderers/CoastlineRenderer.js?v=2",
             "./src/rendering/renderers/CoastlineTileRenderer.js":   "./src/rendering/renderers/CoastlineTileRenderer.js?v=7",
-            "./src/ui/components/MenuBar.js":                  "./src/ui/components/MenuBar.js?v=4",
-            "./src/ui/examples/RecipeRunner.js":               "./src/ui/examples/RecipeRunner.js?v=1"
+            "./src/ui/components/MenuBar.js":                  "./src/ui/components/MenuBar.js?v=5",
+            "./src/ui/examples/RecipeRunner.js":               "./src/ui/examples/RecipeRunner.js?v=2"
         }
     }
     </script>
@@ -948,6 +948,24 @@
                     medseaDailySalinity: async () => {
                         if (APP._medseaDailySalDatasetId) return;
                         await _loadMEDSEADailySalinity();
+                    },
+                    // ── Malo Rio GeoPackage bundles ─────────────────
+                    maloGSA: async () => {
+                        if (APP._maloGSALoaded) return;
+                        await _loadGpkgBundle('data/Malo_Rio/GSA.gpkg', ['GSA'], 'CIESM Malo Rio');
+                        APP._maloGSALoaded = true;
+                    },
+                    maloSqualus: async () => {
+                        if (APP._maloSqualusLoaded) return;
+                        await _loadGpkgBundle('data/Malo_Rio/Squalus acanthias.gpkg', [
+                            'Squalus acanthias',
+                            'Bathy',
+                            'spr_mean',
+                            'mean_summer',
+                            'fall_mean',
+                            'mean_hiver',
+                        ], 'CIESM Malo Rio');
+                        APP._maloSqualusLoaded = true;
                     },
                     coastlinesGebco: async () => {
                         // Create Coastlines + GEBCO datasets. Idempotent.
@@ -4828,6 +4846,56 @@
                 log.info(`GeoPackage imported: "${layerName}" → ${data.features.length} features`);
             }
 
+            /**
+             * Fetch a .gpkg file by URL and load specific layers into GeoTectonicRenderer + Outliner.
+             */
+            async function _loadGpkgBundle(url, layerNames, groupName) {
+                const resp = await fetch(url);
+                if (!resp.ok) throw new Error(`Failed to fetch ${url}: HTTP ${resp.status}`);
+                const buf = await resp.arrayBuffer();
+
+                // Ensure renderer is in scene
+                if (!geoTectonicRenderer.groupPlanar.parent) {
+                    geoTectonicRenderer.addToScene(APP.scene);
+                    geoTectonicRenderer.setProjection(APP.currentProjection || 'planar');
+                    if (viewportManager) {
+                        const { scaleX, scaleZ, lonRange, latRange } = viewportManager.getSubRectDims();
+                        const center = viewportManager.getStableGeoCenter();
+                        geoTectonicRenderer.setViewport(
+                            center.lon - lonRange / 2, center.lon + lonRange / 2,
+                            center.lat - latRange / 2, center.lat + latRange / 2,
+                            new THREE.Vector3(scaleX, 1, scaleZ),
+                        );
+                    }
+                }
+
+                for (const layerName of layerNames) {
+                    try {
+                        const data = await loadGpkgLayer(buf, layerName);
+                        const layer = await geoTectonicRenderer.loadLayerFromData(layerName, data);
+                        const dsId = 'gpkg-' + layerName.toLowerCase().replace(/[^a-z0-9]+/g, '-') + '-' + Date.now();
+                        const ds = new Dataset({
+                            id: dsId,
+                            name: layer.style.label || layerName,
+                            dataSpec: DataSpec.GEO_TECTONIC,
+                            dataSource: { type: 'geopackage', file: url, layer: layerName },
+                            dataMetadata: {
+                                group: groupName || 'Imported GeoPackages',
+                                description: `${data.features.length} features — ${data.geomType}`,
+                                bounds: data.bbox,
+                            },
+                        });
+                        projectManager.addDataset(ds);
+                        if (!APP._geoTectonicLayerMap) APP._geoTectonicLayerMap = {};
+                        APP._geoTectonicLayerMap[dsId] = layerName;
+                        log.info(`GeoPackage bundle: "${layerName}" → ${data.features.length} features`);
+                    } catch (e) {
+                        log.warn(`Skipping layer "${layerName}": ${e.message}`);
+                    }
+                }
+                geoTectonicRenderer.drapeOnDEM();
+            }
+
             // Data Import Panel
             APP.dataImportPanel = new DataImportPanel(document.body, {
                 onImport: async (results) => {
@@ -5445,6 +5513,8 @@
                     APP._medseaDailySalCache = null;
                     APP._medseaDailySalMeta = null;
                     APP._medseaDailySalTexture = null;
+                    APP._maloGSALoaded = false;
+                    APP._maloSqualusLoaded = false;
                 },
                 onLoadDataset: async (dataset) => {
                     // Wire well-known IDs for datasets restored from a

@@ -1104,6 +1104,7 @@ export class OutlinerPanel {
             'CIESM Geosciences': 'globe',
             'Imported Shapefiles': 'globe',
             'Imported GeoPackages': 'globe',
+            'CIESM Malo Rio': 'globe',
             'Remote Streams': 'stream',
         };
         const grouped = [];

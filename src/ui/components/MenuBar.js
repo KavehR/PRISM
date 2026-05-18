@@ -171,6 +171,19 @@ export const DEFAULT_MENUS = {
             },
             { type: 'separator' },
             {
+                id: 'examples-malo-gsa',
+                label: 'Malo Rio — GSA Fishery Zones',
+                action: 'examples:load',
+                file: 'data/examples/malo-gsa.prism',
+            },
+            {
+                id: 'examples-malo-squalus',
+                label: 'Malo Rio — Squalus acanthias',
+                action: 'examples:load',
+                file: 'data/examples/malo-squalus.prism',
+            },
+            { type: 'separator' },
+            {
                 id: 'examples-hycom-uv3z',
                 label: 'HYCOM uv3z currents',
                 action: 'examples:load',
