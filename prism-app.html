@@ -225,7 +225,7 @@
             "./src/rendering/renderers/VolumeRenderer.js":"./src/rendering/renderers/VolumeRenderer.js?v=21",
             "./src/ui/tools/LassoTool.js":                "./src/ui/tools/LassoTool.js?v=42",
             "./src/rendering/renderers/DEMTileRenderer.js":"./src/rendering/renderers/DEMTileRenderer.js?v=70",
-            "./src/ui/bridges/ControlBridges.js":           "./src/ui/bridges/ControlBridges.js?v=16",
+            "./src/ui/bridges/ControlBridges.js":           "./src/ui/bridges/ControlBridges.js?v=17",
             "./src/data/loaders/TrackingDataLoader.js":     "./src/data/loaders/TrackingDataLoader.js?v=6",
             "./src/data/import/csvColumnDetect.js":         "./src/data/import/csvColumnDetect.js?v=2",
             "./src/ui/components/ColumnBindingDialog.js":    "./src/ui/components/ColumnBindingDialog.js?v=1",
@@ -252,9 +252,9 @@
             "./src/ui/components/ControlFactory.js":         "./src/ui/components/ControlFactory.js?v=5",
             "./src/ui/Formatters.js":                          "./src/ui/Formatters.js?v=2",
             "./src/project/ProjectManager.js":              "./src/project/ProjectManager.js?v=2",
-            "./src/project/Dataset.js":                     "./src/project/Dataset.js?v=15",
+            "./src/project/Dataset.js":                     "./src/project/Dataset.js?v=16",
             "./src/data/loaders/ShapefileLoader.js":          "./src/data/loaders/ShapefileLoader.js?v=1",
-            "./src/rendering/renderers/GeoTectonicRenderer.js":"./src/rendering/renderers/GeoTectonicRenderer.js?v=11",
+            "./src/rendering/renderers/GeoTectonicRenderer.js":"./src/rendering/renderers/GeoTectonicRenderer.js?v=12",
             "./src/data/loaders/GeoPackageLoader.js":        "./src/data/loaders/GeoPackageLoader.js?v=1",
             "./src/ui/providers/GeoTectonicTooltipProvider.js":"./src/ui/providers/GeoTectonicTooltipProvider.js?v=4",
             "./src/ui/panels/LegendPanel.js":                "./src/ui/panels/LegendPanel.js?v=2",
@@ -888,7 +888,9 @@
                 }
 
                 // Fetch a .gpkg by URL, load named layers into GeoTectonicRenderer + Outliner.
-                async function _loadGpkgBundle(url, layerNames, groupName) {
+                // colorMap: optional { layerName: 0xRRGGBB } for per-layer color overrides.
+                // If colorMap is 'pastel', auto-assign random pastel colors.
+                async function _loadGpkgBundle(url, layerNames, groupName, colorMap) {
                     const resp = await fetch(url);
                     if (!resp.ok) throw new Error(`Failed to fetch ${url}: HTTP ${resp.status}`);
                     const buf = await resp.arrayBuffer();
@@ -907,10 +909,33 @@
                         }
                     }
 
+                    // Pastel color generator (golden-angle hue spacing)
+                    let pastelIdx = 0;
+                    function nextPastel() {
+                        const h = (pastelIdx * 137.508) % 360;
+                        pastelIdx++;
+                        const s = 0.55, l = 0.72;
+                        const a = s * Math.min(l, 1 - l);
+                        const f = (n) => { const k = (n + h / 30) % 12; return l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)); };
+                        return ((f(0) * 255) << 16) | ((f(8) * 255) << 8) | (f(4) * 255);
+                    }
+
                     for (const layerName of layerNames) {
                         try {
                             const data = await loadGpkgLayer(buf, layerName);
                             const layer = await geoTectonicRenderer.loadLayerFromData(layerName, data);
+
+                            // Apply color override
+                            let color = null;
+                            if (colorMap === 'pastel') color = nextPastel();
+                            else if (colorMap && colorMap[layerName] != null) color = colorMap[layerName];
+                            if (color != null) {
+                                geoTectonicRenderer.setLayerColor(layerName, color);
+                                layer.style.color = color;
+                                if (layer.style.fill != null) layer.style.fill = color;
+                            }
+
+                            const cssColor = '#' + (color || layer.style.color || 0x888888).toString(16).padStart(6, '0');
                             const dsId = 'gpkg-' + layerName.toLowerCase().replace(/[^a-z0-9]+/g, '-') + '-' + Date.now();
                             const ds = new Dataset({
                                 id: dsId,
@@ -921,6 +946,7 @@
                                     group: groupName || 'Imported GeoPackages',
                                     description: `${data.features.length} features — ${data.geomType}`,
                                     bounds: data.bbox,
+                                    layerColor: cssColor,
                                 },
                             });
                             projectManager.addDataset(ds);
@@ -999,7 +1025,7 @@
                     // ── Malo Rio GeoPackage bundles ─────────────────
                     maloGSA: async () => {
                         if (APP._maloGSALoaded) return;
-                        await _loadGpkgBundle('data/Malo_Rio/GSA.gpkg', ['GSA'], 'CIESM Malo Rio');
+                        await _loadGpkgBundle('data/Malo_Rio/GSA.gpkg', ['GSA'], 'CIESM Malo Rio', 'pastel');
                         APP._maloGSALoaded = true;
                     },
                     maloSqualus: async () => {
@@ -1011,7 +1037,14 @@
                             'mean_summer',
                             'fall_mean',
                             'mean_hiver',
-                        ], 'CIESM Malo Rio');
+                        ], 'CIESM Malo Rio', {
+                            'Squalus acanthias': 0x3388cc,
+                            'Bathy': 0x4477aa,
+                            'spr_mean': 0x66bb66,
+                            'mean_summer': 0xcc6644,
+                            'fall_mean': 0xcc9933,
+                            'mean_hiver': 0x5599cc,
+                        });
                         APP._maloSqualusLoaded = true;
                     },
                     coastlinesGebco: async () => {
@@ -2780,6 +2813,7 @@
                                 subgroup: category,
                                 description: `${layer.data.features.length} features — ${layer.data.geomType}`,
                                 bounds: layer.data.bbox,
+                                layerColor: '#' + (layer.style.color || 0x888888).toString(16).padStart(6, '0'),
                             },
                         });
                         projectManager.addDataset(ds);
@@ -4843,6 +4877,7 @@
                         group: 'Imported Shapefiles',
                         description: `${layer.data.features.length} features — ${layer.data.geomType}`,
                         bounds: layer.data.bbox,
+                        layerColor: '#' + (layer.style.color || 0x888888).toString(16).padStart(6, '0'),
                     },
                 });
                 projectManager.addDataset(ds);
@@ -4884,6 +4919,7 @@
                         group: 'Imported GeoPackages',
                         description: `${data.features.length} features — ${data.geomType}`,
                         bounds: data.bbox,
+                        layerColor: '#' + (layer.style.color || 0x888888).toString(16).padStart(6, '0'),
                     },
                 });
                 projectManager.addDataset(ds);

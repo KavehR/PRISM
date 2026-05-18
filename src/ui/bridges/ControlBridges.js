@@ -460,6 +460,20 @@ export function mergeGroupSchemas(childDatasets) {
     return Array.from(seen.values());
 }
 
+export function createGeoTectonicBridge(app, datasetId) {
+    return {
+        applyValue(controlId, value) {
+            if (controlId === 'layer_color') {
+                const layerName = app._geoTectonicLayerMap?.[datasetId];
+                if (layerName && app.geoTectonicRenderer) {
+                    const hex = typeof value === 'string' ? parseInt(value.replace('#', ''), 16) : value;
+                    app.geoTectonicRenderer.setLayerColor(layerName, hex);
+                }
+            }
+        },
+    };
+}
+
 /**
  * Create a merged (fan-out) bridge that applies control values to children
  * in a group simultaneously.
@@ -589,6 +603,9 @@ export function createBridgeForDataset(app, dataset) {
             break;
         case DataSpec.SOS_STATIONS:
             inner = createSosBridge(app, dataset.id);
+            break;
+        case DataSpec.GEO_TECTONIC:
+            inner = createGeoTectonicBridge(app, dataset.id);
             break;
         default:
             inner = { applyValue() {} };

@@ -511,6 +511,18 @@ export class Dataset {
                     supportsTrilinear: false,
                     supportsLighting: false,
                 };
+            case DataSpec.GEO_TECTONIC:
+                return {
+                    renderModes: [],
+                    projections: [
+                        { value: 'planar', label: 'Planar' },
+                        { value: 'spherical', label: 'Spherical' },
+                    ],
+                    supportsClipping: false,
+                    supportsLasso: false,
+                    supportsTrilinear: false,
+                    supportsLighting: false,
+                };
             default:
                 log.warn(`Unknown dataSpec: ${this.dataSpec}`);
                 return {
@@ -1183,6 +1195,20 @@ export class Dataset {
                 }
                 return schema;
             }
+
+            case DataSpec.GEO_TECTONIC:
+                return [
+                    {
+                        id: 'layer_color',
+                        label: 'Color',
+                        type: 'color',
+                        group: 'Visualization',
+                        valueKey: 'visualization.layerColor',
+                        options: {},
+                        lockable: false,
+                        default: meta.layerColor || '#888888',
+                    },
+                ];
 
             default:
                 return [];

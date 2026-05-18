@@ -242,6 +242,7 @@ const STYLE_CATALOG = {
 
 const DEFAULT_LINE_STYLE = { color: 0xaaaaaa, width: 1.0, label: null };
 const DEFAULT_POINT_STYLE = { color: 0xcccccc, pointSize: 3.0, label: null };
+const DEFAULT_POLYGON_STYLE = { color: 0x888888, fill: 0x888888, fillOpacity: 0.25, label: null };
 
 const PLANAR_Y = 0.2515;
 const PLANAR_Y_FILL = 0.2514; // fills sit just below outlines
@@ -704,11 +705,14 @@ export class GeoTectonicRenderer {
      */
     async loadLayerFromData(name, data) {
         const styleKey = _normalizeStyleKey(name);
+        const gt = (data.geomType || '').toUpperCase();
         const style = STYLE_CATALOG[styleKey]
             ? { ...STYLE_CATALOG[styleKey] }
-            : data.geomType.includes('Point') || data.geomType.includes('POINT')
+            : gt.includes('POINT')
               ? { ...DEFAULT_POINT_STYLE }
-              : { ...DEFAULT_LINE_STYLE };
+              : gt.includes('POLYGON')
+                ? { ...DEFAULT_POLYGON_STYLE }
+                : { ...DEFAULT_LINE_STYLE };
         if (!style.label) style.label = name;
 
         const layer = {
@@ -754,6 +758,33 @@ export class GeoTectonicRenderer {
         ];
         for (const k of meshes) {
             if (layer[k]) layer[k].visible = visible;
+        }
+    }
+
+    /**
+     * Change a layer's color at runtime. Updates all meshes (lines, points, fills).
+     */
+    setLayerColor(name, hexColor) {
+        const layer = this.layers.get(name);
+        if (!layer) return;
+        layer.style.color = hexColor;
+        const c = new THREE.Color(hexColor);
+        // Lines + outlines
+        for (const k of ['meshLines', 'sphereLines']) {
+            if (layer[k]?.material) layer[k].material.color.copy(c);
+        }
+        // Points
+        for (const k of ['meshPoints', 'spherePoints']) {
+            if (layer[k]?.material && !layer[k].material.vertexColors) layer[k].material.color.copy(c);
+        }
+        // Fills
+        if (layer.style.fill != null) layer.style.fill = hexColor;
+        for (const k of ['meshFill', 'sphereFill']) {
+            if (layer[k]?.material) layer[k].material.color.copy(c);
+        }
+        // Decorations
+        for (const k of ['meshDecor', 'meshDecorFill', 'sphereDecor']) {
+            if (layer[k]?.material) layer[k].material.color.copy(c);
         }
     }
 
@@ -845,10 +876,16 @@ export class GeoTectonicRenderer {
             } else {
                 // Lines or polygons — extract coordinate arrays
                 let coordSets;
+                let isPolygonal = false;
                 if (g.type === 'LineString') coordSets = [g.coordinates];
                 else if (g.type === 'MultiLineString') coordSets = g.coordinates;
-                else if (g.type === 'Polygon') coordSets = g.coordinates;
-                else continue;
+                else if (g.type === 'Polygon') {
+                    coordSets = g.coordinates;
+                    isPolygonal = true;
+                } else if (g.type === 'MultiPolygon') {
+                    coordSets = g.coordinates.flat();
+                    isPolygonal = true;
+                } else continue;
 
                 for (const coords of coordSets) {
                     for (let i = 0; i < coords.length - 1; i++) {
@@ -871,7 +908,7 @@ export class GeoTectonicRenderer {
                     }
 
                     // Polygon fills
-                    if (hasFill && g.type === 'Polygon') {
+                    if (hasFill && isPolygonal) {
                         const tg = _triangulatePlanar(coords, lonToX, latToZ);
                         if (tg) fillGeoms.push(tg);
                     }
@@ -1135,6 +1172,7 @@ export class GeoTectonicRenderer {
                 if (g.type === 'LineString') coordSets = [g.coordinates];
                 else if (g.type === 'MultiLineString') coordSets = g.coordinates;
                 else if (g.type === 'Polygon') coordSets = g.coordinates;
+                else if (g.type === 'MultiPolygon') coordSets = g.coordinates.flat();
                 else continue;
 
                 for (const coords of coordSets) {
