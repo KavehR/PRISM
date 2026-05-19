@@ -2504,7 +2504,8 @@ export class VolumeRenderer extends BaseRenderer {
 
             mat.uniforms.sdfClipEnabled.value = this.sdfClip.enabled;
             mat.uniforms.sdfClipCount.value = Math.min(this.sdfClip.vertices.length, this._sdfMaxVertices);
-            mat.uniforms.sdfClipDepthMax.value = depthMax;
+            // Force depthMax to cover any volume depth — guarantees full cut-through
+            mat.uniforms.sdfClipDepthMax.value = Math.max(depthMax, 100.0);
             mat.uniforms.sdfClipRealVertexCount.value = realVertexCount;
 
             if (this.sdfClip.enabled) {
