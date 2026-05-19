@@ -948,7 +948,11 @@ export class GeoTectonicRenderer {
                     if (isSeismicity) {
                         const depth = coord[2] || f.properties?.Depth || 0;
                         const mag = f.properties?.Magnitude || f.properties?.mag || 4;
-                        pointVerts.push(lonToX(coord[0]), this._depthToWorldY(depth), latToZ(coord[1]));
+                        pointVerts.push(
+                            lonToX(coord[0]),
+                            this._depthToWorldY(depth) * (this._seismicityExag || 1),
+                            latToZ(coord[1])
+                        );
                         const [r, gg, b] = _depthToColor(depth);
                         pointColors.push(r, gg, b);
                         pointSizes.push(_magnitudeToSize(mag));
