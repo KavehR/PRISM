@@ -906,6 +906,94 @@
                     log.info('Auto-load disabled via ?autoload=none|false');
                 }
 
+                // Bundle loaders — idempotent async hydrators for dataset
+                // groups, callable from recipe `bundle.<name>` steps.
+                // Registered here (before example dispatch) because recipe
+                // steps reference them by name. All dependent helpers are
+                // hoisted function declarations, safe to reference early.
+                APP.bundleLoaders = {
+                    volume: async () => {
+                        if (projectManager.volumeDatasetId) return;
+                        const cfg = APP._autoloadCfg || {};
+                        await autoLoadTestData(cfg.volume?.path);
+                    },
+                    usgsEarthquakes: async () => {
+                        if (APP._usgsEarthquakesLoaded) return;
+                        APP.loading.show('Fetching USGS earthquake catalog...');
+                        try {
+                            const gtr = APP.geoTectonicRenderer;
+                            if (gtr && !gtr.groupPlanar.parent) {
+                                gtr.addToScene(APP.scene);
+                                gtr.setProjection(APP.currentProjection || 'planar');
+                            }
+                            if (viewportManager && gtr && !gtr._viewport) {
+                                const { scaleX, scaleZ, lonRange, latRange } = viewportManager.getSubRectDims();
+                                const center = viewportManager.getStableGeoCenter();
+                                gtr.setViewport(
+                                    center.lon - lonRange / 2, center.lon + lonRange / 2,
+                                    center.lat - latRange / 2, center.lat + latRange / 2,
+                                    new THREE.Vector3(scaleX, 1, scaleZ),
+                                );
+                            }
+                            const BASE = 'https://earthquake.usgs.gov/fdsnws/event/1/query?format=geojson';
+                            const [surfRes, deepRes] = await Promise.all([
+                                fetch(BASE + '&starttime=2000-01-01&minmagnitude=5&limit=20000'),
+                                fetch(BASE + '&starttime=1970-01-01&minmagnitude=4&mindepth=70&limit=20000'),
+                            ]);
+                            if (!surfRes.ok) throw new Error(`USGS surface: HTTP ${surfRes.status}`);
+                            if (!deepRes.ok) throw new Error(`USGS deep: HTTP ${deepRes.status}`);
+                            const [surfJson, deepJson] = await Promise.all([surfRes.json(), deepRes.json()]);
+                            const seen = new Set();
+                            const merged = [];
+                            for (const f of [...surfJson.features, ...deepJson.features]) {
+                                const id = f.id || f.properties?.code;
+                                if (id && seen.has(id)) continue;
+                                if (id) seen.add(id);
+                                merged.push(f);
+                            }
+                            const layerName = 'USGS Global Earthquakes';
+                            await gtr.loadLayerFromData(layerName, { geomType: 'Point', features: merged });
+                            const dsId = 'usgs-global-earthquakes';
+                            const ds = new Dataset({
+                                id: dsId,
+                                name: `USGS Earthquakes (${merged.length} events)`,
+                                dataSpec: DataSpec.GEO_TECTONIC,
+                                dataSource: { type: 'remote' },
+                                dataMetadata: {
+                                    group: 'USGS Earthquake Hazards',
+                                    description: `${merged.length} events: M5+ surface (2000-) + M4+ deep >70km (1970-)`,
+                                    layerColor: '#ff4400',
+                                },
+                            });
+                            projectManager.addDataset(ds);
+                            APP._geoTectonicLayerMap = APP._geoTectonicLayerMap || {};
+                            APP._geoTectonicLayerMap[dsId] = layerName;
+                            APP._usgsEarthquakesLoaded = true;
+                            log.info(`USGS earthquakes loaded: ${merged.length} events`);
+                        } catch (e) {
+                            log.warn('USGS earthquake fetch failed:', e.message);
+                        } finally {
+                            APP.loading.hide();
+                        }
+                    },
+                    coastlinesGebco: async () => {
+                        if (!projectManager.coastlineDatasetId && APP.coastlineRenderer) {
+                            const coastDs = new Dataset({
+                                name: 'Coastlines',
+                                dataSpec: DataSpec.COASTLINES,
+                                dataSource: { type: 'file', path: 'data/coastlines.json', format: 'json' },
+                                dataMetadata: { description: 'World coastlines overlay' },
+                                visualization: { visible: true, projection: 'planar', renderMode: 'lines', opacity: 0.8 },
+                            });
+                            projectManager.coastlineDatasetId = coastDs.id;
+                            projectManager.addDataset(coastDs);
+                        }
+                        if (!projectManager.gebcoDatasetId) {
+                            createYelkouanDatasets({ gebco: true, vgg: false, tracking: false });
+                        }
+                    },
+                };
+
                 // Scenario dispatch: `?example=<key>` resolves to
                 // `data/examples/<key>.prism`, validates as
                 // `prism-example/v1`, then walks the recipe via the
@@ -1022,30 +1110,16 @@
                     geoTectonicRenderer.drapeOnDEM();
                 }
 
-                // Bundle loaders — each named entry is an idempotent async
-                // hydrator for one logical dataset group, callable from a
-                // recipe `bundle.<name>` step (see RecipeRunner.js). The
-                // existing autoload helpers (`autoLoadTestData`, `_initVggDemRenderer`,
-                // `initTrackingRenderer`, `_ensureIHOShaders + autoLoadIHO`,
-                // `tsRenderer.autoLoad`) are scoped to this IIFE; the
-                // bundleLoaders surface them by name without exposing the
-                // raw functions on APP. `data/examples/all-datasets.prism`
-                // calls these in sequence to reproduce the pre-S8.1 boot.
-                APP.bundleLoaders = {
-                    volume: async () => {
-                        if (projectManager.volumeDatasetId) return;
-                        const cfg = APP._autoloadCfg || {};
-                        await autoLoadTestData(cfg.volume?.path);
-                    },
+                // Late-bound bundle loaders — extend the early-registered set
+                // with loaders that other examples need (vggDem, tracking,
+                // iho, tropicalSignals, medsea, malo).
+                Object.assign(APP.bundleLoaders, {
                     vggDem: async () => {
-                        // Guard on dataset ID (cleared by newProject), not
-                        // renderer existence (persists across project resets).
                         if (projectManager.vggDatasetId) return;
                         if (!APP.demRendererVGG?.metadata) {
                             await _initVggDemRenderer();
                         }
                         createYelkouanDatasets({ gebco: true, vgg: true, tracking: false });
-                        // Bundle explicitly requested VGG — make it visible
                         const ds = projectManager.getDataset(projectManager.vggDatasetId);
                         if (ds && !ds.visualization.visible) ds.setVisible(true);
                     },
@@ -1055,7 +1129,6 @@
                             await initTrackingRenderer();
                         }
                         createYelkouanDatasets({ gebco: true, vgg: false, tracking: true });
-                        // Bundle explicitly requested tracking — make it visible
                         const ds = projectManager.getDataset(projectManager.trackingDatasetId);
                         if (ds && !ds.visualization.visible) ds.setVisible(true);
                     },
@@ -1084,7 +1157,6 @@
                         if (APP._medseaDailySalDatasetId) return;
                         await _loadMEDSEADailySalinity();
                     },
-                    // ── Malo Rio GeoPackage bundles ─────────────────
                     maloGSA: async () => {
                         if (APP._maloGSALoaded) return;
                         await _loadGpkgBundle('data/Malo_Rio/GSA.gpkg', ['GSA'], 'CIESM Malo Rio', 'pastel');
@@ -1109,91 +1181,7 @@
                         });
                         APP._maloSqualusLoaded = true;
                     },
-                    // ── USGS Global Earthquake Catalog ──────────────
-                    usgsEarthquakes: async () => {
-                        if (APP._usgsEarthquakesLoaded) return;
-                        APP.loading.show('Fetching USGS earthquake catalog...');
-                        try {
-                            // Ensure GeoTectonicRenderer is in the scene
-                            if (!geoTectonicRenderer.groupPlanar.parent) {
-                                geoTectonicRenderer.addToScene(APP.scene);
-                                geoTectonicRenderer.setProjection(APP.currentProjection || 'planar');
-                            }
-                            if (viewportManager && !geoTectonicRenderer._viewport) {
-                                const { scaleX, scaleZ, lonRange, latRange } = viewportManager.getSubRectDims();
-                                const center = viewportManager.getStableGeoCenter();
-                                geoTectonicRenderer.setViewport(
-                                    center.lon - lonRange / 2, center.lon + lonRange / 2,
-                                    center.lat - latRange / 2, center.lat + latRange / 2,
-                                    new THREE.Vector3(scaleX, 1, scaleZ),
-                                );
-                            }
-                            // Two-pass fetch: large surface events + all deep events
-                            const BASE = 'https://earthquake.usgs.gov/fdsnws/event/1/query?format=geojson';
-                            const [surfRes, deepRes] = await Promise.all([
-                                fetch(BASE + '&starttime=2000-01-01&minmagnitude=5&limit=20000'),
-                                fetch(BASE + '&starttime=1970-01-01&minmagnitude=4&mindepth=70&limit=20000'),
-                            ]);
-                            if (!surfRes.ok) throw new Error(`USGS surface: HTTP ${surfRes.status}`);
-                            if (!deepRes.ok) throw new Error(`USGS deep: HTTP ${deepRes.status}`);
-                            const [surfJson, deepJson] = await Promise.all([surfRes.json(), deepRes.json()]);
-                            // Merge & deduplicate by event ID
-                            const seen = new Set();
-                            const merged = [];
-                            for (const f of [...surfJson.features, ...deepJson.features]) {
-                                const id = f.id || f.properties?.code;
-                                if (id && seen.has(id)) continue;
-                                if (id) seen.add(id);
-                                merged.push(f);
-                            }
-                            const layerName = 'USGS Global Earthquakes';
-                            await geoTectonicRenderer.loadLayerFromData(layerName, {
-                                geomType: 'Point',
-                                features: merged,
-                            });
-                            const dsId = 'usgs-global-earthquakes';
-                            const ds = new Dataset({
-                                id: dsId,
-                                name: `USGS Earthquakes (${merged.length} events)`,
-                                dataSpec: DataSpec.GEO_TECTONIC,
-                                dataSource: { type: 'remote' },
-                                dataMetadata: {
-                                    group: 'USGS Earthquake Hazards',
-                                    description: `${merged.length} events: M5+ surface (2000-) + M4+ deep >70km (1970-)`,
-                                    layerColor: '#ff4400',
-                                },
-                            });
-                            projectManager.addDataset(ds);
-                            APP._geoTectonicLayerMap = APP._geoTectonicLayerMap || {};
-                            APP._geoTectonicLayerMap[dsId] = layerName;
-                            APP._usgsEarthquakesLoaded = true;
-                            log.info(`USGS earthquakes loaded: ${merged.length} events (${surfJson.features.length} surface + ${deepJson.features.length} deep, ${seen.size} unique)`);
-                        } catch (e) {
-                            log.warn('USGS earthquake fetch failed:', e.message);
-                        } finally {
-                            APP.loading.hide();
-                        }
-                    },
-                    coastlinesGebco: async () => {
-                        // Create Coastlines + GEBCO datasets. Idempotent.
-                        // Renderer visibility is auto-synced by addDataset's
-                        // VISIBILITY_CHANGED event when visible: true.
-                        if (!projectManager.coastlineDatasetId && APP.coastlineRenderer) {
-                            const coastDs = new Dataset({
-                                name: 'Coastlines',
-                                dataSpec: DataSpec.COASTLINES,
-                                dataSource: { type: 'file', path: 'data/coastlines.json', format: 'json' },
-                                dataMetadata: { description: 'World coastlines overlay' },
-                                visualization: { visible: true, projection: 'planar', renderMode: 'lines', opacity: 0.8 },
-                            });
-                            projectManager.coastlineDatasetId = coastDs.id;
-                            projectManager.addDataset(coastDs);
-                        }
-                        if (!projectManager.gebcoDatasetId) {
-                            createYelkouanDatasets({ gebco: true, vgg: false, tracking: false });
-                        }
-                    },
-                };
+                });
 
                 // Menu click → load `data/examples/<key>.prism` and run.
                 // Uses the same loadProject path as File > Open Project.
@@ -3107,6 +3095,16 @@
                 // the slot, activates it, and calls every layer-sync
                 // helper in the right order.
 
+                // UU-P07 depth levels (km) — Amaru 2007, 29 non-uniform levels.
+                // Dense 50 km in upper mantle, 100 km in lower, 815 km final gap.
+                // Used by VolumeRenderer depth-remap LUT so the shader samples
+                // the correct texture slice at each physical depth.
+                const UUP07_DEPTH_LEVELS_KM = [
+                    5, 60, 100, 150, 200, 250, 300, 350, 400, 450,
+                    500, 550, 600, 650, 700, 800, 900, 1000, 1100, 1200,
+                    1300, 1400, 1500, 1600, 1700, 1800, 1900, 2000, 2815,
+                ];
+
                 // Create Dataset for the volume and add to ProjectManager
                 const volumeDataset = new Dataset({
                     name: 'Prof. Wim Spakman - UU-P07',
@@ -3162,6 +3160,10 @@
                 if (APP.defaultVolumeGradient) {
                     volumeDataset.setGradientStopsCss(APP.defaultVolumeGradient);
                 }
+
+                // Attach non-uniform depth levels so the depth-remap LUT
+                // corrects the volume shader's Z sampling.
+                volumeDataset._depthLevels = UUP07_DEPTH_LEVELS_KM;
 
                 // Remember Spakman's initial viewport (Cyprus) so the
                 // active-switch handler can restore it after the user

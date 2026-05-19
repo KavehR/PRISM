@@ -31,8 +31,14 @@ export function createGeoTectonicTooltipProvider(app, renderer) {
         },
 
         getTargets(raycaster, camDist) {
-            raycaster.params.Line.threshold = 0.008 * camDist;
-            raycaster.params.Points.threshold = 0.012 * camDist;
+            // Geometry lives in lon/lat local space; groupPlanar scales it
+            // down to scene units. Three.js raycast converts threshold to
+            // local space dividing by mesh.scale (1), not the parent group
+            // scale. Compensate so picking works in degree-space.
+            const s = renderer.groupPlanar.scale;
+            const avgSc = Math.max(1e-6, (s.x + s.z) / 2);
+            raycaster.params.Line.threshold = (0.008 * camDist) / avgSc;
+            raycaster.params.Points.threshold = (0.012 * camDist) / avgSc;
             return renderer.getRaycastTargets().map((t) => t.mesh);
         },
 

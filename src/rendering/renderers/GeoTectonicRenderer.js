@@ -276,8 +276,8 @@ function _depthToColor(depthKm) {
 }
 
 function _magnitudeToSize(mag) {
-    // Exponential: each magnitude step ≈ 1.8x bigger (M9 ≈ 19x M4.5)
-    return Math.max(3, Math.pow(1.8, mag - 4) * 3);
+    // Exponential: each magnitude step ≈ 2x bigger (M9 ≈ 32x M4)
+    return Math.max(4, Math.pow(2.0, mag - 4) * 4);
 }
 
 // ============================================================================
