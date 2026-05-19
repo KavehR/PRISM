@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "metadata": {
     "name": "Earthquakes vs UU-P07",
-    "description": "USGS global seismicity (M5.5+, 2000-present) overlaid on Prof. Wim Spakman's UU-P07 upper mantle temperature anomalies. Tests the hypothesis that the most destructive earthquakes correlate with deep cold slab anomalies (deep blue in UU-P07).",
+    "description": "USGS global seismicity (M4.5+, 2000-present) overlaid on Prof. Wim Spakman's UU-P07 upper mantle temperature anomalies. Tests the hypothesis that deep earthquakes correlate with cold slab anomalies (deep blue in UU-P07). M4.5 threshold captures deep intraslab events like the Calabrian slab seismicity.",
     "author": "PRISM / CIESM"
   },
   "datasets": [],

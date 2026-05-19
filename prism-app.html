@@ -1129,7 +1129,7 @@
                                 );
                             }
                             const url = 'https://earthquake.usgs.gov/fdsnws/event/1/query'
-                                + '?format=geojson&starttime=2000-01-01&minmagnitude=5.5'
+                                + '?format=geojson&starttime=2000-01-01&minmagnitude=4.5'
                                 + '&limit=20000&orderby=magnitude';
                             const res = await fetch(url);
                             if (!res.ok) throw new Error(`USGS API: HTTP ${res.status}`);
@@ -1143,12 +1143,12 @@
                             const dsId = 'usgs-global-earthquakes';
                             const ds = new Dataset({
                                 id: dsId,
-                                name: 'USGS Earthquakes (M5.5+, 2000-present)',
+                                name: 'USGS Earthquakes (M4.5+, 2000-present)',
                                 dataSpec: DataSpec.GEO_TECTONIC,
                                 dataSource: { type: 'remote', url },
                                 dataMetadata: {
                                     group: 'USGS Earthquake Hazards',
-                                    description: `${geojson.features.length} earthquakes M5.5+ since 2000`,
+                                    description: `${geojson.features.length} earthquakes M4.5+ since 2000`,
                                     layerColor: '#ff4400',
                                 },
                             });

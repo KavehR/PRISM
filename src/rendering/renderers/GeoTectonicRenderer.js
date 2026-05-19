@@ -227,7 +227,7 @@ const STYLE_CATALOG = {
     // === SEISMICITY — depth→color, magnitude→size (standard seismological) ===
     Seismes_M4_M8_1974_2011: { color: 0xffcc00, pointSize: 2.0, label: 'Earthquakes M4-M8', seismicity: true },
     Seismes_M5_M9_74_2011: { color: 0xff4400, pointSize: 4.0, label: 'Earthquakes M5-M9', seismicity: true },
-    USGS_Global_Earthquakes: { color: 0xff4400, pointSize: 3.0, label: 'USGS Earthquakes (M5.5+)', seismicity: true },
+    USGS_Global_Earthquakes: { color: 0xff4400, pointSize: 4.0, label: 'USGS Earthquakes (M4.5+)', seismicity: true },
     // === SURVEY DATA — muted tones ===
     Nav_total: { color: 0x555566, width: 0.5, label: 'Survey Navigation' },
     PRISMED1: { color: 0x666688, width: 0.8, label: 'PRISMED1 Profiles' },
@@ -276,8 +276,8 @@ function _depthToColor(depthKm) {
 }
 
 function _magnitudeToSize(mag) {
-    // Exponential: each magnitude step ≈ 1.8x bigger (M9 ≈ 8x M5.5)
-    return Math.max(2, Math.pow(1.8, mag - 4) * 2);
+    // Exponential: each magnitude step ≈ 1.8x bigger (M9 ≈ 19x M4.5)
+    return Math.max(3, Math.pow(1.8, mag - 4) * 3);
 }
 
 // ============================================================================
