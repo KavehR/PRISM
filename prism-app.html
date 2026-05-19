@@ -1382,6 +1382,12 @@
                 tsRenderer.updatePositions();
                 layerSync.updateCoastlines(); // re-sync after DEM settles
             }, 150);
+
+            // Keep lasso tool calibrated to current mesh extents
+            if (APP.lassoTool && APP.volumeRenderer?.meshPlanar) {
+                const ms = APP.volumeRenderer.meshPlanar.scale;
+                APP.lassoTool.setVolumeHalfSize(new THREE.Vector3(ms.x / 2, ms.z / 2, ms.y / 2));
+            }
         }
 
         /** Return { label, bounds } for a dataset, or null if no geo bounds */

@@ -50,7 +50,7 @@ const log = createLogger('LassoTool');
  */
 export const LassoMode = {
     FREEHAND: 'freehand',
-    POLYGONAL: 'polygonal'
+    POLYGONAL: 'polygonal',
 };
 
 /**
@@ -62,7 +62,7 @@ export const LassoState = {
     DRAWING: 'drawing',
     EDITING: 'editing',
     DRAGGING_VERTEX: 'draggingVertex',
-    DRAGGING_SEGMENT: 'draggingSegment'
+    DRAGGING_SEGMENT: 'draggingSegment',
 };
 
 /**
@@ -70,8 +70,8 @@ export const LassoState = {
  * @enum {number}
  */
 export const ClipMode = {
-    SUBTRACT: 0,  // Remove inside polygon
-    ADD: 1        // Keep only inside polygon
+    SUBTRACT: 0, // Remove inside polygon
+    ADD: 1, // Keep only inside polygon
 };
 
 /**
@@ -87,7 +87,7 @@ export const LassoEvents = {
     PATH_UPDATED: 'lasso:pathUpdated',
     POLYGON_VALIDATED: 'lasso:polygonValidated',
     CLIPPING_UPDATE: 'lasso:clippingUpdate',
-    CLEARED: 'lasso:cleared'
+    CLEARED: 'lasso:cleared',
 };
 
 /**
@@ -105,11 +105,11 @@ const DEFAULT_OPTIONS = {
     segmentHitThreshold: 10,
 
     // Freehand mode
-    pointDensity: 5,        // Min pixels between points
-    maxPoints: 500,         // Max points in path
-    simplifyEpsilon: 2.0,   // Douglas-Peucker epsilon
+    pointDensity: 5, // Min pixels between points
+    maxPoints: 500, // Max points in path
+    simplifyEpsilon: 2.0, // Douglas-Peucker epsilon
     minSimplifiedPoints: 3,
-    maxSimplifiedPoints: 8,  // Default max vertices for freehand (matches UI)
+    maxSimplifiedPoints: 8, // Default max vertices for freehand (matches UI)
 
     // Appearance
     lineColor: '#ff4444',
@@ -128,7 +128,7 @@ const DEFAULT_OPTIONS = {
 
     // Geographic bounds for coordinate display (optional)
     // If provided, vertex labels will show lat/lon instead of world coords
-    geoBounds: null  // { lonMin, lonMax, latMin, latMax }
+    geoBounds: null, // { lonMin, lonMax, latMin, latMax }
 };
 
 // ============================================================================
@@ -150,15 +150,15 @@ export class LassoVertex {
 
     updateScreenPos(camera, width, height) {
         const pos = this.worldPos.clone().project(camera);
-        this.screenPos.x = (pos.x + 1) * width / 2;
-        this.screenPos.y = (-pos.y + 1) * height / 2;
+        this.screenPos.x = ((pos.x + 1) * width) / 2;
+        this.screenPos.y = ((-pos.y + 1) * height) / 2;
     }
 
     clone() {
         const v = new LassoVertex(this.worldPos, {
             lat: this.lat,
             lon: this.lon,
-            depth: this.depth
+            depth: this.depth,
         });
         v.screenPos = { ...this.screenPos };
         v.isVirtual = this.isVirtual;
@@ -205,20 +205,20 @@ export class LassoTool {
         this.vertices = [];
         this.creationPlane = null;
         this.extrusionAxis = null;
-        this._planarExtrusionAxis = null;  // Stores planar axis when switching to spherical
+        this._planarExtrusionAxis = null; // Stores planar axis when switching to spherical
         this.draggingVertexIndex = null;
         this.hoveredVertexIndex = null;
         this.draggingSegmentIndex = null;
         this.hoveredSegmentIndex = null;
         this.dragStartPos = { x: 0, y: 0 };
-        this.dragBeforeState = null;  // For history tracking during drag operations
+        this.dragBeforeState = null; // For history tracking during drag operations
 
         // Freehand mode data
-        this.freehandPath = [];      // Screen space points {x, y}
-        this.freehand3DPath = [];    // World space THREE.Vector3[]
+        this.freehandPath = []; // Screen space points {x, y}
+        this.freehand3DPath = []; // World space THREE.Vector3[]
         this.isDrawingFreehand = false;
-        this.originalFreehandScreenPath = [];  // Original screen path for preview display
-        this.original3DPath = [];    // Original 3D world positions for resampling (not screen coords)
+        this.originalFreehandScreenPath = []; // Original screen path for preview display
+        this.original3DPath = []; // Original 3D world positions for resampling (not screen coords)
 
         // Raycasting
         this.raycaster = new THREE.Raycaster();
@@ -227,15 +227,15 @@ export class LassoTool {
         // Callbacks (use this.options which is properly merged)
         this.onClippingUpdate = this.options.onClippingUpdate || null;
         this.onValidated = this.options.onValidated || null;
-        this.onDragStart = this.options.onDragStart || null;  // Called when dragging vertex/segment starts
-        this.onDragEnd = this.options.onDragEnd || null;      // Called when dragging vertex/segment ends
+        this.onDragStart = this.options.onDragStart || null; // Called when dragging vertex/segment starts
+        this.onDragEnd = this.options.onDragEnd || null; // Called when dragging vertex/segment ends
         this.getExtrusionAxisForViewCallback = this.options.getExtrusionAxisForView || null;
 
         // View-dependent clipping
-        this.currentView = 'persp';  // persp, top, bottom, front, rear, left, right
-        this.creationView = null;    // View when polygon was created (locked after first vertex)
-        this.currentProjection = 'planar';  // 'planar' or 'spherical' - affects clipping calculation
-        this.originalPathProjection = null;  // Projection mode when original3DPath was stored
+        this.currentView = 'persp'; // persp, top, bottom, front, rear, left, right
+        this.creationView = null; // View when polygon was created (locked after first vertex)
+        this.currentProjection = 'planar'; // 'planar' or 'spherical' - affects clipping calculation
+        this.originalPathProjection = null; // Projection mode when original3DPath was stored
 
         // Create overlay canvas for freehand drawing
         this._createOverlayCanvas();
@@ -245,9 +245,9 @@ export class LassoTool {
         this.visualsGroup.name = 'lasso-visuals';
         this.scene.add(this.visualsGroup);
         this.vertexMarkers = [];
-        this.vertexLabels = [];  // CSS2D labels for vertices
+        this.vertexLabels = []; // CSS2D labels for vertices
         this.lineSegments = [];
-        this.closingPreviewLine = null;  // Dashed line showing polygon closure preview
+        this.closingPreviewLine = null; // Dashed line showing polygon closure preview
         this.highlightMesh = null;
         this._createHighlightMesh();
 
@@ -369,11 +369,9 @@ export class LassoTool {
      * @returns {THREE.Vector3[]} Array of converted 3D positions
      */
     _convertPathToProjection(points, fromProjection, toProjection) {
-        return points.map(p => {
+        return points.map((p) => {
             // Get lat/lon from the source projection
-            const geo = fromProjection === 'spherical'
-                ? this._sphericalCartesianToGeo(p)
-                : this._worldToGeo(p);
+            const geo = fromProjection === 'spherical' ? this._sphericalCartesianToGeo(p) : this._worldToGeo(p);
 
             // Convert to target projection
             if (toProjection === 'spherical') {
@@ -434,7 +432,7 @@ export class LassoTool {
     setGeoBounds(bounds) {
         this.options.geoBounds = bounds;
         // Update existing vertices with new geo coordinates
-        this.vertices.forEach(vertex => {
+        this.vertices.forEach((vertex) => {
             const geo = this._worldToGeo(vertex.worldPos);
             vertex.lon = geo.lon;
             vertex.lat = geo.lat;
@@ -463,29 +461,35 @@ export class LassoTool {
 
             // Convert to spherical coordinates using lat/lon
             // Depth of 0 puts vertices on the outer surface of the sphere (radius 1.0)
-            this.vertices.forEach(vertex => {
+            this.vertices.forEach((vertex) => {
                 const spherePos = sphericalToCartesian(vertex.lon, vertex.lat, 0);
                 vertex.worldPos.set(spherePos.x, spherePos.y, spherePos.z);
-                log.debug(`Vertex reprojected to spherical: (${vertex.lon.toFixed(2)}°, ${vertex.lat.toFixed(2)}°) → (${spherePos.x.toFixed(3)}, ${spherePos.y.toFixed(3)}, ${spherePos.z.toFixed(3)})`);
+                log.debug(
+                    `Vertex reprojected to spherical: (${vertex.lon.toFixed(2)}°, ${vertex.lat.toFixed(2)}°) → (${spherePos.x.toFixed(3)}, ${spherePos.y.toFixed(3)}, ${spherePos.z.toFixed(3)})`
+                );
             });
 
             // Recalculate extrusion axis to point towards Earth's center
             // For spherical mode, the "bullet" should go from surface towards origin (0,0,0)
             if (this.vertices.length >= 3) {
                 const centroid = new THREE.Vector3();
-                this.vertices.forEach(v => centroid.add(v.worldPos));
+                this.vertices.forEach((v) => centroid.add(v.worldPos));
                 centroid.divideScalar(this.vertices.length);
                 // Extrusion axis points from centroid towards origin (inward)
                 this.extrusionAxis = centroid.clone().negate().normalize();
-                log.debug('Spherical extrusion axis (towards center):',
-                    `(${this.extrusionAxis.x.toFixed(3)}, ${this.extrusionAxis.y.toFixed(3)}, ${this.extrusionAxis.z.toFixed(3)})`);
+                log.debug(
+                    'Spherical extrusion axis (towards center):',
+                    `(${this.extrusionAxis.x.toFixed(3)}, ${this.extrusionAxis.y.toFixed(3)}, ${this.extrusionAxis.z.toFixed(3)})`
+                );
             }
         } else {
             // Convert back to planar coordinates
-            this.vertices.forEach(vertex => {
+            this.vertices.forEach((vertex) => {
                 const planarPos = this._geoToWorldPlanar(vertex.lon, vertex.lat);
                 vertex.worldPos.copy(planarPos);
-                log.debug(`Vertex reprojected to planar: (${vertex.lon.toFixed(2)}°, ${vertex.lat.toFixed(2)}°) → (${planarPos.x.toFixed(3)}, ${planarPos.y.toFixed(3)}, ${planarPos.z.toFixed(3)})`);
+                log.debug(
+                    `Vertex reprojected to planar: (${vertex.lon.toFixed(2)}°, ${vertex.lat.toFixed(2)}°) → (${planarPos.x.toFixed(3)}, ${planarPos.y.toFixed(3)}, ${planarPos.z.toFixed(3)})`
+                );
             });
 
             // Restore the original planar extrusion axis
@@ -496,8 +500,12 @@ export class LassoTool {
         }
 
         // Also update original3DPath if it exists, so Max Vertices resampling stays consistent
-        if (this.original3DPath && this.original3DPath.length >= 3 &&
-            this.originalPathProjection && this.originalPathProjection !== projection) {
+        if (
+            this.original3DPath &&
+            this.original3DPath.length >= 3 &&
+            this.originalPathProjection &&
+            this.originalPathProjection !== projection
+        ) {
             log.debug(`Converting original3DPath from ${this.originalPathProjection} to ${projection}`);
             this.original3DPath = this._convertPathToProjection(
                 this.original3DPath,
@@ -545,7 +553,7 @@ export class LassoTool {
             color: this.options.highlightColor,
             transparent: true,
             opacity: 0.6,
-            depthTest: false
+            depthTest: false,
         });
         this.highlightMesh = new THREE.Mesh(geometry, material);
         this.highlightMesh.visible = false;
@@ -588,12 +596,12 @@ export class LassoTool {
             transparent: true,
             opacity: 0,
             side: THREE.DoubleSide,
-            depthWrite: false
+            depthWrite: false,
         });
 
         this.raycastPlane = new THREE.Mesh(geometry, material);
         this.raycastPlane.name = 'lasso-raycast-plane';
-        this.raycastPlane.renderOrder = -1000;  // Render first (behind everything)
+        this.raycastPlane.renderOrder = -1000; // Render first (behind everything)
 
         // Initial orientation: horizontal (XZ plane) for top view
         this.raycastPlane.rotation.x = -Math.PI / 2;
@@ -630,31 +638,31 @@ export class LassoTool {
             case 'top':
                 // Horizontal XZ plane at TOP surface of volume
                 this.raycastPlane.rotation.x = -Math.PI / 2;
-                this.raycastPlane.position.y = halfY;  // Top surface
+                this.raycastPlane.position.y = halfY; // Top surface
                 break;
             case 'bottom':
                 // Horizontal XZ plane at BOTTOM surface of volume
                 this.raycastPlane.rotation.x = -Math.PI / 2;
-                this.raycastPlane.position.y = -halfY;  // Bottom surface
+                this.raycastPlane.position.y = -halfY; // Bottom surface
                 break;
             case 'front':
                 // Vertical XY plane at FRONT surface of volume
                 // PlaneGeometry faces +Z by default, no rotation needed
-                this.raycastPlane.position.z = halfZ;  // Front surface
+                this.raycastPlane.position.z = halfZ; // Front surface
                 break;
             case 'rear':
                 // Vertical XY plane at REAR surface of volume
-                this.raycastPlane.position.z = -halfZ;  // Rear surface
+                this.raycastPlane.position.z = -halfZ; // Rear surface
                 break;
             case 'left':
                 // Vertical YZ plane at LEFT surface of volume
                 this.raycastPlane.rotation.y = Math.PI / 2;
-                this.raycastPlane.position.x = -halfX;  // Left surface
+                this.raycastPlane.position.x = -halfX; // Left surface
                 break;
             case 'right':
                 // Vertical YZ plane at RIGHT surface of volume
                 this.raycastPlane.rotation.y = Math.PI / 2;
-                this.raycastPlane.position.x = halfX;  // Right surface
+                this.raycastPlane.position.x = halfX; // Right surface
                 break;
             case 'persp':
             default:
@@ -671,17 +679,17 @@ export class LassoTool {
                     // Calculate which face of the volume is closest to the camera
                     // by finding the volume surface point closest along the camera ray
                     let closestDist = Infinity;
-                    let planePos = new THREE.Vector3(0, halfY, 0);  // Default to top
+                    let planePos = new THREE.Vector3(0, halfY, 0); // Default to top
                     let planeNormal = new THREE.Vector3(0, 1, 0);
 
                     // Check each face of the volume bounding box
                     const faces = [
-                        { pos: new THREE.Vector3(0, halfY, 0), normal: new THREE.Vector3(0, 1, 0) },    // Top
-                        { pos: new THREE.Vector3(0, -halfY, 0), normal: new THREE.Vector3(0, -1, 0) },  // Bottom
-                        { pos: new THREE.Vector3(0, 0, halfZ), normal: new THREE.Vector3(0, 0, 1) },    // Front
-                        { pos: new THREE.Vector3(0, 0, -halfZ), normal: new THREE.Vector3(0, 0, -1) },  // Back
-                        { pos: new THREE.Vector3(-halfX, 0, 0), normal: new THREE.Vector3(-1, 0, 0) },  // Left
-                        { pos: new THREE.Vector3(halfX, 0, 0), normal: new THREE.Vector3(1, 0, 0) }     // Right
+                        { pos: new THREE.Vector3(0, halfY, 0), normal: new THREE.Vector3(0, 1, 0) }, // Top
+                        { pos: new THREE.Vector3(0, -halfY, 0), normal: new THREE.Vector3(0, -1, 0) }, // Bottom
+                        { pos: new THREE.Vector3(0, 0, halfZ), normal: new THREE.Vector3(0, 0, 1) }, // Front
+                        { pos: new THREE.Vector3(0, 0, -halfZ), normal: new THREE.Vector3(0, 0, -1) }, // Back
+                        { pos: new THREE.Vector3(-halfX, 0, 0), normal: new THREE.Vector3(-1, 0, 0) }, // Left
+                        { pos: new THREE.Vector3(halfX, 0, 0), normal: new THREE.Vector3(1, 0, 0) }, // Right
                     ];
 
                     for (const face of faces) {
@@ -708,7 +716,7 @@ export class LassoTool {
 
         log.debug('Raycast plane updated for view:', view, {
             rotation: this.raycastPlane.rotation.toArray(),
-            position: this.raycastPlane.position.toArray()
+            position: this.raycastPlane.position.toArray(),
         });
     }
 
@@ -732,9 +740,10 @@ export class LassoTool {
         // Format coordinates - use geographic if available, otherwise world coords
         let coordText;
         if (this.options.geoBounds || this.currentProjection === 'spherical') {
-            const geo = this.currentProjection === 'spherical'
-                ? this._sphericalCartesianToGeo(worldPos)
-                : this._worldToGeo(worldPos);
+            const geo =
+                this.currentProjection === 'spherical'
+                    ? this._sphericalCartesianToGeo(worldPos)
+                    : this._worldToGeo(worldPos);
             const latDir = geo.lat >= 0 ? 'N' : 'S';
             const lonDir = geo.lon >= 0 ? 'E' : 'W';
             coordText = `${Math.abs(geo.lat).toFixed(2)}°${latDir}, ${Math.abs(geo.lon).toFixed(2)}°${lonDir}`;
@@ -748,7 +757,7 @@ export class LassoTool {
             const dx = worldPos.x - lastVertex.worldPos.x;
             const dz = worldPos.z - lastVertex.worldPos.z;
             const distance = Math.sqrt(dx * dx + dz * dz);
-            const angle = Math.atan2(dz, dx) * 180 / Math.PI;
+            const angle = (Math.atan2(dz, dx) * 180) / Math.PI;
 
             this.cursorLabel.element.textContent = `${coordText} [${distance.toFixed(2)} @ ${angle.toFixed(1)}°]`;
         } else {
@@ -834,7 +843,7 @@ export class LassoTool {
             // For spherical mode, linear interpolation creates points INSIDE the sphere,
             // so we need to normalize them back to the sphere surface.
             if (this.currentProjection === 'spherical') {
-                resampled3D = resampled3D.map(p => {
+                resampled3D = resampled3D.map((p) => {
                     const len = p.length();
                     // Normalize to unit sphere (radius 1.0)
                     return len > 0.001 ? p.clone().multiplyScalar(1.0 / len) : p.clone();
@@ -870,9 +879,7 @@ export class LassoTool {
 
     stopDrawing() {
         // Both modes now use vertices (freehand converts to vertices after drawing)
-        this._setState(this.vertices.length > 0
-            ? LassoState.EDITING
-            : LassoState.IDLE);
+        this._setState(this.vertices.length > 0 ? LassoState.EDITING : LassoState.IDLE);
         this.overlayCanvas.style.pointerEvents = 'none';
         this.overlayCanvas.style.cursor = '';
         this.isDrawingFreehand = false;
@@ -914,7 +921,7 @@ export class LassoTool {
 
         eventBus.emit(LassoEvents.POLYGON_VALIDATED, {
             mode: this.mode,
-            vertexCount: this.vertices.length
+            vertexCount: this.vertices.length,
         });
 
         log.info('Polygon validated');
@@ -942,7 +949,7 @@ export class LassoTool {
         this.creationPlane = null;
         this.extrusionAxis = null;
         this._planarExtrusionAxis = null;
-        this.creationView = null;  // Clear the locked creation view
+        this.creationView = null; // Clear the locked creation view
         this.draggingVertexIndex = null;
         this.hoveredVertexIndex = null;
         this.draggingSegmentIndex = null;
@@ -981,7 +988,7 @@ export class LassoTool {
      */
     captureState() {
         return {
-            vertices: this.vertices.map(v => v.clone()),
+            vertices: this.vertices.map((v) => v.clone()),
             clipMode: this.clipMode,
             validated: this.validated,
             state: this.state,
@@ -989,9 +996,9 @@ export class LassoTool {
             extrusionAxis: this.extrusionAxis ? this.extrusionAxis.clone() : null,
             creationView: this.creationView,
             currentProjection: this.currentProjection,
-            original3DPath: this.original3DPath.map(p => p.clone()),
+            original3DPath: this.original3DPath.map((p) => p.clone()),
             originalPathProjection: this.originalPathProjection,
-            originalFreehandScreenPath: this.originalFreehandScreenPath.map(p => ({ ...p }))
+            originalFreehandScreenPath: this.originalFreehandScreenPath.map((p) => ({ ...p })),
         };
     }
 
@@ -1006,7 +1013,7 @@ export class LassoTool {
         }
 
         // Restore vertices and state
-        this.vertices = state.vertices.map(v => v.clone());
+        this.vertices = state.vertices.map((v) => v.clone());
         this.clipMode = state.clipMode;
         this.validated = state.validated;
         if (state.state !== undefined) {
@@ -1016,10 +1023,11 @@ export class LassoTool {
         this.extrusionAxis = state.extrusionAxis ? state.extrusionAxis.clone() : null;
         this.creationView = state.creationView;
         this.currentProjection = state.currentProjection;
-        this.original3DPath = state.original3DPath ? state.original3DPath.map(p => p.clone()) : [];
+        this.original3DPath = state.original3DPath ? state.original3DPath.map((p) => p.clone()) : [];
         this.originalPathProjection = state.originalPathProjection || null;
-        this.originalFreehandScreenPath = state.originalFreehandScreenPath ?
-            state.originalFreehandScreenPath.map(p => ({ ...p })) : [];
+        this.originalFreehandScreenPath = state.originalFreehandScreenPath
+            ? state.originalFreehandScreenPath.map((p) => ({ ...p }))
+            : [];
 
         // Update visuals
         this._clearVisuals();
@@ -1047,11 +1055,12 @@ export class LassoTool {
         const afterState = this.captureState();
 
         // Only add to history if state actually changed
-        const changed = beforeState.vertices.length !== afterState.vertices.length ||
+        const changed =
+            beforeState.vertices.length !== afterState.vertices.length ||
             beforeState.clipMode !== afterState.clipMode ||
             beforeState.validated !== afterState.validated ||
-            JSON.stringify(beforeState.vertices.map(v => [v.worldPos.x, v.worldPos.y, v.worldPos.z])) !==
-            JSON.stringify(afterState.vertices.map(v => [v.worldPos.x, v.worldPos.y, v.worldPos.z]));
+            JSON.stringify(beforeState.vertices.map((v) => [v.worldPos.x, v.worldPos.y, v.worldPos.z])) !==
+                JSON.stringify(afterState.vertices.map((v) => [v.worldPos.x, v.worldPos.y, v.worldPos.z]));
 
         if (changed) {
             const command = new LassoCommand(actionName, this, beforeState, afterState);
@@ -1099,7 +1108,7 @@ export class LassoTool {
         if (vertexIndex !== null) {
             this.draggingVertexIndex = vertexIndex;
             this.dragStartPos = { x: mouseX, y: mouseY };
-            this.dragBeforeState = this.captureState();  // Capture state for history
+            this.dragBeforeState = this.captureState(); // Capture state for history
             this._setState(LassoState.DRAGGING_VERTEX);
             // Notify drag start (e.g., to disable orbit controls)
             if (this.onDragStart) this.onDragStart('vertex', vertexIndex);
@@ -1110,7 +1119,7 @@ export class LassoTool {
         if (segmentIndex !== null) {
             this.draggingSegmentIndex = segmentIndex;
             this.dragStartPos = { x: mouseX, y: mouseY };
-            this.dragBeforeState = this.captureState();  // Capture state for history
+            this.dragBeforeState = this.captureState(); // Capture state for history
             this._setState(LassoState.DRAGGING_SEGMENT);
             // Notify drag start (e.g., to disable orbit controls)
             if (this.onDragStart) this.onDragStart('segment', segmentIndex);
@@ -1119,9 +1128,10 @@ export class LassoTool {
 
         // Add new vertex (only in polygonal mode, freehand uses conversion)
         if (this.mode === LassoMode.POLYGONAL && this.state === LassoState.DRAWING) {
-            const intersection = this.currentProjection === 'spherical'
-                ? this._raycastSphere(normalized.x, normalized.y)
-                : this._raycast(normalized.x, normalized.y);
+            const intersection =
+                this.currentProjection === 'spherical'
+                    ? this._raycastSphere(normalized.x, normalized.y)
+                    : this._raycast(normalized.x, normalized.y);
             if (intersection) {
                 this._executeWithHistory('Add vertex', () => {
                     this._addVertex(intersection.point);
@@ -1145,9 +1155,10 @@ export class LassoTool {
         // Polygonal mode OR freehand with converted vertices - handle editing
         if (this.state === LassoState.DRAGGING_VERTEX && this.draggingVertexIndex !== null) {
             // Use sphere raycast in spherical mode for proper surface constraint
-            const intersection = this.currentProjection === 'spherical'
-                ? this._raycastSphere(normalized.x, normalized.y)
-                : this._raycast(normalized.x, normalized.y);
+            const intersection =
+                this.currentProjection === 'spherical'
+                    ? this._raycastSphere(normalized.x, normalized.y)
+                    : this._raycast(normalized.x, normalized.y);
             if (intersection) {
                 this._moveVertex(this.draggingVertexIndex, intersection.point);
             }
@@ -1165,9 +1176,7 @@ export class LassoTool {
 
         // Update hover state
         this.hoveredVertexIndex = this._hitTestVertex(mouseX, mouseY);
-        this.hoveredSegmentIndex = this.hoveredVertexIndex === null
-            ? this._hitTestSegment(mouseX, mouseY)
-            : null;
+        this.hoveredSegmentIndex = this.hoveredVertexIndex === null ? this._hitTestSegment(mouseX, mouseY) : null;
 
         // Update cursor
         if (this.hoveredVertexIndex !== null) {
@@ -1180,9 +1189,10 @@ export class LassoTool {
 
         // Update highlight and cursor label for drawing mode (polygonal only)
         if (this.mode === LassoMode.POLYGONAL && this.state === LassoState.DRAWING) {
-            const intersection = this.currentProjection === 'spherical'
-                ? this._raycastSphere(normalized.x, normalized.y)
-                : this._raycast(normalized.x, normalized.y);
+            const intersection =
+                this.currentProjection === 'spherical'
+                    ? this._raycastSphere(normalized.x, normalized.y)
+                    : this._raycast(normalized.x, normalized.y);
             if (intersection) {
                 if (this.highlightMesh) {
                     this.highlightMesh.position.copy(intersection.point);
@@ -1290,7 +1300,7 @@ export class LassoTool {
         const beforeState = this.captureState();
 
         // Store original screen path for preview display (before any modification)
-        this.originalFreehandScreenPath = this.freehandPath.map(p => ({ ...p }));
+        this.originalFreehandScreenPath = this.freehandPath.map((p) => ({ ...p }));
 
         // Close the path
         const first = this.freehandPath[0];
@@ -1308,8 +1318,8 @@ export class LassoTool {
         this._convertFreehandTo3D(simplified);
 
         // Store the 3D path for later resampling (these are world positions that won't change with camera)
-        this.original3DPath = this.freehand3DPath.map(p => p.clone());
-        this.originalPathProjection = this.currentProjection;  // Track which mode it was created in
+        this.original3DPath = this.freehand3DPath.map((p) => p.clone());
+        this.originalPathProjection = this.currentProjection; // Track which mode it was created in
         log.debug(`Stored ${this.original3DPath.length} original 3D positions in ${this.originalPathProjection} mode`);
 
         // Now resample the 3D path to target vertex count
@@ -1338,16 +1348,19 @@ export class LassoTool {
 
         // First pass: raycast all points
         // Use sphere raycast in spherical mode, planar raycast otherwise
-        const rawResults = screenPoints.map(p => {
+        const rawResults = screenPoints.map((p) => {
             const normalized = this._getNormalizedCoords(p.x, p.y);
-            const intersection = this.currentProjection === 'spherical'
-                ? this._raycastSphere(normalized.x, normalized.y)
-                : this._raycast(normalized.x, normalized.y);
+            const intersection =
+                this.currentProjection === 'spherical'
+                    ? this._raycastSphere(normalized.x, normalized.y)
+                    : this._raycast(normalized.x, normalized.y);
             return intersection ? intersection.point.clone() : null;
         });
 
         // Count valid hits
-        rawResults.forEach(r => { if (r) validHits++; });
+        rawResults.forEach((r) => {
+            if (r) validHits++;
+        });
 
         if (validHits < 3) {
             log.warn('Not enough 3D intersections for freehand lasso');
@@ -1360,12 +1373,19 @@ export class LassoTool {
                 this.freehand3DPath.push(rawResults[i]);
             } else {
                 // Find nearest valid neighbors
-                let prevValid = null, nextValid = null;
+                let prevValid = null,
+                    nextValid = null;
                 for (let j = i - 1; j >= 0; j--) {
-                    if (rawResults[j]) { prevValid = rawResults[j]; break; }
+                    if (rawResults[j]) {
+                        prevValid = rawResults[j];
+                        break;
+                    }
                 }
                 for (let j = i + 1; j < rawResults.length; j++) {
-                    if (rawResults[j]) { nextValid = rawResults[j]; break; }
+                    if (rawResults[j]) {
+                        nextValid = rawResults[j];
+                        break;
+                    }
                 }
 
                 if (prevValid && nextValid) {
@@ -1417,9 +1437,10 @@ export class LassoTool {
             // Compute geographic coordinates
             let geoCoords = {};
             if (this.options.geoBounds) {
-                const geo = this.currentProjection === 'spherical'
-                    ? this._sphericalCartesianToGeo(worldPos)
-                    : this._worldToGeo(worldPos);
+                const geo =
+                    this.currentProjection === 'spherical'
+                        ? this._sphericalCartesianToGeo(worldPos)
+                        : this._worldToGeo(worldPos);
                 geoCoords = { lon: geo.lon, lat: geo.lat };
             }
 
@@ -1446,8 +1467,8 @@ export class LassoTool {
      * Works directly with world positions, no raycasting needed
      */
     _resample3DPath(points, targetCount) {
-        if (points.length < 2) return points.map(p => p.clone());
-        if (points.length <= targetCount) return points.map(p => p.clone());
+        if (points.length < 2) return points.map((p) => p.clone());
+        if (points.length <= targetCount) return points.map((p) => p.clone());
 
         // Calculate cumulative distances along the 3D path
         const distances = [0];
@@ -1456,7 +1477,7 @@ export class LassoTool {
         }
         const totalLength = distances[distances.length - 1];
 
-        if (totalLength === 0) return points.map(p => p.clone());
+        if (totalLength === 0) return points.map((p) => p.clone());
 
         // Generate evenly-spaced points
         const result = [];
@@ -1515,9 +1536,10 @@ export class LassoTool {
             // Compute geographic coordinates
             let geoCoords = {};
             if (this.options.geoBounds) {
-                const geo = this.currentProjection === 'spherical'
-                    ? this._sphericalCartesianToGeo(worldPos)
-                    : this._worldToGeo(worldPos);
+                const geo =
+                    this.currentProjection === 'spherical'
+                        ? this._sphericalCartesianToGeo(worldPos)
+                        : this._worldToGeo(worldPos);
                 geoCoords = { lon: geo.lon, lat: geo.lat };
             }
 
@@ -1560,7 +1582,7 @@ export class LassoTool {
 
         const ctx = this.overlayCtx;
         ctx.beginPath();
-        ctx.strokeStyle = '#ffff00';  // Yellow for preview
+        ctx.strokeStyle = '#ffff00'; // Yellow for preview
         ctx.lineWidth = 1;
         ctx.setLineDash([4, 4]);
 
@@ -1579,9 +1601,7 @@ export class LassoTool {
 
         const ctx = this.overlayCtx;
         ctx.beginPath();
-        ctx.strokeStyle = this.clipMode === ClipMode.SUBTRACT
-            ? this.options.lineColor
-            : this.options.lineColorAdd;
+        ctx.strokeStyle = this.clipMode === ClipMode.SUBTRACT ? this.options.lineColor : this.options.lineColorAdd;
         ctx.lineWidth = 2;
         ctx.setLineDash([5, 5]);
 
@@ -1674,7 +1694,7 @@ export class LassoTool {
         }
 
         // Generate evenly-spaced points
-        const result = [{ ...points[0] }];  // Always include first point
+        const result = [{ ...points[0] }]; // Always include first point
         const segmentLength = totalLength / (targetCount - 1);
 
         let currentDist = segmentLength;
@@ -1695,13 +1715,13 @@ export class LassoTool {
             const p1 = points[segmentIdx + 1];
             result.push({
                 x: p0.x + t * (p1.x - p0.x),
-                y: p0.y + t * (p1.y - p0.y)
+                y: p0.y + t * (p1.y - p0.y),
             });
 
             currentDist += segmentLength;
         }
 
-        result.push({ ...points[points.length - 1] });  // Always include last point
+        result.push({ ...points[points.length - 1] }); // Always include last point
         return result;
     }
 
@@ -1722,10 +1742,11 @@ export class LassoTool {
         }
 
         // Compute geographic coordinates if not provided and geoBounds is available
-        if ((!geoCoords.lat && !geoCoords.lon) && this.options.geoBounds) {
-            const geo = this.currentProjection === 'spherical'
-                ? this._sphericalCartesianToGeo(constrainedPos)
-                : this._worldToGeo(constrainedPos);
+        if (!geoCoords.lat && !geoCoords.lon && this.options.geoBounds) {
+            const geo =
+                this.currentProjection === 'spherical'
+                    ? this._sphericalCartesianToGeo(constrainedPos)
+                    : this._worldToGeo(constrainedPos);
             geoCoords = { ...geoCoords, lon: geo.lon, lat: geo.lat };
         }
 
@@ -1745,7 +1766,7 @@ export class LassoTool {
 
         eventBus.emit(LassoEvents.VERTEX_ADDED, {
             index: this.vertices.length - 1,
-            vertex: vertex
+            vertex: vertex,
         });
 
         log.debug('Vertex added', { index: this.vertices.length - 1 });
@@ -1770,7 +1791,7 @@ export class LassoTool {
             log.debug('Vertex moved (spherical)', {
                 index,
                 worldPos: `(${constrainedPos.x.toFixed(3)}, ${constrainedPos.y.toFixed(3)}, ${constrainedPos.z.toFixed(3)})`,
-                geo: `(${geo.lon.toFixed(2)}°, ${geo.lat.toFixed(2)}°)`
+                geo: `(${geo.lon.toFixed(2)}°, ${geo.lat.toFixed(2)}°)`,
             });
         } else {
             // Planar mode - standard behavior
@@ -1811,10 +1832,10 @@ export class LassoTool {
 
         // Update screen positions based on camera projection using canvas bounds
         const rect = this.renderCanvas.getBoundingClientRect();
-        [startVertex, endVertex].forEach(v => {
+        [startVertex, endVertex].forEach((v) => {
             const pos = v.worldPos.clone().project(this.camera);
-            v.screenPos.x = rect.left + (pos.x + 1) * rect.width / 2;
-            v.screenPos.y = rect.top + (-pos.y + 1) * rect.height / 2;
+            v.screenPos.x = rect.left + ((pos.x + 1) * rect.width) / 2;
+            v.screenPos.y = rect.top + ((-pos.y + 1) * rect.height) / 2;
         });
 
         // Calculate new screen positions
@@ -1824,8 +1845,9 @@ export class LassoTool {
         const newEndScreenY = endVertex.screenPos.y + deltaY;
 
         log.debug('_moveSegment', {
-            deltaX, deltaY,
-            newStartScreen: { x: newStartScreenX, y: newStartScreenY }
+            deltaX,
+            deltaY,
+            newStartScreen: { x: newStartScreenX, y: newStartScreenY },
         });
 
         // Convert screen positions to normalized coordinates and raycast
@@ -1918,9 +1940,7 @@ export class LassoTool {
         const threshold = this.options.segmentHitThreshold;
         if (this.vertices.length < 2) return null;
 
-        const numSegments = this.validated
-            ? this.vertices.length
-            : this.vertices.length - 1;
+        const numSegments = this.validated ? this.vertices.length : this.vertices.length - 1;
 
         for (let i = 0; i < numSegments; i++) {
             const nextI = (i + 1) % this.vertices.length;
@@ -1939,8 +1959,6 @@ export class LassoTool {
     // RAYCASTING
     // ========================================================================
 
-
-
     _raycast(normalizedX, normalizedY) {
         this.raycaster.setFromCamera({ x: normalizedX, y: normalizedY }, this.camera);
         const half = this.options.volumeHalfSize;
@@ -1954,7 +1972,12 @@ export class LassoTool {
             const hit = this.raycaster.ray.intersectPlane(this.creationPlane, intersectionPoint);
             if (hit) {
                 log.debug('Creation plane hit', {
-                    point: intersectionPoint.x.toFixed(3) + ', ' + intersectionPoint.y.toFixed(3) + ', ' + intersectionPoint.z.toFixed(3)
+                    point:
+                        intersectionPoint.x.toFixed(3) +
+                        ', ' +
+                        intersectionPoint.y.toFixed(3) +
+                        ', ' +
+                        intersectionPoint.z.toFixed(3),
                 });
                 return { point: intersectionPoint };
             }
@@ -1975,7 +1998,7 @@ export class LassoTool {
                 const point = intersects[0].point;
                 log.debug('First vertex: raycast plane hit (free placement)', {
                     view: this.currentView,
-                    point: point.x.toFixed(3) + ', ' + point.y.toFixed(3) + ', ' + point.z.toFixed(3)
+                    point: point.x.toFixed(3) + ', ' + point.y.toFixed(3) + ', ' + point.z.toFixed(3),
                 });
                 return { point: point };
             }
@@ -1997,7 +2020,7 @@ export class LassoTool {
         const rect = this.renderCanvas.getBoundingClientRect();
         return {
             x: ((screenX - rect.left) / rect.width) * 2 - 1,
-            y: -((screenY - rect.top) / rect.height) * 2 + 1
+            y: -((screenY - rect.top) / rect.height) * 2 + 1,
         };
     }
 
@@ -2012,19 +2035,17 @@ export class LassoTool {
     getClippingData() {
         // Both polygonal and freehand modes now use vertices array
         // (freehand is converted to vertices after drawing completes)
-        let worldPositions = this.vertices.map(v => v.worldPos.clone());
+        let worldPositions = this.vertices.map((v) => v.worldPos.clone());
 
         // Fallback to freehand3DPath if vertices is empty (during freehand drawing)
         if (worldPositions.length === 0 && this.freehand3DPath.length > 0) {
-            worldPositions = this.freehand3DPath.map(p => p.clone());
+            worldPositions = this.freehand3DPath.map((p) => p.clone());
         }
 
         if (worldPositions.length < 2) return null;
 
         // Get plane normal (extrusion axis)
-        const planeNormal = this.extrusionAxis
-            ? this.extrusionAxis.clone()
-            : this._getExtrusionAxisFromView();
+        const planeNormal = this.extrusionAxis ? this.extrusionAxis.clone() : this._getExtrusionAxisFromView();
 
         // 2-vertex mode: Create virtual vertices at volume bounds to form a proper half-plane clip
         // Uses view-dependent logic to place virtual vertices at volume corners
@@ -2072,8 +2093,8 @@ export class LassoTool {
                 const extendedX = volumeHalfSize.x * 3;
                 const leftY = isPositiveDirection ? v0.y : v1.y;
                 const rightY = isPositiveDirection ? v1.y : v0.y;
-                const virtualV0 = new THREE.Vector3(-extendedX, leftY, targetZ);  // Extended left corner
-                const virtualV1 = new THREE.Vector3(extendedX, rightY, targetZ);   // Extended right corner
+                const virtualV0 = new THREE.Vector3(-extendedX, leftY, targetZ); // Extended left corner
+                const virtualV1 = new THREE.Vector3(extendedX, rightY, targetZ); // Extended right corner
 
                 // Add virtual vertices in correct order to form a proper rectangle
                 // Left-to-right: v0(left) → v1(right) → virtualV1(right) → virtualV0(left)
@@ -2088,7 +2109,6 @@ export class LassoTool {
                 // For top/bottom view, polygon is in XZ plane (Y=0), so normal is (0, 1, 0)
                 // This is used for 2D projection in the winding number algorithm
                 planeNormal.set(0, 1, 0);
-
             } else if (effectiveView === 'front' || effectiveView === 'rear') {
                 // Front/rear view: X is horizontal, Y is vertical on screen
                 // planeNormal remains as Z axis (extrusion direction) - DO NOT CHANGE IT
@@ -2113,7 +2133,6 @@ export class LassoTool {
 
                 // For front/rear view, polygon is in XY plane (Z=const), so normal is (0, 0, 1)
                 planeNormal.set(0, 0, 1);
-
             } else if (effectiveView === 'left' || effectiveView === 'right') {
                 // Left/right view: Z is horizontal, Y is vertical on screen
                 // planeNormal remains as X axis (extrusion direction) - DO NOT CHANGE IT
@@ -2138,14 +2157,12 @@ export class LassoTool {
 
                 // For left/right view, polygon is in YZ plane (X=const), so normal is (1, 0, 0)
                 planeNormal.set(1, 0, 0);
-
             } else {
                 // Perspective or unknown view: use perpendicular extension (fallback)
                 const perpendicular = new THREE.Vector3().crossVectors(planeNormal, edge).normalize();
                 if (perpendicular.lengthSq() < 0.001) {
-                    const arbitrary = Math.abs(planeNormal.y) > 0.9
-                        ? new THREE.Vector3(1, 0, 0)
-                        : new THREE.Vector3(0, 1, 0);
+                    const arbitrary =
+                        Math.abs(planeNormal.y) > 0.9 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0);
                     perpendicular.crossVectors(planeNormal, arbitrary).normalize();
                 }
 
@@ -2160,15 +2177,15 @@ export class LassoTool {
                 v0: `(${worldPositions[0].x.toFixed(2)}, ${worldPositions[0].y.toFixed(2)}, ${worldPositions[0].z.toFixed(2)})`,
                 v1: `(${worldPositions[1].x.toFixed(2)}, ${worldPositions[1].y.toFixed(2)}, ${worldPositions[1].z.toFixed(2)})`,
                 v2: `(${worldPositions[2].x.toFixed(2)}, ${worldPositions[2].y.toFixed(2)}, ${worldPositions[2].z.toFixed(2)})`,
-                v3: `(${worldPositions[3].x.toFixed(2)}, ${worldPositions[3].y.toFixed(2)}, ${worldPositions[3].z.toFixed(2)})`
+                v3: `(${worldPositions[3].x.toFixed(2)}, ${worldPositions[3].y.toFixed(2)}, ${worldPositions[3].z.toFixed(2)})`,
             });
         }
 
         // CRITICAL: For 2-vertex mode (4 vertices = 2 real + 2 virtual),
         // use only the first 2 REAL vertices for avgPoint calculation.
         // This prevents offsetting the clipping plane away from the user-drawn line.
-        const realVertexCount = this.vertices.length;  // Original vertex count before virtual vertices
-        const numVerticesForAvg = (worldPositions.length === 4 && realVertexCount === 2) ? 2 : worldPositions.length;
+        const realVertexCount = this.vertices.length; // Original vertex count before virtual vertices
+        const numVerticesForAvg = worldPositions.length === 4 && realVertexCount === 2 ? 2 : worldPositions.length;
 
         const avgPoint = new THREE.Vector3();
         for (let i = 0; i < numVerticesForAvg; i++) {
@@ -2177,12 +2194,13 @@ export class LassoTool {
         avgPoint.divideScalar(numVerticesForAvg);
 
         log.debug(`Clipping avgPoint calculated from ${numVerticesForAvg} vertices`, {
-            avgPoint: `(${avgPoint.x.toFixed(3)}, ${avgPoint.y.toFixed(3)}, ${avgPoint.z.toFixed(3)})`
+            avgPoint: `(${avgPoint.x.toFixed(3)}, ${avgPoint.y.toFixed(3)}, ${avgPoint.z.toFixed(3)})`,
         });
 
         // Calculate depth range from vertex positions
-        let minDepth = Infinity, maxDepth = -Infinity;
-        worldPositions.forEach(p => {
+        let minDepth = Infinity,
+            maxDepth = -Infinity;
+        worldPositions.forEach((p) => {
             const depth = p.clone().sub(avgPoint).dot(planeNormal);
             minDepth = Math.min(minDepth, depth);
             maxDepth = Math.max(maxDepth, depth);
@@ -2195,18 +2213,21 @@ export class LassoTool {
         // The clipping plane must extend through the FULL volume depth along the normal axis.
         // Calculate minimum required depth based on volumeHalfSize and plane normal direction.
         const volumeHalfSize = this.options.volumeHalfSize;
-        const volumeDepthAlongNormal = Math.abs(planeNormal.x) * volumeHalfSize.x * 2 +
-                                       Math.abs(planeNormal.y) * volumeHalfSize.y * 2 +
-                                       Math.abs(planeNormal.z) * volumeHalfSize.z * 2;
+        const volumeDepthAlongNormal =
+            Math.abs(planeNormal.x) * volumeHalfSize.x * 2 +
+            Math.abs(planeNormal.y) * volumeHalfSize.y * 2 +
+            Math.abs(planeNormal.z) * volumeHalfSize.z * 2;
 
-        // Ensure depthMax covers the full volume extent plus margin
-        const minRequiredDepth = volumeDepthAlongNormal + this.options.backPlaneMargin;
+        // Ensure depthMax covers the full volume extent with generous margin.
+        // Use 2x the volume depth to guarantee complete cut-through even
+        // with floating-point imprecision in the model matrix transform.
+        const minRequiredDepth = volumeDepthAlongNormal * 2 + this.options.backPlaneMargin;
         depthPadding = Math.max(depthPadding, minRequiredDepth);
 
         log.debug('Clipping depth calculation:', {
             depthRange: depthRange.toFixed(4),
             volumeDepthAlongNormal: volumeDepthAlongNormal.toFixed(4),
-            finalDepthMax: depthPadding.toFixed(4)
+            finalDepthMax: depthPadding.toFixed(4),
         });
 
         // ================================================================
@@ -2226,11 +2247,11 @@ export class LassoTool {
             // Depth covers the ENTIRE sphere diameter to carve through both sides
             // For a unit sphere (radius=1.0), diameter=2.0
             // Add margin to ensure complete coverage through antipodal side
-            depthPadding = 2.5;  // Full sphere diameter plus margin
+            depthPadding = 2.5; // Full sphere diameter plus margin
 
             log.debug('Spherical clipping - view-aligned mode:', {
                 extrusionAxis: `(${planeNormal.x.toFixed(3)}, ${planeNormal.y.toFixed(3)}, ${planeNormal.z.toFixed(3)})`,
-                depthMax: depthPadding.toFixed(3)
+                depthMax: depthPadding.toFixed(3),
             });
         }
 
@@ -2241,9 +2262,9 @@ export class LassoTool {
             depthMin: 0.0,
             depthMax: depthPadding,
             vertexCount: worldPositions.length,
-            realVertexCount: realVertexCount,  // Number of real (user-drawn) vertices
+            realVertexCount: realVertexCount, // Number of real (user-drawn) vertices
             clipMode: this.clipMode,
-            mode: this.mode
+            mode: this.mode,
         };
     }
 
@@ -2268,17 +2289,17 @@ export class LassoTool {
      */
     _refreshScreenPositions() {
         const rect = this.renderCanvas.getBoundingClientRect();
-        this.vertices.forEach(v => {
+        this.vertices.forEach((v) => {
             // Project world position to NDC (-1 to 1)
             const pos = v.worldPos.clone().project(this.camera);
             // Convert NDC to screen coordinates relative to canvas
-            v.screenPos.x = rect.left + (pos.x + 1) * rect.width / 2;
-            v.screenPos.y = rect.top + (-pos.y + 1) * rect.height / 2;
+            v.screenPos.x = rect.left + ((pos.x + 1) * rect.width) / 2;
+            v.screenPos.y = rect.top + ((-pos.y + 1) * rect.height) / 2;
         });
     }
 
     updateScreenPositions(width, height) {
-        this.vertices.forEach(v => {
+        this.vertices.forEach((v) => {
             v.updateScreenPos(this.camera, width, height);
         });
     }
@@ -2292,10 +2313,10 @@ export class LassoTool {
                 transparent: true,
                 opacity: 1.0,
                 depthTest: false,
-                depthWrite: false
+                depthWrite: false,
             });
             const marker = new THREE.Mesh(geometry, material);
-            marker.renderOrder = 10000;  // Higher than lines (9999)
+            marker.renderOrder = 10000; // Higher than lines (9999)
             this.visualsGroup.add(marker);
             this.vertexMarkers.push(marker);
         }
@@ -2371,7 +2392,7 @@ export class LassoTool {
     }
 
     _updateLineSegments() {
-        this.lineSegments.forEach(line => {
+        this.lineSegments.forEach((line) => {
             this.visualsGroup.remove(line);
             line.geometry.dispose();
             line.material.dispose();
@@ -2388,30 +2409,23 @@ export class LassoTool {
 
         if (this.vertices.length < 2) return;
 
-        const numSegments = this.validated
-            ? this.vertices.length
-            : this.vertices.length - 1;
+        const numSegments = this.validated ? this.vertices.length : this.vertices.length - 1;
 
         for (let i = 0; i < numSegments; i++) {
             const nextI = (i + 1) % this.vertices.length;
-            const points = [
-                this.vertices[i].worldPos,
-                this.vertices[nextI].worldPos
-            ];
+            const points = [this.vertices[i].worldPos, this.vertices[nextI].worldPos];
 
             const geometry = new THREE.BufferGeometry().setFromPoints(points);
             const material = new THREE.LineBasicMaterial({
-                color: this.clipMode === ClipMode.SUBTRACT
-                    ? this.options.lineColor
-                    : this.options.lineColorAdd,
+                color: this.clipMode === ClipMode.SUBTRACT ? this.options.lineColor : this.options.lineColorAdd,
                 linewidth: 2,
                 transparent: true,
                 opacity: 0.9,
                 depthTest: false,
-                depthWrite: false
+                depthWrite: false,
             });
             const line = new THREE.Line(geometry, material);
-            line.renderOrder = 9999;  // Higher than volume (which is typically 0)
+            line.renderOrder = 9999; // Higher than volume (which is typically 0)
 
             this.visualsGroup.add(line);
             this.lineSegments.push(line);
@@ -2425,28 +2439,26 @@ export class LassoTool {
 
             const closingGeometry = new THREE.BufferGeometry().setFromPoints(closingPoints);
             const closingMaterial = new THREE.LineDashedMaterial({
-                color: this.clipMode === ClipMode.SUBTRACT
-                    ? this.options.lineColor
-                    : this.options.lineColorAdd,
+                color: this.clipMode === ClipMode.SUBTRACT ? this.options.lineColor : this.options.lineColorAdd,
                 linewidth: 2,
                 transparent: true,
                 opacity: 0.6,
                 depthTest: false,
                 depthWrite: false,
                 dashSize: 0.03,
-                gapSize: 0.02
+                gapSize: 0.02,
             });
 
             this.closingPreviewLine = new THREE.Line(closingGeometry, closingMaterial);
-            this.closingPreviewLine.computeLineDistances();  // Required for dashed lines
-            this.closingPreviewLine.renderOrder = 9998;  // Slightly below solid lines
+            this.closingPreviewLine.computeLineDistances(); // Required for dashed lines
+            this.closingPreviewLine.renderOrder = 9998; // Slightly below solid lines
 
             this.visualsGroup.add(this.closingPreviewLine);
         }
     }
 
     _clearVisuals() {
-        this.vertexMarkers.forEach(marker => {
+        this.vertexMarkers.forEach((marker) => {
             this.visualsGroup.remove(marker);
             marker.geometry.dispose();
             marker.material.dispose();
@@ -2454,12 +2466,12 @@ export class LassoTool {
         this.vertexMarkers = [];
 
         // Clean up CSS2D labels
-        this.vertexLabels.forEach(label => {
+        this.vertexLabels.forEach((label) => {
             this.visualsGroup.remove(label);
         });
         this.vertexLabels = [];
 
-        this.lineSegments.forEach(line => {
+        this.lineSegments.forEach((line) => {
             this.visualsGroup.remove(line);
             line.geometry.dispose();
             line.material.dispose();
@@ -2577,7 +2589,7 @@ export class LassoTool {
         if (vertexIndex !== null) {
             this.draggingVertexIndex = vertexIndex;
             this.dragStartPos = { x: mouseX, y: mouseY };
-            this.dragBeforeState = this.captureState();  // Capture state for history
+            this.dragBeforeState = this.captureState(); // Capture state for history
             this._setState(LassoState.DRAGGING_VERTEX);
             // Notify drag start (e.g., to disable orbit controls)
             if (this.onDragStart) this.onDragStart('vertex', vertexIndex);
@@ -2588,7 +2600,7 @@ export class LassoTool {
         if (segmentIndex !== null) {
             this.draggingSegmentIndex = segmentIndex;
             this.dragStartPos = { x: mouseX, y: mouseY };
-            this.dragBeforeState = this.captureState();  // Capture state for history
+            this.dragBeforeState = this.captureState(); // Capture state for history
             this._setState(LassoState.DRAGGING_SEGMENT);
             // Notify drag start (e.g., to disable orbit controls)
             if (this.onDragStart) this.onDragStart('segment', segmentIndex);
@@ -2597,9 +2609,10 @@ export class LassoTool {
 
         // Add new vertex ONLY in DRAWING state and polygonal mode (not after validation)
         if (this.mode === LassoMode.POLYGONAL && this.state === LassoState.DRAWING) {
-            const intersection = this.currentProjection === 'spherical'
-                ? this._raycastSphere(normalizedX, normalizedY)
-                : this._raycast(normalizedX, normalizedY);
+            const intersection =
+                this.currentProjection === 'spherical'
+                    ? this._raycastSphere(normalizedX, normalizedY)
+                    : this._raycast(normalizedX, normalizedY);
             if (intersection) {
                 this._executeWithHistory('Add vertex', () => {
                     this._addVertex(intersection.point);
@@ -2630,9 +2643,10 @@ export class LassoTool {
         // Polygonal mode OR freehand with converted vertices - handle vertex/segment dragging
         if (this.state === LassoState.DRAGGING_VERTEX && this.draggingVertexIndex !== null) {
             // Use sphere raycast in spherical mode for proper surface constraint
-            const intersection = this.currentProjection === 'spherical'
-                ? this._raycastSphere(normalizedX, normalizedY)
-                : this._raycast(normalizedX, normalizedY);
+            const intersection =
+                this.currentProjection === 'spherical'
+                    ? this._raycastSphere(normalizedX, normalizedY)
+                    : this._raycast(normalizedX, normalizedY);
             if (intersection) {
                 this._moveVertex(this.draggingVertexIndex, intersection.point);
             }
@@ -2650,9 +2664,7 @@ export class LassoTool {
 
         // Update hover state
         this.hoveredVertexIndex = this._hitTestVertex(mouseX, mouseY);
-        this.hoveredSegmentIndex = this.hoveredVertexIndex === null
-            ? this._hitTestSegment(mouseX, mouseY)
-            : null;
+        this.hoveredSegmentIndex = this.hoveredVertexIndex === null ? this._hitTestSegment(mouseX, mouseY) : null;
 
         // Update cursor
         if (this.hoveredVertexIndex !== null) {
@@ -2665,9 +2677,10 @@ export class LassoTool {
 
         // Update highlight and cursor label for drawing mode (polygonal only)
         if (this.mode === LassoMode.POLYGONAL && this.state === LassoState.DRAWING) {
-            const intersection = this.currentProjection === 'spherical'
-                ? this._raycastSphere(normalizedX, normalizedY)
-                : this._raycast(normalizedX, normalizedY);
+            const intersection =
+                this.currentProjection === 'spherical'
+                    ? this._raycastSphere(normalizedX, normalizedY)
+                    : this._raycast(normalizedX, normalizedY);
             if (intersection) {
                 if (this.highlightMesh) {
                     this.highlightMesh.position.copy(intersection.point);
