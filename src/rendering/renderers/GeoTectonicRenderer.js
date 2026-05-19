@@ -825,6 +825,13 @@ export class GeoTectonicRenderer {
         return [...this.layers.keys()];
     }
 
+    /** Check if a world-space point falls within the data viewport bounds. */
+    isPointInViewport(point) {
+        const hx = this._meshScale.x / 2;
+        const hz = this._meshScale.z / 2;
+        return point.x >= -hx && point.x <= hx && point.z >= -hz && point.z <= hz;
+    }
+
     getRaycastTargets() {
         const targets = [];
         const pfx = this._projection === 'planar' ? 'mesh' : 'sphere';

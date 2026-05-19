@@ -37,6 +37,7 @@ export function createGeoTectonicTooltipProvider(app, renderer) {
         },
 
         onHit(hit, event) {
+            if (!renderer.isPointInViewport(hit.point)) return null;
             const resolved = renderer.resolveHit(hit);
             if (!resolved) return null;
             lastHit = resolved;
