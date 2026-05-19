@@ -587,6 +587,9 @@
             const ds = APP.projectManager?.getDataset?.(datasetId);
             if (ds?.visualization) ds.visualization.independentExaggeration = m;
             APP.viewportManager?.updateMeshScale?.();
+            // Sync earthquake depth positions + depth ruler with volume exag
+            if (APP.geoTectonicRenderer) APP.geoTectonicRenderer.setSeismicityExaggeration(m);
+            if (APP._updateDepthRulerPositions) APP._updateDepthRulerPositions();
         };
 
         // ====================================================================
@@ -623,10 +626,14 @@
                 if (!vm) return;
                 const { scaleX } = vm.getSubRectDims();
                 const xPos = scaleX / 2 + 0.01; // right edge + small gap
+                // Use independent exag from the active volume slot (UU-P07)
+                const volId = APP.projectManager?.volumeDatasetId;
+                const slot = volId && APP.volumeRenderer?._datasetSlots?.get(volId);
+                const indepExag = slot?.independentExag || 1;
                 for (let i = 0; i < RULER_DEPTHS_KM.length; i++) {
                     const depthKm = RULER_DEPTHS_KM[i];
                     const altM = -depthKm * 1000;
-                    const worldY = APP.metersToWorldY ? APP.metersToWorldY(altM) : 0;
+                    const worldY = (APP.WORLD_Y_PER_METER || 0) * altM * indepExag;
                     _depthRulerLabels[i].position.set(xPos, worldY, 0);
                 }
             }

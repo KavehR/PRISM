@@ -276,7 +276,8 @@ function _depthToColor(depthKm) {
 }
 
 function _magnitudeToSize(mag) {
-    return Math.max(1.5, (mag - 3) * 2.0);
+    // Exponential: each magnitude step ≈ 1.8x bigger (M9 ≈ 8x M5.5)
+    return Math.max(2, Math.pow(1.8, mag - 4) * 2);
 }
 
 // ============================================================================
@@ -553,6 +554,7 @@ export class GeoTectonicRenderer {
         this._visible = true;
         this._viewport = null;
         this._meshScale = new THREE.Vector3(1, 1, 1);
+        this._seismicityMaterials = []; // ShaderMaterials with clip+exag uniforms
         // Clipping planes to restrict rendering to data viewport bounds
         this._clipPlanes = [
             new THREE.Plane(new THREE.Vector3(1, 0, 0), 0),
@@ -608,6 +610,18 @@ export class GeoTectonicRenderer {
         this._clipPlanes[2].set(new THREE.Vector3(0, 0, 1), hz);
         this._clipPlanes[3].set(new THREE.Vector3(0, 0, -1), hz);
         // Planes are shared by reference — all materials see the update automatically
+        // Also push clip bounds to seismicity ShaderMaterials (custom clipping)
+        for (const mat of this._seismicityMaterials) {
+            if (mat.uniforms?.clipMin) mat.uniforms.clipMin.value.set(-hx, -hz);
+            if (mat.uniforms?.clipMax) mat.uniforms.clipMax.value.set(hx, hz);
+        }
+    }
+
+    /** Update seismicity Y exaggeration (matches volume independent exag). */
+    setSeismicityExaggeration(exag) {
+        for (const mat of this._seismicityMaterials) {
+            if (mat.uniforms?.yExag) mat.uniforms.yExag.value = exag;
+        }
     }
 
     /**
@@ -1119,25 +1133,38 @@ export class GeoTectonicRenderer {
             if (isSeismicity && pointColors.length > 0) {
                 geom.setAttribute('color', new THREE.Float32BufferAttribute(pointColors, 3));
                 geom.setAttribute('pointSize', new THREE.Float32BufferAttribute(pointSizes, 1));
+                const hx = this._meshScale.x / 2;
+                const hz = this._meshScale.z / 2;
                 mat = new THREE.ShaderMaterial({
+                    uniforms: {
+                        clipMin: { value: new THREE.Vector2(-hx, -hz) },
+                        clipMax: { value: new THREE.Vector2(hx, hz) },
+                        yExag: { value: 1.0 },
+                    },
                     vertexShader: `
                         attribute float pointSize;
                         attribute vec3 color;
+                        uniform float yExag;
                         varying vec3 vColor;
-                        #include <clipping_planes_pars_vertex>
+                        varying vec3 vWorldPos;
                         void main() {
                             vColor = color;
-                            vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+                            vec3 pos = position;
+                            pos.y *= yExag;
+                            vWorldPos = (modelMatrix * vec4(pos, 1.0)).xyz;
+                            vec4 mvPosition = modelViewMatrix * vec4(pos, 1.0);
                             gl_PointSize = pointSize;
                             gl_Position = projectionMatrix * mvPosition;
-                            #include <clipping_planes_vertex>
                         }
                     `,
                     fragmentShader: `
+                        uniform vec2 clipMin;
+                        uniform vec2 clipMax;
                         varying vec3 vColor;
-                        #include <clipping_planes_pars_fragment>
+                        varying vec3 vWorldPos;
                         void main() {
-                            #include <clipping_planes_fragment>
+                            if (vWorldPos.x < clipMin.x || vWorldPos.x > clipMax.x ||
+                                vWorldPos.z < clipMin.y || vWorldPos.z > clipMax.y) discard;
                             float r = length(gl_PointCoord - vec2(0.5));
                             if (r > 0.5) discard;
                             float alpha = smoothstep(0.5, 0.38, r) * 0.9;
@@ -1148,6 +1175,7 @@ export class GeoTectonicRenderer {
                     depthTest: true,
                     depthWrite: false,
                 });
+                this._seismicityMaterials.push(mat);
             } else {
                 mat = new THREE.PointsMaterial({
                     color: style.color || 0xcccccc,
