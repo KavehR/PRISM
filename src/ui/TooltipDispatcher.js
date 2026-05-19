@@ -122,22 +122,33 @@ export class TooltipDispatcher {
         for (const provider of this._providers) {
             if (!provider.isActive()) continue;
 
-            // Provider configures thresholds and returns targets
-            const targets = provider.getTargets(this._raycaster, camDist);
-            if (targets.length === 0) continue;
+            let html = null;
 
-            const intersects = this._raycaster.intersectObjects(targets, false);
-            if (intersects.length > 0) {
-                const html = provider.onHit(intersects[0], e);
-                if (html) {
-                    // Switch active provider if changed — clear old state
-                    if (this._activeProvider && this._activeProvider.id !== provider.id) {
-                        this._activeProvider.onMiss();
+            // Screen-space picking path — provider projects its own
+            // points and finds the nearest to the mouse. Bypasses the
+            // raycaster entirely, avoiding non-uniform-scale issues.
+            if (provider.onScreenPick) {
+                html = provider.onScreenPick(e, this._app.camera, rect);
+            }
+
+            // Standard raycaster path
+            if (!html) {
+                const targets = provider.getTargets(this._raycaster, camDist);
+                if (targets.length > 0) {
+                    const intersects = this._raycaster.intersectObjects(targets, false);
+                    if (intersects.length > 0) {
+                        html = provider.onHit(intersects[0], e);
                     }
-                    this._activeProvider = provider;
-                    this._tooltip.show(html, e.clientX, e.clientY);
-                    return;
                 }
+            }
+
+            if (html) {
+                if (this._activeProvider && this._activeProvider.id !== provider.id) {
+                    this._activeProvider.onMiss();
+                }
+                this._activeProvider = provider;
+                this._tooltip.show(html, e.clientX, e.clientY);
+                return;
             }
         }
 

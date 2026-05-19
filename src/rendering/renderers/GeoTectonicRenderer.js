@@ -859,13 +859,24 @@ export class GeoTectonicRenderer {
 
     /**
      * Map earthquake depth (km below surface) to world-Y inside the volume.
-     * Falls back to PLANAR_Y when volume info unavailable.
+     * Reads the current volume independent-exaggeration so dots stay
+     * aligned with the volume mesh even when built before/after the
+     * exag slider fires. Falls back to PLANAR_Y when volume unavailable.
      */
     _depthToWorldY(depthKm) {
         const APP = this._APP;
         if (!APP || !APP.WORLD_Y_PER_METER) return PLANAR_Y;
         const altM = -Math.abs(depthKm) * 1000;
         return altM * APP.WORLD_Y_PER_METER;
+    }
+
+    /** Read the live independent exag from the active volume slot. */
+    _currentVolumeExag() {
+        const APP = this._APP;
+        if (!APP) return this._seismicityExag || 1;
+        const volId = APP.projectManager?.volumeDatasetId;
+        const slot = volId && APP.volumeRenderer?._datasetSlots?.get(volId);
+        return slot?.independentExag || this._seismicityExag || 1;
     }
 
     /** Check if a world-space point falls within the data viewport bounds. */
@@ -936,6 +947,14 @@ export class GeoTectonicRenderer {
         const hasFill = style.fill != null;
         const decorType = style.decor || DECOR.NONE;
         const decorSpacing = style.decorSpacing || 0.5;
+
+        // Sync seismicity exag with the live volume slot at build time
+        // so dots land at the correct depth even if the exag slider
+        // fired before this layer existed.
+        if (isSeismicity) {
+            const liveExag = this._currentVolumeExag();
+            if (liveExag !== this._seismicityExag) this._seismicityExag = liveExag;
+        }
 
         for (let fi = 0; fi < features.length; fi++) {
             const f = features[fi];
