@@ -554,7 +554,8 @@ export class GeoTectonicRenderer {
         this._visible = true;
         this._viewport = null;
         this._meshScale = new THREE.Vector3(1, 1, 1);
-        this._seismicityMaterials = []; // ShaderMaterials with clip+exag uniforms
+        this._seismicityMaterials = []; // ShaderMaterials with clip uniforms
+        this._seismicityExag = 1; // current depth exaggeration factor
         // Clipping planes to restrict rendering to data viewport bounds
         this._clipPlanes = [
             new THREE.Plane(new THREE.Vector3(1, 0, 0), 0),
@@ -619,8 +620,22 @@ export class GeoTectonicRenderer {
 
     /** Update seismicity Y exaggeration (matches volume independent exag). */
     setSeismicityExaggeration(exag) {
-        for (const mat of this._seismicityMaterials) {
-            if (mat.uniforms?.yExag) mat.uniforms.yExag.value = exag;
+        const newE = Number(exag) || 1;
+        const oldE = this._seismicityExag || 1;
+        if (newE === oldE) return;
+        const ratio = newE / oldE;
+        this._seismicityExag = newE;
+        // Update GEOMETRY positions (not just shader) so raycasting stays in sync
+        for (const layer of this.layers.values()) {
+            if (!layer.style?.seismicity) continue;
+            for (const k of ['meshPoints', 'spherePoints']) {
+                const mesh = layer[k];
+                if (!mesh) continue;
+                const pos = mesh.geometry.attributes.position.array;
+                for (let i = 1; i < pos.length; i += 3) pos[i] *= ratio;
+                mesh.geometry.attributes.position.needsUpdate = true;
+                mesh.geometry.computeBoundingSphere();
+            }
         }
     }
 
@@ -1139,20 +1154,16 @@ export class GeoTectonicRenderer {
                     uniforms: {
                         clipMin: { value: new THREE.Vector2(-hx, -hz) },
                         clipMax: { value: new THREE.Vector2(hx, hz) },
-                        yExag: { value: 1.0 },
                     },
                     vertexShader: `
                         attribute float pointSize;
                         attribute vec3 color;
-                        uniform float yExag;
                         varying vec3 vColor;
                         varying vec3 vWorldPos;
                         void main() {
                             vColor = color;
-                            vec3 pos = position;
-                            pos.y *= yExag;
-                            vWorldPos = (modelMatrix * vec4(pos, 1.0)).xyz;
-                            vec4 mvPosition = modelViewMatrix * vec4(pos, 1.0);
+                            vWorldPos = (modelMatrix * vec4(position, 1.0)).xyz;
+                            vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
                             gl_PointSize = pointSize;
                             gl_Position = projectionMatrix * mvPosition;
                         }

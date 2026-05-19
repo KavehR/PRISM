@@ -1128,27 +1128,38 @@
                                     new THREE.Vector3(scaleX, 1, scaleZ),
                                 );
                             }
-                            const url = 'https://earthquake.usgs.gov/fdsnws/event/1/query'
-                                + '?format=geojson&starttime=2000-01-01&minmagnitude=4.5'
-                                + '&limit=20000&orderby=magnitude';
-                            const res = await fetch(url);
-                            if (!res.ok) throw new Error(`USGS API: HTTP ${res.status}`);
-                            const geojson = await res.json();
+                            // Two-pass fetch: large surface events + all deep events
+                            const BASE = 'https://earthquake.usgs.gov/fdsnws/event/1/query?format=geojson';
+                            const [surfRes, deepRes] = await Promise.all([
+                                fetch(BASE + '&starttime=2000-01-01&minmagnitude=5&limit=20000'),
+                                fetch(BASE + '&starttime=1970-01-01&minmagnitude=4&mindepth=70&limit=20000'),
+                            ]);
+                            if (!surfRes.ok) throw new Error(`USGS surface: HTTP ${surfRes.status}`);
+                            if (!deepRes.ok) throw new Error(`USGS deep: HTTP ${deepRes.status}`);
+                            const [surfJson, deepJson] = await Promise.all([surfRes.json(), deepRes.json()]);
+                            // Merge & deduplicate by event ID
+                            const seen = new Set();
+                            const merged = [];
+                            for (const f of [...surfJson.features, ...deepJson.features]) {
+                                const id = f.id || f.properties?.code;
+                                if (id && seen.has(id)) continue;
+                                if (id) seen.add(id);
+                                merged.push(f);
+                            }
                             const layerName = 'USGS Global Earthquakes';
                             await geoTectonicRenderer.loadLayerFromData(layerName, {
                                 geomType: 'Point',
-                                features: geojson.features,
-                                bbox: geojson.bbox,
+                                features: merged,
                             });
                             const dsId = 'usgs-global-earthquakes';
                             const ds = new Dataset({
                                 id: dsId,
-                                name: 'USGS Earthquakes (M4.5+, 2000-present)',
+                                name: `USGS Earthquakes (${merged.length} events)`,
                                 dataSpec: DataSpec.GEO_TECTONIC,
-                                dataSource: { type: 'remote', url },
+                                dataSource: { type: 'remote' },
                                 dataMetadata: {
                                     group: 'USGS Earthquake Hazards',
-                                    description: `${geojson.features.length} earthquakes M4.5+ since 2000`,
+                                    description: `${merged.length} events: M5+ surface (2000-) + M4+ deep >70km (1970-)`,
                                     layerColor: '#ff4400',
                                 },
                             });
@@ -1156,7 +1167,7 @@
                             APP._geoTectonicLayerMap = APP._geoTectonicLayerMap || {};
                             APP._geoTectonicLayerMap[dsId] = layerName;
                             APP._usgsEarthquakesLoaded = true;
-                            log.info(`USGS earthquakes loaded: ${geojson.features.length} events`);
+                            log.info(`USGS earthquakes loaded: ${merged.length} events (${surfJson.features.length} surface + ${deepJson.features.length} deep, ${seen.size} unique)`);
                         } catch (e) {
                             log.warn('USGS earthquake fetch failed:', e.message);
                         } finally {
