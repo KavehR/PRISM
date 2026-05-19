@@ -670,6 +670,8 @@ export class GeoTectonicRenderer {
             ]) {
                 const mesh = layer[meshKey];
                 if (!mesh) continue;
+                // Seismicity points use depth-based Y — don't overwrite with DEM elevation
+                if (meshKey === 'meshPoints' && layer.style?.seismicity) continue;
                 const yOff = meshKey === 'meshFill' ? -0.00005 : 0.0001;
 
                 // LineSegments2 uses instanceStart/instanceEnd (interleaved)
@@ -826,6 +828,17 @@ export class GeoTectonicRenderer {
         return [...this.layers.keys()];
     }
 
+    /**
+     * Map earthquake depth (km below surface) to world-Y inside the volume.
+     * Falls back to PLANAR_Y when volume info unavailable.
+     */
+    _depthToWorldY(depthKm) {
+        const APP = this._APP;
+        if (!APP || !APP.WORLD_Y_PER_METER) return PLANAR_Y;
+        const altM = -Math.abs(depthKm) * 1000;
+        return altM * APP.WORLD_Y_PER_METER;
+    }
+
     /** Check if a world-space point falls within the data viewport bounds. */
     isPointInViewport(point) {
         const hx = this._meshScale.x / 2;
@@ -903,15 +916,17 @@ export class GeoTectonicRenderer {
             if (g.type === 'Point' || g.type === 'MultiPoint') {
                 const pts = g.type === 'Point' ? [g.coordinates] : g.coordinates;
                 for (const coord of pts) {
-                    pointVerts.push(lonToX(coord[0]), PLANAR_Y, latToZ(coord[1]));
-                    pointData.push(fi);
                     if (isSeismicity) {
                         const depth = coord[2] || f.properties?.Depth || 0;
                         const mag = f.properties?.Magnitude || f.properties?.mag || 4;
+                        pointVerts.push(lonToX(coord[0]), this._depthToWorldY(depth), latToZ(coord[1]));
                         const [r, gg, b] = _depthToColor(depth);
                         pointColors.push(r, gg, b);
                         pointSizes.push(_magnitudeToSize(mag));
+                    } else {
+                        pointVerts.push(lonToX(coord[0]), PLANAR_Y, latToZ(coord[1]));
                     }
+                    pointData.push(fi);
                 }
             } else {
                 // Lines or polygons — extract coordinate arrays
@@ -1095,7 +1110,7 @@ export class GeoTectonicRenderer {
             }
         }
 
-        // Point mesh — with per-vertex color/size for seismicity
+        // Point mesh — circular per-vertex color+size for seismicity
         if (pointVerts.length > 0) {
             const geom = new THREE.BufferGeometry();
             geom.setAttribute('position', new THREE.Float32BufferAttribute(pointVerts, 3));
@@ -1103,15 +1118,33 @@ export class GeoTectonicRenderer {
             let mat;
             if (isSeismicity && pointColors.length > 0) {
                 geom.setAttribute('color', new THREE.Float32BufferAttribute(pointColors, 3));
-                // Per-point size via custom attribute (PointsMaterial only supports uniform size,
-                // so we use the average magnitude size as uniform and encode color per-vertex)
-                const avgSize = pointSizes.reduce((a, b) => a + b, 0) / pointSizes.length;
-                mat = new THREE.PointsMaterial({
-                    vertexColors: true,
-                    size: avgSize,
-                    sizeAttenuation: false,
+                geom.setAttribute('pointSize', new THREE.Float32BufferAttribute(pointSizes, 1));
+                mat = new THREE.ShaderMaterial({
+                    vertexShader: `
+                        attribute float pointSize;
+                        attribute vec3 color;
+                        varying vec3 vColor;
+                        #include <clipping_planes_pars_vertex>
+                        void main() {
+                            vColor = color;
+                            vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+                            gl_PointSize = pointSize;
+                            gl_Position = projectionMatrix * mvPosition;
+                            #include <clipping_planes_vertex>
+                        }
+                    `,
+                    fragmentShader: `
+                        varying vec3 vColor;
+                        #include <clipping_planes_pars_fragment>
+                        void main() {
+                            #include <clipping_planes_fragment>
+                            float r = length(gl_PointCoord - vec2(0.5));
+                            if (r > 0.5) discard;
+                            float alpha = smoothstep(0.5, 0.38, r) * 0.9;
+                            gl_FragColor = vec4(vColor, alpha);
+                        }
+                    `,
                     transparent: true,
-                    opacity: 0.85,
                     depthTest: true,
                     depthWrite: false,
                 });
@@ -1209,16 +1242,21 @@ export class GeoTectonicRenderer {
             if (g.type === 'Point' || g.type === 'MultiPoint') {
                 const pts = g.type === 'Point' ? [g.coordinates] : g.coordinates;
                 for (const coord of pts) {
-                    const [x, y, z] = toSphere(coord[0], coord[1], SPHERE_R);
-                    pointVerts.push(x, y, z);
-                    pointData.push(fi);
                     if (isSeismicity) {
                         const depth = coord[2] || f.properties?.Depth || 0;
                         const mag = f.properties?.Magnitude || f.properties?.mag || 4;
+                        // Place at depth inside the globe (Earth R = 6371 km)
+                        const depthR = SPHERE_R * (1.0 - Math.abs(depth) / 6371);
+                        const [x, y, z] = toSphere(coord[0], coord[1], depthR);
+                        pointVerts.push(x, y, z);
                         const [r, gg, b] = _depthToColor(depth);
                         pointColors.push(r, gg, b);
                         pointSizes.push(_magnitudeToSize(mag));
+                    } else {
+                        const [x, y, z] = toSphere(coord[0], coord[1], SPHERE_R);
+                        pointVerts.push(x, y, z);
                     }
+                    pointData.push(fi);
                 }
             } else {
                 let coordSets;
@@ -1291,13 +1329,29 @@ export class GeoTectonicRenderer {
             let mat;
             if (isSeismicity && pointColors.length > 0) {
                 geom.setAttribute('color', new THREE.Float32BufferAttribute(pointColors, 3));
-                const avgSize = pointSizes.reduce((a, b) => a + b, 0) / pointSizes.length;
-                mat = new THREE.PointsMaterial({
-                    vertexColors: true,
-                    size: avgSize,
-                    sizeAttenuation: false,
+                geom.setAttribute('pointSize', new THREE.Float32BufferAttribute(pointSizes, 1));
+                mat = new THREE.ShaderMaterial({
+                    vertexShader: `
+                        attribute float pointSize;
+                        attribute vec3 color;
+                        varying vec3 vColor;
+                        void main() {
+                            vColor = color;
+                            vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+                            gl_PointSize = pointSize;
+                            gl_Position = projectionMatrix * mvPosition;
+                        }
+                    `,
+                    fragmentShader: `
+                        varying vec3 vColor;
+                        void main() {
+                            float r = length(gl_PointCoord - vec2(0.5));
+                            if (r > 0.5) discard;
+                            float alpha = smoothstep(0.5, 0.38, r) * 0.9;
+                            gl_FragColor = vec4(vColor, alpha);
+                        }
+                    `,
                     transparent: true,
-                    opacity: 0.85,
                     depthTest: true,
                     depthWrite: false,
                 });

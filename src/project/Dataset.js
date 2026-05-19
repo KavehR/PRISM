@@ -688,6 +688,16 @@ export class Dataset {
                         lockable: true,
                         default: 1.0,
                     });
+                    volSchema.push({
+                        id: 'depth_ruler',
+                        label: 'Depth Ruler',
+                        type: 'checkbox',
+                        group: 'Rendering',
+                        valueKey: 'visualization.depthRuler',
+                        options: {},
+                        lockable: false,
+                        default: true,
+                    });
                 }
                 return volSchema;
             }

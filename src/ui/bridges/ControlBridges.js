@@ -209,6 +209,11 @@ export function createVolumeBridge(app, datasetId) {
                         app.setVolumeIndependentExaggeration(datasetId, value);
                     }
                     break;
+                case 'depth_ruler':
+                    if (typeof app.setDepthRulerVisible === 'function') {
+                        app.setDepthRulerVisible(value);
+                    }
+                    break;
             }
         },
     };
