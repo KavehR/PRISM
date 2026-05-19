@@ -152,6 +152,12 @@ export const DEFAULT_MENUS = {
                 file: 'data/examples/ciesm-c1.prism',
             },
             {
+                id: 'examples-earthquakes-uup07',
+                label: 'Earthquakes vs UU-P07 (Spakman)',
+                action: 'examples:load',
+                file: 'data/examples/earthquakes-uup07.prism',
+            },
+            {
                 id: 'examples-ciesm-hms',
                 label: 'CIESM Highly Migratory Species',
                 action: 'examples:load',

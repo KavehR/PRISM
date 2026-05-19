@@ -28,6 +28,7 @@ const ALLOWED_HOSTS = [
     'polarwatch.noaa.gov',
     'my.cmems-du.eu',
     'nrt.cmems-du.eu',
+    'earthquake.usgs.gov',
 ];
 
 const TIMEOUT_SECONDS    = 60;

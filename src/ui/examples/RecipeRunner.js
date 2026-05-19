@@ -163,6 +163,8 @@ async function dispatchStep(APP, step) {
             return bundleStep(APP, 'maloGSA');
         case 'bundle.maloSqualus':
             return bundleStep(APP, 'maloSqualus');
+        case 'bundle.usgsEarthquakes':
+            return bundleStep(APP, 'usgsEarthquakes');
         case 'loading.show':
             return loadingShow(APP, step);
         case 'loading.hide':

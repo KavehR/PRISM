@@ -1047,6 +1047,60 @@
                         });
                         APP._maloSqualusLoaded = true;
                     },
+                    // ── USGS Global Earthquake Catalog ──────────────
+                    usgsEarthquakes: async () => {
+                        if (APP._usgsEarthquakesLoaded) return;
+                        APP.loading.show('Fetching USGS earthquake catalog...');
+                        try {
+                            // Ensure GeoTectonicRenderer is in the scene
+                            if (!geoTectonicRenderer.groupPlanar.parent) {
+                                geoTectonicRenderer.addToScene(APP.scene);
+                                geoTectonicRenderer.setProjection(APP.currentProjection || 'planar');
+                            }
+                            if (viewportManager && !geoTectonicRenderer._viewport) {
+                                const { scaleX, scaleZ, lonRange, latRange } = viewportManager.getSubRectDims();
+                                const center = viewportManager.getStableGeoCenter();
+                                geoTectonicRenderer.setViewport(
+                                    center.lon - lonRange / 2, center.lon + lonRange / 2,
+                                    center.lat - latRange / 2, center.lat + latRange / 2,
+                                    new THREE.Vector3(scaleX, 1, scaleZ),
+                                );
+                            }
+                            const url = 'https://earthquake.usgs.gov/fdsnws/event/1/query'
+                                + '?format=geojson&starttime=2000-01-01&minmagnitude=5.5'
+                                + '&limit=20000&orderby=magnitude';
+                            const res = await fetch(url);
+                            if (!res.ok) throw new Error(`USGS API: HTTP ${res.status}`);
+                            const geojson = await res.json();
+                            const layerName = 'USGS Global Earthquakes';
+                            await geoTectonicRenderer.loadLayerFromData(layerName, {
+                                geomType: 'Point',
+                                features: geojson.features,
+                                bbox: geojson.bbox,
+                            });
+                            const dsId = 'usgs-global-earthquakes';
+                            const ds = new Dataset({
+                                id: dsId,
+                                name: 'USGS Earthquakes (M5.5+, 2000-present)',
+                                dataSpec: DataSpec.GEO_TECTONIC,
+                                dataSource: { type: 'remote', url },
+                                dataMetadata: {
+                                    group: 'USGS Earthquake Hazards',
+                                    description: `${geojson.features.length} earthquakes M5.5+ since 2000`,
+                                    layerColor: '#ff4400',
+                                },
+                            });
+                            projectManager.addDataset(ds);
+                            APP._geoTectonicLayerMap = APP._geoTectonicLayerMap || {};
+                            APP._geoTectonicLayerMap[dsId] = layerName;
+                            APP._usgsEarthquakesLoaded = true;
+                            log.info(`USGS earthquakes loaded: ${geojson.features.length} events`);
+                        } catch (e) {
+                            log.warn('USGS earthquake fetch failed:', e.message);
+                        } finally {
+                            APP.loading.hide();
+                        }
+                    },
                     coastlinesGebco: async () => {
                         // Create Coastlines + GEBCO datasets. Idempotent.
                         // Renderer visibility is auto-synced by addDataset's
