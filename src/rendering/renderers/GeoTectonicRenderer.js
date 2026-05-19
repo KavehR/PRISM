@@ -571,13 +571,36 @@ export class GeoTectonicRenderer {
     }
 
     setViewport(lonMin, lonMax, latMin, latMax, meshScale) {
+        const hadViewport = !!this._viewport;
         this._viewport = { lonMin, lonMax, latMin, latMax };
         if (meshScale) this._meshScale.copy(meshScale);
-        this._rebuildAllPlanar();
+        if (!hadViewport) {
+            // First viewport — build all layers for the first time
+            this._rebuildAllPlanar();
+        } else {
+            // Subsequent calls — just update group transform (no rebuild)
+            this._updatePlanarTransform();
+        }
     }
 
     setMeshScale(scale) {
         this._meshScale.copy(scale);
+    }
+
+    /**
+     * Update groupPlanar transform to map lon/lat-space geometry into scene coords.
+     * Geometry is built with X=lon, Z=-lat so that the group transform handles
+     * the viewport → scene mapping without per-vertex rebuild.
+     */
+    _updatePlanarTransform() {
+        const vp = this._viewport;
+        if (!vp) return;
+        const lonRange = vp.lonMax - vp.lonMin;
+        const latRange = vp.latMax - vp.latMin;
+        const sx = this._meshScale.x / lonRange;
+        const sz = this._meshScale.z / latRange;
+        this.groupPlanar.scale.set(sx, 1, sz);
+        this.groupPlanar.position.set(-(vp.lonMin + lonRange / 2) * sx, 0, (vp.latMax - latRange / 2) * sz);
     }
 
     /**
@@ -608,17 +631,10 @@ export class GeoTectonicRenderer {
     drapeOnDEM() {
         const APP = this._APP;
         if (!APP || !APP.demRendererGEBCO) return;
-        const vp = this._viewport;
-        if (!vp) return;
+        if (!this._viewport) return;
 
-        const scaleX = this._meshScale.x,
-            scaleZ = this._meshScale.z;
-        const lonRange = vp.lonMax - vp.lonMin,
-            latRange = vp.latMax - vp.latMin;
-        // Inverse transforms: scene coords → lon/lat
-        const xToLon = (x) => (x / scaleX + 0.5) * lonRange + vp.lonMin;
-        const zToLat = (z) => vp.latMax - (z / scaleZ + 0.5) * latRange;
-
+        // Geometry is in lon/lat space (X=lon, Z=-lat).
+        // Inverse: lon=X, lat=-Z.
         for (const layer of this.layers.values()) {
             for (const meshKey of [
                 'meshLines',
@@ -637,21 +653,16 @@ export class GeoTectonicRenderer {
                 const isLSG = mesh.geometry?.attributes?.instanceStart != null;
                 if (isLSG) {
                     const start = mesh.geometry.attributes.instanceStart;
-                    const end = mesh.geometry.attributes.instanceEnd;
-                    const sd = start.data.array; // interleaved: [x0,y0,z0, x1,y1,z1, ...]
+                    const sd = start.data.array;
                     for (let i = 0; i < sd.length; i += 3) {
-                        const lon = xToLon(sd[i]);
-                        const lat = zToLat(sd[i + 2]);
-                        sd[i + 1] = this._elevToWorldY(lon, lat) + yOff;
+                        sd[i + 1] = this._elevToWorldY(sd[i], -sd[i + 2]) + yOff;
                     }
                     start.data.needsUpdate = true;
                     mesh.computeLineDistances();
                 } else {
                     const pos = mesh.geometry.attributes.position.array;
                     for (let i = 0; i < pos.length; i += 3) {
-                        const lon = xToLon(pos[i]);
-                        const lat = zToLat(pos[i + 2]);
-                        pos[i + 1] = this._elevToWorldY(lon, lat) + yOff;
+                        pos[i + 1] = this._elevToWorldY(pos[i], -pos[i + 2]) + yOff;
                     }
                     mesh.geometry.attributes.position.needsUpdate = true;
                 }
@@ -811,6 +822,7 @@ export class GeoTectonicRenderer {
 
     _rebuildAllPlanar() {
         for (const layer of this.layers.values()) this._buildLayerPlanar(layer);
+        this._updatePlanarTransform();
         this.drapeOnDEM();
     }
 
@@ -834,12 +846,10 @@ export class GeoTectonicRenderer {
 
         const features = layer.data.features;
         const style = layer.style;
-        const scaleX = this._meshScale.x,
-            scaleZ = this._meshScale.z;
-        const lonRange = vp.lonMax - vp.lonMin,
-            latRange = vp.latMax - vp.latMin;
-        const lonToX = (lon) => ((lon - vp.lonMin) / lonRange - 0.5) * scaleX;
-        const latToZ = (lat) => ((vp.latMax - lat) / latRange - 0.5) * scaleZ;
+        // Geometry is built in lon/lat space (X=lon, Z=-lat).
+        // groupPlanar transform (set by _updatePlanarTransform) maps to scene coords.
+        const lonToX = (lon) => lon;
+        const latToZ = (lat) => -lat;
 
         const lineVerts = [],
             pointVerts = [],
