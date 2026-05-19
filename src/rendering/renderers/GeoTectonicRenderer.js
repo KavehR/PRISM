@@ -552,6 +552,13 @@ export class GeoTectonicRenderer {
         this._visible = true;
         this._viewport = null;
         this._meshScale = new THREE.Vector3(1, 1, 1);
+        // Clipping planes to restrict rendering to data viewport bounds
+        this._clipPlanes = [
+            new THREE.Plane(new THREE.Vector3(1, 0, 0), 0),
+            new THREE.Plane(new THREE.Vector3(-1, 0, 0), 0),
+            new THREE.Plane(new THREE.Vector3(0, 0, 1), 0),
+            new THREE.Plane(new THREE.Vector3(0, 0, -1), 0),
+        ];
     }
 
     addToScene(scene) {
@@ -574,6 +581,7 @@ export class GeoTectonicRenderer {
         const hadViewport = !!this._viewport;
         this._viewport = { lonMin, lonMax, latMin, latMax };
         if (meshScale) this._meshScale.copy(meshScale);
+        this._updateClippingPlanes();
         if (!hadViewport) {
             // First viewport — build all layers for the first time
             this._rebuildAllPlanar();
@@ -585,6 +593,20 @@ export class GeoTectonicRenderer {
 
     setMeshScale(scale) {
         this._meshScale.copy(scale);
+    }
+
+    /**
+     * Update viewport clipping planes from current meshScale.
+     * Planes clip at ±meshScale/2 in world-space X and Z.
+     */
+    _updateClippingPlanes() {
+        const hx = this._meshScale.x / 2;
+        const hz = this._meshScale.z / 2;
+        this._clipPlanes[0].set(new THREE.Vector3(1, 0, 0), hx);
+        this._clipPlanes[1].set(new THREE.Vector3(-1, 0, 0), hx);
+        this._clipPlanes[2].set(new THREE.Vector3(0, 0, 1), hz);
+        this._clipPlanes[3].set(new THREE.Vector3(0, 0, -1), hz);
+        // Planes are shared by reference — all materials see the update automatically
     }
 
     /**
@@ -1125,6 +1147,19 @@ export class GeoTectonicRenderer {
                 layer.meshFill = mesh;
                 this.groupPlanar.add(mesh);
             }
+        }
+
+        // Apply viewport clipping to all planar materials
+        for (const k of [
+            'meshLines',
+            'meshOutline',
+            'meshPoints',
+            'meshFill',
+            'meshDecor',
+            'meshDecorFill',
+            'meshDecorEdge',
+        ]) {
+            if (layer[k]?.material) layer[k].material.clippingPlanes = this._clipPlanes;
         }
     }
 
