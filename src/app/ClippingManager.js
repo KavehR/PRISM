@@ -185,7 +185,11 @@ export class ClippingManager {
             return { lonMin: -180, lonMax: 180, latMin: -90, latMax: 90 };
         }
         const vg = dataset?._viewportGeo;
-        if (vg?.lon && vg?.lat) {
+        // Only use _viewportGeo for REGIONAL datasets (fixed geo extent).
+        // Full-viewport datasets (e.g. UU-P07) have their texture re-extracted
+        // on every viewport change, so their bounds ARE the current viewport.
+        const isRegional = vg?.lon && vg?.lat && dataset?.id !== APP.projectManager?.volumeDatasetId;
+        if (isRegional) {
             return {
                 lonMin: Math.min(vg.lon[0], vg.lon[1]),
                 lonMax: Math.max(vg.lon[0], vg.lon[1]),
