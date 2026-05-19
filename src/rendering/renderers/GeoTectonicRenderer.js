@@ -1172,7 +1172,7 @@ export class GeoTectonicRenderer {
                         }
                     `,
                     transparent: true,
-                    depthTest: true,
+                    depthTest: false,
                     depthWrite: false,
                 });
                 this._seismicityMaterials.push(mat);
@@ -1189,7 +1189,7 @@ export class GeoTectonicRenderer {
             }
 
             const mesh = new THREE.Points(geom, mat);
-            mesh.renderOrder = 101;
+            mesh.renderOrder = isSeismicity ? 500 : 101;
             mesh.userData = { layerName: layer.name, featureIndices: pointData, type: 'points' };
             mesh.frustumCulled = false;
             mesh.visible = layer.visible;
@@ -1380,7 +1380,7 @@ export class GeoTectonicRenderer {
                         }
                     `,
                     transparent: true,
-                    depthTest: true,
+                    depthTest: false,
                     depthWrite: false,
                 });
             } else {
@@ -1395,7 +1395,7 @@ export class GeoTectonicRenderer {
                 });
             }
             const mesh = new THREE.Points(geom, mat);
-            mesh.renderOrder = 101;
+            mesh.renderOrder = isSeismicity ? 500 : 101;
             mesh.userData = { layerName: layer.name, featureIndices: pointData, type: 'points' };
             mesh.frustumCulled = false;
             mesh.visible = layer.visible;
