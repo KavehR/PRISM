@@ -275,6 +275,25 @@ function _depthToColor(depthKm) {
     return [1, 0.2, 0.2];
 }
 
+/**
+ * Map a physical depth (km) to its texture-slice fraction [0,1] using
+ * the volume's depth-level table. Accounts for non-uniform spacing so
+ * the earthquake dot lands where the volume texture shows that depth.
+ */
+function _depthToTexFrac(depthKm, levels) {
+    const n = levels.length;
+    const d = Math.abs(depthKm);
+    if (d <= levels[0]) return 0;
+    if (d >= levels[n - 1]) return 1;
+    for (let i = 0; i < n - 1; i++) {
+        if (d <= levels[i + 1]) {
+            const frac = (d - levels[i]) / (levels[i + 1] - levels[i]);
+            return (i + frac) / (n - 1);
+        }
+    }
+    return 1;
+}
+
 function _magnitudeToSize(mag) {
     // Exponential: each magnitude step ≈ 2x bigger (M9 ≈ 32x M4)
     return Math.max(4, Math.pow(2.0, mag - 4) * 4);
@@ -859,15 +878,36 @@ export class GeoTectonicRenderer {
 
     /**
      * Map earthquake depth (km below surface) to world-Y inside the volume.
-     * Reads the current volume independent-exaggeration so dots stay
-     * aligned with the volume mesh even when built before/after the
-     * exag slider fires. Falls back to PLANAR_Y when volume unavailable.
+     *
+     * When depth levels are available on the active volume Dataset, the
+     * function maps depthKm → texture-slice fraction → volume world-Y so
+     * the dot lands exactly where the (un-remapped) volume texture shows
+     * that depth's data. This sidesteps the non-uniform depth-level spacing
+     * that otherwise makes physical-depth Y and visual-depth Y diverge.
+     *
+     * Returns world-Y WITHOUT exaggeration — the caller multiplies by
+     * _seismicityExag, which tracks the volume's independentExag.
      */
     _depthToWorldY(depthKm) {
         const APP = this._APP;
         if (!APP || !APP.WORLD_Y_PER_METER) return PLANAR_Y;
-        const altM = -Math.abs(depthKm) * 1000;
-        return altM * APP.WORLD_Y_PER_METER;
+
+        // Try texture-fraction mapping through the volume's depth levels
+        const volId = APP.projectManager?.volumeDatasetId;
+        const ds = volId && APP.projectManager?.getDataset?.(volId);
+        const levels = ds?._depthLevels;
+        if (levels?.length > 1) {
+            const slot = APP.volumeRenderer?._datasetSlots?.get(volId);
+            if (slot?.altBounds) {
+                const texFrac = _depthToTexFrac(depthKm, levels);
+                const topY = slot.altBounds.topM * APP.WORLD_Y_PER_METER;
+                const botY = slot.altBounds.bottomM * APP.WORLD_Y_PER_METER;
+                return topY + (botY - topY) * texFrac;
+            }
+        }
+
+        // Fallback: linear physical depth
+        return -Math.abs(depthKm) * 1000 * APP.WORLD_Y_PER_METER;
     }
 
     /** Read the live independent exag from the active volume slot. */

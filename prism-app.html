@@ -626,16 +626,43 @@
                 if (!vm) return;
                 const { scaleX } = vm.getSubRectDims();
                 const xPos = scaleX / 2 + 0.01; // right edge + small gap
-                // Use independent exag from the active volume slot (UU-P07)
                 const volId = APP.projectManager?.volumeDatasetId;
                 const slot = volId && APP.volumeRenderer?._datasetSlots?.get(volId);
                 const indepExag = slot?.independentExag || 1;
+                const ds = volId && APP.projectManager?.getDataset?.(volId);
+                const levels = ds?._depthLevels;
+                const alt = slot?.altBounds;
                 for (let i = 0; i < RULER_DEPTHS_KM.length; i++) {
                     const depthKm = RULER_DEPTHS_KM[i];
-                    const altM = -depthKm * 1000;
-                    const worldY = (APP.WORLD_Y_PER_METER || 0) * altM * indepExag;
+                    let worldY;
+                    // Use texture-fraction mapping when depth levels are
+                    // available, matching the earthquake dot positions.
+                    if (levels?.length > 1 && alt) {
+                        const texFrac = _depthToTexFrac(depthKm, levels);
+                        const topY = alt.topM * (APP.WORLD_Y_PER_METER || 0);
+                        const botY = alt.bottomM * (APP.WORLD_Y_PER_METER || 0);
+                        worldY = (topY + (botY - topY) * texFrac) * indepExag;
+                    } else {
+                        const altM = -depthKm * 1000;
+                        worldY = (APP.WORLD_Y_PER_METER || 0) * altM * indepExag;
+                    }
                     _depthRulerLabels[i].position.set(xPos, worldY, 0);
                 }
+            }
+
+            // Shared texture-fraction lookup (same as GeoTectonicRenderer)
+            function _depthToTexFrac(depthKm, levels) {
+                const n = levels.length;
+                const d = Math.abs(depthKm);
+                if (d <= levels[0]) return 0;
+                if (d >= levels[n - 1]) return 1;
+                for (let i = 0; i < n - 1; i++) {
+                    if (d <= levels[i + 1]) {
+                        const frac = (d - levels[i]) / (levels[i + 1] - levels[i]);
+                        return (i + frac) / (n - 1);
+                    }
+                }
+                return 1;
             }
 
             APP.setDepthRulerVisible = (visible) => {
@@ -5846,7 +5873,13 @@
                             ? dataset.visualization.independentExaggeration
                             : 1,
                         viewportGeo: isRegional ? dataset._viewportGeo : undefined,
-                        depthLevels: dataset._depthLevels || undefined,
+                        // Depth levels drive the earthquake Y mapping
+                        // (GeoTectonicRenderer reads them from the Dataset)
+                        // but NOT the volume shader remap — the remap
+                        // requires exact levels we don't have for UU-P07.
+                        // Streamed datasets with verified levels still pass
+                        // through to setSlotDepthRemap.
+                        depthLevels: dataset._depthLevelsVerified ? dataset._depthLevels : undefined,
                     });
                 } else if (slots) {
                     // Slot exists — refresh its texture references in case
