@@ -786,8 +786,13 @@ export class VolumeRenderer extends BaseRenderer {
             void main() {
                 vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
                 if (isOrthographic) {
-                    vOrigin = position;
-                    vDirection = vec3(inverse(modelMatrix) * vec4(normalize(cameraDirection), 0.0)).xyz;
+                    // Transform camera direction to local mesh space.
+                    vec3 localDir = vec3(inverse(modelMatrix) * vec4(normalize(cameraDirection), 0.0)).xyz;
+                    // Move origin BEHIND the box along the view direction so
+                    // the ray enters the box cleanly — eliminates surface-
+                    // origin edge artifacts that plague ortho rendering.
+                    vOrigin = position - normalize(localDir) * 1.8;
+                    vDirection = localDir;
                 } else {
                     vOrigin = vec3(inverse(modelMatrix) * vec4(cameraPos, 1.0)).xyz;
                     vDirection = position - vOrigin;
@@ -1317,8 +1322,11 @@ export class VolumeRenderer extends BaseRenderer {
             void main() {
                 vec4 worldPos = modelMatrix * vec4(position, 1.0);
                 if (isOrthographic) {
-                    vOrigin = worldPos.xyz;
-                    vDirection = normalize(cameraDirection);
+                    vec3 dir = normalize(cameraDirection);
+                    // Move origin behind the mesh along view direction
+                    // so rays enter cleanly (same fix as planar ortho).
+                    vOrigin = worldPos.xyz - dir * 3.0;
+                    vDirection = dir;
                 } else {
                     vOrigin = cameraPos;
                     vDirection = worldPos.xyz - cameraPos;
