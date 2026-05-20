@@ -118,32 +118,83 @@ export function createGeoTectonicTooltipProvider(app, renderer) {
     };
 }
 
+// Depth → RGB color ramp (matches GeoTectonicRenderer's DEPTH_COLORS)
+const _DEPTH_COLORS = [
+    [0, 1.0, 0.2, 0.2], // 0 km — bright red
+    [15, 1.0, 0.6, 0.1], // 15 km — orange
+    [33, 1.0, 1.0, 0.2], // 33 km — yellow
+    [70, 0.4, 1.0, 0.3], // 70 km — green
+    [150, 0.2, 0.6, 1.0], // 150 km — blue
+    [300, 0.4, 0.2, 0.9], // 300 km — purple
+    [700, 0.6, 0.3, 0.6], // 700 km — dim magenta
+];
+
+function _depthColorHex(depthKm) {
+    const d = Math.max(0, depthKm || 0);
+    let r = 1,
+        g = 0.2,
+        b = 0.2;
+    for (let i = _DEPTH_COLORS.length - 1; i >= 0; i--) {
+        if (d >= _DEPTH_COLORS[i][0]) {
+            const lo = _DEPTH_COLORS[i];
+            const hi = _DEPTH_COLORS[i + 1] || lo;
+            if (lo !== hi) {
+                const t = Math.min(1, (d - lo[0]) / (hi[0] - lo[0]));
+                r = lo[1] + (hi[1] - lo[1]) * t;
+                g = lo[2] + (hi[2] - lo[2]) * t;
+                b = lo[3] + (hi[3] - lo[3]) * t;
+            } else {
+                r = lo[1];
+                g = lo[2];
+                b = lo[3];
+            }
+            break;
+        }
+    }
+    const toHex = (v) =>
+        Math.round(v * 255)
+            .toString(16)
+            .padStart(2, '0');
+    return '#' + toHex(r) + toHex(g) + toHex(b);
+}
+
 function _buildTooltipHTML(layer, feature, style) {
     const props = feature.properties || {};
+    const g = feature.geometry;
 
-    const rawColor = style.color || 0xaaaaaa;
-    const cr = (rawColor >> 16) & 0xff,
-        cg = (rawColor >> 8) & 0xff,
-        cb = rawColor & 0xff;
-    const lum = (cr * 0.299 + cg * 0.587 + cb * 0.114) / 255;
-    const colorHex =
-        lum < 0.35
-            ? '#' +
-              Math.min(255, cr + 140)
-                  .toString(16)
-                  .padStart(2, '0') +
-              Math.min(255, cg + 140)
-                  .toString(16)
-                  .padStart(2, '0') +
-              Math.min(255, cb + 140)
-                  .toString(16)
-                  .padStart(2, '0')
-            : '#' + rawColor.toString(16).padStart(6, '0');
+    // For seismicity features with depth, use the depth-based color
+    // (matching the sprite fill color) instead of the layer style color.
+    let colorHex;
+    if (style.seismicity && g?.coordinates?.length > 2) {
+        colorHex = _depthColorHex(g.coordinates[2]);
+    } else {
+        const rawColor = style.color || 0xaaaaaa;
+        const cr = (rawColor >> 16) & 0xff,
+            cg = (rawColor >> 8) & 0xff,
+            cb = rawColor & 0xff;
+        const lum = (cr * 0.299 + cg * 0.587 + cb * 0.114) / 255;
+        colorHex =
+            lum < 0.35
+                ? '#' +
+                  Math.min(255, cr + 140)
+                      .toString(16)
+                      .padStart(2, '0') +
+                  Math.min(255, cg + 140)
+                      .toString(16)
+                      .padStart(2, '0') +
+                  Math.min(255, cb + 140)
+                      .toString(16)
+                      .padStart(2, '0')
+                : '#' + rawColor.toString(16).padStart(6, '0');
+    }
+
+    // Magnitude in header for seismicity
+    const mag = style.seismicity ? props.mag || props.Magnitude : null;
+    const title = mag != null ? `${style.label || layer.name} (M${Number(mag).toFixed(1)})` : style.label || layer.name;
 
     let html = `<div style="font-size:12px;max-width:280px;">`;
-    html += `<div style="font-weight:bold;color:${colorHex};margin-bottom:3px;">${style.label || layer.name}</div>`;
+    html += `<div style="font-weight:bold;color:${colorHex};margin-bottom:3px;">${title}</div>`;
 
-    const g = feature.geometry;
     if (g && g.type === 'Point' && g.coordinates) {
         const [lon, lat] = g.coordinates;
         html += `<div style="color:#aaa;font-size:11px;">${lat.toFixed(4)}\u00b0N, ${lon.toFixed(4)}\u00b0E</div>`;

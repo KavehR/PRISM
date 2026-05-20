@@ -101,8 +101,10 @@ export class TooltipDispatcher {
             this._throttleTimer = null;
         }, 50);
 
-        // Skip during lasso drag
-        if (this._app.lassoTool?.isActive?.()) {
+        // Skip only during active lasso drawing/dragging — a completed
+        // polygon sitting in EDITING state should NOT block tooltips.
+        const _ls = this._app.lassoTool?.state;
+        if (_ls === 'drawing' || _ls === 'draggingVertex' || _ls === 'draggingSegment') {
             this._hideTooltip();
             return;
         }
