@@ -967,7 +967,9 @@ export class VolumeRenderer extends BaseRenderer {
                 float py = dot(relativePoint, g_perpDir2);
 
                 // EPSILON BIAS: Pull test point slightly toward centroid
-                const float EPSILON_BIAS = 0.15;
+                // Tiny inward nudge for winding-number edge stability.
+                // Was 0.15 — caused visible gap + bent straight edges.
+                const float EPSILON_BIAS = 0.001;
                 vec2 testPoint = vec2(px, py);
                 vec2 toCentroid = g_polygonCentroid2D - testPoint;
                 testPoint += toCentroid * EPSILON_BIAS;
@@ -1502,7 +1504,9 @@ export class VolumeRenderer extends BaseRenderer {
                 float py = dot(relativePoint, g_perpDir2);
 
                 // EPSILON BIAS: Pull test point slightly toward centroid
-                const float EPSILON_BIAS = 0.15;
+                // Tiny inward nudge for winding-number edge stability.
+                // Was 0.15 — caused visible gap + bent straight edges.
+                const float EPSILON_BIAS = 0.001;
                 vec2 testPoint = vec2(px, py);
                 vec2 toCentroid = g_polygonCentroid2D - testPoint;
                 testPoint += toCentroid * EPSILON_BIAS;
