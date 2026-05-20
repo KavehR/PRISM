@@ -3126,10 +3126,12 @@
                 // Dense 50 km in upper mantle, 100 km in lower, 815 km final gap.
                 // Used by VolumeRenderer depth-remap LUT so the shader samples
                 // the correct texture slice at each physical depth.
+                // Actual depth levels extracted from UU-P07_lon_lat_depth_dTemp
+                // (column 3 unique values, 29 levels, non-uniform spacing).
                 const UUP07_DEPTH_LEVELS_KM = [
-                    5, 60, 100, 150, 200, 250, 300, 350, 400, 450,
-                    500, 550, 600, 650, 700, 800, 900, 1000, 1100, 1200,
-                    1300, 1400, 1500, 1600, 1700, 1800, 1900, 2000, 2815,
+                    5, 15, 27.5, 52.5, 90, 135, 185, 235, 285, 335,
+                    385, 440, 500, 562.5, 627.5, 710, 810, 920, 1040, 1175,
+                    1325, 1500, 1700, 1900, 2100, 2300, 2480, 2650, 2815.5,
                 ];
 
                 // Create Dataset for the volume and add to ProjectManager
