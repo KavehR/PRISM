@@ -67,8 +67,8 @@ export function createGeoTectonicTooltipProvider(app, renderer) {
                     // NDC → pixel
                     const sx = (1 + _v3.x) * halfW;
                     const sy = (1 - _v3.y) * halfH;
-                    // Behind camera
-                    if (_v3.z < 0 || _v3.z > 1) continue;
+                    // Outside frustum (NDC z: -1 = near, +1 = far)
+                    if (_v3.z < -1 || _v3.z > 1) continue;
                     const dx = sx - mouseX;
                     const dy = sy - mouseY;
                     const dist = Math.sqrt(dx * dx + dy * dy);
