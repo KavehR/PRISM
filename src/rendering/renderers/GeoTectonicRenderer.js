@@ -1241,8 +1241,12 @@ export class GeoTectonicRenderer {
                                 vWorldPos.z < clipMin.y || vWorldPos.z > clipMax.y) discard;
                             float r = length(gl_PointCoord - vec2(0.5));
                             if (r > 0.5) discard;
-                            float alpha = smoothstep(0.5, 0.38, r) * 0.9;
-                            gl_FragColor = vec4(vColor, alpha);
+                            // White outline ring + color-filled interior
+                            float outer = smoothstep(0.50, 0.44, r);
+                            float inner = smoothstep(0.40, 0.32, r);
+                            vec3 col = mix(vec3(1.0), vColor, inner);
+                            float alpha = outer * 0.95;
+                            gl_FragColor = vec4(col, alpha);
                         }
                     `,
                     transparent: true,
@@ -1251,12 +1255,30 @@ export class GeoTectonicRenderer {
                 });
                 this._seismicityMaterials.push(mat);
             } else {
-                mat = new THREE.PointsMaterial({
-                    color: style.color || 0xcccccc,
-                    size: style.pointSize || 3.0,
-                    sizeAttenuation: false,
+                // Non-seismicity points: uniform color + white outline
+                const c = new THREE.Color(style.color || 0xcccccc);
+                mat = new THREE.ShaderMaterial({
+                    uniforms: { uColor: { value: c }, uSize: { value: style.pointSize || 3.0 } },
+                    vertexShader: `
+                        uniform float uSize;
+                        void main() {
+                            vec4 mv = modelViewMatrix * vec4(position, 1.0);
+                            gl_PointSize = uSize;
+                            gl_Position = projectionMatrix * mv;
+                        }
+                    `,
+                    fragmentShader: `
+                        uniform vec3 uColor;
+                        void main() {
+                            float r = length(gl_PointCoord - vec2(0.5));
+                            if (r > 0.5) discard;
+                            float outer = smoothstep(0.50, 0.44, r);
+                            float inner = smoothstep(0.40, 0.32, r);
+                            vec3 col = mix(vec3(1.0), uColor, inner);
+                            gl_FragColor = vec4(col, outer * 0.95);
+                        }
+                    `,
                     transparent: true,
-                    opacity: 0.9,
                     depthTest: true,
                     depthWrite: false,
                 });
