@@ -824,10 +824,19 @@ export class ViewportManager {
 
         if (needsUpdate) {
             if (overBudget && this._anyVolumeVisible()) {
-                // Tier 3: frame budget exceeded — skip extraction/upload,
-                // keep mesh scale + dependent layers smooth
-                this._budgetSkippedTexture = true;
-                this._volumeTextureStale = true;
+                // Tier 3: frame budget exceeded — skip the expensive
+                // main-thread extraction, but if a worker is available
+                // fire the request anyway: the worker runs off-thread
+                // and its response will upload the texture between
+                // animation frames, keeping the volume data fresh
+                // during sustained panning.
+                if (this._viewportWorker) {
+                    this._requestWorkerExtract();
+                    this._volumeTextureStale = false;
+                } else {
+                    this._budgetSkippedTexture = true;
+                    this._volumeTextureStale = true;
+                }
                 this.updateMeshScale();
             } else {
                 this._budgetSkippedTexture = false;
@@ -873,7 +882,15 @@ export class ViewportManager {
             // Clear DEM render throttle so the settle render fires immediately
             // (otherwise the 500ms throttle blocks the final tile render).
             if (this.onResetDEMThrottle) this.onResetDEMThrottle();
-            this.updateMeshScale();
+            // Flush stale texture from sync-path budget skips
+            if (this._volumeTextureStale) {
+                this._budgetSkippedTexture = false;
+                this._volumeTextureStale = false;
+                this.recreateTexture();
+                if (onNavUpdate) onNavUpdate();
+            } else {
+                this.updateMeshScale();
+            }
             if (this.onViewportChanged) this.onViewportChanged();
         } else if (this._budgetSkippedTexture && this._volumeTextureStale) {
             // Keys released after budget-throttled zoom — flush stale texture
