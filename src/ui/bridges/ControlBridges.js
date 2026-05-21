@@ -697,26 +697,48 @@ export function syncGlobalControls(app, dataset) {
     }
 
     // Switch gradient editor between DEM, IHO surfaces, and volume.
-    // DEM IDs live on projectManager since M6 Phase 2; IHO IDs still live
-    // on APP (s102/s104 haven't been migrated yet).
+    // Gradient-capable datasets always show the editor docked to bottom;
+    // non-gradient datasets hide it.
     const pm = app.projectManager;
+    let hasGradient = false;
     if (dataset.id === pm?.gebcoDatasetId && app.demRendererGEBCO) {
         if (typeof app.loadGradientForDEM === 'function') app.loadGradientForDEM(app.demRendererGEBCO);
+        hasGradient = true;
     } else if (dataset.id === pm?.vggDatasetId && app.demRendererVGG) {
         if (typeof app.loadGradientForDEM === 'function') app.loadGradientForDEM(app.demRendererVGG);
+        hasGradient = true;
     } else if (dataset.id === app.s102DatasetId && app.s102GradientAdapter) {
         if (typeof app.loadGradientForDEM === 'function') app.loadGradientForDEM(app.s102GradientAdapter);
+        hasGradient = true;
     } else if (dataset.id === app.s104DatasetId && app.s104GradientAdapter) {
         if (typeof app.loadGradientForDEM === 'function') app.loadGradientForDEM(app.s104GradientAdapter);
+        hasGradient = true;
     } else if (dataset.dataSpec === DataSpec.VOLUMETRIC_3D) {
-        // Session 10: swap to the dataset's own per-dataset gradient
-        // without toggling editor visibility. Each volumetric dataset
-        // owns its own curve + texture.
         if (typeof app.switchVolumeGradient === 'function') app.switchVolumeGradient(dataset);
+        hasGradient = true;
     }
-    // Non-gradient datasets (Coastlines, Tracking, TS, unmatched DEM/IHO):
-    // leave the editor's visibility + content alone. Previously this branch
-    // called `app.restoreVolumeGradient()` — the user-facing toggle — which
-    // flipped the editor open/closed on every activation of a non-gradient
-    // dataset.
+
+    // Auto-show docked to bottom for gradient-capable datasets;
+    // hide for non-gradient datasets (Coastlines, Tracking, TS, etc.).
+    const gm = app.gradientManager;
+    const gc = gm?.container;
+    if (hasGradient && gc) {
+        if (!app._gradientEditorVisible) {
+            gc.style.display = 'flex';
+            app._gradientEditorVisible = true;
+        }
+        // Ensure docked to bottom
+        if (app.dockManager && gm.panelId) {
+            const entry = app.dockManager.panels.get(gm.panelId);
+            if (entry && entry.edge !== 'bottom') {
+                app.dockManager.dockPanel(gm, 'bottom');
+            } else if (entry && entry.edge === 'bottom') {
+                app.dockManager.recalculateLayout();
+            }
+        }
+    } else if (!hasGradient && gc && app._gradientEditorVisible) {
+        gc.style.display = 'none';
+        app._gradientEditorVisible = false;
+        if (app.dockManager) app.dockManager.recalculateLayout();
+    }
 }
