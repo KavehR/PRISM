@@ -169,8 +169,11 @@ async function dispatchStep(APP, step) {
             return bundleStep(APP, 'geoTectonic');
         case 'gebco.setOpacity':
             if (APP.demRendererGEBCO) {
-                APP.demRendererGEBCO.settings.opacity = step.value ?? 1;
+                const v = step.value ?? 1;
+                APP.demRendererGEBCO.settings.opacity = v;
                 APP.demRendererGEBCO.renderTiles?.();
+                // Sync the Visualization Controls slider
+                if (APP.controlPanel) APP.controlPanel.setValue('Opacity', v);
             }
             return;
         case 'loading.show':
