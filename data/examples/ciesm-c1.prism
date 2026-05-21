@@ -2,15 +2,15 @@
   "format": "prism-project/v1",
   "version": "1.0.0",
   "metadata": {
-    "name": "Upper Mantle Temp Anomalies",
-    "description": "Coastlines + GEBCO bathymetry + Prof. Wim Spakman UU-P07 upper mantle temperature anomalies (CIESM C1).",
-    "author": "PRISM"
+    "name": "Prof. Jean Mascle Geo-tectonics",
+    "description": "Coastlines + GEBCO bathymetry + Prof. Jean Mascle geo-tectonic map layers (CIESM C1 Marine Geosciences).",
+    "author": "PRISM / CIESM"
   },
   "datasets": [],
   "recipes": [
-    { "step": "loading.show", "message": "Loading CIESM C1 datasets..." },
-    { "step": "bundle.volume" },
+    { "step": "loading.show", "message": "Loading Mascle Geo-tectonic layers..." },
     { "step": "bundle.coastlinesGebco" },
+    { "step": "bundle.geoTectonic" },
     { "step": "loading.hide" }
   ]
 }

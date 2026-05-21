@@ -1208,6 +1208,11 @@
                         });
                         APP._maloSqualusLoaded = true;
                     },
+                    geoTectonic: async () => {
+                        if (APP._geoTectonicLoaded) return;
+                        await autoLoadGeoTectonic();
+                        APP._geoTectonicLoaded = true;
+                    },
                 });
 
                 // Menu click → load `data/examples/<key>.prism` and run.
