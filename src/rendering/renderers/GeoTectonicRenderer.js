@@ -637,6 +637,29 @@ export class GeoTectonicRenderer {
         }
     }
 
+    /**
+     * Recolor all seismicity points using a custom depth→RGB function.
+     * @param {Function} colorFn - (depthKm) => [r, g, b] with values in 0-1
+     */
+    recolorSeismicity(colorFn) {
+        for (const layer of this.layers.values()) {
+            if (!layer.style?.seismicity) continue;
+            const mesh = layer.meshPoints;
+            if (!mesh) continue;
+            const depths = mesh.userData?.depths;
+            const colorAttr = mesh.geometry.attributes.color;
+            if (!depths || !colorAttr) continue;
+            const arr = colorAttr.array;
+            for (let i = 0; i < depths.length; i++) {
+                const [r, g, b] = colorFn(depths[i]);
+                arr[i * 3] = r;
+                arr[i * 3 + 1] = g;
+                arr[i * 3 + 2] = b;
+            }
+            colorAttr.needsUpdate = true;
+        }
+    }
+
     /** Update seismicity Y exaggeration (matches volume independent exag). */
     setSeismicityExaggeration(exag) {
         const newE = Number(exag) || 1;
@@ -977,7 +1000,8 @@ export class GeoTectonicRenderer {
         const lineVerts = [],
             pointVerts = [],
             pointColors = [],
-            pointSizes = [];
+            pointSizes = [],
+            pointDepths = [];
         const pointData = [],
             lineData = [];
         const decorVerts = [];
@@ -1015,6 +1039,7 @@ export class GeoTectonicRenderer {
                         const [r, gg, b] = _depthToColor(depth);
                         pointColors.push(r, gg, b);
                         pointSizes.push(_magnitudeToSize(mag));
+                        pointDepths.push(depth);
                     } else {
                         pointVerts.push(lonToX(coord[0]), PLANAR_Y, latToZ(coord[1]));
                     }
@@ -1294,6 +1319,7 @@ export class GeoTectonicRenderer {
             const mesh = new THREE.Points(geom, mat);
             mesh.renderOrder = isSeismicity ? 500 : 101;
             mesh.userData = { layerName: layer.name, featureIndices: pointData, type: 'points' };
+            if (isSeismicity) mesh.userData.depths = new Float32Array(pointDepths);
             mesh.frustumCulled = false;
             mesh.visible = layer.visible;
             layer.meshPoints = mesh;

@@ -720,6 +720,11 @@ export function syncGlobalControls(app, dataset) {
     } else if (dataset.dataSpec === DataSpec.VOLUMETRIC_3D) {
         if (typeof app.switchVolumeGradient === 'function') app.switchVolumeGradient(dataset);
         hasGradient = true;
+    } else if (dataset.dataSpec === DataSpec.GEO_TECTONIC && dataset.dataMetadata?.colorQuantified) {
+        if (app.seismicityGradientAdapter && typeof app.loadGradientForDEM === 'function') {
+            app.loadGradientForDEM(app.seismicityGradientAdapter);
+        }
+        hasGradient = true;
     }
 
     // Auto-show docked to bottom for gradient-capable datasets;
