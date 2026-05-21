@@ -1255,21 +1255,27 @@ export class GeoTectonicRenderer {
                 });
                 this._seismicityMaterials.push(mat);
             } else {
-                // Non-seismicity points: uniform color + white outline
+                // Non-seismicity points: uniform color + white outline.
+                // clipping: true + Three.js includes so material.clippingPlanes
+                // clips points outside the data viewport.
                 const c = new THREE.Color(style.color || 0xcccccc);
                 mat = new THREE.ShaderMaterial({
                     uniforms: { uColor: { value: c }, uSize: { value: style.pointSize || 3.0 } },
                     vertexShader: `
+                        #include <clipping_planes_pars_vertex>
                         uniform float uSize;
                         void main() {
                             vec4 mv = modelViewMatrix * vec4(position, 1.0);
                             gl_PointSize = uSize;
                             gl_Position = projectionMatrix * mv;
+                            #include <clipping_planes_vertex>
                         }
                     `,
                     fragmentShader: `
+                        #include <clipping_planes_pars_fragment>
                         uniform vec3 uColor;
                         void main() {
+                            #include <clipping_planes_fragment>
                             float r = length(gl_PointCoord - vec2(0.5));
                             if (r > 0.5) discard;
                             float outer = smoothstep(0.50, 0.44, r);
@@ -1278,6 +1284,7 @@ export class GeoTectonicRenderer {
                             gl_FragColor = vec4(col, outer * 0.95);
                         }
                     `,
+                    clipping: true,
                     transparent: true,
                     depthTest: true,
                     depthWrite: false,

@@ -63,6 +63,8 @@ export function createGeoTectonicTooltipProvider(app, renderer) {
                 for (let i = 0; i < pos.count; i++) {
                     _v3.set(pos.getX(i), pos.getY(i), pos.getZ(i));
                     _v3.applyMatrix4(mesh.matrixWorld);
+                    // Skip points outside the data viewport
+                    if (!renderer.isPointInViewport(_v3)) continue;
                     _v3.project(camera);
                     // NDC → pixel
                     const sx = (1 + _v3.x) * halfW;
