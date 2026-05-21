@@ -103,6 +103,19 @@ export function createDEMBridge(app, datasetId) {
                     break;
             }
         },
+        getInitialValue(controlId) {
+            const pm = app.projectManager;
+            const dem = datasetId === pm?.gebcoDatasetId ? app.demRendererGEBCO : app.demRendererVGG;
+            if (!dem) return undefined;
+            switch (controlId) {
+                case 'opacity':
+                    return dem.settings?.opacity;
+                case 'render_mode':
+                    return dem.settings?.wireframe ? 'wireframe' : 'solid';
+                default:
+                    return undefined;
+            }
+        },
     };
 }
 

@@ -133,8 +133,17 @@ export class ControlFactory {
     _buildControl(folder, entry, dataset, bridge) {
         const { id, label, type, options = {} } = entry;
 
-        // Read initial value from dataset via valueKey dot-path
-        const initialValue = this._readValue(dataset, entry.valueKey, entry.default);
+        // Read initial value: bridge live state → dataset dot-path → schema default.
+        // bridge.getInitialValue lets the bridge pull live renderer state (e.g.
+        // DEM opacity set by a recipe step) instead of always using the static
+        // schema default, which goes stale after programmatic changes.
+        let initialValue;
+        const bridgeVal = bridge?.getInitialValue?.(id);
+        if (bridgeVal !== undefined) {
+            initialValue = bridgeVal;
+        } else {
+            initialValue = this._readValue(dataset, entry.valueKey, entry.default);
+        }
 
         // Resolve formatter
         const formatter = this._resolveFormatter(options.unit, options.step, options.valueRange);
