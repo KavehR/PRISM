@@ -589,6 +589,9 @@ function _wrapWithElevation(app, inner) {
             }
             inner.applyValue(controlId, value);
         },
+        getInitialValue(controlId) {
+            return inner.getInitialValue?.(controlId);
+        },
     };
 }
 
