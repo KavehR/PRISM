@@ -721,7 +721,7 @@ export function syncGlobalControls(app, dataset) {
     // Auto-show docked to bottom for gradient-capable datasets;
     // hide for non-gradient datasets (Coastlines, Tracking, TS, etc.).
     const gm = app.gradientManager;
-    const gc = gm?.container;
+    const gc = gm?.panelElement;
     if (hasGradient && gc) {
         if (!app._gradientEditorVisible) {
             gc.style.display = 'flex';
