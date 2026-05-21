@@ -167,6 +167,12 @@ async function dispatchStep(APP, step) {
             return bundleStep(APP, 'usgsEarthquakes');
         case 'bundle.geoTectonic':
             return bundleStep(APP, 'geoTectonic');
+        case 'gebco.setOpacity':
+            if (APP.demRendererGEBCO) {
+                APP.demRendererGEBCO.settings.opacity = step.value ?? 1;
+                APP.demRendererGEBCO.renderTiles?.();
+            }
+            return;
         case 'loading.show':
             return loadingShow(APP, step);
         case 'loading.hide':

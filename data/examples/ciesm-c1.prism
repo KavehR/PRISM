@@ -10,6 +10,7 @@
   "recipes": [
     { "step": "loading.show", "message": "Loading Mascle Geo-tectonic layers..." },
     { "step": "bundle.coastlinesGebco" },
+    { "step": "gebco.setOpacity", "value": 0.2 },
     { "step": "bundle.geoTectonic" },
     { "step": "loading.hide" }
   ]
