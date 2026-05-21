@@ -462,6 +462,10 @@ export function mergeGroupSchemas(childDatasets) {
         }
     }
 
+    // Drop per-layer color pickers from multi-child groups — a single
+    // color control makes no sense when children have different colors.
+    if (childDatasets.length > 1) seen.delete('layer_color');
+
     return Array.from(seen.values());
 }
 

@@ -990,6 +990,7 @@
                                     group: 'USGS Earthquake Hazards',
                                     description: `${merged.length} events: M5+ surface (2000-) + M4+ deep >70km (1970-)`,
                                     layerColor: '#ff4400',
+                                    colorQuantified: true,
                                 },
                             });
                             projectManager.addDataset(ds);
@@ -2957,18 +2958,20 @@
                         });
 
                         const dsId = 'mascle-' + name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+                        const dsMeta = {
+                            group: 'CIESM Geosciences',
+                            subgroup: category,
+                            description: `${layer.data.features.length} features — ${layer.data.geomType}`,
+                            bounds: layer.data.bbox,
+                            layerColor: '#' + (layer.style.color || 0x888888).toString(16).padStart(6, '0'),
+                        };
+                        if (layer.style.seismicity) dsMeta.colorQuantified = true;
                         const ds = new Dataset({
                             id: dsId,
                             name: layer.style.label || name,
                             dataSpec: DataSpec.GEO_TECTONIC,
                             dataSource: { type: 'local', path: BASE + name + '.shp' },
-                            dataMetadata: {
-                                group: 'CIESM Geosciences',
-                                subgroup: category,
-                                description: `${layer.data.features.length} features — ${layer.data.geomType}`,
-                                bounds: layer.data.bbox,
-                                layerColor: '#' + (layer.style.color || 0x888888).toString(16).padStart(6, '0'),
-                            },
+                            dataMetadata: dsMeta,
                         });
                         projectManager.addDataset(ds);
                         APP._geoTectonicLayerMap[dsId] = name;

@@ -1207,6 +1207,9 @@ export class Dataset {
             }
 
             case DataSpec.GEO_TECTONIC:
+                // Color-quantified layers (seismicity) use per-vertex
+                // coloring — a single color picker doesn't apply.
+                if (meta.colorQuantified) return [];
                 return [
                     {
                         id: 'layer_color',
