@@ -243,6 +243,7 @@
             "./src/ui/components/PrismDialog.js":           "./src/ui/components/PrismDialog.js?v=3",
             "./src/app/GradientManager.js":                 "./src/app/GradientManager.js?v=9",
             "./src/app/IHOHelpers.js":                      "./src/app/IHOHelpers.js?v=1",
+            "./src/app/IHOSurfaceManager.js":               "./src/app/IHOSurfaceManager.js?v=1",
             "./src/app/CornerLabels.js":                    "./src/app/CornerLabels.js?v=4",
             "./src/app/AppInitializer.js":                  "./src/app/AppInitializer.js?v=7",
             "./src/app/LayerSync.js":                       "./src/app/LayerSync.js?v=19",
@@ -349,7 +350,8 @@
         import { createScene } from './src/app/SceneFactory.js';
         import { ClippingManager } from './src/app/ClippingManager.js';
         import { GradientManager } from './src/app/GradientManager.js';
-        import { createGradientAdapter, makeIHOSphereGeom, ihoBoundsCenterOnSphere, IHO_SPHERE_R, createBathyGradientTexture, createWaterLevelGradientTexture } from './src/app/IHOHelpers.js';
+        import { ihoBoundsCenterOnSphere, IHO_SPHERE_R } from './src/app/IHOHelpers.js';
+        import { IHOSurfaceManager } from './src/app/IHOSurfaceManager.js';
         import { CornerLabels } from './src/app/CornerLabels.js';
         import { LayerSync } from './src/app/LayerSync.js';
         import { sampleGebcoDepthFromDem } from './src/utils/GebcoDepth.js';
@@ -1717,583 +1719,74 @@
         document.getElementById('goto-layer-bar')?.remove();
 
         // ====================================================================
-        // S-102 BATHYMETRY VISUALIZATION (3D displacement surface)
+        // IHO SURFACE MANAGER (S-102 + S-104 — extracted to IHOSurfaceManager.js)
         // ====================================================================
-        let _s102Mesh = null;
-        let _s102SphereMesh = null;
-        let _s102Meta = null;
-        let _s102Material = null;
-        let _s102SphereMaterial = null;
-        let _s102GradientTex = null;
+        const ihoSurfaceManager = new IHOSurfaceManager(APP);
+        APP.ihoSurfaceManager = ihoSurfaceManager;
         APP.s102DatasetId = null;
+        APP.s104DatasetId = null;
+        APP.s102GradientAdapter = ihoSurfaceManager.s102GradientAdapter;
+        APP.s104GradientAdapter = ihoSurfaceManager.s104GradientAdapter;
+        const _s104Layers = ihoSurfaceManager.s104Layers; // alias for existing references
 
-        // _createIHOGradientAdapter → imported as createGradientAdapter from IHOHelpers.js
-
-        const _S102_DEFAULT_STOPS = [
-            { position: 0.00, color: '#0a143c' },
-            { position: 0.15, color: '#143278' },
-            { position: 0.30, color: '#1e50a0' },
-            { position: 0.45, color: '#3278be' },
-            { position: 0.55, color: '#50a0d2' },
-            { position: 0.65, color: '#78c3e1' },
-            { position: 0.72, color: '#b4dcc8' },
-            { position: 0.80, color: '#c8c38c' },
-            { position: 0.90, color: '#b4a064' },
-            { position: 1.00, color: '#968250' },
-        ];
-        APP.s102GradientAdapter = createGradientAdapter(
-            _S102_DEFAULT_STOPS, -14, 25,
-            () => [_s102Material, _s102SphereMaterial]
-        );
-
-        const _S104_DEFAULT_STOPS = [
-            { position: 0.00, color: '#0a1e64' },
-            { position: 0.20, color: '#143c96' },
-            { position: 0.40, color: '#2864be' },
-            { position: 0.60, color: '#4696d2' },
-            { position: 0.80, color: '#6ebee6' },
-            { position: 1.00, color: '#a0dcfa' },
-        ];
-        APP.s104GradientAdapter = createGradientAdapter(
-            _S104_DEFAULT_STOPS, 1, 12,
-            () => _s104Layers.flatMap(l => [l.material, l.sphereMaterial])
-        );
-
-        // Seismicity magnitude→color gradient adapter (same contract as IHO adapters).
-        // normMin/normMax in Richter magnitude; setGradientStops recolors all
-        // earthquake vertices in real-time via GeoTectonicRenderer.recolorSeismicity.
-        const _SEISMICITY_DEFAULT_STOPS = [
-            { position: 0.00, color: '#4dcc4d' },   // M4 — green
-            { position: 0.20, color: '#ffff33' },    // M5 — yellow
-            { position: 0.40, color: '#ffb319' },    // M6 — orange
-            { position: 0.60, color: '#ff4d19' },    // M7 — red-orange
-            { position: 0.80, color: '#e61919' },    // M8 — red
-            { position: 1.00, color: '#990019' },    // M9 — dark red
-        ];
+        // Seismicity gradient adapter (magnitude→color, stays in prism-app.html
+        // because it references geoTectonicRenderer which is defined below)
         APP.seismicityGradientAdapter = (() => {
             const MIN_MAG = 4, MAX_MAG = 9;
-            const adapter = {
-                gradientStops: _SEISMICITY_DEFAULT_STOPS.slice(),
+            const STOPS = [
+                { position: 0.00, color: '#4dcc4d' },
+                { position: 0.20, color: '#ffff33' },
+                { position: 0.40, color: '#ffb319' },
+                { position: 0.60, color: '#ff4d19' },
+                { position: 0.80, color: '#e61919' },
+                { position: 1.00, color: '#990019' },
+            ];
+            const hex = h => ({ r: parseInt(h.slice(1,3),16), g: parseInt(h.slice(3,5),16), b: parseInt(h.slice(5,7),16) });
+            const sample = (t, stops) => {
+                if (!stops.length) return { r:128, g:128, b:128 };
+                let lo = stops[0], hi = stops[stops.length-1];
+                for (let i = 0; i < stops.length-1; i++) {
+                    if (t >= stops[i].position && t <= stops[i+1].position) { lo = stops[i]; hi = stops[i+1]; break; }
+                }
+                const range = hi.position - lo.position;
+                const f = range > 0 ? (t - lo.position) / range : 0;
+                const c1 = hex(lo.color), c2 = hex(hi.color);
+                return { r: Math.round(c1.r+(c2.r-c1.r)*f), g: Math.round(c1.g+(c2.g-c1.g)*f), b: Math.round(c1.b+(c2.b-c1.b)*f) };
+            };
+            return {
+                gradientStops: STOPS.slice(),
                 settings: { normMin: MIN_MAG, normMax: MAX_MAG, title: 'Magnitude (Richter)', unit: 'M', unitBefore: true },
                 setGradientStops(stops) {
                     this.gradientStops = stops;
-                    const W = 256;
-                    const lut = new Float32Array(W * 3);
-                    for (let i = 0; i < W; i++) {
-                        const t = i / (W - 1);
-                        const c = this._sample(t, stops);
-                        lut[i * 3] = c.r / 255;
-                        lut[i * 3 + 1] = c.g / 255;
-                        lut[i * 3 + 2] = c.b / 255;
-                    }
+                    const W = 256, lut = new Float32Array(W * 3);
+                    for (let i = 0; i < W; i++) { const c = sample(i/(W-1), stops); lut[i*3]=c.r/255; lut[i*3+1]=c.g/255; lut[i*3+2]=c.b/255; }
                     this._lut = lut;
                     const range = MAX_MAG - MIN_MAG;
-                    if (geoTectonicRenderer) {
-                        geoTectonicRenderer.recolorSeismicity((mag) => {
+                    if (APP.geoTectonicRenderer) {
+                        APP.geoTectonicRenderer.recolorSeismicity(mag => {
                             const t = Math.max(0, Math.min(1, (mag - MIN_MAG) / range));
-                            const idx = Math.min(W - 1, Math.round(t * (W - 1))) * 3;
-                            return [lut[idx], lut[idx + 1], lut[idx + 2]];
+                            const idx = Math.min(W-1, Math.round(t*(W-1))) * 3;
+                            return [lut[idx], lut[idx+1], lut[idx+2]];
                         });
                     }
                 },
-                _sample(t, stops) {
-                    if (!stops.length) return { r: 128, g: 128, b: 128 };
-                    let lo = stops[0], hi = stops[stops.length - 1];
-                    for (let i = 0; i < stops.length - 1; i++) {
-                        if (t >= stops[i].position && t <= stops[i + 1].position) {
-                            lo = stops[i]; hi = stops[i + 1]; break;
-                        }
-                    }
-                    const range = hi.position - lo.position;
-                    const f = range > 0 ? (t - lo.position) / range : 0;
-                    const c1 = this._hex(lo.color), c2 = this._hex(hi.color);
-                    return {
-                        r: Math.round(c1.r + (c2.r - c1.r) * f),
-                        g: Math.round(c1.g + (c2.g - c1.g) * f),
-                        b: Math.round(c1.b + (c2.b - c1.b) * f),
-                    };
-                },
-                _hex(h) { return { r: parseInt(h.slice(1, 3), 16), g: parseInt(h.slice(3, 5), 16), b: parseInt(h.slice(5, 7), 16) }; },
+                _sample: sample, _hex: hex,
             };
-            return adapter;
         })();
 
-        // _createBathyGradientTexture → imported as createBathyGradientTexture from IHOHelpers.js
-
-        // IHO surface shaders — loaded from external .glsl files (M12)
-        let _ihoVertexShader = null;
-        let _ihoFragmentShader = null;
-        let _ihoSphereVertexShader = null;
-
-        async function _ensureIHOShaders() {
-            if (_ihoVertexShader) return;
-            const [vert, frag, sphereVert] = await Promise.all([
-                fetch('src/rendering/shaders/iho/surface.vert.glsl').then(r => r.text()),
-                fetch('src/rendering/shaders/iho/surface.frag.glsl').then(r => r.text()),
-                fetch('src/rendering/shaders/iho/surface-sphere.vert.glsl').then(r => r.text()),
-            ]);
-            _ihoVertexShader = vert;
-            _ihoFragmentShader = frag;
-            _ihoSphereVertexShader = sphereVert;
-        }
-
-        // _IHO_SPHERE_R, _makeIHOSphereGeom → imported from IHOHelpers.js
-        const _IHO_SPHERE_R = IHO_SPHERE_R;
-
-        /** rescaleY for spherical IHO surfaces — tracks GEBCO's globe exaggeration. */
-        function _ihoSphericalRescaleY() {
-            const gebco = APP.demRendererGEBCO;
-            if (gebco?.settings?.sphericalRescaleY) return gebco.settings.sphericalRescaleY;
-            return APP.WORLD_Y_PER_METER * APP.elevationExaggerationDepth;
-        }
-
-        // ihoBoundsCenterOnSphere → imported from IHOHelpers.js
-
-        function visualizeS102(meta, data) {
-            const { nLon, nLat } = meta.grid;
-            const noData = meta.noDataValue;
-            log.info(`Visualizing S-102: ${nLon}×${nLat}, depth [${meta.depth.min}, ${meta.depth.max}]m`);
-
-            // Remove previous
-            if (_s102Mesh) { APP.scene.remove(_s102Mesh); _s102Mesh.geometry?.dispose(); }
-            if (_s102SphereMesh) { APP.scene.remove(_s102SphereMesh); _s102SphereMesh.geometry?.dispose(); }
-            if (_s102Material) {
-                _s102Material.uniforms.elevationMap?.value?.dispose();
-                _s102Material.dispose();
-            }
-            if (_s102SphereMaterial) { _s102SphereMaterial.dispose(); _s102SphereMaterial = null; }
-            _s102Meta = meta;
-
-            // Float32 elevation texture — full resolution. Shared between planar + spherical materials.
-            const elevTex = new THREE.DataTexture(data, nLon, nLat, THREE.RedFormat, THREE.FloatType);
-            elevTex.minFilter = THREE.LinearFilter;
-            elevTex.magFilter = THREE.LinearFilter;
-            elevTex.wrapS = THREE.ClampToEdgeWrapping;
-            elevTex.wrapT = THREE.ClampToEdgeWrapping;
-            elevTex.needsUpdate = true;
-
-            if (!_s102GradientTex) _s102GradientTex = createBathyGradientTexture();
-
-            _s102Material = new THREE.ShaderMaterial({
-                uniforms: {
-                    elevationMap:     { value: elevTex },
-                    rampTexture:      { value: _s102GradientTex },
-                    elevMin:          { value: meta.depth.min },
-                    elevMax:          { value: meta.depth.max },
-                    rescaleY:         { value: 0.02 },
-                    noDataValue:      { value: noData },
-                    texSize:          { value: new THREE.Vector2(nLon, nLat) },
-                    alphaMultiplier:  { value: 1.0 },
-                },
-                vertexShader: _ihoVertexShader,
-                fragmentShader: _ihoFragmentShader,
-                side: THREE.DoubleSide,
-                transparent: true,
-                depthWrite: true,
-            });
-
-            // 512 segments gives smooth displacement from 4000×3000 texture
-            const segs = 512;
-            const aspect = nLon / nLat;
-            const hSegs = Math.round(segs / aspect);
-            const geom = new THREE.PlaneGeometry(1, 1, segs, hSegs);
-
-            _s102Mesh = new THREE.Mesh(geom, _s102Material);
-            _s102Mesh.rotation.x = -Math.PI / 2;
-            // S8 sea-level datum: S-102 bathymetric surface sits at sea
-            // level (Y=0) as its baseline. The shader displaces vertices
-            // downward to render the seafloor via the elevation texture,
-            // so the baseline is where vertex y=0 lives and the actual
-            // bathymetry hangs below. Old absolute 0.253 placed it above
-            // the (old-convention) volume top; the new reference makes
-            // ocean depth physically meaningful.
-            _s102Mesh.position.y = APP.metersToWorldY(0);
-            _s102Mesh.frustumCulled = false;
-            _s102Mesh.visible = false;
-            _s102Mesh.name = 's102-bathymetry';
-
-            APP.scene.add(_s102Mesh);
-
-            // Spherical twin — shares the same elevation DataTexture and gradient.
-            // Vertices bake absolute sphere-surface coordinates from the dataset's
-            // geographic bounds, so positioning is fixed (no scale/translate in
-            // updateS102Position — that's planar-only).
-            const { west, east, south, north } = meta.bounds;
-            const sphereGeom = makeIHOSphereGeom(west, east, south, north, segs, hSegs, _IHO_SPHERE_R);
-            _s102SphereMaterial = new THREE.ShaderMaterial({
-                uniforms: {
-                    elevationMap:    { value: elevTex },
-                    rampTexture:     { value: _s102GradientTex },
-                    elevMin:         { value: meta.depth.min },
-                    elevMax:         { value: meta.depth.max },
-                    rescaleY:        { value: _ihoSphericalRescaleY() },
-                    noDataValue:     { value: noData },
-                    texSize:         { value: new THREE.Vector2(nLon, nLat) },
-                    alphaMultiplier: { value: 1.0 },
-                    sphereRadius:    { value: _IHO_SPHERE_R },
-                    lonStart:        { value: west * _DEG_TO_RAD },
-                    lonLength:       { value: (east - west) * _DEG_TO_RAD },
-                    latStart:        { value: south * _DEG_TO_RAD },
-                    latLength:       { value: (north - south) * _DEG_TO_RAD },
-                },
-                vertexShader: _ihoSphereVertexShader,
-                fragmentShader: _ihoFragmentShader,
-                side: THREE.DoubleSide,
-                transparent: true,
-                depthWrite: true,
-            });
-            _s102SphereMesh = new THREE.Mesh(sphereGeom, _s102SphereMaterial);
-            _s102SphereMesh.frustumCulled = false;
-            _s102SphereMesh.visible = false;
-            _s102SphereMesh.name = 's102-bathymetry-sphere';
-            APP.scene.add(_s102SphereMesh);
-
-            APP._s102Mesh = _s102Mesh;
-            APP._s102SphereMesh = _s102SphereMesh;
-            APP._s102Meta = _s102Meta;
-            APP._s102Material = _s102Material;
-            APP._s102SphereMaterial = _s102SphereMaterial;
-            updateS102Position();
-            _s102Mesh.visible = false; // hidden by default (IHO S-100 starts hidden)
-            _s102SphereMesh.visible = false;
-            log.info('S-102 bathymetry 3D surface added (planar + spherical)');
-        }
-
-        /**
-         * Compute rescaleY that matches GEBCO's vertical exaggeration.
-         * GEBCO: world_Y = elevation * gebcoRescaleY * gebcoScaleZ
-         * IHO:  world_Y = elevation * rescaleY * meshScaleZ
-         * Match: rescaleY = gebcoRescaleY * gebcoScaleZ / meshScaleZ
-         */
-        APP.setIHOElevationExaggeration = () => {
-            updateS102Position();
-            updateS104Positions();
-            // Sphere surfaces track GEBCO's live sphericalRescaleY — refresh.
-            const sRY = _ihoSphericalRescaleY();
-            if (_s102SphereMaterial) _s102SphereMaterial.uniforms.rescaleY.value = sRY;
-            for (const layer of _s104Layers) {
-                if (layer.sphereMaterial) layer.sphereMaterial.uniforms.rescaleY.value = sRY;
-            }
-        };
-
-        function _ihoMatchedRescaleY(meshScaleZ, exagMult) {
-            const gebco = APP.demRendererGEBCO;
-            if (gebco?.planeMesh && meshScaleZ > 0) {
-                const gRescale = gebco.settings?.rescaleY || 0.005;
-                const gScaleZ = gebco.planeMesh.scale.z || 1;
-                return (gRescale * gScaleZ / meshScaleZ) * exagMult;
-            }
-            return 0.0001 * exagMult;
-        }
-
-        function updateS102Position() {
-            if (!_s102Mesh || !_s102Meta) return;
-            const { west, east, south, north } = _s102Meta.bounds;
-            s111Renderer.refreshScale();
-            const x1 = s111Renderer.lonToSceneX(west);
-            const x2 = s111Renderer.lonToSceneX(east);
-            const z1 = s111Renderer.latToSceneZ(north);
-            const z2 = s111Renderer.latToSceneZ(south);
-            const w = Math.abs(x2 - x1);
-            const h = Math.abs(z2 - z1);
-            _s102Mesh.position.x = (x1 + x2) / 2;
-            _s102Mesh.position.z = (z1 + z2) / 2;
-            _s102Mesh.scale.set(w, h, w);
-            // Match GEBCO vertical exaggeration (S-102 = bathymetry → depth exag)
-            if (_s102Material && w > 0) {
-                _s102Material.uniforms.rescaleY.value = _ihoMatchedRescaleY(w, APP.elevationExaggerationDepth);
-            }
-        }
-
-        function clearS102() {
-            if (_s102Mesh) {
-                APP.scene.remove(_s102Mesh);
-                _s102Mesh.geometry?.dispose();
-                _s102Mesh = null;
-            }
-            if (_s102SphereMesh) {
-                APP.scene.remove(_s102SphereMesh);
-                _s102SphereMesh.geometry?.dispose();
-                _s102SphereMesh = null;
-            }
-            if (_s102Material) { _s102Material.dispose(); _s102Material = null; }
-            if (_s102SphereMaterial) { _s102SphereMaterial.dispose(); _s102SphereMaterial = null; }
-            _s102Meta = null;
-            APP._s102Mesh = null;
-            APP._s102SphereMesh = null;
-            APP._s102Meta = null;
-            APP._s102Material = null;
-            APP._s102SphereMaterial = null;
-            if (APP.s102DatasetId) {
-                projectManager.removeDataset(APP.s102DatasetId);
-                APP.s102DatasetId = null;
-            }
-        }
-
-        function finalizeS102Import(meta, jsonUrl) {
-            const ds = new Dataset({
-                name: 'S-102 Bathymetry',
-                dataSpec: DataSpec.S102_BATHYMETRY,
-                dataSource: { type: 'iho-s102', jsonUrl: jsonUrl || 'data/IHO/converted/s102_bathy.json' },
-                dataMetadata: {
-                    group: 'IHO S-102',
-                    description: `Brittany coast, ${meta.grid.nLon}×${meta.grid.nLat}`,
-                },
-                visualization: { visible: false },
-                s102Metadata: { bounds: meta.bounds, depth: meta.depth },
-            });
-            projectManager.addDataset(ds);
-            APP.s102DatasetId = ds.id;
-            log.info('S-102 Dataset created:', ds.id);
-        }
-
-        // ====================================================================
-        // S-104 WATER LEVEL VISUALIZATION (animated displacement surface)
-        // ====================================================================
-        const _s104Layers = [];
-        APP._s104Layers = _s104Layers; // expose for DataAnalysisPanel sampling
-        APP.s104DatasetId = null;
-        let _s104GradientTex = null;
-
-        // _createWaterLevelGradientTexture → imported as createWaterLevelGradientTexture from IHOHelpers.js
-
-        function visualizeS104(meta, data, candidateName) {
-            const { nLon, nLat } = meta.grid;
-            const steps = meta.time.steps;
-            const frameSize = nLon * nLat;
-            const { west, east, south, north } = meta.bounds;
-            const noData = meta.noDataValue;
-            const hMin = meta.height.min;
-            const hMax = meta.height.max;
-
-            log.info(`Visualizing S-104: ${nLon}×${nLat}, ${steps} steps, ` +
-                `height [${hMin}, ${hMax}]m — ${candidateName}`);
-
-            if (!_s104GradientTex) _s104GradientTex = createWaterLevelGradientTexture();
-
-            // Elevation texture — first frame (will be updated on timeline step)
-            const frame0 = new Float32Array(frameSize);
-            frame0.set(data.subarray(0, frameSize));
-            const elevTex = new THREE.DataTexture(
-                frame0, nLon, nLat, THREE.RedFormat, THREE.FloatType
-            );
-            elevTex.minFilter = THREE.LinearFilter;
-            elevTex.magFilter = THREE.LinearFilter;
-            elevTex.wrapS = THREE.ClampToEdgeWrapping;
-            elevTex.wrapT = THREE.ClampToEdgeWrapping;
-            elevTex.needsUpdate = true;
-
-            const material = new THREE.ShaderMaterial({
-                uniforms: {
-                    elevationMap:    { value: elevTex },
-                    rampTexture:     { value: _s104GradientTex },
-                    elevMin:         { value: hMin },
-                    elevMax:         { value: hMax },
-                    rescaleY:        { value: 0.02 },
-                    noDataValue:     { value: noData },
-                    texSize:         { value: new THREE.Vector2(nLon, nLat) },
-                    alphaMultiplier: { value: 0.85 },
-                },
-                vertexShader: _ihoVertexShader,
-                fragmentShader: _ihoFragmentShader,
-                side: THREE.DoubleSide,
-                transparent: true,
-                depthWrite: true,
-            });
-
-            // 50×50 grid → use full resolution geometry
-            const geom = new THREE.PlaneGeometry(1, 1, nLon, nLat);
-            const mesh = new THREE.Mesh(geom, material);
-            mesh.rotation.x = -Math.PI / 2;
-            // S8 sea-level datum: S-104 water-level surface oscillates
-            // around sea level. Baseline at Y=0; vertex displacement
-            // carries the tidal height up/down. Previous absolute 0.254
-            // was a stacking trick for the old positive-only Y axis.
-            mesh.position.y = APP.metersToWorldY(0);
-            mesh.frustumCulled = false;
-            mesh.visible = false;
-
-            APP.scene.add(mesh);
-
-            // Spherical twin — shares the same elevation texture (updated by setStep).
-            const sphereGeom = makeIHOSphereGeom(west, east, south, north, nLon, nLat, _IHO_SPHERE_R);
-            const sphereMaterial = new THREE.ShaderMaterial({
-                uniforms: {
-                    elevationMap:    { value: elevTex },
-                    rampTexture:     { value: _s104GradientTex },
-                    elevMin:         { value: hMin },
-                    elevMax:         { value: hMax },
-                    rescaleY:        { value: _ihoSphericalRescaleY() },
-                    noDataValue:     { value: noData },
-                    texSize:         { value: new THREE.Vector2(nLon, nLat) },
-                    alphaMultiplier: { value: 0.85 },
-                    sphereRadius:    { value: _IHO_SPHERE_R },
-                    lonStart:        { value: west * _DEG_TO_RAD },
-                    lonLength:       { value: (east - west) * _DEG_TO_RAD },
-                    latStart:        { value: south * _DEG_TO_RAD },
-                    latLength:       { value: (north - south) * _DEG_TO_RAD },
-                },
-                vertexShader: _ihoSphereVertexShader,
-                fragmentShader: _ihoFragmentShader,
-                side: THREE.DoubleSide,
-                transparent: true,
-                depthWrite: true,
-            });
-            const sphereMesh = new THREE.Mesh(sphereGeom, sphereMaterial);
-            sphereMesh.frustumCulled = false;
-            sphereMesh.visible = false;
-            APP.scene.add(sphereMesh);
-
-            const layerIndex = _s104Layers.length;
-            _s104Layers.push({
-                mesh, material, elevTex, data, meta, steps, frameSize,
-                sphereMesh, sphereMaterial,
-                currentStep: 0,
-                candidateName: candidateName || '',
-                geoBounds: { west, east, south, north },
-                layerIndex,
-                reposition() {
-                    s111Renderer.refreshScale();
-                    const x1 = s111Renderer.lonToSceneX(west);
-                    const x2 = s111Renderer.lonToSceneX(east);
-                    const z1 = s111Renderer.latToSceneZ(north);
-                    const z2 = s111Renderer.latToSceneZ(south);
-                    const w = Math.abs(x2 - x1);
-                    const h = Math.abs(z2 - z1);
-                    mesh.position.x = (x1 + x2) / 2;
-                    mesh.position.z = (z1 + z2) / 2;
-                    mesh.scale.set(w, h, w);
-                    // Match GEBCO vertical exaggeration (S-104 = water level → surface exag)
-                    if (material && w > 0) {
-                        material.uniforms.rescaleY.value = _ihoMatchedRescaleY(w, APP.elevationExaggerationSurface);
-                    }
-                },
-                setStep(step) {
-                    if (step === this.currentStep) return;
-                    this.currentStep = step;
-                    const off = step * frameSize;
-                    frame0.set(data.subarray(off, off + frameSize));
-                    elevTex.needsUpdate = true;
-                },
-            });
-
-            // Position (stays hidden — IHO S-100 starts hidden)
-            _s104Layers[layerIndex].reposition();
-            mesh.visible = false;
-            sphereMesh.visible = false;
-        }
-
-        function updateS104Positions() {
-            for (const layer of _s104Layers) {
-                if (layer.mesh.visible) layer.reposition();
-            }
-        }
-
-        function clearS104Layers() {
-            for (const layer of _s104Layers) {
-                APP.scene.remove(layer.mesh);
-                layer.mesh.geometry?.dispose();
-                layer.material?.dispose();
-                if (layer.sphereMesh) {
-                    APP.scene.remove(layer.sphereMesh);
-                    layer.sphereMesh.geometry?.dispose();
-                }
-                layer.sphereMaterial?.dispose();
-                layer.elevTex?.dispose();
-            }
-            _s104Layers.length = 0;
-            if (APP.s104DatasetId) {
-                projectManager.removeDataset(APP.s104DatasetId);
-                APP.s104DatasetId = null;
-            }
-            if (APP._s104TimelineAdapter) {
-                APP.timelineAnimator?.unregisterRenderer(APP._s104TimelineAdapter);
-                APP._s104TimelineAdapter = null;
-            }
-        }
-
-        function _createS104TimelineAdapter() {
-            return {
-                setProgress(progress) {
-                    for (const layer of _s104Layers) {
-                        if (!layer.mesh.visible && !layer.sphereMesh?.visible) continue;
-                        const step = Math.min(
-                            Math.floor(progress * layer.steps), layer.steps - 1
-                        );
-                        layer.setStep(step);
-                    }
-                },
-            };
-        }
-
-        function _s104ParseTimestamp(ts) {
-            // "20251201T000000Z" → milliseconds
-            const m = ts.match(/(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z/);
-            return m ? Date.UTC(+m[1], +m[2]-1, +m[3], +m[4], +m[5], +m[6]) : NaN;
-        }
-
-        function finalizeS104Import() {
-            if (_s104Layers.length === 0) return;
-
-            // Compute time range
-            let tMin = Infinity, tMax = -Infinity;
-            for (const layer of _s104Layers) {
-                const t = layer.meta.time;
-                if (t.first) { const v = _s104ParseTimestamp(t.first); if (!isNaN(v)) tMin = Math.min(tMin, v); }
-                if (t.last)  { const v = _s104ParseTimestamp(t.last);  if (!isNaN(v)) tMax = Math.max(tMax, v); }
-            }
-
-            // Build hierarchy — group by date period
-            const hierarchy = {};
-            for (const layer of _s104Layers) {
-                const parts = layer.candidateName.split('_');
-                const areaCode = parts[3] || 'unknown';
-                const periodStr = parts[2] || '';
-                const dash = periodStr.indexOf('-');
-                let periodKey = periodStr, periodLabel = periodStr;
-                if (dash > 0) {
-                    const sDay = parseInt(periodStr.slice(6, 8));
-                    const eDay = parseInt(periodStr.slice(dash + 7, dash + 9));
-                    const mon = parseInt(periodStr.slice(4, 6));
-                    const names = ['','Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
-                    periodLabel = `${names[mon]} ${sDay}-${eDay}`;
-                }
-                if (!hierarchy[periodKey]) hierarchy[periodKey] = { label: periodLabel, layers: [] };
-                hierarchy[periodKey].layers.push({
-                    layerIndex: layer.layerIndex, name: areaCode, visible: true,
-                });
-            }
-
-            const ds = new Dataset({
-                name: 'S-104 Water Level',
-                dataSpec: DataSpec.S104_WATER_LEVEL,
-                dataSource: {
-                    type: 'iho-s104',
-                    basePath: 'data/IHO/converted/',
-                    files: _s104Layers.map(l => l.candidateName),
-                },
-                dataMetadata: {
-                    group: 'IHO S-104',
-                    description: `${_s104Layers.length} layers, tidal prediction`,
-                },
-                visualization: { visible: false },
-                s104Metadata: {
-                    hierarchy,
-                    timeRange: { min: tMin, max: tMax },
-                    layerCount: _s104Layers.length,
-                },
-            });
-            projectManager.addDataset(ds);
-            APP.s104DatasetId = ds.id;
-
-            // Wire timeline
-            if (APP.timelineAnimator) {
-                APP._s104TimelineAdapter = _createS104TimelineAdapter();
-                APP.timelineAnimator.registerRenderer(APP._s104TimelineAdapter);
-            }
-
-            log.info(`S-104 import complete: ${_s104Layers.length} layers, dataset ${ds.id}`);
-        }
+        // S-102/S-104 delegators — all state lives in IHOSurfaceManager
+        APP._s104Layers = _s104Layers;
+        async function _ensureIHOShaders() { await ihoSurfaceManager.ensureShaders(); }
+        function visualizeS102(meta, data) { ihoSurfaceManager.visualizeS102(meta, data); }
+        function updateS102Position() { ihoSurfaceManager.updateS102Position(); }
+        function clearS102() { ihoSurfaceManager.clearS102(); }
+        function finalizeS102Import(meta, jsonUrl) { ihoSurfaceManager.finalizeS102Import(meta, jsonUrl); }
+        function visualizeS104(meta, data, name) { ihoSurfaceManager.visualizeS104(meta, data, name); }
+        function updateS104Positions() { ihoSurfaceManager.updateS104Positions(); }
+        function clearS104Layers() { ihoSurfaceManager.clearS104Layers(); }
+        function _createS104TimelineAdapter() { return ihoSurfaceManager.createS104TimelineAdapter(); }
+        function finalizeS104Import() { ihoSurfaceManager.finalizeS104Import(); }
+        APP.setIHOElevationExaggeration = () => ihoSurfaceManager.setElevationExaggeration();
 
         // ====================================================================
         // GEO-TECTONIC RENDERER (ESRI Shapefile vector features)
