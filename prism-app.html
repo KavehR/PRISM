@@ -1794,26 +1794,24 @@
             () => _s104Layers.flatMap(l => [l.material, l.sphereMaterial])
         );
 
-        // Seismicity depth→color gradient adapter (same contract as IHO adapters).
-        // normMin/normMax in km; setGradientStops recolors all earthquake vertices
-        // in real-time via GeoTectonicRenderer.recolorSeismicity.
+        // Seismicity magnitude→color gradient adapter (same contract as IHO adapters).
+        // normMin/normMax in Richter magnitude; setGradientStops recolors all
+        // earthquake vertices in real-time via GeoTectonicRenderer.recolorSeismicity.
         const _SEISMICITY_DEFAULT_STOPS = [
-            { position: 0.00, color: '#ff3333' },   //   0 km — red
-            { position: 0.05, color: '#ff9922' },   //  15 km — orange
-            { position: 0.10, color: '#ffff33' },    //  33 km — yellow
-            { position: 0.20, color: '#66ff4d' },    //  70 km — green
-            { position: 0.43, color: '#3399ff' },    // 150 km — blue
-            { position: 0.71, color: '#6633ee' },    // 300 km — purple
-            { position: 1.00, color: '#994d99' },    // 700 km — dim magenta
+            { position: 0.00, color: '#4dcc4d' },   // M4 — green
+            { position: 0.20, color: '#ffff33' },    // M5 — yellow
+            { position: 0.40, color: '#ffb319' },    // M6 — orange
+            { position: 0.60, color: '#ff4d19' },    // M7 — red-orange
+            { position: 0.80, color: '#e61919' },    // M8 — red
+            { position: 1.00, color: '#990019' },    // M9 — dark red
         ];
         APP.seismicityGradientAdapter = (() => {
-            const MIN_DEPTH = 0, MAX_DEPTH = 700;
+            const MIN_MAG = 4, MAX_MAG = 9;
             const adapter = {
                 gradientStops: _SEISMICITY_DEFAULT_STOPS.slice(),
-                settings: { normMin: MIN_DEPTH, normMax: MAX_DEPTH },
+                settings: { normMin: MIN_MAG, normMax: MAX_MAG, title: 'Magnitude (Richter)', unit: 'M', unitBefore: true },
                 setGradientStops(stops) {
                     this.gradientStops = stops;
-                    // Build a 256-entry LUT then recolor all earthquake dots
                     const W = 256;
                     const lut = new Float32Array(W * 3);
                     for (let i = 0; i < W; i++) {
@@ -1824,10 +1822,10 @@
                         lut[i * 3 + 2] = c.b / 255;
                     }
                     this._lut = lut;
-                    const range = MAX_DEPTH - MIN_DEPTH;
+                    const range = MAX_MAG - MIN_MAG;
                     if (geoTectonicRenderer) {
-                        geoTectonicRenderer.recolorSeismicity((depthKm) => {
-                            const t = Math.max(0, Math.min(1, (depthKm - MIN_DEPTH) / range));
+                        geoTectonicRenderer.recolorSeismicity((mag) => {
+                            const t = Math.max(0, Math.min(1, (mag - MIN_MAG) / range));
                             const idx = Math.min(W - 1, Math.round(t * (W - 1))) * 3;
                             return [lut[idx], lut[idx + 1], lut[idx + 2]];
                         });

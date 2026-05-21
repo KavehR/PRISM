@@ -378,7 +378,11 @@ export class GradientManager {
         const rangeZ = maxZ - minZ;
 
         const titleText = document.getElementById('gradient-editor-title-text') || titleEl;
-        titleText.textContent = `Elevation Color Gradient (${minZ.toFixed(0)}m to ${maxZ.toFixed(0)}m)`;
+        const labelTitle = demRenderer.settings?.title || 'Elevation';
+        const labelUnit = demRenderer.settings?.unit || 'm';
+        const unitBefore = demRenderer.settings?.unitBefore;
+        const fmtVal = (v) => (unitBefore ? `${labelUnit}${v.toFixed(1)}` : `${v.toFixed(0)}${labelUnit}`);
+        titleText.textContent = `${labelTitle} Color Gradient (${fmtVal(minZ)} to ${fmtVal(maxZ)})`;
 
         const wrapper = document.querySelector('.grp-wrapper');
         if (!wrapper) return;
@@ -389,7 +393,7 @@ export class GradientManager {
 
             const label = document.createElement('div');
             label.className = 'temp-label';
-            label.textContent = `${elevation.toFixed(0)}m`;
+            label.textContent = fmtVal(elevation);
             label.style.left = position + '%';
             label.style.transform = `translateX(-${this._edgeShift(position)}%)`;
             wrapper.appendChild(label);

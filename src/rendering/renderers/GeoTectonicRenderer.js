@@ -250,29 +250,29 @@ const PLANAR_Y_FILL = 0.2514; // fills sit just below outlines
 const SPHERE_R = 1.012;
 const SPHERE_R_FILL = 1.0118;
 
-// Seismicity depth→color ramp: shallow(red) → mid(yellow) → deep(blue)
-const DEPTH_COLORS = [
-    [0, 1.0, 0.2, 0.2], // 0 km — bright red
-    [15, 1.0, 0.6, 0.1], // 15 km — orange
-    [33, 1.0, 1.0, 0.2], // 33 km — yellow
-    [70, 0.4, 1.0, 0.3], // 70 km — green
-    [150, 0.2, 0.6, 1.0], // 150 km — blue
-    [300, 0.4, 0.2, 0.9], // 300 km — purple
-    [700, 0.6, 0.3, 0.6], // 700 km — dim magenta
+// Seismicity magnitude→color ramp (Richter scale):
+// small(green) → moderate(yellow) → strong(orange) → major(red) → great(dark red)
+const MAG_COLORS = [
+    [4.0, 0.3, 0.8, 0.3], // M4 — green
+    [5.0, 1.0, 1.0, 0.2], // M5 — yellow
+    [6.0, 1.0, 0.7, 0.1], // M6 — orange
+    [7.0, 1.0, 0.3, 0.1], // M7 — red-orange
+    [8.0, 0.9, 0.1, 0.1], // M8 — red
+    [9.0, 0.6, 0.0, 0.1], // M9 — dark red
 ];
 
-function _depthToColor(depthKm) {
-    const d = Math.max(0, depthKm || 0);
-    for (let i = DEPTH_COLORS.length - 1; i >= 0; i--) {
-        if (d >= DEPTH_COLORS[i][0]) {
-            const lo = DEPTH_COLORS[i];
-            const hi = DEPTH_COLORS[i + 1] || lo;
+function _magnitudeToColor(mag) {
+    const m = Math.max(4, mag || 4);
+    for (let i = MAG_COLORS.length - 1; i >= 0; i--) {
+        if (m >= MAG_COLORS[i][0]) {
+            const lo = MAG_COLORS[i];
+            const hi = MAG_COLORS[i + 1] || lo;
             if (lo === hi) return [lo[1], lo[2], lo[3]];
-            const t = Math.min(1, (d - lo[0]) / (hi[0] - lo[0]));
+            const t = Math.min(1, (m - lo[0]) / (hi[0] - lo[0]));
             return [lo[1] + (hi[1] - lo[1]) * t, lo[2] + (hi[2] - lo[2]) * t, lo[3] + (hi[3] - lo[3]) * t];
         }
     }
-    return [1, 0.2, 0.2];
+    return [0.3, 0.8, 0.3];
 }
 
 /**
@@ -1036,10 +1036,10 @@ export class GeoTectonicRenderer {
                             this._depthToWorldY(depth) * (this._seismicityExag || 1),
                             latToZ(coord[1])
                         );
-                        const [r, gg, b] = _depthToColor(depth);
+                        const [r, gg, b] = _magnitudeToColor(mag);
                         pointColors.push(r, gg, b);
                         pointSizes.push(_magnitudeToSize(mag));
-                        pointDepths.push(depth);
+                        pointDepths.push(mag);
                     } else {
                         pointVerts.push(lonToX(coord[0]), PLANAR_Y, latToZ(coord[1]));
                     }
@@ -1406,7 +1406,7 @@ export class GeoTectonicRenderer {
                         const depthR = SPHERE_R * (1.0 - Math.abs(depth) / 6371);
                         const [x, y, z] = toSphere(coord[0], coord[1], depthR);
                         pointVerts.push(x, y, z);
-                        const [r, gg, b] = _depthToColor(depth);
+                        const [r, gg, b] = _magnitudeToColor(mag);
                         pointColors.push(r, gg, b);
                         pointSizes.push(_magnitudeToSize(mag));
                     } else {
