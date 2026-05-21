@@ -128,13 +128,10 @@ export const DEFAULT_MENUS = {
             { id: 'window-reset', label: 'Reset Layout', action: 'window:reset-layout' },
         ],
     },
-    // Examples menu (S8.1): between Windows and About. Each entry is a
-    // declarative `data/examples/<key>.prism` file (format
-    // `prism-example/v1`) — datasets serialise statically and `recipes`
-    // drives any cascade automation. The single `examples:load` action
-    // dispatches via `item.file`; adding a scenario = drop a .prism file
-    // and append one item below. New scenarios in chronological commit
-    // order so the menu reads like a session-by-session changelog.
+    // Examples menu: CIESM committee sub-groups with flyout submenus.
+    // Each leaf entry is a `data/examples/<key>.prism` file dispatched
+    // via the single `examples:load` action. Committees without
+    // examples yet are shown as disabled placeholders.
     examples: {
         id: 'examples',
         label: 'Examples',
@@ -145,55 +142,87 @@ export const DEFAULT_MENUS = {
                 action: 'examples:load',
                 file: 'data/examples/all-datasets.prism',
             },
-            {
-                id: 'examples-ciesm-c1',
-                label: 'CIESM Upper Mantle Temp Anomalies',
-                action: 'examples:load',
-                file: 'data/examples/ciesm-c1.prism',
-            },
-            {
-                id: 'examples-earthquakes-uup07',
-                label: 'Earthquakes vs UU-P07 (Spakman)',
-                action: 'examples:load',
-                file: 'data/examples/earthquakes-uup07.prism',
-            },
-            {
-                id: 'examples-ciesm-hms',
-                label: 'CIESM Highly Migratory Species',
-                action: 'examples:load',
-                file: 'data/examples/ciesm-hms.prism',
-            },
-            {
-                id: 'examples-medsea-temp',
-                label: 'MEDSEA Temperature (1987-2026)',
-                action: 'examples:load',
-                file: 'data/examples/medsea-temperature.prism',
-            },
-            {
-                id: 'examples-medsea-sal',
-                label: 'MEDSEA Daily Salinity (2024-2025)',
-                action: 'examples:load',
-                file: 'data/examples/medsea-salinity.prism',
-            },
             { type: 'separator' },
             {
-                id: 'examples-malo-gsa',
-                label: 'Malo Rio — GSA Fishery Zones',
-                action: 'examples:load',
-                file: 'data/examples/malo-gsa.prism',
+                id: 'examples-c1',
+                label: 'Marine Geosciences (C1)',
+                hasSubmenu: true,
+                items: [
+                    {
+                        id: 'examples-c1-geotectonic',
+                        label: 'Prof. Jean Mascle Geo-tectonics layers',
+                        action: 'examples:load',
+                        file: 'data/examples/ciesm-c1.prism',
+                    },
+                    {
+                        id: 'examples-c1-earthquakes',
+                        label: 'Earthquakes vs UU-P07',
+                        action: 'examples:load',
+                        file: 'data/examples/earthquakes-uup07.prism',
+                    },
+                ],
             },
             {
-                id: 'examples-malo-squalus',
-                label: 'Malo Rio — Squalus acanthias',
-                action: 'examples:load',
-                file: 'data/examples/malo-squalus.prism',
+                id: 'examples-c2',
+                label: 'Physics & Climate of the Ocean (C2)',
+                hasSubmenu: true,
+                items: [
+                    {
+                        id: 'examples-c2-s111',
+                        label: 'IHO S-111',
+                        action: 'examples:load',
+                        file: 'data/examples/iho-s111.prism',
+                    },
+                    {
+                        id: 'examples-c2-medsea-temp',
+                        label: 'MEDSEA Temperature (1987\u20132026)',
+                        action: 'examples:load',
+                        file: 'data/examples/medsea-temperature.prism',
+                    },
+                    {
+                        id: 'examples-c2-medsea-sal',
+                        label: 'MEDSEA Daily Salinity (2024\u20132025)',
+                        action: 'examples:load',
+                        file: 'data/examples/medsea-salinity.prism',
+                    },
+                ],
             },
-            { type: 'separator' },
             {
-                id: 'examples-hycom-uv3z',
-                label: 'HYCOM uv3z currents',
-                action: 'examples:load',
-                file: 'data/examples/hycom-uv3z.prism',
+                id: 'examples-c3',
+                label: 'Marine Biogeochemistry (C3)',
+                disabled: true,
+                hint: 'Available soon',
+            },
+            {
+                id: 'examples-c4',
+                label: 'Marine Microbiology & Biotechnology (C4)',
+                disabled: true,
+                hint: 'Available soon',
+            },
+            {
+                id: 'examples-c5',
+                label: 'Living Resources & Marine Ecosystems (C5)',
+                hasSubmenu: true,
+                items: [
+                    {
+                        id: 'examples-c5-hms',
+                        label: 'CIESM Highly Migratory Species (Dr. L. Mendez)',
+                        action: 'examples:load',
+                        file: 'data/examples/ciesm-hms.prism',
+                    },
+                    {
+                        id: 'examples-c5-squalus',
+                        label: 'Squalus acanthias (M. Rio)',
+                        action: 'examples:load',
+                        file: 'data/examples/malo-squalus.prism',
+                    },
+                ],
+            },
+            {
+                id: 'examples-c6',
+                label: 'Coastal Systems & Marine Policies (C6)',
+                disabled: true,
+                hint: 'Available soon',
             },
         ],
     },
@@ -330,7 +359,7 @@ export class MenuBar {
                 if (item.hasSubmenu) {
                     dropdownItem.classList.add('has-submenu');
                 }
-                dropdownItem.dataset.action = item.action;
+                dropdownItem.dataset.action = item.action || '';
                 // Stash the full item on the DOM element so the click
                 // handler can pass arbitrary fields (e.g. `file` for
                 // Examples menu entries) through to action callbacks
@@ -342,12 +371,37 @@ export class MenuBar {
                 label.textContent = item.label;
                 dropdownItem.appendChild(label);
 
+                // Hint text (e.g. "Available soon") for disabled items
+                if (item.hint) {
+                    const hint = document.createElement('span');
+                    hint.className = 'prism-menu-hint';
+                    hint.textContent = item.hint;
+                    dropdownItem.appendChild(hint);
+                }
+
                 // Shortcut
                 if (item.shortcut) {
                     const shortcut = document.createElement('span');
                     shortcut.className = 'prism-menu-shortcut';
                     shortcut.textContent = item.shortcut;
                     dropdownItem.appendChild(shortcut);
+                }
+
+                // Flyout submenu
+                if (item.hasSubmenu && item.items) {
+                    const submenu = document.createElement('div');
+                    submenu.className = 'prism-menu-submenu';
+                    for (const sub of item.items) {
+                        const subItem = document.createElement('div');
+                        subItem.className = 'prism-menu-dropdown-item';
+                        subItem.dataset.action = sub.action || '';
+                        subItem._menuItem = sub;
+                        const subLabel = document.createElement('span');
+                        subLabel.textContent = sub.label;
+                        subItem.appendChild(subLabel);
+                        submenu.appendChild(subItem);
+                    }
+                    dropdownItem.appendChild(submenu);
                 }
 
                 dropdown.appendChild(dropdownItem);
@@ -375,10 +429,16 @@ export class MenuBar {
             }
 
             const dropdownItem = e.target.closest('.prism-menu-dropdown-item');
-            if (dropdownItem && !dropdownItem.classList.contains('disabled')) {
+            if (
+                dropdownItem &&
+                !dropdownItem.classList.contains('disabled') &&
+                !dropdownItem.classList.contains('has-submenu')
+            ) {
                 const action = dropdownItem.dataset.action;
                 const item = dropdownItem._menuItem;
-                this._executeAction(action, item);
+                if (action) {
+                    this._executeAction(action, item);
+                }
                 this._closeAllMenus();
                 e.stopPropagation();
             }

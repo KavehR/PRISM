@@ -1,0 +1,16 @@
+{
+  "format": "prism-project/v1",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "IHO S-111 Surface Currents",
+    "description": "IHO S-111 surface current arrows and motion trails over GEBCO bathymetry with coastlines.",
+    "author": "PRISM / CIESM"
+  },
+  "datasets": [],
+  "recipes": [
+    { "step": "loading.show", "message": "Loading IHO S-111 Surface Currents..." },
+    { "step": "bundle.iho" },
+    { "step": "bundle.coastlinesGebco" },
+    { "step": "loading.hide" }
+  ]
+}

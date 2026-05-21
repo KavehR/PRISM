@@ -424,9 +424,45 @@ video.prism-splash-logo {
 
 /* Submenu arrow */
 .prism-menu-dropdown-item.has-submenu::after {
-    content: '▶';
+    content: '\25B6';
     font-size: 8px;
     color: var(--prism-text-muted);
+    margin-left: 12px;
+}
+
+/* Flyout submenu panel */
+.prism-menu-submenu {
+    position: absolute;
+    left: 100%;
+    top: 0;
+    min-width: 240px;
+    background: var(--prism-bg-menu);
+    border: 1px solid var(--prism-border);
+    border-radius: 4px;
+    box-shadow: var(--prism-shadow-menu);
+    opacity: 0;
+    visibility: hidden;
+    transform: translateX(-5px);
+    transition: all var(--prism-transition-fast);
+    z-index: 10001;
+}
+
+.prism-menu-dropdown-item.has-submenu {
+    position: relative;
+}
+
+.prism-menu-dropdown-item.has-submenu:hover > .prism-menu-submenu {
+    opacity: 1;
+    visibility: visible;
+    transform: translateX(0);
+}
+
+/* Hint text (e.g. "Available soon") */
+.prism-menu-hint {
+    font-size: 11px;
+    font-style: italic;
+    color: var(--prism-text-muted);
+    margin-left: 12px;
 }
 
 /* ============================================================================
