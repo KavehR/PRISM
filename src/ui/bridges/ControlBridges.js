@@ -576,8 +576,24 @@ export function createMergedBridge(app, childDatasets) {
     };
 }
 
+/**
+ * Wrap a bridge with method overrides using a Proxy. Any method NOT
+ * listed in `overrides` is auto-forwarded to the inner bridge — so
+ * future methods (getInitialValue, serialize, reset, …) can never
+ * be silently dropped by a hand-written wrapper.
+ */
+function wrapBridge(inner, overrides) {
+    return new Proxy(inner, {
+        get(target, prop) {
+            if (prop in overrides) return overrides[prop];
+            const val = target[prop];
+            return typeof val === 'function' ? val.bind(target) : val;
+        },
+    });
+}
+
 function _wrapWithElevation(app, inner) {
-    return {
+    return wrapBridge(inner, {
         applyValue(controlId, value) {
             if (controlId === 'exaggeration_surface') {
                 if (typeof app.setSurfaceExaggeration === 'function') app.setSurfaceExaggeration(value);
@@ -589,10 +605,7 @@ function _wrapWithElevation(app, inner) {
             }
             inner.applyValue(controlId, value);
         },
-        getInitialValue(controlId) {
-            return inner.getInitialValue?.(controlId);
-        },
-    };
+    });
 }
 
 export function createBridgeForDataset(app, dataset) {

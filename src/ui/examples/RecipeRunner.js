@@ -37,6 +37,7 @@
  *   loading.hide                                             — hide overlay
  *   delay              { ms }                                — sleep
  *
+ * Adding a new bundle: register in APP.bundleLoaders — no RecipeRunner edit needed.
  * Adding a new step type: extend `dispatchStep` below and document it
  * in this header. Adding a new wait predicate: bake it into the step
  * type that semantically owns it (e.g. setDataset's extents wait).
@@ -122,6 +123,13 @@ async function dispatchStep(APP, step) {
     if (!step || typeof step.step !== 'string') {
         throw new Error('Step is missing a "step" string field');
     }
+
+    // bundle.* — registry lookup against APP.bundleLoaders.
+    // Adding a new bundle = register the loader, done. No switch case needed.
+    if (step.step.startsWith('bundle.')) {
+        return bundleStep(APP, step.step.slice(7));
+    }
+
     switch (step.step) {
         case 'panel.openRemoteData':
             return panelOpenRemoteData(APP, step);
@@ -141,32 +149,6 @@ async function dispatchStep(APP, step) {
             return panelSetTimeRange(APP, step);
         case 'panel.setStatus':
             return panelSetStatus(APP, step);
-        case 'bundle.volume':
-            return bundleStep(APP, 'volume');
-        case 'bundle.iho':
-            return bundleStep(APP, 'iho');
-        case 'bundle.tropicalSignals':
-            return bundleStep(APP, 'tropicalSignals');
-        case 'bundle.tracking':
-            return bundleStep(APP, 'tracking');
-        case 'bundle.vggDem':
-            return bundleStep(APP, 'vggDem');
-        case 'bundle.coastlinesGebco':
-            return bundleStep(APP, 'coastlinesGebco');
-        case 'bundle.medsea':
-            return bundleStep(APP, 'medsea');
-        case 'bundle.medseaDaily':
-            return bundleStep(APP, 'medseaDaily');
-        case 'bundle.medseaDailySalinity':
-            return bundleStep(APP, 'medseaDailySalinity');
-        case 'bundle.maloGSA':
-            return bundleStep(APP, 'maloGSA');
-        case 'bundle.maloSqualus':
-            return bundleStep(APP, 'maloSqualus');
-        case 'bundle.usgsEarthquakes':
-            return bundleStep(APP, 'usgsEarthquakes');
-        case 'bundle.geoTectonic':
-            return bundleStep(APP, 'geoTectonic');
         case 'gebco.setOpacity':
             if (APP.demRendererGEBCO) {
                 APP.demRendererGEBCO.settings.opacity = step.value ?? 1;
