@@ -244,6 +244,7 @@
             "./src/app/GradientManager.js":                 "./src/app/GradientManager.js?v=9",
             "./src/app/IHOHelpers.js":                      "./src/app/IHOHelpers.js?v=1",
             "./src/app/IHOSurfaceManager.js":               "./src/app/IHOSurfaceManager.js?v=1",
+            "./src/app/NavigationHelpers.js":               "./src/app/NavigationHelpers.js?v=1",
             "./src/app/CornerLabels.js":                    "./src/app/CornerLabels.js?v=4",
             "./src/app/AppInitializer.js":                  "./src/app/AppInitializer.js?v=7",
             "./src/app/LayerSync.js":                       "./src/app/LayerSync.js?v=19",
@@ -352,6 +353,7 @@
         import { GradientManager } from './src/app/GradientManager.js';
         import { ihoBoundsCenterOnSphere, IHO_SPHERE_R } from './src/app/IHOHelpers.js';
         import { IHOSurfaceManager } from './src/app/IHOSurfaceManager.js';
+        import { NavigationHelpers } from './src/app/NavigationHelpers.js';
         import { CornerLabels } from './src/app/CornerLabels.js';
         import { LayerSync } from './src/app/LayerSync.js';
         import { sampleGebcoDepthFromDem } from './src/utils/GebcoDepth.js';
@@ -1288,434 +1290,24 @@
         }
 
         // ====================================================================
-        // "GO TO LAYER" STATUS BAR — follows Outliner selection
+        // NAVIGATION HELPERS — delegators (extracted to NavigationHelpers.js)
         // ====================================================================
+        // navHelpers is instantiated later (after animateCameraTo is defined).
+        // These thin delegators let all existing call sites keep working.
+        function _getDataset3DCenter(id) { return navHelpers.getDataset3DCenter(id); }
+        function _getDataset3DRadius(id) { return navHelpers.getDataset3DRadius(id); }
+        function _frameCameraOnTarget(c, r) { navHelpers.frameCameraOnTarget(c, r); }
+        function _navigateToGeoBounds(w, e, s, n) { navHelpers.navigateToGeoBounds(w, e, s, n); }
+        function _getDatasetGeoBounds(id) { return navHelpers.getDatasetGeoBounds(id); }
+        function _getGroupGeoBounds(k, ids) { return navHelpers.getGroupGeoBounds(k, ids); }
+        function _updateGoToBar() { navHelpers.updateGoToBar(); }
+        function _showGroupPlaceholder(k, ids) { navHelpers.showGroupPlaceholder(k, ids); }
+        function _clearGroupPlaceholder() { navHelpers.clearGroupPlaceholder(); }
+        function _clearGroupState() { navHelpers.clearGroupState(); }
+        function _updateDataInfo(ds) { navHelpers.updateDataInfo(ds); }
+        function _attachElevationSyncCheckbox() { navHelpers.attachElevationSyncCheckbox(); }
+        function _showGroupHeader(k, n) { navHelpers.showGroupHeader(k, n); }
 
-        /** Return the 3D world-space center of a dataset's mesh, or null */
-        function _getDataset3DCenter(datasetId) {
-            const ds = projectManager.getDataset(datasetId);
-            if (ds?.dataSpec === DataSpec.VOLUMETRIC_3D) {
-                // S8.2: resolve the slot for THIS specific volumetric
-                // dataset — each slot has its own mesh + world-Y
-                // position from its altBounds (so Spakman's mantle
-                // center sits well below Y=0, NCOM's slab at ~Y=0).
-                // Falls back to the top-level meshPlanar (active slot)
-                // when the slot pool is empty (legacy pre-register).
-                const slot = APP.volumeRenderer?._datasetSlots?.get?.(datasetId);
-                const m = slot?.meshPlanar || APP.volumeRenderer?.meshPlanar;
-                return m ? new THREE.Vector3().setFromMatrixPosition(m.matrixWorld) : null;
-            }
-            if (datasetId === APP.s102DatasetId && ihoSurfaceManager._s102Mesh) {
-                if (APP.currentProjection === 'spherical' && ihoSurfaceManager._s102Meta?.bounds) {
-                    return ihoBoundsCenterOnSphere(ihoSurfaceManager._s102Meta.bounds);
-                }
-                return ihoSurfaceManager._s102Mesh.position.clone();
-            }
-            if (datasetId === APP.s104DatasetId && _s104Layers.length > 0) {
-                if (APP.currentProjection === 'spherical') {
-                    const p = new THREE.Vector3();
-                    for (const l of _s104Layers) p.add(ihoBoundsCenterOnSphere(l.geoBounds));
-                    return p.divideScalar(_s104Layers.length);
-                }
-                const p = new THREE.Vector3();
-                for (const l of _s104Layers) p.add(l.mesh.position);
-                return p.divideScalar(_s104Layers.length);
-            }
-            if (datasetId === APP.s111DatasetId && s111Renderer.layers.length > 0) {
-                // S-111 layers are at Y ~ 0.25, centered in viewport
-                return new THREE.Vector3(0, 0.25, 0);
-            }
-            if (tsRenderer.stations[datasetId]?.mesh) {
-                return tsRenderer.stations[datasetId].mesh.position.clone();
-            }
-            if (datasetId === projectManager.trackingDatasetId) {
-                const tr = APP.trackingRenderer;
-                if (tr?._positionMesh) return new THREE.Vector3().setFromMatrixPosition(tr._positionMesh.matrixWorld);
-                return new THREE.Vector3(0, 0.25, 0);
-            }
-            // Fallback: scene origin
-            return null;
-        }
-
-        /** Return approximate 3D world-space bounding radius of a dataset */
-        function _getDataset3DRadius(datasetId) {
-            const ds = projectManager.getDataset(datasetId);
-            if (ds?.dataSpec === DataSpec.VOLUMETRIC_3D) {
-                const slot = APP.volumeRenderer?._datasetSlots?.get?.(datasetId);
-                const m = slot?.meshPlanar || APP.volumeRenderer?.meshPlanar;
-                if (!m) return 0.5;
-                return Math.max(m.scale.x, m.scale.y, m.scale.z) * 0.5;
-            }
-            if (datasetId === APP.s102DatasetId && ihoSurfaceManager._s102Mesh) {
-                return Math.max(ihoSurfaceManager._s102Mesh.scale.x, ihoSurfaceManager._s102Mesh.scale.y, ihoSurfaceManager._s102Mesh.scale.z) * 0.5;
-            }
-            if (tsRenderer.stations[datasetId]?.mesh) {
-                const m = tsRenderer.stations[datasetId].mesh;
-                return Math.max(m.scale.x, m.scale.y, m.scale.z) * 0.6;
-            }
-            if (datasetId === APP.s111DatasetId || datasetId === APP.s104DatasetId) {
-                return 0.15; // overlay layers are small relative to volume
-            }
-            return 0.5; // fallback
-        }
-
-        /** Frame the camera so a sphere of given radius at given center fills ~50% of viewport */
-        function _frameCameraOnTarget(center, radius) {
-            if (!center || !APP.camera) return;
-            const cam = APP.camera;
-            const controls = APP.controls;
-
-            // Desired: object fills ~50% of viewport height
-            const fillFraction = 0.5;
-            let dist;
-            if (cam.isOrthographicCamera) {
-                const frustumSize = radius * 2 / fillFraction;
-                updateOrthoCameraFrustum(frustumSize);
-                dist = 2; // fixed distance for ortho
-            } else {
-                const fovRad = cam.fov * Math.PI / 180;
-                dist = radius / (fillFraction * Math.tan(fovRad / 2));
-            }
-
-            // Position camera along current view direction at computed distance
-            const dir = new THREE.Vector3().subVectors(cam.position, controls.target).normalize();
-            const endPos = center.clone().addScaledVector(dir, dist);
-
-            animateCameraTo({
-                position: endPos,
-                target: center,
-                duration: 400,
-            });
-        }
-
-        /** Navigate the viewport to center on geographic bounds */
-        function _navigateToGeoBounds(west, east, south, north) {
-            const cLon = (west + east) / 2;
-            const cLat = (south + north) / 2;
-            const lonSpan = east - west;
-            const latSpan = north - south;
-
-            // Enforce minimum ROI so volume has enough pixels to render
-            const minLon = 10, minLat = 6;
-            let halfLon = Math.max(lonSpan * 0.75, minLon / 2);
-            let halfLat = Math.max(latSpan * 0.75, minLat / 2);
-
-            setViewportFromGeo(
-                Math.max(-180, cLon - halfLon), Math.min(180, cLon + halfLon),
-                Math.max(-90, cLat - halfLat), Math.min(90, cLat + halfLat)
-            );
-
-            if (APP.demRendererGEBCO) APP.demRendererGEBCO._lastResolutionChangeTime = 0;
-            if (APP.demRendererVGG) APP.demRendererVGG._lastResolutionChangeTime = 0;
-            viewportManager.recreateTexture();
-            // Sync all overlay layers to the new viewport immediately
-            layerSync.updateCoastlines();
-            if (APP._updateDepthRulerPositions) APP._updateDepthRulerPositions();
-            setTimeout(() => {
-                s111Renderer.updatePositions();
-                updateS102Position();
-                updateS104Positions();
-                tsRenderer.updatePositions();
-                layerSync.updateCoastlines(); // re-sync after DEM settles
-            }, 150);
-
-            // Keep lasso tool calibrated to current mesh extents
-            if (APP.lassoTool && APP.volumeRenderer?.meshPlanar) {
-                const ms = APP.volumeRenderer.meshPlanar.scale;
-                APP.lassoTool.setVolumeHalfSize(new THREE.Vector3(ms.x / 2, ms.z / 2, ms.y / 2));
-            }
-        }
-
-        /** Return { label, bounds } for a dataset, or null if no geo bounds */
-        function _getDatasetGeoBounds(datasetId) {
-            if (datasetId === APP.s111DatasetId && s111Renderer.layers.length > 0) {
-                let w = Infinity, e = -Infinity, s = Infinity, n = -Infinity;
-                for (const l of s111Renderer.layers) {
-                    w = Math.min(w, l.geoBounds.west); e = Math.max(e, l.geoBounds.east);
-                    s = Math.min(s, l.geoBounds.south); n = Math.max(n, l.geoBounds.north);
-                }
-                return { label: `S-111 Currents — ${s111Renderer.layers.length} layer(s)`, bounds: { west: w, east: e, south: s, north: n } };
-            }
-            if (datasetId === APP.s102DatasetId && ihoSurfaceManager._s102Meta) {
-                return { label: 'S-102 Bathymetry', bounds: ihoSurfaceManager._s102Meta.bounds };
-            }
-            if (datasetId === APP.s104DatasetId && _s104Layers.length > 0) {
-                let w = Infinity, e = -Infinity, s = Infinity, n = -Infinity;
-                for (const l of _s104Layers) {
-                    w = Math.min(w, l.geoBounds.west); e = Math.max(e, l.geoBounds.east);
-                    s = Math.min(s, l.geoBounds.south); n = Math.max(n, l.geoBounds.north);
-                }
-                return { label: `S-104 Water Level — ${_s104Layers.length} layer(s)`, bounds: { west: w, east: e, south: s, north: n } };
-            }
-            if (datasetId === projectManager.trackingDatasetId) {
-                // Full Yelkouan campaign: Adriatic + Tunisia coast (W) to Black Sea + Levantine basin (E)
-                return { label: 'Yelkouan Tracking', bounds: { west: 10, east: 42, south: 30, north: 47 } };
-            }
-            if (tsRenderer.stations[datasetId]?.meta) {
-                const sm = tsRenderer.stations[datasetId].meta;
-                const lon = sm.station.lon, lat = sm.station.lat;
-                return { label: sm.station.name, bounds: { west: lon - 1, east: lon + 1, south: lat - 1, north: lat + 1 } };
-            }
-            // Streamed currents (Phase C1) — any S111_CURRENT dataset that
-            // isn't the IHO auto-load. Bounds come from the stored
-            // dataMetadata.bounds set at finalize time; we can't scan the
-            // renderer's layers array because it's shared with the IHO set.
-            const ds = projectManager.getDataset(datasetId);
-            if (ds?.dataSpec === DataSpec.S111_CURRENT && ds.dataMetadata?.bounds?.lon && ds.dataMetadata?.bounds?.lat) {
-                const [west, east] = ds.dataMetadata.bounds.lon;
-                const [south, north] = ds.dataMetadata.bounds.lat;
-                return { label: ds.name, bounds: { west, east, south, north } };
-            }
-            // Datasets without specific geo bounds (volume, coastlines, DEM) → null
-            return null;
-        }
-
-        /** Aggregate geo bounds for all datasets in a group */
-        function _getGroupGeoBounds(groupKey, childIds) {
-            let w = Infinity, e = -Infinity, s = Infinity, n = -Infinity;
-            let count = 0;
-            for (const id of childIds) {
-                const info = _getDatasetGeoBounds(id);
-                if (info && info.bounds) {
-                    w = Math.min(w, info.bounds.west);
-                    e = Math.max(e, info.bounds.east);
-                    s = Math.min(s, info.bounds.south);
-                    n = Math.max(n, info.bounds.north);
-                    count++;
-                }
-            }
-            if (count === 0) return null;
-            return {
-                label: `${groupKey} — ${childIds.length} dataset${childIds.length !== 1 ? 's' : ''}`,
-                bounds: { west: w, east: e, south: s, north: n },
-            };
-        }
-
-        /** Create or update the Go-to status bar for the active dataset */
-        function _updateGoToBar() {
-            const activeId = projectManager.activeDatasetId;
-            const activeGroupId = projectManager.activeGroupId;
-
-            // Resolve info from either active dataset or active group
-            let info = null;
-            if (activeGroupId) {
-                info = _getGroupGeoBounds(activeGroupId, projectManager.activeGroupChildren);
-            } else if (activeId) {
-                info = _getDatasetGeoBounds(activeId);
-            }
-
-            let bar = document.getElementById('goto-layer-bar');
-            if (!info) {
-                // No geo bounds — hide bar
-                if (bar) bar.style.display = 'none';
-                return;
-            }
-
-            if (!bar) {
-                // Create the bar once
-                bar = document.createElement('div');
-                bar.id = 'goto-layer-bar';
-                bar.style.cssText =
-                    'position:fixed;top:35px;left:50%;transform:translateX(-50%);' +
-                    'background:rgba(12,12,29,0.9);border:1px solid #4fc3f7;border-radius:4px;' +
-                    'padding:6px 14px;color:#4fc3f7;font-size:12px;z-index:999;display:flex;gap:10px;align-items:center;';
-
-                bar._label = document.createElement('span');
-                bar.appendChild(bar._label);
-
-                const goBtn = document.createElement('button');
-                goBtn.textContent = 'Go to layer';
-                goBtn.style.cssText = 'background:#4fc3f7;border:none;color:#111;padding:3px 10px;border-radius:3px;cursor:pointer;font-size:11px;';
-                goBtn.addEventListener('click', () => {
-                    if (bar._bounds) {
-                        const b = bar._bounds;
-                        _navigateToGeoBounds(b.west, b.east, b.south, b.north);
-                        // Ensure target layer(s) are visible — no point navigating to hidden data
-                        const activeId = projectManager.activeDatasetId;
-                        const groupChildren = projectManager.activeGroupChildren;
-                        if (activeId) {
-                            const ds = projectManager.getDataset(activeId);
-                            if (ds && !ds.visualization.visible) ds.setVisible(true);
-                        } else if (groupChildren?.length > 0) {
-                            for (const id of groupChildren) {
-                                const ds = projectManager.getDataset(id);
-                                if (ds && !ds.visualization.visible) ds.setVisible(true);
-                            }
-                        }
-                        // After viewport repositions, frame the 3D camera on the dataset or group
-                        if (activeId) {
-                            setTimeout(() => {
-                                const center = _getDataset3DCenter(activeId);
-                                const radius = _getDataset3DRadius(activeId);
-                                if (center) _frameCameraOnTarget(center, radius);
-                            }, 200);
-                        } else if (groupChildren?.length > 0) {
-                            setTimeout(() => {
-                                const center = new THREE.Vector3();
-                                let count = 0, maxRadius = 0.15;
-                                for (const id of groupChildren) {
-                                    const c = _getDataset3DCenter(id);
-                                    if (c) { center.add(c); count++; }
-                                    const r = _getDataset3DRadius(id);
-                                    if (r > maxRadius) maxRadius = r;
-                                }
-                                if (count > 0) {
-                                    center.divideScalar(count);
-                                    _frameCameraOnTarget(center, maxRadius);
-                                }
-                            }, 200);
-                        }
-                    }
-                });
-                bar.appendChild(goBtn);
-
-                const closeBtn = document.createElement('button');
-                closeBtn.textContent = '\u00d7';
-                closeBtn.style.cssText = 'background:none;border:none;color:#888;cursor:pointer;font-size:14px;padding:0 4px;';
-                closeBtn.addEventListener('click', () => { bar.style.display = 'none'; });
-                bar.appendChild(closeBtn);
-
-                document.body.appendChild(bar);
-            }
-
-            // Update label and bounds
-            bar._label.textContent = info.label;
-            bar._bounds = info.bounds;
-            bar.style.display = 'flex';
-        }
-
-        /**
-         * Show group placeholder in the ControlPanel dataset zone.
-         * Phase 2 will replace this with merged controls.
-         */
-        function _showGroupPlaceholder(groupKey, childIds) {
-            if (!APP.controlPanel) return;
-            const zone = APP.controlPanel.datasetContentElement;
-            if (!zone) return;
-
-            // Clear existing placeholder if any
-            _clearGroupPlaceholder();
-
-            const el = document.createElement('div');
-            el.id = 'group-placeholder';
-            el.style.cssText =
-                'padding:16px 14px;color:#b0b0c0;font-size:13px;' +
-                'border-bottom:1px solid #252540;';
-
-            const title = document.createElement('div');
-            title.style.cssText = 'color:#4fc3f7;font-size:14px;margin-bottom:8px;letter-spacing:0.5px;';
-            title.textContent = groupKey;
-            el.appendChild(title);
-
-            const desc = document.createElement('div');
-            desc.style.cssText = 'color:#888;font-size:12px;';
-            desc.textContent = `${childIds.length} dataset${childIds.length !== 1 ? 's' : ''} \u2014 select individual dataset for controls`;
-            el.appendChild(desc);
-
-            zone.prepend(el);
-        }
-
-        /** Remove group placeholder from ControlPanel */
-        function _clearGroupPlaceholder() {
-            document.getElementById('group-placeholder')?.remove();
-        }
-
-        /** Clear all group-related state (placeholder, composite timeline, MHW group mode) */
-        function _clearGroupState() {
-            _clearGroupPlaceholder();
-            tsRenderer.deactivateCompositeTimeline();
-            if (APP.dataAnalysisPanel) APP.dataAnalysisPanel.clearMHWGroupMode();
-        }
-
-        /** Update Data Info folder with active dataset metadata */
-        function _updateDataInfo(dataset) {
-            const folder = APP._dataInfoFolder;
-            if (!folder) return;
-            // Clear existing content
-            folder.contentElement.innerHTML = '';
-            if (!dataset) {
-                folder.addLabel('No data loaded');
-                return;
-            }
-            const add = (label, value) => {
-                if (value === undefined || value === null || value === '') return;
-                const row = document.createElement('div');
-                row.style.cssText = 'padding: 4px 15px; color: #9ab; font-size: 11px;';
-                const b = document.createElement('span');
-                b.style.color = '#cde';
-                b.textContent = label + ': ';
-                row.appendChild(b);
-                row.appendChild(document.createTextNode(String(value)));
-                folder.contentElement.appendChild(row);
-            };
-            add('Name', dataset.name);
-            add('Type', dataset.dataSpec);
-            const desc = dataset.dataMetadata?.description;
-            if (desc) add('Info', desc);
-            const src = dataset.dataSource;
-            if (src?.path) add('Source', src.path);
-            else if (src?.metadataPath) add('Source', src.metadataPath);
-            if (dataset.dataSpec === DataSpec.VOLUMETRIC_3D) {
-                const dims = dataset.dataMetadata?.dimensions;
-                if (dims) add('Grid', `${dims.x} × ${dims.y} × ${dims.z}`);
-                const bounds = dataset.dataMetadata?.bounds;
-                if (bounds?.depth) add('Depth', `${bounds.depth[0]} to ${bounds.depth[1]} km`);
-                if (dataset.dataMetadata?.unit) add('Unit', dataset.dataMetadata.unit);
-            }
-            if (dataset.dataSpec === DataSpec.DEM_TILED) {
-                const tm = dataset.tileMetadata;
-                if (tm?.width && tm?.height) add('Grid', `${tm.width} × ${tm.height}`);
-                if (tm?.statistics) {
-                    add('Min', `${tm.statistics.min?.toFixed(1)} m`);
-                    add('Max', `${tm.statistics.max?.toFixed(1)} m`);
-                }
-            }
-            if (dataset.dataSpec === DataSpec.TRACKING_DATA) {
-                const h = dataset.trackingMetadata?.hierarchy;
-                if (h) {
-                    add('Countries', Object.keys(h).length);
-                    add('Individuals', Object.values(h).reduce((s, a) => s + a.length, 0));
-                }
-            }
-            add('Projection', dataset.visualization?.projection);
-        }
-
-        /** Attach "(all sync)" checkbox to Elevation folder if present */
-        function _attachElevationSyncCheckbox() {
-            const folder = APP.controlPanel?.getFolder('Elevation');
-            if (!folder || folder._headerCheckbox) return;
-            folder.setHeaderCheckbox(APP._elevationAllSync, (checked) => {
-                APP._elevationAllSync = checked;
-            }, { label: '(all sync)', title: 'When checked, exaggeration applies to all layers. When unchecked, only the selected layer.' });
-        }
-
-        /** Show compact group header above merged controls (Phase 2) */
-        function _showGroupHeader(groupKey, childCount) {
-            if (!APP.controlPanel) return;
-            const zone = APP.controlPanel.datasetContentElement;
-            if (!zone) return;
-            _clearGroupPlaceholder();
-
-            const el = document.createElement('div');
-            el.id = 'group-placeholder';
-            el.style.cssText =
-                'padding:8px 14px;color:#b0b0c0;font-size:12px;' +
-                'border-bottom:1px solid #252540;display:flex;align-items:center;gap:8px;';
-
-            const title = document.createElement('span');
-            title.style.cssText = 'color:#4fc3f7;font-size:13px;letter-spacing:0.5px;';
-            title.textContent = groupKey;
-            el.appendChild(title);
-
-            const badge = document.createElement('span');
-            badge.style.cssText = 'color:#888;font-size:11px;';
-            badge.textContent = `\u2014 ${childCount} dataset${childCount !== 1 ? 's' : ''}`;
-            el.appendChild(badge);
-
-            zone.prepend(el);
-        }
-
-        // Remove old S-111 hardcoded status bar on init (if any leftover)
         document.getElementById('goto-layer-bar')?.remove();
 
         // ====================================================================
@@ -3272,6 +2864,11 @@
         // Expose camera functions for testing and external access
         APP.switchCameraView = switchCameraView;
         APP.animateCameraTo = animateCameraTo;
+        APP.updateOrthoCameraFrustum = updateOrthoCameraFrustum;
+
+        // Navigation helpers (Go-to-layer bar, camera framing, geo-bounds)
+        const navHelpers = new NavigationHelpers(APP);
+        APP.navigationHelpers = navHelpers;
 
         /**
          * Get the extrusion axis (plane normal) for the current view
