@@ -4839,7 +4839,7 @@ export class RemoteDataPanel {
 
         // WMS branch: raster overlay — no streaming, no value range, no .dds.
         if (this._isWmsAdapter()) {
-            this._importWmsDataset();
+            void this._importWmsDataset();
             return;
         }
 
@@ -5029,7 +5029,7 @@ export class RemoteDataPanel {
      * DATASET_IMPORTED handler against the active projection + viewport.
      * @private
      */
-    _importWmsDataset() {
+    async _importWmsDataset() {
         const param = this._selectedParameter;
         if (!param?.wmsLayer) {
             this._setStatus('WMS layer metadata missing — cannot import', 'error');
@@ -5037,6 +5037,23 @@ export class RemoteDataPanel {
         }
         const layer = param.wmsLayer;
         const bbox = layer.bbox || { west: -180, east: 180, south: -90, north: 90 };
+
+        // Ask the user how to render the WMS overlay.
+        const hasDEM = !!(window.APP?.demRendererGEBCO || window.APP?.demRendererVGG);
+        let drapeOnTerrain = false;
+        if (hasDEM) {
+            const choice = await PrismDialog.show({
+                title: 'Import WMS Layer',
+                message: `<b>${layer.title || param.id}</b><br><br>` + 'How should this layer be rendered?',
+                buttons: [
+                    { label: 'Drape on terrain (GEBCO)', value: 'drape' },
+                    { label: 'Independent overlay grid', value: 'independent' },
+                ],
+                defaultValue: 'drape',
+            });
+            if (!choice) return; // cancelled
+            drapeOnTerrain = choice === 'drape';
+        }
 
         const defaultStyle = (layer.styles && layer.styles[0]?.name) || '';
         const defaultTime = layer.dimensions?.time?.default || layer.dimensions?.time?.values?.[0] || '';
@@ -5074,6 +5091,7 @@ export class RemoteDataPanel {
                 activeTime: defaultTime,
                 activeElevation: defaultElev,
                 tileMode: true, // viewport-tracking tiled fetching with cache
+                drapeOnTerrain,
             },
             visualization: {
                 visible: true,
@@ -5082,7 +5100,7 @@ export class RemoteDataPanel {
             },
         });
 
-        log.info(`Importing WMS overlay: ${dataset.name} (layer=${param.id})`);
+        log.info(`Importing WMS overlay: ${dataset.name} (layer=${param.id}, drape=${drapeOnTerrain})`);
 
         eventBus.emit(RemoteDataEvents.DATASET_IMPORTED, { dataset, schema: null });
         if (this.onImport) this.onImport(dataset, null);

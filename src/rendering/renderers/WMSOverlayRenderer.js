@@ -185,6 +185,9 @@ export class WMSOverlayRenderer {
         this.yPosition = Number.isFinite(options.yPosition) ? options.yPosition : DEFAULT_Y_SLOT;
         this.projection = options.projection === 'spherical' ? 'spherical' : 'planar';
         this.authContext = options.authContext && options.authContext.serviceId ? options.authContext : null;
+        // Callback for drape-on-terrain mode: called with the CanvasTexture
+        // after each tile composite so the DEM shader can use it as an overlay.
+        this.onTileComposite = null;
         // Track the last blob URL so we can revoke it when a new image
         // replaces it (prevents leaks across repeated GetMap refreshes).
         this._lastBlobUrl = null;
@@ -760,6 +763,9 @@ export class WMSOverlayRenderer {
         texture.needsUpdate = true;
 
         this._applyImageTexture(texture);
+
+        // Drape callback: push the texture to the DEM shader overlay.
+        if (this.onTileComposite) this.onTileComposite(texture);
     }
 
     /** Evict oldest tiles when cache exceeds max size. @private */

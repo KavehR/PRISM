@@ -935,6 +935,9 @@ export class DEMTileRenderer extends BaseRenderer {
                 uLightAzimuth: { value: this.settings.lightAzimuth },
                 uLightElevation: { value: this.settings.lightElevation },
                 samplingMode: { value: this.settings.samplingMode },
+                // WMS overlay drape (set by setOverlayTexture)
+                overlayTexture: { value: null },
+                overlayOpacity: { value: 0.0 },
             },
             vertexShader: this._getVertexShader(),
             fragmentShader: this._getFragmentShader(),
@@ -1010,6 +1013,9 @@ export class DEMTileRenderer extends BaseRenderer {
                 uLightAzimuth: { value: this.settings.lightAzimuth },
                 uLightElevation: { value: this.settings.lightElevation },
                 samplingMode: { value: this.settings.samplingMode },
+                // WMS overlay drape (set by setOverlayTexture)
+                overlayTexture: { value: null },
+                overlayOpacity: { value: 0.0 },
             },
             vertexShader: this._getAtlasVertexShader(),
             fragmentShader: this._getAtlasFragmentShader(),
@@ -1702,6 +1708,10 @@ export class DEMTileRenderer extends BaseRenderer {
             uniform float contourMajorWidth;
             uniform float clippingValues[6];
 
+            // WMS overlay texture (drape-on-terrain mode)
+            uniform sampler2D overlayTexture;
+            uniform float overlayOpacity;
+
             // Per-fragment sampling uniforms (shared with vertex shader)
             uniform sampler2D displacementMap;
             uniform float mean;
@@ -1853,6 +1863,12 @@ export class DEMTileRenderer extends BaseRenderer {
                     float majorLine = 1.0 - smoothstep(0.0, dElev * contourMajorWidth, majorDist);
                     float contourMask = max(minorLine * 0.5, majorLine);
                     color.rgb = mix(color.rgb, contourColor, contourMask * contourOpacity);
+                }
+
+                // WMS overlay drape: blend overlay texture on top of gradient color.
+                if (overlayOpacity > 0.0) {
+                    vec4 ov = texture2D(overlayTexture, vUv);
+                    color.rgb = mix(color.rgb, ov.rgb, overlayOpacity * ov.a);
                 }
 
                 gl_FragColor = vec4(color.rgb, color.a * opacity);
@@ -2025,6 +2041,10 @@ export class DEMTileRenderer extends BaseRenderer {
             uniform float contourWidth;
             uniform float contourMajorWidth;
             uniform float clippingValues[6];
+
+            // WMS overlay texture (drape-on-terrain mode)
+            uniform sampler2D overlayTexture;
+            uniform float overlayOpacity;
 
             // Per-fragment sampling uniforms
             uniform sampler2DArray tileAtlas;
@@ -2212,6 +2232,12 @@ export class DEMTileRenderer extends BaseRenderer {
                     color.rgb = mix(color.rgb, contourColor, contourMask * contourOpacity);
                 }
 
+                // WMS overlay drape
+                if (overlayOpacity > 0.0) {
+                    vec4 ov = texture(overlayTexture, vUv);
+                    color.rgb = mix(color.rgb, ov.rgb, overlayOpacity * ov.a);
+                }
+
                 fragColor = vec4(color.rgb, color.a * opacity);
             }
         `;
@@ -2372,6 +2398,22 @@ export class DEMTileRenderer extends BaseRenderer {
         }
         if (this.sphereMaterial) {
             this.sphereMaterial.uniforms.opacity.value = value;
+        }
+    }
+
+    /**
+     * Set a WMS overlay texture that drapes on the DEM surface. The shader
+     * blends this texture (UV-mapped to geographic coords) on top of the
+     * gradient color. Pass null to remove the overlay.
+     * @param {THREE.Texture|null} texture
+     * @param {number} [opacity=0.85]
+     */
+    setOverlayTexture(texture, opacity = 0.85) {
+        const mats = [this.planeMaterial, this._cpuMaterial, this._atlasMaterial];
+        for (const mat of mats) {
+            if (!mat?.uniforms) continue;
+            if (mat.uniforms.overlayTexture) mat.uniforms.overlayTexture.value = texture;
+            if (mat.uniforms.overlayOpacity) mat.uniforms.overlayOpacity.value = texture ? opacity : 0.0;
         }
     }
 

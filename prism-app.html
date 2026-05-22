@@ -4046,6 +4046,7 @@
                     south: bounds.lat?.[0] ?? -90,
                     north: bounds.lat?.[1] ?? 90,
                 };
+                const drape = !!wm.drapeOnTerrain;
                 const renderer = new WMSOverlayRenderer(APP.scene, {
                     serverUrl: wm.serverUrl,
                     layerName: wm.layerName,
@@ -4058,22 +4059,44 @@
                     opacity: Number.isFinite(dataset.visualization?.opacity) ? dataset.visualization.opacity : 0.85,
                     projection: APP.currentProjection || 'planar',
                     tileMode: !!wm.tileMode,
+                    // Drape mode: hide the renderer's own mesh — the DEM
+                    // shader handles rendering via the overlay texture.
+                    // Independent mode: flat plane at Y=0 (sea level).
+                    yPosition: drape ? 0 : 0,
                     // CMEMS-imported overlays carry `dataSource.authContext`
                     // so the renderer's GetMap fetch attaches HTTP Basic
                     // auth via `credentialManager`. Anonymous WMS layers
                     // leave this null and keep the legacy <img> load path.
                     authContext: dataset.dataSource?.authContext || null,
                 });
+                if (drape) {
+                    // In drape mode, the WMS renderer's own mesh is hidden;
+                    // its composite canvas is pushed to the DEM shader as
+                    // an overlay texture via onTileComposite callback.
+                    renderer.planarMesh.visible = false;
+                    renderer.sphereMesh.visible = false;
+                    const dem = APP.demRendererGEBCO || APP.demRendererVGG;
+                    if (dem) {
+                        renderer.onTileComposite = (canvasTex) => {
+                            dem.setOverlayTexture(canvasTex, dataset.visualization?.opacity ?? 0.85);
+                        };
+                    }
+                }
                 APP._wmsOverlays.set(dataset.id, renderer);
                 // Kick the first viewport sync so GetMap fires immediately
                 // against the current source region (if one exists yet).
                 APP._updateWmsOverlays();
-                log.info(`WMS overlay registered: ${dataset.name} (${wm.layerName})`);
+                log.info(`WMS overlay registered: ${dataset.name} (${wm.layerName}, drape=${drape})`);
             });
 
             eventBus.on(ProjectEvents.DATASET_REMOVED, ({ datasetId }) => {
                 const renderer = APP._wmsOverlays?.get(datasetId);
                 if (!renderer) return;
+                // Clear DEM overlay texture if this was a drape-mode overlay.
+                if (renderer.onTileComposite) {
+                    const dem = APP.demRendererGEBCO || APP.demRendererVGG;
+                    if (dem) dem.setOverlayTexture(null);
+                }
                 renderer.dispose();
                 APP._wmsOverlays.delete(datasetId);
                 log.info(`WMS overlay disposed: ${datasetId}`);

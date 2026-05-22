@@ -184,7 +184,13 @@ test.describe('Remote Data Stream — WMS adapter', () => {
                     (d) => d.dataSpec === DataSpec.WMS_OVERLAY
                 ).length;
 
-                panel._onActionClicked();
+                // The import shows a drape-vs-independent dialog when DEM is
+                // loaded. Click the first button ("Drape") automatically.
+                const dialogPromise = panel._onActionClicked();
+                await new Promise((r) => setTimeout(r, 100));
+                const btn = document.querySelector('.prism-dialog-overlay button');
+                if (btn) btn.click();
+                await dialogPromise;
 
                 const postDatasets = [...APP.projectManager.datasets.values()].filter(
                     (d) => d.dataSpec === DataSpec.WMS_OVERLAY
