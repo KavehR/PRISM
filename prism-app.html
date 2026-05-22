@@ -1305,11 +1305,11 @@
                 const m = slot?.meshPlanar || APP.volumeRenderer?.meshPlanar;
                 return m ? new THREE.Vector3().setFromMatrixPosition(m.matrixWorld) : null;
             }
-            if (datasetId === APP.s102DatasetId && _s102Mesh) {
-                if (APP.currentProjection === 'spherical' && _s102Meta?.bounds) {
-                    return ihoBoundsCenterOnSphere(_s102Meta.bounds);
+            if (datasetId === APP.s102DatasetId && ihoSurfaceManager._s102Mesh) {
+                if (APP.currentProjection === 'spherical' && ihoSurfaceManager._s102Meta?.bounds) {
+                    return ihoBoundsCenterOnSphere(ihoSurfaceManager._s102Meta.bounds);
                 }
-                return _s102Mesh.position.clone();
+                return ihoSurfaceManager._s102Mesh.position.clone();
             }
             if (datasetId === APP.s104DatasetId && _s104Layers.length > 0) {
                 if (APP.currentProjection === 'spherical') {
@@ -1346,8 +1346,8 @@
                 if (!m) return 0.5;
                 return Math.max(m.scale.x, m.scale.y, m.scale.z) * 0.5;
             }
-            if (datasetId === APP.s102DatasetId && _s102Mesh) {
-                return Math.max(_s102Mesh.scale.x, _s102Mesh.scale.y, _s102Mesh.scale.z) * 0.5;
+            if (datasetId === APP.s102DatasetId && ihoSurfaceManager._s102Mesh) {
+                return Math.max(ihoSurfaceManager._s102Mesh.scale.x, ihoSurfaceManager._s102Mesh.scale.y, ihoSurfaceManager._s102Mesh.scale.z) * 0.5;
             }
             if (tsRenderer.stations[datasetId]?.mesh) {
                 const m = tsRenderer.stations[datasetId].mesh;
@@ -1436,8 +1436,8 @@
                 }
                 return { label: `S-111 Currents — ${s111Renderer.layers.length} layer(s)`, bounds: { west: w, east: e, south: s, north: n } };
             }
-            if (datasetId === APP.s102DatasetId && _s102Meta) {
-                return { label: 'S-102 Bathymetry', bounds: _s102Meta.bounds };
+            if (datasetId === APP.s102DatasetId && ihoSurfaceManager._s102Meta) {
+                return { label: 'S-102 Bathymetry', bounds: ihoSurfaceManager._s102Meta.bounds };
             }
             if (datasetId === APP.s104DatasetId && _s104Layers.length > 0) {
                 let w = Infinity, e = -Infinity, s = Infinity, n = -Infinity;
@@ -3660,11 +3660,11 @@
 
                 // S-102/S-104: planar and spherical meshes — swap visibility per mode,
                 // respecting the dataset's Outliner visibility state.
-                if (_s102Mesh) {
+                if (ihoSurfaceManager._s102Mesh) {
                     const ds = projectManager.getDataset(APP.s102DatasetId);
                     const vis = ds ? ds.visualization.visible : true;
-                    _s102Mesh.visible = vis && mode === 'planar';
-                    if (_s102SphereMesh) _s102SphereMesh.visible = vis && mode === 'spherical';
+                    ihoSurfaceManager._s102Mesh.visible = vis && mode === 'planar';
+                    if (ihoSurfaceManager._s102SphereMesh) ihoSurfaceManager._s102SphereMesh.visible = vis && mode === 'spherical';
                 }
                 if (_s104Layers.length > 0) {
                     const ds = projectManager.getDataset(APP.s104DatasetId);
@@ -4757,11 +4757,11 @@
                 }
 
                 // S-102 / S-104 elevation DataTextures
-                if (typeof _s102Mesh !== 'undefined' && _s102Mesh?.material?.uniforms?.elevationMap?.value?.image) {
-                    const img = _s102Mesh.material.uniforms.elevationMap.value.image;
+                if (ihoSurfaceManager._s102Mesh?.material?.uniforms?.elevationMap?.value?.image) {
+                    const img = ihoSurfaceManager._s102Mesh.material.uniforms.elevationMap.value.image;
                     pm.reportVRAM('s102-elev', img.width * img.height * 4);
                 }
-                if (typeof _s104Layers !== 'undefined' && _s104Layers) {
+                if (_s104Layers) {
                     let s104total = 0;
                     for (const layer of _s104Layers) {
                         const em = layer?.material?.uniforms?.elevationMap?.value?.image;
@@ -5084,20 +5084,10 @@
                     APP._geoTectonicLayerMap = {};
 
                     // ── S-102 Bathymetric Surface ────────────────────
-                    if (_s102Mesh) { APP.scene.remove(_s102Mesh); _s102Mesh.geometry?.dispose(); _s102Mesh = null; }
-                    if (_s102SphereMesh) { APP.scene.remove(_s102SphereMesh); _s102SphereMesh.geometry?.dispose(); _s102SphereMesh = null; }
-                    if (_s102Material) { _s102Material.uniforms.elevationMap?.value?.dispose(); _s102Material.dispose(); _s102Material = null; }
-                    if (_s102SphereMaterial) { _s102SphereMaterial.dispose(); _s102SphereMaterial = null; }
-                    _s102Meta = null;
-                    APP.s102DatasetId = null;
+                    clearS102();
 
                     // ── S-104 Water Level ────────────────────────────
-                    for (const l of _s104Layers) {
-                        if (l.mesh) { APP.scene.remove(l.mesh); l.mesh.geometry?.dispose(); l.material?.dispose(); }
-                        if (l.sphereMesh) { APP.scene.remove(l.sphereMesh); l.sphereMesh.geometry?.dispose(); l.sphereMaterial?.dispose(); }
-                    }
-                    _s104Layers.length = 0;
-                    APP.s104DatasetId = null;
+                    clearS104Layers();
 
                     // ── Tropical Signals ─────────────────────────────
                     for (const [, st] of Object.entries(tsRenderer.stations)) {
@@ -5645,10 +5635,10 @@
                 }
 
                 // Handle S-102 Bathymetry visibility — swap planar/sphere meshes per projection.
-                if (datasetId === APP.s102DatasetId && _s102Mesh) {
+                if (datasetId === APP.s102DatasetId && ihoSurfaceManager._s102Mesh) {
                     const isSpherical = APP.currentProjection === 'spherical';
-                    _s102Mesh.visible = visible && !isSpherical;
-                    if (_s102SphereMesh) _s102SphereMesh.visible = visible && isSpherical;
+                    ihoSurfaceManager._s102Mesh.visible = visible && !isSpherical;
+                    if (ihoSurfaceManager._s102SphereMesh) ihoSurfaceManager._s102SphereMesh.visible = visible && isSpherical;
                     log.info('S-102 visibility changed:', visible);
                 }
 
@@ -6148,7 +6138,7 @@
                     idToRoot[APP.s111DatasetId] = { _s111: true };
                 }
                 // S-102 / S-104 (placeholder roots for render order — cover planar + sphere meshes)
-                if (APP.s102DatasetId && _s102Mesh) {
+                if (APP.s102DatasetId && ihoSurfaceManager._s102Mesh) {
                     idToRoot[APP.s102DatasetId] = { _s102: true };
                 }
                 if (APP.s104DatasetId && _s104Layers.length > 0) {
@@ -6176,8 +6166,8 @@
                         }
                     } else if (root._s102) {
                         // S-102: planar + sphere meshes share the render order
-                        if (_s102Mesh) _s102Mesh.renderOrder = order;
-                        if (_s102SphereMesh) _s102SphereMesh.renderOrder = order;
+                        if (ihoSurfaceManager._s102Mesh) ihoSurfaceManager._s102Mesh.renderOrder = order;
+                        if (ihoSurfaceManager._s102SphereMesh) ihoSurfaceManager._s102SphereMesh.renderOrder = order;
                     } else if (root._s104) {
                         // S-104: all layers (planar + sphere) share the render order
                         for (const layer of _s104Layers) {

@@ -254,6 +254,7 @@ export class IHOSurfaceManager {
             this._s102SphereMesh = null;
         }
         if (this._s102Material) {
+            this._s102Material.uniforms.elevationMap?.value?.dispose();
             this._s102Material.dispose();
             this._s102Material = null;
         }
