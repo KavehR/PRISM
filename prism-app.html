@@ -774,7 +774,7 @@
             _autoloadRaw === 'bare' ? 'bare' :
             _autoloadRaw === 'minimal' ? 'minimal' :
             _exampleKey ? 'bare' :
-            'minimal';  // coastlines + UU-P07 only — nav fine-tuning
+            'minimal';  // coastlines + GEBCO only — lean dev baseline
         APP.autoloadMode = AUTOLOAD_MODE;
         APP.exampleKey = _exampleKey;
 
@@ -910,8 +910,8 @@
 
                 // ── Auto-load datasets (S8.1: AUTOLOAD_MODE-gated) ───────
                 // 'none'    → skip everything (useful for bare-init tests)
-                // 'minimal' → Coastlines + GEBCO + UU-P07 only.
-                //             IHO / TS skipped; load via Examples menu.
+                // 'minimal' → Coastlines + GEBCO only. Fast, lean dev baseline.
+                //             Everything else loads via Examples menu or RDS.
                 // 'full'    → honour autoload.json fully (legacy behaviour).
                 if (AUTOLOAD_MODE !== 'none') {
                     let _autoloadCfg = {};
@@ -921,14 +921,12 @@
                     } catch (e) { log.warn('autoload.json not found, using defaults'); }
                     APP._autoloadCfg = _autoloadCfg;
 
-                    // Volume (UU-P07) — minimal + full only. Bare boots
-                    // without it so scenario examples don't share the volume
-                    // slot pool with a baseline dataset that's irrelevant
-                    // to the bug they target.
-                    if (AUTOLOAD_MODE !== 'bare' && _autoloadCfg.volume?.enabled !== false) {
+                    // Volume (UU-P07) — full only. Minimal boots with just
+                    // Coastlines + GEBCO for fast iteration on RDS/import work.
+                    if (AUTOLOAD_MODE === 'full' && _autoloadCfg.volume?.enabled !== false) {
                         await autoLoadTestData(_autoloadCfg.volume?.path);
-                    } else if (AUTOLOAD_MODE === 'bare') {
-                        log.info('AUTOLOAD_MODE=bare: UU-P07 skipped (scenario boot)');
+                    } else if (AUTOLOAD_MODE !== 'full') {
+                        log.info(`AUTOLOAD_MODE=${AUTOLOAD_MODE}: UU-P07 skipped`);
                     }
                     if (AUTOLOAD_MODE === 'full') {
                         if (_autoloadCfg.iho?.enabled !== false) {
@@ -938,11 +936,11 @@
                         if (_autoloadCfg.tropicalSignals?.enabled !== false) {
                             await tsRenderer.autoLoad(_autoloadCfg.tropicalSignals);
                         }
+                        // Mascle Geo-Tectonic Map
+                        try { await autoLoadGeoTectonic(); } catch (e) { log.warn('GeoTectonic autoload failed:', e.message); }
                     } else {
-                        log.info(`AUTOLOAD_MODE=${AUTOLOAD_MODE}: IHO + TS skipped (Examples menu to load on demand)`);
+                        log.info(`AUTOLOAD_MODE=${AUTOLOAD_MODE}: IHO + TS + GeoTectonic skipped`);
                     }
-                    // Mascle Geo-Tectonic Map — lightweight vector fetch, runs in bare+minimal+full
-                    try { await autoLoadGeoTectonic(); } catch (e) { log.warn('GeoTectonic autoload failed:', e.message); }
                 } else {
                     log.info('Auto-load disabled via ?autoload=none|false');
                 }
