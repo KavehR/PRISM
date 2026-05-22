@@ -1710,6 +1710,8 @@
                 updateS104Positions();
                 tsRenderer.updatePositions();
             }, 50);
+            // Notify listeners (e.g. RemoteDataPanel "Snap to viewport")
+            eventBus.emit('viewport:changed');
         };
 
         // Initial sync — setViewportFromGeo runs before this callback is
@@ -4055,6 +4057,7 @@
                     activeElevation: wm.activeElevation || '',
                     opacity: Number.isFinite(dataset.visualization?.opacity) ? dataset.visualization.opacity : 0.85,
                     projection: APP.currentProjection || 'planar',
+                    tileMode: !!wm.tileMode,
                     // CMEMS-imported overlays carry `dataSource.authContext`
                     // so the renderer's GetMap fetch attaches HTTP Basic
                     // auth via `credentialManager`. Anonymous WMS layers

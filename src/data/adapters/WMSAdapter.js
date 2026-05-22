@@ -31,6 +31,24 @@ const log = createLogger('WMSAdapter');
  */
 export const WMS_PRESETS = [
     {
+        id: 'wms-nasa-gibs',
+        name: 'NASA GIBS (Global Imagery)',
+        url: 'https://gibs.earthdata.nasa.gov/wms/epsg4326/best/wms.cgi',
+        status: 'ok',
+    },
+    {
+        id: 'wms-gebco',
+        name: 'GEBCO Bathymetry',
+        url: 'https://wms.gebco.net/mapserv',
+        status: 'ok',
+    },
+    {
+        id: 'wms-emodnet-bathymetry',
+        name: 'EMODnet Bathymetry',
+        url: 'https://ows.emodnet-bathymetry.eu/wms',
+        status: 'ok',
+    },
+    {
         id: 'wms-geoserver-demo',
         name: 'GeoServer Demo (Hocevar)',
         url: 'https://ahocevar.com/geoserver/wms',
@@ -40,12 +58,6 @@ export const WMS_PRESETS = [
         id: 'wms-copernicus-marine',
         name: 'Copernicus Marine',
         url: 'https://wms.marine.copernicus.eu/ows/wms',
-        status: 'unknown',
-    },
-    {
-        id: 'wms-emodnet-bathymetry',
-        name: 'EMODnet Bathymetry',
-        url: 'https://ows.emodnet-bathymetry.eu/wms',
         status: 'unknown',
     },
     {

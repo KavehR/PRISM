@@ -237,6 +237,12 @@ export class RemoteDataPanel {
         // matching pre-S9's perceived slice-by-slice UX.
         this._progressiveUploadChunks = 8;
 
+        // Snap-to-viewport: when enabled, lat/lon extent sliders track
+        // the 3D viewport's geographic bounds in real time during pan/zoom.
+        this._snapToViewport = false;
+        this._extentRefreshers = {};
+        this._snapDebounce = null;
+
         this._createPanel();
         this._injectStyles();
 
@@ -248,6 +254,13 @@ export class RemoteDataPanel {
         // from the stored query, and swaps the action button to "Apply".
         this._reaccessUnsub = eventBus.on('remote:reconfigure', ({ dataset }) => {
             this.openForReconfigure(dataset);
+        });
+
+        // Live viewport tracking for extent sliders.
+        this._viewportUnsub = eventBus.on('viewport:changed', () => {
+            if (!this._snapToViewport) return;
+            clearTimeout(this._snapDebounce);
+            this._snapDebounce = setTimeout(() => this._onViewportSnap(), 100);
         });
 
         log.info('RemoteDataPanel created');
@@ -1693,7 +1706,32 @@ export class RemoteDataPanel {
         title.textContent = 'Geographic Extents / Strides';
         this._extentsContainer.appendChild(title);
 
+        // "Snap to data viewport" checkbox — tracks the 3D viewport's
+        // geographic bounds in real time during pan/zoom.
+        if (ext.lat || ext.lon) {
+            const snapRow = document.createElement('div');
+            snapRow.style.cssText =
+                'display: flex; align-items: center; gap: 6px; margin-bottom: 8px; user-select: none;';
+            const snapCb = document.createElement('input');
+            snapCb.type = 'checkbox';
+            snapCb.checked = this._snapToViewport;
+            snapCb.id = 'rds-snap-viewport';
+            snapCb.style.cssText = 'accent-color: #6688ff; cursor: pointer; margin: 0;';
+            const snapLabel = document.createElement('label');
+            snapLabel.htmlFor = 'rds-snap-viewport';
+            snapLabel.style.cssText = 'color: #c0c0c0; font-size: 11px; cursor: pointer;';
+            snapLabel.textContent = 'Snap to data viewport';
+            snapRow.appendChild(snapCb);
+            snapRow.appendChild(snapLabel);
+            this._extentsContainer.appendChild(snapRow);
+            snapCb.addEventListener('change', () => {
+                this._snapToViewport = snapCb.checked;
+                if (this._snapToViewport) this._onViewportSnap();
+            });
+        }
+
         this._extentValues = {};
+        this._extentRefreshers = {};
 
         // Re-access seed (consumed once, then cleared). When present, the
         // Outliner's dblclick flow has opened the panel to reconfigure a
@@ -2040,7 +2078,32 @@ export class RemoteDataPanel {
             if (e.key === 'Enter') commitStride();
         });
 
+        // Store the refresh function so _onViewportSnap can drive it.
+        this._extentRefreshers[key] = refresh;
         refresh();
+    }
+
+    /**
+     * Called when the 3D viewport changes while "Snap to data viewport" is
+     * checked. Reads the current viewport geographic bounds, clips to the
+     * dataset's native extents, and pushes the result into the lat/lon
+     * sliders + text inputs.
+     * @private
+     */
+    _onViewportSnap() {
+        const roi = this._deriveViewportRoi();
+        if (!roi) return;
+        const ext = this._extents;
+        for (const key of ['lat', 'lon']) {
+            if (!ext[key] || !this._extentValues[key]) continue;
+            const src = key === 'lat' ? roi.lat : roi.lon;
+            const clipped = this._clipRoi(src, ext[key]);
+            if (clipped) {
+                this._extentValues[key].min = clipped[0];
+                this._extentValues[key].max = clipped[1];
+                if (this._extentRefreshers[key]) this._extentRefreshers[key]();
+            }
+        }
     }
 
     // ───────────────────────────────────────────────────────────────────
@@ -5010,6 +5073,7 @@ export class RemoteDataPanel {
                 activeStyle: defaultStyle,
                 activeTime: defaultTime,
                 activeElevation: defaultElev,
+                tileMode: true, // viewport-tracking tiled fetching with cache
             },
             visualization: {
                 visible: true,
@@ -5405,6 +5469,8 @@ export class RemoteDataPanel {
             this._currentsPair = null;
         }
         // Always reset extents + time + import from parameter level down
+        this._snapToViewport = false;
+        this._extentRefreshers = {};
         this._extentsContainer.innerHTML = '';
         this._extentsContainer.style.display = 'none';
         this._valueRangeContainer.innerHTML = '';

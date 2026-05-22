@@ -49,6 +49,14 @@ const MIN_PIXELS = 256;
 const MAX_PIXELS = 1024;
 const TARGET_PIXELS = 512;
 
+// Tile mode constants — tiled fetching for viewport-tracking WMS layers.
+const TILE_SIZE_PX = 256;
+const TILE_CANVAS_SIZE = 1024; // composite canvas resolution
+const TILE_MAX_ZOOM = 10;
+const TILE_MIN_ZOOM = 0;
+const TILE_MAX_CACHE = 256; // evict oldest beyond this
+const TILE_CONCURRENCY = 4; // parallel GetMap fetches
+
 const DEFAULT_TRANSPARENT_PIXEL =
     'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkAAIAAAoAAv/lxKUAAAAASUVORK5CYII=';
 
@@ -180,6 +188,16 @@ export class WMSOverlayRenderer {
         // Track the last blob URL so we can revoke it when a new image
         // replaces it (prevents leaks across repeated GetMap refreshes).
         this._lastBlobUrl = null;
+
+        // Tile mode: when enabled, splits the viewport into a geographic
+        // tile grid, caches individual tiles, and only fetches missing ones
+        // on pan/zoom. Much faster for repeated panning.
+        this.tileMode = !!options.tileMode;
+        this._tileCache = new Map(); // key → Image
+        this._tileCanvas = null; // offscreen composite canvas
+        this._tileCtx = null;
+        this._tilePending = new Set(); // keys currently being fetched
+        this._tileAbort = null; // AbortController for tile batch
 
         // Viewport state driven by LayerSync (updated via setViewport()).
         this._vp = null;
@@ -331,6 +349,11 @@ export class WMSOverlayRenderer {
 
     async _refresh() {
         if (!this._datasetVisible) return;
+
+        // Tile mode: tiled viewport-tracking with per-tile cache.
+        if (this.tileMode && this.projection === 'planar' && this._vp) {
+            return this._refreshTiled();
+        }
 
         const vp = this._vp;
         let fetchBBox;
@@ -515,14 +538,24 @@ export class WMSOverlayRenderer {
         });
     }
 
-    _applyImageTexture(img) {
-        const texture = new THREE.Texture(img);
-        texture.minFilter = THREE.LinearFilter;
-        texture.magFilter = THREE.LinearFilter;
-        texture.wrapS = THREE.ClampToEdgeWrapping;
-        texture.wrapT = THREE.ClampToEdgeWrapping;
-        texture.colorSpace = THREE.SRGBColorSpace;
-        texture.needsUpdate = true;
+    /**
+     * Apply a loaded image or pre-built texture to both planar + spherical
+     * materials. Disposes the previous texture (unless it's the placeholder).
+     * @param {HTMLImageElement|THREE.Texture} imgOrTexture
+     */
+    _applyImageTexture(imgOrTexture) {
+        let texture;
+        if (imgOrTexture instanceof THREE.Texture) {
+            texture = imgOrTexture;
+        } else {
+            texture = new THREE.Texture(imgOrTexture);
+            texture.minFilter = THREE.LinearFilter;
+            texture.magFilter = THREE.LinearFilter;
+            texture.wrapS = THREE.ClampToEdgeWrapping;
+            texture.wrapT = THREE.ClampToEdgeWrapping;
+            texture.colorSpace = THREE.SRGBColorSpace;
+            texture.needsUpdate = true;
+        }
 
         // Swap the texture on both materials (planar + spherical share the
         // same image content — different geometry). Dispose the previous
@@ -533,15 +566,210 @@ export class WMSOverlayRenderer {
         this.sphereMaterial.map = texture;
         this.planarMaterial.needsUpdate = true;
         this.sphereMaterial.needsUpdate = true;
-        if (prevPlanar && prevPlanar !== this._placeholderTexture) {
+        if (prevPlanar && prevPlanar !== this._placeholderTexture && prevPlanar !== texture) {
             try {
                 prevPlanar.dispose();
             } catch {}
         }
-        if (prevSphere && prevSphere !== prevPlanar && prevSphere !== this._placeholderTexture) {
+        if (
+            prevSphere &&
+            prevSphere !== prevPlanar &&
+            prevSphere !== this._placeholderTexture &&
+            prevSphere !== texture
+        ) {
             try {
                 prevSphere.dispose();
             } catch {}
+        }
+    }
+
+    // ─── Tile mode methods ───────────────────────────────────────────
+
+    /**
+     * Compute the zoom level from the viewport's longitude range.
+     * At zoom z, each tile covers 360/2^z degrees of longitude.
+     * @private
+     */
+    _tileZoom(lonRange) {
+        if (lonRange <= 0) return TILE_MIN_ZOOM;
+        // Pick the zoom where each tile covers roughly the viewport/4 in lon
+        // so we get ~4 tiles across → crisp without too many fetches.
+        const z = Math.round(Math.log2(360 / lonRange) + 1);
+        return Math.max(TILE_MIN_ZOOM, Math.min(TILE_MAX_ZOOM, z));
+    }
+
+    /**
+     * Return the list of tile {z, x, y, bbox} covering the given geographic
+     * bounds at the given zoom level. Uses a simple equirectangular grid:
+     * 2^z tiles in longitude, 2^(z-1) in latitude (except z=0 → 1×1).
+     * @private
+     */
+    _tilesForBounds(z, west, east, south, north) {
+        const nX = 1 << z; // 2^z tiles in lon
+        const nY = Math.max(1, nX >> 1); // 2^(z-1) tiles in lat
+        const tileDegLon = 360 / nX;
+        const tileDegLat = 180 / nY;
+
+        const x0 = Math.max(0, Math.floor((west + 180) / tileDegLon));
+        const x1 = Math.min(nX - 1, Math.floor((east + 180 - 0.0001) / tileDegLon));
+        const y0 = Math.max(0, Math.floor((90 - north) / tileDegLat));
+        const y1 = Math.min(nY - 1, Math.floor((90 - south - 0.0001) / tileDegLat));
+
+        const tiles = [];
+        for (let y = y0; y <= y1; y++) {
+            for (let x = x0; x <= x1; x++) {
+                tiles.push({
+                    z,
+                    x,
+                    y,
+                    bbox: {
+                        west: -180 + x * tileDegLon,
+                        east: -180 + (x + 1) * tileDegLon,
+                        south: 90 - (y + 1) * tileDegLat,
+                        north: 90 - y * tileDegLat,
+                    },
+                });
+            }
+        }
+        return tiles;
+    }
+
+    /** Cache key for a tile. @private */
+    _tileKey(z, x, y) {
+        return `${z}:${x}:${y}:${this.activeStyle}:${this.activeTime}`;
+    }
+
+    /**
+     * Tiled refresh — core of the viewport-tracking tile cache.
+     * 1. Compute zoom level + visible tiles
+     * 2. Composite cached tiles immediately (no flicker)
+     * 3. Fetch missing tiles in parallel
+     * 4. Re-composite as each tile arrives
+     * @private
+     */
+    async _refreshTiled() {
+        const vp = this._vp;
+        const clip = _clipBBox(this.bbox, vp.lonMin, vp.lonMax, vp.latMin, vp.latMax);
+        if (!clip) return;
+
+        const lonRange = clip.east - clip.west;
+        const latRange = clip.north - clip.south;
+        if (lonRange <= 0 || latRange <= 0) return;
+
+        const z = this._tileZoom(lonRange);
+        const tiles = this._tilesForBounds(z, clip.west, clip.east, clip.south, clip.north);
+        if (tiles.length === 0) return;
+
+        // Immediate composite of whatever is already cached — provides
+        // instant visual feedback during pan (no blank flash).
+        this._compositeTiles(tiles, clip);
+
+        // Determine which tiles need fetching.
+        const needed = tiles.filter((t) => {
+            const key = this._tileKey(t.z, t.x, t.y);
+            return !this._tileCache.has(key) && !this._tilePending.has(key);
+        });
+        if (needed.length === 0) return;
+
+        // Abort previous tile batch.
+        if (this._tileAbort) {
+            try {
+                this._tileAbort.abort();
+            } catch {}
+        }
+        const ctrl = new AbortController();
+        this._tileAbort = ctrl;
+
+        // Fetch missing tiles with concurrency limit.
+        const queue = needed.slice();
+        const fetchWorker = async () => {
+            while (queue.length > 0 && !ctrl.signal.aborted) {
+                const tile = queue.shift();
+                const key = this._tileKey(tile.z, tile.x, tile.y);
+                this._tilePending.add(key);
+                try {
+                    const url = this._buildGetMapUrl(tile.bbox, TILE_SIZE_PX, TILE_SIZE_PX);
+                    if (!url) continue;
+                    const img = await this._loadImage(url, ctrl.signal);
+                    if (ctrl.signal.aborted) return;
+                    this._tileCache.set(key, img);
+                    this._evictTileCache();
+                    // Re-composite with the new tile.
+                    this._compositeTiles(tiles, clip);
+                } catch (err) {
+                    if (err?.name === 'AbortError') return;
+                    log.warn(`WMS tile fetch failed (${key}): ${err?.message || err}`);
+                } finally {
+                    this._tilePending.delete(key);
+                }
+            }
+        };
+
+        const workers = [];
+        for (let i = 0; i < TILE_CONCURRENCY && i < needed.length; i++) {
+            workers.push(fetchWorker());
+        }
+        await Promise.all(workers);
+    }
+
+    /**
+     * Draw all cached tiles onto the composite canvas and upload as texture.
+     * Tiles not yet cached are left transparent (the canvas is cleared each time).
+     * @private
+     */
+    _compositeTiles(tiles, clipBBox) {
+        if (!this._tileCanvas) {
+            this._tileCanvas = document.createElement('canvas');
+            this._tileCanvas.width = TILE_CANVAS_SIZE;
+            this._tileCanvas.height = TILE_CANVAS_SIZE;
+            this._tileCtx = this._tileCanvas.getContext('2d');
+        }
+        const ctx = this._tileCtx;
+        const cw = TILE_CANVAS_SIZE;
+        const ch = TILE_CANVAS_SIZE;
+        ctx.clearRect(0, 0, cw, ch);
+
+        const lonRange = clipBBox.east - clipBBox.west;
+        const latRange = clipBBox.north - clipBBox.south;
+        if (lonRange <= 0 || latRange <= 0) return;
+
+        let drawn = 0;
+        for (const tile of tiles) {
+            const key = this._tileKey(tile.z, tile.x, tile.y);
+            const img = this._tileCache.get(key);
+            if (!img) continue;
+
+            // Map tile bbox → canvas pixel rect.
+            const tx0 = ((tile.bbox.west - clipBBox.west) / lonRange) * cw;
+            const tx1 = ((tile.bbox.east - clipBBox.west) / lonRange) * cw;
+            // Canvas Y=0 is top = north.
+            const ty0 = ((clipBBox.north - tile.bbox.north) / latRange) * ch;
+            const ty1 = ((clipBBox.north - tile.bbox.south) / latRange) * ch;
+
+            ctx.drawImage(img, tx0, ty0, tx1 - tx0, ty1 - ty0);
+            drawn++;
+        }
+
+        if (drawn === 0) return;
+
+        // Upload to Three.js texture.
+        const texture = new THREE.CanvasTexture(this._tileCanvas);
+        texture.minFilter = THREE.LinearFilter;
+        texture.magFilter = THREE.LinearFilter;
+        texture.colorSpace = THREE.SRGBColorSpace;
+        texture.needsUpdate = true;
+
+        this._applyImageTexture(texture);
+    }
+
+    /** Evict oldest tiles when cache exceeds max size. @private */
+    _evictTileCache() {
+        if (this._tileCache.size <= TILE_MAX_CACHE) return;
+        const keys = this._tileCache.keys();
+        const toRemove = this._tileCache.size - TILE_MAX_CACHE;
+        for (let i = 0; i < toRemove; i++) {
+            const { value: key } = keys.next();
+            this._tileCache.delete(key);
         }
     }
 
@@ -554,12 +782,14 @@ export class WMSOverlayRenderer {
     setStyle(styleName) {
         if (styleName === this.activeStyle) return;
         this.activeStyle = styleName || '';
+        this._tileCache.clear(); // style change invalidates all cached tiles
         this.forceRefresh();
     }
 
     setTime(timeValue) {
         if (timeValue === this.activeTime) return;
         this.activeTime = timeValue || '';
+        this._tileCache.clear(); // time change invalidates all cached tiles
         this.forceRefresh();
     }
 
@@ -592,6 +822,16 @@ export class WMSOverlayRenderer {
             } catch {}
             this._abortController = null;
         }
+        if (this._tileAbort) {
+            try {
+                this._tileAbort.abort();
+            } catch {}
+            this._tileAbort = null;
+        }
+        this._tileCache.clear();
+        this._tilePending.clear();
+        this._tileCanvas = null;
+        this._tileCtx = null;
         if (this.planarMesh) this.scene.remove(this.planarMesh);
         if (this.sphereMesh) this.scene.remove(this.sphereMesh);
         const disposeMap = (mat) => {
