@@ -112,7 +112,21 @@ test('Examples: bundleLoaders surface + vggDem idempotent', async ({ page }) => 
     await page.waitForTimeout(500);
 
     const surface = await page.evaluate(() => Object.keys(APP.bundleLoaders).sort());
-    expect(surface).toEqual(['coastlinesGebco', 'iho', 'tracking', 'tropicalSignals', 'vggDem', 'volume']);
+    expect(surface).toEqual([
+        'coastlinesGebco',
+        'geoTectonic',
+        'iho',
+        'maloGSA',
+        'maloSqualus',
+        'medsea',
+        'medseaDaily',
+        'medseaDailySalinity',
+        'tracking',
+        'tropicalSignals',
+        'usgsEarthquakes',
+        'vggDem',
+        'volume',
+    ]);
 
     // Idempotency: calling vggDem twice must not double-register or throw.
     await page.evaluate(async () => {
