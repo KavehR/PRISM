@@ -561,6 +561,7 @@
             try {
                 APP.elevationExaggerationSurface = Math.max(0.1, Number(mult) || 1);
                 _fanOutElevationExaggeration();
+                APP.controlPanel?.setValue?.('Exaggeration (surface)', APP.elevationExaggerationSurface);
             } finally { APP._exagSyncing = false; }
         };
 
@@ -570,6 +571,7 @@
             try {
                 APP.elevationExaggerationDepth = Math.max(0.1, Number(mult) || 1);
                 _fanOutElevationExaggeration();
+                APP.controlPanel?.setValue?.('Exaggeration (depth)', APP.elevationExaggerationDepth);
             } finally { APP._exagSyncing = false; }
         };
 
@@ -582,6 +584,8 @@
                 APP.elevationExaggerationSurface = m;
                 APP.elevationExaggerationDepth = m;
                 _fanOutElevationExaggeration();
+                APP.controlPanel?.setValue?.('Exaggeration (surface)', m);
+                APP.controlPanel?.setValue?.('Exaggeration (depth)', m);
             } finally { APP._exagSyncing = false; }
         };
 
