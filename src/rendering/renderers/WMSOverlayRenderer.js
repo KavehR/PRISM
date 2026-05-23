@@ -770,11 +770,13 @@ export class WMSOverlayRenderer {
 
         if (drawn === 0) return;
 
-        // Upload to Three.js texture.
+        // Upload to Three.js texture. Use NoColorSpace so the tile sRGB
+        // colors pass through the DEM custom shader without linearization
+        // (the shader writes gl_FragColor directly — no gamma correction).
         const texture = new THREE.CanvasTexture(this._tileCanvas);
         texture.minFilter = THREE.LinearFilter;
         texture.magFilter = THREE.LinearFilter;
-        texture.colorSpace = THREE.SRGBColorSpace;
+        texture.colorSpace = THREE.NoColorSpace;
         texture.needsUpdate = true;
 
         this._applyImageTexture(texture);

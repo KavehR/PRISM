@@ -1786,8 +1786,18 @@ export class DEMTileRenderer extends BaseRenderer {
                     fragElevGrad = abs(eR - eL) + abs(eD - eU);
                 }
 
+                // WMS overlay: sample early so we can skip gradient + lighting.
+                vec4 overlayColor = vec4(0.0);
+                if (overlayOpacity > 0.0) {
+                    overlayColor = texture2D(overlayTexture, vUv);
+                }
+
                 vec4 color;
-                if (debugLandWater > 0.5) {
+                if (overlayColor.a > 0.01) {
+                    // Overlay active: use tile RGB directly, skip gradient
+                    // + lighting (overlay carries its own baked shading).
+                    color = vec4(overlayColor.rgb, 1.0);
+                } else if (debugLandWater > 0.5) {
                     if (fragRawElev > 0.0) {
                         float landIntensity = clamp(fragRawElev / 3000.0, 0.0, 1.0);
                         color = vec4(1.0, landIntensity * 0.7, 0.0, 1.0);
@@ -1799,8 +1809,9 @@ export class DEMTileRenderer extends BaseRenderer {
                     color = texture2D(rampTexture, vec2(fragElev, 0.5));
                 }
 
-                // Lighting — 0=unlit skips entirely
-                if (shadingModel > 0) {
+                // Lighting — 0=unlit skips entirely. Also skipped when
+                // overlay is active (overlay carries its own baked shading).
+                if (shadingModel > 0 && overlayColor.a <= 0.01) {
                     vec3 N = normalize(vNormal);
                     vec3 localLight = dirFromAzEl(uLightAzimuth, uLightElevation);
                     vec3 L = normalize(mat3(modelViewMatrix) * localLight);
@@ -1853,8 +1864,8 @@ export class DEMTileRenderer extends BaseRenderer {
                     color.rgb = color.rgb * clamp(diffLight, 0.0, 1.5) + specTerm * ao;
                 }
 
-                // Contour lines (use per-fragment elevation when available)
-                if (contourEnabled > 0.5) {
+                // Contour lines — skipped when overlay active.
+                if (contourEnabled > 0.5 && overlayColor.a <= 0.01) {
                     float elev = fragRawElev;
                     float dElev = fragElevGrad;
                     float minorDist = abs(mod(elev + contourInterval * 0.5, contourInterval) - contourInterval * 0.5);
@@ -1863,16 +1874,6 @@ export class DEMTileRenderer extends BaseRenderer {
                     float majorLine = 1.0 - smoothstep(0.0, dElev * contourMajorWidth, majorDist);
                     float contourMask = max(minorLine * 0.5, majorLine);
                     color.rgb = mix(color.rgb, contourColor, contourMask * contourOpacity);
-                }
-
-                // WMS overlay drape: when active, the overlay texture REPLACES
-                // the gradient color entirely (not blended). Where the overlay
-                // is transparent (alpha < 0.01), the gradient shows through.
-                if (overlayOpacity > 0.0) {
-                    vec4 ov = texture2D(overlayTexture, vUv);
-                    if (ov.a > 0.01) {
-                        color = vec4(ov.rgb, 1.0);
-                    }
                 }
 
                 gl_FragColor = vec4(color.rgb, color.a * opacity);
@@ -2160,8 +2161,16 @@ export class DEMTileRenderer extends BaseRenderer {
                     fragElevGrad = abs(eR - eL) + abs(eD - eU);
                 }
 
+                // WMS overlay: sample early so we can skip gradient + lighting.
+                vec4 overlayColor = vec4(0.0);
+                if (overlayOpacity > 0.0) {
+                    overlayColor = texture(overlayTexture, vUv);
+                }
+
                 vec4 color;
-                if (debugLandWater > 0.5) {
+                if (overlayColor.a > 0.01) {
+                    color = vec4(overlayColor.rgb, 1.0);
+                } else if (debugLandWater > 0.5) {
                     if (fragRawElev > 0.0) {
                         float landIntensity = clamp(fragRawElev / 3000.0, 0.0, 1.0);
                         color = vec4(1.0, landIntensity * 0.7, 0.0, 1.0);
@@ -2173,8 +2182,8 @@ export class DEMTileRenderer extends BaseRenderer {
                     color = texture(rampTexture, vec2(fragElev, 0.5));
                 }
 
-                // Lighting — 0=unlit skips entirely
-                if (shadingModel > 0) {
+                // Lighting — skipped when overlay active (overlay has baked shading).
+                if (shadingModel > 0 && overlayColor.a <= 0.01) {
                     vec3 N = normalize(vNormal);
                     vec3 localLight = dirFromAzEl(uLightAzimuth, uLightElevation);
                     vec3 L = normalize(mat3(modelViewMatrix) * localLight);
@@ -2224,8 +2233,8 @@ export class DEMTileRenderer extends BaseRenderer {
                     color.rgb = color.rgb * clamp(diffLight, 0.0, 1.5) + specTerm * ao;
                 }
 
-                // Contour lines (use per-fragment elevation when available)
-                if (contourEnabled > 0.5) {
+                // Contour lines — skipped when overlay active.
+                if (contourEnabled > 0.5 && overlayColor.a <= 0.01) {
                     float elev = fragRawElev;
                     float dElev = fragElevGrad;
                     float minorDist = abs(mod(elev + contourInterval * 0.5, contourInterval) - contourInterval * 0.5);
@@ -2234,14 +2243,6 @@ export class DEMTileRenderer extends BaseRenderer {
                     float majorLine = 1.0 - smoothstep(0.0, dElev * contourMajorWidth, majorDist);
                     float contourMask = max(minorLine * 0.5, majorLine);
                     color.rgb = mix(color.rgb, contourColor, contourMask * contourOpacity);
-                }
-
-                // WMS overlay drape: replace gradient color entirely.
-                if (overlayOpacity > 0.0) {
-                    vec4 ov = texture(overlayTexture, vUv);
-                    if (ov.a > 0.01) {
-                        color = vec4(ov.rgb, 1.0);
-                    }
                 }
 
                 fragColor = vec4(color.rgb, color.a * opacity);
