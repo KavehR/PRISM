@@ -201,6 +201,7 @@ export class WMSOverlayRenderer {
         this._tileCtx = null;
         this._tilePending = new Set(); // keys currently being fetched
         this._tileAbort = null; // AbortController for tile batch
+        this._userZoom = null; // locked zoom level (null = auto)
 
         // Viewport state driven by LayerSync (updated via setViewport()).
         this._vp = null;
@@ -660,7 +661,10 @@ export class WMSOverlayRenderer {
         const latRange = clip.north - clip.south;
         if (lonRange <= 0 || latRange <= 0) return;
 
-        const z = this._tileZoom(lonRange);
+        const z =
+            this._userZoom != null
+                ? Math.max(TILE_MIN_ZOOM, Math.min(TILE_MAX_ZOOM, this._userZoom))
+                : this._tileZoom(lonRange);
         const tiles = this._tilesForBounds(z, clip.west, clip.east, clip.south, clip.north);
         if (tiles.length === 0) return;
 
@@ -812,6 +816,15 @@ export class WMSOverlayRenderer {
             const { value: key } = keys.next();
             this._tileCache.delete(key);
         }
+    }
+
+    /**
+     * Lock the tile zoom level (Data Resolution). Pass null for auto.
+     * @param {number|null} zoom
+     */
+    setDataResolution(zoom) {
+        this._userZoom = zoom;
+        this.forceRefresh();
     }
 
     setOpacity(opacity) {

@@ -1809,9 +1809,9 @@ export class DEMTileRenderer extends BaseRenderer {
                     color = texture2D(rampTexture, vec2(fragElev, 0.5));
                 }
 
-                // Lighting — 0=unlit skips entirely. When overlay is active,
-                // user can still opt into DEM terrain lighting via the
-                // shading dropdown in the WMS overlay's Visualization Controls.
+                // Lighting — user-controlled. When WMS overlay is active with
+                // default Unlit shading (shadingModel=0), this block is
+                // skipped entirely — no gradient coloring AND no lighting.
                 if (shadingModel > 0) {
                     vec3 N = normalize(vNormal);
                     vec3 localLight = dirFromAzEl(uLightAzimuth, uLightElevation);

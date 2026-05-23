@@ -517,10 +517,20 @@ export class DatasetEventRouter {
                 const dem = APP.demRendererGEBCO || APP.demRendererVGG;
                 if (dem) {
                     if (visible) {
-                        // Re-push tiles to DEM shader (replaces gradient color).
+                        // Set DEM shading to Unlit so gradient+lighting don't
+                        // run under the overlay (pure overlay color only).
+                        // Save GEBCO's original shading model for restore.
+                        if (!dem._savedShadingModel) {
+                            dem._savedShadingModel = dem.settings.shadingModel;
+                        }
+                        dem._setShadingUniform('shadingModel', 0);
                         wmsRenderer.forceRefresh();
                     } else {
-                        // Clear overlay → DEM reverts to its own gradient colors.
+                        // Restore GEBCO's shading and clear overlay.
+                        if (dem._savedShadingModel != null) {
+                            dem._setShadingUniform('shadingModel', dem._savedShadingModel);
+                            dem._savedShadingModel = null;
+                        }
                         dem.setOverlayTexture(null);
                     }
                 }
