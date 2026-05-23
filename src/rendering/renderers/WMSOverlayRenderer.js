@@ -736,11 +736,12 @@ export class WMSOverlayRenderer {
         const latRange = vpBounds.north - vpBounds.south;
         if (lonRange <= 0 || latRange <= 0) return;
 
-        // Size the canvas to match the viewport aspect ratio so tiles map
-        // with integer pixel alignment (eliminates sub-pixel seams).
-        const aspect = lonRange / latRange;
+        // Canvas is ALWAYS SQUARE — same as the DEM PlaneGeometry which is
+        // planeSize × planeSize. The mesh scaling (scaleX × scaleZ) handles
+        // the geographic aspect ratio at render time. A non-square canvas
+        // would misalign with the DEM's vUv 0..1 square coordinate space.
         const cw = TILE_CANVAS_SIZE;
-        const ch = Math.round(TILE_CANVAS_SIZE / aspect);
+        const ch = TILE_CANVAS_SIZE;
         if (!this._tileCanvas || this._tileCanvas.width !== cw || this._tileCanvas.height !== ch) {
             this._tileCanvas = document.createElement('canvas');
             this._tileCanvas.width = cw;
