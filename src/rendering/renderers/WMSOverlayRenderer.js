@@ -668,10 +668,12 @@ export class WMSOverlayRenderer {
         const tiles = this._tilesForBounds(z, clip.west, clip.east, clip.south, clip.north);
         if (tiles.length === 0) return;
 
-        // Composite bounds: use the FULL viewport extent (not just the clip)
-        // so the canvas UV space matches the DEM mesh's vUv 0..1 mapping.
-        // Tiles outside the layer bbox stay transparent.
-        const compositeBounds = {
+        // Composite bounds: must match the DEM snapshot's geographic coverage
+        // exactly, not the viewport bounds. The DEM texture covers
+        // (planeSize/mosaicSize × 360) degrees centered on the stable center.
+        // When a drape host provides its coverage, use it; otherwise fall
+        // back to the viewport bounds (independent overlay mode).
+        const compositeBounds = this._drapeGeoBounds || {
             west: vp.lonMin,
             east: vp.lonMax,
             south: vp.latMin,
@@ -754,7 +756,10 @@ export class WMSOverlayRenderer {
             this._tileCtx = this._tileCanvas.getContext('2d');
         }
         const ctx = this._tileCtx;
-        ctx.clearRect(0, 0, cw, ch);
+        // Fill with opaque black instead of transparent. This prevents the
+        // DEM gradient from bleeding through where tiles haven't loaded yet.
+        ctx.fillStyle = '#000000';
+        ctx.fillRect(0, 0, cw, ch);
 
         let drawn = 0;
         for (const tile of tiles) {

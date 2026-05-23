@@ -2253,6 +2253,25 @@
             const vp = layerSync._computeViewportScale();
             for (const renderer of APP._wmsOverlays.values()) {
                 renderer.setViewport(vp.scaleX, vp.scaleZ, vp.lonMin, vp.lonMax, vp.latMin, vp.latMax);
+                // Drape mode: sync composite bounds with the DEM's actual
+                // geographic coverage so tiles align with the displacement.
+                if (renderer.onTileComposite) {
+                    const dem = APP.demRendererGEBCO || APP.demRendererVGG;
+                    if (dem?.metadata && dem.planeMesh) {
+                        const stableCenter = viewportManager.getStableGeoCenter();
+                        const scaleZoom = dem._renderedZoom ?? dem.zoom;
+                        const mosaicSize = dem.tileSize * Math.pow(2, scaleZoom);
+                        const ar = dem.metadata.width / dem.metadata.height;
+                        const lonCov = (dem.planeSize / mosaicSize) * 360;
+                        const latCov = (dem.planeSize / mosaicSize) * 180 * ar;
+                        renderer._drapeGeoBounds = {
+                            west: stableCenter.lon - lonCov / 2,
+                            east: stableCenter.lon + lonCov / 2,
+                            south: stableCenter.lat - latCov / 2,
+                            north: stableCenter.lat + latCov / 2,
+                        };
+                    }
+                }
             }
         };
 
