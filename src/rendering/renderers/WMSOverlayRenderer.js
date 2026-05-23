@@ -758,22 +758,33 @@ export class WMSOverlayRenderer {
             if (!img) continue;
 
             // Map tile bbox → canvas pixel rect with integer snapping.
+            // Canvas Y=0 is SOUTH (matching DEM DataTexture flipY=false
+            // convention where row 0 = UV v=0 = south). The CanvasTexture
+            // is also set to flipY=false below so no GPU flip occurs.
             const tx0 = Math.round(((tile.bbox.west - vpBounds.west) / lonRange) * cw);
             const tx1 = Math.round(((tile.bbox.east - vpBounds.west) / lonRange) * cw);
-            // Canvas Y=0 is top = north.
-            const ty0 = Math.round(((vpBounds.north - tile.bbox.north) / latRange) * ch);
-            const ty1 = Math.round(((vpBounds.north - tile.bbox.south) / latRange) * ch);
+            const ty0 = Math.round(((tile.bbox.north - vpBounds.south) / latRange) * ch);
+            const ty1 = Math.round(((tile.bbox.south - vpBounds.south) / latRange) * ch);
 
-            ctx.drawImage(img, tx0, ty0, tx1 - tx0, ty1 - ty0);
+            // WMS tiles have north at the top (standard), but our canvas has
+            // south at y=0. Flip the tile vertically during draw.
+            const dw = tx1 - tx0;
+            const dh = ty0 - ty1; // ty0 > ty1 because north is higher
+            ctx.save();
+            ctx.translate(tx0, ty0);
+            ctx.scale(1, -1);
+            ctx.drawImage(img, 0, 0, dw, dh);
+            ctx.restore();
             drawn++;
         }
 
         if (drawn === 0) return;
 
-        // Upload to Three.js texture. Use NoColorSpace so the tile sRGB
-        // colors pass through the DEM custom shader without linearization
-        // (the shader writes gl_FragColor directly — no gamma correction).
+        // Upload to Three.js texture. flipY=false matches the DEM
+        // DataTexture convention (row 0 = UV v=0 = south). NoColorSpace
+        // so tile sRGB colors pass through without linearization.
         const texture = new THREE.CanvasTexture(this._tileCanvas);
+        texture.flipY = false;
         texture.minFilter = THREE.LinearFilter;
         texture.magFilter = THREE.LinearFilter;
         texture.colorSpace = THREE.NoColorSpace;

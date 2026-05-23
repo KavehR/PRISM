@@ -292,9 +292,27 @@ export function createWmsBridge(app, datasetId) {
         applyValue(controlId, value) {
             const renderer = app._wmsOverlays?.get(datasetId);
             if (!renderer) return;
+            // Drape mode: shading controls route to the host DEM renderer.
+            const dem = renderer.onTileComposite ? app.demRendererGEBCO || app.demRendererVGG : null;
             switch (controlId) {
                 case 'opacity':
-                    renderer.setOpacity(value);
+                    if (dem) {
+                        dem.setOverlayTexture(dem.planeMaterial?.uniforms?.overlayTexture?.value, value);
+                    } else {
+                        renderer.setOpacity(value);
+                    }
+                    break;
+                case 'shading_model': {
+                    if (!dem) break;
+                    const map = { unlit: 0, lambert: 1, phong: 2, 'blinn-phong': 3 };
+                    dem._setShadingUniform('shadingModel', map[value] ?? 0);
+                    break;
+                }
+                case 'diffuse_intensity':
+                    if (dem) dem._setShadingUniform('uDiffuseIntensity', value);
+                    break;
+                case 'ambient':
+                    if (dem) dem._setShadingUniform('uAmbient', value);
                     break;
                 case 'wms_style':
                     renderer.setStyle(value);

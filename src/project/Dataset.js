@@ -1149,6 +1149,7 @@ export class Dataset {
                 }));
                 const timeVals = wm.dimensions?.time?.values || [];
                 const elevVals = wm.dimensions?.elevation?.values || [];
+                const isDraped = !!wm.drapeOnTerrain;
                 const schema = [
                     ...Dataset.elevationEntries(),
                     {
@@ -1162,6 +1163,48 @@ export class Dataset {
                         default: 0.85,
                     },
                 ];
+                // Draped WMS overlays reuse the DEM mesh so the user can
+                // control shading on the host surface.
+                if (isDraped) {
+                    schema.push(
+                        {
+                            id: 'shading_model',
+                            label: 'Shading',
+                            type: 'dropdown',
+                            group: 'Rendering',
+                            valueKey: 'wmsMetadata.shadingModel',
+                            options: {
+                                choices: [
+                                    { value: 'unlit', label: 'Unlit' },
+                                    { value: 'lambert', label: 'Lambert' },
+                                    { value: 'blinn-phong', label: 'Blinn-Phong' },
+                                ],
+                            },
+                            lockable: false,
+                            default: 'unlit',
+                        },
+                        {
+                            id: 'diffuse_intensity',
+                            label: 'Diffuse',
+                            type: 'slider',
+                            group: 'Rendering',
+                            valueKey: 'wmsMetadata.diffuseIntensity',
+                            options: { min: 0, max: 1.5, step: 0.01 },
+                            lockable: true,
+                            default: 0.85,
+                        },
+                        {
+                            id: 'ambient',
+                            label: 'Ambient',
+                            type: 'slider',
+                            group: 'Rendering',
+                            valueKey: 'wmsMetadata.ambient',
+                            options: { min: 0, max: 1, step: 0.01 },
+                            lockable: true,
+                            default: 0.25,
+                        }
+                    );
+                }
                 if (styleChoices.length > 0) {
                     schema.push({
                         id: 'wms_style',

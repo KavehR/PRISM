@@ -1809,9 +1809,10 @@ export class DEMTileRenderer extends BaseRenderer {
                     color = texture2D(rampTexture, vec2(fragElev, 0.5));
                 }
 
-                // Lighting — 0=unlit skips entirely. Also skipped when
-                // overlay is active (overlay carries its own baked shading).
-                if (shadingModel > 0 && overlayColor.a <= 0.01) {
+                // Lighting — 0=unlit skips entirely. When overlay is active,
+                // user can still opt into DEM terrain lighting via the
+                // shading dropdown in the WMS overlay's Visualization Controls.
+                if (shadingModel > 0) {
                     vec3 N = normalize(vNormal);
                     vec3 localLight = dirFromAzEl(uLightAzimuth, uLightElevation);
                     vec3 L = normalize(mat3(modelViewMatrix) * localLight);
@@ -2182,8 +2183,8 @@ export class DEMTileRenderer extends BaseRenderer {
                     color = texture(rampTexture, vec2(fragElev, 0.5));
                 }
 
-                // Lighting — skipped when overlay active (overlay has baked shading).
-                if (shadingModel > 0 && overlayColor.a <= 0.01) {
+                // Lighting — user-controlled via shading dropdown.
+                if (shadingModel > 0) {
                     vec3 N = normalize(vNormal);
                     vec3 localLight = dirFromAzEl(uLightAzimuth, uLightElevation);
                     vec3 L = normalize(mat3(modelViewMatrix) * localLight);
