@@ -736,10 +736,11 @@ export class WMSOverlayRenderer {
         const latRange = vpBounds.north - vpBounds.south;
         if (lonRange <= 0 || latRange <= 0) return;
 
-        // Canvas is ALWAYS SQUARE — same as the DEM PlaneGeometry which is
-        // planeSize × planeSize. The mesh scaling (scaleX × scaleZ) handles
-        // the geographic aspect ratio at render time. A non-square canvas
-        // would misalign with the DEM's vUv 0..1 square coordinate space.
+        // Canvas is ALWAYS SQUARE — same as the DEM PlaneGeometry. Both
+        // axes span `lonRange` degrees (the DEM's square mosaic convention).
+        // Latitude data occupies the center band; top/bottom are empty.
+        const latCenter = (vpBounds.north + vpBounds.south) / 2;
+        const canvasLatMin = latCenter - lonRange / 2;
         const cw = TILE_CANVAS_SIZE;
         const ch = TILE_CANVAS_SIZE;
         if (!this._tileCanvas || this._tileCanvas.width !== cw || this._tileCanvas.height !== ch) {
@@ -758,18 +759,24 @@ export class WMSOverlayRenderer {
             if (!img) continue;
 
             // Map tile bbox → canvas pixel rect with integer snapping.
-            // Canvas Y=0 is SOUTH (matching DEM DataTexture flipY=false
-            // convention where row 0 = UV v=0 = south). The CanvasTexture
-            // is also set to flipY=false below so no GPU flip occurs.
+            //
+            // The DEM tile pyramid uses a SQUARE mosaic where both axes
+            // span `lonRange` degrees (360° × 360° at full world). The
+            // actual latitude data (180°) occupies only the center band.
+            // We must place WMS tiles in the same band so overlay UV
+            // coordinates match the DEM displacement texture's vUv.
+            //
+            // Canvas Y=0 is SOUTH (flipY=false on the CanvasTexture).
             const tx0 = Math.round(((tile.bbox.west - vpBounds.west) / lonRange) * cw);
             const tx1 = Math.round(((tile.bbox.east - vpBounds.west) / lonRange) * cw);
-            const ty0 = Math.round(((tile.bbox.north - vpBounds.south) / latRange) * ch);
-            const ty1 = Math.round(((tile.bbox.south - vpBounds.south) / latRange) * ch);
 
-            // WMS tiles have north at the top (standard), but our canvas has
-            // south at y=0. Flip the tile vertically during draw.
+            // Y uses lonRange as divisor (not latRange), centered on latCenter.
+            const ty0 = Math.round(((tile.bbox.north - canvasLatMin) / lonRange) * ch);
+            const ty1 = Math.round(((tile.bbox.south - canvasLatMin) / lonRange) * ch);
+
+            // WMS tiles have north at the top, canvas has south at y=0. Flip.
             const dw = tx1 - tx0;
-            const dh = ty0 - ty1; // ty0 > ty1 because north is higher
+            const dh = ty0 - ty1;
             ctx.save();
             ctx.translate(tx0, ty0);
             ctx.scale(1, -1);
