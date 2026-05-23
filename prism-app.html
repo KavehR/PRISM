@@ -4059,10 +4059,7 @@
                     opacity: Number.isFinite(dataset.visualization?.opacity) ? dataset.visualization.opacity : 0.85,
                     projection: APP.currentProjection || 'planar',
                     tileMode: !!wm.tileMode,
-                    // Drape mode: hide the renderer's own mesh — the DEM
-                    // shader handles rendering via the overlay texture.
-                    // Independent mode: flat plane at Y=0 (sea level).
-                    yPosition: drape ? 0 : 0,
+                    yPosition: 0,
                     // CMEMS-imported overlays carry `dataSource.authContext`
                     // so the renderer's GetMap fetch attaches HTTP Basic
                     // auth via `credentialManager`. Anonymous WMS layers
@@ -4070,15 +4067,21 @@
                     authContext: dataset.dataSource?.authContext || null,
                 });
                 if (drape) {
-                    // In drape mode, the WMS renderer's own mesh is hidden;
-                    // its composite canvas is pushed to the DEM shader as
-                    // an overlay texture via onTileComposite callback.
+                    // Drape mode: NO extra geometry. The WMS renderer is
+                    // purely a tile-fetcher + compositor. Its canvas texture
+                    // is pushed to the GEBCO DEM shader, which uses it as
+                    // a color source INSTEAD of the gradient ramp. The DEM
+                    // mesh (with its displacement) is the only geometry.
                     renderer.planarMesh.visible = false;
                     renderer.sphereMesh.visible = false;
+                    // Remove the meshes from the scene entirely — they're
+                    // never used in drape mode, avoiding z-fighting.
+                    APP.scene.remove(renderer.planarMesh);
+                    APP.scene.remove(renderer.sphereMesh);
                     const dem = APP.demRendererGEBCO || APP.demRendererVGG;
                     if (dem) {
                         renderer.onTileComposite = (canvasTex) => {
-                            dem.setOverlayTexture(canvasTex, dataset.visualization?.opacity ?? 0.85);
+                            dem.setOverlayTexture(canvasTex, 1.0);
                         };
                     }
                 }

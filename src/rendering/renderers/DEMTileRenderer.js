@@ -1865,10 +1865,14 @@ export class DEMTileRenderer extends BaseRenderer {
                     color.rgb = mix(color.rgb, contourColor, contourMask * contourOpacity);
                 }
 
-                // WMS overlay drape: blend overlay texture on top of gradient color.
+                // WMS overlay drape: when active, the overlay texture REPLACES
+                // the gradient color entirely (not blended). Where the overlay
+                // is transparent (alpha < 0.01), the gradient shows through.
                 if (overlayOpacity > 0.0) {
                     vec4 ov = texture2D(overlayTexture, vUv);
-                    color.rgb = mix(color.rgb, ov.rgb, overlayOpacity * ov.a);
+                    if (ov.a > 0.01) {
+                        color = vec4(ov.rgb, 1.0);
+                    }
                 }
 
                 gl_FragColor = vec4(color.rgb, color.a * opacity);
@@ -2232,10 +2236,12 @@ export class DEMTileRenderer extends BaseRenderer {
                     color.rgb = mix(color.rgb, contourColor, contourMask * contourOpacity);
                 }
 
-                // WMS overlay drape
+                // WMS overlay drape: replace gradient color entirely.
                 if (overlayOpacity > 0.0) {
                     vec4 ov = texture(overlayTexture, vUv);
-                    color.rgb = mix(color.rgb, ov.rgb, overlayOpacity * ov.a);
+                    if (ov.a > 0.01) {
+                        color = vec4(ov.rgb, 1.0);
+                    }
                 }
 
                 fragColor = vec4(color.rgb, color.a * opacity);
