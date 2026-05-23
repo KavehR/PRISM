@@ -51,7 +51,7 @@ const TARGET_PIXELS = 512;
 
 // Tile mode constants — tiled fetching for viewport-tracking WMS layers.
 const TILE_SIZE_PX = 256;
-const TILE_CANVAS_SIZE = 1024; // composite canvas resolution
+const TILE_CANVAS_SIZE = 2048; // composite canvas resolution (higher = sharper)
 const TILE_MAX_ZOOM = 10;
 const TILE_MIN_ZOOM = 0;
 const TILE_MAX_CACHE = 256; // evict oldest beyond this
@@ -595,9 +595,10 @@ export class WMSOverlayRenderer {
      */
     _tileZoom(lonRange) {
         if (lonRange <= 0) return TILE_MIN_ZOOM;
-        // Pick the zoom where each tile covers roughly the viewport/4 in lon
-        // so we get ~4 tiles across → crisp without too many fetches.
-        const z = Math.round(Math.log2(360 / lonRange) + 1);
+        // Pick the zoom where each tile covers roughly viewport/8..viewport/16
+        // in longitude. +3 makes tiles ~8× denser than one-tile-per-viewport,
+        // giving sharp 256px tiles composited into the 2048px canvas.
+        const z = Math.round(Math.log2(360 / lonRange) + 3);
         return Math.max(TILE_MIN_ZOOM, Math.min(TILE_MAX_ZOOM, z));
     }
 
@@ -663,9 +664,19 @@ export class WMSOverlayRenderer {
         const tiles = this._tilesForBounds(z, clip.west, clip.east, clip.south, clip.north);
         if (tiles.length === 0) return;
 
+        // Composite bounds: use the FULL viewport extent (not just the clip)
+        // so the canvas UV space matches the DEM mesh's vUv 0..1 mapping.
+        // Tiles outside the layer bbox stay transparent.
+        const compositeBounds = {
+            west: vp.lonMin,
+            east: vp.lonMax,
+            south: vp.latMin,
+            north: vp.latMax,
+        };
+
         // Immediate composite of whatever is already cached — provides
         // instant visual feedback during pan (no blank flash).
-        this._compositeTiles(tiles, clip);
+        this._compositeTiles(tiles, compositeBounds);
 
         // Determine which tiles need fetching.
         const needed = tiles.filter((t) => {
@@ -698,7 +709,7 @@ export class WMSOverlayRenderer {
                     this._tileCache.set(key, img);
                     this._evictTileCache();
                     // Re-composite with the new tile.
-                    this._compositeTiles(tiles, clip);
+                    this._compositeTiles(tiles, compositeBounds);
                 } catch (err) {
                     if (err?.name === 'AbortError') return;
                     log.warn(`WMS tile fetch failed (${key}): ${err?.message || err}`);
@@ -720,21 +731,24 @@ export class WMSOverlayRenderer {
      * Tiles not yet cached are left transparent (the canvas is cleared each time).
      * @private
      */
-    _compositeTiles(tiles, clipBBox) {
-        if (!this._tileCanvas) {
+    _compositeTiles(tiles, vpBounds) {
+        const lonRange = vpBounds.east - vpBounds.west;
+        const latRange = vpBounds.north - vpBounds.south;
+        if (lonRange <= 0 || latRange <= 0) return;
+
+        // Size the canvas to match the viewport aspect ratio so tiles map
+        // with integer pixel alignment (eliminates sub-pixel seams).
+        const aspect = lonRange / latRange;
+        const cw = TILE_CANVAS_SIZE;
+        const ch = Math.round(TILE_CANVAS_SIZE / aspect);
+        if (!this._tileCanvas || this._tileCanvas.width !== cw || this._tileCanvas.height !== ch) {
             this._tileCanvas = document.createElement('canvas');
-            this._tileCanvas.width = TILE_CANVAS_SIZE;
-            this._tileCanvas.height = TILE_CANVAS_SIZE;
+            this._tileCanvas.width = cw;
+            this._tileCanvas.height = ch;
             this._tileCtx = this._tileCanvas.getContext('2d');
         }
         const ctx = this._tileCtx;
-        const cw = TILE_CANVAS_SIZE;
-        const ch = TILE_CANVAS_SIZE;
         ctx.clearRect(0, 0, cw, ch);
-
-        const lonRange = clipBBox.east - clipBBox.west;
-        const latRange = clipBBox.north - clipBBox.south;
-        if (lonRange <= 0 || latRange <= 0) return;
 
         let drawn = 0;
         for (const tile of tiles) {
@@ -742,12 +756,12 @@ export class WMSOverlayRenderer {
             const img = this._tileCache.get(key);
             if (!img) continue;
 
-            // Map tile bbox → canvas pixel rect.
-            const tx0 = ((tile.bbox.west - clipBBox.west) / lonRange) * cw;
-            const tx1 = ((tile.bbox.east - clipBBox.west) / lonRange) * cw;
+            // Map tile bbox → canvas pixel rect with integer snapping.
+            const tx0 = Math.round(((tile.bbox.west - vpBounds.west) / lonRange) * cw);
+            const tx1 = Math.round(((tile.bbox.east - vpBounds.west) / lonRange) * cw);
             // Canvas Y=0 is top = north.
-            const ty0 = ((clipBBox.north - tile.bbox.north) / latRange) * ch;
-            const ty1 = ((clipBBox.north - tile.bbox.south) / latRange) * ch;
+            const ty0 = Math.round(((vpBounds.north - tile.bbox.north) / latRange) * ch);
+            const ty1 = Math.round(((vpBounds.north - tile.bbox.south) / latRange) * ch);
 
             ctx.drawImage(img, tx0, ty0, tx1 - tx0, ty1 - ty0);
             drawn++;

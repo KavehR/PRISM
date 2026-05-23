@@ -512,7 +512,43 @@ export class DatasetEventRouter {
         const wmsRenderer = APP._wmsOverlays?.get(datasetId);
         if (wmsRenderer) {
             wmsRenderer.setVisible(visible);
+            // Drape mode: toggle DEM overlay texture based on WMS visibility.
+            if (wmsRenderer.onTileComposite) {
+                const dem = APP.demRendererGEBCO || APP.demRendererVGG;
+                if (dem) {
+                    if (visible) {
+                        // Re-push the current composite to the DEM shader.
+                        wmsRenderer.forceRefresh();
+                    } else {
+                        // Clear overlay so DEM shows its own gradient colors.
+                        dem.setOverlayTexture(null);
+                    }
+                }
+            }
             log.info(`WMS overlay visibility changed (${datasetId}):`, visible);
+        }
+
+        // GEBCO/DEM visibility change: if a drape-mode WMS overlay is active
+        // and visible, we need to show/hide its own mesh depending on whether
+        // the DEM is visible (drape on DEM mesh vs flat fallback).
+        const pm = APP.projectManager;
+        if (datasetId === pm?.gebcoDatasetId || datasetId === pm?.vggDatasetId) {
+            for (const [, wr] of APP._wmsOverlays || []) {
+                if (!wr.onTileComposite || !wr._datasetVisible) continue;
+                if (visible) {
+                    // DEM is now visible: hide WMS own mesh, drape via DEM overlay.
+                    wr.planarMesh.visible = false;
+                    wr.sphereMesh.visible = false;
+                    wr.forceRefresh();
+                } else {
+                    // DEM hidden: show WMS on its own flat mesh.
+                    const dem = APP.demRendererGEBCO || APP.demRendererVGG;
+                    if (dem) dem.setOverlayTexture(null);
+                    wr.planarMesh.visible = wr.projection === 'planar';
+                    wr.sphereMesh.visible = wr.projection === 'spherical';
+                    wr.forceRefresh();
+                }
+            }
         }
 
         // WFS vectors
