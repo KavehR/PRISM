@@ -409,10 +409,10 @@ export class WMSOverlayRenderer {
         // On zoom transition, skip the immediate composite — the old texture
         // slides with the DEM mesh and looks better than a partial LOD swap.
         // Tiles fetch in background; composites fire as tiles arrive.
+        // _compositeTiles sets _lastCompositedZoom internally when drawn > 0.
         const zoomChanged = this._lastCompositedZoom !== undefined && this._lastCompositedZoom !== z;
         if (!zoomChanged) {
             this._compositeTiles(tiles, bounds);
-            this._lastCompositedZoom = z;
         }
 
         // Fetch missing tiles in background.
@@ -767,10 +767,10 @@ export class WMSOverlayRenderer {
         // STEP 1 — IMMEDIATE COMPOSITE: only on PAN (same zoom level).
         // On zoom transitions, skip — the old texture slides with the DEM
         // mesh and looks better than a mostly-LOD composite that flips back.
+        // _compositeTiles sets _lastCompositedZoom internally when drawn > 0.
         const zoomChanged = this._lastCompositedZoom !== undefined && this._lastCompositedZoom !== z;
         if (!zoomChanged) {
             this._compositeTiles(tiles, compositeBounds);
-            this._lastCompositedZoom = z;
         }
 
         // STEP 2 — FETCH immediately (no second 500ms delay). The settle
@@ -877,16 +877,6 @@ export class WMSOverlayRenderer {
      * @private
      */
     _scheduleComposite(tiles, compositeBounds) {
-        // Drape mode: hold off until ≥50% of tiles are cached so the
-        // overlay doesn't flash a partial LOD composite over the DEM.
-        // The final composite in _fetchMissingTiles always fires regardless.
-        if (this.isDrapeMode && tiles.length > 0) {
-            let cached = 0;
-            for (const t of tiles) {
-                if (this._tileCache.has(this._tileKey(t.z, t.x, t.y))) cached++;
-            }
-            if (cached / tiles.length < 0.5) return;
-        }
         clearTimeout(this._compositeDebounce);
         this._compositeDebounce = setTimeout(() => {
             this._compositeTiles(tiles, compositeBounds);
@@ -917,11 +907,10 @@ export class WMSOverlayRenderer {
             this._tileCtx = this._tileCanvas.getContext('2d');
         }
         const ctx = this._tileCtx;
-        // Clear to opaque black. Since compositing only fires on settle
-        // (500ms after last viewport change), this doesn't cause mid-pan
-        // flicker. Missing tiles show as black until fetched.
-        ctx.fillStyle = '#000000';
-        ctx.fillRect(0, 0, cw, ch);
+        // Clear to TRANSPARENT — the DEM shader checks overlay alpha and
+        // falls through to gradient color for alpha < 0.01. Missing tiles
+        // show as gradient (not black) until fetched.
+        ctx.clearRect(0, 0, cw, ch);
 
         let drawn = 0;
         for (const tile of tiles) {
