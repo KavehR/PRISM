@@ -40,7 +40,12 @@ const DEFAULT_Y_SLOT = 0.255;
 const WMS_SPHERE_R = 1.006;
 const DEG_TO_RAD = Math.PI / 180;
 
-// Debounce interval for GetMap re-issue on viewport change.
+// Tile fetch settle delay — matches GEBCO's 500ms throttle. Tile fetching
+// only fires after the viewport stops changing (pan key released). During
+// continuous pan, only re-composite from the tile cache (instant, no fetch).
+const TILE_FETCH_SETTLE_MS = 500;
+
+// Debounce interval for GetMap re-issue on viewport change (non-tile mode).
 const REFRESH_DEBOUNCE_MS = 300;
 
 // Clamp pixel resolution — small enough to avoid GPU upload thrash on
@@ -333,13 +338,19 @@ export class WMSOverlayRenderer {
         this.planarMesh.scale.set(spanX * vp.scaleX, spanY * vp.scaleZ, 1);
     }
 
-    /** Debounce viewport-triggered refreshes so pan/zoom fires one GetMap, not dozens. */
+    /**
+     * Schedule a refresh. In tile mode, this is a 500ms settle timer
+     * (matching GEBCO's throttle). During continuous pan, the overlay
+     * texture is NOT updated — it slides with the DEM mesh via
+     * getOffsetDelta(). Only on settle do we re-composite + fetch.
+     */
     _scheduleRefresh() {
         if (this._refreshTimer) clearTimeout(this._refreshTimer);
+        const delay = this.tileMode ? TILE_FETCH_SETTLE_MS : REFRESH_DEBOUNCE_MS;
         this._refreshTimer = setTimeout(() => {
             this._refreshTimer = null;
             void this._refresh();
-        }, REFRESH_DEBOUNCE_MS);
+        }, delay);
     }
 
     /** Force an immediate refresh (used by style/time/elevation changes). */
@@ -645,11 +656,16 @@ export class WMSOverlayRenderer {
     }
 
     /**
-     * Tiled refresh — core of the viewport-tracking tile cache.
-     * 1. Compute zoom level + visible tiles
-     * 2. Composite cached tiles immediately (no flicker)
-     * 3. Fetch missing tiles in parallel
-     * 4. Re-composite as each tile arrives
+     * Tiled refresh — mirrors GEBCO's tile streaming policy:
+     *
+     *   1. IMMEDIATE: re-composite from tile cache (no fetch, no flicker).
+     *      Runs on every viewport change — tiles "stick" to the displacement.
+     *
+     *   2. SETTLE: after 500ms of no viewport changes, fetch missing edge
+     *      tiles. In-flight fetches are NEVER aborted by pan — only by zoom
+     *      level change. Each tile caches permanently and incrementally
+     *      updates the composite as it arrives.
+     *
      * @private
      */
     async _refreshTiled() {
@@ -658,21 +674,29 @@ export class WMSOverlayRenderer {
         if (!clip) return;
 
         const lonRange = clip.east - clip.west;
-        const latRange = clip.north - clip.south;
-        if (lonRange <= 0 || latRange <= 0) return;
+        if (lonRange <= 0) return;
 
         const z =
             this._userZoom != null
                 ? Math.max(TILE_MIN_ZOOM, Math.min(TILE_MAX_ZOOM, this._userZoom))
                 : this._tileZoom(lonRange);
+
+        // Zoom level change: abort in-flight fetches (old zoom tiles are
+        // useless at the new level). Pan does NOT abort.
+        if (this._lastTileZoom !== undefined && this._lastTileZoom !== z) {
+            if (this._tileAbort) {
+                try {
+                    this._tileAbort.abort();
+                } catch {}
+                this._tileAbort = null;
+            }
+        }
+        this._lastTileZoom = z;
+
         const tiles = this._tilesForBounds(z, clip.west, clip.east, clip.south, clip.north);
         if (tiles.length === 0) return;
 
-        // Composite bounds: must match the DEM snapshot's geographic coverage
-        // exactly, not the viewport bounds. The DEM texture covers
-        // (planeSize/mosaicSize × 360) degrees centered on the stable center.
-        // When a drape host provides its coverage, use it; otherwise fall
-        // back to the viewport bounds (independent overlay mode).
+        // Composite bounds from the DEM's actual geographic coverage.
         const compositeBounds = this._drapeGeoBounds || {
             west: vp.lonMin,
             east: vp.lonMax,
@@ -680,42 +704,78 @@ export class WMSOverlayRenderer {
             north: vp.latMax,
         };
 
-        // Immediate composite of whatever is already cached — provides
-        // instant visual feedback during pan (no blank flash).
+        // STEP 1 — IMMEDIATE: re-composite from cache. Tiles that are
+        // already cached appear instantly; missing tiles stay as the
+        // previous content (no black flash).
         this._compositeTiles(tiles, compositeBounds);
 
-        // Determine which tiles need fetching.
+        // STEP 2 — SETTLE: schedule tile fetching after 500ms of no
+        // viewport changes (same as GEBCO's throttle). This prevents
+        // fetch-abort-refetch cycles during continuous panning.
+        clearTimeout(this._tileFetchTimer);
+        this._tileFetchTimer = setTimeout(() => {
+            this._fetchMissingTiles(z, tiles, compositeBounds);
+        }, TILE_FETCH_SETTLE_MS);
+    }
+
+    /**
+     * Fetch tiles that aren't in the cache. Called after the 500ms settle.
+     * In-flight fetches from previous calls are NOT aborted (they'll cache
+     * and be composited on next refresh). Only zoom changes abort.
+     * @private
+     */
+    async _fetchMissingTiles(z, tiles, compositeBounds) {
         const needed = tiles.filter((t) => {
             const key = this._tileKey(t.z, t.x, t.y);
             return !this._tileCache.has(key) && !this._tilePending.has(key);
         });
         if (needed.length === 0) return;
 
-        // Abort previous tile batch.
-        if (this._tileAbort) {
-            try {
-                this._tileAbort.abort();
-            } catch {}
+        // Reuse the existing AbortController (don't create a new one on
+        // every settle — pan doesn't abort). Only create if null.
+        if (!this._tileAbort) {
+            this._tileAbort = new AbortController();
         }
-        const ctrl = new AbortController();
-        this._tileAbort = ctrl;
+        const signal = this._tileAbort.signal;
 
-        // Fetch missing tiles with concurrency limit.
         const queue = needed.slice();
         const fetchWorker = async () => {
-            while (queue.length > 0 && !ctrl.signal.aborted) {
+            while (queue.length > 0 && !signal.aborted) {
                 const tile = queue.shift();
                 const key = this._tileKey(tile.z, tile.x, tile.y);
+                if (this._tileCache.has(key)) continue; // raced by another worker
                 this._tilePending.add(key);
                 try {
                     const url = this._buildGetMapUrl(tile.bbox, TILE_SIZE_PX, TILE_SIZE_PX);
                     if (!url) continue;
-                    const img = await this._loadImage(url, ctrl.signal);
-                    if (ctrl.signal.aborted) return;
+                    const img = await this._loadImage(url, signal);
+                    if (signal.aborted) return;
                     this._tileCache.set(key, img);
                     this._evictTileCache();
-                    // Re-composite with the new tile.
-                    this._compositeTiles(tiles, compositeBounds);
+                    // Incremental composite — add the new tile without clearing.
+                    this._compositeTiles(
+                        this._tilesForBounds(
+                            z,
+                            this._vp.lonMin > this.bbox.west
+                                ? Math.max(this.bbox.west, this._vp.lonMin)
+                                : this.bbox.west,
+                            this._vp.lonMax < this.bbox.east
+                                ? Math.min(this.bbox.east, this._vp.lonMax)
+                                : this.bbox.east,
+                            this._vp.latMin > this.bbox.south
+                                ? Math.max(this.bbox.south, this._vp.latMin)
+                                : this.bbox.south,
+                            this._vp.latMax < this.bbox.north
+                                ? Math.min(this.bbox.north, this._vp.latMax)
+                                : this.bbox.north
+                        ),
+                        this._drapeGeoBounds || {
+                            west: this._vp.lonMin,
+                            east: this._vp.lonMax,
+                            south: this._vp.latMin,
+                            north: this._vp.latMax,
+                        }
+                    );
                 } catch (err) {
                     if (err?.name === 'AbortError') return;
                     log.warn(`WMS tile fetch failed (${key}): ${err?.message || err}`);
@@ -756,8 +816,9 @@ export class WMSOverlayRenderer {
             this._tileCtx = this._tileCanvas.getContext('2d');
         }
         const ctx = this._tileCtx;
-        // Fill with opaque black instead of transparent. This prevents the
-        // DEM gradient from bleeding through where tiles haven't loaded yet.
+        // Clear to opaque black. Since compositing only fires on settle
+        // (500ms after last viewport change), this doesn't cause mid-pan
+        // flicker. Missing tiles show as black until fetched.
         ctx.fillStyle = '#000000';
         ctx.fillRect(0, 0, cw, ch);
 
@@ -874,6 +935,10 @@ export class WMSOverlayRenderer {
         if (this._refreshTimer) {
             clearTimeout(this._refreshTimer);
             this._refreshTimer = null;
+        }
+        if (this._tileFetchTimer) {
+            clearTimeout(this._tileFetchTimer);
+            this._tileFetchTimer = null;
         }
         if (this._abortController) {
             try {

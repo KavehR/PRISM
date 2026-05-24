@@ -314,9 +314,6 @@ export function createWmsBridge(app, datasetId) {
                 case 'ambient':
                     if (dem) dem._setShadingUniform('uAmbient', value);
                     break;
-                case 'wms_data_resolution':
-                    renderer.setDataResolution(value === 'auto' ? null : parseInt(value, 10));
-                    break;
                 case 'wms_style':
                     renderer.setStyle(value);
                     break;

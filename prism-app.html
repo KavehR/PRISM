@@ -2569,6 +2569,12 @@
                 };
                 setZoom(APP.demRendererGEBCO, value);
                 setZoom(APP.demRendererVGG, value);
+                // Sync WMS overlay tile zoom with the global Data Resolution.
+                if (APP._wmsOverlays) {
+                    for (const wr of APP._wmsOverlays.values()) {
+                        wr.setDataResolution(value === 'auto' ? null : parseInt(value));
+                    }
+                }
                 if (APP.updateDEMTrackingPosition) APP.updateDEMTrackingPosition();
             });
 

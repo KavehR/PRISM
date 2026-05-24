@@ -1150,23 +1150,8 @@ export class Dataset {
                 const timeVals = wm.dimensions?.time?.values || [];
                 const elevVals = wm.dimensions?.elevation?.values || [];
                 const isDraped = !!wm.drapeOnTerrain;
-                const zoomChoices = [{ value: 'auto', label: 'Auto (follow viewport)' }];
-                for (let z = 0; z <= 10; z++) {
-                    const tiles = Math.pow(2, z);
-                    zoomChoices.push({ value: String(z), label: `Level ${z} (${tiles} tiles)` });
-                }
                 const schema = [
                     ...Dataset.elevationEntries(),
-                    {
-                        id: 'wms_data_resolution',
-                        label: 'Data Resolution',
-                        type: 'dropdown',
-                        group: 'Projection',
-                        valueKey: 'wmsMetadata.dataResolution',
-                        options: { choices: zoomChoices },
-                        lockable: false,
-                        default: 'auto',
-                    },
                     {
                         id: 'opacity',
                         label: 'Opacity',
