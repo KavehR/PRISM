@@ -2254,23 +2254,26 @@
             for (const renderer of APP._wmsOverlays.values()) {
                 renderer.setViewport(vp.scaleX, vp.scaleZ, vp.lonMin, vp.lonMax, vp.latMin, vp.latMax);
                 // Drape mode: sync composite bounds with the DEM's actual
-                // geographic coverage so tiles align with the displacement.
-                if (renderer.onTileComposite) {
-                    const dem = APP.demRendererGEBCO || APP.demRendererVGG;
-                    if (dem?.metadata && dem.planeMesh) {
-                        const stableCenter = viewportManager.getStableGeoCenter();
-                        const scaleZoom = dem._renderedZoom ?? dem.zoom;
-                        const mosaicSize = dem.tileSize * Math.pow(2, scaleZoom);
+                // Live getter for DEM geographic coverage. Called at
+                // composite time (not cached) so it always reflects the
+                // DEM's actual _renderedZoom + planeSize + center.
+                if (renderer.onTileComposite && !renderer._getDrapeGeoBounds) {
+                    renderer._getDrapeGeoBounds = () => {
+                        const dem = APP.demRendererGEBCO || APP.demRendererVGG;
+                        if (!dem?.metadata || !dem.planeMesh) return null;
+                        const center = viewportManager.getStableGeoCenter();
+                        const rz = dem._renderedZoom ?? dem.zoom;
+                        const ms = dem.tileSize * Math.pow(2, rz);
                         const ar = dem.metadata.width / dem.metadata.height;
-                        const lonCov = (dem.planeSize / mosaicSize) * 360;
-                        const latCov = (dem.planeSize / mosaicSize) * 180 * ar;
-                        renderer._drapeGeoBounds = {
-                            west: stableCenter.lon - lonCov / 2,
-                            east: stableCenter.lon + lonCov / 2,
-                            south: stableCenter.lat - latCov / 2,
-                            north: stableCenter.lat + latCov / 2,
+                        const lonCov = (dem.planeSize / ms) * 360;
+                        const latCov = (dem.planeSize / ms) * 180 * ar;
+                        return {
+                            west: center.lon - lonCov / 2,
+                            east: center.lon + lonCov / 2,
+                            south: center.lat - latCov / 2,
+                            north: center.lat + latCov / 2,
                         };
-                    }
+                    };
                 }
             }
         };

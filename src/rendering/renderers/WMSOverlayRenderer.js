@@ -696,13 +696,18 @@ export class WMSOverlayRenderer {
         const tiles = this._tilesForBounds(z, clip.west, clip.east, clip.south, clip.north);
         if (tiles.length === 0) return;
 
-        // Composite bounds from the DEM's actual geographic coverage.
-        const compositeBounds = this._drapeGeoBounds || {
-            west: vp.lonMin,
-            east: vp.lonMax,
-            south: vp.latMin,
-            north: vp.latMax,
-        };
+        // Composite bounds: read LIVE from the DEM's current state
+        // (not the cached _drapeGeoBounds which may be stale by 350ms
+        // after a zoom — the DEM re-renders at 150ms but the WMS
+        // settles at 500ms). The getter uses _renderedZoom so the
+        // overlay matches the DEM's actually-displayed coverage.
+        const compositeBounds = (this._getDrapeGeoBounds && this._getDrapeGeoBounds()) ||
+            this._drapeGeoBounds || {
+                west: vp.lonMin,
+                east: vp.lonMax,
+                south: vp.latMin,
+                north: vp.latMax,
+            };
 
         // STEP 1 — IMMEDIATE COMPOSITE: only on PAN (same zoom level).
         // On zoom transitions, skip — the old texture slides with the DEM
@@ -730,15 +735,28 @@ export class WMSOverlayRenderer {
      * @private
      */
     async _fetchMissingTiles(z, tiles, compositeBounds, gen) {
+        // Cancel any previous fetch batch — only one batch runs at a time.
+        // Old-generation tiles already cached remain available as LOD parents.
+        if (this._tileAbort) {
+            try {
+                this._tileAbort.abort();
+            } catch {}
+        }
+        this._tileAbort = new AbortController();
+
         const needed = tiles.filter((t) => {
             const key = this._tileKey(t.z, t.x, t.y);
             return !this._tileCache.has(key) && !this._tilePending.has(key);
         });
-        if (needed.length === 0) return;
-
-        if (!this._tileAbort) {
-            this._tileAbort = new AbortController();
+        if (needed.length === 0) {
+            // All tiles cached — composite immediately for the final state.
+            if (gen === this._compositeGen) {
+                this._compositeTiles(tiles, compositeBounds);
+                this._lastCompositedZoom = z;
+            }
+            return;
         }
+
         const signal = this._tileAbort.signal;
 
         const queue = needed.slice();
@@ -775,6 +793,26 @@ export class WMSOverlayRenderer {
             workers.push(fetchWorker());
         }
         await Promise.all(workers);
+
+        // Final composite after all workers finish — ensures the texture
+        // reflects the complete tile set (the 50ms debounce may have
+        // skipped the very last tile).
+        if (gen === this._compositeGen && !signal.aborted) {
+            // Re-read live bounds for the final composite.
+            const finalBounds = (this._getDrapeGeoBounds && this._getDrapeGeoBounds()) || compositeBounds;
+            const finalClip = _clipBBox(this.bbox, this._vp.lonMin, this._vp.lonMax, this._vp.latMin, this._vp.latMax);
+            if (finalClip) {
+                const finalTiles = this._tilesForBounds(
+                    z,
+                    finalClip.west,
+                    finalClip.east,
+                    finalClip.south,
+                    finalClip.north
+                );
+                this._compositeTiles(finalTiles, finalBounds);
+                this._lastCompositedZoom = z;
+            }
+        }
     }
 
     /**
