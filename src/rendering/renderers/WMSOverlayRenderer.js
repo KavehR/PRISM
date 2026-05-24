@@ -59,7 +59,7 @@ const TILE_SIZE_PX = 256;
 const TILE_CANVAS_SIZE = 2048; // composite canvas resolution (higher = sharper)
 const TILE_MAX_ZOOM = 10;
 const TILE_MIN_ZOOM = 0;
-const TILE_MAX_CACHE = 256; // evict oldest beyond this
+const TILE_MAX_CACHE = 1024; // covers ~4 full zoom levels
 const TILE_CONCURRENCY = 4; // parallel GetMap fetches
 
 const DEFAULT_TRANSPARENT_PIXEL =
@@ -681,15 +681,12 @@ export class WMSOverlayRenderer {
                 ? Math.max(TILE_MIN_ZOOM, Math.min(TILE_MAX_ZOOM, this._userZoom))
                 : this._tileZoom(lonRange);
 
-        // Zoom level change: abort in-flight fetches (old zoom tiles are
-        // useless at the new level). Pan does NOT abort.
+        // Track zoom changes. In-flight fetches at old zoom levels are
+        // NOT aborted — they'll cache and serve as LOD fallback parents
+        // for the new zoom. Only create a fresh AbortController so the
+        // new batch has its own signal.
         if (this._lastTileZoom !== undefined && this._lastTileZoom !== z) {
-            if (this._tileAbort) {
-                try {
-                    this._tileAbort.abort();
-                } catch {}
-                this._tileAbort = null;
-            }
+            this._tileAbort = null; // new signal for new zoom batch
         }
         this._lastTileZoom = z;
 
@@ -825,32 +822,41 @@ export class WMSOverlayRenderer {
         let drawn = 0;
         for (const tile of tiles) {
             const key = this._tileKey(tile.z, tile.x, tile.y);
-            const img = this._tileCache.get(key);
+            let img = this._tileCache.get(key);
+            let srcRect = null; // full tile by default
+
+            if (img) {
+                // LRU touch: move to end of Map iteration order.
+                this._tileCache.delete(key);
+                this._tileCache.set(key, img);
+            } else {
+                // LOD fallback: show a blurry ancestor tile as placeholder
+                // (same pattern as GEBCO's _upsampleParentTile).
+                const ancestor = this._findCachedAncestor(tile.z, tile.x, tile.y, tile.bbox);
+                if (ancestor) {
+                    img = ancestor.img;
+                    srcRect = ancestor;
+                }
+            }
             if (!img) continue;
 
-            // Map tile bbox → canvas pixel rect with integer snapping.
-            //
-            // The DEM tile pyramid uses a SQUARE mosaic where both axes
-            // span `lonRange` degrees (360° × 360° at full world). The
-            // actual latitude data (180°) occupies only the center band.
-            // We must place WMS tiles in the same band so overlay UV
-            // coordinates match the DEM displacement texture's vUv.
-            //
-            // Canvas Y=0 is SOUTH (flipY=false on the CanvasTexture).
+            // Canvas pixel rect — square mosaic convention.
             const tx0 = Math.round(((tile.bbox.west - vpBounds.west) / lonRange) * cw);
             const tx1 = Math.round(((tile.bbox.east - vpBounds.west) / lonRange) * cw);
-
-            // Y uses lonRange as divisor (not latRange), centered on latCenter.
             const ty0 = Math.round(((tile.bbox.north - canvasLatMin) / lonRange) * ch);
             const ty1 = Math.round(((tile.bbox.south - canvasLatMin) / lonRange) * ch);
-
-            // WMS tiles have north at the top, canvas has south at y=0. Flip.
             const dw = tx1 - tx0;
             const dh = ty0 - ty1;
+
             ctx.save();
             ctx.translate(tx0, ty0);
             ctx.scale(1, -1);
-            ctx.drawImage(img, 0, 0, dw, dh);
+            if (srcRect) {
+                // Draw sub-region of the ancestor tile (blurry placeholder).
+                ctx.drawImage(img, srcRect.sx, srcRect.sy, srcRect.sw, srcRect.sh, 0, 0, dw, dh);
+            } else {
+                ctx.drawImage(img, 0, 0, dw, dh);
+            }
             ctx.restore();
             drawn++;
         }
@@ -871,6 +877,49 @@ export class WMSOverlayRenderer {
 
         // Drape callback: push the texture to the DEM shader overlay.
         if (this.onTileComposite) this.onTileComposite(texture);
+    }
+
+    /**
+     * LOD fallback: find a cached ancestor tile for a missing tile.
+     * Walks up the zoom pyramid (z-1, z-2, ...) looking for a cached
+     * parent, grandparent, etc. Returns { img, srcRect } or null.
+     * @private
+     */
+    _findCachedAncestor(z, x, y, tileBbox) {
+        for (let pz = z - 1; pz >= TILE_MIN_ZOOM; pz--) {
+            const pNX = 1 << pz;
+            const pNY = Math.max(1, pNX >> 1);
+            const pTileDegLon = 360 / pNX;
+            const pTileDegLat = 180 / pNY;
+            const px = Math.floor((tileBbox.west + 180) / pTileDegLon);
+            const py = Math.floor((90 - tileBbox.north) / pTileDegLat);
+            if (px < 0 || px >= pNX || py < 0 || py >= pNY) continue;
+            const key = this._tileKey(pz, px, py);
+            const img = this._tileCache.get(key);
+            if (!img) continue;
+            // LRU touch: move to end of Map iteration order.
+            this._tileCache.delete(key);
+            this._tileCache.set(key, img);
+            // Compute the sub-region of the parent image that covers this child.
+            const parentBbox = {
+                west: -180 + px * pTileDegLon,
+                east: -180 + (px + 1) * pTileDegLon,
+                south: 90 - (py + 1) * pTileDegLat,
+                north: 90 - py * pTileDegLat,
+            };
+            const imgW = img.naturalWidth || img.width || TILE_SIZE_PX;
+            const imgH = img.naturalHeight || img.height || TILE_SIZE_PX;
+            const pLonSpan = parentBbox.east - parentBbox.west;
+            const pLatSpan = parentBbox.north - parentBbox.south;
+            return {
+                img,
+                sx: ((tileBbox.west - parentBbox.west) / pLonSpan) * imgW,
+                sy: ((parentBbox.north - tileBbox.north) / pLatSpan) * imgH,
+                sw: ((tileBbox.east - tileBbox.west) / pLonSpan) * imgW,
+                sh: ((tileBbox.north - tileBbox.south) / pLatSpan) * imgH,
+            };
+        }
+        return null;
     }
 
     /** Evict oldest tiles when cache exceeds max size. @private */
