@@ -3437,15 +3437,21 @@
 
         /** Push DEM bounds to all drape-mode WMS overlays.
          *  Only fires on settle — during burst zoom the old overlay texture
-         *  slides with the DEM mesh (no wasted fetches, no partial composites). */
+         *  slides with the DEM mesh (no wasted fetches, no partial composites).
+         *  Debounced 30ms so rapid one-shot+settle pairs coalesce into a
+         *  single composite (prevents 1-frame flicker between zoom levels). */
+        let _drapeRefreshTimer = null;
         function _refreshDrapeOverlays(dem) {
             if (!dem?._isSettled) return;
             if (!APP._wmsOverlays || APP._wmsOverlays.size === 0) return;
-            const bounds = _computeDemGeoBounds(dem);
-            if (!bounds) return;
-            for (const r of APP._wmsOverlays.values()) {
-                if (r.isDrapeMode) r.refreshFromDEM(bounds);
-            }
+            clearTimeout(_drapeRefreshTimer);
+            _drapeRefreshTimer = setTimeout(() => {
+                const bounds = _computeDemGeoBounds(dem);
+                if (!bounds) return;
+                for (const r of APP._wmsOverlays.values()) {
+                    if (r.isDrapeMode) r.refreshFromDEM(bounds);
+                }
+            }, 30);
         }
 
         /**
