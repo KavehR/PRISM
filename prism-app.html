@@ -3435,8 +3435,11 @@
             };
         }
 
-        /** Push DEM bounds to all drape-mode WMS overlays. */
+        /** Push DEM bounds to all drape-mode WMS overlays.
+         *  Only fires on settle — during burst zoom the old overlay texture
+         *  slides with the DEM mesh (no wasted fetches, no partial composites). */
         function _refreshDrapeOverlays(dem) {
+            if (!dem?._isSettled) return;
             if (!APP._wmsOverlays || APP._wmsOverlays.size === 0) return;
             const bounds = _computeDemGeoBounds(dem);
             if (!bounds) return;

@@ -406,9 +406,14 @@ export class WMSOverlayRenderer {
         const tiles = this._tilesForBounds(z, clip.west, clip.east, clip.south, clip.north);
         if (tiles.length === 0) return;
 
-        // Composite immediately with the DEM's bounds (no settle timer).
-        this._compositeTiles(tiles, bounds);
-        this._lastCompositedZoom = z;
+        // On zoom transition, skip the immediate composite — the old texture
+        // slides with the DEM mesh and looks better than a partial LOD swap.
+        // Tiles fetch in background; composites fire as tiles arrive.
+        const zoomChanged = this._lastCompositedZoom !== undefined && this._lastCompositedZoom !== z;
+        if (!zoomChanged) {
+            this._compositeTiles(tiles, bounds);
+            this._lastCompositedZoom = z;
+        }
 
         // Fetch missing tiles in background.
         this._fetchMissingTiles(z, tiles, bounds, gen);
@@ -872,6 +877,16 @@ export class WMSOverlayRenderer {
      * @private
      */
     _scheduleComposite(tiles, compositeBounds) {
+        // Drape mode: hold off until ≥50% of tiles are cached so the
+        // overlay doesn't flash a partial LOD composite over the DEM.
+        // The final composite in _fetchMissingTiles always fires regardless.
+        if (this.isDrapeMode && tiles.length > 0) {
+            let cached = 0;
+            for (const t of tiles) {
+                if (this._tileCache.has(this._tileKey(t.z, t.x, t.y))) cached++;
+            }
+            if (cached / tiles.length < 0.5) return;
+        }
         clearTimeout(this._compositeDebounce);
         this._compositeDebounce = setTimeout(() => {
             this._compositeTiles(tiles, compositeBounds);
