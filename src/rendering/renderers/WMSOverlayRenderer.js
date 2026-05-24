@@ -207,6 +207,8 @@ export class WMSOverlayRenderer {
         this._tilePending = new Set(); // keys currently being fetched
         this._tileAbort = null; // AbortController for tile batch
         this._userZoom = null; // locked zoom level (null = auto)
+        this._compositeGen = 0; // generation counter — prevents old-zoom arrivals from flipping the texture
+        this._compositeDebounce = null; // coalesces rapid tile arrivals into one re-composite
 
         // Viewport state driven by LayerSync (updated via setViewport()).
         this._vp = null;
@@ -681,14 +683,14 @@ export class WMSOverlayRenderer {
                 ? Math.max(TILE_MIN_ZOOM, Math.min(TILE_MAX_ZOOM, this._userZoom))
                 : this._tileZoom(lonRange);
 
-        // Track zoom changes. In-flight fetches at old zoom levels are
-        // NOT aborted — they'll cache and serve as LOD fallback parents
-        // for the new zoom. Only create a fresh AbortController so the
-        // new batch has its own signal.
+        // Track zoom changes. Increment generation so old-zoom tile
+        // arrivals cache silently without flipping the texture.
         if (this._lastTileZoom !== undefined && this._lastTileZoom !== z) {
-            this._tileAbort = null; // new signal for new zoom batch
+            this._tileAbort = null;
+            this._compositeGen++;
         }
         this._lastTileZoom = z;
+        const gen = this._compositeGen;
 
         const tiles = this._tilesForBounds(z, clip.west, clip.east, clip.south, clip.north);
         if (tiles.length === 0) return;
@@ -711,25 +713,24 @@ export class WMSOverlayRenderer {
         // fetch-abort-refetch cycles during continuous panning.
         clearTimeout(this._tileFetchTimer);
         this._tileFetchTimer = setTimeout(() => {
-            this._fetchMissingTiles(z, tiles, compositeBounds);
+            this._fetchMissingTiles(z, tiles, compositeBounds, gen);
         }, TILE_FETCH_SETTLE_MS);
     }
 
     /**
      * Fetch tiles that aren't in the cache. Called after the 500ms settle.
-     * In-flight fetches from previous calls are NOT aborted (they'll cache
-     * and be composited on next refresh). Only zoom changes abort.
+     * @param {number} gen — composite generation. Only matching-gen tile
+     *   arrivals trigger re-composite. Old-gen tiles cache silently
+     *   (available as LOD parents) without flipping the texture.
      * @private
      */
-    async _fetchMissingTiles(z, tiles, compositeBounds) {
+    async _fetchMissingTiles(z, tiles, compositeBounds, gen) {
         const needed = tiles.filter((t) => {
             const key = this._tileKey(t.z, t.x, t.y);
             return !this._tileCache.has(key) && !this._tilePending.has(key);
         });
         if (needed.length === 0) return;
 
-        // Reuse the existing AbortController (don't create a new one on
-        // every settle — pan doesn't abort). Only create if null.
         if (!this._tileAbort) {
             this._tileAbort = new AbortController();
         }
@@ -740,7 +741,7 @@ export class WMSOverlayRenderer {
             while (queue.length > 0 && !signal.aborted) {
                 const tile = queue.shift();
                 const key = this._tileKey(tile.z, tile.x, tile.y);
-                if (this._tileCache.has(key)) continue; // raced by another worker
+                if (this._tileCache.has(key)) continue;
                 this._tilePending.add(key);
                 try {
                     const url = this._buildGetMapUrl(tile.bbox, TILE_SIZE_PX, TILE_SIZE_PX);
@@ -749,30 +750,12 @@ export class WMSOverlayRenderer {
                     if (signal.aborted) return;
                     this._tileCache.set(key, img);
                     this._evictTileCache();
-                    // Incremental composite — add the new tile without clearing.
-                    this._compositeTiles(
-                        this._tilesForBounds(
-                            z,
-                            this._vp.lonMin > this.bbox.west
-                                ? Math.max(this.bbox.west, this._vp.lonMin)
-                                : this.bbox.west,
-                            this._vp.lonMax < this.bbox.east
-                                ? Math.min(this.bbox.east, this._vp.lonMax)
-                                : this.bbox.east,
-                            this._vp.latMin > this.bbox.south
-                                ? Math.max(this.bbox.south, this._vp.latMin)
-                                : this.bbox.south,
-                            this._vp.latMax < this.bbox.north
-                                ? Math.min(this.bbox.north, this._vp.latMax)
-                                : this.bbox.north
-                        ),
-                        this._drapeGeoBounds || {
-                            west: this._vp.lonMin,
-                            east: this._vp.lonMax,
-                            south: this._vp.latMin,
-                            north: this._vp.latMax,
-                        }
-                    );
+                    // Only re-composite if this fetch belongs to the current
+                    // generation. Old-gen tiles cache but don't flip the
+                    // texture (prevents tile-version fighting/flickering).
+                    if (gen === this._compositeGen) {
+                        this._scheduleComposite(tiles, compositeBounds);
+                    }
                 } catch (err) {
                     if (err?.name === 'AbortError') return;
                     log.warn(`WMS tile fetch failed (${key}): ${err?.message || err}`);
@@ -787,6 +770,19 @@ export class WMSOverlayRenderer {
             workers.push(fetchWorker());
         }
         await Promise.all(workers);
+    }
+
+    /**
+     * Debounced re-composite — coalesces rapid tile arrivals (from
+     * concurrent fetch workers) into a single canvas redraw + GPU upload.
+     * 50ms window prevents per-tile texture flicker.
+     * @private
+     */
+    _scheduleComposite(tiles, compositeBounds) {
+        clearTimeout(this._compositeDebounce);
+        this._compositeDebounce = setTimeout(() => {
+            this._compositeTiles(tiles, compositeBounds);
+        }, 50);
     }
 
     /**
@@ -988,6 +984,10 @@ export class WMSOverlayRenderer {
         if (this._tileFetchTimer) {
             clearTimeout(this._tileFetchTimer);
             this._tileFetchTimer = null;
+        }
+        if (this._compositeDebounce) {
+            clearTimeout(this._compositeDebounce);
+            this._compositeDebounce = null;
         }
         if (this._abortController) {
             try {
