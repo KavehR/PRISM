@@ -704,28 +704,22 @@ export class WMSOverlayRenderer {
             north: vp.latMax,
         };
 
-        // Count tile coverage at the current zoom level.
-        let cached = 0;
-        for (const t of tiles) {
-            if (this._tileCache.has(this._tileKey(t.z, t.x, t.y))) cached++;
-        }
-        const coverage = tiles.length > 0 ? cached / tiles.length : 0;
-
-        // STEP 1 — IMMEDIATE COMPOSITE: only if coverage is good (≥50%).
-        // When coverage is poor (e.g., just zoomed to a new level), keep
-        // the OLD overlay texture — it slides with the DEM mesh and looks
-        // better than a mostly-LOD composite that flips back visually.
-        if (coverage >= 0.5) {
+        // STEP 1 — IMMEDIATE COMPOSITE: only on PAN (same zoom level).
+        // On zoom transitions, skip — the old texture slides with the DEM
+        // mesh and looks better than a mostly-LOD composite that flips back.
+        const zoomChanged = this._lastCompositedZoom !== undefined && this._lastCompositedZoom !== z;
+        if (!zoomChanged) {
             this._compositeTiles(tiles, compositeBounds);
+            this._lastCompositedZoom = z;
         }
 
-        // STEP 2 — SETTLE: fetch missing tiles, then composite when they
-        // arrive (debounced). This replaces the old texture smoothly
-        // without a flash-to-LOD on zoom transitions.
+        // STEP 2 — FETCH immediately (no second 500ms delay). The settle
+        // timer in _scheduleRefresh already waited 500ms. Starting fetch
+        // here cuts the total settle-to-first-tile time in half.
+        // On zoom transitions, tiles arrive → debounced composite fires →
+        // smooth swap without the LOD flash.
         clearTimeout(this._tileFetchTimer);
-        this._tileFetchTimer = setTimeout(() => {
-            this._fetchMissingTiles(z, tiles, compositeBounds, gen);
-        }, TILE_FETCH_SETTLE_MS);
+        this._fetchMissingTiles(z, tiles, compositeBounds, gen);
     }
 
     /**
@@ -881,6 +875,10 @@ export class WMSOverlayRenderer {
         texture.needsUpdate = true;
 
         this._applyImageTexture(texture);
+
+        // Track the zoom level of the last successful composite so
+        // _refreshTiled can distinguish pan (same z) from zoom (new z).
+        if (tiles.length > 0) this._lastCompositedZoom = tiles[0].z;
 
         // Drape callback: push the texture to the DEM shader overlay.
         if (this.onTileComposite) this.onTileComposite(texture);
