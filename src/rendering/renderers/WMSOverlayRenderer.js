@@ -387,7 +387,11 @@ export class WMSOverlayRenderer {
             this._refreshTimer = null;
         }
 
-        const clip = _clipBBox(this.bbox, this._vp.lonMin, this._vp.lonMax, this._vp.latMin, this._vp.latMax);
+        // Clip against the DEM's geographic coverage (not the viewport).
+        // The overlay texture is UV-mapped to the full DEM mesh, which may
+        // extend beyond the viewport. Using viewport bounds would leave
+        // black gaps where the mesh is visible but tiles weren't fetched.
+        const clip = _clipBBox(this.bbox, bounds.west, bounds.east, bounds.south, bounds.north);
         if (!clip) return;
         const lonRange = clip.east - clip.west;
         if (lonRange <= 0) return;
