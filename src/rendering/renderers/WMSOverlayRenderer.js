@@ -197,7 +197,6 @@ export class WMSOverlayRenderer {
         // scheduling its own refresh timer. The DEM render pipeline drives
         // compositing via refreshFromDEM() — guaranteed sync, no timer gap.
         this.isDrapeMode = false;
-        this._zoomTransitionActive = false;
         // Track the last blob URL so we can revoke it when a new image
         // replaces it (prevents leaks across repeated GetMap refreshes).
         this._lastBlobUrl = null;
@@ -411,14 +410,11 @@ export class WMSOverlayRenderer {
         const tiles = this._tilesForBounds(z, clip.west, clip.east, clip.south, clip.north);
         if (tiles.length === 0) return;
 
-        // On zoom transition, skip the immediate composite — the old texture
-        // slides with the DEM mesh until the new zoom's tiles ALL arrive.
-        // _compositeTiles sets _lastCompositedZoom internally when drawn > 0.
-        const zoomChanged = this._lastCompositedZoom !== undefined && this._lastCompositedZoom !== z;
-        this._zoomTransitionActive = zoomChanged;
-        if (!zoomChanged) {
-            this._compositeTiles(tiles, bounds);
-        }
+        // Always composite immediately — LOD ancestor tiles from the cache
+        // fill in at the correct positions (blurry but geographically correct).
+        // As new-zoom tiles arrive from the remote server, progressive
+        // re-composites sharpen the overlay. Same approach as GEBCO's LOD.
+        this._compositeTiles(tiles, bounds);
 
         // Fetch missing tiles in background.
         this._fetchMissingTiles(z, tiles, bounds, gen);
@@ -769,14 +765,10 @@ export class WMSOverlayRenderer {
                 north: vp.latMax,
             };
 
-        // STEP 1 — IMMEDIATE COMPOSITE: only on PAN (same zoom level).
-        // On zoom transitions, skip — the old texture slides with the DEM
-        // mesh and looks better than a mostly-LOD composite that flips back.
-        // _compositeTiles sets _lastCompositedZoom internally when drawn > 0.
-        const zoomChanged = this._lastCompositedZoom !== undefined && this._lastCompositedZoom !== z;
-        if (!zoomChanged) {
-            this._compositeTiles(tiles, compositeBounds);
-        }
+        // STEP 1 — IMMEDIATE COMPOSITE: LOD ancestor tiles fill in at the
+        // correct positions (blurry but complete). As new tiles arrive,
+        // progressive re-composites sharpen the overlay.
+        this._compositeTiles(tiles, compositeBounds);
 
         // STEP 2 — FETCH immediately (no second 500ms delay). The settle
         // timer in _scheduleRefresh already waited 500ms. Starting fetch
@@ -890,15 +882,6 @@ export class WMSOverlayRenderer {
      * @private
      */
     _scheduleComposite(tiles, compositeBounds) {
-        // During a zoom transition in drape mode, suppress intermediate
-        // composites to prevent partial black-gap composites from flashing
-        // over the old texture. Only composite once ALL tiles are cached.
-        if (this._zoomTransitionActive && this.isDrapeMode && tiles.length > 0) {
-            for (const t of tiles) {
-                if (!this._tileCache.has(this._tileKey(t.z, t.x, t.y))) return;
-            }
-            this._zoomTransitionActive = false;
-        }
         clearTimeout(this._compositeDebounce);
         this._compositeDebounce = setTimeout(() => {
             this._compositeTiles(tiles, compositeBounds);
