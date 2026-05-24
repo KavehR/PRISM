@@ -3444,8 +3444,15 @@
         function _refreshDrapeOverlays(dem) {
             if (!dem?._isSettled) return;
             if (!APP._wmsOverlays || APP._wmsOverlays.size === 0) return;
+            // Capture the DEM's rendered zoom at the time the timer is set.
+            // If the DEM re-renders at a different zoom before the timer
+            // fires, skip — the stale bounds would produce a wide composite
+            // on a narrow mesh (the "zoomed-out flicker" at transitions).
+            const capturedZoom = dem._renderedZoom;
+            const capturedPlaneSize = dem.planeSize;
             clearTimeout(_drapeRefreshTimer);
             _drapeRefreshTimer = setTimeout(() => {
+                if (dem._renderedZoom !== capturedZoom || dem.planeSize !== capturedPlaneSize) return;
                 const bounds = _computeDemGeoBounds(dem);
                 if (!bounds) return;
                 for (const r of APP._wmsOverlays.values()) {
