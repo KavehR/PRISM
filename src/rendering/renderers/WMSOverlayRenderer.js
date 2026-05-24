@@ -385,6 +385,13 @@ export class WMSOverlayRenderer {
             clearTimeout(this._refreshTimer);
             this._refreshTimer = null;
         }
+        // Cancel any pending debounced composite from a previous batch —
+        // it would fire with old tiles/bounds and revert the overlay for
+        // one frame (the 1-frame flicker on zoom transitions).
+        if (this._compositeDebounce) {
+            clearTimeout(this._compositeDebounce);
+            this._compositeDebounce = null;
+        }
 
         // Clip against the DEM's geographic coverage (not the viewport).
         // The overlay texture is UV-mapped to the full DEM mesh, which may
