@@ -802,6 +802,9 @@ export class WMSOverlayRenderer {
                 this._tileAbort.abort();
             } catch {}
         }
+        // Aborted tiles are still in _tilePending until their finally{} runs.
+        // Clear the set so the new batch's needed-filter doesn't skip them.
+        this._tilePending.clear();
         this._tileAbort = new AbortController();
 
         const needed = tiles.filter((t) => {
