@@ -609,10 +609,11 @@ export class WMSOverlayRenderer {
      */
     _tileZoom(lonRange) {
         if (lonRange <= 0) return TILE_MIN_ZOOM;
-        // Pick the zoom where each tile covers roughly viewport/8..viewport/16
-        // in longitude. +3 makes tiles ~8× denser than one-tile-per-viewport,
-        // giving sharp 256px tiles composited into the 2048px canvas.
-        const z = Math.round(Math.log2(360 / lonRange) + 3);
+        // Math.floor (not round) so zoom only changes at power-of-2
+        // viewport boundaries — same monotonic step function GEBCO uses
+        // in getMaxZoomForCoverage. Math.round caused jumps at midpoints
+        // between levels (e.g., 127° vs 128° oscillated between z=4/z=5).
+        const z = Math.floor(Math.log2(360 / lonRange) + 3);
         return Math.max(TILE_MIN_ZOOM, Math.min(TILE_MAX_ZOOM, z));
     }
 
