@@ -860,7 +860,12 @@ export class WMSOverlayRenderer {
         if (gen === this._compositeGen && !signal.aborted) {
             // Re-read live bounds for the final composite.
             const finalBounds = (this._getDrapeGeoBounds && this._getDrapeGeoBounds()) || compositeBounds;
-            const finalClip = _clipBBox(this.bbox, this._vp.lonMin, this._vp.lonMax, this._vp.latMin, this._vp.latMax);
+            // Drape mode: clip against DEM bounds (same as refreshFromDEM).
+            // Non-drape: clip against viewport (the overlay has its own mesh).
+            const finalClip =
+                this.isDrapeMode && finalBounds
+                    ? _clipBBox(this.bbox, finalBounds.west, finalBounds.east, finalBounds.south, finalBounds.north)
+                    : _clipBBox(this.bbox, this._vp.lonMin, this._vp.lonMax, this._vp.latMin, this._vp.latMax);
             if (finalClip) {
                 const finalTiles = this._tilesForBounds(
                     z,
