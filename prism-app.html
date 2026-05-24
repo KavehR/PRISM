@@ -2258,22 +2258,8 @@
                 // composite time (not cached) so it always reflects the
                 // DEM's actual _renderedZoom + planeSize + center.
                 if (renderer.onTileComposite && !renderer._getDrapeGeoBounds) {
-                    renderer._getDrapeGeoBounds = () => {
-                        const dem = APP.demRendererGEBCO || APP.demRendererVGG;
-                        if (!dem?.metadata || !dem.planeMesh) return null;
-                        const center = viewportManager.getStableGeoCenter();
-                        const rz = dem._renderedZoom ?? dem.zoom;
-                        const ms = dem.tileSize * Math.pow(2, rz);
-                        const ar = dem.metadata.width / dem.metadata.height;
-                        const lonCov = (dem.planeSize / ms) * 360;
-                        const latCov = (dem.planeSize / ms) * 180 * ar;
-                        return {
-                            west: center.lon - lonCov / 2,
-                            east: center.lon + lonCov / 2,
-                            south: center.lat - latCov / 2,
-                            north: center.lat + latCov / 2,
-                        };
-                    };
+                    renderer._getDrapeGeoBounds = () =>
+                        _computeDemGeoBounds(APP.demRendererGEBCO || APP.demRendererVGG);
                 }
             }
         };
@@ -3430,6 +3416,36 @@
         // APP.xToLon and APP.yToLat are set by ViewportManager constructor
 
         /**
+         * Compute geographic bounds of a DEM renderer's currently rendered
+         * coverage. Shared by drape-mode WMS sync and _getDrapeGeoBounds.
+         */
+        function _computeDemGeoBounds(dem) {
+            if (!dem?.metadata) return null;
+            const center = viewportManager.getStableGeoCenter();
+            const rz = dem._renderedZoom ?? dem.zoom;
+            const ms = dem.tileSize * Math.pow(2, rz);
+            const ar = dem.metadata.width / dem.metadata.height;
+            const lonCov = (dem.planeSize / ms) * 360;
+            const latCov = (dem.planeSize / ms) * 180 * ar;
+            return {
+                west: center.lon - lonCov / 2,
+                east: center.lon + lonCov / 2,
+                south: center.lat - latCov / 2,
+                north: center.lat + latCov / 2,
+            };
+        }
+
+        /** Push DEM bounds to all drape-mode WMS overlays. */
+        function _refreshDrapeOverlays(dem) {
+            if (!APP._wmsOverlays || APP._wmsOverlays.size === 0) return;
+            const bounds = _computeDemGeoBounds(dem);
+            if (!bounds) return;
+            for (const r of APP._wmsOverlays.values()) {
+                if (r.isDrapeMode) r.refreshFromDEM(bounds);
+            }
+        }
+
+        /**
          * Lightweight callback: zero out DEM mesh position offsets after tiles finish rendering.
          * Called from DEMTileRenderer.onTilesRendered callback.
          */
@@ -3500,6 +3516,7 @@
 
             // Wire callback to reset mesh position after tiles finish rendering
             APP.demRendererGEBCO.onTilesRendered = onDEMTilesRendered;
+            APP.demRendererGEBCO.onRenderComplete = _refreshDrapeOverlays;
 
             // Initially hide GEBCO renderer; the Outliner eye toggle (or
             // the Dataset-level visibility=true we set in createYelkouanDatasets)
@@ -3669,6 +3686,7 @@
             }
 
             APP.demRendererVGG.onTilesRendered = onDEMTilesRendered;
+            APP.demRendererVGG.onRenderComplete = _refreshDrapeOverlays;
             APP.demRendererVGG._datasetVisible = false;
             APP.demRendererVGG.setVisible(false);
             if (APP.demRendererVGG.planeMesh) APP.demRendererVGG.planeMesh.frustumCulled = false;
@@ -4106,6 +4124,7 @@
                     // never used in drape mode, avoiding z-fighting.
                     APP.scene.remove(renderer.planarMesh);
                     APP.scene.remove(renderer.sphereMesh);
+                    renderer.isDrapeMode = true;
                     const dem = APP.demRendererGEBCO || APP.demRendererVGG;
                     if (dem) {
                         renderer.onTileComposite = (canvasTex) => {
@@ -4114,9 +4133,16 @@
                     }
                 }
                 APP._wmsOverlays.set(dataset.id, renderer);
-                // Kick the first viewport sync so GetMap fires immediately
-                // against the current source region (if one exists yet).
+                // Store _vp for drape overlays (needed by refreshFromDEM).
                 APP._updateWmsOverlays();
+                // Drape overlays: kick initial composite with current DEM
+                // bounds so the overlay appears immediately (the DEM-driven
+                // pipeline only fires on the next DEM render cycle).
+                if (drape) {
+                    const dem = APP.demRendererGEBCO || APP.demRendererVGG;
+                    const initBounds = dem ? _computeDemGeoBounds(dem) : null;
+                    if (initBounds) renderer.refreshFromDEM(initBounds);
+                }
                 log.info(`WMS overlay registered: ${dataset.name} (${wm.layerName}, drape=${drape})`);
             });
 

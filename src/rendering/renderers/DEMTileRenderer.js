@@ -188,6 +188,10 @@ export class DEMTileRenderer extends BaseRenderer {
         // Optional callback invoked after tiles are rendered (for resetting mesh position)
         this.onTilesRendered = null;
 
+        // Callback invoked after a successful tile render commit. Used by
+        // drape-mode WMS overlays to composite atomically with the DEM.
+        this.onRenderComplete = null;
+
         // Render versioning — prevents stale async renders from completing
         this._renderVersion = 0;
 
@@ -3402,6 +3406,9 @@ export class DEMTileRenderer extends BaseRenderer {
         if (this.onTilesRendered) {
             this.onTilesRendered(this);
         }
+        if (this.onRenderComplete) {
+            this.onRenderComplete(this);
+        }
     }
 
     // ================================================================
@@ -3669,6 +3676,9 @@ export class DEMTileRenderer extends BaseRenderer {
 
         if (this.onTilesRendered) {
             this.onTilesRendered(this);
+        }
+        if (this.onRenderComplete) {
+            this.onRenderComplete(this);
         }
     }
 

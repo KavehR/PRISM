@@ -193,6 +193,10 @@ export class WMSOverlayRenderer {
         // Callback for drape-on-terrain mode: called with the CanvasTexture
         // after each tile composite so the DEM shader can use it as an overlay.
         this.onTileComposite = null;
+        // Drape mode: when true, setViewport() only stores _vp without
+        // scheduling its own refresh timer. The DEM render pipeline drives
+        // compositing via refreshFromDEM() — guaranteed sync, no timer gap.
+        this.isDrapeMode = false;
         // Track the last blob URL so we can revoke it when a new image
         // replaces it (prevents leaks across repeated GetMap refreshes).
         this._lastBlobUrl = null;
@@ -300,6 +304,7 @@ export class WMSOverlayRenderer {
      */
     setViewport(scaleX, scaleZ, lonMin, lonMax, latMin, latMax) {
         this._vp = { scaleX, scaleZ, lonMin, lonMax, latMin, latMax };
+        if (this.isDrapeMode) return; // DEM drives refresh via refreshFromDEM()
         this._updatePlanarPlacement();
         this._scheduleRefresh();
     }
@@ -362,6 +367,51 @@ export class WMSOverlayRenderer {
             this._refreshTimer = null;
         }
         void this._refresh();
+    }
+
+    /**
+     * DEM-driven refresh for drape-mode overlays. Called by the host when
+     * the DEM renderer commits a new tile render. Composites immediately
+     * using the DEM's geographic bounds, ensuring the overlay texture
+     * updates atomically with the DEM displacement. Missing tiles are
+     * fetched in the background; arrivals trigger debounced re-composite.
+     * @param {{ west, east, south, north }} bounds — DEM geographic coverage
+     */
+    refreshFromDEM(bounds) {
+        if (!this._datasetVisible || !this.tileMode || !this._vp) return;
+
+        // Cancel any pending independent timer.
+        if (this._refreshTimer) {
+            clearTimeout(this._refreshTimer);
+            this._refreshTimer = null;
+        }
+
+        const clip = _clipBBox(this.bbox, this._vp.lonMin, this._vp.lonMax, this._vp.latMin, this._vp.latMax);
+        if (!clip) return;
+        const lonRange = clip.east - clip.west;
+        if (lonRange <= 0) return;
+
+        const z =
+            this._userZoom != null
+                ? Math.max(TILE_MIN_ZOOM, Math.min(TILE_MAX_ZOOM, this._userZoom))
+                : this._tileZoom(lonRange);
+
+        if (this._lastTileZoom !== undefined && this._lastTileZoom !== z) {
+            this._tileAbort = null;
+            this._compositeGen++;
+        }
+        this._lastTileZoom = z;
+        const gen = this._compositeGen;
+
+        const tiles = this._tilesForBounds(z, clip.west, clip.east, clip.south, clip.north);
+        if (tiles.length === 0) return;
+
+        // Composite immediately with the DEM's bounds (no settle timer).
+        this._compositeTiles(tiles, bounds);
+        this._lastCompositedZoom = z;
+
+        // Fetch missing tiles in background.
+        this._fetchMissingTiles(z, tiles, bounds, gen);
     }
 
     async _refresh() {
