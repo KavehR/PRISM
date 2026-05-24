@@ -197,6 +197,7 @@ export class WMSOverlayRenderer {
         // scheduling its own refresh timer. The DEM render pipeline drives
         // compositing via refreshFromDEM() — guaranteed sync, no timer gap.
         this.isDrapeMode = false;
+        this._zoomTransitionActive = false;
         // Track the last blob URL so we can revoke it when a new image
         // replaces it (prevents leaks across repeated GetMap refreshes).
         this._lastBlobUrl = null;
@@ -407,10 +408,10 @@ export class WMSOverlayRenderer {
         if (tiles.length === 0) return;
 
         // On zoom transition, skip the immediate composite — the old texture
-        // slides with the DEM mesh and looks better than a partial LOD swap.
-        // Tiles fetch in background; composites fire as tiles arrive.
+        // slides with the DEM mesh until the new zoom's tiles ALL arrive.
         // _compositeTiles sets _lastCompositedZoom internally when drawn > 0.
         const zoomChanged = this._lastCompositedZoom !== undefined && this._lastCompositedZoom !== z;
+        this._zoomTransitionActive = zoomChanged;
         if (!zoomChanged) {
             this._compositeTiles(tiles, bounds);
         }
@@ -877,6 +878,15 @@ export class WMSOverlayRenderer {
      * @private
      */
     _scheduleComposite(tiles, compositeBounds) {
+        // During a zoom transition in drape mode, suppress intermediate
+        // composites to prevent partial black-gap composites from flashing
+        // over the old texture. Only composite once ALL tiles are cached.
+        if (this._zoomTransitionActive && this.isDrapeMode && tiles.length > 0) {
+            for (const t of tiles) {
+                if (!this._tileCache.has(this._tileKey(t.z, t.x, t.y))) return;
+            }
+            this._zoomTransitionActive = false;
+        }
         clearTimeout(this._compositeDebounce);
         this._compositeDebounce = setTimeout(() => {
             this._compositeTiles(tiles, compositeBounds);
@@ -907,10 +917,10 @@ export class WMSOverlayRenderer {
             this._tileCtx = this._tileCanvas.getContext('2d');
         }
         const ctx = this._tileCtx;
-        // Clear to TRANSPARENT — the DEM shader checks overlay alpha and
-        // falls through to gradient color for alpha < 0.01. Missing tiles
-        // show as gradient (not black) until fetched.
-        ctx.clearRect(0, 0, cw, ch);
+        // Clear to opaque black. In drape mode the overlay REPLACES the
+        // gradient — missing tiles must be black, never gradient bleed-through.
+        ctx.fillStyle = '#000000';
+        ctx.fillRect(0, 0, cw, ch);
 
         let drawn = 0;
         for (const tile of tiles) {
@@ -954,7 +964,10 @@ export class WMSOverlayRenderer {
             drawn++;
         }
 
-        if (drawn === 0) return;
+        // Non-drape: skip if nothing drawn (no visible mesh without tiles).
+        // Drape: push even an all-black texture so the DEM hides its
+        // gradient immediately — GEBCO gradient must never bleed through.
+        if (drawn === 0 && !this.isDrapeMode) return;
 
         // Upload to Three.js texture. flipY=false matches the DEM
         // DataTexture convention (row 0 = UV v=0 = south). NoColorSpace
