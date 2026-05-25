@@ -412,18 +412,32 @@ export class WMSOverlayRenderer {
         const tiles = this._tilesForBounds(z, clip.west, clip.east, clip.south, clip.north);
         if (tiles.length === 0) return;
 
-        // During zoom transitions (non-settle), DON'T re-composite. The
-        // shader's geographic remapping keeps the old overlay correctly
-        // positioned on the new mesh, with edge pixels extended via
-        // ClampToEdgeWrapping. A blurry LOD composite would overwrite the
-        // sharp old overlay — the user sees a quality flash. Only composite
-        // on settle (when we also fetch) or same-zoom updates (pan/arrival).
-        if (!zoomChanged || isSettled !== false) {
+        // ── Pan-skip optimisation ──────────────────────────────────
+        // During smooth pan at the same zoom, the visible tile grid is
+        // unchanged. The shader's dual-mode sampling uses vUv directly
+        // (mesh and overlay extents match) → the overlay slides atomically
+        // with the mesh. Re-compositing the same tiles at shifted canvas
+        // positions is wasted work: canvas clear + N×drawImage + 16 MB
+        // GPU texImage2D upload stalls the frame budget → visible judder.
+        //
+        // Composite only when the tile grid actually changed (pan crossed
+        // a tile boundary), zoom changed, or no texture exists yet.
+        // Tile-arrival composites in _fetchMissingTiles still fire
+        // unconditionally — they add genuinely new content.
+        const t0 = tiles[0],
+            tN = tiles[tiles.length - 1];
+        const gridKey = `${z}:${t0.x},${t0.y}-${tN.x},${tN.y}`;
+        const gridChanged = gridKey !== this._lastCompositeGridKey;
+
+        if (gridChanged || zoomChanged || !this._compositeTexture) {
             this._compositeTiles(tiles, bounds);
         }
 
-        // Fetch missing tiles only on settle (avoids wasted network during zoom).
-        if (isSettled !== false) {
+        // Fetch missing tiles only on settle AND when the tile set may have
+        // changed. During same-grid pan all tiles are cached — calling
+        // _fetchMissingTiles would abort in-flight fetches and hit the
+        // "all cached" early-return for zero benefit.
+        if (isSettled !== false && (gridChanged || zoomChanged || !this._compositeTexture)) {
             this._fetchMissingTiles(z, tiles, bounds);
         }
     }
@@ -817,13 +831,7 @@ export class WMSOverlayRenderer {
             const key = this._tileKey(t.z, t.x, t.y);
             return !this._tileCache.has(key) && !this._tilePending.has(key);
         });
-        if (needed.length === 0) {
-            if (z === this._lastTileZoom) {
-                this._compositeTiles(tiles, compositeBounds);
-                this._lastCompositedZoom = z;
-            }
-            return;
-        }
+        if (needed.length === 0) return;
 
         const signal = this._tileAbort.signal;
 
@@ -1003,7 +1011,14 @@ export class WMSOverlayRenderer {
         }
         this._compositeTexture.needsUpdate = true;
 
-        if (tiles.length > 0) this._lastCompositedZoom = tiles[0].z;
+        if (tiles.length > 0) {
+            this._lastCompositedZoom = tiles[0].z;
+            // Record grid key so refreshFromDEM can skip redundant composites
+            // during smooth pan (same tile grid, same zoom).
+            const t0 = tiles[0],
+                tN = tiles[tiles.length - 1];
+            this._lastCompositeGridKey = `${t0.z}:${t0.x},${t0.y}-${tN.x},${tN.y}`;
+        }
 
         // Drape callback: push the texture + composite bounds to the DEM
         // shader. The bounds tell the shader where this canvas maps
