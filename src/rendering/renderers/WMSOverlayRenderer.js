@@ -641,17 +641,13 @@ export class WMSOverlayRenderer {
         this.sphereMaterial.map = texture;
         this.planarMaterial.needsUpdate = true;
         this.sphereMaterial.needsUpdate = true;
-        if (prevPlanar && prevPlanar !== this._placeholderTexture && prevPlanar !== texture) {
+        const keep = [this._placeholderTexture, this._compositeTexture, texture];
+        if (prevPlanar && !keep.includes(prevPlanar)) {
             try {
                 prevPlanar.dispose();
             } catch {}
         }
-        if (
-            prevSphere &&
-            prevSphere !== prevPlanar &&
-            prevSphere !== this._placeholderTexture &&
-            prevSphere !== texture
-        ) {
+        if (prevSphere && prevSphere !== prevPlanar && !keep.includes(prevSphere)) {
             try {
                 prevSphere.dispose();
             } catch {}
@@ -663,16 +659,31 @@ export class WMSOverlayRenderer {
     /**
      * Compute the zoom level from the viewport's longitude range.
      * At zoom z, each tile covers 360/2^z degrees of longitude.
+     *
+     * Includes hysteresis: single-level changes are resisted unless the
+     * raw value is firmly past the integer boundary (±0.4). This prevents
+     * zoom oscillation from small lonRange fluctuations during DEM render
+     * timing or planeSize changes — each oscillation would trigger a
+     * re-composite with different tiles → visible flicker.
      * @private
      */
     _tileZoom(lonRange) {
         if (lonRange <= 0) return TILE_MIN_ZOOM;
-        // Math.floor (not round) so zoom only changes at power-of-2
-        // viewport boundaries — same monotonic step function GEBCO uses
-        // in getMaxZoomForCoverage. Math.round caused jumps at midpoints
-        // between levels (e.g., 127° vs 128° oscillated between z=4/z=5).
-        const z = Math.floor(Math.log2(360 / lonRange) + 3);
-        return Math.max(TILE_MIN_ZOOM, Math.min(TILE_MAX_ZOOM, z));
+        const raw = Math.log2(360 / lonRange) + 3;
+        const z = Math.floor(raw);
+        const clamped = Math.max(TILE_MIN_ZOOM, Math.min(TILE_MAX_ZOOM, z));
+
+        if (this._lastTileZoom !== undefined && clamped !== this._lastTileZoom) {
+            const delta = clamped - this._lastTileZoom;
+            if (Math.abs(delta) === 1) {
+                const frac = raw - z;
+                // Going up: accept only if fractional ≥ 0.4 (well past boundary)
+                if (delta > 0 && frac < 0.4) return this._lastTileZoom;
+                // Going down: accept only if fractional ≤ 0.6 (well past boundary)
+                if (delta < 0 && frac > 0.6) return this._lastTileZoom;
+            }
+        }
+        return clamped;
     }
 
     /**
@@ -885,7 +896,13 @@ export class WMSOverlayRenderer {
 
     /**
      * Draw all cached tiles onto the composite canvas and upload as texture.
-     * Tiles not yet cached are left transparent (the canvas is cleared each time).
+     * Uses a persistent CanvasTexture to avoid GPU alloc/dealloc churn —
+     * the same texture object is reused across composites, with only
+     * `needsUpdate` triggering a re-upload.
+     *
+     * Quality gate: if nothing was drawn (all tiles missing) and an overlay
+     * is already active, skip the update — the old overlay (slightly stale)
+     * is better than a black flash from an empty canvas.
      * @private
      */
     _compositeTiles(tiles, vpBounds) {
@@ -905,6 +922,11 @@ export class WMSOverlayRenderer {
             this._tileCanvas.width = cw;
             this._tileCanvas.height = ch;
             this._tileCtx = this._tileCanvas.getContext('2d');
+            // Canvas changed — invalidate persistent texture
+            if (this._compositeTexture) {
+                this._compositeTexture.dispose();
+                this._compositeTexture = null;
+            }
         }
         const ctx = this._tileCtx;
         // Clear to opaque black. In drape mode the overlay REPLACES the
@@ -945,7 +967,6 @@ export class WMSOverlayRenderer {
             ctx.translate(tx0, ty0);
             ctx.scale(1, -1);
             if (srcRect) {
-                // Draw sub-region of the ancestor tile (blurry placeholder).
                 ctx.drawImage(img, srcRect.sx, srcRect.sy, srcRect.sw, srcRect.sh, 0, 0, dw, dh);
             } else {
                 ctx.drawImage(img, 0, 0, dw, dh);
@@ -955,28 +976,31 @@ export class WMSOverlayRenderer {
         }
 
         // Non-drape: skip if nothing drawn (no visible mesh without tiles).
-        // Drape: push even an all-black texture so the DEM hides its
-        // gradient immediately — GEBCO gradient must never bleed through.
         if (drawn === 0 && !this.isDrapeMode) return;
 
-        // Upload to Three.js texture. flipY=false matches the DEM
-        // DataTexture convention (row 0 = UV v=0 = south). NoColorSpace
-        // so tile sRGB colors pass through without linearization.
-        const texture = new THREE.CanvasTexture(this._tileCanvas);
-        texture.flipY = false;
-        texture.minFilter = THREE.LinearFilter;
-        texture.magFilter = THREE.LinearFilter;
-        texture.colorSpace = THREE.NoColorSpace;
-        texture.needsUpdate = true;
+        // Quality gate: if nothing was drawn and we already have an overlay,
+        // skip the update. The old GPU texture (stale but geographic) is
+        // better than a black frame from an empty canvas.
+        if (drawn === 0 && this._compositeTexture) return;
 
-        this._applyImageTexture(texture);
+        // Persistent texture: create once, reuse forever. Only the canvas
+        // content changes — `needsUpdate` triggers GPU re-upload without
+        // allocating a new texture object (eliminates 16MB alloc/dealloc
+        // churn per composite).
+        if (!this._compositeTexture) {
+            this._compositeTexture = new THREE.CanvasTexture(this._tileCanvas);
+            this._compositeTexture.flipY = false;
+            this._compositeTexture.minFilter = THREE.LinearFilter;
+            this._compositeTexture.magFilter = THREE.LinearFilter;
+            this._compositeTexture.colorSpace = THREE.NoColorSpace;
+            this._applyImageTexture(this._compositeTexture);
+        }
+        this._compositeTexture.needsUpdate = true;
 
-        // Track the zoom level of the last successful composite so
-        // _refreshTiled can distinguish pan (same z) from zoom (new z).
         if (tiles.length > 0) this._lastCompositedZoom = tiles[0].z;
 
         // Drape callback: push the texture to the DEM shader overlay.
-        if (this.onTileComposite) this.onTileComposite(texture);
+        if (this.onTileComposite) this.onTileComposite(this._compositeTexture);
     }
 
     /**
@@ -1022,14 +1046,23 @@ export class WMSOverlayRenderer {
         return null;
     }
 
-    /** Evict oldest tiles when cache exceeds max size. @private */
+    /**
+     * Evict oldest tiles when cache exceeds max size. Tiles at zoom 0-3
+     * are pinned (never evicted) — they serve as LOD fallback anchors
+     * during zoom transitions. Without them, extended exploration evicts
+     * all ancestors, and the next zoom transition flashes to black.
+     * @private
+     */
     _evictTileCache() {
         if (this._tileCache.size <= TILE_MAX_CACHE) return;
-        const keys = this._tileCache.keys();
         const toRemove = this._tileCache.size - TILE_MAX_CACHE;
-        for (let i = 0; i < toRemove; i++) {
-            const { value: key } = keys.next();
+        let removed = 0;
+        for (const key of this._tileCache.keys()) {
+            if (removed >= toRemove) break;
+            const z = parseInt(key.split(':')[0], 10);
+            if (z <= 3) continue; // pin low-zoom LOD anchors
             this._tileCache.delete(key);
+            removed++;
         }
     }
 
@@ -1103,6 +1136,12 @@ export class WMSOverlayRenderer {
         }
         this._tileCache.clear();
         this._tilePending.clear();
+        if (this._compositeTexture) {
+            try {
+                this._compositeTexture.dispose();
+            } catch {}
+            this._compositeTexture = null;
+        }
         this._tileCanvas = null;
         this._tileCtx = null;
         if (this.planarMesh) this.scene.remove(this.planarMesh);
