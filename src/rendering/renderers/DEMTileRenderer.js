@@ -1796,17 +1796,15 @@ export class DEMTileRenderer extends BaseRenderer {
                     fragElevGrad = abs(eR - eL) + abs(eD - eU);
                 }
 
-                // WMS overlay: geographic remapping so the overlay stays correct
-                // across zoom transitions. Converts mesh UV → geographic →
-                // overlay UV, so even a stale overlay composited for old bounds
-                // renders at the right geographic position on the new mesh.
+                // WMS overlay: geographic remapping. Converts mesh UV → geo →
+                // overlay UV so a stale overlay stays correct on a new mesh.
+                // No bounds check — ClampToEdgeWrapping extends edge pixels
+                // to fill the mesh during zoom-out (old overlay < new mesh).
                 vec4 overlayColor = vec4(0.0);
                 if (overlayOpacity > 0.0) {
                     vec2 geo = meshGeoBounds.xy + vUv * (meshGeoBounds.zw - meshGeoBounds.xy);
                     vec2 olUv = (geo - overlayBounds.xy) / (overlayBounds.zw - overlayBounds.xy);
-                    if (olUv.x >= 0.0 && olUv.x <= 1.0 && olUv.y >= 0.0 && olUv.y <= 1.0) {
-                        overlayColor = texture2D(overlayTexture, olUv);
-                    }
+                    overlayColor = texture2D(overlayTexture, olUv);
                 }
 
                 vec4 color;
@@ -2180,13 +2178,12 @@ export class DEMTileRenderer extends BaseRenderer {
                 }
 
                 // WMS overlay: geographic remapping (same as CPU shader).
+                // ClampToEdgeWrapping extends edge pixels during zoom-out.
                 vec4 overlayColor = vec4(0.0);
                 if (overlayOpacity > 0.0) {
                     vec2 geo = meshGeoBounds.xy + vUv * (meshGeoBounds.zw - meshGeoBounds.xy);
                     vec2 olUv = (geo - overlayBounds.xy) / (overlayBounds.zw - overlayBounds.xy);
-                    if (olUv.x >= 0.0 && olUv.x <= 1.0 && olUv.y >= 0.0 && olUv.y <= 1.0) {
-                        overlayColor = texture(overlayTexture, olUv);
-                    }
+                    overlayColor = texture(overlayTexture, olUv);
                 }
 
                 vec4 color;

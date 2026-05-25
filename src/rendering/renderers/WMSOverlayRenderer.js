@@ -397,8 +397,8 @@ export class WMSOverlayRenderer {
                 ? Math.max(TILE_MIN_ZOOM, Math.min(TILE_MAX_ZOOM, this._userZoom))
                 : this._tileZoom(lonRange);
 
-        if (this._lastTileZoom !== undefined && this._lastTileZoom !== z) {
-            // Zoom changed — cancel old fetch batch; cached tiles remain as LOD parents.
+        const zoomChanged = this._lastTileZoom !== undefined && this._lastTileZoom !== z;
+        if (zoomChanged) {
             if (this._tileAbort) {
                 try {
                     this._tileAbort.abort();
@@ -412,9 +412,15 @@ export class WMSOverlayRenderer {
         const tiles = this._tilesForBounds(z, clip.west, clip.east, clip.south, clip.north);
         if (tiles.length === 0) return;
 
-        // Always composite immediately from cache (LOD fills gaps).
-        // The overlay tracks the DEM mesh bounds on every render — no flicker.
-        this._compositeTiles(tiles, bounds);
+        // During zoom transitions (non-settle), DON'T re-composite. The
+        // shader's geographic remapping keeps the old overlay correctly
+        // positioned on the new mesh, with edge pixels extended via
+        // ClampToEdgeWrapping. A blurry LOD composite would overwrite the
+        // sharp old overlay — the user sees a quality flash. Only composite
+        // on settle (when we also fetch) or same-zoom updates (pan/arrival).
+        if (!zoomChanged || isSettled !== false) {
+            this._compositeTiles(tiles, bounds);
+        }
 
         // Fetch missing tiles only on settle (avoids wasted network during zoom).
         if (isSettled !== false) {

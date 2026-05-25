@@ -257,6 +257,20 @@ export class LayerSync {
         // to the volume slot's depth scale across viewport zoom (depth-glue).
         dem.planeMesh.scale.set(demScaleX * effectiveScale, demScaleZ * effectiveScale, 1.0);
 
+        // Sync mesh geographic bounds for WMS overlay remapping. Computed
+        // HERE (not in onRenderComplete) so it uses the same scaleZoom as
+        // the mesh scale — both stay in sync on every frame. If set from
+        // onRenderComplete (async), meshGeoBounds updates 1-3 frames before
+        // the mesh scale catches up → wrong geographic mapping → flicker.
+        if (dem.setMeshGeoBounds) {
+            dem.setMeshGeoBounds({
+                west: centerLon - demLonCoverage / 2,
+                east: centerLon + demLonCoverage / 2,
+                south: centerLat - demLatCoverage / 2,
+                north: centerLat + demLatCoverage / 2,
+            });
+        }
+
         // Position offset
         let posX = 0;
         let posZ = 0;

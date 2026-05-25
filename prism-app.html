@@ -3440,12 +3440,9 @@
          *  shader can remap a stale overlay to the current mesh extent
          *  (geographic remapping eliminates zoom-transition flicker). */
         function _refreshDrapeOverlays(dem) {
+            if (!APP._wmsOverlays || APP._wmsOverlays.size === 0) return;
             const bounds = _computeDemGeoBounds(dem);
             if (!bounds) return;
-            // Always update mesh geo bounds so the shader remaps correctly,
-            // even if no WMS overlays are active right now.
-            dem.setMeshGeoBounds(bounds);
-            if (!APP._wmsOverlays || APP._wmsOverlays.size === 0) return;
             for (const r of APP._wmsOverlays.values()) {
                 if (r.isDrapeMode) r.refreshFromDEM(bounds, !!dem._isSettled);
             }
