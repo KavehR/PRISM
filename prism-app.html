@@ -3447,19 +3447,25 @@
         function _refreshDrapeOverlays(dem) {
             if (!dem?._isSettled) return;
             if (!APP._wmsOverlays || APP._wmsOverlays.size === 0) return;
-            // Snapshot ALL DEM state at capture time
+            // IMMEDIATELY kill any pending composites from old fetch batches.
+            // Without this, a tile arriving during the debounce window fires
+            // _scheduleComposite with OLD bounds → 1-frame "zoom replay."
+            for (const r of APP._wmsOverlays.values()) {
+                if (r.isDrapeMode) {
+                    if (r._compositeDebounce) {
+                        clearTimeout(r._compositeDebounce);
+                        r._compositeDebounce = null;
+                    }
+                    // Bump generation so old-batch tile arrivals cache silently
+                    r._compositeGen++;
+                }
+            }
             const capturedZoom = dem._renderedZoom;
             const capturedPlaneSize = dem.planeSize;
-            const capturedOffsetX = dem._renderedOffset?.x;
-            const capturedOffsetY = dem._renderedOffset?.y;
             clearTimeout(_drapeRefreshTimer);
             _drapeRefreshTimer = setTimeout(() => {
-                // Skip if ANY DEM state changed — the composite would be
-                // for a stale DEM texture/mesh configuration.
                 if (dem._renderedZoom !== capturedZoom ||
-                    dem.planeSize !== capturedPlaneSize ||
-                    dem._renderedOffset?.x !== capturedOffsetX ||
-                    dem._renderedOffset?.y !== capturedOffsetY) return;
+                    dem.planeSize !== capturedPlaneSize) return;
                 const bounds = _computeDemGeoBounds(dem);
                 if (!bounds) return;
                 for (const r of APP._wmsOverlays.values()) {
