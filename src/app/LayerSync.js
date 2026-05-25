@@ -215,11 +215,17 @@ export class LayerSync {
             // The full renderTiles() still fires at 500ms to fetch missing tiles.
             if (dem.useAtlas) dem.updateAtlasView();
 
-            const now = performance.now();
-            const demKey = dem === this.APP.demRendererGEBCO ? '_gebcoLastRender' : '_vggLastRender';
-            if (!this[demKey] || now - this[demKey] >= 500) {
-                this[demKey] = now;
-                dem.renderTiles();
+            // DIAG: APP._pauseGebcoStreaming pauses tile renders (isolates
+            // whether GEBCO streaming drives WMS overlay flicker).
+            if (this.APP._pauseGebcoStreaming && dem === this.APP.demRendererGEBCO) {
+                // skip renderTiles — mesh slides via getOffsetDelta only
+            } else {
+                const now = performance.now();
+                const demKey = dem === this.APP.demRendererGEBCO ? '_gebcoLastRender' : '_vggLastRender';
+                if (!this[demKey] || now - this[demKey] >= 500) {
+                    this[demKey] = now;
+                    dem.renderTiles();
+                }
             }
         }
 

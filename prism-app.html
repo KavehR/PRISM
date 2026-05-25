@@ -3438,27 +3438,34 @@
         /** Push DEM bounds to all drape-mode WMS overlays.
          *  Only fires on settle — during burst zoom the old overlay texture
          *  slides with the DEM mesh (no wasted fetches, no partial composites).
-         *  Debounced 30ms so rapid one-shot+settle pairs coalesce into a
-         *  single composite (prevents 1-frame flicker between zoom levels). */
+         *  Debounced 200ms (> 150ms settle timer) so one-shot+settle pairs
+         *  always coalesce — only the settle's state drives the composite.
+         *
+         *  DIAG toggle: `APP._pauseGebcoStreaming = true` in console stops
+         *  GEBCO tile renders (isolates whether GEBCO drives the flicker). */
         let _drapeRefreshTimer = null;
         function _refreshDrapeOverlays(dem) {
             if (!dem?._isSettled) return;
             if (!APP._wmsOverlays || APP._wmsOverlays.size === 0) return;
-            // Capture the DEM's rendered zoom at the time the timer is set.
-            // If the DEM re-renders at a different zoom before the timer
-            // fires, skip — the stale bounds would produce a wide composite
-            // on a narrow mesh (the "zoomed-out flicker" at transitions).
+            // Snapshot ALL DEM state at capture time
             const capturedZoom = dem._renderedZoom;
             const capturedPlaneSize = dem.planeSize;
+            const capturedOffsetX = dem._renderedOffset?.x;
+            const capturedOffsetY = dem._renderedOffset?.y;
             clearTimeout(_drapeRefreshTimer);
             _drapeRefreshTimer = setTimeout(() => {
-                if (dem._renderedZoom !== capturedZoom || dem.planeSize !== capturedPlaneSize) return;
+                // Skip if ANY DEM state changed — the composite would be
+                // for a stale DEM texture/mesh configuration.
+                if (dem._renderedZoom !== capturedZoom ||
+                    dem.planeSize !== capturedPlaneSize ||
+                    dem._renderedOffset?.x !== capturedOffsetX ||
+                    dem._renderedOffset?.y !== capturedOffsetY) return;
                 const bounds = _computeDemGeoBounds(dem);
                 if (!bounds) return;
                 for (const r of APP._wmsOverlays.values()) {
                     if (r.isDrapeMode) r.refreshFromDEM(bounds);
                 }
-            }, 30);
+            }, 200);
         }
 
         /**
