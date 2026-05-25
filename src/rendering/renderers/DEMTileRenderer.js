@@ -1796,15 +1796,23 @@ export class DEMTileRenderer extends BaseRenderer {
                     fragElevGrad = abs(eR - eL) + abs(eD - eU);
                 }
 
-                // WMS overlay: geographic remapping. Converts mesh UV → geo →
-                // overlay UV so a stale overlay stays correct on a new mesh.
-                // No bounds check — ClampToEdgeWrapping extends edge pixels
-                // to fill the mesh during zoom-out (old overlay < new mesh).
+                // WMS overlay: dual-mode sampling.
+                // Pan (same zoom): sample vUv directly — overlay slides with
+                //   the mesh naturally (same as GEBCO gradient). No wobble.
+                // Zoom transition (extent changed): geographic remapping so
+                //   the old overlay stays correct on the new-extent mesh.
+                //   ClampToEdgeWrapping extends edge pixels on zoom-out.
                 vec4 overlayColor = vec4(0.0);
                 if (overlayOpacity > 0.0) {
-                    vec2 geo = meshGeoBounds.xy + vUv * (meshGeoBounds.zw - meshGeoBounds.xy);
-                    vec2 olUv = (geo - overlayBounds.xy) / (overlayBounds.zw - overlayBounds.xy);
-                    overlayColor = texture2D(overlayTexture, olUv);
+                    vec2 meshSize = meshGeoBounds.zw - meshGeoBounds.xy;
+                    vec2 olSize = overlayBounds.zw - overlayBounds.xy;
+                    if (abs(meshSize.x - olSize.x) < 0.01 && abs(meshSize.y - olSize.y) < 0.01) {
+                        overlayColor = texture2D(overlayTexture, vUv);
+                    } else {
+                        vec2 geo = meshGeoBounds.xy + vUv * (meshGeoBounds.zw - meshGeoBounds.xy);
+                        vec2 olUv = (geo - overlayBounds.xy) / (overlayBounds.zw - overlayBounds.xy);
+                        overlayColor = texture2D(overlayTexture, olUv);
+                    }
                 }
 
                 vec4 color;
@@ -2177,13 +2185,18 @@ export class DEMTileRenderer extends BaseRenderer {
                     fragElevGrad = abs(eR - eL) + abs(eD - eU);
                 }
 
-                // WMS overlay: geographic remapping (same as CPU shader).
-                // ClampToEdgeWrapping extends edge pixels during zoom-out.
+                // WMS overlay: dual-mode sampling (same as CPU shader).
                 vec4 overlayColor = vec4(0.0);
                 if (overlayOpacity > 0.0) {
-                    vec2 geo = meshGeoBounds.xy + vUv * (meshGeoBounds.zw - meshGeoBounds.xy);
-                    vec2 olUv = (geo - overlayBounds.xy) / (overlayBounds.zw - overlayBounds.xy);
-                    overlayColor = texture(overlayTexture, olUv);
+                    vec2 meshSize = meshGeoBounds.zw - meshGeoBounds.xy;
+                    vec2 olSize = overlayBounds.zw - overlayBounds.xy;
+                    if (abs(meshSize.x - olSize.x) < 0.01 && abs(meshSize.y - olSize.y) < 0.01) {
+                        overlayColor = texture(overlayTexture, vUv);
+                    } else {
+                        vec2 geo = meshGeoBounds.xy + vUv * (meshGeoBounds.zw - meshGeoBounds.xy);
+                        vec2 olUv = (geo - overlayBounds.xy) / (overlayBounds.zw - overlayBounds.xy);
+                        overlayColor = texture(overlayTexture, olUv);
+                    }
                 }
 
                 vec4 color;
