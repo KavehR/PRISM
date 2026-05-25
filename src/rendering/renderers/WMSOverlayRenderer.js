@@ -999,8 +999,18 @@ export class WMSOverlayRenderer {
 
         if (tiles.length > 0) this._lastCompositedZoom = tiles[0].z;
 
-        // Drape callback: push the texture to the DEM shader overlay.
-        if (this.onTileComposite) this.onTileComposite(this._compositeTexture);
+        // Drape callback: push the texture + composite bounds to the DEM
+        // shader. The bounds tell the shader where this canvas maps
+        // geographically, enabling correct remapping across zoom transitions.
+        if (this.onTileComposite) {
+            const compositeBounds = {
+                west: vpBounds.west,
+                east: vpBounds.east,
+                south: canvasLatMin,
+                north: canvasLatMin + lonRange,
+            };
+            this.onTileComposite(this._compositeTexture, compositeBounds);
+        }
     }
 
     /**

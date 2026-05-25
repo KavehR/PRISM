@@ -939,9 +939,11 @@ export class DEMTileRenderer extends BaseRenderer {
                 uLightAzimuth: { value: this.settings.lightAzimuth },
                 uLightElevation: { value: this.settings.lightElevation },
                 samplingMode: { value: this.settings.samplingMode },
-                // WMS overlay drape (set by setOverlayTexture)
+                // WMS overlay drape (set by setOverlayTexture / setMeshGeoBounds)
                 overlayTexture: { value: null },
                 overlayOpacity: { value: 0.0 },
+                overlayBounds: { value: new THREE.Vector4(-180, -90, 180, 90) },
+                meshGeoBounds: { value: new THREE.Vector4(-180, -90, 180, 90) },
             },
             vertexShader: this._getVertexShader(),
             fragmentShader: this._getFragmentShader(),
@@ -1017,9 +1019,11 @@ export class DEMTileRenderer extends BaseRenderer {
                 uLightAzimuth: { value: this.settings.lightAzimuth },
                 uLightElevation: { value: this.settings.lightElevation },
                 samplingMode: { value: this.settings.samplingMode },
-                // WMS overlay drape (set by setOverlayTexture)
+                // WMS overlay drape (set by setOverlayTexture / setMeshGeoBounds)
                 overlayTexture: { value: null },
                 overlayOpacity: { value: 0.0 },
+                overlayBounds: { value: new THREE.Vector4(-180, -90, 180, 90) },
+                meshGeoBounds: { value: new THREE.Vector4(-180, -90, 180, 90) },
             },
             vertexShader: this._getAtlasVertexShader(),
             fragmentShader: this._getAtlasFragmentShader(),
@@ -1715,6 +1719,8 @@ export class DEMTileRenderer extends BaseRenderer {
             // WMS overlay texture (drape-on-terrain mode)
             uniform sampler2D overlayTexture;
             uniform float overlayOpacity;
+            uniform vec4 overlayBounds;  // vec4(west, south, east, north) of composite canvas
+            uniform vec4 meshGeoBounds;  // vec4(west, south, east, north) of DEM mesh coverage
 
             // Per-fragment sampling uniforms (shared with vertex shader)
             uniform sampler2D displacementMap;
@@ -1790,16 +1796,21 @@ export class DEMTileRenderer extends BaseRenderer {
                     fragElevGrad = abs(eR - eL) + abs(eD - eU);
                 }
 
-                // WMS overlay: sample early so we can skip gradient + lighting.
+                // WMS overlay: geographic remapping so the overlay stays correct
+                // across zoom transitions. Converts mesh UV → geographic →
+                // overlay UV, so even a stale overlay composited for old bounds
+                // renders at the right geographic position on the new mesh.
                 vec4 overlayColor = vec4(0.0);
                 if (overlayOpacity > 0.0) {
-                    overlayColor = texture2D(overlayTexture, vUv);
+                    vec2 geo = meshGeoBounds.xy + vUv * (meshGeoBounds.zw - meshGeoBounds.xy);
+                    vec2 olUv = (geo - overlayBounds.xy) / (overlayBounds.zw - overlayBounds.xy);
+                    if (olUv.x >= 0.0 && olUv.x <= 1.0 && olUv.y >= 0.0 && olUv.y <= 1.0) {
+                        overlayColor = texture2D(overlayTexture, olUv);
+                    }
                 }
 
                 vec4 color;
                 if (overlayColor.a > 0.01) {
-                    // Overlay active: use tile RGB directly, skip gradient
-                    // + lighting (overlay carries its own baked shading).
                     color = vec4(overlayColor.rgb, 1.0);
                 } else if (debugLandWater > 0.5) {
                     if (fragRawElev > 0.0) {
@@ -2055,6 +2066,8 @@ export class DEMTileRenderer extends BaseRenderer {
             // WMS overlay texture (drape-on-terrain mode)
             uniform sampler2D overlayTexture;
             uniform float overlayOpacity;
+            uniform vec4 overlayBounds;  // vec4(west, south, east, north) of composite canvas
+            uniform vec4 meshGeoBounds;  // vec4(west, south, east, north) of DEM mesh coverage
 
             // Per-fragment sampling uniforms
             uniform sampler2DArray tileAtlas;
@@ -2166,10 +2179,14 @@ export class DEMTileRenderer extends BaseRenderer {
                     fragElevGrad = abs(eR - eL) + abs(eD - eU);
                 }
 
-                // WMS overlay: sample early so we can skip gradient + lighting.
+                // WMS overlay: geographic remapping (same as CPU shader).
                 vec4 overlayColor = vec4(0.0);
                 if (overlayOpacity > 0.0) {
-                    overlayColor = texture(overlayTexture, vUv);
+                    vec2 geo = meshGeoBounds.xy + vUv * (meshGeoBounds.zw - meshGeoBounds.xy);
+                    vec2 olUv = (geo - overlayBounds.xy) / (overlayBounds.zw - overlayBounds.xy);
+                    if (olUv.x >= 0.0 && olUv.x <= 1.0 && olUv.y >= 0.0 && olUv.y <= 1.0) {
+                        overlayColor = texture(overlayTexture, olUv);
+                    }
                 }
 
                 vec4 color;
@@ -2415,17 +2432,38 @@ export class DEMTileRenderer extends BaseRenderer {
 
     /**
      * Set a WMS overlay texture that drapes on the DEM surface. The shader
-     * blends this texture (UV-mapped to geographic coords) on top of the
-     * gradient color. Pass null to remove the overlay.
+     * remaps the overlay from its own geographic bounds to the mesh's
+     * current bounds, so a stale overlay composited for old zoom stays
+     * geographically correct on the new mesh.
      * @param {THREE.Texture|null} texture
      * @param {number} [opacity=0.85]
+     * @param {{ west, south, east, north }|null} [bounds] — geographic
+     *     extent of the composite canvas. When set, updates overlayBounds
+     *     so the shader can remap UV across zoom transitions.
      */
-    setOverlayTexture(texture, opacity = 0.85) {
+    setOverlayTexture(texture, opacity = 0.85, bounds = null) {
         const mats = [this.planeMaterial, this._cpuMaterial, this._atlasMaterial];
         for (const mat of mats) {
             if (!mat?.uniforms) continue;
             if (mat.uniforms.overlayTexture) mat.uniforms.overlayTexture.value = texture;
             if (mat.uniforms.overlayOpacity) mat.uniforms.overlayOpacity.value = texture ? opacity : 0.0;
+            if (bounds && mat.uniforms.overlayBounds) {
+                mat.uniforms.overlayBounds.value.set(bounds.west, bounds.south, bounds.east, bounds.north);
+            }
+        }
+    }
+
+    /**
+     * Update the mesh's geographic bounds uniform. Called on every DEM
+     * render complete so the overlay shader can remap a stale overlay
+     * texture to the current mesh extent.
+     * @param {{ west, south, east, north }} bounds
+     */
+    setMeshGeoBounds(bounds) {
+        const mats = [this.planeMaterial, this._cpuMaterial, this._atlasMaterial];
+        for (const mat of mats) {
+            if (!mat?.uniforms?.meshGeoBounds) continue;
+            mat.uniforms.meshGeoBounds.value.set(bounds.west, bounds.south, bounds.east, bounds.north);
         }
     }
 

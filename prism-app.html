@@ -3436,14 +3436,16 @@
         }
 
         /** Push DEM bounds to all drape-mode WMS overlays.
-         *  Fires on every DEM render complete — the overlay composites
-         *  immediately from cache (LOD fills gaps) so it always matches
-         *  the mesh UV space. Tile fetching only happens on settle to
-         *  avoid wasted network during rapid zoom. */
+         *  Fires on every DEM render complete. Updates meshGeoBounds so the
+         *  shader can remap a stale overlay to the current mesh extent
+         *  (geographic remapping eliminates zoom-transition flicker). */
         function _refreshDrapeOverlays(dem) {
-            if (!APP._wmsOverlays || APP._wmsOverlays.size === 0) return;
             const bounds = _computeDemGeoBounds(dem);
             if (!bounds) return;
+            // Always update mesh geo bounds so the shader remaps correctly,
+            // even if no WMS overlays are active right now.
+            dem.setMeshGeoBounds(bounds);
+            if (!APP._wmsOverlays || APP._wmsOverlays.size === 0) return;
             for (const r of APP._wmsOverlays.values()) {
                 if (r.isDrapeMode) r.refreshFromDEM(bounds, !!dem._isSettled);
             }
@@ -4131,8 +4133,8 @@
                     renderer.isDrapeMode = true;
                     const dem = APP.demRendererGEBCO || APP.demRendererVGG;
                     if (dem) {
-                        renderer.onTileComposite = (canvasTex) => {
-                            dem.setOverlayTexture(canvasTex, 1.0);
+                        renderer.onTileComposite = (canvasTex, compositeBounds) => {
+                            dem.setOverlayTexture(canvasTex, 1.0, compositeBounds);
                         };
                     }
                 }
@@ -4145,7 +4147,10 @@
                 if (drape) {
                     const dem = APP.demRendererGEBCO || APP.demRendererVGG;
                     const initBounds = dem ? _computeDemGeoBounds(dem) : null;
-                    if (initBounds) renderer.refreshFromDEM(initBounds);
+                    if (initBounds) {
+                        dem.setMeshGeoBounds(initBounds);
+                        renderer.refreshFromDEM(initBounds);
+                    }
                 }
                 log.info(`WMS overlay registered: ${dataset.name} (${wm.layerName}, drape=${drape})`);
             });
