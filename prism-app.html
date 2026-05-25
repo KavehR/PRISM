@@ -3436,42 +3436,17 @@
         }
 
         /** Push DEM bounds to all drape-mode WMS overlays.
-         *  Only fires on settle — during burst zoom the old overlay texture
-         *  slides with the DEM mesh (no wasted fetches, no partial composites).
-         *  Debounced 200ms (> 150ms settle timer) so one-shot+settle pairs
-         *  always coalesce — only the settle's state drives the composite.
-         *
-         *  DIAG toggle: `APP._pauseGebcoStreaming = true` in console stops
-         *  GEBCO tile renders (isolates whether GEBCO drives the flicker). */
-        let _drapeRefreshTimer = null;
+         *  Fires on every DEM render complete — the overlay composites
+         *  immediately from cache (LOD fills gaps) so it always matches
+         *  the mesh UV space. Tile fetching only happens on settle to
+         *  avoid wasted network during rapid zoom. */
         function _refreshDrapeOverlays(dem) {
-            if (!dem?._isSettled) return;
             if (!APP._wmsOverlays || APP._wmsOverlays.size === 0) return;
-            // IMMEDIATELY kill any pending composites from old fetch batches.
-            // Without this, a tile arriving during the debounce window fires
-            // _scheduleComposite with OLD bounds → 1-frame "zoom replay."
+            const bounds = _computeDemGeoBounds(dem);
+            if (!bounds) return;
             for (const r of APP._wmsOverlays.values()) {
-                if (r.isDrapeMode) {
-                    if (r._compositeDebounce) {
-                        clearTimeout(r._compositeDebounce);
-                        r._compositeDebounce = null;
-                    }
-                    // Bump generation so old-batch tile arrivals cache silently
-                    r._compositeGen++;
-                }
+                if (r.isDrapeMode) r.refreshFromDEM(bounds, !!dem._isSettled);
             }
-            const capturedZoom = dem._renderedZoom;
-            const capturedPlaneSize = dem.planeSize;
-            clearTimeout(_drapeRefreshTimer);
-            _drapeRefreshTimer = setTimeout(() => {
-                if (dem._renderedZoom !== capturedZoom ||
-                    dem.planeSize !== capturedPlaneSize) return;
-                const bounds = _computeDemGeoBounds(dem);
-                if (!bounds) return;
-                for (const r of APP._wmsOverlays.values()) {
-                    if (r.isDrapeMode) r.refreshFromDEM(bounds);
-                }
-            }, 200);
         }
 
         /**

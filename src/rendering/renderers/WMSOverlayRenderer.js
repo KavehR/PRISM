@@ -211,8 +211,6 @@ export class WMSOverlayRenderer {
         this._tilePending = new Set(); // keys currently being fetched
         this._tileAbort = null; // AbortController for tile batch
         this._userZoom = null; // locked zoom level (null = auto)
-        this._compositeGen = 0; // generation counter — prevents old-zoom arrivals from flipping the texture
-        this._compositeDebounce = null; // coalesces rapid tile arrivals into one re-composite
 
         // Viewport state driven by LayerSync (updated via setViewport()).
         this._vp = null;
@@ -370,33 +368,25 @@ export class WMSOverlayRenderer {
     }
 
     /**
-     * DEM-driven refresh for drape-mode overlays. Called by the host when
-     * the DEM renderer commits a new tile render. Composites immediately
-     * using the DEM's geographic bounds, ensuring the overlay texture
-     * updates atomically with the DEM displacement. Missing tiles are
-     * fetched in the background; arrivals trigger debounced re-composite.
+     * DEM-driven refresh for drape-mode overlays. Called by the host on
+     * every DEM render complete. Composites immediately using the DEM's
+     * geographic bounds — the overlay texture always matches the mesh UV
+     * space, eliminating zoom-transition flicker. Missing tiles are
+     * fetched in the background (settle-only); arrivals progressively
+     * sharpen the overlay.
      * @param {{ west, east, south, north }} bounds — DEM geographic coverage
+     * @param {boolean} [isSettled=true] — when false (mid-zoom), skip tile
+     *     fetching to avoid wasted network during rapid zoom. Compositing
+     *     from cache (LOD fallback) still fires instantly.
      */
-    refreshFromDEM(bounds) {
+    refreshFromDEM(bounds, isSettled) {
         if (!this._datasetVisible || !this.tileMode || !this._vp) return;
 
-        // Cancel any pending independent timer.
         if (this._refreshTimer) {
             clearTimeout(this._refreshTimer);
             this._refreshTimer = null;
         }
-        // Cancel any pending debounced composite from a previous batch —
-        // it would fire with old tiles/bounds and revert the overlay for
-        // one frame (the 1-frame flicker on zoom transitions).
-        if (this._compositeDebounce) {
-            clearTimeout(this._compositeDebounce);
-            this._compositeDebounce = null;
-        }
 
-        // Clip against the DEM's geographic coverage (not the viewport).
-        // The overlay texture is UV-mapped to the full DEM mesh, which may
-        // extend beyond the viewport. Using viewport bounds would leave
-        // black gaps where the mesh is visible but tiles weren't fetched.
         const clip = _clipBBox(this.bbox, bounds.west, bounds.east, bounds.south, bounds.north);
         if (!clip) return;
         const lonRange = clip.east - clip.west;
@@ -408,23 +398,28 @@ export class WMSOverlayRenderer {
                 : this._tileZoom(lonRange);
 
         if (this._lastTileZoom !== undefined && this._lastTileZoom !== z) {
+            // Zoom changed — cancel old fetch batch; cached tiles remain as LOD parents.
+            if (this._tileAbort) {
+                try {
+                    this._tileAbort.abort();
+                } catch {}
+            }
+            this._tilePending.clear();
             this._tileAbort = null;
-            this._compositeGen++;
         }
         this._lastTileZoom = z;
-        const gen = this._compositeGen;
 
         const tiles = this._tilesForBounds(z, clip.west, clip.east, clip.south, clip.north);
         if (tiles.length === 0) return;
 
-        // Always composite immediately — LOD ancestor tiles from the cache
-        // fill in at the correct positions (blurry but geographically correct).
-        // As new-zoom tiles arrive from the remote server, progressive
-        // re-composites sharpen the overlay. Same approach as GEBCO's LOD.
+        // Always composite immediately from cache (LOD fills gaps).
+        // The overlay tracks the DEM mesh bounds on every render — no flicker.
         this._compositeTiles(tiles, bounds);
 
-        // Fetch missing tiles in background.
-        this._fetchMissingTiles(z, tiles, bounds, gen);
+        // Fetch missing tiles only on settle (avoids wasted network during zoom).
+        if (isSettled !== false) {
+            this._fetchMissingTiles(z, tiles, bounds);
+        }
     }
 
     async _refresh() {
@@ -747,14 +742,16 @@ export class WMSOverlayRenderer {
                 ? Math.max(TILE_MIN_ZOOM, Math.min(TILE_MAX_ZOOM, this._userZoom))
                 : this._tileZoom(lonRange);
 
-        // Track zoom changes. Increment generation so old-zoom tile
-        // arrivals cache silently without flipping the texture.
         if (this._lastTileZoom !== undefined && this._lastTileZoom !== z) {
+            if (this._tileAbort) {
+                try {
+                    this._tileAbort.abort();
+                } catch {}
+            }
+            this._tilePending.clear();
             this._tileAbort = null;
-            this._compositeGen++;
         }
         this._lastTileZoom = z;
-        const gen = this._compositeGen;
 
         const tiles = this._tilesForBounds(z, clip.west, clip.east, clip.south, clip.north);
         if (tiles.length === 0) return;
@@ -777,32 +774,25 @@ export class WMSOverlayRenderer {
         // progressive re-composites sharpen the overlay.
         this._compositeTiles(tiles, compositeBounds);
 
-        // STEP 2 — FETCH immediately (no second 500ms delay). The settle
-        // timer in _scheduleRefresh already waited 500ms. Starting fetch
-        // here cuts the total settle-to-first-tile time in half.
-        // On zoom transitions, tiles arrive → debounced composite fires →
-        // smooth swap without the LOD flash.
+        // STEP 2 — FETCH: start background fetches for missing tiles.
+        // Tile arrivals trigger immediate re-composite with live DEM bounds.
         clearTimeout(this._tileFetchTimer);
-        this._fetchMissingTiles(z, tiles, compositeBounds, gen);
+        this._fetchMissingTiles(z, tiles, compositeBounds);
     }
 
     /**
-     * Fetch tiles that aren't in the cache. Called after the 500ms settle.
-     * @param {number} gen — composite generation. Only matching-gen tile
-     *   arrivals trigger re-composite. Old-gen tiles cache silently
-     *   (available as LOD parents) without flipping the texture.
+     * Fetch tiles that aren't in the cache. Each arrival triggers an
+     * immediate re-composite with LIVE DEM bounds — no debounce, no
+     * generation counter. Stale-zoom arrivals are ignored via a simple
+     * zoom-match check (`z === this._lastTileZoom`).
      * @private
      */
-    async _fetchMissingTiles(z, tiles, compositeBounds, gen) {
-        // Cancel any previous fetch batch — only one batch runs at a time.
-        // Old-generation tiles already cached remain available as LOD parents.
+    async _fetchMissingTiles(z, tiles, compositeBounds) {
         if (this._tileAbort) {
             try {
                 this._tileAbort.abort();
             } catch {}
         }
-        // Aborted tiles are still in _tilePending until their finally{} runs.
-        // Clear the set so the new batch's needed-filter doesn't skip them.
         this._tilePending.clear();
         this._tileAbort = new AbortController();
 
@@ -811,8 +801,7 @@ export class WMSOverlayRenderer {
             return !this._tileCache.has(key) && !this._tilePending.has(key);
         });
         if (needed.length === 0) {
-            // All tiles cached — composite immediately for the final state.
-            if (gen === this._compositeGen) {
+            if (z === this._lastTileZoom) {
                 this._compositeTiles(tiles, compositeBounds);
                 this._lastCompositedZoom = z;
             }
@@ -835,11 +824,26 @@ export class WMSOverlayRenderer {
                     if (signal.aborted) return;
                     this._tileCache.set(key, img);
                     this._evictTileCache();
-                    // Only re-composite if this fetch belongs to the current
-                    // generation. Old-gen tiles cache but don't flip the
-                    // texture (prevents tile-version fighting/flickering).
-                    if (gen === this._compositeGen) {
-                        this._scheduleComposite(tiles, compositeBounds);
+                    // Re-composite with LIVE bounds if still at this zoom.
+                    if (z === this._lastTileZoom) {
+                        const liveBounds = (this._getDrapeGeoBounds && this._getDrapeGeoBounds()) || compositeBounds;
+                        const liveClip = _clipBBox(
+                            this.bbox,
+                            liveBounds.west,
+                            liveBounds.east,
+                            liveBounds.south,
+                            liveBounds.north
+                        );
+                        if (liveClip) {
+                            const liveTiles = this._tilesForBounds(
+                                z,
+                                liveClip.west,
+                                liveClip.east,
+                                liveClip.south,
+                                liveClip.north
+                            );
+                            this._compositeTiles(liveTiles, liveBounds);
+                        }
                     }
                 } catch (err) {
                     if (err?.name === 'AbortError') return;
@@ -856,18 +860,15 @@ export class WMSOverlayRenderer {
         }
         await Promise.all(workers);
 
-        // Final composite after all workers finish — ensures the texture
-        // reflects the complete tile set (the 50ms debounce may have
-        // skipped the very last tile).
-        if (gen === this._compositeGen && !signal.aborted) {
-            // Re-read live bounds for the final composite.
+        // Final composite — uses live bounds for correct UV alignment.
+        if (z === this._lastTileZoom && !signal.aborted) {
             const finalBounds = (this._getDrapeGeoBounds && this._getDrapeGeoBounds()) || compositeBounds;
-            // Drape mode: clip against DEM bounds (same as refreshFromDEM).
-            // Non-drape: clip against viewport (the overlay has its own mesh).
             const finalClip =
                 this.isDrapeMode && finalBounds
                     ? _clipBBox(this.bbox, finalBounds.west, finalBounds.east, finalBounds.south, finalBounds.north)
-                    : _clipBBox(this.bbox, this._vp.lonMin, this._vp.lonMax, this._vp.latMin, this._vp.latMax);
+                    : this._vp
+                      ? _clipBBox(this.bbox, this._vp.lonMin, this._vp.lonMax, this._vp.latMin, this._vp.latMax)
+                      : null;
             if (finalClip) {
                 const finalTiles = this._tilesForBounds(
                     z,
@@ -880,19 +881,6 @@ export class WMSOverlayRenderer {
                 this._lastCompositedZoom = z;
             }
         }
-    }
-
-    /**
-     * Debounced re-composite — coalesces rapid tile arrivals (from
-     * concurrent fetch workers) into a single canvas redraw + GPU upload.
-     * 50ms window prevents per-tile texture flicker.
-     * @private
-     */
-    _scheduleComposite(tiles, compositeBounds) {
-        clearTimeout(this._compositeDebounce);
-        this._compositeDebounce = setTimeout(() => {
-            this._compositeTiles(tiles, compositeBounds);
-        }, 50);
     }
 
     /**
@@ -1100,10 +1088,6 @@ export class WMSOverlayRenderer {
         if (this._tileFetchTimer) {
             clearTimeout(this._tileFetchTimer);
             this._tileFetchTimer = null;
-        }
-        if (this._compositeDebounce) {
-            clearTimeout(this._compositeDebounce);
-            this._compositeDebounce = null;
         }
         if (this._abortController) {
             try {
