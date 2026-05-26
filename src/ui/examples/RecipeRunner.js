@@ -391,7 +391,11 @@ function viewportSetGeo(APP, step) {
     const lat = step.lat || {};
     const lon = step.lon || {};
     vm.setViewportFromGeo(lon.min ?? -180, lon.max ?? 180, lat.min ?? -90, lat.max ?? 90);
-    if (typeof vm.recreateTexture === 'function') vm.recreateTexture();
+    // Sync mesh positions + layer transforms without re-extracting the
+    // volume texture (recreateTexture would overwrite MEDSEA slot textures
+    // with worldData). updateMeshScale positions regional volumes correctly.
+    if (typeof vm.updateMeshScale === 'function') vm.updateMeshScale();
+    if (vm.onViewportChanged) vm.onViewportChanged();
     APP.updateDEMTrackingPosition?.();
 }
 
