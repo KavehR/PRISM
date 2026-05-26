@@ -445,7 +445,16 @@ export class ViewportManager {
         // visible. The 4.2MB copy + 16MB texture upload was consuming
         // the entire 16.67ms frame budget even when UU-P07 was hidden.
         // Mark texture stale so it rebuilds when a volume becomes visible.
-        if (this._anyVolumeVisible()) {
+        //
+        // Also skip when the ACTIVE dataset is regional (has viewportGeo):
+        // regional volumes have pre-loaded textures that must NOT be
+        // overwritten with worldData. createPlanarTexture routes through
+        // setVolumeTexture → setDatasetTexture(_activeDatasetId), so it
+        // would destroy the MEDSEA slot's texture with sat_world data.
+        const vr = this.APP.volumeRenderer;
+        const activeSlot = vr._datasetSlots?.get(vr._activeDatasetId);
+        const isRegionalActive = activeSlot?.viewportGeo != null;
+        if (!isRegionalActive && this._anyVolumeVisible()) {
             if (this._viewportWorker) {
                 this._requestWorkerExtract();
             } else {
