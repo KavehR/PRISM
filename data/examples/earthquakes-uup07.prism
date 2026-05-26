@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "metadata": {
     "name": "Earthquakes vs UU-P07",
-    "description": "USGS global seismicity (M4.5+, 2000-present) overlaid on Prof. Wim Spakman's UU-P07 upper mantle temperature anomalies. Calabrian slab cross-section: orthographic NW-SE cut through southern Tyrrhenian, showing the deep Wadati-Benioff zone and slab dip geometry against the tomographic cold anomaly.",
+    "description": "USGS global seismicity (M4.5+, 2000-present) overlaid on Prof. Wim Spakman's UU-P07 upper mantle temperature anomalies. Tests the hypothesis that deep earthquakes correlate with cold slab anomalies (deep blue in UU-P07). M4.5 threshold captures deep intraslab events like the Calabrian slab seismicity.",
     "author": "PRISM / CIESM"
   },
   "datasets": [],
@@ -12,19 +12,6 @@
     { "step": "bundle.volume" },
     { "step": "bundle.usgsEarthquakes" },
     { "step": "bundle.coastlinesGebco" },
-
-    { "step": "viewport.setGeo", "lat": { "min": 34, "max": 44 }, "lon": { "min": 8, "max": 22 } },
-
-    { "step": "loading.hide" },
-
-    { "step": "camera.setOrtho", "enabled": true },
-    { "step": "delay", "ms": 200 },
-    { "step": "camera.animate",
-      "position": [2.5, -0.3, 2.5],
-      "target":   [0.0, -0.6, 0.0],
-      "up":       [0, 1, 0],
-      "duration": 600,
-      "enableRotate": false
-    }
+    { "step": "loading.hide" }
   ]
 }
