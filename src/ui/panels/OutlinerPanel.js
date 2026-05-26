@@ -1095,7 +1095,9 @@ export class OutlinerPanel {
         // Map group names to icon classes
         const GROUP_ICONS = {
             'CNES / NASA': 'satellite',
+            'NASA GIBS (Global Imagery)': 'satellite',
             'CIESM C1': 'globe',
+            'CIESM C2': 'globe',
             'CIESM HMS': 'bird',
             'IHO S-111': 'anchor',
             'IHO S-102': 'anchor',

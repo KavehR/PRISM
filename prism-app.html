@@ -1208,17 +1208,37 @@
                                 fetch(BASE + FILE + '.bin').then((r) => r.arrayBuffer()),
                             ]);
                             const f32 = new Float32Array(buf);
-                            const frameSize = meta.grid.nLon * meta.grid.nLat;
+                            const surfSize = meta.grid.nLon * meta.grid.nLat;
                             const steps = meta.time.steps;
-                            const speed = f32.subarray(0, steps * frameSize);
-                            const direction = f32.subarray(steps * frameSize);
-                            APP.s111Renderer.visualize(meta, speed, direction, FILE);
+                            const nDepth = meta.grid.nDepth || 1;
+                            const volSize = nDepth * surfSize;
+                            // Binary layout: [surf speed] [surf dir] [3D speed] [3D dir]
+                            const surfOff = steps * surfSize;
+                            const speed = f32.subarray(0, surfOff);
+                            const direction = f32.subarray(surfOff, 2 * surfOff);
+                            let extras3D = null;
+                            if (nDepth > 1 && meta.depths) {
+                                const vol3Off = 2 * surfOff;
+                                extras3D = {
+                                    speed3D: f32.subarray(vol3Off, vol3Off + steps * volSize),
+                                    direction3D: f32.subarray(vol3Off + steps * volSize),
+                                    depthAxis: meta.depths,
+                                };
+                            }
+                            APP.s111Renderer.visualize(meta, speed, direction, FILE, extras3D);
                             APP.s111Renderer.finalizeImport([{
                                 meta, speed: null, direction: null,
                                 candidate: { name: FILE },
-                            }]);
+                            }], {
+                                name: 'MEDSEA Daily Currents (Jan 2024)',
+                                group: 'CIESM C2',
+                                sourceType: 'cmems-currents',
+                                basePath: 'data/MEDSEA/converted_daily_cur/',
+                                description: `${nDepth} depths, ${steps} daily frames, ${meta.grid.nLon}x${meta.grid.nLat} grid`,
+                                visible: true,
+                            });
                             APP._medseaCurrentsLoaded = true;
-                            log.info('MEDSEA surface currents loaded as S-111 arrows');
+                            log.info(`MEDSEA currents loaded: ${meta.grid.nLon}x${meta.grid.nLat}x${nDepth}, ${steps} steps`);
                         } catch (e) {
                             log.warn('MEDSEA currents load failed:', e.message);
                         }
@@ -1236,7 +1256,7 @@
                             dataMetadata: {
                                 bounds: { lon: [-180, 180], lat: [-90, 90], depth: [0, 0] },
                                 unit: '',
-                                group: 'CNES / NASA',
+                                group: 'NASA GIBS (Global Imagery)',
                             },
                             wmsMetadata: {
                                 serverUrl: 'https://gibs.earthdata.nasa.gov/wms/epsg4326/best/wms.cgi',

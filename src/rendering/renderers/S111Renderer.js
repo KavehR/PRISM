@@ -830,7 +830,7 @@ export class S111Renderer {
      * Finalize S-111 import: build Outliner hierarchy, register timeline, create dataset.
      * NOTE: Caller is responsible for updating the Go-to bar after this returns.
      */
-    finalizeImport(results) {
+    finalizeImport(results, opts = {}) {
         if (this._layers.length === 0) return;
 
         // Compute combined geographic bounds
@@ -901,19 +901,19 @@ export class S111Renderer {
 
         // ── Create Dataset in ProjectManager ──
         const s111Dataset = new Dataset({
-            name: 'S-111 Surface Currents',
+            name: opts.name || 'S-111 Surface Currents',
             dataSpec: DataSpec.S111_CURRENT,
             dataSource: {
-                type: 'iho-s111',
-                basePath: 'data/IHO/converted/',
+                type: opts.sourceType || 'iho-s111',
+                basePath: opts.basePath || 'data/IHO/converted/',
                 files: this._layers.map((l) => l.candidateName),
             },
             dataMetadata: {
-                group: 'IHO S-111',
-                description: `${this._layers.length} layers, Brittany coast`,
+                group: opts.group || 'IHO S-111',
+                description: opts.description || `${this._layers.length} layers, Brittany coast`,
                 bounds: { lon: [geoW, geoE], lat: [geoS, geoN] },
             },
-            visualization: { visible: false, projection: 'planar' },
+            visualization: { visible: opts.visible !== undefined ? opts.visible : false, projection: 'planar' },
             s111Metadata: {
                 hierarchy,
                 timeRange: { min: isFinite(timeMin) ? timeMin : 0, max: isFinite(timeMax) ? timeMax : 0 },
@@ -925,9 +925,11 @@ export class S111Renderer {
         projectManager.addDataset(s111Dataset);
         this._app.s111DatasetId = s111Dataset.id;
 
-        // IHO S-100 starts hidden — hide all S-111 meshes (route through
-        // _applyLayerVisibility so _userVisible stays consistent).
-        for (const layer of this._layers) this._applyLayerVisibility(layer, false);
+        // IHO S-100 starts hidden by default — hide all S-111 meshes
+        // (route through _applyLayerVisibility so _userVisible stays
+        // consistent). Callers can override via opts.visible = true.
+        const startVisible = opts.visible !== undefined ? opts.visible : false;
+        for (const layer of this._layers) this._applyLayerVisibility(layer, startVisible);
 
         // ── Timeline integration ──
         if (this._app.timelineAnimator) {

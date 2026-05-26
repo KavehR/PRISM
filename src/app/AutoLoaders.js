@@ -488,7 +488,7 @@ export class AutoLoaders {
                     valueRange: meta.valueRange,
                     unit: meta.units || 'degC',
                     description: `CMEMS ${meta.product} ${meta.variableLong || meta.variable || ''} (${first} to ${last})`,
-                    group: 'CIESM C1',
+                    group: 'CIESM C2',
                     supportsTimeline: true,
                 },
                 visualization: {
