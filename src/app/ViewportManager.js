@@ -111,6 +111,14 @@ export class ViewportManager {
         );
     }
 
+    /** True when the active volume slot has pre-loaded regional data that
+     *  must not be overwritten by worldData extraction. */
+    _isActiveSlotRegional() {
+        const vr = this.APP.volumeRenderer;
+        const slot = vr?._datasetSlots?.get(vr?._activeDatasetId);
+        return slot?.viewportGeo != null;
+    }
+
     _requestWorkerExtract() {
         // Lazy sync: send worldData to worker on first extract after change.
         // postMessage ordering guarantees the worker processes setWorldData
@@ -138,6 +146,7 @@ export class ViewportManager {
         if (msg.type === 'extracted') {
             const pending = this._pendingExtractDims;
             if (!pending || msg.seq !== pending.seq) return;
+            if (this._isActiveSlotRegional()) return; // don't overwrite regional textures
             const viewportData = new Float32Array(msg.buffer);
             if (this.APP.volumeRenderer) {
                 this.APP.volumeRenderer.createPlanarTexture(viewportData, pending.sizeX, pending.sizeY, pending.sizeZ);
@@ -451,10 +460,7 @@ export class ViewportManager {
         // overwritten with worldData. createPlanarTexture routes through
         // setVolumeTexture → setDatasetTexture(_activeDatasetId), so it
         // would destroy the MEDSEA slot's texture with sat_world data.
-        const vr = this.APP.volumeRenderer;
-        const activeSlot = vr._datasetSlots?.get(vr._activeDatasetId);
-        const isRegionalActive = activeSlot?.viewportGeo != null;
-        if (!isRegionalActive && this._anyVolumeVisible()) {
+        if (!this._isActiveSlotRegional() && this._anyVolumeVisible()) {
             if (this._viewportWorker) {
                 this._requestWorkerExtract();
             } else {
@@ -832,6 +838,7 @@ export class ViewportManager {
         }
 
         if (needsUpdate) {
+            const _regional = this._isActiveSlotRegional();
             if (overBudget && this._anyVolumeVisible()) {
                 // Tier 3: frame budget exceeded — skip the expensive
                 // main-thread extraction, but if a worker is available
@@ -839,10 +846,11 @@ export class ViewportManager {
                 // and its response will upload the texture between
                 // animation frames, keeping the volume data fresh
                 // during sustained panning.
-                if (this._viewportWorker) {
+                // Skip entirely for regional slots — their textures are immutable.
+                if (!_regional && this._viewportWorker) {
                     this._requestWorkerExtract();
                     this._volumeTextureStale = false;
-                } else {
+                } else if (!_regional) {
                     this._budgetSkippedTexture = true;
                     this._volumeTextureStale = true;
                 }
