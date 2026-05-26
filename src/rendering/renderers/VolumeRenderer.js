@@ -2135,6 +2135,12 @@ export class VolumeRenderer extends BaseRenderer {
             mat.uniforms.cameraPos.value.copy(cameraPos);
             mat.uniforms.cameraDirection.value.copy(cameraDir);
             mat.uniforms.isOrthographic.value = isOrtho;
+            // Ortho: use BackSide only — DoubleSide renders both front+back
+            // faces which project to the SAME pixels in parallel projection,
+            // causing a ghost "double volume" artifact. BackSide gives one
+            // clean ray per pixel. Perspective needs DoubleSide so the
+            // camera can sit inside the volume.
+            mat.side = isOrtho ? THREE.BackSide : THREE.DoubleSide;
             mat.uniforms.sdfCameraPosition.value.copy(cameraPos);
             mesh.updateMatrixWorld(true);
             mat.uniforms.modelMatrix.value.copy(mesh.matrixWorld);
