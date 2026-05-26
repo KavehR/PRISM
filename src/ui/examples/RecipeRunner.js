@@ -161,6 +161,10 @@ async function dispatchStep(APP, step) {
             return datasetSetVisibility(APP, step);
         case 'viewport.setGeo':
             return viewportSetGeo(APP, step);
+        case 'camera.animate':
+            return cameraAnimate(APP, step);
+        case 'camera.setOrtho':
+            return cameraSetOrtho(APP, step);
         case 'loading.show':
             return loadingShow(APP, step);
         case 'loading.hide':
@@ -397,6 +401,44 @@ function viewportSetGeo(APP, step) {
     if (typeof vm.updateMeshScale === 'function') vm.updateMeshScale();
     if (vm.onViewportChanged) vm.onViewportChanged();
     APP.updateDEMTrackingPosition?.();
+}
+
+// ────────────────────────────────────────────────────────────────────
+// camera.* steps
+// ────────────────────────────────────────────────────────────────────
+
+async function cameraAnimate(APP, step) {
+    const animate = APP.animateCameraTo;
+    if (typeof animate !== 'function') {
+        log.warn('camera.animate: animateCameraTo not available');
+        return;
+    }
+    const pos = step.position;
+    const tgt = step.target;
+    const up = step.up;
+    if (!pos) {
+        log.warn('camera.animate: missing position');
+        return;
+    }
+    const THREE = await import('three');
+    const opts = {
+        position: new THREE.Vector3(pos[0], pos[1], pos[2]),
+        duration: step.duration ?? 400,
+    };
+    if (tgt) opts.target = new THREE.Vector3(tgt[0], tgt[1], tgt[2]);
+    if (up) opts.up = new THREE.Vector3(up[0], up[1], up[2]);
+    if (step.enableRotate !== undefined) opts.enableRotate = step.enableRotate;
+    await new Promise((resolve) => {
+        opts.onComplete = resolve;
+        animate(opts);
+    });
+}
+
+function cameraSetOrtho(APP, step) {
+    const enabled = step.enabled !== false;
+    if (typeof APP.setOrthographicMode === 'function') {
+        APP.setOrthographicMode(enabled);
+    }
 }
 
 // ────────────────────────────────────────────────────────────────────
