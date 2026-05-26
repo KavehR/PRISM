@@ -1201,7 +1201,8 @@
                         if (APP._medseaCurrentsLoaded) return;
                         await _ensureIHOShaders();
                         const BASE = 'data/MEDSEA/converted_daily_cur/';
-                        const FILE = 'medsea_currents_surface';
+                        const FILE = 'medsea_currents';
+                        const NAME = 'MEDSEA Daily Currents (Jan 2024)';
                         try {
                             const [meta, buf] = await Promise.all([
                                 fetch(BASE + FILE + '.json').then((r) => r.json()),
@@ -1212,7 +1213,6 @@
                             const steps = meta.time.steps;
                             const nDepth = meta.grid.nDepth || 1;
                             const volSize = nDepth * surfSize;
-                            // Binary layout: [surf speed] [surf dir] [3D speed] [3D dir]
                             const surfOff = steps * surfSize;
                             const speed = f32.subarray(0, surfOff);
                             const direction = f32.subarray(surfOff, 2 * surfOff);
@@ -1226,17 +1226,41 @@
                                 };
                             }
                             APP.s111Renderer.visualize(meta, speed, direction, FILE, extras3D);
-                            APP.s111Renderer.finalizeImport([{
-                                meta, speed: null, direction: null,
-                                candidate: { name: FILE },
-                            }], {
-                                name: 'MEDSEA Daily Currents (Jan 2024)',
-                                group: 'CIESM C2',
-                                sourceType: 'cmems-currents',
-                                basePath: 'data/MEDSEA/converted_daily_cur/',
-                                description: `${nDepth} depths, ${steps} daily frames, ${meta.grid.nLon}x${meta.grid.nLat} grid`,
-                                visible: true,
+                            // Make arrows visible
+                            for (const layer of APP.s111Renderer.layers) {
+                                APP.s111Renderer._applyLayerVisibility(layer, true);
+                            }
+                            // Flat dataset — no S-111 hierarchy nesting
+                            const { west, east, south, north } = meta.bounds;
+                            const ds = new Dataset({
+                                name: NAME,
+                                dataSpec: DataSpec.S111_CURRENT,
+                                dataSource: { type: 'cmems-currents', basePath: BASE },
+                                dataMetadata: {
+                                    group: 'CIESM C2',
+                                    description: `${nDepth} depths, ${steps} daily frames, ${meta.grid.nLon}x${meta.grid.nLat} grid`,
+                                    bounds: { lon: [west, east], lat: [south, north] },
+                                    supportsTimeline: true,
+                                },
+                                visualization: { visible: true, projection: 'planar' },
+                                s111Metadata: {
+                                    hierarchy: {},
+                                    timeRange: { min: Date.parse(meta.time.first.replace(/(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z/, '$1-$2-$3T$4:$5:$6Z')) || 0,
+                                                  max: Date.parse(meta.time.last.replace(/(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z/, '$1-$2-$3T$4:$5:$6Z')) || 0 },
+                                    layerCount: 1,
+                                },
                             });
+                            projectManager.addDataset(ds);
+                            APP.s111DatasetId = ds.id;
+                            // Timeline
+                            if (APP.timelineAnimator) {
+                                APP._s111TimelineAdapter = APP.s111Renderer._createTimelineAdapter();
+                                APP.timelineAnimator.registerRenderer(APP._s111TimelineAdapter);
+                            }
+                            if (APP.timelinePanel && ds.s111Metadata.timeRange.max > 0) {
+                                APP.timelinePanel.setTimeRange(ds.s111Metadata.timeRange);
+                                APP.timelinePanel.setTitle('Timeline: ' + NAME);
+                            }
                             APP._medseaCurrentsLoaded = true;
                             log.info(`MEDSEA currents loaded: ${meta.grid.nLon}x${meta.grid.nLat}x${nDepth}, ${steps} steps`);
                         } catch (e) {
