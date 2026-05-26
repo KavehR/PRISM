@@ -440,6 +440,26 @@ export class WMSOverlayRenderer {
         if (isSettled !== false && (gridChanged || zoomChanged || !this._compositeTexture)) {
             this._fetchMissingTiles(z, tiles, bounds);
         }
+
+        // ── Deferred settle composite ─────────────────────────────
+        // During sustained pan, the overlay UV offset drifts from the
+        // composite baseline. When the user stops (no refreshFromDEM
+        // call for 500 ms), flush the drift: re-composite at the DEM's
+        // live bounds so the overlay texture covers the current viewport.
+        // This eliminates edge-clipping artifacts that accumulate.
+        clearTimeout(this._driftFlushTimer);
+        this._driftFlushTimer = setTimeout(() => {
+            if (!this._datasetVisible || !this.tileMode) return;
+            const liveBounds = (this._getDrapeGeoBounds && this._getDrapeGeoBounds()) || bounds;
+            const liveClip = _clipBBox(this.bbox, liveBounds.west, liveBounds.east, liveBounds.south, liveBounds.north);
+            if (!liveClip) return;
+            const liveZ = this._lastTileZoom;
+            const liveTiles = this._tilesForBounds(liveZ, liveClip.west, liveClip.east, liveClip.south, liveClip.north);
+            if (liveTiles.length > 0) {
+                this._compositeTiles(liveTiles, liveBounds);
+                this._fetchMissingTiles(liveZ, liveTiles, liveBounds);
+            }
+        }, 500);
     }
 
     async _refresh() {

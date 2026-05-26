@@ -1808,21 +1808,23 @@ export class DEMTileRenderer extends BaseRenderer {
                     fragElevGrad = abs(eR - eL) + abs(eD - eU);
                 }
 
-                // WMS overlay: dual-mode sampling.
-                // Pan (same zoom): sample vUv directly — overlay slides with
-                //   the mesh naturally (same as GEBCO gradient). No wobble.
-                // Zoom transition (extent changed): geographic remapping so
-                //   the old overlay stays correct on the new-extent mesh.
-                //   ClampToEdgeWrapping extends edge pixels on zoom-out.
+                // WMS overlay: dual-mode sampling with pan-offset tracking.
+                // Pan: vUv + overlayPanOffset (tracks atlas mosaic drift).
+                // Zoom transition: geographic remapping (meshSize ≠ olSize).
+                // UV clipped to [0,1] — out-of-bounds shows gradient, not
+                // stretched edge pixels from stale overlay coverage.
                 vec4 overlayColor = vec4(0.0);
                 if (overlayOpacity > 0.0) {
                     vec2 meshSize = meshGeoBounds.zw - meshGeoBounds.xy;
                     vec2 olSize = overlayBounds.zw - overlayBounds.xy;
+                    vec2 olUv;
                     if (abs(meshSize.x - olSize.x) < 0.01 && abs(meshSize.y - olSize.y) < 0.01) {
-                        overlayColor = texture2D(overlayTexture, vUv + overlayPanOffset);
+                        olUv = vUv + overlayPanOffset;
                     } else {
                         vec2 geo = meshGeoBounds.xy + vUv * (meshGeoBounds.zw - meshGeoBounds.xy);
-                        vec2 olUv = (geo - overlayBounds.xy) / (overlayBounds.zw - overlayBounds.xy);
+                        olUv = (geo - overlayBounds.xy) / (overlayBounds.zw - overlayBounds.xy);
+                    }
+                    if (olUv.x >= 0.0 && olUv.x <= 1.0 && olUv.y >= 0.0 && olUv.y <= 1.0) {
                         overlayColor = texture2D(overlayTexture, olUv);
                     }
                 }
@@ -2198,16 +2200,19 @@ export class DEMTileRenderer extends BaseRenderer {
                     fragElevGrad = abs(eR - eL) + abs(eD - eU);
                 }
 
-                // WMS overlay: dual-mode sampling (same as CPU shader).
+                // WMS overlay: dual-mode sampling with pan-offset tracking.
                 vec4 overlayColor = vec4(0.0);
                 if (overlayOpacity > 0.0) {
                     vec2 meshSize = meshGeoBounds.zw - meshGeoBounds.xy;
                     vec2 olSize = overlayBounds.zw - overlayBounds.xy;
+                    vec2 olUv;
                     if (abs(meshSize.x - olSize.x) < 0.01 && abs(meshSize.y - olSize.y) < 0.01) {
-                        overlayColor = texture(overlayTexture, vUv + overlayPanOffset);
+                        olUv = vUv + overlayPanOffset;
                     } else {
                         vec2 geo = meshGeoBounds.xy + vUv * (meshGeoBounds.zw - meshGeoBounds.xy);
-                        vec2 olUv = (geo - overlayBounds.xy) / (overlayBounds.zw - overlayBounds.xy);
+                        olUv = (geo - overlayBounds.xy) / (overlayBounds.zw - overlayBounds.xy);
+                    }
+                    if (olUv.x >= 0.0 && olUv.x <= 1.0 && olUv.y >= 0.0 && olUv.y <= 1.0) {
                         overlayColor = texture(overlayTexture, olUv);
                     }
                 }
