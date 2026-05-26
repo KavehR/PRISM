@@ -603,6 +603,13 @@ export class DEMTileRenderer extends BaseRenderer {
         u.mosaicOrigin.value.x = Math.round(-ox) + ax;
         u.mosaicOrigin.value.y = Math.round(-oy) + ay;
 
+        // Track mosaic shift since last overlay composite so the overlay
+        // UV tracks the atlas remapping during pan (prevents drift/wobble).
+        if (u.overlayPanOffset && this._overlayCompositeMosaicX != null) {
+            u.overlayPanOffset.value.x = (u.mosaicOrigin.value.x - this._overlayCompositeMosaicX) / ps;
+            u.overlayPanOffset.value.y = (u.mosaicOrigin.value.y - this._overlayCompositeMosaicY) / ps;
+        }
+
         // Force uniform re-upload (same reasoning as _renderTilesAtlas commit)
         this.planeMaterial.uniformsNeedUpdate = true;
 
@@ -944,6 +951,7 @@ export class DEMTileRenderer extends BaseRenderer {
                 overlayOpacity: { value: 0.0 },
                 overlayBounds: { value: new THREE.Vector4(-180, -90, 180, 90) },
                 meshGeoBounds: { value: new THREE.Vector4(-180, -90, 180, 90) },
+                overlayPanOffset: { value: new THREE.Vector2(0, 0) },
             },
             vertexShader: this._getVertexShader(),
             fragmentShader: this._getFragmentShader(),
@@ -1024,6 +1032,7 @@ export class DEMTileRenderer extends BaseRenderer {
                 overlayOpacity: { value: 0.0 },
                 overlayBounds: { value: new THREE.Vector4(-180, -90, 180, 90) },
                 meshGeoBounds: { value: new THREE.Vector4(-180, -90, 180, 90) },
+                overlayPanOffset: { value: new THREE.Vector2(0, 0) },
             },
             vertexShader: this._getAtlasVertexShader(),
             fragmentShader: this._getAtlasFragmentShader(),
@@ -1721,6 +1730,7 @@ export class DEMTileRenderer extends BaseRenderer {
             uniform float overlayOpacity;
             uniform vec4 overlayBounds;  // vec4(west, south, east, north) of composite canvas
             uniform vec4 meshGeoBounds;  // vec4(west, south, east, north) of DEM mesh coverage
+            uniform vec2 overlayPanOffset; // mosaic drift since last composite
 
             // Per-fragment sampling uniforms (shared with vertex shader)
             uniform sampler2D displacementMap;
@@ -1807,7 +1817,7 @@ export class DEMTileRenderer extends BaseRenderer {
                     vec2 meshSize = meshGeoBounds.zw - meshGeoBounds.xy;
                     vec2 olSize = overlayBounds.zw - overlayBounds.xy;
                     if (abs(meshSize.x - olSize.x) < 0.01 && abs(meshSize.y - olSize.y) < 0.01) {
-                        overlayColor = texture2D(overlayTexture, vUv);
+                        overlayColor = texture2D(overlayTexture, vUv + overlayPanOffset);
                     } else {
                         vec2 geo = meshGeoBounds.xy + vUv * (meshGeoBounds.zw - meshGeoBounds.xy);
                         vec2 olUv = (geo - overlayBounds.xy) / (overlayBounds.zw - overlayBounds.xy);
@@ -2074,6 +2084,7 @@ export class DEMTileRenderer extends BaseRenderer {
             uniform float overlayOpacity;
             uniform vec4 overlayBounds;  // vec4(west, south, east, north) of composite canvas
             uniform vec4 meshGeoBounds;  // vec4(west, south, east, north) of DEM mesh coverage
+            uniform vec2 overlayPanOffset; // mosaic drift since last composite
 
             // Per-fragment sampling uniforms
             uniform sampler2DArray tileAtlas;
@@ -2191,7 +2202,7 @@ export class DEMTileRenderer extends BaseRenderer {
                     vec2 meshSize = meshGeoBounds.zw - meshGeoBounds.xy;
                     vec2 olSize = overlayBounds.zw - overlayBounds.xy;
                     if (abs(meshSize.x - olSize.x) < 0.01 && abs(meshSize.y - olSize.y) < 0.01) {
-                        overlayColor = texture(overlayTexture, vUv);
+                        overlayColor = texture(overlayTexture, vUv + overlayPanOffset);
                     } else {
                         vec2 geo = meshGeoBounds.xy + vUv * (meshGeoBounds.zw - meshGeoBounds.xy);
                         vec2 olUv = (geo - overlayBounds.xy) / (overlayBounds.zw - overlayBounds.xy);
@@ -2460,6 +2471,14 @@ export class DEMTileRenderer extends BaseRenderer {
             if (bounds && mat.uniforms.overlayBounds) {
                 mat.uniforms.overlayBounds.value.set(bounds.west, bounds.south, bounds.east, bounds.north);
             }
+            // Reset pan offset — the new composite matches the current mosaic
+            if (mat.uniforms.overlayPanOffset) mat.uniforms.overlayPanOffset.value.set(0, 0);
+        }
+        // Snapshot mosaic origin so updateAtlasView can track the delta
+        const u = this.planeMaterial?.uniforms;
+        if (u?.mosaicOrigin) {
+            this._overlayCompositeMosaicX = u.mosaicOrigin.value.x;
+            this._overlayCompositeMosaicY = u.mosaicOrigin.value.y;
         }
     }
 
