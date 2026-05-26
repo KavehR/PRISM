@@ -198,11 +198,16 @@ export class DatasetEventRouter {
             return;
         }
 
-        // S-111 Surface Currents — IHO auto-load
+        // S-111 / Currents dataset
         if (dataset.id === APP.s111DatasetId) {
             const tr = dataset.s111Metadata?.timeRange;
             if (tr?.max > 0) APP.timelinePanel.setTimeRange(tr);
-            APP.s111Renderer.setTimelineTitle();
+            const s111HasHier = Object.keys(dataset.s111Metadata?.hierarchy || {}).length > 0;
+            if (s111HasHier) {
+                APP.s111Renderer.setTimelineTitle();
+            } else {
+                APP.timelinePanel.setTitle(`Timeline: ${dataset.name}`);
+            }
             APP.timelinePanel.show();
             if (s111Slider) s111Slider.style.display = 'flex';
             const ptg = this._ensureS111ParticleToggle();
@@ -574,7 +579,8 @@ export class DatasetEventRouter {
         const s111Renderer = APP.s111Renderer;
         if (s111Ds && s111Renderer.layers.length > 0) {
             const hier = s111Ds.s111Metadata?.hierarchy;
-            if (hier) {
+            const hasHier = hier && Object.keys(hier).length > 0;
+            if (hasHier) {
                 for (const tk in hier) {
                     for (const pk in hier[tk].periods) {
                         for (const li of hier[tk].periods[pk].layers) {
@@ -593,7 +599,6 @@ export class DatasetEventRouter {
                 if (visible) {
                     const tr = s111Ds.s111Metadata?.timeRange;
                     if (tr?.max > 0) APP.timelinePanel.setTimeRange(tr);
-                    const hasHier = Object.keys(s111Ds.s111Metadata?.hierarchy || {}).length > 0;
                     if (hasHier && datasetId === APP.s111DatasetId) {
                         s111Renderer.setTimelineTitle();
                     } else {
