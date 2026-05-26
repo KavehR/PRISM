@@ -586,16 +586,18 @@ export class DatasetEventRouter {
                     }
                 }
             } else if (datasetId === APP.s111DatasetId) {
-                if (!visible) for (const layer of s111Renderer.layers) s111Renderer._applyLayerVisibility(layer, false);
+                // Flat dataset (no hierarchy) — toggle ALL layers
+                for (const layer of s111Renderer.layers) s111Renderer._applyLayerVisibility(layer, visible);
             }
             if (APP.timelinePanel) {
                 if (visible) {
                     const tr = s111Ds.s111Metadata?.timeRange;
                     if (tr?.max > 0) APP.timelinePanel.setTimeRange(tr);
-                    if (datasetId === APP.s111DatasetId) {
+                    const hasHier = Object.keys(s111Ds.s111Metadata?.hierarchy || {}).length > 0;
+                    if (hasHier && datasetId === APP.s111DatasetId) {
                         s111Renderer.setTimelineTitle();
                     } else {
-                        APP.timelinePanel.setTitle(`Timeline: Currents \u2014 ${s111Ds.name}`);
+                        APP.timelinePanel.setTitle(`Timeline: ${s111Ds.name}`);
                     }
                     APP.timelinePanel.show();
                 } else {
