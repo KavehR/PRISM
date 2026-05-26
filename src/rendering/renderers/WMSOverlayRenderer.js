@@ -409,57 +409,49 @@ export class WMSOverlayRenderer {
         }
         this._lastTileZoom = z;
 
+        // ── Fast path: pan at same zoom with existing texture ─────
+        // Skip tile list computation (~50 object allocs), composite,
+        // and fetch entirely. The shader's overlayPanOffset tracks the
+        // atlas drift; UV clipping handles edges. The deferred settle
+        // timer (below) flushes everything when the user stops.
+        if (!zoomChanged && this._compositeTexture) {
+            clearTimeout(this._driftFlushTimer);
+            this._driftFlushTimer = setTimeout(() => this._settleComposite(bounds), 500);
+            return;
+        }
+
+        // ── Slow path: zoom change or first texture ───────────────
         const tiles = this._tilesForBounds(z, clip.west, clip.east, clip.south, clip.north);
         if (tiles.length === 0) return;
 
-        // ── Pan-skip optimisation ──────────────────────────────────
-        // During smooth pan at the same zoom, the visible tile grid is
-        // unchanged. The shader's dual-mode sampling uses vUv directly
-        // (mesh and overlay extents match) → the overlay slides atomically
-        // with the mesh. Re-compositing the same tiles at shifted canvas
-        // positions is wasted work: canvas clear + N×drawImage + 16 MB
-        // GPU texImage2D upload stalls the frame budget → visible judder.
-        //
-        // Composite only when the tile grid actually changed (pan crossed
-        // a tile boundary), zoom changed, or no texture exists yet.
-        // Tile-arrival composites in _fetchMissingTiles still fire
-        // unconditionally — they add genuinely new content.
-        const t0 = tiles[0],
-            tN = tiles[tiles.length - 1];
-        const gridKey = `${z}:${t0.x},${t0.y}-${tN.x},${tN.y}`;
-        const gridChanged = gridKey !== this._lastCompositeGridKey;
+        this._compositeTiles(tiles, bounds);
 
-        if (gridChanged || zoomChanged || !this._compositeTexture) {
-            this._compositeTiles(tiles, bounds);
-        }
-
-        // Fetch missing tiles only on settle AND when the tile set may have
-        // changed. During same-grid pan all tiles are cached — calling
-        // _fetchMissingTiles would abort in-flight fetches and hit the
-        // "all cached" early-return for zero benefit.
-        if (isSettled !== false && (gridChanged || zoomChanged || !this._compositeTexture)) {
+        if (isSettled !== false) {
             this._fetchMissingTiles(z, tiles, bounds);
         }
 
-        // ── Deferred settle composite ─────────────────────────────
-        // During sustained pan, the overlay UV offset drifts from the
-        // composite baseline. When the user stops (no refreshFromDEM
-        // call for 500 ms), flush the drift: re-composite at the DEM's
-        // live bounds so the overlay texture covers the current viewport.
-        // This eliminates edge-clipping artifacts that accumulate.
         clearTimeout(this._driftFlushTimer);
-        this._driftFlushTimer = setTimeout(() => {
-            if (!this._datasetVisible || !this.tileMode) return;
-            const liveBounds = (this._getDrapeGeoBounds && this._getDrapeGeoBounds()) || bounds;
-            const liveClip = _clipBBox(this.bbox, liveBounds.west, liveBounds.east, liveBounds.south, liveBounds.north);
-            if (!liveClip) return;
-            const liveZ = this._lastTileZoom;
-            const liveTiles = this._tilesForBounds(liveZ, liveClip.west, liveClip.east, liveClip.south, liveClip.north);
-            if (liveTiles.length > 0) {
-                this._compositeTiles(liveTiles, liveBounds);
-                this._fetchMissingTiles(liveZ, liveTiles, liveBounds);
-            }
-        }, 500);
+        this._driftFlushTimer = setTimeout(() => this._settleComposite(bounds), 500);
+    }
+
+    /**
+     * Deferred settle composite — flushes accumulated pan drift.
+     * Fires 500ms after the last refreshFromDEM call (user stopped).
+     * Re-composites at the DEM's live bounds so the overlay texture
+     * covers the current viewport. Resets overlayPanOffset to zero.
+     * @private
+     */
+    _settleComposite(fallbackBounds) {
+        if (!this._datasetVisible || !this.tileMode) return;
+        const liveBounds = (this._getDrapeGeoBounds && this._getDrapeGeoBounds()) || fallbackBounds;
+        const liveClip = _clipBBox(this.bbox, liveBounds.west, liveBounds.east, liveBounds.south, liveBounds.north);
+        if (!liveClip) return;
+        const z = this._lastTileZoom;
+        const tiles = this._tilesForBounds(z, liveClip.west, liveClip.east, liveClip.south, liveClip.north);
+        if (tiles.length > 0) {
+            this._compositeTiles(tiles, liveBounds);
+            this._fetchMissingTiles(z, tiles, liveBounds);
+        }
     }
 
     async _refresh() {
