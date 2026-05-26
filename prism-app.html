@@ -3190,7 +3190,9 @@
             // Register and apply dockable behavior to OutlinerPanel
             APP.dockManager.registerPanel(APP.outlinerPanel);
             applyDockableBehavior(APP.outlinerPanel, APP.dockManager);
-            // Outliner starts floating (not docked)
+            // Outliner starts docked on the left, visible by default
+            APP.dockManager.dockPanel(APP.outlinerPanel, 'left');
+            APP.outlinerPanel.show();
 
             // Initialize Remote Data Stream Panel (replaces ERDDAP Connector)
             APP.remoteDataPanel = new RemoteDataPanel(document.body, {
