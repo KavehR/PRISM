@@ -33,6 +33,8 @@
  *   panel.setTimeRange { start, end }                        — write start/end ISO date inputs + reposition handles
  *   panel.setStatus    { message, level? }                   — panel status line
  *   bundle.<name>                                            — invoke APP.bundleLoaders[name]() (idempotent)
+ *   dataset.setVisibility { name, visible }                  — find dataset by name, toggle visibility
+ *   viewport.setGeo    { lat:{min,max}, lon:{min,max} }      — set viewport geographic bounds
  *   loading.show       { message? }                          — global loading overlay
  *   loading.hide                                             — hide overlay
  *   delay              { ms }                                — sleep
@@ -155,6 +157,10 @@ async function dispatchStep(APP, step) {
                 APP.demRendererGEBCO.renderTiles?.();
             }
             return;
+        case 'dataset.setVisibility':
+            return datasetSetVisibility(APP, step);
+        case 'viewport.setGeo':
+            return viewportSetGeo(APP, step);
         case 'loading.show':
             return loadingShow(APP, step);
         case 'loading.hide':
@@ -345,6 +351,48 @@ function panelSetStatus(APP, step) {
     if (typeof panel._setStatus === 'function') {
         panel._setStatus(step.message ?? '', step.level ?? 'info');
     }
+}
+
+// ────────────────────────────────────────────────────────────────────
+// dataset.* steps
+// ────────────────────────────────────────────────────────────────────
+
+function datasetSetVisibility(APP, step) {
+    const name = step.name;
+    if (!name) {
+        log.warn('dataset.setVisibility: missing `name`');
+        return;
+    }
+    const visible = step.visible !== false;
+    const pm = APP.projectManager;
+    if (!pm) {
+        log.warn('dataset.setVisibility: projectManager not available');
+        return;
+    }
+    const all = typeof pm.getAllDatasets === 'function' ? pm.getAllDatasets() : [];
+    const ds = all.find((d) => d.name === name);
+    if (!ds) {
+        log.warn(`dataset.setVisibility: dataset "${name}" not found, skipping`);
+        return;
+    }
+    ds.setVisible(visible);
+}
+
+// ────────────────────────────────────────────────────────────────────
+// viewport.* steps
+// ────────────────────────────────────────────────────────────────────
+
+function viewportSetGeo(APP, step) {
+    const vm = APP.viewportManager;
+    if (typeof vm?.setViewportFromGeo !== 'function') {
+        log.warn('viewport.setGeo: viewportManager.setViewportFromGeo not available');
+        return;
+    }
+    const lat = step.lat || {};
+    const lon = step.lon || {};
+    vm.setViewportFromGeo(lon.min ?? -180, lon.max ?? 180, lat.min ?? -90, lat.max ?? 90);
+    if (typeof vm.recreateTexture === 'function') vm.recreateTexture();
+    APP.updateDEMTrackingPosition?.();
 }
 
 // ────────────────────────────────────────────────────────────────────

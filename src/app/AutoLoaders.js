@@ -439,6 +439,17 @@ export class AutoLoaders {
         });
     }
 
+    async loadMEDSEADailyCurrents() {
+        await this._loadMEDSEALayer({
+            basePath: 'data/MEDSEA/converted_daily_cur',
+            jsonFile: 'medsea_speed.json',
+            name: 'MEDSEA Daily Currents (2024-2025)',
+            stateKey: '_medseaDailyCur',
+            setViewport:
+                !this.APP._medseaDatasetId && !this.APP._medseaDailyDatasetId && !this.APP._medseaDailySalDatasetId,
+        });
+    }
+
     async _loadMEDSEALayer(cfg) {
         const APP = this.APP;
         const viewportManager = APP.viewportManager;
@@ -476,7 +487,7 @@ export class AutoLoaders {
                     },
                     valueRange: meta.valueRange,
                     unit: meta.units || 'degC',
-                    description: `CMEMS ${meta.product} temperature (${first} to ${last})`,
+                    description: `CMEMS ${meta.product} ${meta.variableLong || meta.variable || ''} (${first} to ${last})`,
                     group: 'CIESM C1',
                     supportsTimeline: true,
                 },

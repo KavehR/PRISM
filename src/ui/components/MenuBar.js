@@ -142,6 +142,12 @@ export const DEFAULT_MENUS = {
                 action: 'examples:load',
                 file: 'data/examples/all-datasets.prism',
             },
+            {
+                id: 'examples-med-showcase',
+                label: 'Mediterranean \u2014 CIESM Multi-Layer Showcase',
+                action: 'examples:load',
+                file: 'data/examples/med-showcase.prism',
+            },
             { type: 'separator' },
             {
                 id: 'examples-c1',

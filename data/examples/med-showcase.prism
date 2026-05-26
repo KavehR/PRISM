@@ -1,0 +1,31 @@
+{
+  "format": "prism-project/v1",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Mediterranean \u2014 CIESM Multi-Layer Showcase",
+    "description": "8-layer Mediterranean + Black Sea showcase: Coastlines, GEBCO bathymetry, NASA BlueMarble WMS drape, UU-P07 volume, Yelkouan Tracking, MEDSEA Daily Temperature + Salinity (2024-2025), and MEDSEA surface currents as vector arrows (Jan 1-10 2024).",
+    "author": "PRISM / CIESM"
+  },
+  "datasets": [],
+  "recipes": [
+    { "step": "loading.show", "message": "Loading Mediterranean Showcase..." },
+
+    { "step": "bundle.coastlinesGebco" },
+    { "step": "bundle.nasaBlueMarble" },
+    { "step": "bundle.volume" },
+    { "step": "bundle.tracking" },
+    { "step": "bundle.medseaDaily" },
+    { "step": "bundle.medseaDailySalinity" },
+    { "step": "bundle.medseaCurrents" },
+
+    { "step": "viewport.setGeo", "lat": { "min": 8.7, "max": 68.0 }, "lon": { "min": -13.2, "max": 46.2 } },
+
+    { "step": "dataset.setVisibility", "name": "Coastlines", "visible": false },
+    { "step": "dataset.setVisibility", "name": "Prof. Wim Spakman - UU-P07", "visible": false },
+    { "step": "dataset.setVisibility", "name": "Yelkouan Tracking", "visible": false },
+    { "step": "dataset.setVisibility", "name": "MEDSEA Daily Temperature (2024-2025)", "visible": false },
+    { "step": "dataset.setVisibility", "name": "MEDSEA Daily Salinity (2024-2025)", "visible": false },
+
+    { "step": "loading.hide" }
+  ]
+}

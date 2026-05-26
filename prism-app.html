@@ -1197,6 +1197,71 @@
                         if (APP._medseaDailySalDatasetId) return;
                         await _loadMEDSEADailySalinity();
                     },
+                    medseaCurrents: async () => {
+                        if (APP._medseaCurrentsLoaded) return;
+                        await _ensureIHOShaders();
+                        const BASE = 'data/MEDSEA/converted_daily_cur/';
+                        const FILE = 'medsea_currents_surface';
+                        try {
+                            const [meta, buf] = await Promise.all([
+                                fetch(BASE + FILE + '.json').then((r) => r.json()),
+                                fetch(BASE + FILE + '.bin').then((r) => r.arrayBuffer()),
+                            ]);
+                            const f32 = new Float32Array(buf);
+                            const frameSize = meta.grid.nLon * meta.grid.nLat;
+                            const steps = meta.time.steps;
+                            const speed = f32.subarray(0, steps * frameSize);
+                            const direction = f32.subarray(steps * frameSize);
+                            APP.s111Renderer.visualize(meta, speed, direction, FILE);
+                            APP.s111Renderer.finalizeImport([{
+                                meta, speed: null, direction: null,
+                                candidate: { name: FILE },
+                            }]);
+                            APP._medseaCurrentsLoaded = true;
+                            log.info('MEDSEA surface currents loaded as S-111 arrows');
+                        } catch (e) {
+                            log.warn('MEDSEA currents load failed:', e.message);
+                        }
+                    },
+                    nasaBlueMarble: async () => {
+                        if (APP._nasaBlueMarbleDatasetId) return;
+                        const dataset = new Dataset({
+                            name: 'NASA BlueMarble Shaded Relief + Bathymetry',
+                            dataSpec: DataSpec.WMS_OVERLAY,
+                            dataSource: {
+                                type: 'wms',
+                                path: 'https://gibs.earthdata.nasa.gov/wms/epsg4326/best/wms.cgi',
+                                format: 'wms',
+                            },
+                            dataMetadata: {
+                                bounds: { lon: [-180, 180], lat: [-90, 90], depth: [0, 0] },
+                                unit: '',
+                                group: 'CNES / NASA',
+                            },
+                            wmsMetadata: {
+                                serverUrl: 'https://gibs.earthdata.nasa.gov/wms/epsg4326/best/wms.cgi',
+                                layerName: 'BlueMarble_ShadedRelief_Bathymetry',
+                                version: '1.1.1',
+                                styles: [],
+                                dimensions: {},
+                                formats: ['image/jpeg', 'image/png'],
+                                activeStyle: '',
+                                activeTime: '',
+                                activeElevation: '',
+                                tileMode: true,
+                                drapeOnTerrain: true,
+                            },
+                            visualization: {
+                                visible: true,
+                                projection: APP.currentProjection || 'planar',
+                                opacity: 0.85,
+                            },
+                        });
+                        APP._nasaBlueMarbleDatasetId = dataset.id;
+                        eventBus.emit(RemoteDataEvents.DATASET_IMPORTED, { dataset, schema: null });
+                        projectManager.addDataset(dataset);
+                        projectManager.setActiveDataset(dataset.id);
+                    },
                     maloGSA: async () => {
                         if (APP._maloGSALoaded) return;
                         await _loadGpkgBundle('data/Malo_Rio/GSA.gpkg', ['GSA'], 'CIESM Malo Rio', 'pastel');
@@ -1626,6 +1691,7 @@
         async function _loadMEDSEA() { return APP.autoLoaders.loadMEDSEA(); }
         async function _loadMEDSEADaily() { return APP.autoLoaders.loadMEDSEADaily(); }
         async function _loadMEDSEADailySalinity() { return APP.autoLoaders.loadMEDSEADailySalinity(); }
+        async function _loadMEDSEADailyCurrents() { return APP.autoLoaders.loadMEDSEADailyCurrents(); }
 
         // ====================================================================
         // TROPICAL SIGNALS RENDERER (extracted to TSRenderer.js — Phase 5 H9)
@@ -3983,6 +4049,8 @@
                     APP._medseaDailySalCache = null;
                     APP._medseaDailySalMeta = null;
                     APP._medseaDailySalTexture = null;
+                    APP._medseaCurrentsLoaded = false;
+                    APP._nasaBlueMarbleDatasetId = null;
                     APP._maloGSALoaded = false;
                     APP._maloSqualusLoaded = false;
                 },
