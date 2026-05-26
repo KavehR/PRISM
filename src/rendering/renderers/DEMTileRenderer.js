@@ -607,7 +607,9 @@ export class DEMTileRenderer extends BaseRenderer {
         // UV tracks the atlas remapping during pan (prevents drift/wobble).
         if (u.overlayPanOffset && this._overlayCompositeMosaicX != null) {
             u.overlayPanOffset.value.x = (u.mosaicOrigin.value.x - this._overlayCompositeMosaicX) / ps;
-            u.overlayPanOffset.value.y = (u.mosaicOrigin.value.y - this._overlayCompositeMosaicY) / ps;
+            // Y is negated: the DEM plane's -PI/2 X-rotation maps geometry
+            // v=0→north, but the overlay canvas has v=0→south (flipY=false).
+            u.overlayPanOffset.value.y = -(u.mosaicOrigin.value.y - this._overlayCompositeMosaicY) / ps;
         }
 
         // Force uniform re-upload (same reasoning as _renderTilesAtlas commit)
