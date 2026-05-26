@@ -3674,6 +3674,13 @@ export class DEMTileRenderer extends BaseRenderer {
         const alignY = Math.round(this.alignmentOffset.y * mosaicScale);
         u.mosaicOrigin.value.set(Math.round(-renderOffset.x) + alignX, Math.round(-renderOffset.y) + alignY);
 
+        // Keep overlay pan offset consistent after atlas commit overwrites
+        // mosaicOrigin (render-time snapshot ≠ current updateAtlasView value).
+        if (u.overlayPanOffset && this._overlayCompositeMosaicX != null) {
+            u.overlayPanOffset.value.x = (u.mosaicOrigin.value.x - this._overlayCompositeMosaicX) / this.planeSize;
+            u.overlayPanOffset.value.y = -(u.mosaicOrigin.value.y - this._overlayCompositeMosaicY) / this.planeSize;
+        }
+
         // Sync shared uniforms (mean, stdDev, rescaleY, etc.)
         this._updateMaterialUniforms();
 
