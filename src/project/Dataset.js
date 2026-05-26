@@ -696,7 +696,7 @@ export class Dataset {
                         valueKey: 'visualization.depthRuler',
                         options: {},
                         lockable: false,
-                        default: true,
+                        default: false,
                     });
                 }
                 return volSchema;

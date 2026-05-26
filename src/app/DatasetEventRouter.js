@@ -157,12 +157,11 @@ export class DatasetEventRouter {
             streamedAdapter.setProgress(0);
         }
 
-        // Restore dataset's last-known viewport
-        const vg = dataset._viewportGeo;
-        if (vg?.lon && vg?.lat && APP.viewportManager?.setViewportFromGeo) {
-            APP.viewportManager.setViewportFromGeo(vg.lon[0], vg.lon[1], vg.lat[0], vg.lat[1]);
-        }
-
+        // RULE: ACTIVE_DATASET_CHANGED must NEVER move the viewport.
+        // Regional volumes position themselves within any viewport via the
+        // slot.viewportGeo system in updateMeshScale(). Only "Go to layer"
+        // should reposition. The old setViewportFromGeo call here caused
+        // desync between volumes, WMS overlays, and DEM basemap.
         APP.viewportManager?.updateMeshScale?.();
 
         // Refresh LassoTool extents
