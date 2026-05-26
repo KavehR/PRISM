@@ -416,7 +416,7 @@ export class WMSOverlayRenderer {
         // timer (below) flushes everything when the user stops.
         if (!zoomChanged && this._compositeTexture) {
             clearTimeout(this._driftFlushTimer);
-            this._driftFlushTimer = setTimeout(() => this._settleComposite(bounds), 500);
+            this._driftFlushTimer = setTimeout(() => this._settleComposite(bounds), 200);
             return;
         }
 
@@ -431,26 +431,47 @@ export class WMSOverlayRenderer {
         }
 
         clearTimeout(this._driftFlushTimer);
-        this._driftFlushTimer = setTimeout(() => this._settleComposite(bounds), 500);
+        this._driftFlushTimer = setTimeout(() => this._settleComposite(bounds), 200);
     }
 
     /**
      * Deferred settle composite — flushes accumulated pan drift.
-     * Fires 500ms after the last refreshFromDEM call (user stopped).
-     * Re-composites at the DEM's live bounds so the overlay texture
-     * covers the current viewport. Resets overlayPanOffset to zero.
+     * Fires 200ms after the last refreshFromDEM call (user stopped).
+     *
+     * Composites with a 50% geographic margin around the viewport so
+     * the overlay texture has buffer content for future pans. The
+     * margin is filled by LOD ancestors (lower-zoom cached tiles) via
+     * `_findCachedAncestor` — blurry but recognisable BlueMarble
+     * instead of bare GEBCO gradient at drifted edges.
      * @private
      */
     _settleComposite(fallbackBounds) {
         if (!this._datasetVisible || !this.tileMode) return;
         const liveBounds = (this._getDrapeGeoBounds && this._getDrapeGeoBounds()) || fallbackBounds;
-        const liveClip = _clipBBox(this.bbox, liveBounds.west, liveBounds.east, liveBounds.south, liveBounds.north);
-        if (!liveClip) return;
+        if (!liveBounds) return;
+
+        // Extend bounds by 50% margin on each side for LOD buffer.
+        // Tiles outside the viewport are covered by cached ancestors
+        // (blurry but present). The overlay UV can drift further into
+        // this buffer before clipping to gradient.
+        const lonSpan = liveBounds.east - liveBounds.west;
+        const latSpan = liveBounds.north - liveBounds.south;
+        const margin = lonSpan * 0.5;
+        const marginLat = latSpan * 0.5;
+        const extBounds = {
+            west: liveBounds.west - margin,
+            east: liveBounds.east + margin,
+            south: liveBounds.south - marginLat,
+            north: liveBounds.north + marginLat,
+        };
+
+        const extClip = _clipBBox(this.bbox, extBounds.west, extBounds.east, extBounds.south, extBounds.north);
+        if (!extClip) return;
         const z = this._lastTileZoom;
-        const tiles = this._tilesForBounds(z, liveClip.west, liveClip.east, liveClip.south, liveClip.north);
+        const tiles = this._tilesForBounds(z, extClip.west, extClip.east, extClip.south, extClip.north);
         if (tiles.length > 0) {
-            this._compositeTiles(tiles, liveBounds);
-            this._fetchMissingTiles(z, tiles, liveBounds);
+            this._compositeTiles(tiles, extBounds);
+            this._fetchMissingTiles(z, tiles, extBounds);
         }
     }
 
