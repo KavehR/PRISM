@@ -346,6 +346,7 @@
         import { loadS104 } from './src/data/loaders/S104Loader.js';
         import { loadTSMetadata, loadTSPeriodBin } from './src/data/loaders/TSLoader.js';
         import { loadMEDSEAMetadata, MEDSEAFrameCache } from './src/data/loaders/MEDSEALoader.js';
+        import { depthToTexFrac } from './src/utils/depthMapping.js';
         import { DockManager } from './src/ui/DockManager.js';
         import { applyDockableBehavior } from './src/ui/mixins/DockablePanelMixin.js';
         import { createBridgeForDataset, createMergedBridge, mergeGroupSchemas, syncGlobalControls } from './src/ui/bridges/ControlBridges.js';
@@ -652,7 +653,7 @@
                     // Use texture-fraction mapping when depth levels are
                     // available, matching the earthquake dot positions.
                     if (levels?.length > 1 && alt) {
-                        const texFrac = _depthToTexFrac(depthKm, levels);
+                        const texFrac = depthToTexFrac(depthKm, levels);
                         const topY = alt.topM * (APP.WORLD_Y_PER_METER || 0);
                         const botY = alt.bottomM * (APP.WORLD_Y_PER_METER || 0);
                         worldY = (topY + (botY - topY) * texFrac) * indepExag;
@@ -664,20 +665,7 @@
                 }
             }
 
-            // Shared texture-fraction lookup (same as GeoTectonicRenderer)
-            function _depthToTexFrac(depthKm, levels) {
-                const n = levels.length;
-                const d = Math.abs(depthKm);
-                if (d <= levels[0]) return 0;
-                if (d >= levels[n - 1]) return 1;
-                for (let i = 0; i < n - 1; i++) {
-                    if (d <= levels[i + 1]) {
-                        const frac = (d - levels[i]) / (levels[i + 1] - levels[i]);
-                        return (i + frac) / (n - 1);
-                    }
-                }
-                return 1;
-            }
+            // depthToTexFrac imported from src/utils/depthMapping.js (single source of truth)
 
             APP.setDepthRulerVisible = (visible) => {
                 _depthRulerVisible = visible;

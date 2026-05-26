@@ -16,6 +16,7 @@ import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { createLogger } from '../../utils/Logger.js';
+import { depthToTexFrac } from '../../utils/depthMapping.js';
 import { loadShapefile } from '../../data/loaders/ShapefileLoader.js';
 
 const log = createLogger('GeoTectonicRenderer');
@@ -275,24 +276,7 @@ function _magnitudeToColor(mag) {
     return [0.3, 0.8, 0.3];
 }
 
-/**
- * Map a physical depth (km) to its texture-slice fraction [0,1] using
- * the volume's depth-level table. Accounts for non-uniform spacing so
- * the earthquake dot lands where the volume texture shows that depth.
- */
-function _depthToTexFrac(depthKm, levels) {
-    const n = levels.length;
-    const d = Math.abs(depthKm);
-    if (d <= levels[0]) return 0;
-    if (d >= levels[n - 1]) return 1;
-    for (let i = 0; i < n - 1; i++) {
-        if (d <= levels[i + 1]) {
-            const frac = (d - levels[i]) / (levels[i + 1] - levels[i]);
-            return (i + frac) / (n - 1);
-        }
-    }
-    return 1;
-}
+// depthToTexFrac imported from src/utils/depthMapping.js (single source of truth)
 
 function _magnitudeToSize(mag) {
     // Exponential: each magnitude step ≈ 2x bigger (M9 ≈ 32x M4)
@@ -922,7 +906,7 @@ export class GeoTectonicRenderer {
         if (levels?.length > 1) {
             const slot = APP.volumeRenderer?._datasetSlots?.get(volId);
             if (slot?.altBounds) {
-                const texFrac = _depthToTexFrac(depthKm, levels);
+                const texFrac = depthToTexFrac(depthKm, levels);
                 const topY = slot.altBounds.topM * APP.WORLD_Y_PER_METER;
                 const botY = slot.altBounds.bottomM * APP.WORLD_Y_PER_METER;
                 return topY + (botY - topY) * texFrac;
