@@ -1207,7 +1207,7 @@
                         await _ensureIHOShaders();
                         const BASE = 'data/MEDSEA/converted_daily_cur/';
                         const FILE = 'medsea_currents';
-                        const NAME = 'MEDSEA Daily Currents (Jan 2024)';
+                        const NAME = 'MEDSEA Daily Currents (2024-2025)';
                         try {
                             const [meta, buf] = await Promise.all([
                                 fetch(BASE + FILE + '.json').then((r) => r.json()),
