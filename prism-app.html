@@ -1000,6 +1000,19 @@
                             log.info(`USGS earthquakes loaded: ${merged.length} events`);
                         } catch (e) {
                             log.warn('USGS earthquake fetch failed:', e.message);
+                            APP.loading.hide();
+                            const retry = await PrismDialog.show({
+                                title: 'USGS API Error',
+                                message: `Failed to fetch earthquake data from USGS:\n\n${e.message}`,
+                                buttons: [
+                                    { label: 'Retry', value: 'retry', primary: true },
+                                    { label: 'Skip', value: null },
+                                ],
+                            });
+                            if (retry === 'retry') {
+                                await APP.bundleLoaders.usgsEarthquakes();
+                            }
+                            return;
                         } finally {
                             APP.loading.hide();
                         }
