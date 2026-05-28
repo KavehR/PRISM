@@ -176,6 +176,62 @@ export class DatasetEventRouter {
     }
 
     // ================================================================
+    // Group timeline sync helpers
+    // ================================================================
+
+    /**
+     * Unregister any adapters that were registered for group-sibling sync.
+     * Called when leaving a group or switching to a different dataset.
+     */
+    _cleanupGroupTimelineAdapters() {
+        const APP = this.APP;
+        if (APP._groupTimelineAdapters) {
+            for (const a of APP._groupTimelineAdapters) {
+                APP.timelineAnimator?.unregisterRenderer(a);
+            }
+            APP._groupTimelineAdapters = null;
+        }
+    }
+
+    /**
+     * Register timeline adapters for all visible siblings in the same group.
+     * This enables synchronized playback: playing Temperature also advances
+     * Salinity and Currents (and vice versa).
+     */
+    _registerGroupSiblingAdapters(dataset) {
+        const APP = this.APP;
+        this._cleanupGroupTimelineAdapters();
+
+        const group = dataset.dataMetadata?.group;
+        if (!group) return;
+
+        const siblings = APP.projectManager
+            .getAllDatasets()
+            .filter(
+                (d) =>
+                    d.id !== dataset.id &&
+                    d.dataMetadata?.group === group &&
+                    d.getVisualizationAptitudes().supportsTimeline &&
+                    d.visualization?.visible !== false
+            );
+        if (siblings.length === 0) return;
+
+        const adapters = [];
+        for (const sib of siblings) {
+            const va = sib.getStreamedTimelineAdapter?.();
+            if (va) {
+                APP.timelineAnimator?.registerRenderer(va);
+                adapters.push(va);
+            }
+            // S111 currents adapter is registered persistently — no action needed
+        }
+        if (adapters.length > 0) {
+            APP._groupTimelineAdapters = adapters;
+            log.info(`Group sync: ${adapters.length} sibling adapter(s) registered for "${group}"`);
+        }
+    }
+
+    // ================================================================
     // Timeline sync helpers
     // ================================================================
 
@@ -212,6 +268,7 @@ export class DatasetEventRouter {
             if (s111Slider) s111Slider.style.display = 'flex';
             const ptg = this._ensureS111ParticleToggle();
             if (ptg) ptg.style.display = 'flex';
+            this._registerGroupSiblingAdapters(dataset);
             return;
         }
 
@@ -225,6 +282,7 @@ export class DatasetEventRouter {
             if (trailSlider) trailSlider.style.display = 'flex';
             const ptg = this._ensureS111ParticleToggle();
             if (ptg) ptg.style.display = 'flex';
+            this._registerGroupSiblingAdapters(dataset);
             return;
         }
 
@@ -277,6 +335,7 @@ export class DatasetEventRouter {
             APP.timelinePanel.setTimeRange(streamedTr);
             APP.timelinePanel.setTitle(`Timeline: ${dataset.name} \u2014 ${streamedFrames.length} frames`);
             APP.timelinePanel.show();
+            this._registerGroupSiblingAdapters(dataset);
             return;
         }
 
@@ -360,6 +419,59 @@ export class DatasetEventRouter {
             return;
         }
 
+        // Multi-child timeline group — synchronized playback (e.g., CIESM C2)
+        const timelineChildren = childDatasets.filter((d) => d.getVisualizationAptitudes().supportsTimeline);
+        if (timelineChildren.length > 1) {
+            let tMin = Infinity,
+                tMax = -Infinity;
+            for (const ds of timelineChildren) {
+                const tr = ds.getStreamedTimeRange?.() || ds.s111Metadata?.timeRange;
+                if (tr) {
+                    if (tr.min < tMin) tMin = tr.min;
+                    if (tr.max > tMax) tMax = tr.max;
+                }
+            }
+
+            if (tMin < tMax) {
+                // Unregister any prior standalone adapter
+                if (APP._activeStreamedTimelineAdapter) {
+                    APP.timelineAnimator?.unregisterRenderer(APP._activeStreamedTimelineAdapter);
+                    APP._activeStreamedTimelineAdapter = null;
+                }
+
+                // Register all visible children's adapters
+                const adapters = [];
+                let hasCurrents = false;
+                for (const ds of timelineChildren) {
+                    if (ds.visualization?.visible === false) continue;
+                    const va = ds.getStreamedTimelineAdapter?.();
+                    if (va) {
+                        APP.timelineAnimator?.registerRenderer(va);
+                        adapters.push(va);
+                    }
+                    if (ds.dataSpec === DataSpec.S111_CURRENT) hasCurrents = true;
+                }
+                // S111 adapter is registered persistently — included automatically
+                APP._groupTimelineAdapters = adapters.length > 0 ? adapters : null;
+
+                APP.timelinePanel.setTimeRange({ min: tMin, max: tMax });
+                const visCount = timelineChildren.filter((d) => d.visualization?.visible !== false).length;
+                APP.timelinePanel.setTitle(`Timeline: ${groupKey} \u2014 ${visCount} layers synced`);
+                APP.timelinePanel.show();
+
+                // Show S111 widgets if currents are in the group
+                if (hasCurrents) {
+                    const trailSlider = this._ensureS111TrailSlider();
+                    if (trailSlider) trailSlider.style.display = 'flex';
+                    const ptg2 = this._ensureS111ParticleToggle();
+                    if (ptg2) ptg2.style.display = 'flex';
+                }
+
+                log.info(`Group timeline sync: ${adapters.length} adapters for "${groupKey}"`);
+                return;
+            }
+        }
+
         // Other multi-child groups — delegate to first child
         tsRenderer.deactivateCompositeTimeline();
         this.syncTimelineForDataset(firstChild);
@@ -374,6 +486,7 @@ export class DatasetEventRouter {
         log.info('Active dataset changed:', datasetId);
 
         APP.navigationHelpers?.clearGroupState();
+        this._cleanupGroupTimelineAdapters();
 
         const dataset = APP.projectManager.getDataset(datasetId);
         if (!dataset) return;
@@ -402,6 +515,7 @@ export class DatasetEventRouter {
             APP.controlFactory.clearSchemaFolders();
         }
         APP.navigationHelpers?.clearGroupState();
+        this._cleanupGroupTimelineAdapters();
 
         const childDatasets = childIds.map((id) => APP.projectManager.getDataset(id)).filter(Boolean);
 
