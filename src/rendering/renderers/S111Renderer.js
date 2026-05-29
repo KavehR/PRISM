@@ -53,6 +53,7 @@ export class S111Renderer {
         this._verticalDrift = false;
         this._vorticityColor = false;
         this._extendedTrails = false;
+        this._showArrows = true; // arrows visible alongside particles/smoke when true
     }
 
     /** Build the default blue→cyan→green→yellow→red speed ramp LUT. */
@@ -119,6 +120,14 @@ export class S111Renderer {
     }
     get extendedTrails() {
         return this._extendedTrails;
+    }
+
+    setShowArrows(v) {
+        this._showArrows = !!v;
+        for (const layer of this._layers) this._applyLayerVisibility(layer, layer._userVisible);
+    }
+    get showArrows() {
+        return this._showArrows;
     }
 
     // ── Public accessors ──
@@ -234,7 +243,7 @@ export class S111Renderer {
         const v = !!visible;
         layer._userVisible = v;
         if (this._particleMode) {
-            layer.mesh.visible = false;
+            layer.mesh.visible = v && this._showArrows;
             // Lazy-create particles the first time a layer becomes visible
             // while particle mode is on (avoids building meshes we never
             // show for layers the user left hidden). Route 3D layers to
@@ -246,7 +255,7 @@ export class S111Renderer {
             layer.particles?.setVisible(v);
             layer.smoke?.setVisible(false);
         } else if (this._smokeMode) {
-            layer.mesh.visible = false;
+            layer.mesh.visible = v && this._showArrows;
             if (v && !layer.smoke) {
                 layer.smoke = new S111SmokeLayer(this, layer, this._smokeOptions);
             }

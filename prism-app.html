@@ -1822,6 +1822,10 @@
                     <input type="checkbox" class="ext-cb" style="accent-color:#66bb6a;cursor:pointer;width:14px;height:14px;">
                     Extended Trails
                 </label>
+                <label style="display:flex;align-items:center;gap:4px;cursor:pointer;color:#aaa;font-size:11px;white-space:nowrap;" title="Show vector arrows alongside particles or smoke.">
+                    <input type="checkbox" class="arrows-cb" checked style="accent-color:#66bb6a;cursor:pointer;width:14px;height:14px;">
+                    Show Arrows
+                </label>
             `;
             container.querySelector('.vdrift-cb').addEventListener('change', (e) => {
                 APP.s111Renderer?.setVerticalDrift(e.target.checked);
@@ -1831,6 +1835,9 @@
             });
             container.querySelector('.ext-cb').addEventListener('change', (e) => {
                 APP.s111Renderer?.setExtendedTrails(e.target.checked);
+            });
+            container.querySelector('.arrows-cb').addEventListener('change', (e) => {
+                APP.s111Renderer?.setShowArrows(e.target.checked);
             });
 
             const tlHeader = APP.timelinePanel.panel?.querySelector('.prism-panel-header, .timeline-header');
