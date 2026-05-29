@@ -496,24 +496,7 @@ export class S111ParticleLayer3D {
             const uv = this._sampleVelocity3D(lon, lat, depth, i);
             const spd = uv ? Math.hypot(uv.u, uv.v) : 0;
             const norm = Math.min(spd / maxSpeed, 1.0);
-            let r, g, b;
-            if (norm < 0.25) {
-                r = 0;
-                g = norm * 4;
-                b = 1;
-            } else if (norm < 0.5) {
-                r = 0;
-                g = 1;
-                b = 1 - (norm - 0.25) * 4;
-            } else if (norm < 0.75) {
-                r = (norm - 0.5) * 4;
-                g = 1;
-                b = 0;
-            } else {
-                r = 1;
-                g = 1 - (norm - 0.75) * 4;
-                b = 0;
-            }
+            const [r, g, b] = this._parent.sampleGradient(norm);
 
             const partBase = i * vPerPart * 3;
             const alphaBase = i * vPerPart;

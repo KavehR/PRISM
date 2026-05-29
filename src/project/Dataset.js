@@ -960,6 +960,16 @@ export class Dataset {
                 return [
                     ...Dataset.elevationEntries(),
                     {
+                        id: 'color_ramp',
+                        label: 'Gradient Editor',
+                        type: 'colorRamp',
+                        group: 'Appearance',
+                        valueKey: 's111Metadata.gradientStops',
+                        options: {},
+                        lockable: true,
+                        default: [],
+                    },
+                    {
                         id: 'opacity',
                         label: 'Opacity',
                         type: 'slider',

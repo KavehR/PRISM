@@ -431,6 +431,37 @@ export function createIHOSurfaceBridge(app, datasetId) {
 }
 
 /**
+ * Create a bridge for S-111 current datasets (MEDSEA currents, streamed currents).
+ */
+export function createS111Bridge(app, datasetId) {
+    return {
+        applyValue(controlId, value) {
+            switch (controlId) {
+                case 'exaggeration_surface':
+                    if (app._elevationAllSync && typeof app.setSurfaceExaggeration === 'function') {
+                        app.setSurfaceExaggeration(value);
+                    } else if (typeof app.setElevationExaggeration === 'function') {
+                        app.setElevationExaggeration(value);
+                    }
+                    break;
+                case 'exaggeration_depth':
+                    if (app._elevationAllSync && typeof app.setDepthExaggeration === 'function') {
+                        app.setDepthExaggeration(value);
+                    } else if (typeof app.setElevationExaggeration === 'function') {
+                        app.setElevationExaggeration(value);
+                    }
+                    break;
+                case 'color_ramp':
+                    if (app.s111GradientAdapter && typeof app.loadGradientForDEM === 'function') {
+                        app.loadGradientForDEM(app.s111GradientAdapter);
+                    }
+                    break;
+            }
+        },
+    };
+}
+
+/**
  * Dispatcher: create the appropriate bridge for a dataset.
  * @param {Object} app - APP global object
  * @param {Object} dataset - Dataset instance
@@ -640,6 +671,9 @@ export function createBridgeForDataset(app, dataset) {
             break;
         case DataSpec.COASTLINES:
             inner = createCoastlineBridge(app, dataset.id);
+            break;
+        case DataSpec.S111_CURRENT:
+            inner = createS111Bridge(app, dataset.id);
             break;
         case DataSpec.S102_BATHYMETRY:
         case DataSpec.S104_WATER_LEVEL:

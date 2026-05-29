@@ -378,24 +378,8 @@ export class S111SmokeLayer {
                 }
                 a = (0.2 + norm * 0.8) * ageFade;
             } else {
-                // Speed ramp (same as arrows/particles)
-                if (norm < 0.25) {
-                    r = 0;
-                    g = norm * 4;
-                    b = 1;
-                } else if (norm < 0.5) {
-                    r = 0;
-                    g = 1;
-                    b = 1 - (norm - 0.25) * 4;
-                } else if (norm < 0.75) {
-                    r = (norm - 0.5) * 4;
-                    g = 1;
-                    b = 0;
-                } else {
-                    r = 1;
-                    g = 1 - (norm - 0.75) * 4;
-                    b = 0;
-                }
+                // Speed ramp from gradient LUT
+                [r, g, b] = this._parent.sampleGradient(norm);
                 a = (0.2 + norm * 0.8) * ageFade;
             }
 

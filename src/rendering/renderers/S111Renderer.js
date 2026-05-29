@@ -45,6 +45,48 @@ export class S111Renderer {
         // Smoke Mode — dense point-sprite cloud with additive blending.
         this._smokeMode = false;
         this._smokeOptions = { count: 20000, pointSize: 0.5, colorMode: 0 };
+        // Gradient LUT — 256-entry RGB (0-1) lookup table for speed→color.
+        // All three modes (arrows, particles, smoke) sample from this.
+        this._gradientLUT = new Float32Array(256 * 3);
+        this._initDefaultGradientLUT();
+    }
+
+    /** Build the default blue→cyan→green→yellow→red speed ramp LUT. */
+    _initDefaultGradientLUT() {
+        const lut = this._gradientLUT;
+        for (let i = 0; i < 256; i++) {
+            const norm = i / 255;
+            const off = i * 3;
+            if (norm < 0.25) {
+                lut[off] = 0;
+                lut[off + 1] = norm * 4;
+                lut[off + 2] = 1;
+            } else if (norm < 0.5) {
+                lut[off] = 0;
+                lut[off + 1] = 1;
+                lut[off + 2] = 1 - (norm - 0.25) * 4;
+            } else if (norm < 0.75) {
+                lut[off] = (norm - 0.5) * 4;
+                lut[off + 1] = 1;
+                lut[off + 2] = 0;
+            } else {
+                lut[off] = 1;
+                lut[off + 1] = 1 - (norm - 0.75) * 4;
+                lut[off + 2] = 0;
+            }
+        }
+    }
+
+    /** Replace the gradient LUT (called by gradient adapter). */
+    setGradientLUT(lut) {
+        if (lut?.length === 256 * 3) this._gradientLUT = lut;
+    }
+
+    /** Sample the gradient at normalized speed (0-1). Returns [r, g, b] in 0-1. */
+    sampleGradient(norm) {
+        const idx = Math.max(0, Math.min(255, Math.round(norm * 255))) * 3;
+        const lut = this._gradientLUT;
+        return [lut[idx], lut[idx + 1], lut[idx + 2]];
     }
 
     // ── Public accessors ──
@@ -646,25 +688,8 @@ export class S111Renderer {
                             positions[pi + 11] = tipZ - Math.sin(barbRad) * barbLen;
                         }
 
-                        // Arrow color from speed
-                        let r, g, b;
-                        if (norm < 0.25) {
-                            r = 0;
-                            g = norm * 4;
-                            b = 1;
-                        } else if (norm < 0.5) {
-                            r = 0;
-                            g = 1;
-                            b = 1 - (norm - 0.25) * 4;
-                        } else if (norm < 0.75) {
-                            r = (norm - 0.5) * 4;
-                            g = 1;
-                            b = 0;
-                        } else {
-                            r = 1;
-                            g = 1 - (norm - 0.75) * 4;
-                            b = 0;
-                        }
+                        // Arrow color from gradient LUT
+                        const [r, g, b] = self.sampleGradient(norm);
 
                         // Set arrow colors + alpha (shaft + barb = 4 vertices)
                         const ai = idx * vPerArrow;

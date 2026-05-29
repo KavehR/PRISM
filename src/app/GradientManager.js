@@ -331,7 +331,8 @@ export class GradientManager {
         }
 
         const titleText = document.getElementById('gradient-editor-title-text') || titleEl;
-        titleText.textContent = `${name} (${displayMin.toFixed(0)}${unit} to ${displayMax.toFixed(0)}${unit})`;
+        const volDecimals = Math.abs(fullRange) < 10 ? 2 : Math.abs(fullRange) < 100 ? 1 : 0;
+        titleText.textContent = `${name} (${displayMin.toFixed(volDecimals)}${unit} to ${displayMax.toFixed(volDecimals)}${unit})`;
 
         const wrapper = document.querySelector('.grp-wrapper');
         if (!wrapper) return;
@@ -343,7 +344,7 @@ export class GradientManager {
 
             const label = document.createElement('div');
             label.className = 'temp-label';
-            label.textContent = `${value.toFixed(0)}${unit}`;
+            label.textContent = `${value.toFixed(volDecimals)}${unit}`;
             label.style.left = position + '%';
             label.style.transform = `translateX(-${this._edgeShift(position)}%)`;
             wrapper.appendChild(label);
@@ -381,7 +382,9 @@ export class GradientManager {
         const labelTitle = demRenderer.settings?.title || 'Elevation';
         const labelUnit = demRenderer.settings?.unit || 'm';
         const unitBefore = demRenderer.settings?.unitBefore;
-        const fmtVal = (v) => (unitBefore ? `${labelUnit}${v.toFixed(1)}` : `${v.toFixed(0)}${labelUnit}`);
+        const decimals = demRenderer.settings?.decimals ?? (Math.abs(rangeZ) < 10 ? 2 : Math.abs(rangeZ) < 100 ? 1 : 0);
+        const fmtVal = (v) =>
+            unitBefore ? `${labelUnit}${v.toFixed(decimals)}` : `${v.toFixed(decimals)}${labelUnit}`;
         titleText.textContent = `${labelTitle} Color Gradient (${fmtVal(minZ)} to ${fmtVal(maxZ)})`;
 
         const wrapper = document.querySelector('.grp-wrapper');
@@ -562,6 +565,30 @@ export class GradientManager {
 
         APP.gradientTexture = this.createGradientTexture();
         APP.defaultVolumeGradient = this.grapick.getValue();
+
+        // Prevent unwanted handler creation during drag operations.
+        // Grapick's previewEl click handler calls addHandler() on every
+        // click, but click also fires after mousedown→drag→mouseup.
+        // We suppress the addHandler call when a drag just occurred.
+        {
+            let dragOccurred = false;
+            this.grapick.on('handler:drag', () => {
+                dragOccurred = true;
+            });
+            const previewEl = this.grapick.previewEl;
+            if (previewEl) {
+                previewEl.addEventListener(
+                    'click',
+                    (e) => {
+                        if (dragOccurred) {
+                            e.stopImmediatePropagation();
+                            dragOccurred = false;
+                        }
+                    },
+                    true
+                ); // capture phase — fires before grapick's own click handler
+            }
+        }
 
         // Bind events
         const onUpdate = () => this.updateGradient();
