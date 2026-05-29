@@ -79,6 +79,9 @@ export class S111ParticleLayer3D {
 
         this.particleCount = Math.max(100, options.particleCount || 1500);
         this.trailLength = Math.max(2, options.trailLength || 8);
+        this.maxAge = MAX_AGE_FRAMES;
+        this._dlonGrid = (this._bounds.east - this._bounds.west) / Math.max(1, this._nLon - 1);
+        this._dlatGrid = (this._bounds.north - this._bounds.south) / Math.max(1, this._nLat - 1);
 
         const boundsSpanM = Math.min(
             (this._bounds.east - this._bounds.west) *
@@ -220,7 +223,7 @@ export class S111ParticleLayer3D {
         this._positions[pi] = lon;
         this._positions[pi + 1] = lat;
         this._positions[pi + 2] = depth;
-        this._ages[i] = initial ? Math.random() * MAX_AGE_FRAMES : 0;
+        this._ages[i] = initial ? Math.random() * this.maxAge : 0;
         const T = this.trailLength;
         const base = i * T * 3;
         for (let t = 0; t < T; t++) {
@@ -398,6 +401,39 @@ export class S111ParticleLayer3D {
      * mesh for the active projection. No vertical advection — deferred to a
      * later pass that reconstructs `w` from continuity.
      */
+    /**
+     * Compute horizontal divergence at (lon, lat, depth) via finite differences.
+     * Used by vertical drift (continuity equation).
+     */
+    _sampleDivergence(lon, lat, depth, particleIdx) {
+        const dlon = this._dlonGrid;
+        const dlat = this._dlatGrid;
+        const uvE = this._sampleVelocity3D(lon + dlon, lat, depth, particleIdx);
+        const uvW = this._sampleVelocity3D(lon - dlon, lat, depth, particleIdx);
+        const uvN = this._sampleVelocity3D(lon, lat + dlat, depth, particleIdx);
+        const uvS = this._sampleVelocity3D(lon, lat - dlat, depth, particleIdx);
+        if (!uvE || !uvW || !uvN || !uvS) return 0;
+        const coslat = Math.max(Math.cos(lat * _DEG), 0.001);
+        const dxM = 2 * dlon * M_PER_DEGREE_LAT * coslat;
+        const dyM = 2 * dlat * M_PER_DEGREE_LAT;
+        return (uvE.u - uvW.u) / dxM + (uvN.v - uvS.v) / dyM;
+    }
+
+    /** Compute vorticity at (lon, lat, depth) via finite differences. */
+    _sampleVorticity(lon, lat, depth, particleIdx) {
+        const dlon = this._dlonGrid;
+        const dlat = this._dlatGrid;
+        const uvE = this._sampleVelocity3D(lon + dlon, lat, depth, particleIdx);
+        const uvW = this._sampleVelocity3D(lon - dlon, lat, depth, particleIdx);
+        const uvN = this._sampleVelocity3D(lon, lat + dlat, depth, particleIdx);
+        const uvS = this._sampleVelocity3D(lon, lat - dlat, depth, particleIdx);
+        if (!uvE || !uvW || !uvN || !uvS) return 0;
+        const coslat = Math.max(Math.cos(lat * _DEG), 0.001);
+        const dxM = 2 * dlon * M_PER_DEGREE_LAT * coslat;
+        const dyM = 2 * dlat * M_PER_DEGREE_LAT;
+        return (uvE.v - uvW.v) / dxM - (uvN.u - uvS.u) / dyM;
+    }
+
     advectAndRender() {
         const N = this.particleCount;
         const T = this.trailLength;
@@ -406,12 +442,13 @@ export class S111ParticleLayer3D {
         const pos = this._positions;
         const ages = this._ages;
         const trails = this._trails;
+        const doVertical = this._parent._verticalDrift;
 
         for (let i = 0; i < N; i++) {
             const pi = i * 3;
             let lon = pos[pi];
             let lat = pos[pi + 1];
-            const depth = pos[pi + 2];
+            let depth = pos[pi + 2];
 
             const base = i * T * 3;
             for (let t = T - 1; t > 0; t--) {
@@ -425,7 +462,7 @@ export class S111ParticleLayer3D {
 
             const uv = this._sampleVelocity3D(lon, lat, depth, i);
             ages[i] += 1;
-            if (!uv || ages[i] > MAX_AGE_FRAMES) {
+            if (!uv || ages[i] > this.maxAge) {
                 this._respawn(i, false);
                 continue;
             }
@@ -436,13 +473,20 @@ export class S111ParticleLayer3D {
             lon += dLon;
             lat += dLat;
 
+            // Vertical drift from continuity: w(z) ≈ -divH * z
+            if (doVertical && depth > 0) {
+                const divH = this._sampleDivergence(lon, lat, depth, i);
+                const w = -divH * depth;
+                depth = Math.max(0, Math.min(this._depthMax, depth + w * dt));
+            }
+
             if (lon < west || lon > east || lat < south || lat > north) {
                 this._respawn(i, false);
                 continue;
             }
             pos[pi] = lon;
             pos[pi + 1] = lat;
-            // depth unchanged — horizontal-only drift at spawn depth
+            pos[pi + 2] = depth;
         }
 
         this._rebuildMesh();
@@ -496,7 +540,23 @@ export class S111ParticleLayer3D {
             const uv = this._sampleVelocity3D(lon, lat, depth, i);
             const spd = uv ? Math.hypot(uv.u, uv.v) : 0;
             const norm = Math.min(spd / maxSpeed, 1.0);
-            const [r, g, b] = this._parent.sampleGradient(norm);
+            let r, g, b;
+            if (this._parent._vorticityColor) {
+                const vort = this._sampleVorticity(lon, lat, depth, i);
+                const maxVort = 2e-5;
+                const vn = Math.max(-1, Math.min(1, vort / maxVort));
+                if (vn > 0) {
+                    r = 0.3 * (1 - vn);
+                    g = 0.4 * (1 - vn);
+                    b = 0.6 + 0.4 * vn;
+                } else {
+                    r = 0.6 + 0.4 * -vn;
+                    g = 0.4 * (1 + vn);
+                    b = 0.3 * (1 + vn);
+                }
+            } else {
+                [r, g, b] = this._parent.sampleGradient(norm);
+            }
 
             const partBase = i * vPerPart * 3;
             const alphaBase = i * vPerPart;

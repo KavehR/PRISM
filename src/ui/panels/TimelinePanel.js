@@ -333,7 +333,7 @@ export class TimelinePanel {
         this.panelElement = this.panel;
         // headerElement set above
         this.dockWidth = 600;
-        this.dockHeight = 90;
+        this.dockHeight = 140;
         this.minWidth = 400;
         this.minHeight = 70;
     }
