@@ -62,6 +62,11 @@ export class S111SmokeLayer {
         this.count = Math.max(500, options.count || 20000);
         this.pointSize = options.pointSize || 0.5;
         this.colorMode = options.colorMode ?? COLOR_SPEED;
+        this.maxAge = MAX_AGE_FRAMES;
+
+        // Grid spacing for finite differences (divergence/vorticity)
+        this._dlonGrid = (this._bounds.east - this._bounds.west) / Math.max(1, this._nLon - 1);
+        this._dlatGrid = (this._bounds.north - this._bounds.south) / Math.max(1, this._nLat - 1);
 
         // Auto-scale dt like S111ParticleLayer
         const boundsSpanM = Math.min(
@@ -173,7 +178,7 @@ export class S111SmokeLayer {
         this._positions[i * 2] = lon;
         this._positions[i * 2 + 1] = lat;
         this._depths[i] = depth;
-        this._ages[i] = initial ? Math.random() * MAX_AGE_FRAMES : 0;
+        this._ages[i] = initial ? Math.random() * this.maxAge : 0;
     }
 
     _sampleVelocity(lon, lat, depth) {
@@ -269,6 +274,28 @@ export class S111SmokeLayer {
         return this._mesh;
     }
 
+    /**
+     * Compute horizontal divergence and vorticity at a grid-aligned position
+     * via centered finite differences on the 4 nearest neighbors.
+     * Returns {divH, vort} in s⁻¹, or null if any neighbor is noData.
+     */
+    _sampleDivVort(lon, lat, depth) {
+        const dlon = this._dlonGrid;
+        const dlat = this._dlatGrid;
+        const uvE = this._sampleVelocity(lon + dlon, lat, depth);
+        const uvW = this._sampleVelocity(lon - dlon, lat, depth);
+        const uvN = this._sampleVelocity(lon, lat + dlat, depth);
+        const uvS = this._sampleVelocity(lon, lat - dlat, depth);
+        if (!uvE || !uvW || !uvN || !uvS) return null;
+        const coslat = Math.max(Math.cos(lat * _DEG), 0.001);
+        const dxM = 2 * dlon * M_PER_DEGREE_LAT * coslat;
+        const dyM = 2 * dlat * M_PER_DEGREE_LAT;
+        return {
+            divH: (uvE.u - uvW.u) / dxM + (uvN.v - uvS.v) / dyM,
+            vort: (uvE.v - uvW.v) / dxM - (uvN.u - uvS.u) / dyM,
+        };
+    }
+
     advectAndRender() {
         const N = this.count;
         const { west, east, south, north } = this._bounds;
@@ -276,16 +303,18 @@ export class S111SmokeLayer {
         const pos = this._positions;
         const depths = this._depths;
         const ages = this._ages;
+        const doVertical = this._parent._verticalDrift && this._is3D;
+        const maxDepth = this._depthAxis ? this._depthAxis[this._nDepth - 1] : 0;
 
         for (let i = 0; i < N; i++) {
             const pi = i * 2;
             let lon = pos[pi];
             let lat = pos[pi + 1];
-            const depth = depths[i];
+            let depth = depths[i];
 
             const uv = this._sampleVelocity(lon, lat, depth);
             ages[i] += 1;
-            if (!uv || ages[i] > MAX_AGE_FRAMES) {
+            if (!uv || ages[i] > this.maxAge) {
                 this._respawn(i, false);
                 continue;
             }
@@ -296,12 +325,22 @@ export class S111SmokeLayer {
             lon += dLon;
             lat += dLat;
 
+            // Vertical drift from continuity: w(z) ≈ -divH * z
+            if (doVertical && depth > 0) {
+                const dv = this._sampleDivVort(lon, lat, depth);
+                if (dv) {
+                    const w = -dv.divH * depth;
+                    depth = Math.max(0, Math.min(maxDepth, depth + w * dt));
+                }
+            }
+
             if (lon < west || lon > east || lat < south || lat > north) {
                 this._respawn(i, false);
                 continue;
             }
             pos[pi] = lon;
             pos[pi + 1] = lat;
+            depths[i] = depth;
         }
         this._rebuildMesh();
     }
@@ -349,11 +388,29 @@ export class S111SmokeLayer {
             const norm = Math.min(spd / maxSpeed, 1.0);
 
             // Age fade: full brightness first half, linear fade second half
-            const ageFrac = this._ages[i] / MAX_AGE_FRAMES;
+            const ageFrac = this._ages[i] / this.maxAge;
             const ageFade = ageFrac < 0.5 ? 1.0 : 1.0 - (ageFrac - 0.5) * 2.0;
 
             let r, g, b, a;
-            if (mode === COLOR_WHITE) {
+
+            // Vorticity coloring: blue (cyclonic) ← white → red (anticyclonic)
+            if (this._parent._vorticityColor) {
+                const dv = this._sampleDivVort(lon, lat, depth);
+                const vort = dv ? dv.vort : 0;
+                // Normalize to ±maxVort (typical Med eddies: ~1e-5 s⁻¹)
+                const maxVort = 2e-5;
+                const vn = Math.max(-1, Math.min(1, vort / maxVort));
+                if (vn > 0) {
+                    r = 0.3 * (1 - vn);
+                    g = 0.4 * (1 - vn);
+                    b = 0.6 + 0.4 * vn;
+                } else {
+                    r = 0.6 + 0.4 * -vn;
+                    g = 0.4 * (1 + vn);
+                    b = 0.3 * (1 + vn);
+                }
+                a = (0.3 + Math.abs(vn) * 0.7) * ageFade;
+            } else if (mode === COLOR_WHITE) {
                 r = 1;
                 g = 1;
                 b = 1;

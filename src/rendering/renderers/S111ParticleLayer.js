@@ -62,6 +62,9 @@ export class S111ParticleLayer {
         this._step = Number.isFinite(layer.currentStep) ? layer.currentStep : 0;
 
         this.particleCount = Math.max(100, options.particleCount || 1500);
+        this.maxAge = MAX_AGE_FRAMES;
+        this._dlonGrid = (this._bounds.east - this._bounds.west) / Math.max(1, this._nLon - 1);
+        this._dlatGrid = (this._bounds.north - this._bounds.south) / Math.max(1, this._nLat - 1);
         this.trailLength = Math.max(2, options.trailLength || 8);
         // Simulated ocean-time advected per frame. Auto-scaled so an 8-step
         // trail at the layer's peak speed spans roughly 15 % of the smaller
@@ -173,7 +176,7 @@ export class S111ParticleLayer {
         }
         this._positions[i * 2] = lon;
         this._positions[i * 2 + 1] = lat;
-        this._ages[i] = initial ? Math.random() * MAX_AGE_FRAMES : 0;
+        this._ages[i] = initial ? Math.random() * this.maxAge : 0;
         // Seed trail with the spawn point so the initial frame renders as
         // a single dot-length segment, not a streak from (0, 0).
         const T = this.trailLength;
@@ -224,6 +227,21 @@ export class S111ParticleLayer {
         const u = (1 - dx) * (1 - dy) * q00.u + dx * (1 - dy) * q10.u + (1 - dx) * dy * q01.u + dx * dy * q11.u;
         const v = (1 - dx) * (1 - dy) * q00.v + dx * (1 - dy) * q10.v + (1 - dx) * dy * q01.v + dx * dy * q11.v;
         return { u, v };
+    }
+
+    /** Compute vorticity at a position via centered finite differences. */
+    _sampleVorticity(lon, lat) {
+        const dlon = this._dlonGrid;
+        const dlat = this._dlatGrid;
+        const uvE = this._sampleVelocity(lon + dlon, lat);
+        const uvW = this._sampleVelocity(lon - dlon, lat);
+        const uvN = this._sampleVelocity(lon, lat + dlat);
+        const uvS = this._sampleVelocity(lon, lat - dlat);
+        if (!uvE || !uvW || !uvN || !uvS) return 0;
+        const coslat = Math.max(Math.cos(lat * _DEG), 0.001);
+        const dxM = 2 * dlon * M_PER_DEGREE_LAT * coslat;
+        const dyM = 2 * dlat * M_PER_DEGREE_LAT;
+        return (uvE.v - uvW.v) / dxM - (uvN.u - uvS.u) / dyM;
     }
 
     /** Update the velocity-field source step. Called by timeline adapter. */
@@ -296,7 +314,7 @@ export class S111ParticleLayer {
 
             const uv = this._sampleVelocity(lon, lat);
             ages[i] += 1;
-            if (!uv || ages[i] > MAX_AGE_FRAMES) {
+            if (!uv || ages[i] > this.maxAge) {
                 this._respawn(i, false);
                 continue;
             }
@@ -371,7 +389,23 @@ export class S111ParticleLayer {
             const uv = this._sampleVelocity(lon, lat);
             const spd = uv ? Math.hypot(uv.u, uv.v) : 0;
             const norm = Math.min(spd / maxSpeed, 1.0);
-            const [r, g, b] = this._parent.sampleGradient(norm);
+            let r, g, b;
+            if (this._parent._vorticityColor) {
+                const vort = this._sampleVorticity(lon, lat);
+                const maxVort = 2e-5;
+                const vn = Math.max(-1, Math.min(1, vort / maxVort));
+                if (vn > 0) {
+                    r = 0.3 * (1 - vn);
+                    g = 0.4 * (1 - vn);
+                    b = 0.6 + 0.4 * vn;
+                } else {
+                    r = 0.6 + 0.4 * -vn;
+                    g = 0.4 * (1 + vn);
+                    b = 0.3 * (1 + vn);
+                }
+            } else {
+                [r, g, b] = this._parent.sampleGradient(norm);
+            }
 
             const partBase = i * vPerPart * 3;
             const alphaBase = i * vPerPart;

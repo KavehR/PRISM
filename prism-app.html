@@ -1799,6 +1799,52 @@
         APP._ensureS111SmokeToggle = _ensureS111SmokeToggle;
 
         /**
+         * Lazily create physics toggles for currents: Vertical Drift, Vorticity Color, Extended Trails.
+         * These apply to both Particles and Smoke modes.
+         */
+        function _ensureS111PhysicsToggles() {
+            if (!APP.timelinePanel) return null;
+            let container = document.getElementById('s111-physics-toggles');
+            if (container) return container;
+            container = document.createElement('div');
+            container.id = 's111-physics-toggles';
+            container.style.cssText = 'display:flex;align-items:center;gap:12px;margin-left:12px;padding:4px 0;';
+            container.innerHTML = `
+                <label style="display:flex;align-items:center;gap:4px;cursor:pointer;color:#aaa;font-size:11px;white-space:nowrap;" title="Vertical velocity from incompressible continuity equation: w = -integral(div_h) dz. Particles drift between depth levels where currents converge/diverge. Gill (1982) Atmosphere-Ocean Dynamics, Ch. 7.">
+                    <input type="checkbox" class="vdrift-cb" style="accent-color:#66bb6a;cursor:pointer;width:14px;height:14px;">
+                    Vertical Drift (Gill 1982)
+                </label>
+                <label style="display:flex;align-items:center;gap:4px;cursor:pointer;color:#aaa;font-size:11px;white-space:nowrap;" title="Color by vorticity (curl of velocity) instead of speed. Blue = cyclonic (counterclockwise), Red = anticyclonic (clockwise). Reveals eddies and gyres.">
+                    <input type="checkbox" class="vort-cb" style="accent-color:#66bb6a;cursor:pointer;width:14px;height:14px;">
+                    Vorticity Color
+                </label>
+                <label style="display:flex;align-items:center;gap:4px;cursor:pointer;color:#aaa;font-size:11px;white-space:nowrap;" title="3x particle lifetime — reveals large-scale circulation patterns and basin-wide gyres.">
+                    <input type="checkbox" class="ext-cb" style="accent-color:#66bb6a;cursor:pointer;width:14px;height:14px;">
+                    Extended Trails
+                </label>
+            `;
+            container.querySelector('.vdrift-cb').addEventListener('change', (e) => {
+                APP.s111Renderer?.setVerticalDrift(e.target.checked);
+            });
+            container.querySelector('.vort-cb').addEventListener('change', (e) => {
+                APP.s111Renderer?.setVorticityColor(e.target.checked);
+            });
+            container.querySelector('.ext-cb').addEventListener('change', (e) => {
+                APP.s111Renderer?.setExtendedTrails(e.target.checked);
+            });
+
+            const tlHeader = APP.timelinePanel.panel?.querySelector('.prism-panel-header, .timeline-header');
+            if (tlHeader) {
+                tlHeader.style.flexWrap = 'wrap';
+                tlHeader.appendChild(container);
+            } else {
+                APP.timelinePanel.panel?.insertBefore(container, APP.timelinePanel.panel.children[1]);
+            }
+            return container;
+        }
+        APP._ensureS111PhysicsToggles = _ensureS111PhysicsToggles;
+
+        /**
          * Lazily create the "Arrows & Trails" checkbox + sliders in the timeline header.
          * Returns the container element.
          */
@@ -4347,6 +4393,7 @@
                 ensureS111TrailSlider: _ensureS111TrailSlider,
                 ensureS111ParticleToggle: _ensureS111ParticleToggle,
                 ensureS111SmokeToggle: _ensureS111SmokeToggle,
+                ensureS111PhysicsToggles: _ensureS111PhysicsToggles,
                 ensureTrackingArrowToggle: _ensureTrackingArrowToggle,
                 updateCoastlines,
                 updateCornerLabels,

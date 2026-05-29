@@ -49,6 +49,10 @@ export class S111Renderer {
         // All three modes (arrows, particles, smoke) sample from this.
         this._gradientLUT = new Float32Array(256 * 3);
         this._initDefaultGradientLUT();
+        // Physics toggles (apply to particles + smoke advection/coloring)
+        this._verticalDrift = false;
+        this._vorticityColor = false;
+        this._extendedTrails = false;
     }
 
     /** Build the default blue→cyan→green→yellow→red speed ramp LUT. */
@@ -87,6 +91,34 @@ export class S111Renderer {
         const idx = Math.max(0, Math.min(255, Math.round(norm * 255))) * 3;
         const lut = this._gradientLUT;
         return [lut[idx], lut[idx + 1], lut[idx + 2]];
+    }
+
+    // ── Physics toggles ──
+
+    setVerticalDrift(v) {
+        this._verticalDrift = !!v;
+    }
+    get verticalDrift() {
+        return this._verticalDrift;
+    }
+
+    setVorticityColor(v) {
+        this._vorticityColor = !!v;
+    }
+    get vorticityColor() {
+        return this._vorticityColor;
+    }
+
+    setExtendedTrails(v) {
+        this._extendedTrails = !!v;
+        const maxAge = v ? 900 : 300;
+        for (const layer of this._layers) {
+            if (layer.smoke) layer.smoke.maxAge = maxAge;
+            if (layer.particles) layer.particles.maxAge = maxAge;
+        }
+    }
+    get extendedTrails() {
+        return this._extendedTrails;
     }
 
     // ── Public accessors ──
