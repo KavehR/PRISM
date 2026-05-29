@@ -44,7 +44,7 @@ export class S111Renderer {
         this._particleOptions = { particleCount: 1500, trailLength: 8 };
         // Smoke Mode — dense point-sprite cloud with additive blending.
         this._smokeMode = false;
-        this._smokeOptions = { count: 20000, pointSize: 4, colorMode: 0 };
+        this._smokeOptions = { count: 20000, pointSize: 0.5, colorMode: 0 };
     }
 
     // ── Public accessors ──

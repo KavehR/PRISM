@@ -60,7 +60,7 @@ export class S111SmokeLayer {
         this._volumeSize = this._nDepth * this._frameSize;
 
         this.count = Math.max(500, options.count || 20000);
-        this.pointSize = options.pointSize || 4;
+        this.pointSize = options.pointSize || 0.5;
         this.colorMode = options.colorMode ?? COLOR_SPEED;
 
         // Auto-scale dt like S111ParticleLayer
@@ -116,6 +116,7 @@ export class S111SmokeLayer {
                 uPointSize: { value: this.pointSize },
             },
             vertexShader: /* glsl */ `
+                attribute vec3 color;
                 attribute float alpha;
                 uniform float uPointSize;
                 varying vec3 vColor;
@@ -125,7 +126,7 @@ export class S111SmokeLayer {
                     vAlpha = alpha;
                     vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
                     gl_Position = projectionMatrix * mvPos;
-                    gl_PointSize = uPointSize * (300.0 / max(-mvPos.z, 0.01));
+                    gl_PointSize = uPointSize * (1.0 / max(-mvPos.z, 0.01));
                 }
             `,
             fragmentShader: /* glsl */ `
@@ -253,7 +254,7 @@ export class S111SmokeLayer {
     }
 
     setPointSize(s) {
-        this.pointSize = Math.max(1, Math.min(40, s));
+        this.pointSize = Math.max(0.1, Math.min(10.0, s));
         if (this._material) this._material.uniforms.uPointSize.value = this.pointSize;
     }
 

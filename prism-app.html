@@ -1679,9 +1679,9 @@
                     </span>
                     <span style="display:flex;align-items:center;gap:4px;">
                         <span style="color:#888;font-size:11px;white-space:nowrap;">Size</span>
-                        <input type="range" class="smoke-size" min="1" max="20" value="4" step="1"
+                        <input type="range" class="smoke-size" min="1" max="100" value="5" step="1"
                                style="width:60px;accent-color:#ff9800;cursor:pointer;">
-                        <span class="smoke-size-val" style="color:#aaa;font-size:11px;min-width:24px;">4</span>
+                        <span class="smoke-size-val" style="color:#aaa;font-size:11px;min-width:32px;">0.50</span>
                     </span>
                     <span style="display:flex;align-items:center;gap:4px;">
                         <span style="color:#888;font-size:11px;white-space:nowrap;">Color</span>
@@ -1719,8 +1719,8 @@
                 APP.s111Renderer?.setSmokeOptions({ count: v });
             });
             sizeSlider.addEventListener('input', () => {
-                const v = parseInt(sizeSlider.value);
-                sizeVal.textContent = v;
+                const v = parseInt(sizeSlider.value) / 10;
+                sizeVal.textContent = v.toFixed(2);
                 APP.s111Renderer?.setSmokeOptions({ pointSize: v });
             });
             colorSelect.addEventListener('change', () => {
