@@ -304,6 +304,7 @@
             "./src/rendering/renderers/S111Renderer.js":        "./src/rendering/renderers/S111Renderer.js?v=10",
             "./src/rendering/renderers/S111ParticleLayer.js":   "./src/rendering/renderers/S111ParticleLayer.js?v=4",
             "./src/rendering/renderers/S111ParticleLayer3D.js": "./src/rendering/renderers/S111ParticleLayer3D.js?v=6",
+            "./src/rendering/renderers/S111SmokeLayer.js": "./src/rendering/renderers/S111SmokeLayer.js?v=1",
             "./src/rendering/renderers/CoastlineRenderer.js":       "./src/rendering/renderers/CoastlineRenderer.js?v=2",
             "./src/rendering/renderers/CoastlineTileRenderer.js":   "./src/rendering/renderers/CoastlineTileRenderer.js?v=7",
             "./src/ui/components/MenuBar.js":                  "./src/ui/components/MenuBar.js?v=5",
@@ -1617,6 +1618,14 @@
             checkbox.addEventListener('change', () => {
                 APP.s111Renderer?.setParticleMode(checkbox.checked);
                 slidersSpan.style.display = checkbox.checked ? 'flex' : 'none';
+                // Mutual exclusion: uncheck smoke toggle when particles turn on
+                if (checkbox.checked) {
+                    const scb = document.querySelector('#s111-smoke-toggle .smoke-cb');
+                    if (scb && scb.checked) {
+                        scb.checked = false;
+                        scb.dispatchEvent(new Event('change'));
+                    }
+                }
             });
             densitySlider.addEventListener('input', () => {
                 const v = parseInt(densitySlider.value);
@@ -1644,6 +1653,90 @@
             return container;
         }
         APP._ensureS111ParticleToggle = _ensureS111ParticleToggle;
+
+        /**
+         * Lazily create the "Smoke" checkbox + sub-controls (Count, Size, Color)
+         * in the timeline header. Mutually exclusive with Particles checkbox.
+         */
+        function _ensureS111SmokeToggle() {
+            if (!APP.timelinePanel) return null;
+            let container = document.getElementById('s111-smoke-toggle');
+            if (container) return container;
+            container = document.createElement('div');
+            container.id = 's111-smoke-toggle';
+            container.style.cssText = 'display:flex;align-items:center;gap:8px;margin-left:12px;';
+            container.innerHTML = `
+                <label style="display:flex;align-items:center;gap:4px;cursor:pointer;color:#aaa;font-size:11px;white-space:nowrap;">
+                    <input type="checkbox" class="smoke-cb" style="accent-color:#ff9800;cursor:pointer;width:14px;height:14px;">
+                    Smoke
+                </label>
+                <span class="smoke-sliders" style="display:none;align-items:center;gap:10px;">
+                    <span style="display:flex;align-items:center;gap:4px;">
+                        <span style="color:#888;font-size:11px;white-space:nowrap;">Count</span>
+                        <input type="range" class="smoke-count" min="1000" max="200000" value="20000" step="1000"
+                               style="width:60px;accent-color:#ff9800;cursor:pointer;">
+                        <span class="smoke-count-val" style="color:#aaa;font-size:11px;min-width:40px;">20K</span>
+                    </span>
+                    <span style="display:flex;align-items:center;gap:4px;">
+                        <span style="color:#888;font-size:11px;white-space:nowrap;">Size</span>
+                        <input type="range" class="smoke-size" min="1" max="20" value="4" step="1"
+                               style="width:60px;accent-color:#ff9800;cursor:pointer;">
+                        <span class="smoke-size-val" style="color:#aaa;font-size:11px;min-width:24px;">4</span>
+                    </span>
+                    <span style="display:flex;align-items:center;gap:4px;">
+                        <span style="color:#888;font-size:11px;white-space:nowrap;">Color</span>
+                        <select class="smoke-color" style="background:#1e1e32;color:#aaa;border:1px solid #555;font-size:11px;cursor:pointer;padding:1px 4px;">
+                            <option value="0">Speed</option>
+                            <option value="1">White</option>
+                            <option value="2">Warm</option>
+                        </select>
+                    </span>
+                </span>
+            `;
+            const checkbox = container.querySelector('.smoke-cb');
+            const slidersSpan = container.querySelector('.smoke-sliders');
+            const countSlider = container.querySelector('.smoke-count');
+            const countVal = container.querySelector('.smoke-count-val');
+            const sizeSlider = container.querySelector('.smoke-size');
+            const sizeVal = container.querySelector('.smoke-size-val');
+            const colorSelect = container.querySelector('.smoke-color');
+
+            checkbox.addEventListener('change', () => {
+                APP.s111Renderer?.setSmokeMode(checkbox.checked);
+                slidersSpan.style.display = checkbox.checked ? 'flex' : 'none';
+                // Mutual exclusion: uncheck particle toggle when smoke turns on
+                if (checkbox.checked) {
+                    const pcb = document.querySelector('#s111-particle-toggle .particle-cb');
+                    if (pcb && pcb.checked) {
+                        pcb.checked = false;
+                        pcb.dispatchEvent(new Event('change'));
+                    }
+                }
+            });
+            countSlider.addEventListener('input', () => {
+                const v = parseInt(countSlider.value);
+                countVal.textContent = v >= 1000 ? Math.round(v / 1000) + 'K' : v;
+                APP.s111Renderer?.setSmokeOptions({ count: v });
+            });
+            sizeSlider.addEventListener('input', () => {
+                const v = parseInt(sizeSlider.value);
+                sizeVal.textContent = v;
+                APP.s111Renderer?.setSmokeOptions({ pointSize: v });
+            });
+            colorSelect.addEventListener('change', () => {
+                APP.s111Renderer?.setSmokeOptions({ colorMode: parseInt(colorSelect.value) });
+            });
+
+            const tlHeader = APP.timelinePanel.panel?.querySelector('.prism-panel-header, .timeline-header');
+            if (tlHeader) {
+                tlHeader.style.flexWrap = 'wrap';
+                tlHeader.appendChild(container);
+            } else {
+                APP.timelinePanel.panel?.insertBefore(container, APP.timelinePanel.panel.children[1]);
+            }
+            return container;
+        }
+        APP._ensureS111SmokeToggle = _ensureS111SmokeToggle;
 
         /**
          * Lazily create the "Arrows & Trails" checkbox + sliders in the timeline header.
@@ -4193,6 +4286,7 @@
                 createMergedBridge,
                 ensureS111TrailSlider: _ensureS111TrailSlider,
                 ensureS111ParticleToggle: _ensureS111ParticleToggle,
+                ensureS111SmokeToggle: _ensureS111SmokeToggle,
                 ensureTrackingArrowToggle: _ensureTrackingArrowToggle,
                 updateCoastlines,
                 updateCornerLabels,
@@ -5106,8 +5200,9 @@
 
             // Keep S-111 arrows at constant screen-space size (must track camera zoom)
             s111Renderer.updatePositions();
-            // Advect particle-flow tadpoles when mode is on. No-op otherwise.
+            // Advect particle-flow tadpoles / smoke when mode is on. No-op otherwise.
             s111Renderer.advectParticles();
+            s111Renderer.advectSmoke();
 
             // Keep TS station meshes synced with viewport (same per-frame pattern as S-111)
             tsRenderer.updatePositions();

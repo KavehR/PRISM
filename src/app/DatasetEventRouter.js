@@ -30,6 +30,7 @@ export class DatasetEventRouter {
      * @param {Function} opts.createMergedBridge
      * @param {Function} opts.ensureS111TrailSlider
      * @param {Function} opts.ensureS111ParticleToggle
+     * @param {Function} opts.ensureS111SmokeToggle
      * @param {Function} opts.ensureTrackingArrowToggle
      * @param {Function} opts.updateCoastlines
      * @param {Function} opts.updateCornerLabels
@@ -42,6 +43,7 @@ export class DatasetEventRouter {
         this._createMergedBridge = opts.createMergedBridge;
         this._ensureS111TrailSlider = opts.ensureS111TrailSlider;
         this._ensureS111ParticleToggle = opts.ensureS111ParticleToggle;
+        this._ensureS111SmokeToggle = opts.ensureS111SmokeToggle;
         this._ensureTrackingArrowToggle = opts.ensureTrackingArrowToggle;
         this._updateCoastlines = opts.updateCoastlines;
         this._updateCornerLabels = opts.updateCornerLabels;
@@ -244,6 +246,8 @@ export class DatasetEventRouter {
         if (s111Slider) s111Slider.style.display = 'none';
         const s111Particles = document.getElementById('s111-particle-toggle');
         if (s111Particles) s111Particles.style.display = 'none';
+        const s111Smoke = document.getElementById('s111-smoke-toggle');
+        if (s111Smoke) s111Smoke.style.display = 'none';
         const trackingToggle = document.getElementById('tracking-arrow-toggle');
         if (trackingToggle) trackingToggle.style.display = 'none';
 
@@ -268,6 +272,8 @@ export class DatasetEventRouter {
             if (s111Slider) s111Slider.style.display = 'flex';
             const ptg = this._ensureS111ParticleToggle();
             if (ptg) ptg.style.display = 'flex';
+            const smk = this._ensureS111SmokeToggle();
+            if (smk) smk.style.display = 'flex';
             this._registerGroupSiblingAdapters(dataset);
             return;
         }
@@ -282,6 +288,8 @@ export class DatasetEventRouter {
             if (trailSlider) trailSlider.style.display = 'flex';
             const ptg = this._ensureS111ParticleToggle();
             if (ptg) ptg.style.display = 'flex';
+            const smk2 = this._ensureS111SmokeToggle();
+            if (smk2) smk2.style.display = 'flex';
             this._registerGroupSiblingAdapters(dataset);
             return;
         }
@@ -359,6 +367,8 @@ export class DatasetEventRouter {
         if (s111Slider) s111Slider.style.display = 'none';
         const s111Particles = document.getElementById('s111-particle-toggle');
         if (s111Particles) s111Particles.style.display = 'none';
+        const s111Smoke = document.getElementById('s111-smoke-toggle');
+        if (s111Smoke) s111Smoke.style.display = 'none';
         const trackingToggle = document.getElementById('tracking-arrow-toggle');
         if (trackingToggle) trackingToggle.style.display = 'none';
 
@@ -465,6 +475,8 @@ export class DatasetEventRouter {
                     if (trailSlider) trailSlider.style.display = 'flex';
                     const ptg2 = this._ensureS111ParticleToggle();
                     if (ptg2) ptg2.style.display = 'flex';
+                    const smk3 = this._ensureS111SmokeToggle();
+                    if (smk3) smk3.style.display = 'flex';
                 }
 
                 log.info(`Group timeline sync: ${adapters.length} adapters for "${groupKey}"`);

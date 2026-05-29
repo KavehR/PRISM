@@ -17,6 +17,7 @@ import { projectManager } from '../../project/ProjectManager.js';
 import { Dataset, DataSpec } from '../../project/Dataset.js';
 import { S111ParticleLayer } from './S111ParticleLayer.js';
 import { S111ParticleLayer3D } from './S111ParticleLayer3D.js';
+import { S111SmokeLayer } from './S111SmokeLayer.js';
 
 const log = createLogger('S111Renderer');
 
@@ -41,6 +42,9 @@ export class S111Renderer {
         // S111ParticleLayer.js for the per-cell advection + respawn logic.
         this._particleMode = false;
         this._particleOptions = { particleCount: 1500, trailLength: 8 };
+        // Smoke Mode — dense point-sprite cloud with additive blending.
+        this._smokeMode = false;
+        this._smokeOptions = { count: 20000, pointSize: 4, colorMode: 0 };
     }
 
     // ── Public accessors ──
@@ -166,9 +170,18 @@ export class S111Renderer {
                 layer.particles = new Ctor(this, layer, this._particleOptions);
             }
             layer.particles?.setVisible(v);
+            layer.smoke?.setVisible(false);
+        } else if (this._smokeMode) {
+            layer.mesh.visible = false;
+            if (v && !layer.smoke) {
+                layer.smoke = new S111SmokeLayer(this, layer, this._smokeOptions);
+            }
+            layer.smoke?.setVisible(v);
+            layer.particles?.setVisible(false);
         } else {
             layer.mesh.visible = v;
             layer.particles?.setVisible(false);
+            layer.smoke?.setVisible(false);
         }
     }
 
@@ -182,6 +195,8 @@ export class S111Renderer {
     setParticleMode(enabled) {
         const next = !!enabled;
         if (next === this._particleMode) return;
+        // Disable smoke mode if turning particles on
+        if (next && this._smokeMode) this.setSmokeMode(false);
         this._particleMode = next;
         for (const layer of this._layers) {
             this._applyLayerVisibility(layer, layer._userVisible);
@@ -230,6 +245,56 @@ export class S111Renderer {
         for (const layer of this._layers) {
             const p = layer.particles;
             if (p && layer._userVisible) p.advectAndRender();
+        }
+    }
+
+    // ── Smoke Mode ──
+
+    /**
+     * Toggle smoke mode. Mutually exclusive with particle mode.
+     * @param {boolean} enabled
+     */
+    setSmokeMode(enabled) {
+        const next = !!enabled;
+        if (next === this._smokeMode) return;
+        // Disable particle mode if turning smoke on
+        if (next && this._particleMode) this.setParticleMode(false);
+        this._smokeMode = next;
+        for (const layer of this._layers) {
+            this._applyLayerVisibility(layer, layer._userVisible);
+            if (!next) {
+                layer.smoke?.dispose();
+                layer.smoke = null;
+            }
+        }
+    }
+
+    get smokeMode() {
+        return this._smokeMode;
+    }
+
+    setSmokeOptions(opts) {
+        if (!opts) return;
+        if (Number.isFinite(opts.count)) {
+            this._smokeOptions.count = opts.count;
+            for (const layer of this._layers) layer.smoke?.setCount(opts.count);
+        }
+        if (Number.isFinite(opts.pointSize)) {
+            this._smokeOptions.pointSize = opts.pointSize;
+            for (const layer of this._layers) layer.smoke?.setPointSize(opts.pointSize);
+        }
+        if (Number.isFinite(opts.colorMode)) {
+            this._smokeOptions.colorMode = opts.colorMode;
+            for (const layer of this._layers) layer.smoke?.setColorMode(opts.colorMode);
+        }
+    }
+
+    /** Per-frame smoke advect — only invokes when smoke mode is on. */
+    advectSmoke() {
+        if (!this._smokeMode) return;
+        for (const layer of this._layers) {
+            const s = layer.smoke;
+            if (s && layer._userVisible) s.advectAndRender();
         }
     }
 
@@ -719,6 +784,7 @@ export class S111Renderer {
                 // advection happens per-frame in updatePositions — this
                 // call only updates the index it samples from.
                 this.particles?.setStep(step);
+                this.smoke?.setStep(step);
             },
             // Snapshot of the closure's currentStep for S111ParticleLayer,
             // which can be created mid-animation (when particle mode is
