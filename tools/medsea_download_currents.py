@@ -242,6 +242,10 @@ def main():
     speed_3d = np.concatenate(all_3d_speed, axis=0)       # (steps, nDepth, nlat, nlon)
     dir_3d = np.concatenate(all_3d_dir, axis=0)
 
+    # Compute P95 for gradient normalization
+    all_valid = speed_3d[speed_3d != NODATA]
+    speed_p95 = float(np.percentile(all_valid, 95)) if all_valid.size > 0 else speed_max
+
     # Write binary: [surf speed][surf dir][3D speed][3D dir]
     bin_path = out_dir / 'medsea_currents.bin'
     print(f"Writing binary ...", flush=True)
@@ -280,6 +284,7 @@ def main():
         'speed': {
             'min': float(speed_min) if np.isfinite(speed_min) else 0.0,
             'max': float(speed_max) if np.isfinite(speed_max) else 2.0,
+            'p95': round(speed_p95, 4),
         },
         'depths': [round(d, 2) for d in actual_depths],
         'noDataValue': NODATA,

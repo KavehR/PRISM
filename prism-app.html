@@ -1268,7 +1268,14 @@
                                 APP.timelinePanel.setTitle('Timeline: ' + NAME);
                             }
                             // Gradient adapter for S-111 currents
-                            const maxSpd = meta.speed.max || 1.4;
+                            // Use P95 (95th percentile) as the gradient
+                            // ceiling instead of the absolute max. P95 means
+                            // 95% of all speed samples fall below this value —
+                            // only the top 5% of extreme currents saturate at
+                            // red. This spreads color detail across the range
+                            // where most data lives (median ~0.13 m/s) instead
+                            // of compressing 98% of values into the blue end.
+                            const p95Spd = meta.speed.p95 || (meta.speed.max || 1.4) * 0.32;
                             APP.s111GradientAdapter = {
                                 gradientStops: [
                                     { position: 0, color: '#0000ff' },
@@ -1279,7 +1286,7 @@
                                 ],
                                 settings: {
                                     normMin: 0,
-                                    normMax: parseFloat(maxSpd.toFixed(2)),
+                                    normMax: parseFloat(p95Spd.toFixed(2)),
                                     title: 'Current Speed',
                                     unit: 'm/s',
                                 },
