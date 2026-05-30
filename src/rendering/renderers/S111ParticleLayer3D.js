@@ -42,6 +42,16 @@ const _DEG = Math.PI / 180;
 const S111_SPHERE_R = 1.02;
 const M_PER_DEGREE_LAT = 111320;
 const MAX_AGE_FRAMES = 180;
+
+function _randn() {
+    let u, v, s;
+    do {
+        u = Math.random() * 2 - 1;
+        v = Math.random() * 2 - 1;
+        s = u * u + v * v;
+    } while (s >= 1 || s === 0);
+    return u * Math.sqrt((-2 * Math.log(s)) / s);
+}
 // Aesthetic: 5000 m maps to ~0.025 radius delta — a visible shell above the
 // globe surface. Tune at C3-E once Kaveh reviews.
 const SPH_DEPTH_SCALE = 5e-6;
@@ -138,7 +148,7 @@ export class S111ParticleLayer3D {
         const mat = new THREE.ShaderMaterial({
             transparent: true,
             depthWrite: false,
-            depthTest: false,
+            depthTest: true, // DEM depth buffer clips particles below terrain
             vertexShader: `
                 attribute vec3 color;
                 attribute float alpha;
@@ -475,6 +485,9 @@ export class S111ParticleLayer3D {
     }
 
     advectAndRender() {
+        if (this._material) {
+            this._material.depthTest = (this._app.camera?.position?.y ?? 1) > 0;
+        }
         const N = this.particleCount;
         const T = this.trailLength;
         const { west, east, south, north } = this._bounds;
@@ -483,6 +496,8 @@ export class S111ParticleLayer3D {
         const ages = this._ages;
         const trails = this._trails;
         const doVertical = this._parent._verticalDrift;
+        const doDiffusion = this._parent._diffusion;
+        const diffSigma = doDiffusion ? Math.sqrt(2 * this._parent._diffusionKh * dt) : 0;
 
         for (let i = 0; i < N; i++) {
             const pi = i * 3;
@@ -511,9 +526,14 @@ export class S111ParticleLayer3D {
                 continue;
             }
 
-            const dLat = (uv.v * dt) / M_PER_DEGREE_LAT;
             const coslat = Math.max(Math.cos(oldLat * _DEG), 0.001);
-            const dLon = (uv.u * dt) / (M_PER_DEGREE_LAT * coslat);
+            let dLon = (uv.u * dt) / (M_PER_DEGREE_LAT * coslat);
+            let dLat = (uv.v * dt) / M_PER_DEGREE_LAT;
+            if (doDiffusion) {
+                const sigma = diffSigma / (M_PER_DEGREE_LAT * coslat);
+                dLon += _randn() * sigma;
+                dLat += _randn() * (diffSigma / M_PER_DEGREE_LAT);
+            }
             let newLon = Math.max(west, Math.min(east, oldLon + dLon));
             let newLat = Math.max(south, Math.min(north, oldLat + dLat));
             let newDepth = oldDepth;

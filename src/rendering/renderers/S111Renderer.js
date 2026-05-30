@@ -54,6 +54,10 @@ export class S111Renderer {
         this._vorticityColor = false;
         this._extendedTrails = false;
         this._showArrows = true; // arrows visible alongside particles/smoke when true
+        // Stochastic diffusion (Griffa 1996): Brownian noise representing
+        // unresolved sub-grid turbulent mixing. Kh in m²/s.
+        this._diffusion = false;
+        this._diffusionKh = 30; // horizontal eddy diffusivity (m²/s), typical Med mesoscale
     }
 
     /** Build the default blue→cyan→green→yellow→red speed ramp LUT. */
@@ -120,6 +124,19 @@ export class S111Renderer {
     }
     get extendedTrails() {
         return this._extendedTrails;
+    }
+
+    setDiffusion(v) {
+        this._diffusion = !!v;
+    }
+    get diffusion() {
+        return this._diffusion;
+    }
+    setDiffusionKh(v) {
+        this._diffusionKh = Math.max(1, Math.min(200, v));
+    }
+    get diffusionKh() {
+        return this._diffusionKh;
     }
 
     setShowArrows(v) {

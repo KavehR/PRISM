@@ -120,7 +120,7 @@ export class S111ParticleLayer {
         const mat = new THREE.ShaderMaterial({
             transparent: true,
             depthWrite: false,
-            depthTest: false,
+            depthTest: true, // DEM depth buffer clips particles below terrain
             vertexShader: `
                 attribute vec3 color;
                 attribute float alpha;
@@ -289,6 +289,9 @@ export class S111ParticleLayer {
      * S111Renderer's updatePositions flow while particle mode is active.
      */
     advectAndRender() {
+        if (this._material) {
+            this._material.depthTest = (this._app.camera?.position?.y ?? 1) > 0;
+        }
         const N = this.particleCount;
         const T = this.trailLength;
         const { west, east, south, north } = this._bounds;

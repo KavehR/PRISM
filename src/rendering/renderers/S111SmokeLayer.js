@@ -25,6 +25,17 @@ const S111_SPHERE_R = 1.02;
 const M_PER_DEGREE_LAT = 111320;
 const MAX_AGE_FRAMES = 300; // longer than particle mode — slow fade
 
+/** Box-Muller transform: returns a standard normal N(0,1) sample. */
+function _randn() {
+    let u, v, s;
+    do {
+        u = Math.random() * 2 - 1;
+        v = Math.random() * 2 - 1;
+        s = u * u + v * v;
+    } while (s >= 1 || s === 0);
+    return u * Math.sqrt((-2 * Math.log(s)) / s);
+}
+
 // Color modes
 const COLOR_SPEED = 0; // blue → cyan → green → yellow → red
 const COLOR_WHITE = 1; // white, alpha by speed
@@ -120,7 +131,7 @@ export class S111SmokeLayer {
         const mat = new THREE.ShaderMaterial({
             transparent: true,
             depthWrite: false,
-            depthTest: false,
+            depthTest: true, // DEM depth buffer clips particles below terrain
             blending: THREE.AdditiveBlending,
             uniforms: {
                 uPointSize: { value: this.pointSize },
@@ -367,6 +378,12 @@ export class S111SmokeLayer {
     }
 
     advectAndRender() {
+        // Depth-test direction: clip below terrain when camera above surface,
+        // disable when camera below so particles remain visible from underneath.
+        if (this._material) {
+            this._material.depthTest = (this._app.camera?.position?.y ?? 1) > 0;
+        }
+
         const N = this.count;
         const { west, east, south, north } = this._bounds;
         const dt = this.dt;
@@ -376,6 +393,8 @@ export class S111SmokeLayer {
         const doVertical = this._parent._verticalDrift && this._is3D;
         const maxDepth = this._depthAxis ? this._depthAxis[this._nDepth - 1] : 0;
         const gebcoSample = this._app.sampleGebcoDepthAt;
+        const doDiffusion = this._parent._diffusion;
+        const diffSigma = doDiffusion ? Math.sqrt(2 * this._parent._diffusionKh * dt) : 0;
 
         for (let i = 0; i < N; i++) {
             const pi = i * 2;
@@ -394,9 +413,20 @@ export class S111SmokeLayer {
                 continue;
             }
 
-            const dLat = (uv.v * dt) / M_PER_DEGREE_LAT;
             const coslat = Math.max(Math.cos(oldLat * _DEG), 0.001);
-            const dLon = (uv.u * dt) / (M_PER_DEGREE_LAT * coslat);
+            let dLon = (uv.u * dt) / (M_PER_DEGREE_LAT * coslat);
+            let dLat = (uv.v * dt) / M_PER_DEGREE_LAT;
+
+            // Stochastic diffusion (Griffa 1996): Brownian displacement
+            // σ = √(2·Kh·dt) representing unresolved turbulent mixing.
+            // Converts particles' deterministic streamlines into realistic
+            // spreading plumes — without it, tracers form unphysical filaments.
+            if (doDiffusion) {
+                const sigma = diffSigma / (M_PER_DEGREE_LAT * coslat);
+                dLon += _randn() * sigma;
+                dLat += _randn() * (diffSigma / M_PER_DEGREE_LAT);
+            }
+
             let newLon = oldLon + dLon;
             let newLat = oldLat + dLat;
             let newDepth = oldDepth;

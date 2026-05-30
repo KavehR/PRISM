@@ -1826,6 +1826,15 @@
                     <input type="checkbox" class="arrows-cb" checked style="accent-color:#66bb6a;cursor:pointer;width:14px;height:14px;">
                     Show Arrows
                 </label>
+                <span style="display:flex;align-items:center;gap:4px;" title="Stochastic diffusion (Griffa 1996): Brownian noise representing unresolved sub-grid turbulent mixing. Kh = horizontal eddy diffusivity in m2/s. Converts deterministic streamlines into realistic spreading plumes.">
+                    <label style="display:flex;align-items:center;gap:4px;cursor:pointer;color:#aaa;font-size:11px;white-space:nowrap;">
+                        <input type="checkbox" class="diff-cb" style="accent-color:#66bb6a;cursor:pointer;width:14px;height:14px;">
+                        Diffusion
+                    </label>
+                    <input type="range" class="diff-kh" min="1" max="200" value="30" step="1"
+                           style="display:none;width:50px;accent-color:#66bb6a;cursor:pointer;">
+                    <span class="diff-kh-val" style="display:none;color:#aaa;font-size:11px;min-width:40px;">30 m2/s</span>
+                </span>
             `;
             container.querySelector('.vdrift-cb').addEventListener('change', (e) => {
                 APP.s111Renderer?.setVerticalDrift(e.target.checked);
@@ -1838,6 +1847,19 @@
             });
             container.querySelector('.arrows-cb').addEventListener('change', (e) => {
                 APP.s111Renderer?.setShowArrows(e.target.checked);
+            });
+            const diffCb = container.querySelector('.diff-cb');
+            const diffSlider = container.querySelector('.diff-kh');
+            const diffVal = container.querySelector('.diff-kh-val');
+            diffCb.addEventListener('change', () => {
+                APP.s111Renderer?.setDiffusion(diffCb.checked);
+                diffSlider.style.display = diffCb.checked ? 'inline' : 'none';
+                diffVal.style.display = diffCb.checked ? 'inline' : 'none';
+            });
+            diffSlider.addEventListener('input', () => {
+                const v = parseInt(diffSlider.value);
+                diffVal.textContent = v + ' m\u00B2/s';
+                APP.s111Renderer?.setDiffusionKh(v);
             });
 
             const tlHeader = APP.timelinePanel.panel?.querySelector('.prism-panel-header, .timeline-header');
