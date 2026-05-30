@@ -298,8 +298,10 @@ export class DockManager {
             if (!entry.edge || !el || el.style.display === 'none' || el.dataset.dockMinimized) continue;
             if (entry.edge === 'left') occ.left += entry.panel.dockWidth || 300;
             if (entry.edge === 'right') occ.right += entry.panel.dockWidth || 300;
-            if (entry.edge === 'top') occ.top += entry.panel.dockHeight || 200;
-            if (entry.edge === 'bottom') occ.bottom += entry.panel.dockHeight || 200;
+            // Use actual rendered height (auto-sized) instead of fixed dockHeight
+            const actualH = el.offsetHeight || entry.panel.dockHeight || 200;
+            if (entry.edge === 'top') occ.top += actualH;
+            if (entry.edge === 'bottom') occ.bottom += actualH;
         }
         return occ;
     }
@@ -356,7 +358,12 @@ export class DockManager {
                     el.style.left = insets.left + 'px';
                     el.style.right = insets.right + 'px';
                     el.style.width = 'auto';
-                    el.style.height = h + 'px';
+                    // Auto-height so content (wrapped controls) grows the panel
+                    // instead of pushing children outside. min-height preserves
+                    // the baseline; max-height prevents runaway growth.
+                    el.style.height = 'auto';
+                    el.style.minHeight = h + 'px';
+                    el.style.maxHeight = '50vh';
                     el.style.borderRadius = '0';
 
                     if (edge === 'top') {
