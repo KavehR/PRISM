@@ -2472,12 +2472,12 @@ export class DEMTileRenderer extends BaseRenderer {
      * current bounds, so a stale overlay composited for old zoom stays
      * geographically correct on the new mesh.
      * @param {THREE.Texture|null} texture
-     * @param {number} [opacity=0.85]
+     * @param {number} [opacity=1.0]
      * @param {{ west, south, east, north }|null} [bounds] — geographic
      *     extent of the composite canvas. When set, updates overlayBounds
      *     so the shader can remap UV across zoom transitions.
      */
-    setOverlayTexture(texture, opacity = 0.85, bounds = null) {
+    setOverlayTexture(texture, opacity = 1.0, bounds = null) {
         const mats = [this.planeMaterial, this._cpuMaterial, this._atlasMaterial];
         for (const mat of mats) {
             if (!mat?.uniforms) continue;

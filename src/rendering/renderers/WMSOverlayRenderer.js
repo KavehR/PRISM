@@ -186,7 +186,7 @@ export class WMSOverlayRenderer {
         this.activeStyle = options.activeStyle || '';
         this.activeTime = options.activeTime || '';
         this.activeElevation = options.activeElevation || '';
-        this.opacity = Number.isFinite(options.opacity) ? options.opacity : 0.85;
+        this.opacity = Number.isFinite(options.opacity) ? options.opacity : 1.0;
         this.yPosition = Number.isFinite(options.yPosition) ? options.yPosition : DEFAULT_Y_SLOT;
         this.projection = options.projection === 'spherical' ? 'spherical' : 'planar';
         this.authContext = options.authContext && options.authContext.serviceId ? options.authContext : null;

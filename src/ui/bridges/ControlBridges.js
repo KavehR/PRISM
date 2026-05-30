@@ -36,6 +36,16 @@ export function createDEMBridge(app, datasetId) {
                 }
                 case 'opacity':
                     if (dem.setOpacity) dem.setOpacity(value);
+                    // Coupled opacity: if a WMS drape is visible on this DEM,
+                    // sync the overlay opacity to match.
+                    if (app._wmsOverlays) {
+                        for (const [, wmsR] of app._wmsOverlays) {
+                            if (wmsR.onTileComposite && wmsR._datasetVisible !== false) {
+                                dem.setOverlayTexture(dem.planeMaterial?.uniforms?.overlayTexture?.value, value);
+                                break;
+                            }
+                        }
+                    }
                     break;
                 case 'exaggeration_surface':
                     if (app._elevationAllSync && typeof app.setSurfaceExaggeration === 'function') {
@@ -298,6 +308,12 @@ export function createWmsBridge(app, datasetId) {
                 case 'opacity':
                     if (dem) {
                         dem.setOverlayTexture(dem.planeMaterial?.uniforms?.overlayTexture?.value, value);
+                        // Coupled opacity: if both drape and host DEM are visible,
+                        // sync the DEM's own opacity to match the overlay.
+                        const hostDs = app.projectManager?.getDataset(app.projectManager?.gebcoDatasetId);
+                        if (hostDs?.visualization?.visible !== false) {
+                            dem.setOpacity(value);
+                        }
                     } else {
                         renderer.setOpacity(value);
                     }

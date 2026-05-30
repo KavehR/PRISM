@@ -624,6 +624,19 @@ export class DatasetEventRouter {
         if (datasetId === projectManager.gebcoDatasetId && APP.demRendererGEBCO) {
             APP.demRendererGEBCO.setVisible(visible);
             if (visible && APP.currentProjection !== 'spherical') APP.demRendererGEBCO.renderTiles();
+            // Coupled opacity: if a WMS drape is visible, reset both to 100%
+            if (visible && APP._wmsOverlays) {
+                for (const [, wmsR] of APP._wmsOverlays) {
+                    if (wmsR.onTileComposite && wmsR._datasetVisible !== false) {
+                        APP.demRendererGEBCO.setOpacity(1.0);
+                        APP.demRendererGEBCO.setOverlayTexture(
+                            APP.demRendererGEBCO.planeMaterial?.uniforms?.overlayTexture?.value,
+                            1.0
+                        );
+                        break;
+                    }
+                }
+            }
             log.info('GEBCO_2024 visibility changed:', visible);
         }
 
@@ -659,20 +672,20 @@ export class DatasetEventRouter {
                 const dem = APP.demRendererGEBCO || APP.demRendererVGG;
                 if (dem) {
                     if (visible) {
-                        // Set DEM shading to Unlit so gradient+lighting don't
-                        // run under the overlay (pure overlay color only).
-                        // Save GEBCO's original shading model for restore.
-                        if (!dem._savedShadingModel) {
-                            dem._savedShadingModel = dem.settings.shadingModel;
+                        // Drape visible: the overlay blend in the fragment
+                        // shader replaces the gradient color at 100% opacity.
+                        // The user's chosen shading model (Lambert, Blinn-Phong)
+                        // stays active — lighting applies on top of the overlay
+                        // color, preserving displacement and surface brightness.
+                        // Coupled opacity: reset both to 100% when drape becomes visible
+                        const gebcoDs = projectManager.getDataset(projectManager.gebcoDatasetId);
+                        if (gebcoDs?.visualization?.visible !== false) {
+                            dem.setOpacity(1.0);
+                            dem.setOverlayTexture(dem.planeMaterial?.uniforms?.overlayTexture?.value, 1.0);
                         }
-                        dem._setShadingUniform('shadingModel', 0);
                         wmsRenderer.forceRefresh();
                     } else {
-                        // Restore GEBCO's shading and clear overlay.
-                        if (dem._savedShadingModel != null) {
-                            dem._setShadingUniform('shadingModel', dem._savedShadingModel);
-                            dem._savedShadingModel = null;
-                        }
+                        // Drape hidden: clear overlay texture.
                         dem.setOverlayTexture(null);
                     }
                 }

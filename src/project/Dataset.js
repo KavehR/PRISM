@@ -1037,7 +1037,7 @@ export class Dataset {
                         valueKey: 'visualization.opacity',
                         options: { min: 0, max: 1, step: 0.01, unit: '%' },
                         lockable: true,
-                        default: 0.85,
+                        default: 1.0,
                     },
                     {
                         id: 'ts_height_exag',
@@ -1077,7 +1077,7 @@ export class Dataset {
                         valueKey: 'visualization.opacity',
                         options: { min: 0, max: 1, step: 0.01, unit: '%' },
                         lockable: true,
-                        default: 0.85,
+                        default: 1.0,
                     },
                     {
                         id: 'wfs_color',
@@ -1170,7 +1170,7 @@ export class Dataset {
                         valueKey: 'visualization.opacity',
                         options: { min: 0, max: 1, step: 0.01, unit: '%' },
                         lockable: true,
-                        default: 0.85,
+                        default: 1.0,
                     },
                 ];
                 // Draped WMS overlays reuse the DEM mesh so the user can
