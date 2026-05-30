@@ -1829,10 +1829,9 @@ export class DEMTileRenderer extends BaseRenderer {
                     }
                 }
 
+                // Base DEM color: gradient ramp or debug land/water
                 vec4 color;
-                if (overlayColor.a > 0.01) {
-                    color = vec4(overlayColor.rgb, 1.0);
-                } else if (debugLandWater > 0.5) {
+                if (debugLandWater > 0.5) {
                     if (fragRawElev > 0.0) {
                         float landIntensity = clamp(fragRawElev / 3000.0, 0.0, 1.0);
                         color = vec4(1.0, landIntensity * 0.7, 0.0, 1.0);
@@ -1842,6 +1841,11 @@ export class DEMTileRenderer extends BaseRenderer {
                     }
                 } else {
                     color = texture2D(rampTexture, vec2(fragElev, 0.5));
+                }
+                // Blend WMS overlay on top using overlayOpacity
+                if (overlayColor.a > 0.01) {
+                    float oa = overlayColor.a * overlayOpacity;
+                    color = vec4(mix(color.rgb, overlayColor.rgb, oa), 1.0);
                 }
 
                 // Lighting — user-controlled. When WMS overlay is active with
@@ -2217,10 +2221,9 @@ export class DEMTileRenderer extends BaseRenderer {
                     }
                 }
 
+                // Base DEM color: gradient ramp or debug land/water
                 vec4 color;
-                if (overlayColor.a > 0.01) {
-                    color = vec4(overlayColor.rgb, 1.0);
-                } else if (debugLandWater > 0.5) {
+                if (debugLandWater > 0.5) {
                     if (fragRawElev > 0.0) {
                         float landIntensity = clamp(fragRawElev / 3000.0, 0.0, 1.0);
                         color = vec4(1.0, landIntensity * 0.7, 0.0, 1.0);
@@ -2230,6 +2233,11 @@ export class DEMTileRenderer extends BaseRenderer {
                     }
                 } else {
                     color = texture(rampTexture, vec2(fragElev, 0.5));
+                }
+                // Blend WMS overlay on top using overlayOpacity
+                if (overlayColor.a > 0.01) {
+                    float oa = overlayColor.a * overlayOpacity;
+                    color = vec4(mix(color.rgb, overlayColor.rgb, oa), 1.0);
                 }
 
                 // Lighting — user-controlled via shading dropdown.
