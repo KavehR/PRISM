@@ -446,9 +446,9 @@ export class S111ParticleLayer3D {
 
         for (let i = 0; i < N; i++) {
             const pi = i * 3;
-            let lon = pos[pi];
-            let lat = pos[pi + 1];
-            let depth = pos[pi + 2];
+            const oldLon = pos[pi];
+            const oldLat = pos[pi + 1];
+            const oldDepth = pos[pi + 2];
 
             const base = i * T * 3;
             for (let t = T - 1; t > 0; t--) {
@@ -456,37 +456,66 @@ export class S111ParticleLayer3D {
                 trails[base + t * 3 + 1] = trails[base + (t - 1) * 3 + 1];
                 trails[base + t * 3 + 2] = trails[base + (t - 1) * 3 + 2];
             }
-            trails[base] = lon;
-            trails[base + 1] = lat;
-            trails[base + 2] = depth;
+            trails[base] = oldLon;
+            trails[base + 1] = oldLat;
+            trails[base + 2] = oldDepth;
 
-            const uv = this._sampleVelocity3D(lon, lat, depth, i);
+            const uv = this._sampleVelocity3D(oldLon, oldLat, oldDepth, i);
             ages[i] += 1;
-            if (!uv || ages[i] > this.maxAge) {
+            if (!uv) {
+                this._respawn(i, false);
+                continue;
+            }
+            if (ages[i] > this.maxAge) {
                 this._respawn(i, false);
                 continue;
             }
 
             const dLat = (uv.v * dt) / M_PER_DEGREE_LAT;
-            const coslat = Math.max(Math.cos(lat * _DEG), 0.001);
+            const coslat = Math.max(Math.cos(oldLat * _DEG), 0.001);
             const dLon = (uv.u * dt) / (M_PER_DEGREE_LAT * coslat);
-            lon += dLon;
-            lat += dLat;
+            let newLon = Math.max(west, Math.min(east, oldLon + dLon));
+            let newLat = Math.max(south, Math.min(north, oldLat + dLat));
+            let newDepth = oldDepth;
 
             // Vertical drift from continuity: w(z) ≈ -divH * z
-            if (doVertical && depth > 0) {
-                const divH = this._sampleDivergence(lon, lat, depth, i);
-                const w = -divH * depth;
-                depth = Math.max(0, Math.min(this._depthMax, depth + w * dt));
+            if (doVertical && oldDepth > 0) {
+                const divH = this._sampleDivergence(newLon, newLat, oldDepth, i);
+                const w = -divH * oldDepth;
+                newDepth = Math.max(0, Math.min(this._depthMax, oldDepth + w * dt));
             }
 
-            if (lon < west || lon > east || lat < south || lat > north) {
-                this._respawn(i, false);
+            // GEBCO seafloor clamp: never deeper than the local bathymetry
+            const gebcoSample = this._app.sampleGebcoDepthAt;
+            if (gebcoSample && newDepth > 0) {
+                const seabed = gebcoSample(newLon, newLat);
+                if (isFinite(seabed) && seabed > 0) {
+                    if (newDepth > seabed * 0.95) newDepth = seabed * 0.95;
+                } else if (isFinite(seabed) && seabed <= 0) {
+                    continue; // on land — bounce
+                }
+            }
+
+            // Velocity-field boundary collision
+            const uvNew = this._sampleVelocity3D(newLon, newLat, newDepth, i);
+            if (!uvNew) {
+                // Try reverting just depth (hit seafloor but not land)
+                if (newDepth !== oldDepth) {
+                    const uvLat = this._sampleVelocity3D(newLon, newLat, oldDepth, i);
+                    if (uvLat) {
+                        pos[pi] = newLon;
+                        pos[pi + 1] = newLat;
+                        // depth stays at oldDepth — bounced off seafloor
+                        continue;
+                    }
+                }
+                // Full bounce — stay at old position
                 continue;
             }
-            pos[pi] = lon;
-            pos[pi + 1] = lat;
-            pos[pi + 2] = depth;
+
+            pos[pi] = newLon;
+            pos[pi + 1] = newLat;
+            pos[pi + 2] = newDepth;
         }
 
         this._rebuildMesh();

@@ -169,11 +169,27 @@ export class S111SmokeLayer {
             const di = Math.floor(Math.random() * this._nDepth);
             depth = this._depthAxis[di];
         }
-        for (let tries = 0; tries < 4; tries++) {
+        const gebcoSample = this._app.sampleGebcoDepthAt;
+        for (let tries = 0; tries < 6; tries++) {
+            // GEBCO clamp: don't spawn below the local seafloor
+            if (gebcoSample && depth > 0) {
+                const seabed = gebcoSample(lon, lat);
+                if (isFinite(seabed) && seabed > 0 && depth > seabed * 0.9) {
+                    depth = seabed * 0.9;
+                } else if (isFinite(seabed) && seabed <= 0) {
+                    // On land — re-roll position
+                    lon = west + Math.random() * (east - west);
+                    lat = south + Math.random() * (north - south);
+                    continue;
+                }
+            }
             const uv = this._sampleVelocity(lon, lat, depth);
             if (uv) break;
             lon = west + Math.random() * (east - west);
             lat = south + Math.random() * (north - south);
+            if (this._is3D && this._depthAxis) {
+                depth = this._depthAxis[Math.floor(Math.random() * this._nDepth)];
+            }
         }
         this._positions[i * 2] = lon;
         this._positions[i * 2 + 1] = lat;
@@ -305,42 +321,74 @@ export class S111SmokeLayer {
         const ages = this._ages;
         const doVertical = this._parent._verticalDrift && this._is3D;
         const maxDepth = this._depthAxis ? this._depthAxis[this._nDepth - 1] : 0;
+        const gebcoSample = this._app.sampleGebcoDepthAt;
 
         for (let i = 0; i < N; i++) {
             const pi = i * 2;
-            let lon = pos[pi];
-            let lat = pos[pi + 1];
-            let depth = depths[i];
+            const oldLon = pos[pi];
+            const oldLat = pos[pi + 1];
+            const oldDepth = depths[i];
 
-            const uv = this._sampleVelocity(lon, lat, depth);
+            const uv = this._sampleVelocity(oldLon, oldLat, oldDepth);
             ages[i] += 1;
-            if (!uv || ages[i] > this.maxAge) {
+            if (!uv) {
+                this._respawn(i, false);
+                continue;
+            }
+            if (ages[i] > this.maxAge) {
                 this._respawn(i, false);
                 continue;
             }
 
             const dLat = (uv.v * dt) / M_PER_DEGREE_LAT;
-            const coslat = Math.max(Math.cos(lat * _DEG), 0.001);
+            const coslat = Math.max(Math.cos(oldLat * _DEG), 0.001);
             const dLon = (uv.u * dt) / (M_PER_DEGREE_LAT * coslat);
-            lon += dLon;
-            lat += dLat;
+            let newLon = oldLon + dLon;
+            let newLat = oldLat + dLat;
+            let newDepth = oldDepth;
 
             // Vertical drift from continuity: w(z) ≈ -divH * z
-            if (doVertical && depth > 0) {
-                const dv = this._sampleDivVort(lon, lat, depth);
+            if (doVertical && oldDepth > 0) {
+                const dv = this._sampleDivVort(newLon, newLat, oldDepth);
                 if (dv) {
-                    const w = -dv.divH * depth;
-                    depth = Math.max(0, Math.min(maxDepth, depth + w * dt));
+                    const w = -dv.divH * oldDepth;
+                    newDepth = Math.max(0, Math.min(maxDepth, oldDepth + w * dt));
                 }
             }
 
-            if (lon < west || lon > east || lat < south || lat > north) {
-                this._respawn(i, false);
+            // Bounding box clamp
+            newLon = Math.max(west, Math.min(east, newLon));
+            newLat = Math.max(south, Math.min(north, newLat));
+
+            // GEBCO seafloor clamp: never deeper than the local bathymetry
+            if (gebcoSample && newDepth > 0) {
+                const seabed = gebcoSample(newLon, newLat);
+                if (isFinite(seabed) && seabed > 0) {
+                    if (newDepth > seabed * 0.95) newDepth = seabed * 0.95;
+                } else if (isFinite(seabed) && seabed <= 0) {
+                    // Position is on land (GEBCO elevation >= 0) → bounce
+                    continue;
+                }
+            }
+
+            // Velocity-field boundary collision
+            const uvNew = this._sampleVelocity(newLon, newLat, newDepth);
+            if (!uvNew) {
+                if (newDepth !== oldDepth) {
+                    const uvLatOnly = this._sampleVelocity(newLon, newLat, oldDepth);
+                    if (uvLatOnly) {
+                        pos[pi] = newLon;
+                        pos[pi + 1] = newLat;
+                        continue;
+                    }
+                }
+                // Full bounce
                 continue;
             }
-            pos[pi] = lon;
-            pos[pi + 1] = lat;
-            depths[i] = depth;
+
+            pos[pi] = newLon;
+            pos[pi + 1] = newLat;
+            depths[i] = newDepth;
         }
         this._rebuildMesh();
     }

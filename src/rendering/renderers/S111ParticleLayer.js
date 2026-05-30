@@ -299,8 +299,8 @@ export class S111ParticleLayer {
 
         for (let i = 0; i < N; i++) {
             const pi = i * 2;
-            let lon = pos[pi];
-            let lat = pos[pi + 1];
+            const oldLon = pos[pi];
+            const oldLat = pos[pi + 1];
 
             // Shift trail ring: oldest slot drops off, slot 0 opens for
             // the pre-advection position we're about to write into.
@@ -309,27 +309,33 @@ export class S111ParticleLayer {
                 trails[base + t * 2] = trails[base + (t - 1) * 2];
                 trails[base + t * 2 + 1] = trails[base + (t - 1) * 2 + 1];
             }
-            trails[base] = lon;
-            trails[base + 1] = lat;
+            trails[base] = oldLon;
+            trails[base + 1] = oldLat;
 
-            const uv = this._sampleVelocity(lon, lat);
+            const uv = this._sampleVelocity(oldLon, oldLat);
             ages[i] += 1;
-            if (!uv || ages[i] > this.maxAge) {
+            if (!uv) {
+                this._respawn(i, false);
+                continue;
+            }
+            if (ages[i] > this.maxAge) {
                 this._respawn(i, false);
                 continue;
             }
 
             const dLat = (uv.v * dt) / M_PER_DEGREE_LAT;
-            const coslat = Math.max(Math.cos(lat * _DEG), 0.001);
+            const coslat = Math.max(Math.cos(oldLat * _DEG), 0.001);
             const dLon = (uv.u * dt) / (M_PER_DEGREE_LAT * coslat);
-            lon += dLon;
-            lat += dLat;
+            const newLon = Math.max(west, Math.min(east, oldLon + dLon));
+            const newLat = Math.max(south, Math.min(north, oldLat + dLat));
 
-            if (lon < west || lon > east || lat < south || lat > north) {
-                this._respawn(i, false);
+            // Boundary collision: if new position is on land (noData), bounce
+            const uvNew = this._sampleVelocity(newLon, newLat);
+            if (!uvNew) {
+                // Stay at old position — velocity field will redirect next frame
                 continue;
             }
-            pos[pi] = lon;
+            pos[pi] = newLon;
             pos[pi + 1] = lat;
         }
 
