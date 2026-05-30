@@ -1833,7 +1833,12 @@
                     </label>
                     <input type="range" class="diff-kh" min="1" max="200" value="30" step="1"
                            style="display:none;width:50px;accent-color:#66bb6a;cursor:pointer;">
-                    <span class="diff-kh-val" style="display:none;color:#aaa;font-size:11px;min-width:40px;">30 m2/s</span>
+                    <span class="diff-kh-val" style="display:none;color:#aaa;font-size:11px;min-width:40px;">30 m\u00B2/s</span>
+                    <span class="diff-vh-label" style="display:none;color:#888;font-size:11px;white-space:nowrap;margin-left:6px;">V/H</span>
+                    <input type="range" class="diff-vh" min="1" max="100" value="17" step="1"
+                           style="display:none;width:40px;accent-color:#66bb6a;cursor:pointer;"
+                           title="Vertical/Horizontal diffusivity ratio. Default 1:6 per Schroeder / Marshall &amp; Schott deep convection scaling. Higher = more vertical mixing (visualization bias).">
+                    <span class="diff-vh-val" style="display:none;color:#aaa;font-size:11px;min-width:28px;">1:6</span>
                 </span>
             `;
             container.querySelector('.vdrift-cb').addEventListener('change', (e) => {
@@ -1851,15 +1856,29 @@
             const diffCb = container.querySelector('.diff-cb');
             const diffSlider = container.querySelector('.diff-kh');
             const diffVal = container.querySelector('.diff-kh-val');
+            const vhLabel = container.querySelector('.diff-vh-label');
+            const vhSlider = container.querySelector('.diff-vh');
+            const vhVal = container.querySelector('.diff-vh-val');
             diffCb.addEventListener('change', () => {
-                APP.s111Renderer?.setDiffusion(diffCb.checked);
-                diffSlider.style.display = diffCb.checked ? 'inline' : 'none';
-                diffVal.style.display = diffCb.checked ? 'inline' : 'none';
+                const on = diffCb.checked;
+                APP.s111Renderer?.setDiffusion(on);
+                const d = on ? 'inline' : 'none';
+                diffSlider.style.display = d;
+                diffVal.style.display = d;
+                vhLabel.style.display = d;
+                vhSlider.style.display = d;
+                vhVal.style.display = d;
             });
             diffSlider.addEventListener('input', () => {
                 const v = parseInt(diffSlider.value);
                 diffVal.textContent = v + ' m\u00B2/s';
                 APP.s111Renderer?.setDiffusionKh(v);
+            });
+            vhSlider.addEventListener('input', () => {
+                const v = parseInt(vhSlider.value) / 100;
+                const ratio = Math.round(1 / v);
+                vhVal.textContent = ratio > 1 ? '1:' + ratio : '1:1';
+                APP.s111Renderer?.setDiffusionVHRatio(v);
             });
 
             const tlHeader = APP.timelinePanel.panel?.querySelector('.prism-panel-header, .timeline-header');

@@ -500,8 +500,9 @@ export class S111ParticleLayer3D {
         const doVertical = this._parent._verticalDrift;
         const doDiffusion = this._parent._diffusion;
         const Kh = this._parent._diffusionKh;
+        const vhRatio = this._parent._diffusionVHRatio;
         const diffSigma = doDiffusion ? Math.sqrt(2 * Kh * dt) : 0;
-        const diffSigmaV = doDiffusion ? Math.sqrt(2 * Kh * 0.05 * dt) : 0;
+        const diffSigmaV = doDiffusion ? Math.sqrt(2 * Kh * vhRatio * dt) : 0;
 
         for (let i = 0; i < N; i++) {
             const pi = i * 3;

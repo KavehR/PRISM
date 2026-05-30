@@ -399,11 +399,11 @@ export class S111SmokeLayer {
         const gebcoSample = this._app.sampleGebcoDepthAt;
         const doDiffusion = this._parent._diffusion;
         const Kh = this._parent._diffusionKh;
+        const vhRatio = this._parent._diffusionVHRatio;
         const diffSigma = doDiffusion ? Math.sqrt(2 * Kh * dt) : 0;
-        // Vertical Kv scales with horizontal Kh. Physical ratio Kv/Kh ≈ 1e-4
-        // but we amplify for visualization (ratio 0.01-0.1) so vertical mixing
-        // breaks laminar depth layers into visible vortex columns.
-        const diffSigmaV = doDiffusion ? Math.sqrt(2 * Kh * 0.05 * dt) : 0;
+        // Kv = Kh * vhRatio. Default 1/6 per Schroeder/Marshall & Schott
+        // deep convection scaling. User-adjustable for visualization.
+        const diffSigmaV = doDiffusion ? Math.sqrt(2 * Kh * vhRatio * dt) : 0;
 
         for (let i = 0; i < N; i++) {
             const pi = i * 2;

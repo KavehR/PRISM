@@ -58,6 +58,7 @@ export class S111Renderer {
         // unresolved sub-grid turbulent mixing. Kh in m²/s.
         this._diffusion = false;
         this._diffusionKh = 30; // horizontal eddy diffusivity (m²/s), typical Med mesoscale
+        this._diffusionVHRatio = 1 / 6; // Kv/Kh ratio — 1/6 per Schroeder/Marshall & Schott deep convection scaling
     }
 
     /** Build the default blue→cyan→green→yellow→red speed ramp LUT. */
@@ -137,6 +138,12 @@ export class S111Renderer {
     }
     get diffusionKh() {
         return this._diffusionKh;
+    }
+    setDiffusionVHRatio(v) {
+        this._diffusionVHRatio = Math.max(0.01, Math.min(1.0, v));
+    }
+    get diffusionVHRatio() {
+        return this._diffusionVHRatio;
     }
 
     setShowArrows(v) {
