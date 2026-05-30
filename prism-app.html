@@ -1594,16 +1594,30 @@
             container.id = 's111-trail-slider';
             container.style.cssText = 'display:flex;align-items:center;gap:6px;margin-left:16px;';
             container.innerHTML = `
-                <span style="color:#888;font-size:11px;white-space:nowrap;">Motion Trails</span>
-                <input type="range" min="0" max="2500" value="10" step="1"
-                       style="width:80px;accent-color:#4fc3f7;cursor:pointer;">
-                <span class="trail-val" style="color:#aaa;font-size:11px;min-width:36px;">20px</span>
+                <span style="display:flex;align-items:center;gap:4px;flex:1;">
+                    <span style="color:#888;font-size:11px;white-space:nowrap;">Arrow Size</span>
+                    <input type="range" class="arrow-size-slider" min="1" max="100" value="10" step="1"
+                           style="min-width:40px;flex:1;accent-color:#4fc3f7;cursor:pointer;">
+                    <span class="arrow-size-val" style="color:#aaa;font-size:11px;min-width:28px;">1.0x</span>
+                </span>
+                <span style="display:flex;align-items:center;gap:4px;flex:1;">
+                    <span style="color:#888;font-size:11px;white-space:nowrap;">Motion Trails</span>
+                    <input type="range" class="trail-slider" min="0" max="2500" value="10" step="1"
+                           style="min-width:40px;flex:1;accent-color:#4fc3f7;cursor:pointer;">
+                    <span class="trail-val" style="color:#aaa;font-size:11px;min-width:36px;">20px</span>
+                </span>
             `;
-            const slider = container.querySelector('input');
+            const arrowSlider = container.querySelector('.arrow-size-slider');
+            const arrowVal = container.querySelector('.arrow-size-val');
+            arrowSlider.addEventListener('input', () => {
+                const v = parseInt(arrowSlider.value) / 10;
+                arrowVal.textContent = v.toFixed(1) + 'x';
+                APP.s111Renderer.arrowScale = v;
+            });
+            const slider = container.querySelector('.trail-slider');
             const valLabel = container.querySelector('.trail-val');
             slider.addEventListener('input', () => {
                 const v = parseInt(slider.value);
-                // 0 = off, 10 = 1x (20px), 250 = 25x (500px)
                 APP.s111Renderer.trailMultiplier = v / 10;
                 const px = Math.round(20 * (v / 10));
                 valLabel.textContent = px === 0 ? 'Off' : px + 'px';
@@ -1649,19 +1663,19 @@
                     <span style="display:flex;align-items:center;gap:4px;">
                         <span style="color:#888;font-size:11px;white-space:nowrap;">Density</span>
                         <input type="range" class="density-slider" min="200" max="50000" value="1500" step="100"
-                               style="width:60px;accent-color:#4fc3f7;cursor:pointer;">
+                               style="min-width:40px;flex:1;accent-color:#4fc3f7;cursor:pointer;">
                         <span class="density-val" style="color:#aaa;font-size:11px;min-width:46px;">1500</span>
                     </span>
                     <span style="display:flex;align-items:center;gap:4px;">
                         <span style="color:#888;font-size:11px;white-space:nowrap;">Trail</span>
                         <input type="range" class="ptrail-slider" min="2" max="500" value="8" step="1"
-                               style="width:60px;accent-color:#4fc3f7;cursor:pointer;">
+                               style="min-width:40px;flex:1;accent-color:#4fc3f7;cursor:pointer;">
                         <span class="ptrail-val" style="color:#aaa;font-size:11px;min-width:28px;">8</span>
                     </span>
                     <span style="display:flex;align-items:center;gap:4px;" title="Simulated ocean time advected per frame. Default auto-scales from layer bounds + peak speed.">
                         <span style="color:#888;font-size:11px;white-space:nowrap;">dt</span>
                         <input type="range" class="pdt-slider" min="60" max="3600" value="900" step="60"
-                               style="width:60px;accent-color:#4fc3f7;cursor:pointer;">
+                               style="min-width:40px;flex:1;accent-color:#4fc3f7;cursor:pointer;">
                         <span class="pdt-val" style="color:#aaa;font-size:11px;min-width:44px;">auto</span>
                     </span>
                 </span>
@@ -1734,13 +1748,13 @@
                     <span style="display:flex;align-items:center;gap:4px;">
                         <span style="color:#888;font-size:11px;white-space:nowrap;">Count</span>
                         <input type="range" class="smoke-count" min="1000" max="200000" value="20000" step="1000"
-                               style="width:60px;accent-color:#ff9800;cursor:pointer;">
+                               style="min-width:40px;flex:1;accent-color:#ff9800;cursor:pointer;">
                         <span class="smoke-count-val" style="color:#aaa;font-size:11px;min-width:40px;">20K</span>
                     </span>
                     <span style="display:flex;align-items:center;gap:4px;">
                         <span style="color:#888;font-size:11px;white-space:nowrap;">Size</span>
                         <input type="range" class="smoke-size" min="1" max="500" value="50" step="1"
-                               style="width:60px;accent-color:#ff9800;cursor:pointer;">
+                               style="min-width:40px;flex:1;accent-color:#ff9800;cursor:pointer;">
                         <span class="smoke-size-val" style="color:#aaa;font-size:11px;min-width:32px;">5.00</span>
                     </span>
                     <span style="display:flex;align-items:center;gap:4px;">
@@ -1912,19 +1926,19 @@
                     <span style="display:flex;align-items:center;gap:4px;">
                         <span style="color:#888;font-size:11px;white-space:nowrap;">Trail</span>
                         <input type="range" class="trail-slider" min="0" max="100" value="100" step="1"
-                               style="width:60px;accent-color:#4fc3f7;cursor:pointer;">
+                               style="min-width:40px;flex:1;accent-color:#4fc3f7;cursor:pointer;">
                         <span class="trail-val" style="color:#aaa;font-size:11px;min-width:24px;">100</span>
                     </span>
                     <span style="display:flex;align-items:center;gap:4px;">
                         <span style="color:#888;font-size:11px;white-space:nowrap;">Size</span>
                         <input type="range" class="scale-slider" min="5" max="40" value="15" step="1"
-                               style="width:60px;accent-color:#4fc3f7;cursor:pointer;">
+                               style="min-width:40px;flex:1;accent-color:#4fc3f7;cursor:pointer;">
                         <span class="scale-val" style="color:#aaa;font-size:11px;min-width:28px;">15px</span>
                     </span>
                     <span style="display:flex;align-items:center;gap:4px;">
                         <span style="color:#888;font-size:11px;white-space:nowrap;">Width</span>
                         <input type="range" class="width-slider" min="1" max="10" value="2" step="0.5"
-                               style="width:60px;accent-color:#4fc3f7;cursor:pointer;">
+                               style="min-width:40px;flex:1;accent-color:#4fc3f7;cursor:pointer;">
                         <span class="width-val" style="color:#aaa;font-size:11px;min-width:28px;">2px</span>
                     </span>
                 </span>

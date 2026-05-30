@@ -31,6 +31,7 @@ export class S111Renderer {
         this._projA = new THREE.Vector3();
         this._projB = new THREE.Vector3();
         this._trailMultiplier = 1.0; // 1.0 = 20px default, user-adjustable up to 10x
+        this._arrowScale = 1.0; // arrow size multiplier (1.0 = 15px screen-space)
         this._cachedScale = null;
         // Monotonic layer ID so splicing a layer out (Remote Streams removal,
         // subset-apply replace) never collides with a future push's ID. Array
@@ -165,6 +166,13 @@ export class S111Renderer {
     }
     set trailMultiplier(v) {
         this._trailMultiplier = v;
+    }
+
+    get arrowScale() {
+        return this._arrowScale;
+    }
+    set arrowScale(v) {
+        this._arrowScale = Math.max(0.1, Math.min(10, v));
     }
 
     // ── Coordinate mapping (public — used by S-102, S-104) ──
@@ -599,7 +607,7 @@ export class S111Renderer {
                 const distToArrows = cam.position.distanceTo(self._projA);
                 worldPerPx = (2 * distToArrows * Math.tan((cam.fov * Math.PI) / 360)) / canvas.clientHeight;
             }
-            const arrowLen = 15 * worldPerPx;
+            const arrowLen = 15 * self._arrowScale * worldPerPx;
             const trailSegLen = (20 * self._trailMultiplier * worldPerPx) / TRAIL_SEGS;
             const offset = currentStep * frameSize;
 
