@@ -486,7 +486,9 @@ export class S111ParticleLayer3D {
 
     advectAndRender() {
         if (this._material) {
-            this._material.depthTest = (this._app.camera?.position?.y ?? 1) > 0;
+            const camAbove = (this._app.camera?.position?.y ?? 1) > 0;
+            this._material.depthTest = true;
+            this._material.depthFunc = camAbove ? THREE.LessEqualDepth : THREE.GreaterDepth;
         }
         const N = this.particleCount;
         const T = this.trailLength;
@@ -497,7 +499,9 @@ export class S111ParticleLayer3D {
         const trails = this._trails;
         const doVertical = this._parent._verticalDrift;
         const doDiffusion = this._parent._diffusion;
-        const diffSigma = doDiffusion ? Math.sqrt(2 * this._parent._diffusionKh * dt) : 0;
+        const Kh = this._parent._diffusionKh;
+        const diffSigma = doDiffusion ? Math.sqrt(2 * Kh * dt) : 0;
+        const diffSigmaV = doDiffusion ? Math.sqrt(2 * Kh * 0.05 * dt) : 0;
 
         for (let i = 0; i < N; i++) {
             const pi = i * 3;
@@ -543,6 +547,11 @@ export class S111ParticleLayer3D {
                 const divH = this._sampleDivergence(newLon, newLat, oldDepth, i);
                 const w = -divH * oldDepth;
                 newDepth = Math.max(0, Math.min(this._depthMax, oldDepth + w * dt));
+            }
+            // Vertical diffusion
+            if (doDiffusion && newDepth > 0) {
+                newDepth += _randn() * diffSigmaV;
+                newDepth = Math.max(0, Math.min(this._depthMax, newDepth));
             }
 
             // Depth ceiling: grid-level max valid depth + GEBCO refinement

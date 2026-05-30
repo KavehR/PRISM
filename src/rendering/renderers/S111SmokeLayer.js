@@ -378,10 +378,14 @@ export class S111SmokeLayer {
     }
 
     advectAndRender() {
-        // Depth-test direction: clip below terrain when camera above surface,
-        // disable when camera below so particles remain visible from underneath.
+        // Adaptive depth test: when camera is above (Y>0), standard LessEqual
+        // clips particles underground. When camera is below (Y<0), reverse to
+        // GreaterDepth so particles inside the basin (behind the DEM from
+        // below) remain visible while those outside are culled.
         if (this._material) {
-            this._material.depthTest = (this._app.camera?.position?.y ?? 1) > 0;
+            const camAbove = (this._app.camera?.position?.y ?? 1) > 0;
+            this._material.depthTest = true;
+            this._material.depthFunc = camAbove ? THREE.LessEqualDepth : THREE.GreaterDepth;
         }
 
         const N = this.count;
@@ -394,7 +398,12 @@ export class S111SmokeLayer {
         const maxDepth = this._depthAxis ? this._depthAxis[this._nDepth - 1] : 0;
         const gebcoSample = this._app.sampleGebcoDepthAt;
         const doDiffusion = this._parent._diffusion;
-        const diffSigma = doDiffusion ? Math.sqrt(2 * this._parent._diffusionKh * dt) : 0;
+        const Kh = this._parent._diffusionKh;
+        const diffSigma = doDiffusion ? Math.sqrt(2 * Kh * dt) : 0;
+        // Vertical Kv scales with horizontal Kh. Physical ratio Kv/Kh ≈ 1e-4
+        // but we amplify for visualization (ratio 0.01-0.1) so vertical mixing
+        // breaks laminar depth layers into visible vortex columns.
+        const diffSigmaV = doDiffusion ? Math.sqrt(2 * Kh * 0.05 * dt) : 0;
 
         for (let i = 0; i < N; i++) {
             const pi = i * 2;
@@ -438,6 +447,13 @@ export class S111SmokeLayer {
                     const w = -dv.divH * oldDepth;
                     newDepth = Math.max(0, Math.min(maxDepth, oldDepth + w * dt));
                 }
+            }
+            // Vertical diffusion: Kv-driven Brownian noise breaks laminar
+            // depth layers into vertical mixing columns, revealing vortex
+            // tubes and upwelling/downwelling structures.
+            if (doDiffusion && this._is3D && newDepth > 0) {
+                newDepth += _randn() * diffSigmaV;
+                newDepth = Math.max(0, Math.min(maxDepth, newDepth));
             }
 
             // Bounding box clamp

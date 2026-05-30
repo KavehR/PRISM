@@ -290,7 +290,9 @@ export class S111ParticleLayer {
      */
     advectAndRender() {
         if (this._material) {
-            this._material.depthTest = (this._app.camera?.position?.y ?? 1) > 0;
+            const camAbove = (this._app.camera?.position?.y ?? 1) > 0;
+            this._material.depthTest = true;
+            this._material.depthFunc = camAbove ? THREE.LessEqualDepth : THREE.GreaterDepth;
         }
         const N = this.particleCount;
         const T = this.trailLength;
