@@ -273,7 +273,8 @@ export class DatasetEventRouter {
                 APP.timelinePanel.setTitle(`Timeline: ${dataset.name}`);
             }
             APP.timelinePanel.show();
-            if (s111Slider) s111Slider.style.display = 'flex';
+            const trailSl = this._ensureS111TrailSlider();
+            if (trailSl) trailSl.style.display = 'flex';
             const ptg = this._ensureS111ParticleToggle();
             if (ptg) ptg.style.display = 'flex';
             const smk = this._ensureS111SmokeToggle();

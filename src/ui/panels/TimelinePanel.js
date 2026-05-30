@@ -392,18 +392,31 @@ export class TimelinePanel {
             }
 
             /* Full-width sliders inside timeline header controls */
+            #s111-trail-slider,
+            #s111-particle-toggle,
+            #s111-smoke-toggle,
+            #s111-physics-toggles {
+                flex-basis: 100% !important;
+                flex-wrap: wrap;
+            }
+            #s111-particle-toggle .particle-sliders,
+            #s111-smoke-toggle .smoke-sliders {
+                flex-basis: 100%;
+                flex-wrap: wrap;
+            }
+            #s111-particle-toggle .particle-sliders > span,
+            #s111-smoke-toggle .smoke-sliders > span,
+            #s111-trail-slider > span,
+            #s111-physics-toggles > span {
+                flex: 1;
+                min-width: 120px;
+            }
             #s111-trail-slider input[type="range"],
             #s111-particle-toggle input[type="range"],
             #s111-smoke-toggle input[type="range"],
             #s111-physics-toggles input[type="range"] {
                 flex: 1;
                 min-width: 60px;
-            }
-            #s111-trail-slider,
-            #s111-particle-toggle .particle-sliders > span,
-            #s111-smoke-toggle .smoke-sliders > span,
-            #s111-physics-toggles > span {
-                flex: 1;
             }
         `;
         document.head.appendChild(style);
