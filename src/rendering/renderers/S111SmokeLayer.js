@@ -78,6 +78,11 @@ export class S111SmokeLayer {
         const meanSpeedEst = Math.max(0.05, (this._maxSpeed || 1) * 0.5);
         this.dt = options.dt || Math.max(60, Math.min(3600, (0.1 * boundsSpanM) / (8 * meanSpeedEst)));
 
+        // Per-grid-cell maximum valid depth cache (from velocity noData scan).
+        // Invalidated when timeline step changes. Exact at grid resolution.
+        this._maxDepthGrid = this._is3D ? new Float32Array(this._nLon * this._nLat).fill(-1) : null;
+        this._maxDepthStep = -1;
+
         // Per-particle state: lon, lat, depth
         this._positions = null;
         this._depths = null;
@@ -169,19 +174,17 @@ export class S111SmokeLayer {
             const di = Math.floor(Math.random() * this._nDepth);
             depth = this._depthAxis[di];
         }
-        const gebcoSample = this._app.sampleGebcoDepthAt;
-        for (let tries = 0; tries < 6; tries++) {
-            // GEBCO clamp: don't spawn below the local seafloor
-            if (gebcoSample && depth > 0) {
-                const seabed = gebcoSample(lon, lat);
-                if (isFinite(seabed) && seabed > 0 && depth > seabed * 0.9) {
-                    depth = seabed * 0.9;
-                } else if (isFinite(seabed) && seabed <= 0) {
-                    // On land — re-roll position
+        for (let tries = 0; tries < 8; tries++) {
+            // Grid-level ceiling: deepest depth with valid velocity at this cell
+            if (this._is3D && depth > 0) {
+                const ceiling = this._maxValidDepth(lon, lat);
+                if (ceiling <= 0) {
+                    // Land cell — re-roll
                     lon = west + Math.random() * (east - west);
                     lat = south + Math.random() * (north - south);
                     continue;
                 }
+                if (depth > ceiling * 0.9) depth = ceiling * 0.9;
             }
             const uv = this._sampleVelocity(lon, lat, depth);
             if (uv) break;
@@ -258,6 +261,57 @@ export class S111SmokeLayer {
             }
         }
         return best;
+    }
+
+    /**
+     * Maximum valid depth at a grid cell. Scans depth levels top-down and
+     * returns the deepest level with valid velocity data. Cached per-cell,
+     * invalidated on timeline step change. Returns 0 for land cells.
+     */
+    /** Max valid depth at a single grid cell (cached). */
+    _maxDepthAtCell(gx, gy) {
+        if (!this._is3D || !this._maxDepthGrid) return 0;
+        if (this._maxDepthStep !== this._step) {
+            this._maxDepthGrid.fill(-1);
+            this._maxDepthStep = this._step;
+        }
+        const key = gy * this._nLon + gx;
+        if (this._maxDepthGrid[key] >= 0) return this._maxDepthGrid[key];
+        const speed = this._speed3D;
+        const stepOff = this._step * this._volumeSize;
+        for (let zi = this._nDepth - 1; zi >= 0; zi--) {
+            const idx = stepOff + zi * this._frameSize + gy * this._nLon + gx;
+            const spd = speed[idx];
+            if (spd > this._noData + 1 && spd >= 1e-4) {
+                this._maxDepthGrid[key] = this._depthAxis[zi];
+                return this._depthAxis[zi];
+            }
+        }
+        this._maxDepthGrid[key] = 0;
+        return 0;
+    }
+
+    /**
+     * Conservative max valid depth at (lon, lat): checks ALL 4 surrounding
+     * grid cells and returns the MINIMUM ceiling. This prevents particles
+     * from slipping between a deep-water cell and a shallow/land cell at
+     * coastline boundaries where the coarse grid straddles the shelf edge.
+     */
+    _maxValidDepth(lon, lat) {
+        if (!this._is3D) return 0;
+        const { west, east, south, north } = this._bounds;
+        const fx = ((lon - west) / (east - west)) * (this._nLon - 1);
+        const fy = ((lat - south) / (north - south)) * (this._nLat - 1);
+        const x0 = Math.max(0, Math.floor(fx));
+        const y0 = Math.max(0, Math.floor(fy));
+        const x1 = Math.min(x0 + 1, this._nLon - 1);
+        const y1 = Math.min(y0 + 1, this._nLat - 1);
+        return Math.min(
+            this._maxDepthAtCell(x0, y0),
+            this._maxDepthAtCell(x1, y0),
+            this._maxDepthAtCell(x0, y1),
+            this._maxDepthAtCell(x1, y1)
+        );
     }
 
     setStep(step) {
@@ -360,14 +414,22 @@ export class S111SmokeLayer {
             newLon = Math.max(west, Math.min(east, newLon));
             newLat = Math.max(south, Math.min(north, newLat));
 
-            // GEBCO seafloor clamp: never deeper than the local bathymetry
-            if (gebcoSample && newDepth > 0) {
-                const seabed = gebcoSample(newLon, newLat);
-                if (isFinite(seabed) && seabed > 0) {
-                    if (newDepth > seabed * 0.95) newDepth = seabed * 0.95;
-                } else if (isFinite(seabed) && seabed <= 0) {
-                    // Position is on land (GEBCO elevation >= 0) → bounce
+            // Depth ceiling: velocity-field max valid depth (always available,
+            // exact at grid resolution) + GEBCO bathymetry (high-res, when loaded)
+            if (this._is3D && newDepth > 0) {
+                const gridCeiling = this._maxValidDepth(newLon, newLat);
+                if (gridCeiling <= 0) {
                     continue;
+                } // land cell → bounce
+                if (newDepth > gridCeiling) newDepth = gridCeiling * 0.95;
+                // GEBCO refines below grid resolution
+                if (gebcoSample) {
+                    const seabed = gebcoSample(newLon, newLat);
+                    if (isFinite(seabed) && seabed > 0 && newDepth > seabed * 0.95) {
+                        newDepth = seabed * 0.95;
+                    } else if (isFinite(seabed) && seabed <= 0) {
+                        continue; // on land
+                    }
                 }
             }
 

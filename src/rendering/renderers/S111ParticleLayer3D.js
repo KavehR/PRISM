@@ -82,6 +82,8 @@ export class S111ParticleLayer3D {
         this.maxAge = MAX_AGE_FRAMES;
         this._dlonGrid = (this._bounds.east - this._bounds.west) / Math.max(1, this._nLon - 1);
         this._dlatGrid = (this._bounds.north - this._bounds.south) / Math.max(1, this._nLat - 1);
+        this._maxDepthGrid = new Float32Array(this._nLon * this._nLat).fill(-1);
+        this._maxDepthStep = -1;
 
         const boundsSpanM = Math.min(
             (this._bounds.east - this._bounds.west) *
@@ -401,6 +403,44 @@ export class S111ParticleLayer3D {
      * mesh for the active projection. No vertical advection — deferred to a
      * later pass that reconstructs `w` from continuity.
      */
+    /** Max valid depth at a grid cell — scans depth levels, cached per step. */
+    _maxDepthAtCell(gx, gy) {
+        if (this._maxDepthStep !== this._step) {
+            this._maxDepthGrid.fill(-1);
+            this._maxDepthStep = this._step;
+        }
+        const key = gy * this._nLon + gx;
+        if (this._maxDepthGrid[key] >= 0) return this._maxDepthGrid[key];
+        const stepOff = this._step * this._volumeSize;
+        for (let zi = this._nDepth - 1; zi >= 0; zi--) {
+            const idx = stepOff + zi * this._sliceSize + gy * this._nLon + gx;
+            const spd = this._speed3D[idx];
+            if (spd > this._noData + 1 && spd >= 1e-4) {
+                this._maxDepthGrid[key] = this._depthAxis[zi];
+                return this._depthAxis[zi];
+            }
+        }
+        this._maxDepthGrid[key] = 0;
+        return 0;
+    }
+
+    /** Conservative: minimum ceiling across all 4 surrounding grid cells. */
+    _maxValidDepth(lon, lat) {
+        const { west, east, south, north } = this._bounds;
+        const fx = ((lon - west) / (east - west)) * (this._nLon - 1);
+        const fy = ((lat - south) / (north - south)) * (this._nLat - 1);
+        const x0 = Math.max(0, Math.floor(fx));
+        const y0 = Math.max(0, Math.floor(fy));
+        const x1 = Math.min(x0 + 1, this._nLon - 1);
+        const y1 = Math.min(y0 + 1, this._nLat - 1);
+        return Math.min(
+            this._maxDepthAtCell(x0, y0),
+            this._maxDepthAtCell(x1, y0),
+            this._maxDepthAtCell(x0, y1),
+            this._maxDepthAtCell(x1, y1)
+        );
+    }
+
     /**
      * Compute horizontal divergence at (lon, lat, depth) via finite differences.
      * Used by vertical drift (continuity equation).
@@ -485,14 +525,21 @@ export class S111ParticleLayer3D {
                 newDepth = Math.max(0, Math.min(this._depthMax, oldDepth + w * dt));
             }
 
-            // GEBCO seafloor clamp: never deeper than the local bathymetry
-            const gebcoSample = this._app.sampleGebcoDepthAt;
-            if (gebcoSample && newDepth > 0) {
-                const seabed = gebcoSample(newLon, newLat);
-                if (isFinite(seabed) && seabed > 0) {
-                    if (newDepth > seabed * 0.95) newDepth = seabed * 0.95;
-                } else if (isFinite(seabed) && seabed <= 0) {
-                    continue; // on land — bounce
+            // Depth ceiling: grid-level max valid depth + GEBCO refinement
+            if (newDepth > 0) {
+                const ceiling = this._maxValidDepth(newLon, newLat);
+                if (ceiling <= 0) {
+                    continue;
+                } // land cell
+                if (newDepth > ceiling) newDepth = ceiling * 0.95;
+                const gebcoSample = this._app.sampleGebcoDepthAt;
+                if (gebcoSample) {
+                    const seabed = gebcoSample(newLon, newLat);
+                    if (isFinite(seabed) && seabed > 0 && newDepth > seabed * 0.95) {
+                        newDepth = seabed * 0.95;
+                    } else if (isFinite(seabed) && seabed <= 0) {
+                        continue;
+                    }
                 }
             }
 
