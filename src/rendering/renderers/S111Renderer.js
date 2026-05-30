@@ -44,7 +44,7 @@ export class S111Renderer {
         this._particleOptions = { particleCount: 1500, trailLength: 8 };
         // Smoke Mode — dense point-sprite cloud with additive blending.
         this._smokeMode = false;
-        this._smokeOptions = { count: 20000, pointSize: 0.5, colorMode: 0 };
+        this._smokeOptions = { count: 20000, pointSize: 5, colorMode: 0 };
         // Gradient LUT — 256-entry RGB (0-1) lookup table for speed→color.
         // All three modes (arrows, particles, smoke) sample from this.
         this._gradientLUT = new Float32Array(256 * 3);

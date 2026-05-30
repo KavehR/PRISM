@@ -71,7 +71,7 @@ export class S111SmokeLayer {
         this._volumeSize = this._nDepth * this._frameSize;
 
         this.count = Math.max(500, options.count || 20000);
-        this.pointSize = options.pointSize || 0.5;
+        this.pointSize = options.pointSize || 5;
         this.colorMode = options.colorMode ?? COLOR_SPEED;
         this.maxAge = MAX_AGE_FRAMES;
 
@@ -340,7 +340,7 @@ export class S111SmokeLayer {
     }
 
     setPointSize(s) {
-        this.pointSize = Math.max(0.1, Math.min(10.0, s));
+        this.pointSize = Math.max(0.1, Math.min(50.0, s));
         if (this._material) this._material.uniforms.uPointSize.value = this.pointSize;
     }
 

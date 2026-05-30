@@ -43,7 +43,7 @@ export class TimelineAnimator {
         this.pauseTime = 0;
 
         // Loop mode
-        this.loop = options.loop || false;
+        this.loop = options.loop !== false; // loop by default
 
         // Registered renderers to update
         this.renderers = new Set();

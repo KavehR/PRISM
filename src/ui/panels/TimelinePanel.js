@@ -322,7 +322,9 @@ export class TimelinePanel {
             justify-content: center;
             transition: all 0.2s;
         `;
-        this._loopActive = false;
+        this._loopActive = true; // loop by default
+        this.loopBtn.style.borderColor = '#4fc3f7';
+        this.loopBtn.style.color = '#4fc3f7';
         controlsRow.appendChild(this.loopBtn);
 
         this.panel.appendChild(controlsRow);
@@ -387,6 +389,21 @@ export class TimelinePanel {
             .timeline-mode-toggle.chronological {
                 background: #4fc3f7;
                 color: #16213e;
+            }
+
+            /* Full-width sliders inside timeline header controls */
+            #s111-trail-slider input[type="range"],
+            #s111-particle-toggle input[type="range"],
+            #s111-smoke-toggle input[type="range"],
+            #s111-physics-toggles input[type="range"] {
+                flex: 1;
+                min-width: 60px;
+            }
+            #s111-trail-slider,
+            #s111-particle-toggle .particle-sliders > span,
+            #s111-smoke-toggle .smoke-sliders > span,
+            #s111-physics-toggles > span {
+                flex: 1;
             }
         `;
         document.head.appendChild(style);
