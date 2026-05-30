@@ -328,7 +328,7 @@ export class AppInitializer {
         APP.timelineAnimator = new TimelineAnimator({
             duration: this.config.timeline?.duration || 45,
             speed: 1.0,
-            loop: false,
+            loop: true,
         });
         if (APP.trackingRenderer) {
             APP.timelineAnimator.registerRenderer(APP.trackingRenderer);
