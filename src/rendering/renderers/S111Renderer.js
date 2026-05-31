@@ -60,6 +60,8 @@ export class S111Renderer {
         this._diffusion = false;
         this._diffusionKh = 30; // horizontal eddy diffusivity (m²/s), typical Med mesoscale
         this._diffusionVHRatio = 1 / 6; // Kv/Kh ratio — 1/6 per Schroeder/Marshall & Schott deep convection scaling
+        // Bathymetric steering: GEBCO gradient repulsion near coast/seabed
+        this._bathySteering = false;
     }
 
     /** Build the default blue→cyan→green→yellow→red speed ramp LUT. */
@@ -145,6 +147,13 @@ export class S111Renderer {
     }
     get diffusionVHRatio() {
         return this._diffusionVHRatio;
+    }
+
+    setBathySteering(v) {
+        this._bathySteering = !!v;
+    }
+    get bathySteering() {
+        return this._bathySteering;
     }
 
     setShowArrows(v) {

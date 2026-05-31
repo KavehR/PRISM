@@ -1969,6 +1969,10 @@
                            title="Vertical/Horizontal diffusivity ratio. Default 1:6 per Schroeder / Marshall &amp; Schott deep convection scaling. Higher = more vertical mixing (visualization bias).">
                     <span class="diff-vh-val" style="display:none;color:#aaa;font-size:11px;min-width:28px;">1:6</span>
                 </span>
+                <label style="display:flex;align-items:center;gap:4px;cursor:pointer;color:#aaa;font-size:11px;white-space:nowrap;" title="GEBCO bathymetric gradient repulsion: particles are steered along isobaths near coastlines and pushed upslope near the seabed. Based on conservation of potential vorticity f/H (Pedlosky 1987).">
+                    <input type="checkbox" class="bathy-cb" style="accent-color:#66bb6a;cursor:pointer;width:14px;height:14px;">
+                    Bathymetric Steering
+                </label>
             `;
             container.querySelector('.vdrift-cb').addEventListener('change', (e) => {
                 APP.s111Renderer?.setVerticalDrift(e.target.checked);
@@ -1981,6 +1985,9 @@
             });
             container.querySelector('.arrows-cb').addEventListener('change', (e) => {
                 APP.s111Renderer?.setShowArrows(e.target.checked);
+            });
+            container.querySelector('.bathy-cb').addEventListener('change', (e) => {
+                APP.s111Renderer?.setBathySteering(e.target.checked);
             });
             const diffCb = container.querySelector('.diff-cb');
             const diffSlider = container.querySelector('.diff-kh');

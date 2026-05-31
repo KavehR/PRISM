@@ -443,6 +443,7 @@ export class S111SmokeLayer {
         this._trailFrameCount++;
         const shiftRing = ring && this._trailFrameCount >= this._trailStride;
         if (shiftRing) this._trailFrameCount = 0;
+        const doBathySteering = this._parent._bathySteering;
         const doVertical = this._parent._verticalDrift && this._is3D;
         const maxDepth = this._depthAxis ? this._depthAxis[this._nDepth - 1] : 0;
         const gebcoSample = this._app.sampleGebcoDepthAt;
@@ -516,6 +517,49 @@ export class S111SmokeLayer {
             if (doDiffusion && this._is3D && newDepth > 0) {
                 newDepth += _randn() * diffSigmaV;
                 newDepth = Math.max(0, Math.min(maxDepth, newDepth));
+            }
+
+            // Bathymetric steering: GEBCO gradient pushes particles away
+            // from coastlines and the seabed (topographic β-effect)
+            if (doBathySteering && gebcoSample) {
+                const sb = gebcoSample(newLon, newLat);
+                if (isFinite(sb) && sb > 0) {
+                    const COAST = 150,
+                        CUSH = 0.3;
+                    let prox = 0,
+                        vertPush = false;
+                    if (sb < COAST) prox = 1 - sb / COAST;
+                    if (this._is3D && newDepth > sb * (1 - CUSH)) {
+                        prox = Math.max(prox, Math.min(1, (newDepth - sb * (1 - CUSH)) / (sb * CUSH)));
+                        vertPush = true;
+                    }
+                    if (prox > 0.01) {
+                        const C = 1 / 240;
+                        const he = gebcoSample(newLon + C, newLat);
+                        const hw = gebcoSample(newLon - C, newLat);
+                        const hn = gebcoSample(newLon, newLat + C);
+                        const hs = gebcoSample(newLon, newLat - C);
+                        let gx = 0,
+                            gy = 0;
+                        if (isFinite(he) && isFinite(hw)) gx = (he - hw) * 0.5;
+                        else if (isFinite(he)) gx = he - sb;
+                        else if (isFinite(hw)) gx = sb - hw;
+                        if (isFinite(hn) && isFinite(hs)) gy = (hn - hs) * 0.5;
+                        else if (isFinite(hn)) gy = hn - sb;
+                        else if (isFinite(hs)) gy = sb - hs;
+                        const gm = Math.hypot(gx, gy);
+                        if (gm > 1) {
+                            const cl = Math.max(Math.cos(newLat * _DEG), 0.001);
+                            const s = prox * prox * 0.3 * dt;
+                            newLon += ((gx / gm) * s) / (M_PER_DEGREE_LAT * cl);
+                            newLat += ((gy / gm) * s) / M_PER_DEGREE_LAT;
+                        }
+                        if (vertPush) {
+                            newDepth -= prox * prox * 3;
+                            newDepth = Math.max(0, newDepth);
+                        }
+                    }
+                }
             }
 
             // Bounding box clamp

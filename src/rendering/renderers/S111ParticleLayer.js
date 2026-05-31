@@ -327,6 +327,8 @@ export class S111ParticleLayer {
         const pos = this._positions;
         const ages = this._ages;
         const trails = this._trails;
+        const doBathySteering = this._parent._bathySteering;
+        const gebcoSample = this._app.sampleGebcoDepthAt;
 
         // Trail stride: shift ring every N frames for longer trails
         this._trailFrameCount++;
@@ -364,8 +366,40 @@ export class S111ParticleLayer {
             const dLat = (uv.v * dt) / M_PER_DEGREE_LAT;
             const coslat = Math.max(Math.cos(oldLat * _DEG), 0.001);
             const dLon = (uv.u * dt) / (M_PER_DEGREE_LAT * coslat);
-            const newLon = Math.max(west, Math.min(east, oldLon + dLon));
-            const newLat = Math.max(south, Math.min(north, oldLat + dLat));
+            let newLon = oldLon + dLon;
+            let newLat = oldLat + dLat;
+
+            // Bathymetric steering: coastal repulsion (surface particles)
+            if (doBathySteering && gebcoSample) {
+                const sb = gebcoSample(newLon, newLat);
+                if (isFinite(sb) && sb > 0 && sb < 150) {
+                    const prox = 1 - sb / 150;
+                    if (prox > 0.01) {
+                        const C = 1 / 240;
+                        const he = gebcoSample(newLon + C, newLat);
+                        const hw = gebcoSample(newLon - C, newLat);
+                        const hn = gebcoSample(newLon, newLat + C);
+                        const hs = gebcoSample(newLon, newLat - C);
+                        let gx = 0,
+                            gy = 0;
+                        if (isFinite(he) && isFinite(hw)) gx = (he - hw) * 0.5;
+                        else if (isFinite(he)) gx = he - sb;
+                        else if (isFinite(hw)) gx = sb - hw;
+                        if (isFinite(hn) && isFinite(hs)) gy = (hn - hs) * 0.5;
+                        else if (isFinite(hn)) gy = hn - sb;
+                        else if (isFinite(hs)) gy = sb - hs;
+                        const gm = Math.hypot(gx, gy);
+                        if (gm > 1) {
+                            const s = prox * prox * 0.3 * dt;
+                            newLon += ((gx / gm) * s) / (M_PER_DEGREE_LAT * coslat);
+                            newLat += ((gy / gm) * s) / M_PER_DEGREE_LAT;
+                        }
+                    }
+                }
+            }
+
+            newLon = Math.max(west, Math.min(east, newLon));
+            newLat = Math.max(south, Math.min(north, newLat));
 
             // Boundary collision: if new position is on land (noData), bounce
             const uvNew = this._sampleVelocity(newLon, newLat);
