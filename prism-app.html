@@ -1435,6 +1435,65 @@
                             log.warn('MEDSEA currents 3mo load failed:', e.message);
                         }
                     },
+                    medseaCurrentsHiRes: async () => {
+                        if (APP._medseaCurrentsHiResLoaded) return;
+                        await _ensureIHOShaders();
+                        const BASE = 'data/MEDSEA/converted_daily_cur_hires/';
+                        const FILE = 'medsea_currents';
+                        const NAME = 'MEDSEA Currents Hi-Res (Feb 15 2025)';
+                        try {
+                            const [meta, buf] = await Promise.all([
+                                fetch(BASE + FILE + '.json').then((r) => r.json()),
+                                fetch(BASE + FILE + '.bin').then((r) => r.arrayBuffer()),
+                            ]);
+                            const f32 = new Float32Array(buf);
+                            const surfSize = meta.grid.nLon * meta.grid.nLat;
+                            const steps = meta.time.steps;
+                            const nDepth = meta.grid.nDepth || 1;
+                            const volSize = nDepth * surfSize;
+                            const surfOff = steps * surfSize;
+                            const speed = f32.subarray(0, surfOff);
+                            const direction = f32.subarray(surfOff, 2 * surfOff);
+                            let extras3D = null;
+                            if (nDepth > 1 && meta.depths) {
+                                const vol3Off = 2 * surfOff;
+                                extras3D = {
+                                    speed3D: f32.subarray(vol3Off, vol3Off + steps * volSize),
+                                    direction3D: f32.subarray(vol3Off + steps * volSize),
+                                    depthAxis: meta.depths,
+                                };
+                            }
+                            APP.s111Renderer.visualize(meta, speed, direction, FILE, extras3D);
+                            for (const layer of APP.s111Renderer.layers) {
+                                APP.s111Renderer._applyLayerVisibility(layer, true);
+                            }
+                            const { west, east, south, north } = meta.bounds;
+                            const ds = new Dataset({
+                                name: NAME,
+                                dataSpec: DataSpec.S111_CURRENT,
+                                dataSource: { type: 'cmems-currents', basePath: BASE },
+                                dataMetadata: {
+                                    group: 'CIESM C2',
+                                    description: `Hi-res ${meta.grid.nLon}x${meta.grid.nLat}, ${nDepth} depths, 1 frame`,
+                                    bounds: { lon: [west, east], lat: [south, north] },
+                                    supportsTimeline: false,
+                                },
+                                visualization: { visible: true, projection: 'planar' },
+                                s111Metadata: {
+                                    hierarchy: {},
+                                    timeRange: { min: Date.parse('2025-02-15T00:00:00Z'), max: Date.parse('2025-02-15T00:00:00Z') },
+                                    layerCount: 1,
+                                },
+                            });
+                            projectManager.addDataset(ds);
+                            // Don't overwrite s111DatasetId if 3mo is already loaded — they share the renderer
+                            if (!APP.s111DatasetId) APP.s111DatasetId = ds.id;
+                            APP._medseaCurrentsHiResLoaded = true;
+                            log.info(`MEDSEA currents hi-res loaded: ${meta.grid.nLon}x${meta.grid.nLat}x${nDepth}`);
+                        } catch (e) {
+                            log.warn('MEDSEA currents hi-res load failed:', e.message);
+                        }
+                    },
                     nasaBlueMarble: async () => {
                         if (APP._nasaBlueMarbleDatasetId) return;
                         const dataset = new Dataset({
@@ -4486,6 +4545,7 @@
                     APP._medseaDailySalTexture = null;
                     APP._medseaCurrentsLoaded = false;
                     APP._medseaCurrents3moLoaded = false;
+                    APP._medseaCurrentsHiResLoaded = false;
                     APP._nasaBlueMarbleDatasetId = null;
                     APP._maloGSALoaded = false;
                     APP._maloSqualusLoaded = false;

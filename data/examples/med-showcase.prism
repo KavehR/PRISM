@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "metadata": {
     "name": "Mediterranean \u2014 CIESM Multi-Layer Showcase",
-    "description": "Multi-layer Mediterranean showcase: Coastlines, GEBCO bathymetry, NASA BlueMarble WMS drape, UU-P07 volume, Yelkouan Tracking, MEDSEA Daily Temperature + Salinity (2024-2025), and MEDSEA surface currents (Jan-Mar 2025, 90 frames, 21 depths).",
+    "description": "Multi-layer Mediterranean showcase: Coastlines, GEBCO bathymetry, NASA BlueMarble WMS drape, UU-P07 volume, Yelkouan Tracking, MEDSEA Daily Temperature + Salinity (2024-2025), MEDSEA surface currents (Jan-Mar 2025, 90 frames, 21 depths), and a single hi-res (~4km) snapshot (Feb 15, 2025) for particle-resolved Ligurian figure-8.",
     "author": "PRISM / CIESM"
   },
   "datasets": [],
@@ -17,6 +17,7 @@
     { "step": "bundle.medseaDaily" },
     { "step": "bundle.medseaDailySalinity" },
     { "step": "bundle.medseaCurrents3mo" },
+    { "step": "bundle.medseaCurrentsHiRes" },
 
     { "step": "viewport.setGeo", "lat": { "min": 8.7, "max": 68.0 }, "lon": { "min": -13.2, "max": 46.2 } },
 
