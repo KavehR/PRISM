@@ -542,6 +542,17 @@ export class S111SmokeLayer {
                 }
             }
 
+            // Reset trail on sudden depth jump (ceiling/seabed clamp) to
+            // prevent vertical line artifacts at high exaggeration
+            if (ring && Math.abs(newDepth - oldDepth) > Math.max(50, oldDepth * 0.15)) {
+                const tBase = i * trailSlots * 3;
+                for (let t = 0; t < trailSlots; t++) {
+                    ring[tBase + t * 3] = newLon;
+                    ring[tBase + t * 3 + 1] = newLat;
+                    ring[tBase + t * 3 + 2] = newDepth;
+                }
+            }
+
             // Velocity-field boundary collision: respawn quickly on repeated
             // bounces to prevent particle accumulation at grid-cell edges
             const uvNew = this._sampleVelocity(newLon, newLat, newDepth);

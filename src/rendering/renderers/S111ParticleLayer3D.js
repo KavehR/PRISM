@@ -608,6 +608,17 @@ export class S111ParticleLayer3D {
                 }
             }
 
+            // Reset trail on sudden depth jump (ceiling/seabed clamp) to
+            // prevent vertical line artifacts at high exaggeration
+            if (Math.abs(newDepth - oldDepth) > Math.max(50, oldDepth * 0.15)) {
+                const base = i * T * 3;
+                for (let t = 0; t < T; t++) {
+                    trails[base + t * 3] = newLon;
+                    trails[base + t * 3 + 1] = newLat;
+                    trails[base + t * 3 + 2] = newDepth;
+                }
+            }
+
             // Velocity-field boundary collision: fast-age on bounce to
             // prevent particle accumulation bars at grid-cell edges
             const uvNew = this._sampleVelocity3D(newLon, newLat, newDepth, i);
