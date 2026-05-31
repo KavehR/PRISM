@@ -42,10 +42,10 @@ export class S111Renderer {
         // shadows the arrow mesh. Activated via setParticleMode(true). See
         // S111ParticleLayer.js for the per-cell advection + respawn logic.
         this._particleMode = false;
-        this._particleOptions = { particleCount: 1500, trailLength: 8 };
+        this._particleOptions = { particleCount: 1500, trailLength: 40, trailPct: 100 };
         // Smoke Mode — dense point-sprite cloud with additive blending.
         this._smokeMode = false;
-        this._smokeOptions = { count: 20000, pointSize: 5, colorMode: 0 };
+        this._smokeOptions = { count: 20000, pointSize: 5, colorMode: 0, trailPct: 0 };
         // Gradient LUT — 256-entry RGB (0-1) lookup table for speed→color.
         // All three modes (arrows, particles, smoke) sample from this.
         this._gradientLUT = new Float32Array(256 * 3);
@@ -352,6 +352,10 @@ export class S111Renderer {
                 if (layer.particles) layer.particles.dt = opts.dt;
             }
         }
+        if (Number.isFinite(opts.trailPct)) {
+            this._particleOptions.trailPct = opts.trailPct;
+            for (const layer of this._layers) layer.particles?.setVisibleTrails(opts.trailPct);
+        }
     }
 
     /** Per-frame particle advect — only invokes when particle mode is on. */
@@ -401,6 +405,10 @@ export class S111Renderer {
         if (Number.isFinite(opts.colorMode)) {
             this._smokeOptions.colorMode = opts.colorMode;
             for (const layer of this._layers) layer.smoke?.setColorMode(opts.colorMode);
+        }
+        if (Number.isFinite(opts.trailPct)) {
+            this._smokeOptions.trailPct = opts.trailPct;
+            for (const layer of this._layers) layer.smoke?.setTrailLength(opts.trailPct);
         }
     }
 

@@ -108,6 +108,25 @@ export class S111SmokeLayer {
         this._geom = null;
         this._material = null;
 
+        // Trail support: ring buffer of recent positions + secondary LineSegments
+        this._trailSlots = 20;
+        this._visibleTrails = 0;
+        this._trailStride = 1;
+        this._trailFrameCount = 0;
+        if (Number.isFinite(options.trailPct) && options.trailPct > 0) {
+            const mult = options.trailPct / 100;
+            if (mult <= 1) {
+                this._visibleTrails = Math.max(1, Math.round(mult * this._trailSlots));
+            } else {
+                this._visibleTrails = this._trailSlots;
+                this._trailStride = Math.max(1, Math.round(mult));
+            }
+        }
+        this._trailRing = null;
+        this._trailMesh = null;
+        this._trailGeom = null;
+        this._trailMat = null;
+
         this._init();
     }
 
@@ -120,6 +139,9 @@ export class S111SmokeLayer {
         this._verts = new Float32Array(N * 3);
         this._colors = new Float32Array(N * 3);
         this._alphas = new Float32Array(N);
+
+        // Trail ring buffer: (lon, lat, depth) per trail slot per particle
+        this._trailRing = new Float32Array(N * this._trailSlots * 3);
 
         for (let i = 0; i < N; i++) this._respawn(i, true);
 
@@ -173,6 +195,9 @@ export class S111SmokeLayer {
         this._material = mat;
         this._rebuildMesh();
 
+        // Trail LineSegments mesh (created only when trails are enabled)
+        if (this._visibleTrails > 0) this._initTrailMesh();
+
         log.info(`Smoke layer ${this._layer.layerIndex}: ${N} particles, ${this._nDepth} depths`);
     }
 
@@ -209,6 +234,17 @@ export class S111SmokeLayer {
         this._positions[i * 2 + 1] = lat;
         this._depths[i] = depth;
         this._ages[i] = initial ? Math.random() * this.maxAge : 0;
+
+        // Seed trail ring with spawn point
+        if (this._trailRing) {
+            const T = this._trailSlots;
+            const tBase = i * T * 3;
+            for (let t = 0; t < T; t++) {
+                this._trailRing[tBase + t * 3] = lon;
+                this._trailRing[tBase + t * 3 + 1] = lat;
+                this._trailRing[tBase + t * 3 + 2] = depth;
+            }
+        }
     }
 
     _sampleVelocity(lon, lat, depth) {
@@ -337,6 +373,7 @@ export class S111SmokeLayer {
         this._disposeMesh();
         this._init();
         if (this._mesh) this._mesh.visible = wasVisible;
+        if (this._trailMesh) this._trailMesh.visible = wasVisible && this._visibleTrails > 0;
     }
 
     setPointSize(s) {
@@ -350,6 +387,7 @@ export class S111SmokeLayer {
 
     setVisible(v) {
         if (this._mesh) this._mesh.visible = v;
+        if (this._trailMesh) this._trailMesh.visible = v && this._visibleTrails > 0;
     }
     get mesh() {
         return this._mesh;
@@ -387,6 +425,11 @@ export class S111SmokeLayer {
             this._material.depthTest = true;
             this._material.depthFunc = camAbove ? THREE.LessEqualDepth : THREE.GreaterDepth;
         }
+        if (this._trailMat) {
+            const camAbove = (this._app.camera?.position?.y ?? 1) > 0;
+            this._trailMat.depthTest = true;
+            this._trailMat.depthFunc = camAbove ? THREE.LessEqualDepth : THREE.GreaterDepth;
+        }
 
         const N = this.count;
         const { west, east, south, north } = this._bounds;
@@ -394,6 +437,12 @@ export class S111SmokeLayer {
         const pos = this._positions;
         const depths = this._depths;
         const ages = this._ages;
+        const ring = this._trailRing;
+        const trailSlots = this._trailSlots;
+        // Trail stride: shift ring every N frames for longer trails
+        this._trailFrameCount++;
+        const shiftRing = ring && this._trailFrameCount >= this._trailStride;
+        if (shiftRing) this._trailFrameCount = 0;
         const doVertical = this._parent._verticalDrift && this._is3D;
         const maxDepth = this._depthAxis ? this._depthAxis[this._nDepth - 1] : 0;
         const gebcoSample = this._app.sampleGebcoDepthAt;
@@ -410,6 +459,19 @@ export class S111SmokeLayer {
             const oldLon = pos[pi];
             const oldLat = pos[pi + 1];
             const oldDepth = depths[i];
+
+            // Shift trail ring: push pre-advection position into slot 0
+            if (shiftRing) {
+                const tBase = i * trailSlots * 3;
+                for (let t = trailSlots - 1; t > 0; t--) {
+                    ring[tBase + t * 3] = ring[tBase + (t - 1) * 3];
+                    ring[tBase + t * 3 + 1] = ring[tBase + (t - 1) * 3 + 1];
+                    ring[tBase + t * 3 + 2] = ring[tBase + (t - 1) * 3 + 2];
+                }
+                ring[tBase] = oldLon;
+                ring[tBase + 1] = oldLat;
+                ring[tBase + 2] = oldDepth;
+            }
 
             const uv = this._sampleVelocity(oldLon, oldLat, oldDepth);
             ages[i] += 1;
@@ -608,6 +670,189 @@ export class S111SmokeLayer {
         this._geom.attributes.color.needsUpdate = true;
         this._geom.attributes.alpha.needsUpdate = true;
         this._geom.computeBoundingSphere();
+
+        // Rebuild trail geometry (reuses per-particle colors from _colors)
+        if (this._visibleTrails > 0 && this._trailGeom) {
+            this._rebuildTrailMesh();
+        }
+    }
+
+    _initTrailMesh() {
+        const N = this.count;
+        const T = this._trailSlots;
+        const vPer = 2 * T;
+        this._trailVerts = new Float32Array(N * vPer * 3);
+        this._trailColors = new Float32Array(N * vPer * 3);
+        this._trailAlphas = new Float32Array(N * vPer);
+
+        const geom = new THREE.BufferGeometry();
+        geom.setAttribute('position', new THREE.BufferAttribute(this._trailVerts, 3));
+        geom.setAttribute('color', new THREE.BufferAttribute(this._trailColors, 3));
+        geom.setAttribute('alpha', new THREE.BufferAttribute(this._trailAlphas, 1));
+
+        const mat = new THREE.ShaderMaterial({
+            transparent: true,
+            depthWrite: false,
+            depthTest: true,
+            vertexShader: `
+                attribute vec3 color;
+                attribute float alpha;
+                varying vec3 vColor;
+                varying float vAlpha;
+                void main() {
+                    vColor = color;
+                    vAlpha = alpha;
+                    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+                }
+            `,
+            fragmentShader: `
+                varying vec3 vColor;
+                varying float vAlpha;
+                void main() {
+                    gl_FragColor = vec4(vColor, vAlpha);
+                }
+            `,
+        });
+
+        const lines = new THREE.LineSegments(geom, mat);
+        lines.name = 's111-smoke-trail-' + this._layer.layerIndex;
+        lines.renderOrder = 997;
+        lines.visible = !!this._mesh?.visible;
+        this._app.scene.add(lines);
+
+        this._trailMesh = lines;
+        this._trailGeom = geom;
+        this._trailMat = mat;
+    }
+
+    _rebuildTrailMesh() {
+        const N = this.count;
+        const T = this._trailSlots;
+        const V = this._visibleTrails;
+        const verts = this._trailVerts;
+        const colors = this._trailColors;
+        const alphas = this._trailAlphas;
+        const ring = this._trailRing;
+        const vPer = 2 * T;
+        const isSpherical = this._app.currentProjection === 'spherical';
+        const worldYPerM = this._app.WORLD_Y_PER_METER || 0;
+        const exag = Number.isFinite(this._app.elevationExaggeration) ? this._app.elevationExaggeration : 1;
+        const SPH = 5e-6;
+
+        for (let i = 0; i < N; i++) {
+            const lon = this._positions[i * 2];
+            const lat = this._positions[i * 2 + 1];
+            const depth = this._depths[i];
+            const r = this._colors[i * 3];
+            const g = this._colors[i * 3 + 1];
+            const b = this._colors[i * 3 + 2];
+            const ageFrac = this._ages[i] / this.maxAge;
+            const ageFade = ageFrac < 0.5 ? 1.0 : 1.0 - (ageFrac - 0.5) * 2.0;
+
+            const partBase = i * vPer * 3;
+            const alphaBase = i * vPer;
+            const tBase = i * T * 3;
+            let prevLon = lon,
+                prevLat = lat,
+                prevDepth = depth;
+
+            for (let t = 0; t < T; t++) {
+                const tLon = ring[tBase + t * 3];
+                const tLat = ring[tBase + t * 3 + 1];
+                const tDepth = ring[tBase + t * 3 + 2];
+                const seg = partBase + t * 6;
+
+                if (isSpherical) {
+                    let latR = prevLat * _DEG,
+                        lonR = prevLon * _DEG;
+                    let cLat = Math.cos(latR);
+                    let R = S111_SPHERE_R - prevDepth * SPH;
+                    verts[seg] = R * cLat * Math.sin(lonR);
+                    verts[seg + 1] = R * Math.sin(latR);
+                    verts[seg + 2] = R * cLat * Math.cos(lonR);
+                    latR = tLat * _DEG;
+                    lonR = tLon * _DEG;
+                    cLat = Math.cos(latR);
+                    R = S111_SPHERE_R - tDepth * SPH;
+                    verts[seg + 3] = R * cLat * Math.sin(lonR);
+                    verts[seg + 4] = R * Math.sin(latR);
+                    verts[seg + 5] = R * cLat * Math.cos(lonR);
+                } else {
+                    const yPrev =
+                        prevDepth > 0 ? -prevDepth * worldYPerM * exag : worldYPerM ? 2 * worldYPerM * exag : 0.251;
+                    verts[seg] = this._parent.lonToSceneX(prevLon);
+                    verts[seg + 1] = yPrev;
+                    verts[seg + 2] = this._parent.latToSceneZ(prevLat);
+                    const yT = tDepth > 0 ? -tDepth * worldYPerM * exag : worldYPerM ? 2 * worldYPerM * exag : 0.251;
+                    verts[seg + 3] = this._parent.lonToSceneX(tLon);
+                    verts[seg + 4] = yT;
+                    verts[seg + 5] = this._parent.latToSceneZ(tLat);
+                }
+
+                colors[seg] = r;
+                colors[seg + 1] = g;
+                colors[seg + 2] = b;
+                colors[seg + 3] = r;
+                colors[seg + 4] = g;
+                colors[seg + 5] = b;
+
+                if (t < V) {
+                    alphas[alphaBase + t * 2] = (1 - t / V) * 0.6 * ageFade;
+                    alphas[alphaBase + t * 2 + 1] = Math.max(0, 1 - (t + 1) / V) * 0.6 * ageFade;
+                } else {
+                    alphas[alphaBase + t * 2] = 0;
+                    alphas[alphaBase + t * 2 + 1] = 0;
+                }
+                prevLon = tLon;
+                prevLat = tLat;
+                prevDepth = tDepth;
+            }
+        }
+        this._trailGeom.attributes.position.needsUpdate = true;
+        this._trailGeom.attributes.color.needsUpdate = true;
+        this._trailGeom.attributes.alpha.needsUpdate = true;
+        this._trailGeom.computeBoundingSphere();
+    }
+
+    _disposeTrailMesh() {
+        if (this._trailMesh) {
+            this._app.scene.remove(this._trailMesh);
+            this._trailMesh = null;
+        }
+        this._trailGeom?.dispose();
+        this._trailMat?.dispose();
+        this._trailGeom = null;
+        this._trailMat = null;
+        this._trailVerts = null;
+        this._trailColors = null;
+        this._trailAlphas = null;
+    }
+
+    setTrailLength(value) {
+        const T = this._trailSlots;
+        const mult = value / 100; // 0-20
+        let newV;
+        if (mult <= 0) {
+            newV = 0;
+            this._trailStride = 1;
+        } else if (mult <= 1) {
+            newV = Math.max(1, Math.round(mult * T));
+            this._trailStride = 1;
+        } else {
+            newV = T;
+            this._trailStride = Math.max(1, Math.round(mult));
+        }
+        const wasOff = this._visibleTrails === 0;
+        this._visibleTrails = newV;
+        this._trailFrameCount = 0;
+        if (wasOff && newV > 0 && !this._trailMesh) {
+            this._initTrailMesh();
+        } else if (newV === 0 && this._trailMesh) {
+            this._disposeTrailMesh();
+        }
+        if (this._trailMesh) {
+            this._trailMesh.visible = newV > 0 && !!this._mesh?.visible;
+        }
     }
 
     _disposeMesh() {
@@ -619,12 +864,14 @@ export class S111SmokeLayer {
         this._material?.dispose();
         this._geom = null;
         this._material = null;
+        this._disposeTrailMesh();
     }
 
     dispose() {
         this._disposeMesh();
         this._positions = this._depths = this._ages = null;
         this._verts = this._colors = this._alphas = null;
+        this._trailRing = null;
     }
 }
 

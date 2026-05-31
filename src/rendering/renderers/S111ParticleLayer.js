@@ -66,6 +66,18 @@ export class S111ParticleLayer {
         this._dlonGrid = (this._bounds.east - this._bounds.west) / Math.max(1, this._nLon - 1);
         this._dlatGrid = (this._bounds.north - this._bounds.south) / Math.max(1, this._nLat - 1);
         this.trailLength = Math.max(2, options.trailLength || 8);
+        this._visibleTrails = this.trailLength;
+        this._trailStride = 1;
+        this._trailFrameCount = 0;
+        if (Number.isFinite(options.trailPct)) {
+            const mult = options.trailPct / 100;
+            if (mult <= 1) {
+                this._visibleTrails = Math.max(1, Math.round(mult * this.trailLength));
+            } else {
+                this._visibleTrails = this.trailLength;
+                this._trailStride = Math.max(1, Math.round(mult));
+            }
+        }
         // Simulated ocean-time advected per frame. Auto-scaled so an 8-step
         // trail at the layer's peak speed spans roughly 15 % of the smaller
         // bounds dimension — otherwise S-111 tiles (~20 km, ~3 m/s peaks)
@@ -269,9 +281,23 @@ export class S111ParticleLayer {
         if (clamped === this.trailLength) return;
         const wasVisible = !!this._mesh?.visible;
         this.trailLength = clamped;
+        this._visibleTrails = clamped;
         this._disposeMesh();
         this._init();
         if (this._mesh) this._mesh.visible = wasVisible;
+    }
+
+    setVisibleTrails(value) {
+        const T = this.trailLength;
+        const mult = value / 100;
+        if (mult <= 1) {
+            this._visibleTrails = Math.max(1, Math.round(mult * T));
+            this._trailStride = 1;
+        } else {
+            this._visibleTrails = T;
+            this._trailStride = Math.max(1, Math.round(mult));
+        }
+        this._trailFrameCount = 0;
     }
 
     /** Parent controls mesh visibility to mirror user + mode intent. */
@@ -302,6 +328,11 @@ export class S111ParticleLayer {
         const ages = this._ages;
         const trails = this._trails;
 
+        // Trail stride: shift ring every N frames for longer trails
+        this._trailFrameCount++;
+        const shiftRing = this._trailFrameCount >= this._trailStride;
+        if (shiftRing) this._trailFrameCount = 0;
+
         for (let i = 0; i < N; i++) {
             const pi = i * 2;
             const oldLon = pos[pi];
@@ -309,13 +340,15 @@ export class S111ParticleLayer {
 
             // Shift trail ring: oldest slot drops off, slot 0 opens for
             // the pre-advection position we're about to write into.
-            const base = i * T * 2;
-            for (let t = T - 1; t > 0; t--) {
-                trails[base + t * 2] = trails[base + (t - 1) * 2];
-                trails[base + t * 2 + 1] = trails[base + (t - 1) * 2 + 1];
+            if (shiftRing) {
+                const base = i * T * 2;
+                for (let t = T - 1; t > 0; t--) {
+                    trails[base + t * 2] = trails[base + (t - 1) * 2];
+                    trails[base + t * 2 + 1] = trails[base + (t - 1) * 2 + 1];
+                }
+                trails[base] = oldLon;
+                trails[base + 1] = oldLat;
             }
-            trails[base] = oldLon;
-            trails[base + 1] = oldLat;
 
             const uv = this._sampleVelocity(oldLon, oldLat);
             ages[i] += 1;
@@ -438,10 +471,9 @@ export class S111ParticleLayer {
                 colors[seg + 3] = r;
                 colors[seg + 4] = g;
                 colors[seg + 5] = b;
-                const a0 = 1 - t / T;
-                const a1 = 1 - (t + 1) / T;
-                alphas[alphaBase + t * 2] = a0;
-                alphas[alphaBase + t * 2 + 1] = Math.max(0, a1);
+                const show = t < this._visibleTrails;
+                alphas[alphaBase + t * 2] = show ? 1 - t / this._visibleTrails : 0;
+                alphas[alphaBase + t * 2 + 1] = show ? Math.max(0, 1 - (t + 1) / this._visibleTrails) : 0;
                 prevLon = tLon;
                 prevLat = tLat;
             }

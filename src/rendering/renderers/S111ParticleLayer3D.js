@@ -89,6 +89,18 @@ export class S111ParticleLayer3D {
 
         this.particleCount = Math.max(100, options.particleCount || 1500);
         this.trailLength = Math.max(2, options.trailLength || 8);
+        this._visibleTrails = this.trailLength;
+        this._trailStride = 1;
+        this._trailFrameCount = 0;
+        if (Number.isFinite(options.trailPct)) {
+            const mult = options.trailPct / 100;
+            if (mult <= 1) {
+                this._visibleTrails = Math.max(1, Math.round(mult * this.trailLength));
+            } else {
+                this._visibleTrails = this.trailLength;
+                this._trailStride = Math.max(1, Math.round(mult));
+            }
+        }
         this.maxAge = MAX_AGE_FRAMES;
         this._dlonGrid = (this._bounds.east - this._bounds.west) / Math.max(1, this._nLon - 1);
         this._dlatGrid = (this._bounds.north - this._bounds.south) / Math.max(1, this._nLat - 1);
@@ -395,9 +407,23 @@ export class S111ParticleLayer3D {
         if (clamped === this.trailLength) return;
         const wasVisible = !!this._mesh?.visible;
         this.trailLength = clamped;
+        this._visibleTrails = clamped;
         this._disposeMesh();
         this._init();
         if (this._mesh) this._mesh.visible = wasVisible;
+    }
+
+    setVisibleTrails(value) {
+        const T = this.trailLength;
+        const mult = value / 100;
+        if (mult <= 1) {
+            this._visibleTrails = Math.max(1, Math.round(mult * T));
+            this._trailStride = 1;
+        } else {
+            this._visibleTrails = T;
+            this._trailStride = Math.max(1, Math.round(mult));
+        }
+        this._trailFrameCount = 0;
     }
 
     setVisible(v) {
@@ -504,21 +530,28 @@ export class S111ParticleLayer3D {
         const diffSigma = doDiffusion ? Math.sqrt(2 * Kh * dt) : 0;
         const diffSigmaV = doDiffusion ? Math.sqrt(2 * Kh * vhRatio * dt) : 0;
 
+        // Trail stride: shift ring every N frames for longer trails
+        this._trailFrameCount++;
+        const shiftRing = this._trailFrameCount >= this._trailStride;
+        if (shiftRing) this._trailFrameCount = 0;
+
         for (let i = 0; i < N; i++) {
             const pi = i * 3;
             const oldLon = pos[pi];
             const oldLat = pos[pi + 1];
             const oldDepth = pos[pi + 2];
 
-            const base = i * T * 3;
-            for (let t = T - 1; t > 0; t--) {
-                trails[base + t * 3] = trails[base + (t - 1) * 3];
-                trails[base + t * 3 + 1] = trails[base + (t - 1) * 3 + 1];
-                trails[base + t * 3 + 2] = trails[base + (t - 1) * 3 + 2];
+            if (shiftRing) {
+                const base = i * T * 3;
+                for (let t = T - 1; t > 0; t--) {
+                    trails[base + t * 3] = trails[base + (t - 1) * 3];
+                    trails[base + t * 3 + 1] = trails[base + (t - 1) * 3 + 1];
+                    trails[base + t * 3 + 2] = trails[base + (t - 1) * 3 + 2];
+                }
+                trails[base] = oldLon;
+                trails[base + 1] = oldLat;
+                trails[base + 2] = oldDepth;
             }
-            trails[base] = oldLon;
-            trails[base + 1] = oldLat;
-            trails[base + 2] = oldDepth;
 
             const uv = this._sampleVelocity3D(oldLon, oldLat, oldDepth, i);
             ages[i] += 1;
@@ -685,10 +718,9 @@ export class S111ParticleLayer3D {
                 colors[seg + 3] = r;
                 colors[seg + 4] = g;
                 colors[seg + 5] = b;
-                const a0 = 1 - t / T;
-                const a1 = 1 - (t + 1) / T;
-                alphas[alphaBase + t * 2] = a0;
-                alphas[alphaBase + t * 2 + 1] = Math.max(0, a1);
+                const show = t < this._visibleTrails;
+                alphas[alphaBase + t * 2] = show ? 1 - t / this._visibleTrails : 0;
+                alphas[alphaBase + t * 2 + 1] = show ? Math.max(0, 1 - (t + 1) / this._visibleTrails) : 0;
                 prevLon = tLon;
                 prevLat = tLat;
                 prevDepth = tDepth;

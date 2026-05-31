@@ -1770,9 +1770,9 @@
                     </span>
                     <span style="display:flex;align-items:center;gap:4px;">
                         <span style="color:#888;font-size:11px;white-space:nowrap;">Trail</span>
-                        <input type="range" class="ptrail-slider" min="2" max="500" value="8" step="1"
+                        <input type="range" class="ptrail-slider" min="0" max="2000" value="100" step="10"
                                style="min-width:40px;flex:1;accent-color:#4fc3f7;cursor:pointer;">
-                        <span class="ptrail-val" style="color:#aaa;font-size:11px;min-width:28px;">8</span>
+                        <span class="ptrail-val" style="color:#aaa;font-size:11px;min-width:36px;">1.0x</span>
                     </span>
                     <span style="display:flex;align-items:center;gap:4px;" title="Simulated ocean time advected per frame. Default auto-scales from layer bounds + peak speed.">
                         <span style="color:#888;font-size:11px;white-space:nowrap;">dt</span>
@@ -1810,8 +1810,8 @@
             });
             ptrailSlider.addEventListener('input', () => {
                 const v = parseInt(ptrailSlider.value);
-                ptrailVal.textContent = v;
-                APP.s111Renderer?.setParticleOptions({ trailLength: v });
+                ptrailVal.textContent = v === 0 ? 'Off' : (v / 100).toFixed(1) + 'x';
+                APP.s111Renderer?.setParticleOptions({ trailPct: v });
             });
             pdtSlider.addEventListener('input', () => {
                 const v = parseInt(pdtSlider.value);
@@ -1860,6 +1860,12 @@
                         <span class="smoke-size-val" style="color:#aaa;font-size:11px;min-width:32px;">5.00</span>
                     </span>
                     <span style="display:flex;align-items:center;gap:4px;">
+                        <span style="color:#888;font-size:11px;white-space:nowrap;">Trail</span>
+                        <input type="range" class="smoke-trail" min="0" max="2000" value="0" step="10"
+                               style="min-width:40px;flex:1;accent-color:#ff9800;cursor:pointer;">
+                        <span class="smoke-trail-val" style="color:#aaa;font-size:11px;min-width:36px;">Off</span>
+                    </span>
+                    <span style="display:flex;align-items:center;gap:4px;">
                         <span style="color:#888;font-size:11px;white-space:nowrap;">Color</span>
                         <select class="smoke-color" style="background:#1e1e32;color:#aaa;border:1px solid #555;font-size:11px;cursor:pointer;padding:1px 4px;">
                             <option value="0">Speed</option>
@@ -1875,6 +1881,8 @@
             const countVal = container.querySelector('.smoke-count-val');
             const sizeSlider = container.querySelector('.smoke-size');
             const sizeVal = container.querySelector('.smoke-size-val');
+            const trailSlider = container.querySelector('.smoke-trail');
+            const trailVal = container.querySelector('.smoke-trail-val');
             const colorSelect = container.querySelector('.smoke-color');
 
             checkbox.addEventListener('change', () => {
@@ -1898,6 +1906,11 @@
                 const v = parseInt(sizeSlider.value) / 10;
                 sizeVal.textContent = v.toFixed(2);
                 APP.s111Renderer?.setSmokeOptions({ pointSize: v });
+            });
+            trailSlider.addEventListener('input', () => {
+                const v = parseInt(trailSlider.value);
+                trailVal.textContent = v === 0 ? 'Off' : (v / 100).toFixed(1) + 'x';
+                APP.s111Renderer?.setSmokeOptions({ trailPct: v });
             });
             colorSelect.addEventListener('change', () => {
                 APP.s111Renderer?.setSmokeOptions({ colorMode: parseInt(colorSelect.value) });
