@@ -465,23 +465,26 @@ export class S111SmokeLayer {
             if (this._is3D && newDepth > 0) {
                 const gridCeiling = this._maxValidDepth(newLon, newLat);
                 if (gridCeiling <= 0) {
+                    ages[i] += 30; // fast-age stuck particles to prevent bar accumulation
                     continue;
-                } // land cell → bounce
+                }
                 if (newDepth > gridCeiling) newDepth = gridCeiling * 0.95;
-                // GEBCO refines below grid resolution
                 if (gebcoSample) {
                     const seabed = gebcoSample(newLon, newLat);
                     if (isFinite(seabed) && seabed > 0 && newDepth > seabed * 0.95) {
                         newDepth = seabed * 0.95;
                     } else if (isFinite(seabed) && seabed <= 0) {
-                        continue; // on land
+                        ages[i] += 30;
+                        continue;
                     }
                 }
             }
 
-            // Velocity-field boundary collision
+            // Velocity-field boundary collision: respawn quickly on repeated
+            // bounces to prevent particle accumulation at grid-cell edges
             const uvNew = this._sampleVelocity(newLon, newLat, newDepth);
             if (!uvNew) {
+                ages[i] += 30; // accelerate aging → respawn in ~10 bounces
                 if (newDepth !== oldDepth) {
                     const uvLatOnly = this._sampleVelocity(newLon, newLat, oldDepth);
                     if (uvLatOnly) {
@@ -490,7 +493,6 @@ export class S111SmokeLayer {
                         continue;
                     }
                 }
-                // Full bounce
                 continue;
             }
 

@@ -337,7 +337,7 @@ export class S111ParticleLayer {
             // Boundary collision: if new position is on land (noData), bounce
             const uvNew = this._sampleVelocity(newLon, newLat);
             if (!uvNew) {
-                // Stay at old position — velocity field will redirect next frame
+                ages[i] += 30; // fast-age to prevent bar accumulation at boundaries
                 continue;
             }
             pos[pi] = newLon;

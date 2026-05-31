@@ -559,8 +559,9 @@ export class S111ParticleLayer3D {
             if (newDepth > 0) {
                 const ceiling = this._maxValidDepth(newLon, newLat);
                 if (ceiling <= 0) {
+                    ages[i] += 30;
                     continue;
-                } // land cell
+                }
                 if (newDepth > ceiling) newDepth = ceiling * 0.95;
                 const gebcoSample = this._app.sampleGebcoDepthAt;
                 if (gebcoSample) {
@@ -568,25 +569,25 @@ export class S111ParticleLayer3D {
                     if (isFinite(seabed) && seabed > 0 && newDepth > seabed * 0.95) {
                         newDepth = seabed * 0.95;
                     } else if (isFinite(seabed) && seabed <= 0) {
+                        ages[i] += 30;
                         continue;
                     }
                 }
             }
 
-            // Velocity-field boundary collision
+            // Velocity-field boundary collision: fast-age on bounce to
+            // prevent particle accumulation bars at grid-cell edges
             const uvNew = this._sampleVelocity3D(newLon, newLat, newDepth, i);
             if (!uvNew) {
-                // Try reverting just depth (hit seafloor but not land)
+                ages[i] += 30;
                 if (newDepth !== oldDepth) {
                     const uvLat = this._sampleVelocity3D(newLon, newLat, oldDepth, i);
                     if (uvLat) {
                         pos[pi] = newLon;
                         pos[pi + 1] = newLat;
-                        // depth stays at oldDepth — bounced off seafloor
                         continue;
                     }
                 }
-                // Full bounce — stay at old position
                 continue;
             }
 
