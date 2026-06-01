@@ -26,6 +26,7 @@
     { "step": "dataset.setVisibility", "name": "Yelkouan Tracking", "visible": false },
     { "step": "dataset.setVisibility", "name": "MEDSEA Daily Temperature (2024-2025)", "visible": false },
     { "step": "dataset.setVisibility", "name": "MEDSEA Daily Salinity (2024-2025)", "visible": false },
+    { "step": "dataset.setVisibility", "name": "MEDSEA Currents Jan-Mar 2025", "visible": false },
 
     { "step": "loading.hide" }
   ]

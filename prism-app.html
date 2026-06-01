@@ -1374,7 +1374,7 @@
                                     bounds: { lon: [west, east], lat: [south, north] },
                                     supportsTimeline: true,
                                 },
-                                visualization: { visible: true, projection: 'planar' },
+                                visualization: { visible: false, projection: 'planar' },
                                 s111Metadata: {
                                     hierarchy: {},
                                     timeRange: {
@@ -1461,7 +1461,14 @@
                                     depthAxis: meta.depths,
                                 };
                             }
-                            const layerObj = APP.s111Renderer.addParticleOnlyLayer(meta, speed, direction, FILE, extras3D);
+                            // Surface-only arrows (385K cells manageable), 3D data attached for particles
+                            const layerObj = APP.s111Renderer.visualize(meta, speed, direction, FILE, null);
+                            if (extras3D) {
+                                layerObj._is3D = true;
+                                layerObj._speed3DArray = extras3D.speed3D;
+                                layerObj._direction3DArray = extras3D.direction3D;
+                                layerObj._depthAxis = extras3D.depthAxis;
+                            }
                             APP.s111Renderer._applyLayerVisibility(layerObj, true);
                             const { west, east, south, north } = meta.bounds;
                             const ds = new Dataset({
