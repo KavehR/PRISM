@@ -1198,29 +1198,6 @@
                     },
                 };
 
-                // Scenario dispatch: `?example=<key>` resolves to
-                // `data/examples/<key>.prism`, validates as
-                // `prism-example/v1`, then walks the recipe via the
-                // shared RecipeRunner. Same path as menu clicks once
-                // `handleExampleLoad` has decided no reload is needed.
-                if (_exampleKey) {
-                    try {
-                        log.info(`Booting example: ${_exampleKey}`);
-                        const data = await loadExampleFile(_exampleKey);
-                        // Defer one frame so the splash hides cleanly
-                        // before the example takes over UI focus.
-                        await new Promise((r) => setTimeout(r, 50));
-                        await runExample(APP, data);
-                    } catch (err) {
-                        log.error(`Example "${_exampleKey}" failed:`, err);
-                        PrismDialog.show({
-                            title: 'Example Failed',
-                            message: `Could not run example "${_exampleKey}".\n\n${err.message}`,
-                            level: 'error',
-                        });
-                    }
-                }
-
                 // Reveal GEBCO_2024 DEM once autoload has settled. Flipping
                 // renderer visibility during initDEMRenderers fires renderTiles()
                 // which kicks off a blocking cascade of fetches — those can
@@ -1564,6 +1541,27 @@
                         APP._geoTectonicLoaded = true;
                     },
                 });
+
+                // Scenario dispatch: `?example=<key>` resolves to
+                // `data/examples/<key>.prism`, validates as
+                // `prism-example/v1`, then walks the recipe via the
+                // shared RecipeRunner. Runs AFTER Object.assign extends
+                // bundleLoaders so all loaders are registered.
+                if (_exampleKey) {
+                    try {
+                        log.info(`Booting example: ${_exampleKey}`);
+                        const data = await loadExampleFile(_exampleKey);
+                        await new Promise((r) => setTimeout(r, 50));
+                        await runExample(APP, data);
+                    } catch (err) {
+                        log.error(`Example "${_exampleKey}" failed:`, err);
+                        PrismDialog.show({
+                            title: 'Example Failed',
+                            message: `Could not run example "${_exampleKey}".\n\n${err.message}`,
+                            level: 'error',
+                        });
+                    }
+                }
 
                 // Menu click → load `data/examples/<key>.prism` and run.
                 // Uses the same loadProject path as File > Open Project.
