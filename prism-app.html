@@ -1361,10 +1361,8 @@
                                     depthAxis: meta.depths,
                                 };
                             }
-                            APP.s111Renderer.visualize(meta, speed, direction, FILE, extras3D);
-                            for (const layer of APP.s111Renderer.layers) {
-                                APP.s111Renderer._applyLayerVisibility(layer, true);
-                            }
+                            const layerObj = APP.s111Renderer.visualize(meta, speed, direction, FILE, extras3D);
+                            APP.s111Renderer._applyLayerVisibility(layerObj, false);
                             const { west, east, south, north } = meta.bounds;
                             const ds = new Dataset({
                                 name: NAME,
@@ -1463,10 +1461,8 @@
                                     depthAxis: meta.depths,
                                 };
                             }
-                            APP.s111Renderer.visualize(meta, speed, direction, FILE, extras3D);
-                            for (const layer of APP.s111Renderer.layers) {
-                                APP.s111Renderer._applyLayerVisibility(layer, true);
-                            }
+                            const layerObj = APP.s111Renderer.addParticleOnlyLayer(meta, speed, direction, FILE, extras3D);
+                            APP.s111Renderer._applyLayerVisibility(layerObj, true);
                             const { west, east, south, north } = meta.bounds;
                             const ds = new Dataset({
                                 name: NAME,

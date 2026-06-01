@@ -283,8 +283,9 @@ export class S111Renderer {
         if (!layer) return;
         const v = !!visible;
         layer._userVisible = v;
+        const hasArrows = !layer._particleOnly;
         if (this._particleMode) {
-            layer.mesh.visible = v && this._showArrows;
+            if (hasArrows) layer.mesh.visible = v && this._showArrows;
             // Lazy-create particles the first time a layer becomes visible
             // while particle mode is on (avoids building meshes we never
             // show for layers the user left hidden). Route 3D layers to
@@ -296,14 +297,14 @@ export class S111Renderer {
             layer.particles?.setVisible(v);
             layer.smoke?.setVisible(false);
         } else if (this._smokeMode) {
-            layer.mesh.visible = v && this._showArrows;
+            if (hasArrows) layer.mesh.visible = v && this._showArrows;
             if (v && !layer.smoke) {
                 layer.smoke = new S111SmokeLayer(this, layer, this._smokeOptions);
             }
             layer.smoke?.setVisible(v);
             layer.particles?.setVisible(false);
         } else {
-            layer.mesh.visible = v;
+            if (hasArrows) layer.mesh.visible = v;
             layer.particles?.setVisible(false);
             layer.smoke?.setVisible(false);
         }
@@ -973,6 +974,63 @@ export class S111Renderer {
         };
         self._layers.push(layerObj);
         log.info(`S-111 layer added: ${count} arrows, ${steps} steps (${parsed.tierKey}/${parsed.periodKey})`);
+        return layerObj;
+    }
+
+    /**
+     * Add a particle/smoke-only layer — no arrow geometry. Used for hi-res
+     * grids where creating millions of arrow vertices would OOM the browser.
+     * Stores the velocity arrays so S111ParticleLayer/3D and S111SmokeLayer
+     * can sample them, but the mesh is a lightweight invisible placeholder.
+     */
+    addParticleOnlyLayer(meta, speed, direction, candidateName, extras3D = null) {
+        const self = this;
+        const { nLon, nLat } = meta.grid;
+        const steps = meta.time.steps;
+        const { west, east, south, north } = meta.bounds;
+        const nDepth = extras3D ? extras3D.depthAxis?.length || 1 : 1;
+        const parsed = S111Renderer._parseFilename(candidateName || '');
+        const layerIndex = self._nextLayerIndex++;
+
+        // Dummy mesh — empty group, never rendered
+        const dummy = new THREE.Group();
+        dummy.name = 's111-particleonly-' + layerIndex;
+        dummy.visible = false;
+
+        let currentStep = 0;
+        const layerObj = {
+            mesh: dummy,
+            steps,
+            geoBounds: { west, east, south, north },
+            reposition() {},
+            setStep(step) {
+                currentStep = step;
+                this.currentStep = step;
+                this.particles?.setStep(step);
+                this.smoke?.setStep(step);
+            },
+            currentStep: 0,
+            layerIndex,
+            candidateName: candidateName || '',
+            parsed,
+            meta,
+            _userVisible: false,
+            particles: null,
+            smoke: null,
+            _speedArray: speed,
+            _directionArray: direction,
+            _is3D: !!extras3D,
+            _speed3DArray: extras3D?.speed3D || null,
+            _direction3DArray: extras3D?.direction3D || null,
+            _depthAxis: extras3D?.depthAxis || null,
+            _particleOnly: true,
+            vPerArrow: 0,
+            getArrowData() {
+                return null;
+            },
+        };
+        self._layers.push(layerObj);
+        log.info(`S-111 particle-only layer added: ${nLon}x${nLat}x${nDepth}, ${steps} steps`);
         return layerObj;
     }
 
