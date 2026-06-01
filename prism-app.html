@@ -1034,6 +1034,168 @@
                             createYelkouanDatasets({ gebco: true, vgg: false, tracking: false });
                         }
                     },
+                    medseaCurrents3mo: async () => {
+                        if (APP._medseaCurrents3moLoaded) return;
+                        await _ensureIHOShaders();
+                        const BASE = 'data/MEDSEA/converted_daily_cur_3mo/';
+                        const FILE = 'medsea_currents';
+                        const NAME = 'MEDSEA Currents Jan-Mar 2025';
+                        try {
+                            const [meta, buf] = await Promise.all([
+                                fetch(BASE + FILE + '.json').then((r) => r.json()),
+                                fetch(BASE + FILE + '.bin').then((r) => r.arrayBuffer()),
+                            ]);
+                            const f32 = new Float32Array(buf);
+                            const surfSize = meta.grid.nLon * meta.grid.nLat;
+                            const steps = meta.time.steps;
+                            const nDepth = meta.grid.nDepth || 1;
+                            const volSize = nDepth * surfSize;
+                            const surfOff = steps * surfSize;
+                            const speed = f32.subarray(0, surfOff);
+                            const direction = f32.subarray(surfOff, 2 * surfOff);
+                            let extras3D = null;
+                            if (nDepth > 1 && meta.depths) {
+                                const vol3Off = 2 * surfOff;
+                                extras3D = {
+                                    speed3D: f32.subarray(vol3Off, vol3Off + steps * volSize),
+                                    direction3D: f32.subarray(vol3Off + steps * volSize),
+                                    depthAxis: meta.depths,
+                                };
+                            }
+                            const layerObj = APP.s111Renderer.visualize(meta, speed, direction, FILE, extras3D);
+                            APP.s111Renderer._applyLayerVisibility(layerObj, false);
+                            const { west, east, south, north } = meta.bounds;
+                            const ds = new Dataset({
+                                name: NAME,
+                                dataSpec: DataSpec.S111_CURRENT,
+                                dataSource: { type: 'cmems-currents', basePath: BASE },
+                                dataMetadata: {
+                                    group: 'CIESM C2',
+                                    description: `${nDepth} depths, ${steps} daily frames (Jan-Mar 2025)`,
+                                    bounds: { lon: [west, east], lat: [south, north] },
+                                    supportsTimeline: true,
+                                },
+                                visualization: { visible: false, projection: 'planar' },
+                                s111Metadata: {
+                                    hierarchy: {},
+                                    timeRange: {
+                                        min: Date.parse('2025-01-01T00:00:00Z'),
+                                        max: Date.parse('2025-03-31T00:00:00Z'),
+                                    },
+                                    layerCount: 1,
+                                },
+                            });
+                            projectManager.addDataset(ds);
+                            APP.s111DatasetId = ds.id;
+                            if (APP.timelineAnimator) {
+                                APP._s111TimelineAdapter = APP.s111Renderer._createTimelineAdapter();
+                                APP.timelineAnimator.registerRenderer(APP._s111TimelineAdapter);
+                            }
+                            if (APP.timelinePanel) {
+                                APP.timelinePanel.setTimeRange(ds.s111Metadata.timeRange);
+                                APP.timelinePanel.setTitle('Timeline: ' + NAME);
+                            }
+                            const p95Spd = meta.speed.p95 || 0.31;
+                            APP.s111GradientAdapter = {
+                                gradientStops: [
+                                    { position: 0, color: '#0000ff' },
+                                    { position: 0.25, color: '#00ffff' },
+                                    { position: 0.5, color: '#00ff00' },
+                                    { position: 0.75, color: '#ffff00' },
+                                    { position: 1, color: '#ff0000' },
+                                ],
+                                settings: { normMin: 0, normMax: parseFloat(p95Spd.toFixed(2)), title: 'Current Speed', unit: 'm/s' },
+                                setGradientStops(stops) {
+                                    this.gradientStops = stops;
+                                    const lut = new Float32Array(256 * 3);
+                                    for (let i = 0; i < 256; i++) {
+                                        const t = i / 255;
+                                        const c = this._sample(t, stops);
+                                        lut[i * 3] = c.r / 255; lut[i * 3 + 1] = c.g / 255; lut[i * 3 + 2] = c.b / 255;
+                                    }
+                                    APP.s111Renderer.setGradientLUT(lut);
+                                },
+                                _sample(t, stops) {
+                                    if (!stops.length) return { r: 128, g: 128, b: 128 };
+                                    let lo = stops[0], hi = stops[stops.length - 1];
+                                    for (let j = 0; j < stops.length - 1; j++) {
+                                        if (t >= stops[j].position && t <= stops[j + 1].position) { lo = stops[j]; hi = stops[j + 1]; break; }
+                                    }
+                                    const range = hi.position - lo.position;
+                                    const f = range > 0 ? (t - lo.position) / range : 0;
+                                    const c1 = this._hex(lo.color), c2 = this._hex(hi.color);
+                                    return { r: Math.round(c1.r + (c2.r - c1.r) * f), g: Math.round(c1.g + (c2.g - c1.g) * f), b: Math.round(c1.b + (c2.b - c1.b) * f) };
+                                },
+                                _hex(h) { return { r: parseInt(h.slice(1, 3), 16), g: parseInt(h.slice(3, 5), 16), b: parseInt(h.slice(5, 7), 16) }; },
+                            };
+                            APP._medseaCurrents3moLoaded = true;
+                            log.info(`MEDSEA currents 3mo loaded: ${meta.grid.nLon}x${meta.grid.nLat}x${nDepth}, ${steps} steps`);
+                        } catch (e) {
+                            log.warn('MEDSEA currents 3mo load failed:', e.message);
+                        }
+                    },
+                    medseaCurrentsHiRes: async () => {
+                        if (APP._medseaCurrentsHiResLoaded) return;
+                        await _ensureIHOShaders();
+                        const BASE = 'data/MEDSEA/converted_daily_cur_hires/';
+                        const FILE = 'medsea_currents';
+                        const NAME = 'MEDSEA Currents Hi-Res (Feb 15 2025)';
+                        try {
+                            const [meta, buf] = await Promise.all([
+                                fetch(BASE + FILE + '.json').then((r) => r.json()),
+                                fetch(BASE + FILE + '.bin').then((r) => r.arrayBuffer()),
+                            ]);
+                            const f32 = new Float32Array(buf);
+                            const surfSize = meta.grid.nLon * meta.grid.nLat;
+                            const steps = meta.time.steps;
+                            const nDepth = meta.grid.nDepth || 1;
+                            const volSize = nDepth * surfSize;
+                            const surfOff = steps * surfSize;
+                            const speed = f32.subarray(0, surfOff);
+                            const direction = f32.subarray(surfOff, 2 * surfOff);
+                            let extras3D = null;
+                            if (nDepth > 1 && meta.depths) {
+                                const vol3Off = 2 * surfOff;
+                                extras3D = {
+                                    speed3D: f32.subarray(vol3Off, vol3Off + steps * volSize),
+                                    direction3D: f32.subarray(vol3Off + steps * volSize),
+                                    depthAxis: meta.depths,
+                                };
+                            }
+                            const layerObj = APP.s111Renderer.visualize(meta, speed, direction, FILE, null);
+                            if (extras3D) {
+                                layerObj._is3D = true;
+                                layerObj._speed3DArray = extras3D.speed3D;
+                                layerObj._direction3DArray = extras3D.direction3D;
+                                layerObj._depthAxis = extras3D.depthAxis;
+                            }
+                            APP.s111Renderer._applyLayerVisibility(layerObj, true);
+                            const { west, east, south, north } = meta.bounds;
+                            const ds = new Dataset({
+                                name: NAME,
+                                dataSpec: DataSpec.S111_CURRENT,
+                                dataSource: { type: 'cmems-currents', basePath: BASE },
+                                dataMetadata: {
+                                    group: 'CIESM C2',
+                                    description: `Hi-res ${meta.grid.nLon}x${meta.grid.nLat}, ${nDepth} depths, 1 frame`,
+                                    bounds: { lon: [west, east], lat: [south, north] },
+                                    supportsTimeline: false,
+                                },
+                                visualization: { visible: true, projection: 'planar' },
+                                s111Metadata: {
+                                    hierarchy: {},
+                                    timeRange: { min: Date.parse('2025-02-15T00:00:00Z'), max: Date.parse('2025-02-15T00:00:00Z') },
+                                    layerCount: 1,
+                                },
+                            });
+                            projectManager.addDataset(ds);
+                            if (!APP.s111DatasetId) APP.s111DatasetId = ds.id;
+                            APP._medseaCurrentsHiResLoaded = true;
+                            log.info(`MEDSEA currents hi-res loaded: ${meta.grid.nLon}x${meta.grid.nLat}x${nDepth}`);
+                        } catch (e) {
+                            log.warn('MEDSEA currents hi-res load failed:', e.message);
+                        }
+                    },
                 };
 
                 // Scenario dispatch: `?example=<key>` resolves to
@@ -1331,170 +1493,6 @@
                             log.info(`MEDSEA currents loaded: ${meta.grid.nLon}x${meta.grid.nLat}x${nDepth}, ${steps} steps`);
                         } catch (e) {
                             log.warn('MEDSEA currents load failed:', e.message);
-                        }
-                    },
-                    medseaCurrents3mo: async () => {
-                        if (APP._medseaCurrents3moLoaded) return;
-                        await _ensureIHOShaders();
-                        const BASE = 'data/MEDSEA/converted_daily_cur_3mo/';
-                        const FILE = 'medsea_currents';
-                        const NAME = 'MEDSEA Currents Jan-Mar 2025';
-                        try {
-                            const [meta, buf] = await Promise.all([
-                                fetch(BASE + FILE + '.json').then((r) => r.json()),
-                                fetch(BASE + FILE + '.bin').then((r) => r.arrayBuffer()),
-                            ]);
-                            const f32 = new Float32Array(buf);
-                            const surfSize = meta.grid.nLon * meta.grid.nLat;
-                            const steps = meta.time.steps;
-                            const nDepth = meta.grid.nDepth || 1;
-                            const volSize = nDepth * surfSize;
-                            const surfOff = steps * surfSize;
-                            const speed = f32.subarray(0, surfOff);
-                            const direction = f32.subarray(surfOff, 2 * surfOff);
-                            let extras3D = null;
-                            if (nDepth > 1 && meta.depths) {
-                                const vol3Off = 2 * surfOff;
-                                extras3D = {
-                                    speed3D: f32.subarray(vol3Off, vol3Off + steps * volSize),
-                                    direction3D: f32.subarray(vol3Off + steps * volSize),
-                                    depthAxis: meta.depths,
-                                };
-                            }
-                            const layerObj = APP.s111Renderer.visualize(meta, speed, direction, FILE, extras3D);
-                            APP.s111Renderer._applyLayerVisibility(layerObj, false);
-                            const { west, east, south, north } = meta.bounds;
-                            const ds = new Dataset({
-                                name: NAME,
-                                dataSpec: DataSpec.S111_CURRENT,
-                                dataSource: { type: 'cmems-currents', basePath: BASE },
-                                dataMetadata: {
-                                    group: 'CIESM C2',
-                                    description: `${nDepth} depths, ${steps} daily frames (Jan-Mar 2025)`,
-                                    bounds: { lon: [west, east], lat: [south, north] },
-                                    supportsTimeline: true,
-                                },
-                                visualization: { visible: false, projection: 'planar' },
-                                s111Metadata: {
-                                    hierarchy: {},
-                                    timeRange: {
-                                        min: Date.parse('2025-01-01T00:00:00Z'),
-                                        max: Date.parse('2025-03-31T00:00:00Z'),
-                                    },
-                                    layerCount: 1,
-                                },
-                            });
-                            projectManager.addDataset(ds);
-                            APP.s111DatasetId = ds.id;
-                            if (APP.timelineAnimator) {
-                                APP._s111TimelineAdapter = APP.s111Renderer._createTimelineAdapter();
-                                APP.timelineAnimator.registerRenderer(APP._s111TimelineAdapter);
-                            }
-                            if (APP.timelinePanel) {
-                                APP.timelinePanel.setTimeRange(ds.s111Metadata.timeRange);
-                                APP.timelinePanel.setTitle('Timeline: ' + NAME);
-                            }
-                            const p95Spd = meta.speed.p95 || 0.31;
-                            APP.s111GradientAdapter = {
-                                gradientStops: [
-                                    { position: 0, color: '#0000ff' },
-                                    { position: 0.25, color: '#00ffff' },
-                                    { position: 0.5, color: '#00ff00' },
-                                    { position: 0.75, color: '#ffff00' },
-                                    { position: 1, color: '#ff0000' },
-                                ],
-                                settings: { normMin: 0, normMax: parseFloat(p95Spd.toFixed(2)), title: 'Current Speed', unit: 'm/s' },
-                                setGradientStops(stops) {
-                                    this.gradientStops = stops;
-                                    const lut = new Float32Array(256 * 3);
-                                    for (let i = 0; i < 256; i++) {
-                                        const t = i / 255;
-                                        const c = this._sample(t, stops);
-                                        lut[i * 3] = c.r / 255; lut[i * 3 + 1] = c.g / 255; lut[i * 3 + 2] = c.b / 255;
-                                    }
-                                    APP.s111Renderer.setGradientLUT(lut);
-                                },
-                                _sample(t, stops) {
-                                    if (!stops.length) return { r: 128, g: 128, b: 128 };
-                                    let lo = stops[0], hi = stops[stops.length - 1];
-                                    for (let j = 0; j < stops.length - 1; j++) {
-                                        if (t >= stops[j].position && t <= stops[j + 1].position) { lo = stops[j]; hi = stops[j + 1]; break; }
-                                    }
-                                    const range = hi.position - lo.position;
-                                    const f = range > 0 ? (t - lo.position) / range : 0;
-                                    const c1 = this._hex(lo.color), c2 = this._hex(hi.color);
-                                    return { r: Math.round(c1.r + (c2.r - c1.r) * f), g: Math.round(c1.g + (c2.g - c1.g) * f), b: Math.round(c1.b + (c2.b - c1.b) * f) };
-                                },
-                                _hex(h) { return { r: parseInt(h.slice(1, 3), 16), g: parseInt(h.slice(3, 5), 16), b: parseInt(h.slice(5, 7), 16) }; },
-                            };
-                            APP._medseaCurrents3moLoaded = true;
-                            log.info(`MEDSEA currents 3mo loaded: ${meta.grid.nLon}x${meta.grid.nLat}x${nDepth}, ${steps} steps`);
-                        } catch (e) {
-                            log.warn('MEDSEA currents 3mo load failed:', e.message);
-                        }
-                    },
-                    medseaCurrentsHiRes: async () => {
-                        if (APP._medseaCurrentsHiResLoaded) return;
-                        await _ensureIHOShaders();
-                        const BASE = 'data/MEDSEA/converted_daily_cur_hires/';
-                        const FILE = 'medsea_currents';
-                        const NAME = 'MEDSEA Currents Hi-Res (Feb 15 2025)';
-                        try {
-                            const [meta, buf] = await Promise.all([
-                                fetch(BASE + FILE + '.json').then((r) => r.json()),
-                                fetch(BASE + FILE + '.bin').then((r) => r.arrayBuffer()),
-                            ]);
-                            const f32 = new Float32Array(buf);
-                            const surfSize = meta.grid.nLon * meta.grid.nLat;
-                            const steps = meta.time.steps;
-                            const nDepth = meta.grid.nDepth || 1;
-                            const volSize = nDepth * surfSize;
-                            const surfOff = steps * surfSize;
-                            const speed = f32.subarray(0, surfOff);
-                            const direction = f32.subarray(surfOff, 2 * surfOff);
-                            let extras3D = null;
-                            if (nDepth > 1 && meta.depths) {
-                                const vol3Off = 2 * surfOff;
-                                extras3D = {
-                                    speed3D: f32.subarray(vol3Off, vol3Off + steps * volSize),
-                                    direction3D: f32.subarray(vol3Off + steps * volSize),
-                                    depthAxis: meta.depths,
-                                };
-                            }
-                            // Surface-only arrows (385K cells manageable), 3D data attached for particles
-                            const layerObj = APP.s111Renderer.visualize(meta, speed, direction, FILE, null);
-                            if (extras3D) {
-                                layerObj._is3D = true;
-                                layerObj._speed3DArray = extras3D.speed3D;
-                                layerObj._direction3DArray = extras3D.direction3D;
-                                layerObj._depthAxis = extras3D.depthAxis;
-                            }
-                            APP.s111Renderer._applyLayerVisibility(layerObj, true);
-                            const { west, east, south, north } = meta.bounds;
-                            const ds = new Dataset({
-                                name: NAME,
-                                dataSpec: DataSpec.S111_CURRENT,
-                                dataSource: { type: 'cmems-currents', basePath: BASE },
-                                dataMetadata: {
-                                    group: 'CIESM C2',
-                                    description: `Hi-res ${meta.grid.nLon}x${meta.grid.nLat}, ${nDepth} depths, 1 frame`,
-                                    bounds: { lon: [west, east], lat: [south, north] },
-                                    supportsTimeline: false,
-                                },
-                                visualization: { visible: true, projection: 'planar' },
-                                s111Metadata: {
-                                    hierarchy: {},
-                                    timeRange: { min: Date.parse('2025-02-15T00:00:00Z'), max: Date.parse('2025-02-15T00:00:00Z') },
-                                    layerCount: 1,
-                                },
-                            });
-                            projectManager.addDataset(ds);
-                            // Don't overwrite s111DatasetId if 3mo is already loaded — they share the renderer
-                            if (!APP.s111DatasetId) APP.s111DatasetId = ds.id;
-                            APP._medseaCurrentsHiResLoaded = true;
-                            log.info(`MEDSEA currents hi-res loaded: ${meta.grid.nLon}x${meta.grid.nLat}x${nDepth}`);
-                        } catch (e) {
-                            log.warn('MEDSEA currents hi-res load failed:', e.message);
                         }
                     },
                     nasaBlueMarble: async () => {
