@@ -164,7 +164,7 @@ export class WMSOverlayRenderer {
      * @param {string} [options.activeStyle='']
      * @param {string} [options.activeTime='']
      * @param {string} [options.activeElevation='']
-     * @param {number} [options.opacity=0.85]
+     * @param {number} [options.opacity=1.0]
      * @param {number} [options.yPosition=DEFAULT_Y_SLOT]
      * @param {string} [options.projection='planar'] — 'planar' | 'spherical'
      * @param {{serviceId: string} | null} [options.authContext] — when set,

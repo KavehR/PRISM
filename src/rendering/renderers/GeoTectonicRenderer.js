@@ -1431,7 +1431,7 @@ export class GeoTectonicRenderer {
                 new THREE.LineBasicMaterial({
                     color: style.color || 0xaaaaaa,
                     transparent: true,
-                    opacity: 0.85,
+                    opacity: 1.0,
                     depthTest: true,
                     depthWrite: false,
                 })
@@ -1502,7 +1502,7 @@ export class GeoTectonicRenderer {
                     size: style.pointSize || 3.0,
                     sizeAttenuation: false,
                     transparent: true,
-                    opacity: 0.85,
+                    opacity: 1.0,
                     depthTest: true,
                     depthWrite: false,
                 });

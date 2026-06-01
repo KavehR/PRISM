@@ -1503,7 +1503,7 @@
                             visualization: {
                                 visible: true,
                                 projection: APP.currentProjection || 'planar',
-                                opacity: 0.85,
+                                opacity: 1.0,
                             },
                         });
                         APP._nasaBlueMarbleDatasetId = dataset.id;
@@ -4670,7 +4670,7 @@
                     activeStyle: wm.activeStyle || '',
                     activeTime: wm.activeTime || '',
                     activeElevation: wm.activeElevation || '',
-                    opacity: Number.isFinite(dataset.visualization?.opacity) ? dataset.visualization.opacity : 0.85,
+                    opacity: Number.isFinite(dataset.visualization?.opacity) ? dataset.visualization.opacity : 1.0,
                     projection: APP.currentProjection || 'planar',
                     tileMode: !!wm.tileMode,
                     yPosition: 0,
@@ -4696,7 +4696,9 @@
                     const dem = APP.demRendererGEBCO || APP.demRendererVGG;
                     if (dem) {
                         renderer.onTileComposite = (canvasTex, compositeBounds) => {
-                            dem.setOverlayTexture(canvasTex, 1.0, compositeBounds);
+                            const ds = projectManager.getDataset(dataset.id);
+                            const op = ds?.visualization?.opacity ?? 1.0;
+                            dem.setOverlayTexture(canvasTex, op, compositeBounds);
                         };
                     }
                 }
@@ -4774,7 +4776,7 @@
                     version: wf.version || '2.0.0',
                     bbox,
                     outputFormats: wf.outputFormats || [],
-                    opacity: Number.isFinite(dataset.visualization?.opacity) ? dataset.visualization.opacity : 0.85,
+                    opacity: Number.isFinite(dataset.visualization?.opacity) ? dataset.visualization.opacity : 1.0,
                     color: Number.isFinite(wf.color) ? wf.color : 0xffd95a,
                     pointSize: Number.isFinite(wf.pointSize) ? wf.pointSize : 6,
                     projection: APP.currentProjection || 'planar',

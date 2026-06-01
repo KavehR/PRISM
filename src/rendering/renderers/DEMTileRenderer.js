@@ -1842,6 +1842,11 @@ export class DEMTileRenderer extends BaseRenderer {
                 } else {
                     color = texture2D(rampTexture, vec2(fragElev, 0.5));
                 }
+                // When overlay is active, suppress gradient to black so the
+                // DEM surface keeps specularity but shows only the overlay color.
+                if (overlayOpacity > 0.0) {
+                    color.rgb = vec3(0.0);
+                }
                 // Blend WMS overlay on top using overlayOpacity
                 if (overlayColor.a > 0.01) {
                     float oa = overlayColor.a * overlayOpacity;
@@ -2233,6 +2238,11 @@ export class DEMTileRenderer extends BaseRenderer {
                     }
                 } else {
                     color = texture(rampTexture, vec2(fragElev, 0.5));
+                }
+                // When overlay is active, suppress gradient to black so the
+                // DEM surface keeps specularity but shows only the overlay color.
+                if (overlayOpacity > 0.0) {
+                    color.rgb = vec3(0.0);
                 }
                 // Blend WMS overlay on top using overlayOpacity
                 if (overlayColor.a > 0.01) {

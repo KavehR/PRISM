@@ -5096,7 +5096,7 @@ export class RemoteDataPanel {
             visualization: {
                 visible: true,
                 projection: (typeof window !== 'undefined' && window.APP?.currentProjection) || 'planar',
-                opacity: 0.85,
+                opacity: 1.0,
             },
         });
 
@@ -5156,7 +5156,7 @@ export class RemoteDataPanel {
             visualization: {
                 visible: true,
                 projection: (typeof window !== 'undefined' && window.APP?.currentProjection) || 'planar',
-                opacity: 0.85,
+                opacity: 1.0,
             },
         });
 
@@ -5422,7 +5422,7 @@ export class RemoteDataPanel {
             visualization: {
                 visible: true,
                 projection: (typeof window !== 'undefined' && window.APP?.currentProjection) || 'planar',
-                opacity: 0.85,
+                opacity: 1.0,
             },
         });
 

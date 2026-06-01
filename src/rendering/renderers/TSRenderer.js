@@ -124,7 +124,7 @@ export class TSRenderer {
             uniforms: {
                 volumeTex: { value: tex },
                 rampTexture: { value: app.gradientTexture },
-                opacity: { value: 0.85 },
+                opacity: { value: 1.0 },
                 raySteps: { value: raySteps },
             },
             vertexShader: `

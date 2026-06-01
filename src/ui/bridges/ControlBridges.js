@@ -308,12 +308,6 @@ export function createWmsBridge(app, datasetId) {
                 case 'opacity':
                     if (dem) {
                         dem.setOverlayTexture(dem.planeMaterial?.uniforms?.overlayTexture?.value, value);
-                        // Coupled opacity: if both drape and host DEM are visible,
-                        // sync the DEM's own opacity to match the overlay.
-                        const hostDs = app.projectManager?.getDataset(app.projectManager?.gebcoDatasetId);
-                        if (hostDs?.visualization?.visible !== false) {
-                            dem.setOpacity(value);
-                        }
                     } else {
                         renderer.setOpacity(value);
                     }

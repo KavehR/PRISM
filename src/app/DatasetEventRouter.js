@@ -625,14 +625,15 @@ export class DatasetEventRouter {
         if (datasetId === projectManager.gebcoDatasetId && APP.demRendererGEBCO) {
             APP.demRendererGEBCO.setVisible(visible);
             if (visible && APP.currentProjection !== 'spherical') APP.demRendererGEBCO.renderTiles();
-            // Coupled opacity: if a WMS drape is visible, reset both to 100%
+            // If a WMS drape is visible, restore overlay at stored opacity
             if (visible && APP._wmsOverlays) {
-                for (const [, wmsR] of APP._wmsOverlays) {
+                for (const [wmsId, wmsR] of APP._wmsOverlays) {
                     if (wmsR.onTileComposite && wmsR._datasetVisible !== false) {
-                        APP.demRendererGEBCO.setOpacity(1.0);
+                        const wmsDs = projectManager.getDataset(wmsId);
+                        const storedOpacity = wmsDs?.visualization?.opacity ?? 1.0;
                         APP.demRendererGEBCO.setOverlayTexture(
                             APP.demRendererGEBCO.planeMaterial?.uniforms?.overlayTexture?.value,
-                            1.0
+                            storedOpacity
                         );
                         break;
                     }
@@ -678,12 +679,10 @@ export class DatasetEventRouter {
                         // The user's chosen shading model (Lambert, Blinn-Phong)
                         // stays active — lighting applies on top of the overlay
                         // color, preserving displacement and surface brightness.
-                        // Coupled opacity: reset both to 100% when drape becomes visible
-                        const gebcoDs = projectManager.getDataset(projectManager.gebcoDatasetId);
-                        if (gebcoDs?.visualization?.visible !== false) {
-                            dem.setOpacity(1.0);
-                            dem.setOverlayTexture(dem.planeMaterial?.uniforms?.overlayTexture?.value, 1.0);
-                        }
+                        // Restore overlay at the dataset's stored opacity
+                        const wmsDs = projectManager.getDataset(datasetId);
+                        const storedOpacity = wmsDs?.visualization?.opacity ?? 1.0;
+                        dem.setOverlayTexture(dem.planeMaterial?.uniforms?.overlayTexture?.value, storedOpacity);
                         wmsRenderer.forceRefresh();
                     } else {
                         // Drape hidden: clear overlay texture.

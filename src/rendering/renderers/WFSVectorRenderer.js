@@ -45,7 +45,7 @@ const MAX_FEATURES = 10000;
 
 // Default screen-space point size (pixels) for Point/MultiPoint geometries.
 const DEFAULT_POINT_SIZE = 6;
-const DEFAULT_OPACITY = 0.85;
+const DEFAULT_OPACITY = 1.0;
 const DEFAULT_COLOR = 0xffd95a;
 
 // Render order — sits above the WMS plane (999) so vector features win
@@ -178,7 +178,7 @@ export class WFSVectorRenderer {
      * @param {string} [options.version='2.0.0']
      * @param {Object} options.bbox                   — { west, south, east, north }
      * @param {string[]} [options.outputFormats]      — server-advertised outputFormat list
-     * @param {number} [options.opacity=0.85]
+     * @param {number} [options.opacity=1.0]
      * @param {number} [options.color=0xffd95a]
      * @param {number} [options.pointSize=6]          — screen-space pixels
      * @param {number} [options.yPosition=0.257]
