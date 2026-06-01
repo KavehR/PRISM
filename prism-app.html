@@ -1085,6 +1085,7 @@
                                     layerCount: 1,
                                 },
                             });
+                            ds.s111Metadata.layerIndices = [layerObj.layerIndex];
                             projectManager.addDataset(ds);
                             APP.s111DatasetId = ds.id;
                             if (APP.timelineAnimator) {
@@ -1188,6 +1189,7 @@
                                     layerCount: 1,
                                 },
                             });
+                            ds.s111Metadata.layerIndices = [layerObj.layerIndex];
                             projectManager.addDataset(ds);
                             if (!APP.s111DatasetId) APP.s111DatasetId = ds.id;
                             APP._medseaCurrentsHiResLoaded = true;
@@ -1370,11 +1372,8 @@
                                     depthAxis: meta.depths,
                                 };
                             }
-                            APP.s111Renderer.visualize(meta, speed, direction, FILE, extras3D);
-                            // Make arrows visible
-                            for (const layer of APP.s111Renderer.layers) {
-                                APP.s111Renderer._applyLayerVisibility(layer, true);
-                            }
+                            const layerObj = APP.s111Renderer.visualize(meta, speed, direction, FILE, extras3D);
+                            APP.s111Renderer._applyLayerVisibility(layerObj, true);
                             // Flat dataset — no S-111 hierarchy nesting
                             const { west, east, south, north } = meta.bounds;
                             const ds = new Dataset({
@@ -1395,6 +1394,7 @@
                                     layerCount: 1,
                                 },
                             });
+                            ds.s111Metadata.layerIndices = [layerObj.layerIndex];
                             projectManager.addDataset(ds);
                             APP.s111DatasetId = ds.id;
                             // Timeline

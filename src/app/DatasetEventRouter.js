@@ -743,9 +743,18 @@ export class DatasetEventRouter {
                         }
                     }
                 }
-            } else if (datasetId === APP.s111DatasetId) {
-                // Flat dataset (no hierarchy) — toggle ALL layers
-                for (const layer of s111Renderer.layers) s111Renderer._applyLayerVisibility(layer, visible);
+            } else {
+                // Flat dataset (no hierarchy) — toggle only this dataset's layers
+                const indices = s111Ds.s111Metadata?.layerIndices;
+                if (indices) {
+                    for (const idx of indices) {
+                        const layer = s111Renderer.findLayer(idx);
+                        if (layer) s111Renderer._applyLayerVisibility(layer, visible);
+                    }
+                } else if (datasetId === APP.s111DatasetId) {
+                    // Legacy fallback — toggle all layers
+                    for (const layer of s111Renderer.layers) s111Renderer._applyLayerVisibility(layer, visible);
+                }
             }
             if (APP.timelinePanel) {
                 if (visible) {

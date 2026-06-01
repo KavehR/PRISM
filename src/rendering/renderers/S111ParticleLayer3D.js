@@ -160,7 +160,7 @@ export class S111ParticleLayer3D {
         const mat = new THREE.ShaderMaterial({
             transparent: true,
             depthWrite: false,
-            depthTest: true, // DEM depth buffer clips particles below terrain
+            depthTest: false, // always render on top of volume raymarcher
             vertexShader: `
                 attribute vec3 color;
                 attribute float alpha;
@@ -512,9 +512,7 @@ export class S111ParticleLayer3D {
 
     advectAndRender() {
         if (this._material) {
-            const camAbove = (this._app.camera?.position?.y ?? 1) > 0;
-            this._material.depthTest = true;
-            this._material.depthFunc = camAbove ? THREE.LessEqualDepth : THREE.GreaterDepth;
+            this._material.depthTest = false;
         }
         const N = this.particleCount;
         const T = this.trailLength;

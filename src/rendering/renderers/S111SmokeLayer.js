@@ -153,7 +153,7 @@ export class S111SmokeLayer {
         const mat = new THREE.ShaderMaterial({
             transparent: true,
             depthWrite: false,
-            depthTest: true, // DEM depth buffer clips particles below terrain
+            depthTest: false, // always render on top of volume raymarcher
             blending: THREE.AdditiveBlending,
             uniforms: {
                 uPointSize: { value: this.pointSize },
@@ -421,14 +421,10 @@ export class S111SmokeLayer {
         // GreaterDepth so particles inside the basin (behind the DEM from
         // below) remain visible while those outside are culled.
         if (this._material) {
-            const camAbove = (this._app.camera?.position?.y ?? 1) > 0;
-            this._material.depthTest = true;
-            this._material.depthFunc = camAbove ? THREE.LessEqualDepth : THREE.GreaterDepth;
+            this._material.depthTest = false;
         }
         if (this._trailMat) {
-            const camAbove = (this._app.camera?.position?.y ?? 1) > 0;
-            this._trailMat.depthTest = true;
-            this._trailMat.depthFunc = camAbove ? THREE.LessEqualDepth : THREE.GreaterDepth;
+            this._trailMat.depthTest = false;
         }
 
         const N = this.count;
@@ -748,7 +744,7 @@ export class S111SmokeLayer {
         const mat = new THREE.ShaderMaterial({
             transparent: true,
             depthWrite: false,
-            depthTest: true,
+            depthTest: false,
             vertexShader: `
                 attribute vec3 color;
                 attribute float alpha;
