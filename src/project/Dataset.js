@@ -1191,7 +1191,7 @@ export class Dataset {
                                 ],
                             },
                             lockable: false,
-                            default: 'unlit',
+                            default: 'blinn-phong',
                         },
                         {
                             id: 'diffuse_intensity',
@@ -1201,7 +1201,7 @@ export class Dataset {
                             valueKey: 'wmsMetadata.diffuseIntensity',
                             options: { min: 0, max: 1.5, step: 0.01 },
                             lockable: true,
-                            default: 0.85,
+                            default: 1.0,
                         },
                         {
                             id: 'ambient',
