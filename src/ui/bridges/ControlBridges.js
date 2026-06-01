@@ -305,13 +305,17 @@ export function createWmsBridge(app, datasetId) {
             // Drape mode: shading controls route to the host DEM renderer.
             const dem = renderer.onTileComposite ? app.demRendererGEBCO || app.demRendererVGG : null;
             switch (controlId) {
-                case 'opacity':
+                case 'opacity': {
                     if (dem) {
                         dem.setOverlayTexture(dem.planeMaterial?.uniforms?.overlayTexture?.value, value);
                     } else {
                         renderer.setOpacity(value);
                     }
+                    // Persist so visibility round-trip + onTileComposite read it back
+                    const ds = app.projectManager?.getDataset(datasetId);
+                    if (ds?.visualization) ds.visualization.opacity = value;
                     break;
+                }
                 case 'shading_model': {
                     if (!dem) break;
                     const map = { unlit: 0, lambert: 1, phong: 2, 'blinn-phong': 3 };

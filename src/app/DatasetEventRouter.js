@@ -685,8 +685,10 @@ export class DatasetEventRouter {
                         dem.setOverlayTexture(dem.planeMaterial?.uniforms?.overlayTexture?.value, storedOpacity);
                         wmsRenderer.forceRefresh();
                     } else {
-                        // Drape hidden: clear overlay texture.
-                        dem.setOverlayTexture(null);
+                        // Drape hidden: zero opacity but keep cached texture
+                        // so unhide restores instantly (no tile-fetch flash).
+                        const cachedTex = dem.planeMaterial?.uniforms?.overlayTexture?.value;
+                        dem.setOverlayTexture(cachedTex, 0.0);
                     }
                 }
             } else {
