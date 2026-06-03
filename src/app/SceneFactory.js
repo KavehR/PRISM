@@ -8,7 +8,7 @@
  */
 
 import * as THREE from 'three';
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { PrismOrbitControls } from './PrismOrbitControls.js';
 import { CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js';
 import { createLogger } from '../utils/Logger.js';
 
@@ -127,8 +127,8 @@ export function createScene(APP, containerId = 'canvas-container', opts = {}) {
     APP.labelRenderer.domElement.style.cssText = 'position: absolute; top: 0; left: 0; pointer-events: none;';
     container.appendChild(APP.labelRenderer.domElement);
 
-    // ── OrbitControls ────────────────────────────────────────────────
-    APP.controls = new OrbitControls(APP.camera, APP.renderer.domElement);
+    // ── PrismOrbitControls (dive-loop enabled, no pole lock) ───────
+    APP.controls = new PrismOrbitControls(APP.camera, APP.renderer.domElement);
     APP.controls.enableDamping = true;
     APP.controls.dampingFactor = cfg.dampingFactor;
     APP.controls.minDistance = 0;
@@ -167,7 +167,7 @@ export function createScene(APP, containerId = 'canvas-container', opts = {}) {
         APP.renderer.setSize(w, h);
         APP.labelRenderer.setSize(w, h);
 
-        // Sync OrbitControls with new viewport (prevents stale rotation pivot)
+        // Sync controls with new viewport (prevents stale rotation pivot)
         if (APP.controls) APP.controls.update();
     }
 

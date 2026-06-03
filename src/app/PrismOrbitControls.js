@@ -1,0 +1,874 @@
+/**
+ * PrismOrbitControls.js — Quaternion-native turntable orbit controller.
+ *
+ * Written from scratch for PRISM. Camera offset is stored as a Vector3
+ * and rotated via quaternions each frame — no spherical coordinate
+ * accumulation, no gimbal lock. Near the equator the rotation axes
+ * match stock OrbitControls exactly (turntable feel); near the poles
+ * they smoothly tilt so horizontal drag always produces real movement.
+ *
+ * stableLookAt (persistent right vector) replaces Three.js lookAt to
+ * prevent orientation flicker at the poles.
+ *
+ * Drop-in replacement for Three.js OrbitControls — same public API
+ * surface (target, enabled, enableRotate, enableDamping, update, etc.)
+ *
+ * @license MIT
+ */
+
+import { EventDispatcher, Matrix4, MOUSE, Quaternion, TOUCH, Vector2, Vector3, MathUtils } from 'three';
+
+// ── Shared event objects (same pattern as Three.js) ──────────────
+const _changeEvent = { type: 'change' };
+const _startEvent = { type: 'start' };
+const _endEvent = { type: 'end' };
+
+const _STATE = {
+    NONE: -1,
+    ROTATE: 0,
+    DOLLY: 1,
+    PAN: 2,
+    TOUCH_ROTATE: 3,
+    TOUCH_PAN: 4,
+    TOUCH_DOLLY_PAN: 5,
+    TOUCH_DOLLY_ROTATE: 6,
+};
+
+// ── Reusable temporaries (module-scoped, zero per-frame alloc) ───
+const _v = new Vector3();
+const _quatH = new Quaternion();
+const _quatV = new Quaternion();
+// stableLookAt temporaries
+const _lookZ = new Vector3();
+const _lookX = new Vector3();
+const _lookY = new Vector3();
+const _lookMat = new Matrix4();
+
+class PrismOrbitControls extends EventDispatcher {
+    constructor(object, domElement) {
+        super();
+
+        // ── Public state ─────────────────────────────────────────
+        this.object = object;
+        this.domElement = domElement;
+        this.domElement.style.touchAction = 'none';
+
+        this.target = new Vector3();
+        this.enabled = true;
+
+        this.enableRotate = true;
+        this.enableZoom = true;
+        this.enablePan = true;
+
+        this.enableDamping = false;
+        this.dampingFactor = 0.05;
+
+        this.rotateSpeed = 1.0;
+        this.zoomSpeed = 1.0;
+        this.panSpeed = 1.0;
+        this.keyPanSpeed = 7.0;
+
+        this.screenSpacePanning = true;
+
+        this.minDistance = 0;
+        this.maxDistance = Infinity;
+
+        this.minPolarAngle = 0;
+        this.maxPolarAngle = Math.PI;
+
+        this.minAzimuthAngle = -Infinity;
+        this.maxAzimuthAngle = Infinity;
+
+        this.minZoom = 0;
+        this.maxZoom = Infinity;
+
+        this.autoRotate = false;
+        this.autoRotateSpeed = 2.0;
+
+        this.mouseButtons = { LEFT: MOUSE.ROTATE, MIDDLE: MOUSE.DOLLY, RIGHT: MOUSE.PAN };
+        this.touches = { ONE: TOUCH.ROTATE, TWO: TOUCH.DOLLY_PAN };
+        this.keys = { LEFT: 'ArrowLeft', UP: 'ArrowUp', RIGHT: 'ArrowRight', BOTTOM: 'ArrowDown' };
+
+        // for reset
+        this.target0 = this.target.clone();
+        this.position0 = this.object.position.clone();
+        this.zoom0 = this.object.zoom;
+
+        // ── Internal state ───────────────────────────────────────
+        // Canonical state: offset vector (camera − target) in world space.
+        // Rotated via quaternions each frame — no spherical accumulation.
+        this._offset = new Vector3(0, 0, 1);
+        this._inited = false;
+
+        // Persistent "right" direction — survives pole passage where
+        // cross(Y, offsetDir) is degenerate.
+        this._persistentRight = new Vector3(1, 0, 0);
+
+        // Damped deltas (accumulated by input handlers, consumed by update)
+        this._thetaDelta = 0;
+        this._phiDelta = 0;
+        this._scale = 1;
+        this._panOffset = new Vector3();
+
+        // Change detection
+        this._lastPosition = new Vector3();
+        this._lastQuaternion = new Quaternion();
+        this._lastTarget = new Vector3();
+
+        // Pointer bookkeeping
+        this._state = _STATE.NONE;
+        this._pointers = [];
+        this._pointerPositions = {};
+
+        this._rotateStart = new Vector2();
+        this._rotateEnd = new Vector2();
+        this._rotateDelta = new Vector2();
+
+        this._panStart = new Vector2();
+        this._panEnd = new Vector2();
+        this._panDelta = new Vector2();
+
+        this._dollyStart = new Vector2();
+        this._dollyEnd = new Vector2();
+        this._dollyDelta = new Vector2();
+
+        this._controlActive = false;
+
+        // ── Bind & attach events ─────────────────────────────────
+        this._onContextMenu = this._onContextMenu.bind(this);
+        this._onPointerDown = this._onPointerDown.bind(this);
+        this._onPointerMove = this._onPointerMove.bind(this);
+        this._onPointerUp = this._onPointerUp.bind(this);
+        this._onMouseWheel = this._onMouseWheel.bind(this);
+        this._onKeyDown = this._onKeyDown.bind(this);
+        this._interceptCtrlDown = this._interceptCtrlDown.bind(this);
+        this._interceptCtrlUp = this._interceptCtrlUp.bind(this);
+
+        this.domElement.addEventListener('contextmenu', this._onContextMenu);
+        this.domElement.addEventListener('pointerdown', this._onPointerDown);
+        this.domElement.addEventListener('pointercancel', this._onPointerUp);
+        this.domElement.addEventListener('wheel', this._onMouseWheel, { passive: false });
+
+        const doc = this.domElement.getRootNode();
+        doc.addEventListener('keydown', this._interceptCtrlDown, { passive: true, capture: true });
+
+        // Key events are attached to domElement directly (no separate listenToKeyEvents needed)
+        this.domElement.addEventListener('keydown', this._onKeyDown);
+
+        // Force initial sync
+        this.update();
+    }
+
+    // ─────────────────────────────────────────────────────────────
+    // Public API
+    // ─────────────────────────────────────────────────────────────
+
+    getPolarAngle() {
+        const r = this._offset.length();
+        return r > 0 ? Math.acos(MathUtils.clamp(this._offset.y / r, -1, 1)) : 0;
+    }
+
+    getAzimuthalAngle() {
+        return Math.atan2(this._offset.x, this._offset.z);
+    }
+
+    getDistance() {
+        return this.object.position.distanceTo(this.target);
+    }
+
+    saveState() {
+        this.target0.copy(this.target);
+        this.position0.copy(this.object.position);
+        this.zoom0 = this.object.zoom;
+    }
+
+    reset() {
+        this.target.copy(this.target0);
+        this.object.position.copy(this.position0);
+        this.object.zoom = this.zoom0;
+        this.object.updateProjectionMatrix();
+        this._inited = false;
+        this.dispatchEvent(_changeEvent);
+        this.update();
+        this._state = _STATE.NONE;
+    }
+
+    dispose() {
+        this.domElement.removeEventListener('contextmenu', this._onContextMenu);
+        this.domElement.removeEventListener('pointerdown', this._onPointerDown);
+        this.domElement.removeEventListener('pointercancel', this._onPointerUp);
+        this.domElement.removeEventListener('wheel', this._onMouseWheel);
+        this.domElement.removeEventListener('pointermove', this._onPointerMove);
+        this.domElement.removeEventListener('pointerup', this._onPointerUp);
+        this.domElement.removeEventListener('keydown', this._onKeyDown);
+
+        const doc = this.domElement.getRootNode();
+        doc.removeEventListener('keydown', this._interceptCtrlDown, { passive: true, capture: true });
+    }
+
+    // ─────────────────────────────────────────────────────────────
+    // update() — call once per frame
+    // ─────────────────────────────────────────────────────────────
+
+    update(deltaTime = null) {
+        const EPS = 0.000001;
+
+        // ── Sync from camera if needed ───────────────────────────
+        if (!this._inited) {
+            this._syncFromCamera();
+            this._inited = true;
+        } else {
+            // Detect external camera/target moves (animation, view
+            // switch, project load, ortho toggle).
+            _v.copy(this.target).add(this._offset);
+            if (_v.distanceToSquared(this.object.position) > 1e-6) {
+                this._syncFromCamera();
+            }
+        }
+
+        // ── Auto-rotate ──────────────────────────────────────────
+        if (this.autoRotate && this._state === _STATE.NONE) {
+            const autoAngle =
+                deltaTime !== null
+                    ? ((2 * Math.PI) / 60) * this.autoRotateSpeed * deltaTime
+                    : ((2 * Math.PI) / 60 / 60) * this.autoRotateSpeed;
+            this._thetaDelta -= autoAngle;
+        }
+
+        // ── Apply damped deltas ──────────────────────────────────
+        const damp = this.enableDamping ? this.dampingFactor : 1;
+        const dTheta = this._thetaDelta * damp;
+        const dPhi = this._phiDelta * damp;
+
+        if (Math.abs(dTheta) > EPS || Math.abs(dPhi) > EPS) {
+            const radius = this._offset.length();
+
+            // ── Horizontal: turntable around world Y ─────────────
+            // Also rotate the persistent right vector so it tracks
+            // the horizontal orbit position.
+            if (Math.abs(dTheta) > EPS) {
+                _quatH.setFromAxisAngle(_v.set(0, 1, 0), dTheta);
+                this._offset.applyQuaternion(_quatH);
+                this._persistentRight.applyQuaternion(_quatH);
+            }
+
+            // ── Vertical: rotate around persistent right ─────────
+            // Dive-loop: the right axis stays FIXED during the loop
+            // (no recomputation from offset, no flip at the pole).
+            // The camera orbits freely through the zenith/nadir.
+            if (Math.abs(dPhi) > EPS) {
+                _quatV.setFromAxisAngle(this._persistentRight, dPhi);
+                this._offset.applyQuaternion(_quatV);
+            }
+
+            // Preserve radius exactly
+            this._offset.normalize().multiplyScalar(radius);
+        }
+
+        // ── Pan ──────────────────────────────────────────────────
+        if (this.enableDamping) {
+            this.target.addScaledVector(this._panOffset, this.dampingFactor);
+        } else {
+            this.target.add(this._panOffset);
+        }
+
+        // ── Zoom (dolly) ─────────────────────────────────────────
+        if (this._scale !== 1) {
+            this._offset.multiplyScalar(this._scale);
+            const r = this._offset.length();
+            const cr = Math.max(this.minDistance, Math.min(this.maxDistance, r));
+            if (Math.abs(cr - r) > EPS) {
+                this._offset.normalize().multiplyScalar(cr);
+            }
+            // Ortho camera zoom
+            if (this.object.isOrthographicCamera) {
+                this.object.zoom = Math.max(this.minZoom, Math.min(this.maxZoom, this.object.zoom / this._scale));
+                this.object.updateProjectionMatrix();
+            }
+        }
+
+        // ── Set camera position ──────────────────────────────────
+        this.object.position.copy(this.target).add(this._offset);
+
+        // ── Orient camera — stableLookAt for pole safety ─────────
+        this._stableLookAt();
+
+        // ── Decay deltas ─────────────────────────────────────────
+        if (this.enableDamping) {
+            this._thetaDelta *= 1 - this.dampingFactor;
+            this._phiDelta *= 1 - this.dampingFactor;
+            this._panOffset.multiplyScalar(1 - this.dampingFactor);
+        } else {
+            this._thetaDelta = 0;
+            this._phiDelta = 0;
+            this._panOffset.set(0, 0, 0);
+        }
+        this._scale = 1;
+
+        // ── Change detection ─────────────────────────────────────
+        if (
+            this._lastPosition.distanceToSquared(this.object.position) > EPS ||
+            8 * (1 - this._lastQuaternion.dot(this.object.quaternion)) > EPS ||
+            this._lastTarget.distanceToSquared(this.target) > 0
+        ) {
+            this.dispatchEvent(_changeEvent);
+            this._lastPosition.copy(this.object.position);
+            this._lastQuaternion.copy(this.object.quaternion);
+            this._lastTarget.copy(this.target);
+            return true;
+        }
+
+        return false;
+    }
+
+    // ─────────────────────────────────────────────────────────────
+    // stableLookAt — persistent right vector prevents pole flicker
+    // ─────────────────────────────────────────────────────────────
+
+    _stableLookAt() {
+        // lookZ = camera backward direction (position − target)
+        _lookZ.subVectors(this.object.position, this.target);
+        if (_lookZ.lengthSq() === 0) _lookZ.z = 1;
+        _lookZ.normalize();
+
+        // Right = persistent right, re-orthogonalized against lookZ.
+        // No cross(worldY, lookZ) — that flips 180° at the pole.
+        // _persistentRight is maintained by the rotation code:
+        // horizontal drag rotates it, vertical drag leaves it fixed.
+        _lookX.copy(this._persistentRight);
+        const d = _lookX.dot(_lookZ);
+        _lookX.addScaledVector(_lookZ, -d).normalize();
+
+        _lookY.crossVectors(_lookZ, _lookX);
+
+        const te = _lookMat.elements;
+        te[0] = _lookX.x;
+        te[4] = _lookY.x;
+        te[8] = _lookZ.x;
+        te[1] = _lookX.y;
+        te[5] = _lookY.y;
+        te[9] = _lookZ.y;
+        te[2] = _lookX.z;
+        te[6] = _lookY.z;
+        te[10] = _lookZ.z;
+        te[3] = 0;
+        te[7] = 0;
+        te[11] = 0;
+        te[12] = 0;
+        te[13] = 0;
+        te[14] = 0;
+        te[15] = 1;
+
+        this.object.quaternion.setFromRotationMatrix(_lookMat);
+    }
+
+    // ─────────────────────────────────────────────────────────────
+    // Sync internal offset from current camera position.
+    // Called on first update() and whenever the camera is moved
+    // externally (animation, project load, view switch).
+    // ─────────────────────────────────────────────────────────────
+
+    _syncFromCamera() {
+        this._offset.subVectors(this.object.position, this.target);
+
+        if (this._offset.lengthSq() < 1e-10) {
+            this._offset.set(0, 0, 1);
+        }
+
+        // Update persistent right from current offset
+        const r = this._offset.length();
+        const odx = this._offset.x / r;
+        const odz = this._offset.z / r;
+        const sinPhi = Math.sqrt(odx * odx + odz * odz);
+        if (sinPhi > 0.01) {
+            const invSin = 1 / sinPhi;
+            this._persistentRight.set(odz * invSin, 0, -odx * invSin);
+        }
+
+        // Reset deltas
+        this._thetaDelta = 0;
+        this._phiDelta = 0;
+        this._scale = 1;
+        this._panOffset.set(0, 0, 0);
+
+        // Snapshot for change detection
+        this._lastPosition.copy(this.object.position);
+        this._lastQuaternion.copy(this.object.quaternion);
+        this._lastTarget.copy(this.target);
+    }
+
+    // ─────────────────────────────────────────────────────────────
+    // Input helpers (rotation, pan, dolly)
+    // ─────────────────────────────────────────────────────────────
+
+    _rotateLeft(angle) {
+        this._thetaDelta -= angle;
+    }
+
+    _rotateUp(angle) {
+        this._phiDelta -= angle;
+    }
+
+    _panLeft(distance, objectMatrix) {
+        _v.setFromMatrixColumn(objectMatrix, 0);
+        _v.multiplyScalar(-distance);
+        this._panOffset.add(_v);
+    }
+
+    _panUp(distance, objectMatrix) {
+        if (this.screenSpacePanning) {
+            _v.setFromMatrixColumn(objectMatrix, 1);
+        } else {
+            _v.setFromMatrixColumn(objectMatrix, 0);
+            _v.crossVectors(this.object.up, _v);
+        }
+        _v.multiplyScalar(distance);
+        this._panOffset.add(_v);
+    }
+
+    _pan(deltaX, deltaY) {
+        const el = this.domElement;
+        if (this.object.isPerspectiveCamera) {
+            _v.copy(this.object.position).sub(this.target);
+            let dist = _v.length();
+            dist *= Math.tan(((this.object.fov / 2) * Math.PI) / 180);
+            this._panLeft((2 * deltaX * dist) / el.clientHeight, this.object.matrix);
+            this._panUp((2 * deltaY * dist) / el.clientHeight, this.object.matrix);
+        } else if (this.object.isOrthographicCamera) {
+            this._panLeft(
+                (deltaX * (this.object.right - this.object.left)) / this.object.zoom / el.clientWidth,
+                this.object.matrix
+            );
+            this._panUp(
+                (deltaY * (this.object.top - this.object.bottom)) / this.object.zoom / el.clientHeight,
+                this.object.matrix
+            );
+        }
+    }
+
+    _dollyIn(scale) {
+        this._scale *= scale;
+    }
+
+    _dollyOut(scale) {
+        this._scale /= scale;
+    }
+
+    _getZoomScale(delta) {
+        const d = Math.abs(delta * 0.01);
+        return Math.pow(0.95, this.zoomSpeed * d);
+    }
+
+    // ─────────────────────────────────────────────────────────────
+    // Pointer event handlers
+    // ─────────────────────────────────────────────────────────────
+
+    _onPointerDown(event) {
+        if (!this.enabled) return;
+
+        if (this._pointers.length === 0) {
+            this.domElement.setPointerCapture(event.pointerId);
+            this.domElement.addEventListener('pointermove', this._onPointerMove);
+            this.domElement.addEventListener('pointerup', this._onPointerUp);
+        }
+
+        this._addPointer(event);
+
+        if (event.pointerType === 'touch') {
+            this._onTouchStart(event);
+        } else {
+            this._onMouseDown(event);
+        }
+    }
+
+    _onPointerMove(event) {
+        if (!this.enabled) return;
+        if (event.pointerType === 'touch') {
+            this._onTouchMove(event);
+        } else {
+            this._onMouseMove(event);
+        }
+    }
+
+    _onPointerUp(event) {
+        this._removePointer(event);
+
+        if (this._pointers.length === 0) {
+            this.domElement.releasePointerCapture(event.pointerId);
+            this.domElement.removeEventListener('pointermove', this._onPointerMove);
+            this.domElement.removeEventListener('pointerup', this._onPointerUp);
+            this.dispatchEvent(_endEvent);
+            this._state = _STATE.NONE;
+        } else if (this._pointers.length === 1) {
+            const id = this._pointers[0];
+            const pos = this._pointerPositions[id];
+            this._onTouchStart({ pointerId: id, pageX: pos.x, pageY: pos.y });
+        }
+    }
+
+    // ── Mouse ────────────────────────────────────────────────────
+
+    _onMouseDown(event) {
+        let action;
+        switch (event.button) {
+            case 0:
+                action = this.mouseButtons.LEFT;
+                break;
+            case 1:
+                action = this.mouseButtons.MIDDLE;
+                break;
+            case 2:
+                action = this.mouseButtons.RIGHT;
+                break;
+            default:
+                action = -1;
+        }
+
+        switch (action) {
+            case MOUSE.DOLLY:
+                if (!this.enableZoom) return;
+                this._dollyStart.set(event.clientX, event.clientY);
+                this._state = _STATE.DOLLY;
+                break;
+
+            case MOUSE.ROTATE:
+                if (event.ctrlKey || event.metaKey || event.shiftKey) {
+                    if (!this.enablePan) return;
+                    this._panStart.set(event.clientX, event.clientY);
+                    this._state = _STATE.PAN;
+                } else {
+                    if (!this.enableRotate) return;
+                    this._rotateStart.set(event.clientX, event.clientY);
+                    this._state = _STATE.ROTATE;
+                }
+                break;
+
+            case MOUSE.PAN:
+                if (event.ctrlKey || event.metaKey || event.shiftKey) {
+                    if (!this.enableRotate) return;
+                    this._rotateStart.set(event.clientX, event.clientY);
+                    this._state = _STATE.ROTATE;
+                } else {
+                    if (!this.enablePan) return;
+                    this._panStart.set(event.clientX, event.clientY);
+                    this._state = _STATE.PAN;
+                }
+                break;
+
+            default:
+                this._state = _STATE.NONE;
+        }
+
+        if (this._state !== _STATE.NONE) {
+            this.dispatchEvent(_startEvent);
+        }
+    }
+
+    _onMouseMove(event) {
+        const el = this.domElement;
+
+        switch (this._state) {
+            case _STATE.ROTATE:
+                if (!this.enableRotate) return;
+                this._rotateEnd.set(event.clientX, event.clientY);
+                this._rotateDelta.subVectors(this._rotateEnd, this._rotateStart).multiplyScalar(this.rotateSpeed);
+                this._rotateLeft((2 * Math.PI * this._rotateDelta.x) / el.clientHeight);
+                this._rotateUp((2 * Math.PI * this._rotateDelta.y) / el.clientHeight);
+                this._rotateStart.copy(this._rotateEnd);
+                this.update();
+                break;
+
+            case _STATE.DOLLY:
+                if (!this.enableZoom) return;
+                this._dollyEnd.set(event.clientX, event.clientY);
+                this._dollyDelta.subVectors(this._dollyEnd, this._dollyStart);
+                if (this._dollyDelta.y > 0) this._dollyOut(this._getZoomScale(this._dollyDelta.y));
+                else if (this._dollyDelta.y < 0) this._dollyIn(this._getZoomScale(this._dollyDelta.y));
+                this._dollyStart.copy(this._dollyEnd);
+                this.update();
+                break;
+
+            case _STATE.PAN:
+                if (!this.enablePan) return;
+                this._panEnd.set(event.clientX, event.clientY);
+                this._panDelta.subVectors(this._panEnd, this._panStart).multiplyScalar(this.panSpeed);
+                this._pan(this._panDelta.x, this._panDelta.y);
+                this._panStart.copy(this._panEnd);
+                this.update();
+                break;
+        }
+    }
+
+    _onMouseWheel(event) {
+        if (!this.enabled || !this.enableZoom || this._state !== _STATE.NONE) return;
+        event.preventDefault();
+
+        // Normalize deltaY across deltaMode (pixel / line / page)
+        let dy = event.deltaY;
+        if (event.deltaMode === 1) dy *= 16;
+        else if (event.deltaMode === 2) dy *= 100;
+
+        // Pinch-to-zoom detection
+        if (event.ctrlKey && !this._controlActive) dy *= 10;
+
+        this.dispatchEvent(_startEvent);
+        if (dy < 0) this._dollyIn(this._getZoomScale(dy));
+        else if (dy > 0) this._dollyOut(this._getZoomScale(dy));
+        this.update();
+        this.dispatchEvent(_endEvent);
+    }
+
+    // ── Keyboard ─────────────────────────────────────────────────
+
+    _onKeyDown(event) {
+        if (!this.enabled || !this.enablePan) return;
+
+        let needsUpdate = false;
+        const el = this.domElement;
+
+        switch (event.code) {
+            case this.keys.UP:
+                if (event.ctrlKey || event.metaKey || event.shiftKey) {
+                    this._rotateUp((2 * Math.PI * this.rotateSpeed) / el.clientHeight);
+                } else {
+                    this._pan(0, this.keyPanSpeed);
+                }
+                needsUpdate = true;
+                break;
+
+            case this.keys.BOTTOM:
+                if (event.ctrlKey || event.metaKey || event.shiftKey) {
+                    this._rotateUp((-2 * Math.PI * this.rotateSpeed) / el.clientHeight);
+                } else {
+                    this._pan(0, -this.keyPanSpeed);
+                }
+                needsUpdate = true;
+                break;
+
+            case this.keys.LEFT:
+                if (event.ctrlKey || event.metaKey || event.shiftKey) {
+                    this._rotateLeft((2 * Math.PI * this.rotateSpeed) / el.clientHeight);
+                } else {
+                    this._pan(this.keyPanSpeed, 0);
+                }
+                needsUpdate = true;
+                break;
+
+            case this.keys.RIGHT:
+                if (event.ctrlKey || event.metaKey || event.shiftKey) {
+                    this._rotateLeft((-2 * Math.PI * this.rotateSpeed) / el.clientHeight);
+                } else {
+                    this._pan(-this.keyPanSpeed, 0);
+                }
+                needsUpdate = true;
+                break;
+        }
+
+        if (needsUpdate) {
+            event.preventDefault();
+            this.update();
+        }
+    }
+
+    // ── Touch ────────────────────────────────────────────────────
+
+    _onTouchStart(event) {
+        this._trackPointer(event);
+
+        switch (this._pointers.length) {
+            case 1:
+                switch (this.touches.ONE) {
+                    case TOUCH.ROTATE:
+                        if (!this.enableRotate) return;
+                        this._rotateStart.set(event.pageX, event.pageY);
+                        this._state = _STATE.TOUCH_ROTATE;
+                        break;
+                    case TOUCH.PAN:
+                        if (!this.enablePan) return;
+                        this._panStart.set(event.pageX, event.pageY);
+                        this._state = _STATE.TOUCH_PAN;
+                        break;
+                    default:
+                        this._state = _STATE.NONE;
+                }
+                break;
+
+            case 2: {
+                switch (this.touches.TWO) {
+                    case TOUCH.DOLLY_PAN:
+                        if (!this.enableZoom && !this.enablePan) return;
+                        this._handleTouchStartDollyPan(event);
+                        this._state = _STATE.TOUCH_DOLLY_PAN;
+                        break;
+                    case TOUCH.DOLLY_ROTATE:
+                        if (!this.enableZoom && !this.enableRotate) return;
+                        this._handleTouchStartDollyRotate(event);
+                        this._state = _STATE.TOUCH_DOLLY_ROTATE;
+                        break;
+                    default:
+                        this._state = _STATE.NONE;
+                }
+                break;
+            }
+
+            default:
+                this._state = _STATE.NONE;
+        }
+
+        if (this._state !== _STATE.NONE) {
+            this.dispatchEvent(_startEvent);
+        }
+    }
+
+    _onTouchMove(event) {
+        this._trackPointer(event);
+        const el = this.domElement;
+
+        switch (this._state) {
+            case _STATE.TOUCH_ROTATE:
+                if (!this.enableRotate) return;
+                this._rotateEnd.set(event.pageX, event.pageY);
+                this._rotateDelta.subVectors(this._rotateEnd, this._rotateStart).multiplyScalar(this.rotateSpeed);
+                this._rotateLeft((2 * Math.PI * this._rotateDelta.x) / el.clientHeight);
+                this._rotateUp((2 * Math.PI * this._rotateDelta.y) / el.clientHeight);
+                this._rotateStart.copy(this._rotateEnd);
+                this.update();
+                break;
+
+            case _STATE.TOUCH_PAN:
+                if (!this.enablePan) return;
+                this._panEnd.set(event.pageX, event.pageY);
+                this._panDelta.subVectors(this._panEnd, this._panStart).multiplyScalar(this.panSpeed);
+                this._pan(this._panDelta.x, this._panDelta.y);
+                this._panStart.copy(this._panEnd);
+                this.update();
+                break;
+
+            case _STATE.TOUCH_DOLLY_PAN:
+                if (this.enableZoom) this._handleTouchMoveDolly(event);
+                if (this.enablePan) this._handleTouchMovePan(event);
+                this.update();
+                break;
+
+            case _STATE.TOUCH_DOLLY_ROTATE:
+                if (this.enableZoom) this._handleTouchMoveDolly(event);
+                if (this.enableRotate) this._handleTouchMoveRotate(event);
+                this.update();
+                break;
+
+            default:
+                this._state = _STATE.NONE;
+        }
+    }
+
+    // ── Touch helpers ────────────────────────────────────────────
+
+    _handleTouchStartDollyPan(event) {
+        if (this.enableZoom) this._handleTouchStartDolly(event);
+        if (this.enablePan) {
+            const pos = this._getSecondPointerPosition(event);
+            if (pos) {
+                this._panStart.set(0.5 * (event.pageX + pos.x), 0.5 * (event.pageY + pos.y));
+            }
+        }
+    }
+
+    _handleTouchStartDollyRotate(event) {
+        if (this.enableZoom) this._handleTouchStartDolly(event);
+        if (this.enableRotate) {
+            const pos = this._getSecondPointerPosition(event);
+            if (pos) {
+                this._rotateStart.set(0.5 * (event.pageX + pos.x), 0.5 * (event.pageY + pos.y));
+            }
+        }
+    }
+
+    _handleTouchStartDolly(event) {
+        const pos = this._getSecondPointerPosition(event);
+        if (!pos) return;
+        const dx = event.pageX - pos.x;
+        const dy = event.pageY - pos.y;
+        this._dollyStart.set(0, Math.sqrt(dx * dx + dy * dy));
+    }
+
+    _handleTouchMoveDolly(event) {
+        const pos = this._getSecondPointerPosition(event);
+        if (!pos) return;
+        const dx = event.pageX - pos.x;
+        const dy = event.pageY - pos.y;
+        this._dollyEnd.set(0, Math.sqrt(dx * dx + dy * dy));
+        this._dollyDelta.set(0, Math.pow(this._dollyEnd.y / this._dollyStart.y, this.zoomSpeed));
+        this._dollyOut(this._dollyDelta.y);
+        this._dollyStart.copy(this._dollyEnd);
+    }
+
+    _handleTouchMovePan(event) {
+        const pos = this._getSecondPointerPosition(event);
+        if (!pos) return;
+        this._panEnd.set(0.5 * (event.pageX + pos.x), 0.5 * (event.pageY + pos.y));
+        this._panDelta.subVectors(this._panEnd, this._panStart).multiplyScalar(this.panSpeed);
+        this._pan(this._panDelta.x, this._panDelta.y);
+        this._panStart.copy(this._panEnd);
+    }
+
+    _handleTouchMoveRotate(event) {
+        const pos = this._getSecondPointerPosition(event);
+        if (!pos) return;
+        this._rotateEnd.set(0.5 * (event.pageX + pos.x), 0.5 * (event.pageY + pos.y));
+        this._rotateDelta.subVectors(this._rotateEnd, this._rotateStart).multiplyScalar(this.rotateSpeed);
+        const el = this.domElement;
+        this._rotateLeft((2 * Math.PI * this._rotateDelta.x) / el.clientHeight);
+        this._rotateUp((2 * Math.PI * this._rotateDelta.y) / el.clientHeight);
+        this._rotateStart.copy(this._rotateEnd);
+    }
+
+    // ── Ctrl key tracking (pinch-to-zoom detection) ──────────────
+
+    _interceptCtrlDown(event) {
+        if (event.key === 'Control') {
+            this._controlActive = true;
+            const doc = this.domElement.getRootNode();
+            doc.addEventListener('keyup', this._interceptCtrlUp, { passive: true, capture: true });
+        }
+    }
+
+    _interceptCtrlUp(event) {
+        if (event.key === 'Control') {
+            this._controlActive = false;
+            const doc = this.domElement.getRootNode();
+            doc.removeEventListener('keyup', this._interceptCtrlUp, { passive: true, capture: true });
+        }
+    }
+
+    // ── Pointer bookkeeping ──────────────────────────────────────
+
+    _addPointer(event) {
+        this._pointers.push(event.pointerId);
+    }
+
+    _removePointer(event) {
+        delete this._pointerPositions[event.pointerId];
+        const idx = this._pointers.indexOf(event.pointerId);
+        if (idx !== -1) this._pointers.splice(idx, 1);
+    }
+
+    _trackPointer(event) {
+        let pos = this._pointerPositions[event.pointerId];
+        if (!pos) {
+            pos = new Vector2();
+            this._pointerPositions[event.pointerId] = pos;
+        }
+        pos.set(event.pageX, event.pageY);
+    }
+
+    _getSecondPointerPosition(event) {
+        const id = event.pointerId === this._pointers[0] ? this._pointers[1] : this._pointers[0];
+        return this._pointerPositions[id];
+    }
+
+    _onContextMenu(event) {
+        if (this.enabled) event.preventDefault();
+    }
+}
+
+export { PrismOrbitControls };
