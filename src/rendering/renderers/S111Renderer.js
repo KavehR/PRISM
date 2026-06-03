@@ -304,7 +304,7 @@ export class S111Renderer {
             layer.smoke?.setVisible(v);
             layer.particles?.setVisible(false);
         } else {
-            if (hasArrows) layer.mesh.visible = v;
+            if (hasArrows) layer.mesh.visible = v && this._showArrows;
             layer.particles?.setVisible(false);
             layer.smoke?.setVisible(false);
         }
