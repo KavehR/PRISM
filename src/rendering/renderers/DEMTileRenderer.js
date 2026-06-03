@@ -865,18 +865,25 @@ export class DEMTileRenderer extends BaseRenderer {
      */
     _createPlaneMesh() {
         if (this._planeGeometries) {
-            // Tiled: wrap sub-meshes in a Group
+            // Tiled: wrap sub-meshes in a Group.
+            // Group renderOrder stays at 0 so children inherit groupOrder=0
+            // (same tier as volumes/vectors). Child renderOrder=1 ensures
+            // DEM tiles render before the depth-clear sentinel (renderOrder=2)
+            // and all other layers (renderOrder=100+).
             const group = new THREE.Group();
             group.name = 'dem-plane';
             for (const subGeo of this._planeGeometries) {
                 const m = new THREE.Mesh(subGeo, this.planeMaterial);
                 m.frustumCulled = false;
+                m.renderOrder = 1;
                 group.add(m);
             }
             return group;
         }
         // Single plane
-        return new THREE.Mesh(this.planeGeometry, this.planeMaterial);
+        const m = new THREE.Mesh(this.planeGeometry, this.planeMaterial);
+        m.renderOrder = 1;
+        return m;
     }
 
     /**
@@ -959,7 +966,7 @@ export class DEMTileRenderer extends BaseRenderer {
             fragmentShader: this._getFragmentShader(),
             side: THREE.DoubleSide,
             transparent: true,
-            depthWrite: true,
+            depthWrite: true, // tiles must depth-test against each other at oblique angles
         });
 
         this.trackDisposable(this.planeMaterial);
@@ -1040,7 +1047,7 @@ export class DEMTileRenderer extends BaseRenderer {
             fragmentShader: this._getAtlasFragmentShader(),
             side: THREE.DoubleSide,
             transparent: true,
-            depthWrite: true,
+            depthWrite: true, // tiles must depth-test against each other at oblique angles
         });
         this.trackDisposable(this._atlasMaterial);
     }
@@ -1324,7 +1331,7 @@ export class DEMTileRenderer extends BaseRenderer {
             fragmentShader: this._getSphericalFragmentShader(),
             side: THREE.DoubleSide,
             transparent: true,
-            depthWrite: true,
+            depthWrite: true, // tiles must depth-test against each other at oblique angles
         });
         this.trackDisposable(this.sphereMaterial);
     }

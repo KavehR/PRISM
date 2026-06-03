@@ -139,6 +139,21 @@ export function createScene(APP, containerId = 'canvas-container', opts = {}) {
     dirLight.position.set(...cfg.dirLightPosition);
     APP.scene.add(dirLight);
 
+    // ── Depth-clear sentinel ────────────────────────────────────────
+    // DEM tiles use depthWrite:true (renderOrder=1) so displaced tiles
+    // depth-sort correctly against each other at oblique camera angles.
+    // This sentinel clears the depth buffer AFTER DEM renders (renderOrder=2)
+    // so all subsequent layers (volumes, vectors, particles at 100+) are
+    // never occluded by DEM depth.
+    const depthClearMat = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, transparent: true });
+    const depthClearMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.001, 0.001), depthClearMat);
+    depthClearMesh.frustumCulled = false;
+    depthClearMesh.renderOrder = 2;
+    depthClearMesh.onBeforeRender = function (renderer) {
+        renderer.clearDepth();
+    };
+    APP.scene.add(depthClearMesh);
+
     // ── Grid ─────────────────────────────────────────────────────────
     // Renders on top of all scene content (DEM, volume, coastlines) so
     // the reference grid is always visible as a spatial anchor.

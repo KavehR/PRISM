@@ -5085,9 +5085,15 @@
                     idToRoot[APP.s104DatasetId] = { _s104: true };
                 }
 
-                // Top of tree = highest renderOrder (drawn on top)
+                // Top of tree = highest renderOrder (drawn on top).
+                // DEM layers are SKIPPED — their child meshes have fixed
+                // renderOrder=1 (set in _createPlaneMesh) so they always
+                // render before the depth-clear sentinel (renderOrder=2)
+                // and all other layers. The DEM Group's renderOrder must
+                // stay at 0 so children inherit groupOrder=0.
                 const total = orderedIds.length;
                 orderedIds.forEach((id, i) => {
+                    if (id === projectManager.gebcoDatasetId || id === projectManager.vggDatasetId) return;
                     const order = (total - i) * 100; // top=N*100, bottom=100
                     const root = idToRoot[id];
                     if (!root) return;

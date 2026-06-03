@@ -281,7 +281,8 @@ export class LayerSync {
         }
         dem.planeMesh.position.set(posX, yPos, posZ);
 
-        // Viewport clipping
+        // Viewport clipping — clips DEM overflow beyond the data viewport
+        // (removes the light-blue undisplaced bands beyond ±90° latitude).
         if (typeof dem.setViewportClipping === 'function') {
             dem.setViewportClipping(true, -volumeScaleX / 2, volumeScaleX / 2, -volumeScaleZ / 2, volumeScaleZ / 2);
         }
