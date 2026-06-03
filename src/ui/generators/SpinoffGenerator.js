@@ -223,6 +223,7 @@ export class SpinoffGenerator {
         const modulePaths = [
             `${P}app/ViewportManager.js`,
             `${P}app/SceneFactory.js`,
+            `${P}app/PrismOrbitControls.js`,
             `${P}app/ClippingManager.js`,
             `${P}app/GradientManager.js`,
             `${P}app/CornerLabels.js`,
