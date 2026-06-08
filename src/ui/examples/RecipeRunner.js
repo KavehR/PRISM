@@ -167,6 +167,8 @@ async function dispatchStep(APP, step) {
             return cameraSetOrtho(APP, step);
         case 'remote.restore':
             return remoteRestore(APP, step);
+        case 'import.restore':
+            return importRestore(APP, step);
         case 'loading.show':
             return loadingShow(APP, step);
         case 'loading.hide':
@@ -491,6 +493,41 @@ async function remoteRestore(APP, step) {
     // No embedded data — log that re-streaming is needed.
     // Full re-stream via RemoteDataPanel is a Phase 2 concern.
     log.info(`Remote dataset "${step.name}" saved as query-only — re-stream needed`);
+}
+
+// ────────────────────────────────────────────────────────────────────
+// import.restore — restore user-imported dataset from embedded assets
+// ────────────────────────────────────────────────────────────────────
+
+function importRestore(APP, step) {
+    // Find the dataset in the manifest's datasets[] (deserialized during load).
+    // User imports are in the datasets array with their full metadata — they
+    // just need their binary data re-attached from ZIP assets.
+    const pm = APP.projectManager;
+    const ds = pm ? pm.getAllDatasets().find((d) => d.name === step.name || d.id === step.datasetId) : null;
+    if (!ds) {
+        log.warn(`import.restore: dataset "${step.name}" not found — may need re-import`);
+        return;
+    }
+
+    if (step._assetFrameData) {
+        ds._streamedFrames = step._assetFrameData
+            .filter((f) => f.data)
+            .map((f) => ({
+                planarArray: f.data,
+                planarTexture: null,
+                timeMs: f.timeMs,
+            }));
+        ds._streamedTimeRange = step.timeRange || null;
+        ds._isLoaded = true;
+        log.info(`Restored imported dataset "${step.name}" (${ds._streamedFrames.length} frames)`);
+    } else if (step._assetData) {
+        ds._volumeData = step._assetData;
+        ds._isLoaded = true;
+        log.info(`Restored imported dataset "${step.name}" (${ds._volumeData.length} samples)`);
+    } else {
+        log.warn(`import.restore: no embedded data for "${step.name}" — re-import needed`);
+    }
 }
 
 // ────────────────────────────────────────────────────────────────────

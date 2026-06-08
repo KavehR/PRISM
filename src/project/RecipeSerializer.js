@@ -138,47 +138,42 @@ export function serializeRecipes(projectManager, options = {}) {
     for (const ds of datasets) {
         if (!ds.dataMetadata?.remoteQuery) continue;
         const q = ds.dataMetadata.remoteQuery;
-        recipes.push({
+        const step = {
             step: 'remote.restore',
             datasetId: ds.id,
             name: ds.name,
             query: q,
             embed: options.portable === true,
-        });
+        };
+        recipes.push(step);
 
         // In portable mode, embed binary data as assets
-        if (options.portable && ds._streamedFrames?.length > 0) {
-            for (let i = 0; i < ds._streamedFrames.length; i++) {
-                const frame = ds._streamedFrames[i];
-                if (frame.planarArray) {
-                    const { assetKey: ak } = _addAsset(assetEntries, ds.id, `frame${i}`, frame.planarArray);
-                    // Mark the recipe step with asset references
-                    if (!recipes[recipes.length - 1].assetFrames) {
-                        recipes[recipes.length - 1].assetFrames = [];
-                    }
-                    recipes[recipes.length - 1].assetFrames.push({
-                        key: ak,
-                        timeMs: frame.timeMs,
-                    });
-                }
-            }
-            if (ds._streamedTimeRange) {
-                recipes[recipes.length - 1].timeRange = {
-                    min: ds._streamedTimeRange.min,
-                    max: ds._streamedTimeRange.max,
-                };
-            }
-        } else if (options.portable && ds._volumeData) {
-            const { assetKey: ak } = _addAsset(assetEntries, ds.id, 'data', ds._volumeData);
-            recipes[recipes.length - 1].assetKey = ak;
+        if (options.portable) {
+            _embedDatasetBinary(ds, step, assetEntries);
         }
     }
 
-    // Pass 3: visibility overrides
+    // Pass 3: user import embedding (ALWAYS — original file may be gone)
+    for (const ds of datasets) {
+        if (ds.dataMetadata?.remoteQuery) continue; // handled above
+        if (resolveBundleKey(ds)) continue; // bundle data on disk
+
+        const hasBinary = ds._volumeData || ds._streamedFrames?.length > 0;
+        if (!hasBinary) continue;
+
+        const step = {
+            step: 'import.restore',
+            datasetId: ds.id,
+            name: ds.name,
+            dataSpec: ds.dataSpec,
+        };
+        recipes.push(step);
+        _embedDatasetBinary(ds, step, assetEntries);
+    }
+
+    // Pass 4: visibility overrides
     for (const ds of datasets) {
         const visible = ds.visualization?.visible !== false;
-        // Emit visibility step for every dataset so load reproduces exact state.
-        // RecipeRunner's dataset.setVisibility is a no-op if dataset not found.
         recipes.push({
             step: 'dataset.setVisibility',
             name: ds.name,
@@ -201,15 +196,16 @@ export function estimateSize(projectManager, portable) {
 
     for (const ds of datasets) {
         bytes += 512; // per-dataset metadata overhead
+        const hasBinary = ds._volumeData || ds._streamedFrames?.length > 0;
 
-        if (portable && ds.dataMetadata?.remoteQuery) {
-            if (ds._streamedFrames?.length > 0) {
-                for (const f of ds._streamedFrames) {
-                    if (f.planarArray) bytes += f.planarArray.byteLength;
-                }
-            } else if (ds._volumeData) {
-                bytes += ds._volumeData.byteLength;
-            }
+        // Remote data: only in portable mode
+        if (portable && ds.dataMetadata?.remoteQuery && hasBinary) {
+            bytes += _datasetBinarySize(ds);
+        }
+
+        // User imports: always embedded
+        if (!ds.dataMetadata?.remoteQuery && !resolveBundleKey(ds) && hasBinary) {
+            bytes += _datasetBinarySize(ds);
         }
     }
 
@@ -221,10 +217,48 @@ export function estimateSize(projectManager, portable) {
     };
 }
 
+function _datasetBinarySize(ds) {
+    let size = 0;
+    if (ds._streamedFrames?.length > 0) {
+        for (const f of ds._streamedFrames) {
+            if (f.planarArray) size += f.planarArray.byteLength;
+        }
+    } else if (ds._volumeData) {
+        size += ds._volumeData.byteLength;
+    }
+    return size;
+}
+
 function _formatBytes(bytes) {
     if (bytes < 1024) return `${bytes} B`;
     if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
     return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+/**
+ * Embed a dataset's binary data (Float32 volume or streamed frames)
+ * into asset entries and annotate the recipe step with references.
+ */
+function _embedDatasetBinary(ds, step, assetEntries) {
+    if (ds._streamedFrames?.length > 0) {
+        step.assetFrames = [];
+        for (let i = 0; i < ds._streamedFrames.length; i++) {
+            const frame = ds._streamedFrames[i];
+            if (frame.planarArray) {
+                const { assetKey: ak } = _addAsset(assetEntries, ds.id, `frame${i}`, frame.planarArray);
+                step.assetFrames.push({ key: ak, timeMs: frame.timeMs });
+            }
+        }
+        if (ds._streamedTimeRange) {
+            step.timeRange = {
+                min: ds._streamedTimeRange.min,
+                max: ds._streamedTimeRange.max,
+            };
+        }
+    } else if (ds._volumeData) {
+        const { assetKey: ak } = _addAsset(assetEntries, ds.id, 'data', ds._volumeData);
+        step.assetKey = ak;
+    }
 }
 
 function _addAsset(entries, datasetId, suffix, float32Array) {
@@ -233,4 +267,78 @@ function _addAsset(entries, datasetId, suffix, float32Array) {
     const data = new Uint8Array(float32Array.buffer, float32Array.byteOffset, float32Array.byteLength);
     entries.push({ key, data });
     return { assetKey: key };
+}
+
+/**
+ * Reconcile saved visualization state onto recipe-created datasets.
+ * Recipes create datasets with defaults; this applies the saved overrides.
+ * Called after recipe replay completes.
+ * @param {import('./ProjectManager.js').ProjectManager} projectManager
+ * @param {Array<Object>} savedDatasets — datasets[] from manifest
+ */
+export function reconcileVizState(projectManager, savedDatasets) {
+    if (!savedDatasets?.length) return;
+
+    // Build name→saved lookup (recipes create new IDs, so match by name)
+    const byName = new Map();
+    const byId = new Map();
+    for (const sd of savedDatasets) {
+        if (sd.name) byName.set(sd.name, sd);
+        if (sd.id) byId.set(sd.id, sd);
+    }
+
+    for (const ds of projectManager.getAllDatasets()) {
+        const saved = byId.get(ds.id) || byName.get(ds.name);
+        if (!saved) continue;
+
+        // Visualization overrides (opacity, renderMode, threshold, etc.)
+        if (saved.visualization) {
+            // Don't overwrite visibility — recipes handle that
+            const { visible: _v, ...vizOverrides } = saved.visualization;
+            Object.assign(ds.visualization, vizOverrides);
+        }
+
+        // Gradient CSS (volume datasets)
+        if (saved.gradientCss) {
+            ds._gradientStopsCss = saved.gradientCss;
+        }
+
+        // Clipping state
+        if (saved.clipping) {
+            ds.clipping = {
+                geo: { ...ds.clipping.geo, ...saved.clipping.geo },
+                depth: { ...ds.clipping.depth, ...saved.clipping.depth },
+                allSync: saved.clipping.allSync !== false,
+            };
+        }
+
+        // Lasso clipping
+        if (saved.lassoClipping) {
+            ds.lassoClipping = { ...saved.lassoClipping };
+        }
+
+        // DEM tile metadata (gradient stops, shading settings)
+        if (saved.tileMetadata) {
+            Object.assign(ds.tileMetadata, saved.tileMetadata);
+        }
+
+        // IHO metadata (gradient stops, layer state)
+        if (saved.s111Metadata) Object.assign(ds.s111Metadata, saved.s111Metadata);
+        if (saved.s102Metadata) Object.assign(ds.s102Metadata, saved.s102Metadata);
+        if (saved.s104Metadata) Object.assign(ds.s104Metadata, saved.s104Metadata);
+
+        // TS metadata
+        if (saved.tsMetadata) Object.assign(ds.tsMetadata, saved.tsMetadata);
+
+        // OGC metadata
+        if (saved.wmsMetadata) Object.assign(ds.wmsMetadata, saved.wmsMetadata);
+        if (saved.wfsMetadata) Object.assign(ds.wfsMetadata, saved.wfsMetadata);
+        if (saved.wcsMetadata) Object.assign(ds.wcsMetadata, saved.wcsMetadata);
+        if (saved.sosMetadata) Object.assign(ds.sosMetadata, saved.sosMetadata);
+
+        // Tracking metadata (individual colors, hierarchy)
+        if (saved.trackingMetadata) {
+            Object.assign(ds.trackingMetadata, saved.trackingMetadata);
+        }
+    }
 }

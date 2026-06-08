@@ -337,7 +337,7 @@
         import { OutlinerPanel } from './src/ui/panels/OutlinerPanel.js';
         import { RemoteDataPanel, RemoteDataEvents } from './src/ui/panels/RemoteDataPanel.js';
         import { loadExampleFile, runExample } from './src/ui/examples/RecipeRunner.js';
-        import { estimateSize } from './src/project/RecipeSerializer.js';
+        import { estimateSize, reconcileVizState } from './src/project/RecipeSerializer.js';
         import { ERDDAPStreamLoader } from './src/data/loaders/ERDDAPStreamLoader.js';
         import { SpinoffPanel } from './src/ui/panels/SpinoffPanel.js';
         import { DataImportPanel } from './src/ui/panels/DataImportPanel.js';
@@ -3512,8 +3512,11 @@
                         if (Array.isArray(data?.recipes) && data.recipes.length > 0) {
                             await runExample(APP, data);
                         }
-                        // v2 post-recipe: apply view + extensions after recipes
-                        // have created all datasets
+                        // v2 post-recipe: reconcile saved viz state onto
+                        // recipe-created datasets, then apply view + extensions
+                        if (data?.datasets) {
+                            reconcileVizState(projectManager, data.datasets);
+                        }
                         if (data?._pendingView) {
                             projectManager.view = {
                                 ...projectManager.view,

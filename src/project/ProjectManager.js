@@ -439,7 +439,7 @@ class ProjectManager {
         // so downstream hydration can pick them up.
         if (manifest.recipes && assets) {
             for (const step of manifest.recipes) {
-                if (step.step === 'remote.restore') {
+                if (step.step === 'remote.restore' || step.step === 'import.restore') {
                     if (step.assetKey && assets[step.assetKey]) {
                         step._assetData = bytesToFloat32(assets[step.assetKey]);
                     }
@@ -455,11 +455,11 @@ class ProjectManager {
 
         this.newProject();
 
-        // For v2 files, datasets array is metadata-only (no embedded binary).
-        // Recipes handle data loading. Deserialize metadata first so dataset
-        // records exist before recipes run.
-        if (manifest.datasets?.length > 0 && !manifest.recipes?.length) {
-            // Fallback: v2 file without recipes — treat like v1
+        // For v2 files with recipes: pre-deserialize the datasets array
+        // so import.restore steps can find their datasets. For bundle
+        // datasets, recipes will recreate them (duplicates are harmless —
+        // bundle loaders are idempotent). Without recipes, treat like v1.
+        if (manifest.datasets?.length > 0) {
             await this.deserialize(manifest);
         }
 
