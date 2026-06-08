@@ -28,7 +28,7 @@ export class PrismDialog {
      *   useful for showing the failing query URL alongside the HTML body).
      * @returns {Promise<any>} Resolves with the clicked button's value (ESC → null)
      */
-    static show({ title, message, buttons, variant, details, detailsHTML }) {
+    static show({ title, message, buttons, variant, details, detailsHTML, rawHtml }) {
         return new Promise((resolve) => {
             // Overlay
             const overlay = document.createElement('div');
@@ -47,7 +47,11 @@ export class PrismDialog {
             // Message
             const msgEl = document.createElement('div');
             msgEl.className = 'prism-dialog-message';
-            msgEl.textContent = message;
+            if (rawHtml) {
+                msgEl.innerHTML = message;
+            } else {
+                msgEl.textContent = message;
+            }
             box.appendChild(msgEl);
 
             // Optional HTML details block (e.g., ERDDAP error page) — rendered

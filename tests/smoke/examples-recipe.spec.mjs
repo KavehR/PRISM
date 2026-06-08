@@ -120,6 +120,8 @@ test('Examples: bundleLoaders surface + vggDem idempotent', async ({ page }) => 
         'maloSqualus',
         'medsea',
         'medseaCurrents',
+        'medseaCurrents3mo',
+        'medseaCurrentsHiRes',
         'medseaDaily',
         'medseaDailySalinity',
         'nasaBlueMarble',

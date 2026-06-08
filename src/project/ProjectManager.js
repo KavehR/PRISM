@@ -10,6 +10,8 @@ import { eventBus } from '../utils/EventBus.js';
 import { Dataset, DataSpec } from './Dataset.js';
 import { DatasetHistoryManager } from './DatasetHistoryManager.js';
 import { createLogger } from '../utils/Logger.js';
+import { isZipFile, createZip, readZip, bytesToFloat32 } from './ZipContainer.js';
+import { serializeRecipes } from './RecipeSerializer.js';
 
 const log = createLogger('ProjectManager');
 
@@ -28,9 +30,15 @@ export const ProjectEvents = {
 /**
  * Project file version & format
  */
-const PROJECT_VERSION = '1.0.0';
+const PROJECT_VERSION_V1 = '1.0.0';
+const PROJECT_VERSION_V2 = '2.0.0';
 const PRISM_VERSION = '1.0.0';
-const PROJECT_FORMAT = 'prism-project/v1';
+const PROJECT_FORMAT_V1 = 'prism-project/v1';
+const PROJECT_FORMAT_V2 = 'prism-project/v2';
+
+// Keep backward compat aliases
+const PROJECT_VERSION = PROJECT_VERSION_V1;
+const PROJECT_FORMAT = PROJECT_FORMAT_V1;
 
 /**
  * ProjectManager - Singleton managing project state
@@ -327,27 +335,61 @@ class ProjectManager {
     }
 
     /**
-     * Save project to a file (triggers download in browser).
+     * Save project as a .prism v2 ZIP file (triggers download).
      * @param {string} fileName - File name (without extension)
      * @param {Object} [options]
-     * @param {boolean} [options.embedRemoteData=false] - If true, base64-encode
-     *   binary payloads from remote-origin datasets into the file so they can
-     *   be restored without re-streaming. When false (default), only the
-     *   `remoteQuery` is saved and data must be re-streamed on open.
+     * @param {boolean} [options.portable=false] - Portable embeds remote
+     *   data binary in assets/; Lightweight stores queries only.
      * @returns {Promise<void>}
      */
     async saveProject(fileName = null, options = {}) {
         const saveName = fileName || this.metadata.name || 'project';
-
-        // Update modification time
         this.metadata.modified = new Date().toISOString();
 
-        // Serialize project (pass embed flag down to Dataset.serialize)
-        const projectData = this.serialize(options);
-        const json = JSON.stringify(projectData, null, 2);
+        // Build recipes + collect binary assets
+        const { recipes, assetEntries } = serializeRecipes(this, {
+            portable: options.portable === true,
+        });
+
+        // Capture live camera/projection state
+        const liveView = typeof this._onSerializeView === 'function' ? this._onSerializeView() : null;
+        const viewToSave = liveView ? { ...this.view, ...liveView } : { ...this.view };
+
+        // Collect extension state
+        const extensions = {};
+        for (const [key, ext] of this._extensions) {
+            if (typeof ext.serialize === 'function') {
+                try {
+                    const value = ext.serialize();
+                    if (value !== undefined) extensions[key] = value;
+                } catch (e) {
+                    log.warn(`Extension ${key} serialize failed:`, e.message);
+                }
+            }
+        }
+
+        // Build manifest
+        const manifest = {
+            format: PROJECT_FORMAT_V2,
+            version: PROJECT_VERSION_V2,
+            prismVersion: PRISM_VERSION,
+            metadata: { ...this.metadata },
+            recipes,
+            datasets: this.getAllDatasets().map((ds) => ds.serialize()),
+            view: viewToSave,
+            activeDatasetId: this.activeDatasetId,
+        };
+        if (Object.keys(extensions).length > 0) manifest.extensions = extensions;
+
+        // Build ZIP with assets
+        const assetMap = {};
+        for (const { key, data } of assetEntries) {
+            assetMap[key] = data;
+        }
+        const zipBytes = createZip(manifest, assetMap);
 
         // Trigger download
-        const blob = new Blob([json], { type: 'application/json' });
+        const blob = new Blob([zipBytes], { type: 'application/zip' });
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
@@ -359,70 +401,118 @@ class ProjectManager {
 
         this.filePath = a.download;
         this.isDirty = false;
-
-        log.info(`Project saved: ${a.download}`);
+        log.info(`Project saved (v2 ZIP): ${a.download} (${(zipBytes.length / 1024).toFixed(1)} KB)`);
     }
 
     /**
-     * Load project from a file. Accepts both `prism-project/v1` and
-     * legacy `prism-example/v1` files (unified format since S9).
-     * @param {File|{name: string, text: () => Promise<string>}} file
-     * @returns {Promise<{recipes?: Array}>} Parsed data (caller can run recipes)
+     * Load project from a file. Detects format automatically:
+     *   - ZIP (PK magic) → prism-project/v2 with manifest.json + assets
+     *   - JSON text       → prism-project/v1 or prism-example/v1
+     * @param {File} file
+     * @returns {Promise<{recipes?: Array, assets?: Object}>} Parsed data
      */
     async loadProject(file) {
         log.info(`Loading project: ${file.name}`);
 
-        return new Promise((resolve, reject) => {
-            const reader = new FileReader();
+        const arrayBuffer = await file.arrayBuffer();
+        const bytes = new Uint8Array(arrayBuffer);
 
-            reader.onload = async (e) => {
-                try {
-                    const data = JSON.parse(e.target.result);
+        if (isZipFile(bytes)) {
+            return this._loadProjectV2(file.name, bytes);
+        }
+        return this._loadProjectV1(file.name, arrayBuffer);
+    }
 
-                    // Accept prism-project/v1, prism-example/v1, or legacy
-                    // (no format field) files that have a datasets array.
-                    const fmt = data.format;
-                    if (fmt && fmt !== PROJECT_FORMAT && fmt !== 'prism-example/v1') {
-                        throw new Error(`Unsupported project format: ${fmt}`);
+    /**
+     * Load a v2 ZIP project file.
+     * @private
+     */
+    async _loadProjectV2(fileName, zipBytes) {
+        const { manifest, assets } = readZip(zipBytes);
+
+        const fmt = manifest.format;
+        if (fmt && fmt !== PROJECT_FORMAT_V2 && fmt !== PROJECT_FORMAT_V1 && fmt !== 'prism-example/v1') {
+            throw new Error(`Unsupported project format: ${fmt}`);
+        }
+
+        // Restore embedded binary assets into the manifest's recipe steps
+        // so downstream hydration can pick them up.
+        if (manifest.recipes && assets) {
+            for (const step of manifest.recipes) {
+                if (step.step === 'remote.restore') {
+                    if (step.assetKey && assets[step.assetKey]) {
+                        step._assetData = bytesToFloat32(assets[step.assetKey]);
                     }
-                    if (!Array.isArray(data.datasets)) {
-                        throw new Error('Invalid project file: missing datasets array');
+                    if (step.assetFrames) {
+                        step._assetFrameData = step.assetFrames.map((af) => ({
+                            data: assets[af.key] ? bytesToFloat32(assets[af.key]) : null,
+                            timeMs: af.timeMs,
+                        }));
                     }
-
-                    // Clear current project
-                    this.newProject();
-
-                    // Deserialize datasets, view, extensions
-                    await this.deserialize(data);
-
-                    this.filePath = file.name;
-                    this.isDirty = false;
-
-                    if (data.metadata?.name) {
-                        this.metadata.name = data.metadata.name;
-                    }
-
-                    log.info(`Project loaded: ${file.name}`);
-                    eventBus.emit(ProjectEvents.PROJECT_LOADED, {
-                        filePath: file.name,
-                        project: this,
-                    });
-
-                    // Return parsed data so caller can run recipes if present
-                    resolve(data);
-                } catch (error) {
-                    log.error('Failed to load project:', error);
-                    reject(error);
                 }
-            };
+            }
+        }
 
-            reader.onerror = () => {
-                log.error('File read error:', reader.error);
-                reject(reader.error);
-            };
+        this.newProject();
 
-            reader.readAsText(file);
+        // For v2 files, datasets array is metadata-only (no embedded binary).
+        // Recipes handle data loading. Deserialize metadata first so dataset
+        // records exist before recipes run.
+        if (manifest.datasets?.length > 0 && !manifest.recipes?.length) {
+            // Fallback: v2 file without recipes — treat like v1
+            await this.deserialize(manifest);
+        }
+
+        this.filePath = fileName;
+        this.isDirty = false;
+        if (manifest.metadata?.name) this.metadata.name = manifest.metadata.name;
+        if (manifest.metadata) {
+            this.metadata = { ...this.metadata, ...manifest.metadata };
+        }
+
+        // Store view/extensions for post-recipe application
+        manifest._pendingView = manifest.view;
+        manifest._pendingExtensions = manifest.extensions;
+
+        log.info(`Project loaded (v2 ZIP): ${fileName}`);
+        eventBus.emit(ProjectEvents.PROJECT_LOADED, {
+            filePath: fileName,
+            project: this,
         });
+
+        return manifest;
+    }
+
+    /**
+     * Load a v1 JSON project file (backward compat).
+     * @private
+     */
+    async _loadProjectV1(fileName, arrayBuffer) {
+        const text = new TextDecoder().decode(arrayBuffer);
+        const data = JSON.parse(text);
+
+        const fmt = data.format;
+        if (fmt && fmt !== PROJECT_FORMAT_V1 && fmt !== 'prism-example/v1') {
+            throw new Error(`Unsupported project format: ${fmt}`);
+        }
+        if (!Array.isArray(data.datasets)) {
+            throw new Error('Invalid project file: missing datasets array');
+        }
+
+        this.newProject();
+        await this.deserialize(data);
+
+        this.filePath = fileName;
+        this.isDirty = false;
+        if (data.metadata?.name) this.metadata.name = data.metadata.name;
+
+        log.info(`Project loaded (v1 JSON): ${fileName}`);
+        eventBus.emit(ProjectEvents.PROJECT_LOADED, {
+            filePath: fileName,
+            project: this,
+        });
+
+        return data;
     }
 
     /**
@@ -434,64 +524,49 @@ class ProjectManager {
     async mergeProject(file) {
         log.info(`Merging project: ${file.name}`);
 
-        return new Promise((resolve, reject) => {
-            const reader = new FileReader();
+        const arrayBuffer = await file.arrayBuffer();
+        const bytes = new Uint8Array(arrayBuffer);
 
-            reader.onload = async (e) => {
+        let data;
+        if (isZipFile(bytes)) {
+            const { manifest } = readZip(bytes);
+            data = manifest;
+        } else {
+            data = JSON.parse(new TextDecoder().decode(arrayBuffer));
+        }
+
+        if (data.format === 'prism-example/v1') {
+            throw new Error('This is an example file, not a project file. Use the Examples menu to load examples.');
+        }
+        if (data.format && data.format !== PROJECT_FORMAT_V1 && data.format !== PROJECT_FORMAT_V2) {
+            throw new Error(`Unsupported project format: ${data.format}`);
+        }
+        if (!data.datasets || !Array.isArray(data.datasets)) {
+            throw new Error('Invalid project file: missing datasets array');
+        }
+
+        let merged = 0;
+        for (const dsData of data.datasets) {
+            if (this.datasets.has(dsData.id)) {
+                log.info(`Skipping duplicate dataset: ${dsData.name || dsData.id}`);
+                continue;
+            }
+            const dataset = Dataset.deserialize(dsData);
+            this.addDataset(dataset);
+
+            if (this._onLoadDataset) {
                 try {
-                    const data = JSON.parse(e.target.result);
-
-                    // Reject example files
-                    if (data.format === 'prism-example/v1') {
-                        throw new Error(
-                            'This is an example file, not a project file. ' + 'Use the Examples menu to load examples.'
-                        );
-                    }
-
-                    // Validate
-                    if (data.format && data.format !== PROJECT_FORMAT) {
-                        throw new Error(`Unsupported project format: ${data.format}`);
-                    }
-                    if (!data.datasets || !Array.isArray(data.datasets)) {
-                        throw new Error('Invalid project file: missing datasets array');
-                    }
-
-                    let merged = 0;
-                    for (const dsData of data.datasets) {
-                        // Skip datasets whose ID already exists
-                        if (this.datasets.has(dsData.id)) {
-                            log.info(`Skipping duplicate dataset: ${dsData.name || dsData.id}`);
-                            continue;
-                        }
-                        const dataset = Dataset.deserialize(dsData);
-                        this.addDataset(dataset);
-
-                        if (this._onLoadDataset) {
-                            try {
-                                await this._onLoadDataset(dataset);
-                            } catch (error) {
-                                log.error(`Failed to hydrate merged dataset: ${dataset.name}`, error);
-                            }
-                        }
-                        merged++;
-                    }
-
-                    this._markDirty();
-                    log.info(`Merged ${merged} dataset(s) from ${file.name}`);
-                    resolve({ merged });
+                    await this._onLoadDataset(dataset);
                 } catch (error) {
-                    log.error('Failed to merge project:', error);
-                    reject(error);
+                    log.error(`Failed to hydrate merged dataset: ${dataset.name}`, error);
                 }
-            };
+            }
+            merged++;
+        }
 
-            reader.onerror = () => {
-                log.error('File read error:', reader.error);
-                reject(reader.error);
-            };
-
-            reader.readAsText(file);
-        });
+        this._markDirty();
+        log.info(`Merged ${merged} dataset(s) from ${file.name}`);
+        return { merged };
     }
 
     /**
@@ -693,5 +768,5 @@ export const projectManager = new ProjectManager();
 // Re-export DataSpec for convenience
 export { DataSpec } from './Dataset.js';
 
-// Export format constant for external validation
-export { PROJECT_FORMAT };
+// Export format constants for external validation
+export { PROJECT_FORMAT, PROJECT_FORMAT_V2 };

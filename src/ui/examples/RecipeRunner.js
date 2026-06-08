@@ -77,9 +77,9 @@ export async function loadExampleFile(key) {
     } catch (e) {
         throw new Error(`Example file is not valid JSON: ${url} (${e.message})`);
     }
-    // Accept both prism-project/v1 and legacy prism-example/v1
+    // Accept prism-project/v1, prism-project/v2, and legacy prism-example/v1
     const fmt = data.format;
-    if (fmt && fmt !== 'prism-project/v1' && fmt !== EXAMPLE_FORMAT) {
+    if (fmt && fmt !== 'prism-project/v1' && fmt !== 'prism-project/v2' && fmt !== EXAMPLE_FORMAT) {
         throw new Error(`Unsupported .prism format: ${url} (format=${fmt})`);
     }
     return data;
@@ -165,6 +165,8 @@ async function dispatchStep(APP, step) {
             return cameraAnimate(APP, step);
         case 'camera.setOrtho':
             return cameraSetOrtho(APP, step);
+        case 'remote.restore':
+            return remoteRestore(APP, step);
         case 'loading.show':
             return loadingShow(APP, step);
         case 'loading.hide':
@@ -452,6 +454,43 @@ async function bundleStep(APP, name) {
         throw new Error(`APP.bundleLoaders.${name} not registered`);
     }
     await loader();
+}
+
+// ────────────────────────────────────────────────────────────────────
+// remote.restore — re-stream or restore embedded remote dataset
+// ────────────────────────────────────────────────────────────────────
+
+async function remoteRestore(APP, step) {
+    // If embedded binary data was unpacked from ZIP assets, restore it
+    // directly into a dataset without re-streaming.
+    if (step._assetData || step._assetFrameData) {
+        log.info(`Restoring embedded remote dataset: ${step.name}`);
+        // The dataset was already created by the datasets[] array in the
+        // manifest. Just attach the binary data to it.
+        const pm = APP.projectManager;
+        const ds = pm ? pm.getAllDatasets().find((d) => d.name === step.name || d.id === step.datasetId) : null;
+        if (ds) {
+            if (step._assetFrameData) {
+                ds._streamedFrames = step._assetFrameData
+                    .filter((f) => f.data)
+                    .map((f) => ({
+                        planarArray: f.data,
+                        planarTexture: null,
+                        timeMs: f.timeMs,
+                    }));
+                ds._streamedTimeRange = step.timeRange || null;
+                ds._isLoaded = true;
+            } else if (step._assetData) {
+                ds._volumeData = step._assetData;
+                ds._isLoaded = true;
+            }
+        }
+        return;
+    }
+
+    // No embedded data — log that re-streaming is needed.
+    // Full re-stream via RemoteDataPanel is a Phase 2 concern.
+    log.info(`Remote dataset "${step.name}" saved as query-only — re-stream needed`);
 }
 
 // ────────────────────────────────────────────────────────────────────

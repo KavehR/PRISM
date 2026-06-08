@@ -220,6 +220,7 @@
             "three": "./libs/three.js-master/build/three.module.min.js",
             "three/addons/": "./libs/three.js-master/examples/jsm/",
             "xlsx": "./node_modules/xlsx/xlsx.mjs",
+            "fflate": "./node_modules/fflate/esm/browser.js",
             "./src/ui/components/ControlPanel.js":        "./src/ui/components/ControlPanel.js?v=11",
             "./src/ui/components/PerformanceMonitor.js":  "./src/ui/components/PerformanceMonitor.js?v=7",
             "./src/rendering/renderers/VolumeRenderer.js":"./src/rendering/renderers/VolumeRenderer.js?v=21",
@@ -241,7 +242,7 @@
             "./src/app/SceneFactory.js":                    "./src/app/SceneFactory.js?v=9",
             "./src/app/PrismOrbitControls.js":              "./src/app/PrismOrbitControls.js?v=9",
             "./src/app/ClippingManager.js":                 "./src/app/ClippingManager.js?v=11",
-            "./src/ui/components/PrismDialog.js":           "./src/ui/components/PrismDialog.js?v=3",
+            "./src/ui/components/PrismDialog.js":           "./src/ui/components/PrismDialog.js?v=4",
             "./src/app/GradientManager.js":                 "./src/app/GradientManager.js?v=9",
             "./src/app/IHOHelpers.js":                      "./src/app/IHOHelpers.js?v=1",
             "./src/app/IHOSurfaceManager.js":               "./src/app/IHOSurfaceManager.js?v=1",
@@ -336,6 +337,7 @@
         import { OutlinerPanel } from './src/ui/panels/OutlinerPanel.js';
         import { RemoteDataPanel, RemoteDataEvents } from './src/ui/panels/RemoteDataPanel.js';
         import { loadExampleFile, runExample } from './src/ui/examples/RecipeRunner.js';
+        import { estimateSize } from './src/project/RecipeSerializer.js';
         import { ERDDAPStreamLoader } from './src/data/loaders/ERDDAPStreamLoader.js';
         import { SpinoffPanel } from './src/ui/panels/SpinoffPanel.js';
         import { DataImportPanel } from './src/ui/panels/DataImportPanel.js';
@@ -3506,9 +3508,30 @@
                 if (file) {
                     try {
                         const data = await projectManager.loadProject(file);
-                        // Run recipes if the file contains them (e.g. example files)
+                        // Run recipes if the file contains them
                         if (Array.isArray(data?.recipes) && data.recipes.length > 0) {
                             await runExample(APP, data);
+                        }
+                        // v2 post-recipe: apply view + extensions after recipes
+                        // have created all datasets
+                        if (data?._pendingView) {
+                            projectManager.view = {
+                                ...projectManager.view,
+                                ...data._pendingView,
+                            };
+                            if (typeof projectManager._onApplyView === 'function') {
+                                try { projectManager._onApplyView(data._pendingView); }
+                                catch (ve) { log.warn('View restore failed:', ve.message); }
+                            }
+                        }
+                        if (data?._pendingExtensions) {
+                            for (const [key, ext] of projectManager._extensions) {
+                                if (typeof ext.deserialize === 'function' &&
+                                    data._pendingExtensions[key] !== undefined) {
+                                    try { ext.deserialize(data._pendingExtensions[key]); }
+                                    catch (ee) { log.warn(`Extension ${key} deserialize failed:`, ee.message); }
+                                }
+                            }
                         }
                         log.info('Project loaded successfully');
                     } catch (error) {
@@ -3549,47 +3572,75 @@
 
         async function handleSaveProject() {
             const name = projectManager.getProjectName();
-            const options = await _promptEmbedRemoteData();
-            if (options === null) return; // user cancelled
-            projectManager.saveProject(name, options);
+            const options = await _showSaveDialog(name);
+            if (!options) return;
+            projectManager.saveProject(options.fileName, { portable: options.portable });
         }
 
         async function handleSaveProjectAs() {
-            const name = prompt('Save project as:', projectManager.getProjectName());
-            if (!name) return;
-            const options = await _promptEmbedRemoteData();
-            if (options === null) return; // user cancelled
-            projectManager.saveProject(name, options);
+            const current = projectManager.getProjectName();
+            const options = await _showSaveDialog(current, true);
+            if (!options) return;
+            projectManager.saveProject(options.fileName, { portable: options.portable });
         }
 
         /**
-         * If the project contains remote-origin datasets with loaded data,
-         * ask the user whether to embed the binary payload or save query-only.
-         * Returns { embedRemoteData: bool } or null if cancelled.
+         * Save Project dialog — Portable vs Lightweight toggle with size estimate.
+         * @param {string} defaultName
+         * @param {boolean} [showNameInput=false]
+         * @returns {Promise<{fileName:string, portable:boolean}|null>}
          */
-        async function _promptEmbedRemoteData() {
-            const remoteWithData = projectManager.getAllDatasets().filter(
+        async function _showSaveDialog(defaultName, showNameInput = false) {
+            const hasRemote = projectManager.getAllDatasets().some(
                 (ds) => ds.dataMetadata?.remoteQuery && (ds._volumeData || ds._streamedFrames)
             );
-            if (remoteWithData.length === 0) return {};
+            const lightEst = estimateSize(projectManager, false);
+            const portEst = estimateSize(projectManager, true);
 
-            const names = remoteWithData.map((ds) => ds.name).join(', ');
+            const nameField = showNameInput
+                ? `<div style="margin-bottom:10px">` +
+                  `<label style="display:block;margin-bottom:4px;font-size:12px;color:#aaa">File name</label>` +
+                  `<input id="prism-save-name" type="text" value="${defaultName.replace(/\.prism$/, '')}" ` +
+                  `style="width:100%;box-sizing:border-box;padding:4px 8px;background:#2a2a2a;border:1px solid #555;color:#eee;border-radius:3px;font-size:13px" />` +
+                  `</div>`
+                : '';
+
+            const modeSection =
+                `<div style="margin-top:4px">` +
+                `<label style="display:flex;align-items:center;gap:8px;cursor:pointer;padding:6px 0">` +
+                `<input type="radio" name="prism-save-mode" value="lightweight" checked style="accent-color:#4fc3f7" />` +
+                `<span><b>Lightweight</b> &mdash; recipes + queries (~${lightEst.label})</span>` +
+                `</label>` +
+                (hasRemote
+                    ? `<label style="display:flex;align-items:center;gap:8px;cursor:pointer;padding:6px 0">` +
+                      `<input type="radio" name="prism-save-mode" value="portable" style="accent-color:#4fc3f7" />` +
+                      `<span><b>Portable</b> &mdash; embeds remote data (~${portEst.label})</span>` +
+                      `</label>`
+                    : `<div style="color:#666;font-size:12px;padding:4px 0">Portable mode available when remote data is loaded</div>`) +
+                `<div style="color:#888;font-size:11px;margin-top:6px">Both modes use recipes for local datasets (requires data/ directory).</div>` +
+                `</div>`;
+
             const result = await PrismDialog.show({
-                title: 'Remote Data in Project',
-                message:
-                    `This project contains remotely streamed data:\n${names}\n\n` +
-                    'Embed data saves the binary payload inside the .prism file ' +
-                    '(larger file, works offline).\n\n' +
-                    'Query only saves the stream settings — data will be ' +
-                    're-downloaded when you open the project.',
+                title: 'Save Project',
+                message: nameField + modeSection,
+                rawHtml: true,
                 buttons: [
                     { label: 'Cancel', value: null },
-                    { label: 'Query only', value: false },
-                    { label: 'Embed data', value: true, primary: true },
+                    { label: 'Save', value: 'save', primary: true },
                 ],
             });
-            if (result === null) return null; // cancel
-            return { embedRemoteData: result };
+
+            if (result !== 'save') return null;
+
+            const nameInput = document.getElementById('prism-save-name');
+            const fileName = nameInput ? nameInput.value.trim() || defaultName : defaultName;
+            const radios = document.querySelectorAll('input[name="prism-save-mode"]');
+            let portable = false;
+            for (const r of radios) {
+                if (r.checked && r.value === 'portable') portable = true;
+            }
+
+            return { fileName, portable };
         }
 
         // ====================================================================
@@ -4552,10 +4603,34 @@
                     tsRenderer._meta = null;
                     tsRenderer._periods = [];
 
+                    // ── Timeline adapters ─────────────────────────────
+                    if (APP.timelineAnimator) {
+                        if (APP._s111TimelineAdapter) {
+                            APP.timelineAnimator.unregisterRenderer(APP._s111TimelineAdapter);
+                            APP._s111TimelineAdapter = null;
+                        }
+                        if (APP._s104TimelineAdapter) {
+                            APP.timelineAnimator.unregisterRenderer(APP._s104TimelineAdapter);
+                            APP._s104TimelineAdapter = null;
+                        }
+                        if (APP._activeStreamedTimelineAdapter) {
+                            APP.timelineAnimator.unregisterRenderer(APP._activeStreamedTimelineAdapter);
+                            APP._activeStreamedTimelineAdapter = null;
+                        }
+                    }
+
+                    // ── Gradient editor: reset to defaults ───────────
+                    if (APP.gradientManager) {
+                        APP.gradientManager.resetToDefaults?.();
+                    }
+                    APP.s111GradientAdapter = null;
+
                     // Reset bundle loader guard flags so they can re-run
                     APP._ihoAutoLoaded = false;
                     APP._tsAutoLoaded = false;
                     APP._tsLoadComplete = false;
+                    APP._usgsEarthquakesLoaded = false;
+                    APP._geoTectonicLoaded = false;
                     APP._medseaDatasetId = null;
                     APP._medseaCache = null;
                     APP._medseaMeta = null;
