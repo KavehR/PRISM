@@ -4347,6 +4347,137 @@ export class RemoteDataPanel {
         }
     }
 
+    /**
+     * Programmatic restore: walk the cascade from a stored remoteQuery
+     * and auto-trigger streaming. Used by RecipeRunner to re-stream
+     * lightweight project datasets that weren't embedded as binary.
+     *
+     * Unlike openForReconfigure, this does NOT enter re-access mode —
+     * it seeds the cascade, streams fresh, and resolves when the
+     * DATASET_IMPORTED event fires (or on timeout/error).
+     *
+     * @param {Object} query — remoteQuery shape from RecipeSerializer
+     * @returns {Promise<Dataset|null>} the imported dataset, or null on failure
+     */
+    async restoreFromQuery(query) {
+        const q = query;
+        if (!q?.protocolId || !q?.serverUrl || !q?.datasetId || !q?.parameter?.id) {
+            log.warn('restoreFromQuery: incomplete query — skipping');
+            return null;
+        }
+
+        this._resetFrom('server');
+        this._reaccessSeed = q;
+        this._reaccessSeeding = true;
+        if (!this.visible) this.show();
+
+        try {
+            // ── Protocol ─────────────────────────────────────────────
+            this._protocolSection.select.value = q.protocolId;
+            await this._onProtocolChanged();
+
+            // ── Server ───────────────────────────────────────────────
+            const serverSel = this._serverSection.select;
+            const known = Array.from(serverSel.options).some((o) => o.value === q.serverUrl);
+            if (known) {
+                serverSel.value = q.serverUrl;
+                await this._onServerChanged();
+            } else {
+                serverSel.value = '__custom__';
+                await this._onServerChanged();
+                this._customUrlInput.value = q.serverUrl;
+                await this._onCustomServerConfirmed();
+            }
+
+            // ── Dataset ──────────────────────────────────────────────
+            const datasetSel = this._datasetSection.select;
+            const datasetExists = this._datasets.some((d) => d.id === q.datasetId);
+            if (!datasetExists) {
+                log.warn(`restoreFromQuery: dataset "${q.datasetId}" not found on server`);
+                return null;
+            }
+            const hasOption = Array.from(datasetSel.options).some((o) => o.value === q.datasetId);
+            if (!hasOption) {
+                const opt = document.createElement('option');
+                opt.value = q.datasetId;
+                const meta = this._datasets.find((d) => d.id === q.datasetId);
+                opt.textContent = meta?.title || q.datasetId;
+                datasetSel.appendChild(opt);
+            }
+            datasetSel.value = q.datasetId;
+            await this._onDatasetChanged();
+
+            // ── Parameter ────────────────────────────────────────────
+            const paramSel = this._paramSection.select;
+            const hasParam = Array.from(paramSel.options).some((o) => o.value === q.parameter.id);
+            if (!hasParam) {
+                log.warn(`restoreFromQuery: parameter "${q.parameter.id}" not found`);
+                return null;
+            }
+            paramSel.value = q.parameter.id;
+            this._onParameterChanged();
+
+            // Wait for probe to resolve (async — may take a few seconds)
+            const probeStart = Date.now();
+            while (this._probeState === 'probing' && Date.now() - probeStart < 30000) {
+                await new Promise((r) => setTimeout(r, 200));
+            }
+
+            // ── Time pickers ─────────────────────────────────────────
+            if (q.timeRange && this._timeStart?.input && this._timeEnd?.input) {
+                if (q.timeRange.start) {
+                    this._timeStart.input.value = q.timeRange.start;
+                    this._timeStart.input.dispatchEvent(new Event('change'));
+                }
+                if (q.timeRange.end) {
+                    this._timeEnd.input.value = q.timeRange.end;
+                    this._timeEnd.input.dispatchEvent(new Event('change'));
+                }
+            }
+        } catch (err) {
+            log.warn('restoreFromQuery: cascade walk failed:', err.message || err);
+            return null;
+        } finally {
+            this._reaccessSeeding = false;
+        }
+
+        // Guard: cascade must have populated selection
+        if (!this._selectedDataset || !this._selectedParameter) {
+            log.warn('restoreFromQuery: cascade seeding incomplete');
+            return null;
+        }
+
+        // Guard: import gate must be ready (probe resolved, value range available)
+        if (this._importBtn.disabled) {
+            log.warn('restoreFromQuery: import gate not ready — probe failed or value range missing');
+            return null;
+        }
+
+        // ── Auto-trigger import, await DATASET_IMPORTED ──────────
+        return new Promise((resolve) => {
+            const timer = setTimeout(() => {
+                unsub();
+                log.warn('restoreFromQuery: timed out (5 min) waiting for stream');
+                resolve(null);
+            }, 300000);
+
+            const unsub = eventBus.on(RemoteDataEvents.DATASET_IMPORTED, ({ dataset }) => {
+                clearTimeout(timer);
+                unsub();
+                resolve(dataset);
+            });
+
+            try {
+                this._importDataset();
+            } catch (err) {
+                clearTimeout(timer);
+                unsub();
+                log.warn('restoreFromQuery: import trigger failed:', err.message || err);
+                resolve(null);
+            }
+        });
+    }
+
     /** Clear re-access mode state + restore stream-mode button label. */
     _exitReaccessMode() {
         this._reaccessDataset = null;

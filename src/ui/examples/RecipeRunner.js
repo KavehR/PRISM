@@ -490,9 +490,39 @@ async function remoteRestore(APP, step) {
         return;
     }
 
-    // No embedded data — log that re-streaming is needed.
-    // Full re-stream via RemoteDataPanel is a Phase 2 concern.
-    log.info(`Remote dataset "${step.name}" saved as query-only — re-stream needed`);
+    // No embedded data — re-stream from the stored query.
+    if (!step.query) {
+        log.warn(`Remote dataset "${step.name}" has no stored query — cannot re-stream`);
+        return;
+    }
+    const panel = APP?.remoteDataPanel;
+    if (!panel || typeof panel.restoreFromQuery !== 'function') {
+        log.warn(`Remote dataset "${step.name}" needs re-stream but panel unavailable`);
+        return;
+    }
+
+    // Remove the pre-deserialized stub dataset (created by _loadProjectV2's
+    // deserialize pass). _finalizeStream will create a fresh dataset with
+    // actual data — keeping the stub would leave a duplicate in the Outliner.
+    const pm = APP.projectManager;
+    if (pm) {
+        const stub = pm.getAllDatasets().find((d) => d.name === step.name || d.id === step.datasetId);
+        if (stub && !stub._volumeData && !stub._streamedFrames?.length) {
+            pm.removeDataset(stub.id);
+        }
+    }
+
+    log.info(`Re-streaming remote dataset: ${step.name}`);
+    try {
+        const dataset = await panel.restoreFromQuery(step.query);
+        if (dataset) {
+            log.info(`Re-stream complete: ${dataset.name}`);
+        } else {
+            log.warn(`Re-stream for "${step.name}" produced no dataset (server down or data unavailable)`);
+        }
+    } catch (err) {
+        log.warn(`Re-stream failed for "${step.name}":`, err.message || err);
+    }
 }
 
 // ────────────────────────────────────────────────────────────────────
