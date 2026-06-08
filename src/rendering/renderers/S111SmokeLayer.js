@@ -656,7 +656,7 @@ export class S111SmokeLayer {
             // Velocity for color
             const uv = this._sampleVelocity(lon, lat, depth);
             const spd = uv ? Math.hypot(uv.u, uv.v) : 0;
-            const norm = Math.min(spd / maxSpeed, 1.0);
+            const norm = Math.min(spd / (this._parent.gradientNormMax || maxSpeed), 1.0);
 
             // Age fade: full brightness first half, linear fade second half
             const ageFrac = this._ages[i] / this.maxAge;

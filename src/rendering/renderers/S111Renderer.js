@@ -50,6 +50,10 @@ export class S111Renderer {
         // All three modes (arrows, particles, smoke) sample from this.
         this._gradientLUT = new Float32Array(256 * 3);
         this._initDefaultGradientLUT();
+        // Color normalization ceiling: set by the gradient adapter so
+        // renderers normalize speed by the same range the LUT was built
+        // for.  When null, falls back to per-layer meta.speed.max.
+        this._gradientNormMax = null;
         // Physics toggles (apply to particles + smoke advection/coloring)
         this._verticalDrift = false;
         this._vorticityColor = false;
@@ -93,6 +97,13 @@ export class S111Renderer {
     /** Replace the gradient LUT (called by gradient adapter). */
     setGradientLUT(lut) {
         if (lut?.length === 256 * 3) this._gradientLUT = lut;
+    }
+
+    set gradientNormMax(v) {
+        this._gradientNormMax = v;
+    }
+    get gradientNormMax() {
+        return this._gradientNormMax;
     }
 
     /** Sample the gradient at normalized speed (0-1). Returns [r, g, b] in 0-1. */
@@ -659,7 +670,8 @@ export class S111Renderer {
                     const spd = sourceSpeed[offset + i];
                     const dir = sourceDirection[offset + i];
                     dirHistory[0][i] = spd <= noData + 1 || spd < 1e-4 ? 0 : (90 - dir) * (Math.PI / 180);
-                    spdHistory[0][i] = spd <= noData + 1 || spd < 1e-4 ? 0 : Math.min(spd / maxSpeed, 1.0);
+                    spdHistory[0][i] =
+                        spd <= noData + 1 || spd < 1e-4 ? 0 : Math.min(spd / (self._gradientNormMax || maxSpeed), 1.0);
                 }
                 // On first load, fill all history with current directions (straight trail)
                 if (prevStep === -1) {
@@ -711,7 +723,7 @@ export class S111Renderer {
                         }
 
                         const rad = (90 - dir) * (Math.PI / 180);
-                        const norm = Math.min(spd / maxSpeed, 1.0);
+                        const norm = Math.min(spd / (self._gradientNormMax || maxSpeed), 1.0);
                         const len = arrowLen * (norm * 0.8 + 0.2);
 
                         if (isSpherical) {

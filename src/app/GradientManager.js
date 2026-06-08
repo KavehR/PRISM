@@ -332,7 +332,7 @@ export class GradientManager {
 
         const titleText = document.getElementById('gradient-editor-title-text') || titleEl;
         const volDecimals = Math.abs(fullRange) < 10 ? 2 : Math.abs(fullRange) < 100 ? 1 : 0;
-        titleText.textContent = `${name} (${displayMin.toFixed(volDecimals)}${unit} to ${displayMax.toFixed(volDecimals)}${unit})`;
+        titleText.textContent = `${name} (${displayMin.toFixed(volDecimals)} ${unit} to ${displayMax.toFixed(volDecimals)} ${unit})`;
 
         const wrapper = document.querySelector('.grp-wrapper');
         if (!wrapper) return;
@@ -344,7 +344,7 @@ export class GradientManager {
 
             const label = document.createElement('div');
             label.className = 'temp-label';
-            label.textContent = `${value.toFixed(volDecimals)}${unit}`;
+            label.textContent = `${value.toFixed(volDecimals)} ${unit}`;
             label.style.left = position + '%';
             label.style.transform = `translateX(-${this._edgeShift(position)}%)`;
             wrapper.appendChild(label);
@@ -384,7 +384,7 @@ export class GradientManager {
         const unitBefore = demRenderer.settings?.unitBefore;
         const decimals = demRenderer.settings?.decimals ?? (Math.abs(rangeZ) < 10 ? 2 : Math.abs(rangeZ) < 100 ? 1 : 0);
         const fmtVal = (v) =>
-            unitBefore ? `${labelUnit}${v.toFixed(decimals)}` : `${v.toFixed(decimals)}${labelUnit}`;
+            unitBefore ? `${labelUnit}${v.toFixed(decimals)}` : `${v.toFixed(decimals)} ${labelUnit}`;
         titleText.textContent = `${labelTitle} Color Gradient (${fmtVal(minZ)} to ${fmtVal(maxZ)})`;
 
         const wrapper = document.querySelector('.grp-wrapper');

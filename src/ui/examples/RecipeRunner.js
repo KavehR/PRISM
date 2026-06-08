@@ -363,8 +363,9 @@ function panelSetStatus(APP, step) {
 
 function datasetSetVisibility(APP, step) {
     const name = step.name;
-    if (!name) {
-        log.warn('dataset.setVisibility: missing `name`');
+    const id = step.id;
+    if (!name && !id) {
+        log.warn('dataset.setVisibility: missing `name` or `id`');
         return;
     }
     const visible = step.visible !== false;
@@ -374,7 +375,7 @@ function datasetSetVisibility(APP, step) {
         return;
     }
     const all = typeof pm.getAllDatasets === 'function' ? pm.getAllDatasets() : [];
-    const ds = all.find((d) => d.name === name);
+    const ds = id ? all.find((d) => d.id === id) : all.find((d) => d.name === name);
     if (!ds) {
         log.warn(`dataset.setVisibility: dataset "${name}" not found, skipping`);
         return;

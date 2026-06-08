@@ -735,7 +735,7 @@ export class S111ParticleLayer3D {
 
             const uv = this._sampleVelocity3D(lon, lat, depth, i);
             const spd = uv ? Math.hypot(uv.u, uv.v) : 0;
-            const norm = Math.min(spd / maxSpeed, 1.0);
+            const norm = Math.min(spd / (this._parent.gradientNormMax || maxSpeed), 1.0);
             let r, g, b;
             if (this._parent._vorticityColor) {
                 const vort = this._sampleVorticity(lon, lat, depth, i);

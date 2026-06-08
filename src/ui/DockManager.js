@@ -374,7 +374,10 @@ export class DockManager {
                         el.style.top = 'auto';
                     }
 
-                    offset += h;
+                    // Use actual rendered height (auto-sized) so stacked
+                    // panels account for dynamically appended controls
+                    // (e.g. currents particle/smoke/physics toggles).
+                    offset += el.offsetHeight || h;
                 });
 
                 if (edge === 'top') insets.top = offset;

@@ -1065,6 +1065,8 @@
                             }
                             const layerObj = APP.s111Renderer.visualize(meta, speed, direction, FILE, extras3D);
                             APP.s111Renderer._applyLayerVisibility(layerObj, false);
+                            APP.s111Renderer.setShowArrows(false);
+                            APP.s111Renderer.setSmokeOptions({ trailPct: 2000 });
                             const { west, east, south, north } = meta.bounds;
                             const ds = new Dataset({
                                 name: NAME,
@@ -1098,6 +1100,7 @@
                                 APP.timelinePanel.setTitle('Timeline: ' + NAME);
                             }
                             const p95Spd = meta.speed.p95 || 0.31;
+                            APP.s111Renderer.gradientNormMax = parseFloat(p95Spd.toFixed(2));
                             APP.s111GradientAdapter = {
                                 gradientStops: [
                                     { position: 0, color: '#0000ff' },
@@ -1172,6 +1175,9 @@
                                 layerObj._depthAxis = extras3D.depthAxis;
                             }
                             APP.s111Renderer._applyLayerVisibility(layerObj, true);
+                            APP.s111Renderer.setShowArrows(false);
+                            APP.s111Renderer.setSmokeMode(true);
+                            APP.s111Renderer.setSmokeOptions({ trailPct: 2000 });
                             const { west, east, south, north } = meta.bounds;
                             const ds = new Dataset({
                                 name: NAME,
@@ -1416,6 +1422,7 @@
                             // where most data lives (median ~0.13 m/s) instead
                             // of compressing 98% of values into the blue end.
                             const p95Spd = meta.speed.p95 || (meta.speed.max || 1.4) * 0.32;
+                            APP.s111Renderer.gradientNormMax = parseFloat(p95Spd.toFixed(2));
                             APP.s111GradientAdapter = {
                                 gradientStops: [
                                     { position: 0, color: '#0000ff' },
@@ -1762,7 +1769,7 @@
                     <span class="arrow-size-val" style="color:#aaa;font-size:11px;min-width:28px;">1.0x</span>
                 </span>
                 <span style="display:flex;align-items:center;gap:4px;flex:1;">
-                    <span style="color:#888;font-size:11px;white-space:nowrap;">Motion Trails</span>
+                    <span style="color:#888;font-size:11px;white-space:nowrap;">Vector Trail</span>
                     <input type="range" class="trail-slider" min="0" max="2500" value="10" step="1"
                            style="min-width:40px;flex:1;accent-color:#4fc3f7;cursor:pointer;">
                     <span class="trail-val" style="color:#aaa;font-size:11px;min-width:36px;">20px</span>
@@ -1920,7 +1927,7 @@
                     </span>
                     <span style="display:flex;align-items:center;gap:4px;">
                         <span style="color:#888;font-size:11px;white-space:nowrap;">Trail</span>
-                        <input type="range" class="smoke-trail" min="0" max="2000" value="0" step="10"
+                        <input type="range" class="smoke-trail" min="0" max="5000" value="0" step="10"
                                style="min-width:40px;flex:1;accent-color:#ff9800;cursor:pointer;">
                         <span class="smoke-trail-val" style="color:#aaa;font-size:11px;min-width:36px;">Off</span>
                     </span>
@@ -1956,6 +1963,16 @@
                     }
                 }
             });
+            // Sync initial state from renderer (hi-res bundle pre-enables smoke + trail)
+            if (APP.s111Renderer?.smokeMode) {
+                checkbox.checked = true;
+                slidersSpan.style.display = 'flex';
+            }
+            const initTrail = APP.s111Renderer?._smokeOptions?.trailPct;
+            if (initTrail > 0) {
+                trailSlider.value = initTrail;
+                trailVal.textContent = (initTrail / 100).toFixed(1) + 'x';
+            }
             countSlider.addEventListener('input', () => {
                 const v = parseInt(countSlider.value);
                 countVal.textContent = v >= 1000 ? Math.round(v / 1000) + 'K' : v;
@@ -2010,9 +2027,9 @@
                     <input type="checkbox" class="ext-cb" style="accent-color:#66bb6a;cursor:pointer;width:14px;height:14px;">
                     Extended Trails
                 </label>
-                <label style="display:flex;align-items:center;gap:4px;cursor:pointer;color:#aaa;font-size:11px;white-space:nowrap;" title="Show vector arrows alongside particles or smoke.">
-                    <input type="checkbox" class="arrows-cb" checked style="accent-color:#66bb6a;cursor:pointer;width:14px;height:14px;">
-                    Show Arrows
+                <label style="display:flex;align-items:center;gap:4px;cursor:pointer;color:#aaa;font-size:11px;white-space:nowrap;" title="Show vectors alongside particles or smoke.">
+                    <input type="checkbox" class="arrows-cb" style="accent-color:#66bb6a;cursor:pointer;width:14px;height:14px;">
+                    Show Vectors
                 </label>
                 <span style="display:flex;align-items:center;gap:4px;" title="Stochastic diffusion (Griffa 1996): Brownian noise representing unresolved sub-grid turbulent mixing. Kh = horizontal eddy diffusivity in m2/s. Converts deterministic streamlines into realistic spreading plumes.">
                     <label style="display:flex;align-items:center;gap:4px;cursor:pointer;color:#aaa;font-size:11px;white-space:nowrap;">
@@ -2044,7 +2061,15 @@
             });
             container.querySelector('.arrows-cb').addEventListener('change', (e) => {
                 APP.s111Renderer?.setShowArrows(e.target.checked);
+                // Show/hide Arrow Size + Vector Trail sliders
+                const trailEl = document.getElementById('s111-trail-slider');
+                if (trailEl) trailEl.style.display = e.target.checked ? 'flex' : 'none';
             });
+            // Sync initial state from renderer (MEDSEA bundles pre-set showArrows=false)
+            const arrowsOn = APP.s111Renderer?.showArrows ?? true;
+            container.querySelector('.arrows-cb').checked = arrowsOn;
+            const trailEl = document.getElementById('s111-trail-slider');
+            if (trailEl && !arrowsOn) trailEl.style.display = 'none';
             container.querySelector('.bathy-cb').addEventListener('change', (e) => {
                 APP.s111Renderer?.setBathySteering(e.target.checked);
             });

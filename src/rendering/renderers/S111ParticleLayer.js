@@ -464,7 +464,7 @@ export class S111ParticleLayer {
             // is stalled on noData and about to respawn next frame).
             const uv = this._sampleVelocity(lon, lat);
             const spd = uv ? Math.hypot(uv.u, uv.v) : 0;
-            const norm = Math.min(spd / maxSpeed, 1.0);
+            const norm = Math.min(spd / (this._parent.gradientNormMax || maxSpeed), 1.0);
             let r, g, b;
             if (this._parent._vorticityColor) {
                 const vort = this._sampleVorticity(lon, lat);

@@ -281,6 +281,7 @@ export class DatasetEventRouter {
             if (smk) smk.style.display = 'flex';
             const phy = this._ensureS111PhysicsToggles();
             if (phy) phy.style.display = 'flex';
+            APP.dockManager?.recalculateLayout();
             this._registerGroupSiblingAdapters(dataset);
             return;
         }
@@ -299,6 +300,7 @@ export class DatasetEventRouter {
             if (smk2) smk2.style.display = 'flex';
             const phy2 = this._ensureS111PhysicsToggles();
             if (phy2) phy2.style.display = 'flex';
+            APP.dockManager?.recalculateLayout();
             this._registerGroupSiblingAdapters(dataset);
             return;
         }
@@ -490,6 +492,7 @@ export class DatasetEventRouter {
                     if (smk3) smk3.style.display = 'flex';
                     const phy3 = this._ensureS111PhysicsToggles();
                     if (phy3) phy3.style.display = 'flex';
+                    APP.dockManager?.recalculateLayout();
                 }
 
                 log.info(`Group timeline sync: ${adapters.length} adapters for "${groupKey}"`);
