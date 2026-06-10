@@ -11,7 +11,7 @@ import { Dataset, DataSpec } from './Dataset.js';
 import { DatasetHistoryManager } from './DatasetHistoryManager.js';
 import { createLogger } from '../utils/Logger.js';
 import { isZipFile, createZip, readZip, bytesToFloat32 } from './ZipContainer.js';
-import { serializeRecipes } from './RecipeSerializer.js';
+import { serializeRecipes, classifyOrigin } from './RecipeSerializer.js';
 
 const log = createLogger('ProjectManager');
 
@@ -455,12 +455,25 @@ class ProjectManager {
 
         this.newProject();
 
-        // For v2 files with recipes: pre-deserialize the datasets array
-        // so import.restore steps can find their datasets. For bundle
-        // datasets, recipes will recreate them (duplicates are harmless —
-        // bundle loaders are idempotent). Without recipes, treat like v1.
+        // For v2 files with recipes: pre-deserialize only non-bundle
+        // datasets (remote + import) so restore steps can find them.
+        // Bundle datasets are fully recreated by bundle.* recipe steps;
+        // deserializing them too would create duplicates because bundle
+        // loaders use guard flags (not dataset-ID dedup).
         if (manifest.datasets?.length > 0) {
-            await this.deserialize(manifest);
+            const hasRecipes = Array.isArray(manifest.recipes) && manifest.recipes.length > 0;
+            if (hasRecipes) {
+                const nonBundle = manifest.datasets.filter((dsData) => {
+                    const tmp = Dataset.deserialize(dsData);
+                    return classifyOrigin(tmp) !== 'bundle';
+                });
+                if (nonBundle.length > 0) {
+                    await this.deserialize({ ...manifest, datasets: nonBundle });
+                }
+            } else {
+                // No recipes — v1-style: deserialize everything
+                await this.deserialize(manifest);
+            }
         }
 
         this.filePath = fileName;

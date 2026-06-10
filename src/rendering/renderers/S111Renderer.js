@@ -233,6 +233,10 @@ export class S111Renderer {
             this._app.scene.remove(layer.mesh);
             layer.mesh.geometry?.dispose();
             layer.mesh.material?.dispose();
+            layer.particles?.dispose();
+            layer.particles = null;
+            layer.smoke?.dispose();
+            layer.smoke = null;
         }
         this._layers.length = 0;
         document.getElementById('goto-layer-bar')?.remove();
@@ -277,6 +281,8 @@ export class S111Renderer {
         layer.mesh.material?.dispose();
         layer.particles?.dispose();
         layer.particles = null;
+        layer.smoke?.dispose();
+        layer.smoke = null;
         this._layers.splice(i, 1);
         return true;
     }
