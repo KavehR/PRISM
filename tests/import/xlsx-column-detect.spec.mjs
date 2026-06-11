@@ -7,13 +7,14 @@
  * a single code path and SheetJS header extraction is faithful.
  */
 import { test, expect } from '@playwright/test';
+import { APP_BASE } from '../helpers/app-base.mjs';
 
 const DETECT_URL = '../../src/data/import/csvColumnDetect.js?v=test';
 
 test.describe('xlsx → detectTrackingColumnsFromHeaders (V2)', () => {
     test.beforeEach(async ({ page }) => {
         // Same-origin harness with `xlsx` in the importmap
-        await page.goto('/prism/tests/import/harness.html');
+        await page.goto(`${APP_BASE}/tests/import/harness.html`);
     });
 
     test('Yelkouan-style sheet: tracking detected with full column map', async ({ page }) => {

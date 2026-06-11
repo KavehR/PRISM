@@ -147,3 +147,18 @@ playwright-report/
 # ============================================================================
 NUL
 ~$*
+
+# ============================================================================
+# Vendored runtime bundles — re-include paths caught by the blanket
+# build/ + dist/ + node_modules/ rules above. The app cannot boot from a
+# fresh clone/worktree without them (prism-app.html importmap + script
+# tags, src/project/Dataset.js, src/workers/lz4Worker.js).
+# ============================================================================
+!libs/three.js-master/build/
+!libs/grapick-master/dist/
+!libs/fancytree-master/dist/
+!libs/uuidv7-main/dist/
+!libs/node_modules/
+libs/node_modules/*
+!libs/node_modules/lz4-wasm/
+!libs/node_modules/lz4-wasm/dist/

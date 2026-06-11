@@ -5,6 +5,7 @@
  * loads through the same baseURL the app uses (no Node ESM gymnastics).
  */
 import { test, expect } from '@playwright/test';
+import { APP_BASE } from '../helpers/app-base.mjs';
 
 // Relative URL resolves against the harness page's location
 const HELPER_URL = '../../src/data/import/csvColumnDetect.js?v=test';
@@ -13,7 +14,7 @@ test.describe('csvColumnDetect — column-name heuristics', () => {
     // about:blank gives us a barebones page that can dynamic-import an ESM
     test.beforeEach(async ({ page }) => {
         // Same-origin harness: ESM dynamic-import needs a real base URL
-        await page.goto('/prism/tests/import/harness.html');
+        await page.goto(`${APP_BASE}/tests/import/harness.html`);
     });
 
     test('Yelkouan-style schema: every role detected', async ({ page }) => {
@@ -119,7 +120,7 @@ test.describe('csvColumnDetect — column-name heuristics', () => {
 test.describe('csvColumnDetect — building blocks', () => {
     test.beforeEach(async ({ page }) => {
         // Same-origin harness: ESM dynamic-import needs a real base URL
-        await page.goto('/prism/tests/import/harness.html');
+        await page.goto(`${APP_BASE}/tests/import/harness.html`);
     });
 
     test('normalizeHeader strips parens, punctuation, and case', async ({ page }) => {
@@ -149,7 +150,7 @@ test.describe('csvColumnDetect — building blocks', () => {
 
 test.describe('csvColumnDetect — quality-flag detection (V2)', () => {
     test.beforeEach(async ({ page }) => {
-        await page.goto('/prism/tests/import/harness.html');
+        await page.goto(`${APP_BASE}/tests/import/harness.html`);
     });
 
     test('recognizes qf_*, qc_*, *_qf, *_qc headers', async ({ page }) => {
@@ -210,7 +211,7 @@ test.describe('csvColumnDetect — quality-flag detection (V2)', () => {
 
 test.describe('csvColumnDetect — detectTrackingColumnsFromHeaders (V2 helper)', () => {
     test.beforeEach(async ({ page }) => {
-        await page.goto('/prism/tests/import/harness.html');
+        await page.goto(`${APP_BASE}/tests/import/harness.html`);
     });
 
     test('pre-parsed headers: equivalent to CSV-path detection', async ({ page }) => {

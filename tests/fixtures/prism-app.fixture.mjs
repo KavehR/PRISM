@@ -4,12 +4,13 @@
  */
 import { test as base, expect } from '@playwright/test';
 import { filterKnownErrors } from '../helpers/known-errors.mjs';
+import { APP_BASE } from '../helpers/app-base.mjs';
 
 // S8.1: append ?autoload=full so tests see the complete dataset set
 // (tracking, VGG, IHO, TS). Local browsing defaults to 'minimal' —
 // Coastlines + GEBCO + UU-P07 only — which boots much faster for
 // single-bug debugging. Override with `?autoload=full` in the fixture.
-const APP_PATH = '/prism/prism-app.html?autoload=full';
+const APP_PATH = `${APP_BASE}/prism-app.html?autoload=full`;
 
 /**
  * Extended test fixture that provides a fully-loaded PRISM page.

@@ -3,6 +3,7 @@
  * parser that populates canonical axis info for the OPeNDAP adapter.
  */
 import { test, expect } from '@playwright/test';
+import { APP_BASE } from '../helpers/app-base.mjs';
 
 const MOD_URL = '../../src/data/parsers/dap/DASParser.js?v=test';
 
@@ -18,7 +19,7 @@ async function parseText(page, dasText) {
 
 test.describe('DASParser — DAP2 DAS parsing', () => {
     test.beforeEach(async ({ page }) => {
-        await page.goto('/prism/tests/unit/harness.html');
+        await page.goto(`${APP_BASE}/tests/unit/harness.html`);
     });
 
     test('parses a typical gridded NetCDF DAS (Hyrax flat form)', async ({ page }) => {

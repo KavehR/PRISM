@@ -7,6 +7,7 @@
  * through the same baseURL the app uses (no Node ESM gymnastics).
  */
 import { test, expect } from '@playwright/test';
+import { APP_BASE } from '../helpers/app-base.mjs';
 
 const HELPER_URL = '../../src/utils/GebcoDepth.js?v=test';
 
@@ -36,7 +37,7 @@ function buildDem(values2x2, { assemblyOriginX = 0, assemblyOriginY = 0 } = {}) 
 
 test.describe('sampleGebcoDepthFromDem — bilinear (lon, lat) seabed sampling', () => {
     test.beforeEach(async ({ page }) => {
-        await page.goto('/prism/tests/unit/harness.html');
+        await page.goto(`${APP_BASE}/tests/unit/harness.html`);
     });
 
     test('centre of grid: bilinear average of 4 corners', async ({ page }) => {

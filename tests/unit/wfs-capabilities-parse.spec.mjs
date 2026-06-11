@@ -3,6 +3,7 @@
  * GetCapabilities XML parser that underpins the WFSAdapter.
  */
 import { test, expect } from '@playwright/test';
+import { APP_BASE } from '../helpers/app-base.mjs';
 
 const MOD_URL = '../../src/data/parsers/wfs/WfsCapabilitiesParser.js?v=test';
 const SERVICE_URL = 'https://example.org/geoserver/wfs';
@@ -29,7 +30,7 @@ async function pickFmt(page, formats) {
 
 test.describe('WfsCapabilitiesParser — WFS GetCapabilities XML parsing', () => {
     test.beforeEach(async ({ page }) => {
-        await page.goto('/prism/tests/unit/harness.html');
+        await page.goto(`${APP_BASE}/tests/unit/harness.html`);
     });
 
     test('2.0.0 basic: feature type with WGS84BoundingBox (lon-first)', async ({ page }) => {

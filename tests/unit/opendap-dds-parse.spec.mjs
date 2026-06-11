@@ -3,6 +3,7 @@
  * that underpins the OPeNDAP adapter's fetchParameters path.
  */
 import { test, expect } from '@playwright/test';
+import { APP_BASE } from '../helpers/app-base.mjs';
 
 const MOD_URL = '../../src/data/parsers/dap/DDSParser.js?v=test';
 
@@ -21,7 +22,7 @@ async function parse(page, ddsText) {
 
 test.describe('DDSParser — DAP2 DDS parsing', () => {
     test.beforeEach(async ({ page }) => {
-        await page.goto('/prism/tests/unit/harness.html');
+        await page.goto(`${APP_BASE}/tests/unit/harness.html`);
     });
 
     test('parses a Grid-wrapped gridded NetCDF (ERSST-style)', async ({ page }) => {

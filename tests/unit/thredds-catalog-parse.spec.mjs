@@ -3,6 +3,7 @@
  * THREDDS InvCatalog XML parser that underpins the THREDDSAdapter.
  */
 import { test, expect } from '@playwright/test';
+import { APP_BASE } from '../helpers/app-base.mjs';
 
 const MOD_URL = '../../src/data/parsers/thredds/ThreddsCatalogParser.js?v=test';
 const BASE = 'https://example.org/thredds/catalog.xml';
@@ -23,7 +24,7 @@ async function parse(page, xmlText, baseUrl = BASE) {
 
 test.describe('ThreddsCatalogParser — THREDDS Catalog XML parsing', () => {
     test.beforeEach(async ({ page }) => {
-        await page.goto('/prism/tests/unit/harness.html');
+        await page.goto(`${APP_BASE}/tests/unit/harness.html`);
     });
 
     test('basic catalog: single OPeNDAP service + one leaf', async ({ page }) => {

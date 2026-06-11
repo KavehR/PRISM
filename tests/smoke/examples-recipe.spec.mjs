@@ -11,9 +11,10 @@
  *      removed HycomUv3zExample.js module used to drive imperatively.
  */
 import { test, expect } from '@playwright/test';
+import { APP_BASE } from '../helpers/app-base.mjs';
 
-const MINIMAL_URL = '/prism/prism-app.html?autoload=minimal';
-const HYCOM_URL = '/prism/prism-app.html?example=hycom-uv3z';
+const MINIMAL_URL = `${APP_BASE}/prism-app.html?autoload=minimal`;
+const HYCOM_URL = `${APP_BASE}/prism-app.html?example=hycom-uv3z`;
 
 test('Examples → All dataset types: bundle.* recipe hydrates VGG + Yelkouan (fast bundles)', async ({ page }) => {
     // Verifies the *fast* bundles wired through the recipe runner.

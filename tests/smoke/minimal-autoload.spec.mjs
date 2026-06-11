@@ -6,8 +6,9 @@
  * null — the dataset couldn't be selected or toggled via the Outliner.
  */
 import { test, expect } from '@playwright/test';
+import { APP_BASE } from '../helpers/app-base.mjs';
 
-const MINIMAL_URL = '/prism/prism-app.html?autoload=minimal';
+const MINIMAL_URL = `${APP_BASE}/prism-app.html?autoload=minimal`;
 
 test('minimal mode: GEBCO registered in projectManager + present in Outliner', async ({ page }) => {
     await page.goto(MINIMAL_URL, { waitUntil: 'domcontentloaded' });

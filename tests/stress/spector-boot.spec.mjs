@@ -9,9 +9,10 @@
  * Opt-in: not run by `npm test`. Use `npm run test:stress`.
  */
 import { test, expect } from '@playwright/test';
+import { APP_BASE } from '../helpers/app-base.mjs';
 
-const APP_PATH = '/prism/prism-app.html';
-const SPECTOR_URL = '/prism/libs/spectorjs/spector.bundle.js';
+const APP_PATH = `${APP_BASE}/prism-app.html`;
+const SPECTOR_URL = `${APP_BASE}/libs/spectorjs/spector.bundle.js`;
 
 /**
  * Load app + inject Spector via <script src> after boot.

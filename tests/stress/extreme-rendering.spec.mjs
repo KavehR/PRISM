@@ -20,9 +20,10 @@ import { test, expect } from '@playwright/test';
 import { writeFile, mkdir } from 'fs/promises';
 import { dirname, resolve } from 'path';
 import { fileURLToPath } from 'url';
+import { APP_BASE } from '../helpers/app-base.mjs';
 
-const APP_PATH = '/prism/prism-app.html';
-const SPECTOR_URL = '/prism/libs/spectorjs/spector.bundle.js';
+const APP_PATH = `${APP_BASE}/prism-app.html`;
+const SPECTOR_URL = `${APP_BASE}/libs/spectorjs/spector.bundle.js`;
 const ARTIFACT_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '../../test-results/stress');
 
 /**

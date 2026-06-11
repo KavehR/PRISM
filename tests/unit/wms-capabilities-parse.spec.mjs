@@ -3,6 +3,7 @@
  * GetCapabilities XML parser that underpins the WMSAdapter.
  */
 import { test, expect } from '@playwright/test';
+import { APP_BASE } from '../helpers/app-base.mjs';
 
 const MOD_URL = '../../src/data/parsers/wms/WmsCapabilitiesParser.js?v=test';
 const SERVICE_URL = 'https://example.org/geoserver/wms';
@@ -29,7 +30,7 @@ async function flatten(page, layers) {
 
 test.describe('WmsCapabilitiesParser — WMS GetCapabilities XML parsing', () => {
     test.beforeEach(async ({ page }) => {
-        await page.goto('/prism/tests/unit/harness.html');
+        await page.goto(`${APP_BASE}/tests/unit/harness.html`);
     });
 
     test('1.3.0 basic: service + one named leaf with EPSG:4326 BBox (lat-first)', async ({ page }) => {
