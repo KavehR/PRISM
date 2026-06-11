@@ -9,7 +9,6 @@
  */
 
 import { createLogger } from '../utils/Logger.js';
-import { isShallowAltitudeRange } from '../utils/altitude.js';
 
 const log = createLogger('ViewportManager');
 
@@ -521,14 +520,9 @@ export class ViewportManager {
         const shiftX = lonRange > 0 ? ((qCenterLon - stableCenter.lon) / lonRange) * scaleX : 0;
         const shiftZ = latRange > 0 ? ((stableCenter.lat - qCenterLat) / latRange) * scaleZ : 0;
 
-        // Unified elevation exaggeration (S9 Secondary B). Shallow datasets
-        // (GEBCO, VGG, S-102, S-104, streamed NCOM) multiply their depth
-        // scale + world-Y by the global `APP.elevationExaggeration`. Deep
-        // datasets like UU-P07 (2815 km mantle) are excluded from the
-        // global and instead read their own `slot.independentExag` — UI
-        // exposes an "Exaggeration (independent)" slider so Spakman stays
-        // grounded while NCOM/DEMs thicken on the global slider. Gate
-        // threshold + test live in src/utils/altitude.js.
+        // Unified elevation exaggeration. Every volumetric slot uses the
+        // global surface/depth exag sliders from the Elevation folder.
+        // Positive altitudes get surfExag, negative get depthExag.
         const surfExag = Number.isFinite(APP.elevationExaggerationSurface) ? APP.elevationExaggerationSurface : 1;
         const depthExag = Number.isFinite(APP.elevationExaggerationDepth) ? APP.elevationExaggerationDepth : 1;
 
@@ -548,11 +542,8 @@ export class ViewportManager {
             for (const slot of slots.values()) {
                 if (!slot.meshPlanar) continue;
                 const alt = slot.altBounds || this._depthAltBoundsForActiveDataset();
-                const isShallow = isShallowAltitudeRange(alt.topM, alt.bottomM);
-                const indep = Number.isFinite(slot?.independentExag) ? slot.independentExag : 1;
-                // Split exag: top boundary uses surface exag, bottom uses depth exag
-                const topExag = (isShallow ? (alt.topM >= 0 ? surfExag : depthExag) : 1) * indep;
-                const botExag = (isShallow ? (alt.bottomM >= 0 ? surfExag : depthExag) : 1) * indep;
+                const topExag = alt.topM >= 0 ? surfExag : depthExag;
+                const botExag = alt.bottomM >= 0 ? surfExag : depthExag;
                 const topWorld = alt.topM * APP.WORLD_Y_PER_METER * topExag;
                 const botWorld = alt.bottomM * APP.WORLD_Y_PER_METER * botExag;
                 const depthScale = Math.abs(topWorld - botWorld);
@@ -601,9 +592,8 @@ export class ViewportManager {
         // through the top-level meshPlanar pointer.
         if (!APP.volumeRenderer.meshPlanar) return;
         const alt = this._depthAltBoundsForActiveDataset();
-        const isShallow = isShallowAltitudeRange(alt.topM, alt.bottomM);
-        const topExag = isShallow ? (alt.topM >= 0 ? surfExag : depthExag) : 1;
-        const botExag = isShallow ? (alt.bottomM >= 0 ? surfExag : depthExag) : 1;
+        const topExag = alt.topM >= 0 ? surfExag : depthExag;
+        const botExag = alt.bottomM >= 0 ? surfExag : depthExag;
         const topWorld = alt.topM * APP.WORLD_Y_PER_METER * topExag;
         const botWorld = alt.bottomM * APP.WORLD_Y_PER_METER * botExag;
         const depthScale = Math.abs(topWorld - botWorld);

@@ -224,14 +224,6 @@ export function createVolumeBridge(app, datasetId) {
                         app.restoreVolumeGradient();
                     }
                     break;
-                case 'volume_exaggeration':
-                    // Independent per-slot exaggeration for deep-Earth volumes.
-                    // Only emitted by Dataset.getControlSchema() when the
-                    // dataset's |altitude| exceeds ±50 km of sea level.
-                    if (typeof app.setVolumeIndependentExaggeration === 'function') {
-                        app.setVolumeIndependentExaggeration(datasetId, value);
-                    }
-                    break;
                 case 'depth_ruler':
                     if (typeof app.setDepthRulerVisible === 'function') {
                         app.setDepthRulerVisible(value);
@@ -763,21 +755,9 @@ export function syncGlobalControls(app, dataset) {
         }
     }
 
-    // Elevation exaggeration sync (Operation Unified Elevation).
-    //
-    // - DEM / S-102 / S-104 activate → push the CURRENT global
-    //   `APP.elevationExaggeration` into the per-dataset "Exaggeration"
-    //   slider, so activating a second synced dataset after dragging the
-    //   first doesn't snap the slider back to the dataset metadata's
-    //   1.0 default. Also keeps the renderer state coherent since the
-    //   initial-value read-from-metadata path doesn't know about the
-    //   global multiplier.
-    // - Deep-Earth VOLUMETRIC_3D activate → push the slot's own
-    //   `independentExag` into the "Exaggeration (independent)" slider
-    //   so the UI mirrors whatever the slot is currently rendering with
-    //   across activations.
-    // Push split elevation exaggeration values to the Elevation folder sliders
-    // (present on ALL dataset types now).
+    // Elevation exaggeration sync — push the CURRENT global surface/depth
+    // exag into the Elevation folder sliders on dataset activation, so
+    // switching datasets doesn't snap sliders back to the 1.0 default.
     const surfExag = Number.isFinite(app.elevationExaggerationSurface) ? app.elevationExaggerationSurface : 1;
     const depthExag = Number.isFinite(app.elevationExaggerationDepth) ? app.elevationExaggerationDepth : 1;
     if (app.controlPanel.controls.has('Exaggeration (surface)')) {
@@ -785,14 +765,6 @@ export function syncGlobalControls(app, dataset) {
     }
     if (app.controlPanel.controls.has('Exaggeration (depth)')) {
         app.controlPanel.setValue('Exaggeration (depth)', depthExag);
-    }
-
-    if (dataset.dataSpec === DataSpec.VOLUMETRIC_3D) {
-        const slot = app.volumeRenderer?._datasetSlots?.get(dataset.id);
-        const indep = Number.isFinite(slot?.independentExag) ? slot.independentExag : 1;
-        if (app.controlPanel.controls.has('Exaggeration (independent)')) {
-            app.controlPanel.setValue('Exaggeration (independent)', indep);
-        }
     }
 
     // Switch gradient editor between DEM, IHO surfaces, and volume.

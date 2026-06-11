@@ -116,9 +116,6 @@ export class DatasetEventRouter {
                 sphericalTex: sphericalTex || undefined,
                 gradientTex: gradientTex || undefined,
                 visible: dataset.visualization?.visible !== false,
-                independentExag: Number.isFinite(dataset.visualization?.independentExaggeration)
-                    ? dataset.visualization.independentExaggeration
-                    : 1,
                 viewportGeo: isRegional ? dataset._viewportGeo : undefined,
                 depthLevels: dataset._depthLevelsVerified ? dataset._depthLevels : undefined,
             });

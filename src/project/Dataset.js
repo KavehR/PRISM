@@ -8,7 +8,6 @@
 import { uuidv7 } from '../../libs/uuidv7-main/dist/index.js';
 import { eventBus } from '../utils/EventBus.js';
 import { createLogger } from '../utils/Logger.js';
-import { isDeepAltitudeRange } from '../utils/altitude.js';
 
 const log = createLogger('Dataset');
 
@@ -665,29 +664,13 @@ export class Dataset {
                     },
                 ];
 
-                // Deep-Earth volumes (e.g. UU-P07 at 2815 km depth) are
-                // excluded from the global elevation exaggeration gate and
-                // instead get an independent per-slot slider. Shallow
-                // volumes (NCOM, future ocean/atmosphere) follow the global
-                // "Elevation" folder's slider and don't need this control.
-                // Threshold + test live in src/utils/altitude.js.
+                // Deep-Earth volumes show a depth ruler toggle
                 const depth = bounds.depth;
-                const isDeep = Array.isArray(depth) && depth.length === 2 && isDeepAltitudeRange(depth[0], depth[1]);
+                const isDeep =
+                    Array.isArray(depth) &&
+                    depth.length === 2 &&
+                    Math.max(Math.abs(depth[0] || 0), Math.abs(depth[1] || 0)) >= 50_000;
                 if (isDeep) {
-                    // Sits in the per-dataset "Rendering" folder rather than
-                    // a new "Elevation" folder so it can't collide with the
-                    // global "Elevation" folder title (same DOM title would
-                    // confuse both user and ControlPanel.folders Map).
-                    volSchema.push({
-                        id: 'volume_exaggeration',
-                        label: 'Exaggeration (independent)',
-                        type: 'slider',
-                        group: 'Rendering',
-                        valueKey: 'visualization.independentExaggeration',
-                        options: { min: 0.1, max: 50, step: 0.1, unit: 'x' },
-                        lockable: true,
-                        default: 1.0,
-                    });
                     volSchema.push({
                         id: 'depth_ruler',
                         label: 'Depth Ruler',
@@ -1707,7 +1690,7 @@ export class Dataset {
                 type: 'slider',
                 group: 'Elevation',
                 valueKey: null,
-                options: { min: 0.1, max: 500, step: 0.1, unit: 'x' },
+                options: { min: 0.1, max: 1000, step: 0.1, unit: 'x' },
                 lockable: true,
                 default: 1.0,
             },
@@ -1717,7 +1700,7 @@ export class Dataset {
                 type: 'slider',
                 group: 'Elevation',
                 valueKey: null,
-                options: { min: 0.1, max: 500, step: 0.1, unit: 'x' },
+                options: { min: 0.1, max: 1000, step: 0.1, unit: 'x' },
                 lockable: true,
                 default: 1.0,
             },

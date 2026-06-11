@@ -1,10 +1,8 @@
 /**
- * Test: Unified elevation exaggeration — global + per-dataset sync.
+ * Test: Unified elevation exaggeration — global surface/depth sliders.
  *
- * Global "Elevation" folder drives DEM (GEBCO/VGG), IHO S-102/S-104,
- * and shallow volumetric datasets (NCOM). Deep-Earth volumes (UU-P07,
- * |altitude| > ±50 km) are decoupled via a per-slot "Exaggeration
- * (independent)" slider that bypasses the global gate.
+ * All datasets (including deep-Earth volumes like UU-P07) participate
+ * in the global Elevation folder's surface/depth exaggeration sliders.
  */
 import { test, expect } from '../fixtures/prism-app.fixture.mjs';
 import { activateDataset, folderVisible, getControlLabelsInFolder } from '../helpers/app-helpers.mjs';
@@ -61,67 +59,30 @@ test.describe('Unified elevation exaggeration', () => {
         expect(result.depthSlider).toBe(7);
     });
 
-    test('UU-P07 activation reveals "Exaggeration (independent)" in Rendering folder', async ({ prismPage: page }) => {
-        await activateDataset(page, 'volumeDatasetId');
-        await page.waitForTimeout(600);
-
-        // Independent control sits in the per-dataset Rendering folder to
-        // avoid a DOM title clash with the global Elevation folder.
-        const ctrls = await getControlLabelsInFolder(page, 'Rendering');
-        expect(ctrls).toContain('Exaggeration (independent)');
-    });
-
-    test('UU-P07 slider does not track the global', async ({ prismPage: page }) => {
-        await activateDataset(page, 'volumeDatasetId');
-        await page.waitForTimeout(600);
-
-        const beforeGlobal = await page.evaluate(() => {
-            APP.setElevationExaggeration(1);
-            return APP.controlPanel.values['Exaggeration (independent)'];
-        });
-        expect(beforeGlobal).toBe(1);
-
-        // Move the global — UU-P07's independent slider should stay at 1.
-        const after = await page.evaluate(() => {
-            APP.setElevationExaggeration(10);
-            const volId = APP.projectManager.volumeDatasetId;
-            const slot = APP.volumeRenderer?._datasetSlots?.get(volId);
-            return {
-                global: APP.elevationExaggeration,
-                indepSlider: APP.controlPanel.values['Exaggeration (independent)'],
-                slotIndep: slot?.independentExag,
-            };
-        });
-        expect(after.global).toBe(10);
-        expect(after.indepSlider).toBe(1);
-        expect(after.slotIndep).toBe(1);
-    });
-
-    test('setVolumeIndependentExaggeration only affects its own slot, not global', async ({ prismPage: page }) => {
+    test('UU-P07 tracks global elevation exaggeration', async ({ prismPage: page }) => {
         await activateDataset(page, 'volumeDatasetId');
         await page.waitForTimeout(600);
 
         const result = await page.evaluate(() => {
-            APP.setElevationExaggeration(1); // reset global
+            APP.setElevationExaggeration(1); // reset both surface + depth
+            APP.viewportManager.updateMeshScale();
             const volId = APP.projectManager.volumeDatasetId;
-            APP.setVolumeIndependentExaggeration(volId, 3);
             const slot = APP.volumeRenderer?._datasetSlots?.get(volId);
-            return {
-                slotIndep: slot?.independentExag,
-                global: APP.elevationExaggeration,
-            };
+            const baseZ = slot?.meshPlanar?.scale?.z;
+
+            APP.setElevationExaggeration(5); // sets both surface + depth
+            APP.viewportManager.updateMeshScale();
+            const scaledZ = slot?.meshPlanar?.scale?.z;
+
+            APP.setElevationExaggeration(1); // reset
+            return { baseZ, scaledZ };
         });
-        expect(result.slotIndep).toBe(3);
-        expect(result.global).toBe(1);
+        expect(result.scaledZ).toBeCloseTo(result.baseZ * 5, 5);
     });
 
     test('Depth-Glue invariant: DEM metres→worldY matches volume metres→worldY at every exag', async ({
         prismPage: page,
     }) => {
-        // Depth-glue invariant: a physical depth d (metres) must map to the
-        // same world-Y in every participating renderer, equal to
-        // `d × WORLD_Y_PER_METER × exag`. DEM side reduces to `rescaleY ×
-        // scale.z`; volume side reduces to `meshScale.z / |topM−bottomM|`.
         await activateDataset(page, 'gebcoDatasetId');
         await page.waitForTimeout(600);
 
@@ -135,13 +96,12 @@ test.describe('Unified elevation exaggeration', () => {
             const out = [];
             try {
                 for (const exag of values) {
-                    APP.setElevationExaggeration(exag); // sets both surface + depth
+                    APP.setElevationExaggeration(exag);
                     APP.viewportManager.updateMeshScale();
                     const slot = APP.volumeRenderer._datasetSlots.get(slotId);
                     const altSpan = Math.abs(slot.altBounds.topM - slot.altBounds.bottomM);
                     const volumeWorldYPerM = slot.meshPlanar.scale.z / altSpan;
                     const gebco = APP.demRendererGEBCO;
-                    // With split exag, depth uniform tracks depthExag
                     const demWorldYPerM = gebco.planeMaterial.uniforms.rescaleYDepth.value * gebco.planeMesh.scale.z;
                     const expectedWorldYPerM = APP.WORLD_Y_PER_METER * exag;
                     out.push({
@@ -171,28 +131,18 @@ test.describe('Unified elevation exaggeration', () => {
     });
 
     test('Freshly-registered shallow slot inherits current global exaggeration', async ({ prismPage: page }) => {
-        // Simulates the streaming path (RemoteDataPanel → setActiveDataset →
-        // _swapVolumeTexturesForDataset → registerDataset + updateMeshScale)
-        // by mirroring what _swapVolumeTexturesForDataset does for a new
-        // volumetric slot. If this ever regresses, a user streaming NCOM
-        // (or any shallow volume) after dragging the global slider would
-        // see the new mesh render at 1× while the DEMs + existing volumes
-        // sit at the current exag — a visible depth-scale mismatch.
         const result = await page.evaluate(() => {
             APP.setElevationExaggeration(5);
             const slotId = 'test-shallow-ncom-like';
             APP.volumeRenderer.registerDataset(slotId, {
-                altBounds: { topM: 0, bottomM: -5000 }, // same shape as NCOM
+                altBounds: { topM: 0, bottomM: -5000 },
                 visible: false,
             });
-            // This is the call that _swapVolumeTexturesForDataset makes right
-            // after registerDataset — it's the post-registration sync point.
             APP.viewportManager.updateMeshScale();
 
             const slot = APP.volumeRenderer._datasetSlots.get(slotId);
             const scaledZ = slot?.meshPlanar?.scale?.z;
 
-            // Tear down and re-register at exag=1 for a baseline.
             APP.volumeRenderer.unregisterDataset(slotId);
             APP.setElevationExaggeration(1);
             APP.volumeRenderer.registerDataset(slotId, {

@@ -644,7 +644,7 @@ export class GeoTectonicRenderer {
         }
     }
 
-    /** Update seismicity Y exaggeration (matches volume independent exag). */
+    /** Update seismicity Y exaggeration (matches depth exag from Elevation folder). */
     setSeismicityExaggeration(exag) {
         const newE = Number(exag) || 1;
         const oldE = this._seismicityExag || 1;
@@ -893,7 +893,7 @@ export class GeoTectonicRenderer {
      * that otherwise makes physical-depth Y and visual-depth Y diverge.
      *
      * Returns world-Y WITHOUT exaggeration — the caller multiplies by
-     * _seismicityExag, which tracks the volume's independentExag.
+     * _seismicityExag, which tracks the Elevation folder's depth exag.
      */
     _depthToWorldY(depthKm) {
         const APP = this._APP;
@@ -917,13 +917,11 @@ export class GeoTectonicRenderer {
         return -Math.abs(depthKm) * 1000 * APP.WORLD_Y_PER_METER;
     }
 
-    /** Read the live independent exag from the active volume slot. */
+    /** Read the live depth exaggeration from the Elevation folder. */
     _currentVolumeExag() {
         const APP = this._APP;
         if (!APP) return this._seismicityExag || 1;
-        const volId = APP.projectManager?.volumeDatasetId;
-        const slot = volId && APP.volumeRenderer?._datasetSlots?.get(volId);
-        return slot?.independentExag || this._seismicityExag || 1;
+        return Number.isFinite(APP.elevationExaggerationDepth) ? APP.elevationExaggerationDepth : 1;
     }
 
     /** Check if a world-space point falls within the data viewport bounds. */

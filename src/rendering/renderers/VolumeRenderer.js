@@ -472,10 +472,6 @@ export class VolumeRenderer extends BaseRenderer {
             clipValues: clipValuesArray, // Session 11: per-slot clippingValues
             visible: opts.visible !== false,
             altBounds: opts.altBounds || { topM: 5000, bottomM: -2_815_000 },
-            // Per-slot independent exaggeration for deep-Earth volumes
-            // (|alt| > ±50 km, e.g. UU-P07). ViewportManager.updateMeshScale
-            // folds this into the mesh Y scale — 1 = pass-through.
-            independentExag: Number.isFinite(opts.independentExag) ? opts.independentExag : 1,
             // Fixed geographic extent for regional/streamed volumes.
             // updateMeshScale positions the mesh within the viewport
             // instead of filling it. null = fill the viewport (default).
