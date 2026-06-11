@@ -2,10 +2,8 @@
  * TooltipDispatcher.js — Unified hover tooltip system with click-to-pin.
  *
  * Hover: single tooltip follows the mouse across all providers.
- * Click: pins a tooltip at the hit point (multiple pins allowed).
- *        Pinned tooltips have pointer-events (text select, link click),
- *        a close button, and a red CSS2D selection ring parented to the
- *        hit mesh so it tracks exaggeration / projection changes.
+ * Click: pins the tooltip open so text is selectable and links clickable.
+ *        Close button or click another dot to replace. Click empty to dismiss.
  *
  * Provider contract:
  *   {
@@ -22,13 +20,10 @@
  */
 
 import * as THREE from 'three';
-import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { TooltipManager } from './TooltipManager.js';
 import { createLogger } from '../utils/Logger.js';
 
 const log = createLogger('TooltipDispatcher');
-
-let _nextPinZ = 10001; // z-index counter for bring-to-front
 
 export class TooltipDispatcher {
     constructor(app, tooltipElementId) {
@@ -39,9 +34,9 @@ export class TooltipDispatcher {
         this._providers = [];
         this._activeProvider = null;
 
-        /** @type {Array<{id:number, provider:Object, el:HTMLElement, ring:CSS2DObject, mesh:THREE.Object3D, vertexIdx:number}>} */
-        this._pins = [];
-        this._nextPinId = 1;
+        // Pinned state — single pinned tooltip
+        this._pinned = false;
+        this._pinnedEl = null; // DOM element for pinned tooltip
 
         this._throttleTimer = null;
         this._lastClientX = 0;
@@ -53,7 +48,6 @@ export class TooltipDispatcher {
 
         this._initListeners();
         this._initRefreshInterval();
-        this._startPositionLoop();
     }
 
     register(provider) {
@@ -65,10 +59,7 @@ export class TooltipDispatcher {
     unregister(id) {
         this._providers = this._providers.filter((p) => p.id !== id);
         if (this._activeProvider?.id === id) this._hideHoverTooltip();
-        // Remove any pins from this provider
-        for (let i = this._pins.length - 1; i >= 0; i--) {
-            if (this._pins[i].provider.id === id) this._removePin(i);
-        }
+        if (this._pinned) this._unpin();
     }
 
     // ── Private ──────────────────────────────────────────────────────
@@ -86,7 +77,7 @@ export class TooltipDispatcher {
 
     _initRefreshInterval() {
         setInterval(() => {
-            if (this._pins.length > 0) return;
+            if (this._pinned) return;
             if (!this._activeProvider?.onRefresh) return;
             if (this._tooltip.el.style.display === 'none') return;
             const html = this._activeProvider.onRefresh();
@@ -97,7 +88,7 @@ export class TooltipDispatcher {
     // ── Hover ────────────────────────────────────────────────────────
 
     _handleMouseMove(e) {
-        if (this._pins.length > 0) return; // hover suppressed while anything is pinned
+        if (this._pinned) return;
         if (this._throttleTimer) return;
         this._throttleTimer = setTimeout(() => {
             this._throttleTimer = null;
@@ -116,15 +107,7 @@ export class TooltipDispatcher {
 
         this._lastClientX = e.clientX;
         this._lastClientY = e.clientY;
-        this._doHoverRaycast(e);
-    }
 
-    _handleMouseLeave() {
-        if (this._pins.length > 0) return;
-        this._hideHoverTooltip();
-    }
-
-    _doHoverRaycast(e) {
         const { provider, html } = this._raycastProviders(e);
         if (html && provider) {
             if (this._activeProvider && this._activeProvider.id !== provider.id) {
@@ -135,6 +118,11 @@ export class TooltipDispatcher {
         } else {
             this._hideHoverTooltip();
         }
+    }
+
+    _handleMouseLeave() {
+        if (this._pinned) return;
+        this._hideHoverTooltip();
     }
 
     _hideHoverTooltip() {
@@ -151,38 +139,28 @@ export class TooltipDispatcher {
         const ctrlState = this._app.controls?._state;
         if (ctrlState !== undefined && ctrlState !== -1) return;
 
-        const { provider, html, intersection } = this._raycastProviders(e);
+        const { provider, html } = this._raycastProviders(e);
 
         if (!provider || !html) {
-            // Clicked empty space — clear all pins
-            if (this._pins.length > 0) this._clearAllPins();
+            // Clicked empty space — dismiss
+            if (this._pinned) this._unpin();
             return;
         }
 
-        // Check if this exact vertex is already pinned → toggle off
-        const vertexIdx = intersection?.index ?? -1;
-        const meshId = intersection?.object?.id ?? -1;
-        const existing = this._pins.findIndex(
-            (p) => p.provider.id === provider.id && p.meshId === meshId && p.vertexIdx === vertexIdx
-        );
-        if (existing !== -1) {
-            this._removePin(existing);
-            return;
-        }
-
-        // Add a new pin
-        this._addPin(provider, html, intersection, e.clientX, e.clientY);
+        // Replace any existing pin, then pin the new one
+        this._unpin();
+        this._pin(html, e.clientX, e.clientY);
     }
 
-    _addPin(provider, html, intersection, cx, cy) {
-        const pinId = this._nextPinId++;
+    _pin(html, cx, cy) {
+        this._hideHoverTooltip();
+        this._pinned = true;
 
-        // Create tooltip DOM element
         const el = document.createElement('div');
         el.className = 'prism-pinned-tooltip';
         Object.assign(el.style, {
             position: 'fixed',
-            zIndex: String(_nextPinZ++),
+            zIndex: '10001',
             background: 'rgba(12, 12, 29, 0.94)',
             border: '1px solid #4fc3f7',
             borderRadius: '6px',
@@ -213,109 +191,36 @@ export class TooltipDispatcher {
         closeBtn.textContent = '\u00d7';
         closeBtn.addEventListener('click', (ev) => {
             ev.stopPropagation();
-            const idx = this._pins.findIndex((p) => p.id === pinId);
-            if (idx !== -1) this._removePin(idx);
+            this._unpin();
         });
 
         const content = document.createElement('div');
         content.style.paddingRight = '18px';
         content.innerHTML = html;
+
         el.appendChild(closeBtn);
         el.appendChild(content);
-
-        // Bring-to-front on mousedown
-        el.addEventListener('mousedown', () => {
-            el.style.zIndex = String(_nextPinZ++);
-        });
-
         document.body.appendChild(el);
 
-        // Position near click
-        this._positionTooltipEl(el, cx, cy);
-
-        // Hide the hover tooltip
-        this._hideHoverTooltip();
-
-        // Selection ring — parent to hit mesh for automatic transform tracking
-        let ring = null;
-        const mesh = intersection?.object;
-        const vertexIdx = intersection?.index ?? -1;
-        const meshId = mesh?.id ?? -1;
-        if (mesh && vertexIdx >= 0) {
-            const posAttr = mesh.geometry?.attributes?.position;
-            if (posAttr) {
-                const ringDiv = document.createElement('div');
-                Object.assign(ringDiv.style, {
-                    width: '28px',
-                    height: '28px',
-                    border: '2px solid #ff3333',
-                    borderRadius: '50%',
-                    pointerEvents: 'none',
-                    boxShadow: '0 0 6px rgba(255,50,50,0.6)',
-                    transform: 'translate(-50%, -50%)',
-                });
-                ring = new CSS2DObject(ringDiv);
-                ring.position.set(posAttr.getX(vertexIdx), posAttr.getY(vertexIdx), posAttr.getZ(vertexIdx));
-                mesh.add(ring);
-            }
-        }
-
-        this._pins.push({ id: pinId, provider, el, ring, mesh, meshId, vertexIdx });
-    }
-
-    _removePin(idx) {
-        const pin = this._pins[idx];
-        if (!pin) return;
-        // Remove ring from mesh
-        if (pin.ring) {
-            pin.mesh?.remove(pin.ring);
-            pin.ring.element?.remove();
-        }
-        // Remove tooltip DOM
-        pin.el.remove();
-        this._pins.splice(idx, 1);
-    }
-
-    _clearAllPins() {
-        while (this._pins.length > 0) this._removePin(this._pins.length - 1);
-    }
-
-    // ── Pinned tooltip position tracking ─────────────────────────────
-
-    _startPositionLoop() {
-        const _v = new THREE.Vector3();
-        const update = () => {
-            requestAnimationFrame(update);
-            if (this._pins.length === 0) return;
-            const camera = this._app.camera;
-            const renderer = this._app.renderer;
-            if (!camera || !renderer) return;
-            const w = renderer.domElement.clientWidth;
-            const h = renderer.domElement.clientHeight;
-            const rect = renderer.domElement.getBoundingClientRect();
-
-            for (const pin of this._pins) {
-                if (!pin.ring) continue;
-                // Project ring world position to screen
-                pin.ring.getWorldPosition(_v);
-                _v.project(camera);
-                const cx = rect.left + ((_v.x + 1) / 2) * w;
-                const cy = rect.top + ((1 - _v.y) / 2) * h;
-                this._positionTooltipEl(pin.el, cx, cy);
-            }
-        };
-        requestAnimationFrame(update);
-    }
-
-    _positionTooltipEl(el, cx, cy) {
-        const offset = 20;
-        let x = cx + offset;
-        let y = cy - el.offsetHeight / 2;
-        if (x + el.offsetWidth > window.innerWidth) x = cx - el.offsetWidth - offset;
-        if (y + el.offsetHeight > window.innerHeight) y = window.innerHeight - el.offsetHeight - 4;
-        if (y < 4) y = 4;
+        // Position near click point
+        let x = cx + 15;
+        let y = cy + 15;
+        const w = el.offsetWidth,
+            h = el.offsetHeight;
+        if (x + w > window.innerWidth) x = cx - w - 15;
+        if (y + h > window.innerHeight) y = cy - h - 15;
         el.style.left = x + 'px';
         el.style.top = y + 'px';
+
+        this._pinnedEl = el;
+    }
+
+    _unpin() {
+        if (this._pinnedEl) {
+            this._pinnedEl.remove();
+            this._pinnedEl = null;
+        }
+        this._pinned = false;
     }
 
     // ── Shared raycast helper ────────────────────────────────────────
@@ -330,7 +235,6 @@ export class TooltipDispatcher {
         for (const provider of this._providers) {
             if (!provider.isActive()) continue;
             let html = null;
-            let intersection = null;
 
             if (provider.onScreenPick) {
                 html = provider.onScreenPick(e, this._app.camera, rect);
@@ -341,14 +245,13 @@ export class TooltipDispatcher {
                 if (targets.length > 0) {
                     const intersects = this._raycaster.intersectObjects(targets, false);
                     if (intersects.length > 0) {
-                        intersection = intersects[0];
                         html = provider.onHit(intersects[0], e);
                     }
                 }
             }
 
-            if (html) return { provider, html, intersection };
+            if (html) return { provider, html };
         }
-        return { provider: null, html: null, intersection: null };
+        return { provider: null, html: null };
     }
 }
