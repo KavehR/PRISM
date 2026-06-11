@@ -215,9 +215,13 @@ function _buildTooltipHTML(layer, feature, style) {
         html += `<table style="margin-top:4px;border-collapse:collapse;font-size:11px;">`;
         for (const [key, val] of entries.slice(0, 10)) {
             const label = _humanizeKey(key);
-            const display = typeof val === 'number' ? _formatNum(val) : String(val).substring(0, 60);
-            html += `<tr><td style="color:#888;padding:1px 6px 1px 0;white-space:nowrap;">${label}</td>`;
-            html += `<td style="color:#ddd;">${display}</td></tr>`;
+            const raw = typeof val === 'number' ? _formatNum(val) : String(val).substring(0, 120);
+            const isUrl = typeof val === 'string' && /^https?:\/\//.test(val);
+            const display = isUrl
+                ? `<a href="${raw}" target="_blank" rel="noopener" style="color:#4fc3f7;word-break:break-all;">${raw}</a>`
+                : raw;
+            html += `<tr><td style="color:#888;padding:1px 6px 1px 0;white-space:nowrap;vertical-align:top;">${label}</td>`;
+            html += `<td style="color:#ddd;word-break:break-all;">${display}</td></tr>`;
         }
         if (entries.length > 10) {
             html += `<tr><td colspan="2" style="color:#666;font-style:italic;">+${entries.length - 10} more fields</td></tr>`;
