@@ -153,6 +153,7 @@ export class TooltipDispatcher {
     _handleClick(e) {
         const ctrlState = this._app.controls?._state;
         if (ctrlState !== undefined && ctrlState !== -1) return;
+        if (Date.now() < this._interactionCooldownUntil) return;
 
         const { provider, html } = this._raycastProviders(e);
 
