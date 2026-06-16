@@ -388,20 +388,48 @@ class ProjectManager {
         }
         const zipBytes = createZip(manifest, assetMap);
 
-        // Trigger download
+        const safeName = saveName.endsWith('.prism') ? saveName : `${saveName}.prism`;
         const blob = new Blob([zipBytes], { type: 'application/zip' });
+        const sizeKB = (zipBytes.length / 1024).toFixed(1);
+
+        // File System Access API — native OS "Save As" dialog (Chrome 86+)
+        if (window.showSaveFilePicker) {
+            try {
+                const handle = await window.showSaveFilePicker({
+                    suggestedName: safeName,
+                    types: [
+                        {
+                            description: 'PRISM Project',
+                            accept: { 'application/octet-stream': ['.prism'] },
+                        },
+                    ],
+                });
+                const writable = await handle.createWritable();
+                await writable.write(blob);
+                await writable.close();
+                this.filePath = handle.name;
+                this.isDirty = false;
+                log.info(`Project saved (v2 ZIP): ${handle.name} (${sizeKB} KB)`);
+                return;
+            } catch (e) {
+                if (e.name === 'AbortError') return; // user cancelled picker
+                log.warn('showSaveFilePicker failed, falling back to download:', e.message);
+            }
+        }
+
+        // Fallback: anchor download (Firefox, older browsers)
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = saveName.endsWith('.prism') ? saveName : `${saveName}.prism`;
+        a.download = safeName;
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);
         URL.revokeObjectURL(url);
 
-        this.filePath = a.download;
+        this.filePath = safeName;
         this.isDirty = false;
-        log.info(`Project saved (v2 ZIP): ${a.download} (${(zipBytes.length / 1024).toFixed(1)} KB)`);
+        log.info(`Project saved (v2 ZIP, download): ${safeName} (${sizeKB} KB)`);
     }
 
     /**
