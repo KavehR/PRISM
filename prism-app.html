@@ -3472,6 +3472,10 @@
         function _applyPostRecipeState(loaded) {
             if (loaded?.datasets) {
                 reconcileVizState(projectManager, loaded.datasets);
+                // Push reconciled viz state into live renderers — reconcileVizState
+                // only writes to Dataset model properties; renderers still hold the
+                // defaults from recipe/bundle init.
+                _applyReconciledVizToRenderers();
             }
             if (loaded?._pendingView) {
                 projectManager.view = { ...projectManager.view, ...loaded._pendingView };
@@ -3487,6 +3491,40 @@
                         try { ext.deserialize(loaded._pendingExtensions[key]); }
                         catch (ee) { log.warn(`Extension ${key} deserialize failed:`, ee.message); }
                     }
+                }
+            }
+        }
+
+        // After reconcileVizState writes to dataset models, replay key
+        // properties into the live renderers so they match the saved state.
+        function _applyReconciledVizToRenderers() {
+            for (const ds of projectManager.getAllDatasets()) {
+                const viz = ds.visualization;
+                if (!viz) continue;
+
+                // Volume renderer
+                if (ds.id === projectManager.volumeDatasetId && APP.volumeRenderer) {
+                    APP.volumeRenderer.setRenderMode(viz.renderMode || 'iso');
+                    APP.volumeRenderer.setOpacity(viz.opacity ?? 0.8);
+                    if (viz.thresholdMin != null) APP.volumeRenderer.setRangeMin(viz.thresholdMin);
+                    if (viz.thresholdMax != null) APP.volumeRenderer.setRangeMax(viz.thresholdMax);
+                    if (viz.raySteps != null) APP.volumeRenderer.setRaySteps(viz.raySteps);
+                    if (viz.lighting != null) APP.volumeRenderer.setLightingIntensity(viz.lighting);
+                    if (viz.interpolation) {
+                        APP.volumeRenderer.setInterpolation(viz.interpolation, APP.volumeTexture);
+                    }
+                }
+
+                // DEM renderers
+                if (ds.dataSpec === 'dem_tiled') {
+                    const dem = ds.id === projectManager.gebcoDatasetId
+                        ? APP.demRendererGEBCO : APP.demRendererVGG;
+                    if (dem && viz.opacity != null) dem.setOpacity(viz.opacity);
+                }
+
+                // Tracking renderer
+                if (ds.id === projectManager.trackingDatasetId && APP.trackingRenderer) {
+                    if (viz.opacity != null) APP.trackingRenderer.setOpacity(viz.opacity);
                 }
             }
         }
@@ -4736,6 +4774,8 @@
                         currentView: APP.currentView || 'persp',
                         currentProjection: APP.currentProjection || 'planar',
                         isOrthographic: APP.isOrthographic || false,
+                        elevationExaggerationSurface: APP.elevationExaggerationSurface,
+                        elevationExaggerationDepth: APP.elevationExaggerationDepth,
                     };
                 },
 
@@ -4764,6 +4804,14 @@
                         if (APP.controlPanel) {
                             APP.controlPanel.setValue('Projection', label);
                         }
+                    }
+
+                    // Restore elevation exaggeration
+                    if (view.elevationExaggerationSurface != null) {
+                        APP.setSurfaceExaggeration(view.elevationExaggerationSurface);
+                    }
+                    if (view.elevationExaggerationDepth != null) {
+                        APP.setDepthExaggeration(view.elevationExaggerationDepth);
                     }
                 },
             });
