@@ -3599,6 +3599,13 @@
 
         async function handleSaveProjectAs() {
             const current = projectManager.getProjectName();
+            // Native file picker available — skip PrismDialog, go straight
+            // to OS Save As so user can browse to any folder.
+            if (window.showSaveFilePicker) {
+                await projectManager.saveProject(current, { portable: false });
+                return;
+            }
+            // Fallback (Firefox / Incognito): PrismDialog for name + options
             const options = await _showSaveDialog(current, true);
             if (!options) return;
             projectManager.saveProject(options.fileName, { portable: options.portable });
