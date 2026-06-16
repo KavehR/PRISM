@@ -163,6 +163,15 @@ export function createScene(APP, containerId = 'canvas-container', opts = {}) {
     APP.scene.add(grid);
     APP.SCENE_GRID_SIZE = cfg.gridSize;
 
+    // Invisible floor plane matching grid extent — used as raycast target
+    // for the orbit pivot and zoom-toward-surface logic.
+    const floorGeo = new THREE.PlaneGeometry(cfg.gridSize, cfg.gridSize);
+    floorGeo.rotateX(-Math.PI / 2);
+    const floorMesh = new THREE.Mesh(floorGeo, new THREE.MeshBasicMaterial({ visible: false }));
+    floorMesh.name = 'grid-floor';
+    APP.scene.add(floorMesh);
+    APP._gridFloor = floorMesh;
+
     // ── Resize handler ───────────────────────────────────────────────
     function onWindowResize() {
         const w = container.clientWidth;
