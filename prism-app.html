@@ -1545,9 +1545,9 @@
                 if (_exampleKey) {
                     try {
                         log.info(`Booting example: ${_exampleKey}`);
-                        const data = await loadExampleFile(_exampleKey);
                         await new Promise((r) => setTimeout(r, 50));
-                        await runExample(APP, data);
+                        const url = `data/examples/${encodeURIComponent(_exampleKey)}.prism`;
+                        await _fetchAndRunExample(url, `${_exampleKey}.prism`);
                     } catch (err) {
                         log.error(`Example "${_exampleKey}" failed:`, err);
                         PrismDialog.show({
@@ -1558,49 +1558,14 @@
                     }
                 }
 
-                // Menu click → load `data/examples/<key>.prism` and run.
-                // Uses the same loadProject path as File > Open Project.
-                // When the file declares a `boot` mode that doesn't match
-                // the current AUTOLOAD_MODE, navigate to `?example=<key>`
-                // so the boot path delivers a clean slate first.
                 APP.handleExampleLoad = async function handleExampleLoad(filePath) {
                     if (!filePath) {
                         log.warn('handleExampleLoad called without file path');
                         return;
                     }
-                    const key = String(filePath).split('/').pop().replace(/\.prism$/i, '');
-                    let data;
                     try {
-                        const res = await fetch(filePath);
-                        if (!res.ok) throw new Error(`HTTP ${res.status} for ${filePath}`);
-                        data = await res.json();
-                    } catch (err) {
-                        log.error(`Failed to load example "${filePath}":`, err);
-                        PrismDialog.show({
-                            title: 'Example Load Failed',
-                            message: err.message || String(err),
-                            buttons: [{ label: 'OK', value: null, primary: true }],
-                        });
-                        return;
-                    }
-
-                    const wantsBoot = data.boot;
-                    const onMatchingUrl = APP.exampleKey === key;
-                    if (wantsBoot && wantsBoot !== APP.autoloadMode && !onMatchingUrl) {
-                        log.info(`Example "${key}" requests boot=${wantsBoot} (current=${APP.autoloadMode}); navigating to ?example=${key}`);
-                        window.location.href = window.location.pathname + `?example=${encodeURIComponent(key)}`;
-                        return;
-                    }
-
-                    try {
-                        // Wrap fetched JSON as a File-like for loadProject
-                        const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
-                        const file = new File([blob], filePath.split('/').pop());
-                        const loaded = await projectManager.loadProject(file);
-                        // Run recipes if present
-                        if (Array.isArray(loaded?.recipes) && loaded.recipes.length > 0) {
-                            await runExample(APP, loaded);
-                        }
+                        const fileName = String(filePath).split('/').pop();
+                        await _fetchAndRunExample(filePath, fileName);
                     } catch (err) {
                         log.error(`Example "${filePath}" failed:`, err);
                         PrismDialog.show({
@@ -1610,6 +1575,12 @@
                         });
                     }
                 };
+
+                // Override the early-binding fallback now that _fetchAndRunExample
+                // is available (handles both JSON v1 and ZIP v2 example files).
+                APP.loadExample = (key) => _fetchAndRunExample(
+                    `data/examples/${encodeURIComponent(key)}.prism`, `${key}.prism`
+                );
 
                 splash.setProgress(100, 'Ready!');
                 await sleep(300);
@@ -3493,6 +3464,71 @@
             projectManager.newProject();
         }
 
+        // ── Shared post-recipe reconciliation ─────────────────────────
+        // After recipes complete, reconcile saved viz state, camera/
+        // projection view, and extension state onto the recipe-created
+        // datasets. Used by handleOpenProject, handleExampleLoad, and
+        // the ?example= boot path.
+        function _applyPostRecipeState(loaded) {
+            if (loaded?.datasets) {
+                reconcileVizState(projectManager, loaded.datasets);
+            }
+            if (loaded?._pendingView) {
+                projectManager.view = { ...projectManager.view, ...loaded._pendingView };
+                if (typeof projectManager._onApplyView === 'function') {
+                    try { projectManager._onApplyView(loaded._pendingView); }
+                    catch (ve) { log.warn('View restore failed:', ve.message); }
+                }
+            }
+            if (loaded?._pendingExtensions) {
+                for (const [key, ext] of projectManager._extensions) {
+                    if (typeof ext.deserialize === 'function' &&
+                        loaded._pendingExtensions[key] !== undefined) {
+                        try { ext.deserialize(loaded._pendingExtensions[key]); }
+                        catch (ee) { log.warn(`Extension ${key} deserialize failed:`, ee.message); }
+                    }
+                }
+            }
+        }
+
+        // Fetch a .prism file (JSON v1 or v2 ZIP), run it, then
+        // reconcile saved viz/view/extension state.
+        //
+        // v1 JSON: recipes run directly on current state (no newProject).
+        // v2 ZIP:  loadProject → newProject → recipes → reconcile.
+        async function _fetchAndRunExample(url, fileName) {
+            const res = await fetch(url);
+            if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
+            const ab = await res.arrayBuffer();
+
+            // Try JSON parse — succeeds for v1 JSON, fails for v2 ZIP
+            let jsonData = null;
+            try { jsonData = JSON.parse(new TextDecoder().decode(ab)); }
+            catch { /* ZIP binary */ }
+
+            // v1 JSON: boot redirect check, then run recipes in-place
+            if (jsonData) {
+                if (jsonData.boot) {
+                    const key = fileName.replace(/\.prism$/i, '');
+                    if (jsonData.boot !== APP.autoloadMode && APP.exampleKey !== key) {
+                        log.info(`Example "${key}" requests boot=${jsonData.boot}; navigating`);
+                        window.location.href = window.location.pathname + `?example=${encodeURIComponent(key)}`;
+                        return;
+                    }
+                }
+                await runExample(APP, jsonData);
+                return;
+            }
+
+            // v2 ZIP: full loadProject → recipes → reconcile
+            const file = new File([ab], fileName);
+            const loaded = await projectManager.loadProject(file);
+            if (Array.isArray(loaded?.recipes) && loaded.recipes.length > 0) {
+                await runExample(APP, loaded);
+            }
+            _applyPostRecipeState(loaded);
+        }
+
         async function handleOpenProject() {
             if (projectManager.hasUnsavedChanges()) {
                 const result = await PrismDialog.show({
@@ -3513,34 +3549,10 @@
                 if (file) {
                     try {
                         const data = await projectManager.loadProject(file);
-                        // Run recipes if the file contains them
                         if (Array.isArray(data?.recipes) && data.recipes.length > 0) {
                             await runExample(APP, data);
                         }
-                        // v2 post-recipe: reconcile saved viz state onto
-                        // recipe-created datasets, then apply view + extensions
-                        if (data?.datasets) {
-                            reconcileVizState(projectManager, data.datasets);
-                        }
-                        if (data?._pendingView) {
-                            projectManager.view = {
-                                ...projectManager.view,
-                                ...data._pendingView,
-                            };
-                            if (typeof projectManager._onApplyView === 'function') {
-                                try { projectManager._onApplyView(data._pendingView); }
-                                catch (ve) { log.warn('View restore failed:', ve.message); }
-                            }
-                        }
-                        if (data?._pendingExtensions) {
-                            for (const [key, ext] of projectManager._extensions) {
-                                if (typeof ext.deserialize === 'function' &&
-                                    data._pendingExtensions[key] !== undefined) {
-                                    try { ext.deserialize(data._pendingExtensions[key]); }
-                                    catch (ee) { log.warn(`Extension ${key} deserialize failed:`, ee.message); }
-                                }
-                            }
-                        }
+                        _applyPostRecipeState(data);
                         log.info('Project loaded successfully');
                     } catch (error) {
                         log.error('Failed to load project:', error);
