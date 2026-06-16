@@ -16,7 +16,7 @@
  * @license MIT
  */
 
-import { EventDispatcher, Matrix4, MOUSE, Quaternion, TOUCH, Vector2, Vector3, MathUtils } from 'three';
+import { EventDispatcher, Matrix4, MOUSE, Quaternion, Raycaster, TOUCH, Vector2, Vector3, MathUtils } from 'three';
 
 // ── Shared event objects (same pattern as Three.js) ──────────────
 const _changeEvent = { type: 'change' };
@@ -34,7 +34,14 @@ const _STATE = {
     TOUCH_DOLLY_ROTATE: 6,
 };
 
+// ── Zoom tuning ──────────────────────────────────────────────
+// 1.2× per scroll notch matches Blender/Maya feel (old was 1.05×).
+const _ZOOM_PER_NOTCH = 1.2;
+
 // ── Reusable temporaries (module-scoped, zero per-frame alloc) ───
+const _raycaster = new Raycaster();
+const _ndcCenter = new Vector2(0, 0);
+const _hitPt = new Vector3();
 const _v = new Vector3();
 const _quatH = new Quaternion();
 const _quatV = new Quaternion();
@@ -63,7 +70,7 @@ class PrismOrbitControls extends EventDispatcher {
         this.enableDamping = false;
         this.dampingFactor = 0.05;
 
-        this.rotateSpeed = 1.0;
+        this.rotateSpeed = 0.5;
         this.zoomSpeed = 1.0;
         this.panSpeed = 1.0;
         this.keyPanSpeed = 7.0;
@@ -84,6 +91,16 @@ class PrismOrbitControls extends EventDispatcher {
 
         this.autoRotate = false;
         this.autoRotateSpeed = 2.0;
+
+        // Ground-plane pivot: on rotation/zoom start, raycast screen center
+        // against scene meshes and move the orbit target there.
+        // Keeps orbit feeling anchored to whatever the user is looking at.
+        this.pivotOnGroundPlane = false;
+        this.groundPlaneY = 0;
+
+        // Callback returning current raycast targets: () => THREE.Object3D[]
+        // If null or returns empty, falls back to y = groundPlaneY infinite plane.
+        this.getRaycastTargets = null;
 
         this.mouseButtons = { LEFT: MOUSE.ROTATE, MIDDLE: MOUSE.DOLLY, RIGHT: MOUSE.PAN };
         this.touches = { ONE: TOUCH.ROTATE, TWO: TOUCH.DOLLY_PAN };
@@ -290,6 +307,18 @@ class PrismOrbitControls extends EventDispatcher {
         // ── Set camera position ──────────────────────────────────
         this.object.position.copy(this.target).add(this._offset);
 
+        // ── Dynamic near plane — scale with orbit distance so the
+        // camera can zoom arbitrarily close without clipping.
+        // far stays fixed; near shrinks proportionally.
+        if (this.object.isPerspectiveCamera) {
+            const dist = this._offset.length();
+            const nearVal = Math.max(1e-7, dist * 0.001);
+            if (this.object.near > nearVal * 1.5 || this.object.near < nearVal * 0.5) {
+                this.object.near = nearVal;
+                this.object.updateProjectionMatrix();
+            }
+        }
+
         // ── Orient camera — stableLookAt for pole safety ─────────
         this._stableLookAt();
 
@@ -398,6 +427,52 @@ class PrismOrbitControls extends EventDispatcher {
     }
 
     // ─────────────────────────────────────────────────────────────
+    // Surface pivot — raycast screen center against scene meshes,
+    // fall back to y = groundPlaneY plane. Moves orbit target to
+    // hit point; camera position unchanged.
+    // ─────────────────────────────────────────────────────────────
+
+    _pivotToSurface() {
+        if (!this.pivotOnGroundPlane) return false;
+
+        const hit = this._raycastScreenCenter();
+        if (!hit) return false;
+
+        this.target.copy(hit);
+        this._syncFromCamera();
+        return true;
+    }
+
+    // Shared helper: raycast from screen center against scene meshes,
+    // then fall back to y = groundPlaneY infinite plane.
+    // Returns hit point (in _hitPt) or null.
+    _raycastScreenCenter() {
+        const cam = this.object;
+
+        // 1. Try scene meshes
+        const targets = this.getRaycastTargets ? this.getRaycastTargets() : null;
+        if (targets && targets.length > 0) {
+            _raycaster.setFromCamera(_ndcCenter, cam);
+            const hits = _raycaster.intersectObjects(targets, false);
+            if (hits.length > 0) {
+                _hitPt.copy(hits[0].point);
+                return _hitPt;
+            }
+        }
+
+        // 2. Fallback: infinite y = groundPlaneY plane
+        _v.set(0, 0, -1).applyQuaternion(cam.quaternion);
+        const dy = _v.y;
+        if (Math.abs(dy) < 1e-8) return null; // parallel — skip
+
+        const t = (this.groundPlaneY - cam.position.y) / dy;
+        if (t <= 0) return null; // behind camera — skip
+
+        _hitPt.set(cam.position.x + _v.x * t, this.groundPlaneY, cam.position.z + _v.z * t);
+        return _hitPt;
+    }
+
+    // ─────────────────────────────────────────────────────────────
     // Input helpers (rotation, pan, dolly)
     // ─────────────────────────────────────────────────────────────
 
@@ -455,8 +530,10 @@ class PrismOrbitControls extends EventDispatcher {
     }
 
     _getZoomScale(delta) {
-        const d = Math.abs(delta * 0.01);
-        return Math.pow(0.95, this.zoomSpeed * d);
+        // Normalize: 100 px ≈ 1 scroll notch.
+        // Returns factor < 1 so dollyIn shrinks offset, dollyOut grows it.
+        const steps = Math.abs(delta) / 100;
+        return 1 / Math.pow(_ZOOM_PER_NOTCH, this.zoomSpeed * steps);
     }
 
     // ─────────────────────────────────────────────────────────────
@@ -538,6 +615,7 @@ class PrismOrbitControls extends EventDispatcher {
                     this._state = _STATE.PAN;
                 } else {
                     if (!this.enableRotate) return;
+                    this._pivotToSurface();
                     this._rotateStart.set(event.clientX, event.clientY);
                     this._state = _STATE.ROTATE;
                 }
@@ -612,8 +690,15 @@ class PrismOrbitControls extends EventDispatcher {
         if (event.ctrlKey && !this._controlActive) dy *= 10;
 
         this.dispatchEvent(_startEvent);
+
+        // Multiplicative dolly — each notch divides/multiplies orbit
+        // distance by _ZOOM_PER_NOTCH.  No target re-anchoring during
+        // zoom: the orbit target stays where the last rotation pivot
+        // (or camera animation) placed it, so there are no per-burst
+        // jumps and no asymptotic ceiling.
         if (dy < 0) this._dollyIn(this._getZoomScale(dy));
         else if (dy > 0) this._dollyOut(this._getZoomScale(dy));
+
         this.update();
         this.dispatchEvent(_endEvent);
     }
@@ -680,6 +765,7 @@ class PrismOrbitControls extends EventDispatcher {
                 switch (this.touches.ONE) {
                     case TOUCH.ROTATE:
                         if (!this.enableRotate) return;
+                        this._pivotToSurface();
                         this._rotateStart.set(event.pageX, event.pageY);
                         this._state = _STATE.TOUCH_ROTATE;
                         break;
