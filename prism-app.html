@@ -238,8 +238,8 @@
             "./src/rendering/renderers/TrackingRenderer.js":"./src/rendering/renderers/TrackingRenderer.js?v=10",
             "./src/ui/panels/SpinoffPanel.js":              "./src/ui/panels/SpinoffPanel.js?v=16",
             "./src/app/ViewportManager.js":                 "./src/app/ViewportManager.js?v=17",
-            "./src/app/SceneFactory.js":                    "./src/app/SceneFactory.js?v=10",
-            "./src/app/PrismOrbitControls.js":              "./src/app/PrismOrbitControls.js?v=9",
+            "./src/app/SceneFactory.js":                    "./src/app/SceneFactory.js?v=11",
+            "./src/app/PrismOrbitControls.js":              "./src/app/PrismOrbitControls.js?v=11",
             "./src/app/ClippingManager.js":                 "./src/app/ClippingManager.js?v=11",
             "./src/ui/components/PrismDialog.js":           "./src/ui/components/PrismDialog.js?v=4",
             "./src/app/GradientManager.js":                 "./src/app/GradientManager.js?v=9",
@@ -267,7 +267,7 @@
             "./src/utils/PrismStorage.js":                  "./src/utils/PrismStorage.js?v=1",
             "./src/utils/GebcoDepth.js":                    "./src/utils/GebcoDepth.js?v=2",
             "./src/ui/TooltipManager.js":                    "./src/ui/TooltipManager.js?v=1",
-            "./src/ui/TooltipDispatcher.js":                 "./src/ui/TooltipDispatcher.js?v=5",
+            "./src/ui/TooltipDispatcher.js":                 "./src/ui/TooltipDispatcher.js?v=6",
             "./src/ui/providers/TrackingTooltipProvider.js": "./src/ui/providers/TrackingTooltipProvider.js?v=1",
             "./src/ui/providers/S111TooltipProvider.js":     "./src/ui/providers/S111TooltipProvider.js?v=2",
             "./src/ui/providers/SOSTooltipProvider.js":      "./src/ui/providers/SOSTooltipProvider.js?v=1",
@@ -2474,6 +2474,23 @@
         // All handled by shared SceneFactory.createScene()
         const { onWindowResize } = createScene(APP);
 
+        // Surface-pivot raycast targets (orbit pivot + zoom-toward-surface).
+        // Returns visible data meshes; grid floor is always-on fallback.
+        APP.controls.pivotOnGroundPlane = true;
+        APP.controls.getRaycastTargets = () => {
+            const t = [];
+            // Data meshes (visibility is checked by Raycaster)
+            const gebco = APP.demRendererGEBCO?.planeMesh;
+            if (gebco) t.push(gebco);
+            const vgg = APP.demRendererVGG?.planeMesh;
+            if (vgg) t.push(vgg);
+            const vol = APP.volumeRenderer?.meshPlanar;
+            if (vol) t.push(vol);
+            // Grid floor (always present, always visible)
+            if (APP._gridFloor) t.push(APP._gridFloor);
+            return t;
+        };
+
         function getContainerAspect() {
             const container = document.getElementById('canvas-container');
             return container.clientWidth / container.clientHeight;
@@ -3052,6 +3069,9 @@
                 if (APP._sosStations) {
                     for (const r of APP._sosStations.values()) r.setProjection(mode);
                 }
+
+                // Ground-plane orbit pivot: planar only
+                if (APP.controls) APP.controls.pivotOnGroundPlane = (mode === 'planar');
 
                 // Update projection state (BEFORE redraw so layers read the new mode)
                 APP.currentProjection = mode;

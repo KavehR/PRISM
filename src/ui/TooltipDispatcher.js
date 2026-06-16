@@ -38,6 +38,11 @@ export class TooltipDispatcher {
         this._pinned = false;
         this._pinnedEl = null; // DOM element for pinned tooltip
 
+        // Post-interaction cooldown: suppress hover tooltips for 3 s after
+        // a drag interaction (rotate/pan/dolly) ends, so releasing the
+        // mouse button over a tooltip target doesn't flash a tooltip.
+        this._interactionCooldownUntil = 0;
+
         this._throttleTimer = null;
         this._lastClientX = 0;
         this._lastClientY = 0;
@@ -73,6 +78,15 @@ export class TooltipDispatcher {
         canvas.addEventListener('mousemove', this._onMouseMove);
         canvas.addEventListener('mouseleave', this._onMouseLeave);
         canvas.addEventListener('click', this._onClick);
+
+        // Start 3 s cooldown when a drag interaction ends (state >= 0 means
+        // ROTATE/DOLLY/PAN/touch variants — wheel zoom has state NONE so
+        // it is excluded).
+        this._app.controls?.addEventListener('end', () => {
+            if (this._app.controls._state >= 0) {
+                this._interactionCooldownUntil = Date.now() + 3000;
+            }
+        });
     }
 
     _initRefreshInterval() {
@@ -89,6 +103,7 @@ export class TooltipDispatcher {
 
     _handleMouseMove(e) {
         if (this._pinned) return;
+        if (Date.now() < this._interactionCooldownUntil) return;
         if (this._throttleTimer) return;
         this._throttleTimer = setTimeout(() => {
             this._throttleTimer = null;
