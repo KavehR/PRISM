@@ -41,6 +41,7 @@ const _ZOOM_PER_NOTCH = 1.2;
 // ── Reusable temporaries (module-scoped, zero per-frame alloc) ───
 const _raycaster = new Raycaster();
 const _ndcCenter = new Vector2(0, 0);
+const _ndcMouse = new Vector2();
 const _hitPt = new Vector3();
 const _v = new Vector3();
 const _quatH = new Quaternion();
@@ -437,10 +438,19 @@ class PrismOrbitControls extends EventDispatcher {
     // hit point; camera position unchanged.
     // ─────────────────────────────────────────────────────────────
 
-    _pivotToSurface() {
+    _pivotToSurface(event) {
         if (!this.pivotOnGroundPlane) return false;
 
-        const hit = this.findPivot ? this.findPivot(this.object) : this._raycastScreenCenter();
+        // Convert pointer position to NDC for raycast
+        let ndc = _ndcCenter; // fallback: screen center
+        if (event && this.domElement) {
+            const rect = this.domElement.getBoundingClientRect();
+            _ndcMouse.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+            _ndcMouse.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+            ndc = _ndcMouse;
+        }
+
+        const hit = this.findPivot ? this.findPivot(this.object, ndc) : this._raycastScreenCenter(ndc);
         if (!hit) return false;
 
         this.target.copy(hit);
@@ -448,16 +458,16 @@ class PrismOrbitControls extends EventDispatcher {
         return true;
     }
 
-    // Shared helper: raycast from screen center against scene meshes,
+    // Shared helper: raycast from NDC position against scene meshes,
     // then fall back to y = groundPlaneY infinite plane.
     // Returns hit point (in _hitPt) or null.
-    _raycastScreenCenter() {
+    _raycastScreenCenter(ndc = _ndcCenter) {
         const cam = this.object;
 
         // 1. Try scene meshes
         const targets = this.getRaycastTargets ? this.getRaycastTargets() : null;
         if (targets && targets.length > 0) {
-            _raycaster.setFromCamera(_ndcCenter, cam);
+            _raycaster.setFromCamera(ndc, cam);
             const hits = _raycaster.intersectObjects(targets, false);
             if (hits.length > 0) {
                 _hitPt.copy(hits[0].point);
@@ -620,7 +630,7 @@ class PrismOrbitControls extends EventDispatcher {
                     this._state = _STATE.PAN;
                 } else {
                     if (!this.enableRotate) return;
-                    this._pivotToSurface();
+                    this._pivotToSurface(event);
                     this._rotateStart.set(event.clientX, event.clientY);
                     this._state = _STATE.ROTATE;
                 }
@@ -778,7 +788,7 @@ class PrismOrbitControls extends EventDispatcher {
                 switch (this.touches.ONE) {
                     case TOUCH.ROTATE:
                         if (!this.enableRotate) return;
-                        this._pivotToSurface();
+                        this._pivotToSurface(event);
                         this._rotateStart.set(event.pageX, event.pageY);
                         this._state = _STATE.TOUCH_ROTATE;
                         break;
