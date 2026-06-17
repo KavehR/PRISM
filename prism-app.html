@@ -3497,12 +3497,14 @@
 
         // After reconcileVizState writes to dataset models, replay key
         // properties into the live renderers so they match the saved state.
+        // Calls mirror createVolumeBridge / createDEMBridge / createTrackingBridge
+        // in ControlBridges.js exactly.
         function _applyReconciledVizToRenderers() {
             for (const ds of projectManager.getAllDatasets()) {
                 const viz = ds.visualization;
                 if (!viz) continue;
 
-                // Volume renderer — method names must match VolumeRenderer API
+                // Volume renderer — mirrors createVolumeBridge.applyValue
                 if (ds.id === projectManager.volumeDatasetId && APP.volumeRenderer) {
                     const vr = APP.volumeRenderer;
                     vr.setRenderMode(viz.renderMode || 'iso');
@@ -3510,11 +3512,29 @@
                         if (vr.materialPlanar) vr.materialPlanar.uniforms.opacity.value = viz.opacity;
                         if (vr.materialSpherical) vr.materialSpherical.uniforms.opacity.value = viz.opacity;
                     }
-                    if (viz.thresholdMin != null) vr.setRangeMin(viz.thresholdMin);
-                    if (viz.thresholdMax != null) vr.setRangeMax(viz.thresholdMax);
+                    if (viz.thresholdMin != null) {
+                        APP.rangeMin = viz.thresholdMin;
+                        vr.setRangeMin(viz.thresholdMin);
+                    }
+                    if (viz.thresholdMax != null) {
+                        APP.rangeMax = viz.thresholdMax;
+                        vr.setRangeMax(viz.thresholdMax);
+                    }
+                    if (viz.thresholdToMaterial != null) {
+                        APP.thresholdToMaterial = viz.thresholdToMaterial;
+                        vr.setThresholdToMaterial(viz.thresholdToMaterial);
+                    }
                     if (viz.raySteps != null) vr.setSteps(viz.raySteps);
                     if (viz.lighting != null) vr.setLightingIntensity(viz.lighting);
-                    if (viz.interpolation) vr.setInterpolation(viz.interpolation, APP.volumeTexture);
+                    if (viz.interpolation) {
+                        vr.setInterpolation(viz.interpolation);
+                        if (vr.sphericalTexture) {
+                            vr.setInterpolation(viz.interpolation, vr.sphericalTexture);
+                        }
+                    }
+                    if (typeof APP.updateTemperatureLabels === 'function') {
+                        APP.updateTemperatureLabels();
+                    }
                 }
 
                 // DEM renderers

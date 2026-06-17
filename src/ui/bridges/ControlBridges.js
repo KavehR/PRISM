@@ -155,9 +155,10 @@ export function createVolumeBridge(app, datasetId) {
                 }
                 case 'interpolation': {
                     if (app.volumeRenderer) {
-                        app.volumeRenderer.setInterpolation(value, app.volumeTexture);
-                        if (app.sphericalTexture) {
-                            app.volumeRenderer.setInterpolation(value, app.sphericalTexture);
+                        const vr = app.volumeRenderer;
+                        vr.setInterpolation(value);
+                        if (vr.sphericalTexture) {
+                            vr.setInterpolation(value, vr.sphericalTexture);
                         }
                     }
                     log.info('Interpolation mode:', value);
