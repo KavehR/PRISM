@@ -442,8 +442,21 @@ class PrismOrbitControls extends EventDispatcher {
     _pivotToSurface(event) {
         if (!this.pivotOnGroundPlane) return false;
 
-        // Convert pointer position to NDC for raycast
-        let ndc = _ndcCenter; // fallback: screen center
+        // 1. Re-anchor the orbit target at the screen-center intersection.
+        //    Uses findPivot (volume march) so the pivot lands on the first
+        //    visible voxel inside the volume, not the bounding box edge.
+        //    The camera is already looking there, so no view jump.
+        const centerHit = this.findPivot
+            ? this.findPivot(this.object, _ndcCenter)
+            : this._raycastScreenCenter(_ndcCenter);
+        if (centerHit) {
+            this.target.copy(centerHit);
+            this._syncFromCamera();
+        }
+
+        // 2. Arcball: raycast from mouse position to find the grab point,
+        //    then compute screen-space apparent radius for rotation scaling.
+        let ndc = _ndcCenter;
         if (event && this.domElement) {
             const rect = this.domElement.getBoundingClientRect();
             _ndcMouse.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
@@ -457,10 +470,6 @@ class PrismOrbitControls extends EventDispatcher {
             return false;
         }
 
-        // Arcball: compute the screen-space distance from the orbit target
-        // projection to the grab point projection. This "apparent radius"
-        // scales rotation speed so the grabbed point tracks the cursor —
-        // no target movement, no jumps.
         const rect = this.domElement.getBoundingClientRect();
         const halfW = rect.width / 2,
             halfH = rect.height / 2;
