@@ -215,11 +215,6 @@ export function createVolumeBridge(app, datasetId) {
                         if (v) v.raySteps = value;
                     }
                     break;
-                case 'trilinear':
-                    if (app.volumeRenderer) {
-                        log.info('Trilinear filtering:', value);
-                    }
-                    break;
                 case 'color_ramp':
                     if (typeof app.restoreVolumeGradient === 'function') {
                         app.restoreVolumeGradient();

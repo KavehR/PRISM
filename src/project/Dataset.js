@@ -100,7 +100,6 @@ export class Dataset {
             opacity: 0.8,
             lighting: 1.0,
             raySteps: 300,
-            trilinear: false,
             gradientStops: [], // Color gradient configuration
             ...options.visualization,
         };
@@ -640,16 +639,6 @@ export class Dataset {
                         lockable: true,
                         default: 1.0,
                         visibleWhen: { render_mode: ['iso', 'mip_lit', 'mip_ao', 'mida'] },
-                    },
-                    {
-                        id: 'trilinear',
-                        label: 'Trilinear Filtering',
-                        type: 'checkbox',
-                        group: 'Rendering',
-                        valueKey: 'visualization.trilinear',
-                        options: {},
-                        lockable: false,
-                        default: false,
                     },
                     // --- Appearance ---
                     {
