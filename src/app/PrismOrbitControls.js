@@ -102,6 +102,11 @@ class PrismOrbitControls extends EventDispatcher {
         // If null or returns empty, falls back to y = groundPlaneY infinite plane.
         this.getRaycastTargets = null;
 
+        // Optional override: (camera) => Vector3 | null
+        // When set, called instead of _raycastScreenCenter during pivot.
+        // Allows the host to march through volume textures for sub-mesh pivoting.
+        this.findPivot = null;
+
         this.mouseButtons = { LEFT: MOUSE.ROTATE, MIDDLE: MOUSE.DOLLY, RIGHT: MOUSE.PAN };
         this.touches = { ONE: TOUCH.ROTATE, TWO: TOUCH.DOLLY_PAN };
         this.keys = { LEFT: 'ArrowLeft', UP: 'ArrowUp', RIGHT: 'ArrowRight', BOTTOM: 'ArrowDown' };
@@ -435,7 +440,7 @@ class PrismOrbitControls extends EventDispatcher {
     _pivotToSurface() {
         if (!this.pivotOnGroundPlane) return false;
 
-        const hit = this._raycastScreenCenter();
+        const hit = this.findPivot ? this.findPivot(this.object) : this._raycastScreenCenter();
         if (!hit) return false;
 
         this.target.copy(hit);

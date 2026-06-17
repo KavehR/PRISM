@@ -2450,17 +2450,112 @@
         APP.controls.pivotOnGroundPlane = true;
         APP.controls.getRaycastTargets = () => {
             const t = [];
-            // Data meshes (visibility is checked by Raycaster)
             const gebco = APP.demRendererGEBCO?.planeMesh;
             if (gebco) t.push(gebco);
             const vgg = APP.demRendererVGG?.planeMesh;
             if (vgg) t.push(vgg);
             const vol = APP.volumeRenderer?.meshPlanar;
             if (vol) t.push(vol);
-            // Grid floor (always present, always visible)
             if (APP._gridFloor) t.push(APP._gridFloor);
             return t;
         };
+
+        // Volume-aware pivot: march through 3D texture to find first
+        // visible voxel (threshold-filtered iso-surface), just like
+        // DataAnalysisPanel's sting ray. Falls back to mesh surface.
+        const _pivotRaycaster = new THREE.Raycaster();
+        const _pivotNdc = new THREE.Vector2(0, 0);
+        const _pivotInv = new THREE.Matrix4();
+        const _pivotPt = new THREE.Vector3();
+        APP.controls.findPivot = (camera) => {
+            const targets = APP.controls.getRaycastTargets();
+            if (!targets || targets.length === 0) return null;
+
+            _pivotRaycaster.setFromCamera(_pivotNdc, camera);
+            const hits = _pivotRaycaster.intersectObjects(targets, false);
+            if (hits.length === 0) {
+                // Fallback: ground plane
+                const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+                if (Math.abs(dir.y) < 1e-8) return null;
+                const t = -camera.position.y / dir.y;
+                if (t <= 0) return null;
+                return _pivotPt.set(
+                    camera.position.x + dir.x * t, 0,
+                    camera.position.z + dir.z * t
+                );
+            }
+
+            const hit = hits[0];
+            const volMesh = APP.volumeRenderer?.meshPlanar;
+
+            // If the hit is on a volume mesh, march through the 3D texture
+            if (volMesh && hit.object === volMesh && volMesh.visible) {
+                const tex = APP.volumeRenderer?.volumeTexture;
+                if (tex?.image?.data) {
+                    // Need entry + exit: raycast with DoubleSide for back face
+                    const savedSide = volMesh.material.side;
+                    volMesh.material.side = THREE.DoubleSide;
+                    const allHits = _pivotRaycaster.intersectObject(volMesh, false);
+                    volMesh.material.side = savedSide;
+
+                    if (allHits.length >= 2) {
+                        const entry = allHits[0].point;
+                        const exit = allHits[allHits.length - 1].point;
+                        const found = _marchVolumeForPivot(entry, exit, volMesh, tex);
+                        if (found) return found;
+                    }
+                }
+            }
+
+            // DEM, grid, or volume box surface fallback
+            return _pivotPt.copy(hit.point);
+        };
+
+        // March through volume texture, return world-space point of first
+        // clearly visible voxel (matching the shader's ISO surface).
+        // Uses the same step count as the volume shader for matching resolution,
+        // and requires the voxel to be 25% into the visible range to skip
+        // faint noise at the threshold edge.
+        function _marchVolumeForPivot(entry, exit, mesh, tex) {
+            const data = tex.image.data;
+            const W = tex.image.width, H = tex.image.height, D = tex.image.depth;
+            const inv = _pivotInv.copy(mesh.matrixWorld).invert();
+
+            // Convert to mesh-local UVW [0,1]³
+            const le = new THREE.Vector3().copy(entry).applyMatrix4(inv);
+            const lx = new THREE.Vector3().copy(exit).applyMatrix4(inv);
+            const eu = le.x + 0.5, ev = le.y + 0.5, ew = le.z + 0.5;
+            const xu = lx.x + 0.5, xv = lx.y + 0.5, xw = lx.z + 0.5;
+
+            const rMin = APP.rangeMin ?? 0.1;
+            const rMax = APP.rangeMax ?? 0.9;
+            // Significance threshold: skip faint edge noise, target clearly
+            // visible voxels (25% into the visible range).
+            const sigThreshold = rMin + (rMax - rMin) * 0.25;
+            // Match the shader's step count for equivalent resolution
+            const steps = APP.volumeRenderer?.params?.steps || 300;
+
+            for (let i = 0; i < steps; i++) {
+                const t = i / (steps - 1);
+                const u = eu + (xu - eu) * t;
+                const v = ev + (xv - ev) * t;
+                const w = ew + (xw - ew) * t;
+                if (u < 0 || u > 1 || v < 0 || v > 1 || w < 0 || w > 1) continue;
+                const ix = Math.min(Math.floor(u * W), W - 1);
+                const iy = Math.min(Math.floor(v * H), H - 1);
+                const iz = Math.min(Math.floor(w * D), D - 1);
+                const norm = data[iz * W * H + iy * W + ix];
+                if (norm >= sigThreshold && norm <= rMax) {
+                    _pivotPt.set(
+                        entry.x + (exit.x - entry.x) * t,
+                        entry.y + (exit.y - entry.y) * t,
+                        entry.z + (exit.z - entry.z) * t
+                    );
+                    return _pivotPt;
+                }
+            }
+            return null;
+        }
 
         function getContainerAspect() {
             const container = document.getElementById('canvas-container');
