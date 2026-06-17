@@ -98,7 +98,6 @@ export function createGeoTectonicTooltipProvider(app, renderer) {
             const s = renderer.groupPlanar.scale;
             const avgSc = Math.max(1e-6, (s.x + s.z) / 2);
             raycaster.params.Line.threshold = (0.008 * camDist) / avgSc;
-            raycaster.params.Points.threshold = (0.012 * camDist) / avgSc;
             return renderer.getRaycastTargets().map((t) => t.mesh);
         },
 

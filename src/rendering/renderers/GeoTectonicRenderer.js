@@ -932,14 +932,15 @@ export class GeoTectonicRenderer {
     }
 
     getRaycastTargets() {
+        // Points (earthquakes, volcanoes) are picked by onScreenPick's
+        // precise screen-space test — exclude them from raycaster targets
+        // to avoid false positives from the distance-scaled threshold.
         const targets = [];
         const pfx = this._projection === 'planar' ? 'mesh' : 'sphere';
         for (const layer of this.layers.values()) {
             if (!layer.visible) continue;
             const lines = layer[pfx + 'Lines'];
-            const points = layer[pfx + 'Points'];
             if (lines) targets.push({ mesh: lines, layer });
-            if (points) targets.push({ mesh: points, layer });
         }
         return targets;
     }
