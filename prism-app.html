@@ -4783,7 +4783,7 @@
                 },
 
                 onSerializeView: () => {
-                    // Capture live camera + projection state for .prism save
+                    // Capture live camera + projection + viewport state for .prism save
                     const cam = APP.camera;
                     const ctrl = APP.controls;
                     if (!cam || !ctrl) return null;
@@ -4793,6 +4793,7 @@
                             target: [ctrl.target.x, ctrl.target.y, ctrl.target.z],
                             up: [cam.up.x, cam.up.y, cam.up.z],
                         },
+                        viewport: viewportManager.getEffectiveLatLonRange(),
                         currentView: APP.currentView || 'persp',
                         currentProjection: APP.currentProjection || 'planar',
                         isOrthographic: APP.isOrthographic || false,
@@ -4834,6 +4835,15 @@
                     }
                     if (view.elevationExaggerationDepth != null) {
                         APP.setDepthExaggeration(view.elevationExaggerationDepth);
+                    }
+
+                    // Restore data viewport (pan/zoom from arrow keys and +/-)
+                    if (view.viewport) {
+                        const vp = view.viewport;
+                        viewportManager.setViewportFromGeo(
+                            vp.lonMin, vp.lonMax, vp.latMin, vp.latMax
+                        );
+                        viewportManager.recreateTexture();
                     }
                 },
             });
