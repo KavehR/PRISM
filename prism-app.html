@@ -3568,6 +3568,12 @@
                 // only writes to Dataset model properties; renderers still hold the
                 // defaults from recipe/bundle init.
                 _applyReconciledVizToRenderers();
+                // Re-sync ControlPanel UI from the reconciled visualization state.
+                // Without this, sliders/dropdowns show defaults, not saved values.
+                const activeDs = projectManager.getDataset(projectManager.activeDatasetId);
+                if (activeDs && APP.controlPanel) {
+                    APP.controlPanel.updateForDataset(activeDs);
+                }
             }
             if (loaded?._pendingView) {
                 projectManager.view = { ...projectManager.view, ...loaded._pendingView };
