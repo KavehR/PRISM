@@ -79,12 +79,23 @@ export class TooltipDispatcher {
         canvas.addEventListener('mouseleave', this._onMouseLeave);
         canvas.addEventListener('click', this._onClick);
 
-        // Start 3 s cooldown when a drag interaction ends (state >= 0 means
-        // ROTATE/DOLLY/PAN/touch variants — wheel zoom has state NONE so
-        // it is excluded).
+        // Track pointer movement to distinguish drag from click.
+        // Only set cooldown after real drags, not simple clicks.
+        let _downX = 0,
+            _downY = 0;
+        const DRAG_THRESHOLD = 4; // px — movement below this is a click
+        canvas.addEventListener('pointerdown', (e) => {
+            _downX = e.clientX;
+            _downY = e.clientY;
+        });
         this._app.controls?.addEventListener('end', () => {
             if (this._app.controls._state >= 0) {
-                this._interactionCooldownUntil = Date.now() + 3000;
+                // Measure pointer travel since pointerdown
+                const dx = this._lastClientX - _downX;
+                const dy = this._lastClientY - _downY;
+                if (dx * dx + dy * dy > DRAG_THRESHOLD * DRAG_THRESHOLD) {
+                    this._interactionCooldownUntil = Date.now() + 3000;
+                }
             }
         });
     }
