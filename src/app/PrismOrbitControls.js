@@ -132,6 +132,7 @@ class PrismOrbitControls extends EventDispatcher {
         this._phiDelta = 0;
         this._scale = 1;
         this._panOffset = new Vector3();
+        this._arcballRadius = 0; // screen-px distance from target to grab point
 
         // Change detection
         this._lastPosition = new Vector3();
@@ -451,10 +452,25 @@ class PrismOrbitControls extends EventDispatcher {
         }
 
         const hit = this.findPivot ? this.findPivot(this.object, ndc) : this._raycastScreenCenter(ndc);
-        if (!hit) return false;
+        if (!hit) {
+            this._arcballRadius = 0;
+            return false;
+        }
 
-        this.target.copy(hit);
-        this._syncFromCamera();
+        // Arcball: compute the screen-space distance from the orbit target
+        // projection to the grab point projection. This "apparent radius"
+        // scales rotation speed so the grabbed point tracks the cursor —
+        // no target movement, no jumps.
+        const rect = this.domElement.getBoundingClientRect();
+        const halfW = rect.width / 2,
+            halfH = rect.height / 2;
+        _v.copy(this.target).project(this.object);
+        const tsx = (1 + _v.x) * halfW,
+            tsy = (1 - _v.y) * halfH;
+        _v.copy(hit).project(this.object);
+        const gsx = (1 + _v.x) * halfW,
+            gsy = (1 - _v.y) * halfH;
+        this._arcballRadius = Math.sqrt((gsx - tsx) ** 2 + (gsy - tsy) ** 2);
         return true;
     }
 
@@ -665,8 +681,16 @@ class PrismOrbitControls extends EventDispatcher {
                 if (!this.enableRotate) return;
                 this._rotateEnd.set(event.clientX, event.clientY);
                 this._rotateDelta.subVectors(this._rotateEnd, this._rotateStart).multiplyScalar(this.rotateSpeed);
-                this._rotateLeft((2 * Math.PI * this._rotateDelta.x) / el.clientHeight);
-                this._rotateUp((2 * Math.PI * this._rotateDelta.y) / el.clientHeight);
+                if (this._arcballRadius > 20) {
+                    // Arcball: rotation speed derived from grab point's apparent
+                    // screen radius — the grabbed point tracks the cursor.
+                    this._rotateLeft(this._rotateDelta.x / this._arcballRadius);
+                    this._rotateUp(this._rotateDelta.y / this._arcballRadius);
+                } else {
+                    // Fallback: standard orbit speed (grab near rotation axis)
+                    this._rotateLeft((2 * Math.PI * this._rotateDelta.x) / el.clientHeight);
+                    this._rotateUp((2 * Math.PI * this._rotateDelta.y) / el.clientHeight);
+                }
                 this._rotateStart.copy(this._rotateEnd);
                 this.update();
                 break;
@@ -926,8 +950,13 @@ class PrismOrbitControls extends EventDispatcher {
         this._rotateEnd.set(0.5 * (event.pageX + pos.x), 0.5 * (event.pageY + pos.y));
         this._rotateDelta.subVectors(this._rotateEnd, this._rotateStart).multiplyScalar(this.rotateSpeed);
         const el = this.domElement;
-        this._rotateLeft((2 * Math.PI * this._rotateDelta.x) / el.clientHeight);
-        this._rotateUp((2 * Math.PI * this._rotateDelta.y) / el.clientHeight);
+        if (this._arcballRadius > 20) {
+            this._rotateLeft(this._rotateDelta.x / this._arcballRadius);
+            this._rotateUp(this._rotateDelta.y / this._arcballRadius);
+        } else {
+            this._rotateLeft((2 * Math.PI * this._rotateDelta.x) / el.clientHeight);
+            this._rotateUp((2 * Math.PI * this._rotateDelta.y) / el.clientHeight);
+        }
         this._rotateStart.copy(this._rotateEnd);
     }
 
