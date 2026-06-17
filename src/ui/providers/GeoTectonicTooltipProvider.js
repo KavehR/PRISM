@@ -24,7 +24,8 @@ const _v3 = new THREE.Vector3();
  */
 export function createGeoTectonicTooltipProvider(app, renderer) {
     let lastHit = null;
-    const SCREEN_PICK_RADIUS = 18; // pixels
+    const PICK_PAD = 3; // extra CSS pixels around the rendered dot
+    const PICK_MIN = 6; // minimum pick radius in CSS pixels
 
     return {
         id: 'geotectonic',
@@ -35,13 +36,13 @@ export function createGeoTectonicTooltipProvider(app, renderer) {
         },
 
         /**
-         * Screen-space picking for seismicity Points.
-         * Projects each earthquake point to screen coords and finds the
-         * nearest to the cursor. Bypasses Three.js raycasting entirely.
+         * Screen-space picking for Points (earthquakes, volcanoes, etc.).
+         * Projects each point to screen coords and finds the nearest
+         * within a per-point pick radius derived from rendered dot size.
          */
         onScreenPick(event, camera, rect) {
             const pfx = renderer._projection === 'planar' ? 'mesh' : 'sphere';
-            let bestDist = SCREEN_PICK_RADIUS;
+            let bestDist = Infinity;
             let bestLayer = null;
             let bestFeatureIdx = -1;
             let bestFeature = null;
@@ -50,6 +51,10 @@ export function createGeoTectonicTooltipProvider(app, renderer) {
             const mouseY = event.clientY - rect.top;
             const halfW = rect.width / 2;
             const halfH = rect.height / 2;
+            const dpr = window.devicePixelRatio || 1;
+
+            // Ensure camera matrices are current (may have moved since last render)
+            camera.updateMatrixWorld();
 
             for (const layer of renderer.layers.values()) {
                 if (!layer.visible) continue;
@@ -58,7 +63,12 @@ export function createGeoTectonicTooltipProvider(app, renderer) {
                 const pos = mesh.geometry.attributes.position;
                 if (!pos) continue;
 
+                // Ensure mesh matrixWorld is current (parent group may have moved)
+                mesh.updateMatrixWorld();
+
                 const featureIndices = mesh.userData?.featureIndices;
+                const sizeAttr = mesh.geometry.attributes.pointSize;
+                const uniformSize = mesh.material?.uniforms?.uSize?.value;
 
                 for (let i = 0; i < pos.count; i++) {
                     _v3.set(pos.getX(i), pos.getY(i), pos.getZ(i));
@@ -66,15 +76,18 @@ export function createGeoTectonicTooltipProvider(app, renderer) {
                     // Skip points outside the data viewport
                     if (!renderer.isPointInViewport(_v3)) continue;
                     _v3.project(camera);
+                    // Outside frustum (NDC z: -1 = near, +1 = far)
+                    if (_v3.z < -1 || _v3.z > 1) continue;
                     // NDC → pixel
                     const sx = (1 + _v3.x) * halfW;
                     const sy = (1 - _v3.y) * halfH;
-                    // Outside frustum (NDC z: -1 = near, +1 = far)
-                    if (_v3.z < -1 || _v3.z > 1) continue;
                     const dx = sx - mouseX;
                     const dy = sy - mouseY;
                     const dist = Math.sqrt(dx * dx + dy * dy);
-                    if (dist < bestDist) {
+                    // Per-point pick radius: dot's CSS radius + padding
+                    const ptSize = sizeAttr ? sizeAttr.getX(i) : uniformSize || 4;
+                    const pickR = Math.max(PICK_MIN, ptSize / (2 * dpr) + PICK_PAD);
+                    if (dist < pickR && dist < bestDist) {
                         bestDist = dist;
                         bestLayer = layer;
                         bestFeatureIdx = featureIndices ? featureIndices[i] : i;
@@ -214,7 +227,11 @@ function _buildTooltipHTML(layer, feature, style) {
         html += `<table style="margin-top:4px;border-collapse:collapse;font-size:11px;">`;
         for (const [key, val] of entries.slice(0, 10)) {
             const label = _humanizeKey(key);
-            const raw = typeof val === 'number' ? _formatNum(val) : String(val).substring(0, 120);
+            const raw = _isTimestamp(key, val)
+                ? _formatTimestamp(val)
+                : typeof val === 'number'
+                  ? _formatNum(val)
+                  : String(val).substring(0, 120);
             const isUrl = typeof val === 'string' && /^https?:\/\//.test(val);
             const display = isUrl
                 ? `<a href="${raw}" target="_blank" rel="noopener" style="color:#4fc3f7;word-break:break-all;">${raw}</a>`
@@ -242,4 +259,17 @@ function _humanizeKey(key) {
 function _formatNum(n) {
     if (Number.isInteger(n)) return n.toLocaleString();
     return n.toFixed(n < 10 ? 4 : 2);
+}
+
+const _TIME_KEYS = /^(time|updated|date|created|modified|timestamp|start|end)$/i;
+
+function _isTimestamp(key, val) {
+    return typeof val === 'number' && _TIME_KEYS.test(key) && val > 1e11 && val < 1e14;
+}
+
+function _formatTimestamp(ms) {
+    const d = new Date(ms);
+    if (isNaN(d.getTime())) return String(ms);
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}T${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}Z`;
 }
