@@ -3502,7 +3502,7 @@
                 const viz = ds.visualization;
                 if (!viz) continue;
 
-                // Volume renderer
+                // Volume renderer — method names must match VolumeRenderer API
                 if (ds.id === projectManager.volumeDatasetId && APP.volumeRenderer) {
                     const vr = APP.volumeRenderer;
                     vr.setRenderMode(viz.renderMode || 'iso');
@@ -3512,7 +3512,7 @@
                     }
                     if (viz.thresholdMin != null) vr.setRangeMin(viz.thresholdMin);
                     if (viz.thresholdMax != null) vr.setRangeMax(viz.thresholdMax);
-                    if (viz.raySteps != null) vr.setRaySteps(viz.raySteps);
+                    if (viz.raySteps != null) vr.setSteps(viz.raySteps);
                     if (viz.lighting != null) vr.setLightingIntensity(viz.lighting);
                     if (viz.interpolation) vr.setInterpolation(viz.interpolation, APP.volumeTexture);
                 }
