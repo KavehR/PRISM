@@ -3504,15 +3504,17 @@
 
                 // Volume renderer
                 if (ds.id === projectManager.volumeDatasetId && APP.volumeRenderer) {
-                    APP.volumeRenderer.setRenderMode(viz.renderMode || 'iso');
-                    APP.volumeRenderer.setOpacity(viz.opacity ?? 0.8);
-                    if (viz.thresholdMin != null) APP.volumeRenderer.setRangeMin(viz.thresholdMin);
-                    if (viz.thresholdMax != null) APP.volumeRenderer.setRangeMax(viz.thresholdMax);
-                    if (viz.raySteps != null) APP.volumeRenderer.setRaySteps(viz.raySteps);
-                    if (viz.lighting != null) APP.volumeRenderer.setLightingIntensity(viz.lighting);
-                    if (viz.interpolation) {
-                        APP.volumeRenderer.setInterpolation(viz.interpolation, APP.volumeTexture);
+                    const vr = APP.volumeRenderer;
+                    vr.setRenderMode(viz.renderMode || 'iso');
+                    if (viz.opacity != null) {
+                        if (vr.materialPlanar) vr.materialPlanar.uniforms.opacity.value = viz.opacity;
+                        if (vr.materialSpherical) vr.materialSpherical.uniforms.opacity.value = viz.opacity;
                     }
+                    if (viz.thresholdMin != null) vr.setRangeMin(viz.thresholdMin);
+                    if (viz.thresholdMax != null) vr.setRangeMax(viz.thresholdMax);
+                    if (viz.raySteps != null) vr.setRaySteps(viz.raySteps);
+                    if (viz.lighting != null) vr.setLightingIntensity(viz.lighting);
+                    if (viz.interpolation) vr.setInterpolation(viz.interpolation, APP.volumeTexture);
                 }
 
                 // DEM renderers
