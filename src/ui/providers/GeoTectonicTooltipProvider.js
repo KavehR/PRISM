@@ -132,28 +132,27 @@ export function createGeoTectonicTooltipProvider(app, renderer) {
     };
 }
 
-// Depth → RGB color ramp (matches GeoTectonicRenderer's DEPTH_COLORS)
-const _DEPTH_COLORS = [
-    [0, 1.0, 0.2, 0.2], // 0 km — bright red
-    [15, 1.0, 0.6, 0.1], // 15 km — orange
-    [33, 1.0, 1.0, 0.2], // 33 km — yellow
-    [70, 0.4, 1.0, 0.3], // 70 km — green
-    [150, 0.2, 0.6, 1.0], // 150 km — blue
-    [300, 0.4, 0.2, 0.9], // 300 km — purple
-    [700, 0.6, 0.3, 0.6], // 700 km — dim magenta
+// Magnitude → RGB color ramp (must match GeoTectonicRenderer's MAG_COLORS)
+const _MAG_COLORS = [
+    [4.0, 0.3, 0.8, 0.3], // M4 — green
+    [5.0, 1.0, 1.0, 0.2], // M5 — yellow
+    [6.0, 1.0, 0.7, 0.1], // M6 — orange
+    [7.0, 1.0, 0.3, 0.1], // M7 — red-orange
+    [8.0, 0.9, 0.1, 0.1], // M8 — red
+    [9.0, 0.6, 0.0, 0.1], // M9 — dark red
 ];
 
-function _depthColorHex(depthKm) {
-    const d = Math.max(0, depthKm || 0);
-    let r = 1,
-        g = 0.2,
-        b = 0.2;
-    for (let i = _DEPTH_COLORS.length - 1; i >= 0; i--) {
-        if (d >= _DEPTH_COLORS[i][0]) {
-            const lo = _DEPTH_COLORS[i];
-            const hi = _DEPTH_COLORS[i + 1] || lo;
+function _magnitudeColorHex(mag) {
+    const m = Math.max(4, mag || 4);
+    let r = 0.3,
+        g = 0.8,
+        b = 0.3;
+    for (let i = _MAG_COLORS.length - 1; i >= 0; i--) {
+        if (m >= _MAG_COLORS[i][0]) {
+            const lo = _MAG_COLORS[i];
+            const hi = _MAG_COLORS[i + 1] || lo;
             if (lo !== hi) {
-                const t = Math.min(1, (d - lo[0]) / (hi[0] - lo[0]));
+                const t = Math.min(1, (m - lo[0]) / (hi[0] - lo[0]));
                 r = lo[1] + (hi[1] - lo[1]) * t;
                 g = lo[2] + (hi[2] - lo[2]) * t;
                 b = lo[3] + (hi[3] - lo[3]) * t;
@@ -176,11 +175,12 @@ function _buildTooltipHTML(layer, feature, style) {
     const props = feature.properties || {};
     const g = feature.geometry;
 
-    // For seismicity features with depth, use the depth-based color
-    // (matching the sprite fill color) instead of the layer style color.
+    // For seismicity features, use magnitude-based color matching the
+    // rendered dot color (GeoTectonicRenderer's MAG_COLORS ramp).
     let colorHex;
-    if (style.seismicity && g?.coordinates?.length > 2) {
-        colorHex = _depthColorHex(g.coordinates[2]);
+    const mag = style.seismicity ? props.mag || props.Magnitude : null;
+    if (mag != null) {
+        colorHex = _magnitudeColorHex(mag);
     } else {
         const rawColor = style.color || 0xaaaaaa;
         const cr = (rawColor >> 16) & 0xff,
@@ -202,8 +202,7 @@ function _buildTooltipHTML(layer, feature, style) {
                 : '#' + rawColor.toString(16).padStart(6, '0');
     }
 
-    // Magnitude in header for seismicity
-    const mag = style.seismicity ? props.mag || props.Magnitude : null;
+    // Magnitude in header for seismicity (reuses mag from color lookup above)
     const title = mag != null ? `${style.label || layer.name} (M${Number(mag).toFixed(1)})` : style.label || layer.name;
 
     let html = `<div style="font-size:12px;max-width:280px;">`;
