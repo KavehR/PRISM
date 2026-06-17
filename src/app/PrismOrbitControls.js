@@ -691,13 +691,21 @@ class PrismOrbitControls extends EventDispatcher {
 
         this.dispatchEvent(_startEvent);
 
-        // Multiplicative dolly — each notch divides/multiplies orbit
-        // distance by _ZOOM_PER_NOTCH.  No target re-anchoring during
-        // zoom: the orbit target stays where the last rotation pivot
-        // (or camera animation) placed it, so there are no per-burst
-        // jumps and no asymptotic ceiling.
-        if (dy < 0) this._dollyIn(this._getZoomScale(dy));
-        else if (dy > 0) this._dollyOut(this._getZoomScale(dy));
+        if (this.object.isOrthographicCamera) {
+            // Ortho: scale camera.zoom (translation has no visual effect)
+            if (dy < 0) this._dollyIn(this._getZoomScale(dy));
+            else if (dy > 0) this._dollyOut(this._getZoomScale(dy));
+        } else {
+            // Perspective: translate camera + target along view direction
+            // at constant speed (FlyControls style — no asymptotic slowdown).
+            // Both must move together so _offset stays unchanged and
+            // _syncFromCamera doesn't undo the translation.
+            const notches = dy / 100;
+            const dist = notches * this.zoomSpeed * 0.3;
+            _v.set(0, 0, 1).applyQuaternion(this.object.quaternion).multiplyScalar(dist);
+            this.target.add(_v);
+            this.object.position.add(_v);
+        }
 
         this.update();
         this.dispatchEvent(_endEvent);
