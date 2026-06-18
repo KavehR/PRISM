@@ -2469,6 +2469,11 @@
         const _pivotPt = new THREE.Vector3();
         let _lastPivotUVW = null;   // UVW of the last volume-march hit
         let _dbgVoxelLocked = false; // true while left button is down
+        // Tooltip avoidance — tracks the voxel's screen-projected position
+        // so the tooltip smoothly dodges the highlighted voxel during rotation.
+        const _voxProj = new THREE.Vector3();
+        let _voxTipX = 0, _voxTipY = 0; // current lerped position
+        let _voxTipQuad = 0;             // sticky quadrant (0=BR,1=BL,2=TR,3=TL)
         APP.controls.findPivot = (camera, ndc) => {
             // Always lock hover detection during rotation — even if no
             // volume voxel is found, the debug highlight must not keep
@@ -2662,6 +2667,8 @@
                     const norm = data[iz * W * H + iy * W + ix];
                     if (norm >= sigThreshold && norm <= rMax) {
                         vr.setDebugVoxel({ x: u, y: v, z: w });
+                        // Update pivot UVW at voxel center (same as _marchVolumeForPivot)
+                        _lastPivotUVW = { x: (ix + 0.5) / W, y: (iy + 0.5) / H, z: (iz + 0.5) / D };
                         // Yield tooltip to dispatcher providers (earthquakes, etc.)
                         if (!APP.tooltipDispatcher?._activeProvider) {
                             _showVoxelTooltip(e, ix, iy, iz, W, H, D, u, v, w, norm);
@@ -2730,14 +2737,57 @@
                 `<b>Lon</b> ${lon.toFixed(4)}° <b>Lat</b> ${lat.toFixed(4)}°<br>` +
                 `<b>Depth</b> ${depthKm.toFixed(1)} km`;
             _voxTip.innerHTML = html;
+            const wasHidden = _voxTip.style.display === 'none';
             _voxTip.style.display = 'block';
             _voxTip.dataset.voxelLock = '1';
-            let x = e.clientX + 18, y = e.clientY + 18;
+            // Position is handled by _tickVoxelTooltip (projects voxel to screen).
+            // On first show, snap immediately so the tooltip doesn't fly from (0,0).
+            if (wasHidden) _tickVoxelTooltip(true);
+        }
+        // Compute tooltip position that avoids the voxel screen point.
+        // Sticky quadrant: prefers the last-used quadrant to prevent zigzag.
+        function _placeVoxelTooltip(vx, vy) {
+            const PAD = 24;
             const tw = _voxTip.offsetWidth, th = _voxTip.offsetHeight;
-            if (x + tw > window.innerWidth) x = e.clientX - tw - 12;
-            if (y + th > window.innerHeight) y = e.clientY - th - 12;
-            _voxTip.style.left = x + 'px';
-            _voxTip.style.top = y + 'px';
+            const ww = window.innerWidth, wh = window.innerHeight;
+            const quads = [
+                { x: vx + PAD, y: vy + PAD },          // 0 BR
+                { x: vx - tw - PAD, y: vy + PAD },      // 1 BL
+                { x: vx + PAD, y: vy - th - PAD },      // 2 TR
+                { x: vx - tw - PAD, y: vy - th - PAD }, // 3 TL
+            ];
+            const fits = (c) => c.x >= 0 && c.x + tw <= ww && c.y >= 0 && c.y + th <= wh;
+            // Prefer current quadrant — only switch when it no longer fits
+            if (fits(quads[_voxTipQuad])) return quads[_voxTipQuad];
+            for (let i = 0; i < 4; i++) {
+                if (fits(quads[i])) { _voxTipQuad = i; return quads[i]; }
+            }
+            return { x: Math.max(0, Math.min(vx + PAD, ww - tw)), y: Math.max(0, Math.min(vy + PAD, wh - th)) };
+        }
+        // Called from the animate loop AND on first-show (snap=true).
+        // Projects the voxel to screen and smoothly positions the tooltip
+        // next to it — works identically for hover and rotation.
+        function _tickVoxelTooltip(snap) {
+            if (!_voxTip || _voxTip.style.display === 'none') return;
+            if (!_lastPivotUVW) return;
+            const mesh = APP.volumeRenderer?.meshPlanar;
+            if (!mesh) return;
+            // Project voxel UVW → screen
+            _voxProj.set(_lastPivotUVW.x - 0.5, _lastPivotUVW.y - 0.5, _lastPivotUVW.z - 0.5);
+            _voxProj.applyMatrix4(mesh.matrixWorld);
+            _voxProj.project(APP.camera);
+            const rect = APP.renderer.domElement.getBoundingClientRect();
+            const sx = ((_voxProj.x + 1) / 2) * rect.width + rect.left;
+            const sy = ((-_voxProj.y + 1) / 2) * rect.height + rect.top;
+            const tgt = _placeVoxelTooltip(sx, sy);
+            if (snap) {
+                _voxTipX = tgt.x; _voxTipY = tgt.y;
+            } else {
+                _voxTipX += (tgt.x - _voxTipX) * 0.18;
+                _voxTipY += (tgt.y - _voxTipY) * 0.18;
+            }
+            _voxTip.style.left = Math.round(_voxTipX) + 'px';
+            _voxTip.style.top  = Math.round(_voxTipY) + 'px';
         }
         function _hideVoxelTooltip() {
             if (_voxTip) {
@@ -6093,6 +6143,7 @@
             if (APP.volumeRenderer) {
                 APP.volumeRenderer.update(0);
                 APP.volumeRenderer.tickDebugVoxelTime(now * 0.001);
+                _tickVoxelTooltip();
             }
 
             // Render main scene (measure actual render time for potential FPS)
