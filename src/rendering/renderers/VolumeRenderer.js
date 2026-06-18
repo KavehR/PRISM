@@ -112,7 +112,7 @@ export class VolumeRenderer extends BaseRenderer {
      * @param {string} [options.projection='planar'] - Initial projection mode
      * @param {number} [options.steps=300] - Raymarching steps
      * @param {number} [options.opacity=1.0] - Volume opacity
-     * @param {boolean} [options.trilinear=false] - Use trilinear interpolation
+     * @param {string} [options.interpolation='bilinear'] - Interpolation mode
      */
     constructor(scene, options = {}) {
         super('volume', scene, options);
@@ -194,7 +194,7 @@ export class VolumeRenderer extends BaseRenderer {
             opacity: options.opacity || 1.0,
             rangeMin: 0.0,
             rangeMax: 1.0,
-            trilinear: options.trilinear || false,
+            interpMode: 0, // 0=GPU filter, 1=bilinear Z-snap, 2=tricubic
             renderMode: RenderMode.ISO_SURFACE,
             lightIntensity: 1.0,
             ambientLight: 0.3,
@@ -293,7 +293,7 @@ export class VolumeRenderer extends BaseRenderer {
             steps: { value: this.params.steps },
             clippingValues: { value: this.clipping.values },
             rotationValues: { value: this.clipping.rotation },
-            Trilinear: { value: this.params.trilinear },
+            interpMode: { value: this.params.interpMode },
             lightingIntensity: { value: this.params.lightingIntensity || 1.0 },
             raycastMode: { value: this.params.renderMode },
             // SDF clipping uniforms
@@ -818,7 +818,7 @@ export class VolumeRenderer extends BaseRenderer {
             uniform float steps;
             uniform float opacity;
             uniform int raycastMode; // 0 = ISO-surface, 1 = MIP
-            uniform bool Trilinear;  // Bilinear mode: snap Z to nearest depth slice
+            uniform int interpMode;  // 0=GPU filter, 1=bilinear Z-snap, 2=tricubic
             uniform float lightingIntensity; // 0 = flat color, 1 = full lighting
             uniform mat4 modelMatrix; // For local-to-world transform in SDF clipping
 
@@ -1070,26 +1070,69 @@ export class VolumeRenderer extends BaseRenderer {
                 return vec2(t0, t1);
             }
 
-            // Sample function — applies geographic clipping, depth remap,
-            // and optional bilinear Z-snap (Trilinear uniform = bilinear mode).
-            // Nearest/trilinear modes rely purely on the GPU texture filter.
+            // Tricubic B-spline interpolation via 8 hardware-filtered lookups.
+            // Sigg & Hadwiger 2005, "Fast Third-Order Texture Filtering".
+            // C2-continuous — produces smooth normals naturally from the data.
+            float tricubicSample(vec3 coord) {
+                vec3 texSize = vec3(textureSize(map, 0));
+                vec3 invSize = 1.0 / texSize;
+                vec3 tc = coord * texSize - 0.5;
+                vec3 f = fract(tc);
+                vec3 e = floor(tc);
+
+                // Cubic B-spline weights (all non-negative, sum to 1)
+                vec3 f2 = f * f;
+                vec3 f3 = f2 * f;
+                vec3 omf = 1.0 - f;
+                vec3 w0 = omf * omf * omf / 6.0;
+                vec3 w1 = (3.0 * f3 - 6.0 * f2 + 4.0) / 6.0;
+                vec3 w2 = (-3.0 * f3 + 3.0 * f2 + 3.0 * f + 1.0) / 6.0;
+                vec3 w3 = f3 / 6.0;
+
+                // Grouped pair weights (always positive)
+                vec3 s0 = w0 + w1;
+                vec3 s1 = w2 + w3;
+
+                // UV for each pair — GPU LinearFilter blends the two texels
+                vec3 t0 = (e - 0.5 + w1 / s0) * invSize;
+                vec3 t1 = (e + 1.5 + w3 / s1) * invSize;
+
+                // 8 hardware-filtered lookups
+                float c000 = texture(map, vec3(t0.x, t0.y, t0.z)).r;
+                float c100 = texture(map, vec3(t1.x, t0.y, t0.z)).r;
+                float c010 = texture(map, vec3(t0.x, t1.y, t0.z)).r;
+                float c110 = texture(map, vec3(t1.x, t1.y, t0.z)).r;
+                float c001 = texture(map, vec3(t0.x, t0.y, t1.z)).r;
+                float c101 = texture(map, vec3(t1.x, t0.y, t1.z)).r;
+                float c011 = texture(map, vec3(t0.x, t1.y, t1.z)).r;
+                float c111 = texture(map, vec3(t1.x, t1.y, t1.z)).r;
+
+                // Blend using s1 as mix weight (s0 + s1 = 1)
+                float c00 = mix(c000, c100, s1.x);
+                float c10 = mix(c010, c110, s1.x);
+                float c01 = mix(c001, c101, s1.x);
+                float c11 = mix(c011, c111, s1.x);
+                float c0  = mix(c00, c10, s1.y);
+                float c1  = mix(c01, c11, s1.y);
+                return mix(c0, c1, s1.z);
+            }
+
+            // Sample function — interpMode: 0=GPU filter only (nearest or
+            // trilinear depending on texture filter), 1=bilinear Z-snap,
+            // 2=tricubic B-spline.
             float sampleVolume(vec3 coord) {
-                // Clipping in physical space (before depth remap)
                 if (isClipped(coord)) {
                     return -1.0;
                 }
-                // Keep samples away from texture edges — edge texels contain
-                // viewport boundary data that creates dark-line artifacts
-                // when ClampToEdge wrapping repeats them.
                 coord = clamp(coord, vec3(0.002), vec3(0.998));
-                // Remap z for non-uniform depth levels
                 vec3 tc = coord;
                 if (useDepthRemap) tc.z = texture(depthRemapTex, vec2(clamp(coord.z, 0.0, 1.0), 0.5)).r;
-                if (Trilinear) {
-                    // Bilinear mode: snap Z to nearest texel center so GPU
-                    // LinearFilter interpolates in XY only (discrete depth slices).
+                if (interpMode == 1) {
+                    // Bilinear: snap Z to nearest texel center
                     float zSize = float(textureSize(map, 0).z);
                     tc.z = (clamp(floor(tc.z * zSize), 0.0, zSize - 1.0) + 0.5) / zSize;
+                } else if (interpMode == 2) {
+                    return tricubicSample(tc);
                 }
                 return texture(map, tc).r;
             }
@@ -1378,7 +1421,7 @@ export class VolumeRenderer extends BaseRenderer {
             uniform float geoLatMin;
             uniform float geoLatMax;
             uniform int raycastMode; // 0 = ISO-surface, 1 = MIP
-            uniform bool Trilinear;  // Bilinear mode: snap Z to nearest depth slice
+            uniform int interpMode;  // 0=GPU filter, 1=bilinear Z-snap, 2=tricubic
             uniform float lightingIntensity; // 0 = flat color, 1 = full lighting
             uniform mat4 modelMatrix; // For local-to-world transform in SDF clipping
 
@@ -1603,26 +1646,69 @@ export class VolumeRenderer extends BaseRenderer {
                 return vec2((-b - sqrtDisc) / (2.0 * a), (-b + sqrtDisc) / (2.0 * a));
             }
 
-            // Sample function — applies geographic clipping, depth remap,
-            // and optional bilinear Z-snap (Trilinear uniform = bilinear mode).
-            // Nearest/trilinear modes rely purely on the GPU texture filter.
+            // Tricubic B-spline interpolation via 8 hardware-filtered lookups.
+            // Sigg & Hadwiger 2005, "Fast Third-Order Texture Filtering".
+            // C2-continuous — produces smooth normals naturally from the data.
+            float tricubicSample(vec3 coord) {
+                vec3 texSize = vec3(textureSize(map, 0));
+                vec3 invSize = 1.0 / texSize;
+                vec3 tc = coord * texSize - 0.5;
+                vec3 f = fract(tc);
+                vec3 e = floor(tc);
+
+                // Cubic B-spline weights (all non-negative, sum to 1)
+                vec3 f2 = f * f;
+                vec3 f3 = f2 * f;
+                vec3 omf = 1.0 - f;
+                vec3 w0 = omf * omf * omf / 6.0;
+                vec3 w1 = (3.0 * f3 - 6.0 * f2 + 4.0) / 6.0;
+                vec3 w2 = (-3.0 * f3 + 3.0 * f2 + 3.0 * f + 1.0) / 6.0;
+                vec3 w3 = f3 / 6.0;
+
+                // Grouped pair weights (always positive)
+                vec3 s0 = w0 + w1;
+                vec3 s1 = w2 + w3;
+
+                // UV for each pair — GPU LinearFilter blends the two texels
+                vec3 t0 = (e - 0.5 + w1 / s0) * invSize;
+                vec3 t1 = (e + 1.5 + w3 / s1) * invSize;
+
+                // 8 hardware-filtered lookups
+                float c000 = texture(map, vec3(t0.x, t0.y, t0.z)).r;
+                float c100 = texture(map, vec3(t1.x, t0.y, t0.z)).r;
+                float c010 = texture(map, vec3(t0.x, t1.y, t0.z)).r;
+                float c110 = texture(map, vec3(t1.x, t1.y, t0.z)).r;
+                float c001 = texture(map, vec3(t0.x, t0.y, t1.z)).r;
+                float c101 = texture(map, vec3(t1.x, t0.y, t1.z)).r;
+                float c011 = texture(map, vec3(t0.x, t1.y, t1.z)).r;
+                float c111 = texture(map, vec3(t1.x, t1.y, t1.z)).r;
+
+                // Blend using s1 as mix weight (s0 + s1 = 1)
+                float c00 = mix(c000, c100, s1.x);
+                float c10 = mix(c010, c110, s1.x);
+                float c01 = mix(c001, c101, s1.x);
+                float c11 = mix(c011, c111, s1.x);
+                float c0  = mix(c00, c10, s1.y);
+                float c1  = mix(c01, c11, s1.y);
+                return mix(c0, c1, s1.z);
+            }
+
+            // Sample function — interpMode: 0=GPU filter only (nearest or
+            // trilinear depending on texture filter), 1=bilinear Z-snap,
+            // 2=tricubic B-spline.
             float sampleVolume(vec3 coord) {
-                // Clipping in physical space (before depth remap)
                 if (isClipped(coord)) {
                     return -1.0;
                 }
-                // Keep samples away from texture edges — edge texels contain
-                // viewport boundary data that creates dark-line artifacts
-                // when ClampToEdge wrapping repeats them.
                 coord = clamp(coord, vec3(0.002), vec3(0.998));
-                // Remap z for non-uniform depth levels
                 vec3 tc = coord;
                 if (useDepthRemap) tc.z = texture(depthRemapTex, vec2(clamp(coord.z, 0.0, 1.0), 0.5)).r;
-                if (Trilinear) {
-                    // Bilinear mode: snap Z to nearest texel center so GPU
-                    // LinearFilter interpolates in XY only (discrete depth slices).
+                if (interpMode == 1) {
+                    // Bilinear: snap Z to nearest texel center
                     float zSize = float(textureSize(map, 0).z);
                     tc.z = (clamp(floor(tc.z * zSize), 0.0, zSize - 1.0) + 0.5) / zSize;
+                } else if (interpMode == 2) {
+                    return tricubicSample(tc);
                 }
                 return texture(map, tc).r;
             }
@@ -2442,15 +2528,13 @@ export class VolumeRenderer extends BaseRenderer {
     }
 
     /**
-     * Enable/disable bilinear Z-snap (depth-slice snapping).
-     * When true the shader snaps the Z coordinate to the nearest
-     * texel center so GPU LinearFilter only interpolates in XY.
-     * @param {boolean} enabled - Whether to snap Z (bilinear mode)
+     * Set shader interpolation mode uniform.
+     * @param {number} mode - 0=GPU filter only, 1=bilinear Z-snap, 2=tricubic
      */
-    setTrilinear(enabled) {
-        this.params.trilinear = enabled;
+    _setInterpMode(mode) {
+        this.params.interpMode = mode;
         [this.materialPlanar, this.materialSpherical].forEach((mat) => {
-            if (mat) mat.uniforms.Trilinear.value = enabled;
+            if (mat) mat.uniforms.interpMode.value = mode;
         });
     }
 
@@ -2481,7 +2565,7 @@ export class VolumeRenderer extends BaseRenderer {
 
     /**
      * Set interpolation mode
-     * @param {string} mode - 'nearest', 'bilinear', or 'trilinear'
+     * @param {string} mode - 'nearest', 'bilinear', 'trilinear', or 'tricubic'
      * @param {THREE.Data3DTexture} [texture] - Optional texture to update (uses volumeTexture if not provided)
      */
     setInterpolation(mode, texture = null) {
@@ -2489,37 +2573,43 @@ export class VolumeRenderer extends BaseRenderer {
 
         switch (mode) {
             case 'nearest':
-                // Nearest neighbor - no interpolation
                 if (tex) {
                     tex.minFilter = THREE.NearestFilter;
                     tex.magFilter = THREE.NearestFilter;
                     tex.needsUpdate = true;
                 }
-                this.setTrilinear(false);
+                this._setInterpMode(0);
                 break;
 
             case 'bilinear':
-                // Bilinear: GPU LinearFilter for smooth XY + shader snaps Z to
-                // nearest depth-slice center → true bilinear (smooth lon/lat,
-                // discrete depth layers).
+                // GPU LinearFilter + shader Z-snap → smooth XY, discrete depth
                 if (tex) {
                     tex.minFilter = THREE.LinearFilter;
                     tex.magFilter = THREE.LinearFilter;
                     tex.needsUpdate = true;
                 }
-                this.setTrilinear(true); // enable Z-snap
+                this._setInterpMode(1);
                 break;
 
             case 'trilinear':
-                // Trilinear: GPU native LinearFilter on Data3DTexture = full
-                // hardware trilinear (smooth in all 3 dimensions). No shader
-                // intervention — zero spatial shift vs nearest/bilinear.
+                // GPU native trilinear — smooth in all 3 dimensions
                 if (tex) {
                     tex.minFilter = THREE.LinearFilter;
                     tex.magFilter = THREE.LinearFilter;
                     tex.needsUpdate = true;
                 }
-                this.setTrilinear(false); // no Z-snap
+                this._setInterpMode(0);
+                break;
+
+            case 'tricubic':
+                // Cubic B-spline via 8 hardware-filtered lookups (Sigg &
+                // Hadwiger 2005). C2-continuous, smooth normals from data.
+                if (tex) {
+                    tex.minFilter = THREE.LinearFilter;
+                    tex.magFilter = THREE.LinearFilter;
+                    tex.needsUpdate = true;
+                }
+                this._setInterpMode(2);
                 break;
 
             default:

@@ -93,7 +93,7 @@ export class Dataset {
             visible: true,
             projection: 'planar', // 'planar' or 'spherical'
             renderMode: 'iso', // 'iso' or 'mip'
-            interpolation: 'bilinear', // 'nearest', 'bilinear', 'trilinear'
+            interpolation: 'bilinear', // 'nearest', 'bilinear', 'trilinear', 'tricubic'
             thresholdMin: 0.1,
             thresholdMax: 0.9,
             thresholdToMaterial: false,
@@ -571,6 +571,7 @@ export class Dataset {
                                 { value: 'nearest', label: 'Nearest' },
                                 { value: 'bilinear', label: 'Bilinear' },
                                 { value: 'trilinear', label: 'Trilinear' },
+                                { value: 'tricubic', label: 'Tricubic (B-spline)' },
                             ],
                         },
                         lockable: false,
