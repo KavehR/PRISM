@@ -243,6 +243,28 @@ export class DataAnalysisPanel {
         body.appendChild(thresholdContainer);
         this._thresholdContainer = thresholdContainer;
 
+        // ━━━ SHOW DATA DETAILS CHECKBOX ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+        {
+            const row = document.createElement('div');
+            row.style.cssText = 'display:flex; align-items:center; gap:6px; padding:6px 10px;';
+            const cb = document.createElement('input');
+            cb.type = 'checkbox';
+            cb.checked = true;
+            cb.id = 'da-show-data-details';
+            cb.style.cursor = 'pointer';
+            const lbl = document.createElement('label');
+            lbl.htmlFor = 'da-show-data-details';
+            lbl.textContent = 'Show Data details';
+            lbl.style.cssText = 'color:#b0bec5; font-size:12px; cursor:pointer;';
+            row.appendChild(cb);
+            row.appendChild(lbl);
+            body.appendChild(row);
+            this.APP.showDataDetails = true;
+            cb.addEventListener('change', () => {
+                this.APP.showDataDetails = cb.checked;
+            });
+        }
+
         // ━━━ PROBE FOLDER ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
         const probeFolder = this._createFolder('Sting Ray-Probe', body);
         this._probeFolder = probeFolder; // R4: retained for section visibility

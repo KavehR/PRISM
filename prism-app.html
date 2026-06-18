@@ -2611,7 +2611,7 @@
             const canvas = document.getElementById('canvas-container');
             canvas.addEventListener('mousemove', (e) => {
                 // While rotating, keep the locked voxel highlighted
-                if (_dbgVoxelLocked) return;
+                if (_dbgVoxelLocked) { _hideVoxelTooltip(); return; }
 
                 const vr = APP.volumeRenderer;
                 const volMesh = vr?.meshPlanar;
@@ -2662,13 +2662,16 @@
                     const norm = data[iz * W * H + iy * W + ix];
                     if (norm >= sigThreshold && norm <= rMax) {
                         vr.setDebugVoxel({ x: u, y: v, z: w });
+                        _showVoxelTooltip(e, ix, iy, iz, W, H, D, u, v, w, norm);
                         return;
                     }
                 }
                 vr.setDebugVoxel(null);
+                _hideVoxelTooltip();
             });
             canvas.addEventListener('mouseleave', () => {
                 if (!_dbgVoxelLocked) APP.volumeRenderer?.setDebugVoxel(null);
+                _hideVoxelTooltip();
             });
             // Unlock the debug voxel on mouseup (window-level so it
             // fires even if the pointer drifts outside the canvas)
@@ -2677,6 +2680,55 @@
                     _dbgVoxelLocked = false;
                 }
             });
+        }
+
+        // Voxel data tooltip (driven by "Show Data details" checkbox)
+        const _voxTip = document.getElementById('prism-tooltip');
+        function _showVoxelTooltip(e, ix, iy, iz, W, H, D, u, v, w, norm) {
+            if (!APP.showDataDetails) { _hideVoxelTooltip(); return; }
+            // Physical value
+            const pm = APP.projectManager;
+            const dsId = pm?.volumeDatasetId;
+            const ds = dsId && pm.getDataset(dsId);
+            const meta = ds?.dataMetadata;
+            const vMin = meta?.valueRange?.min ?? -400;
+            const vMax = meta?.valueRange?.max ?? 400;
+            const unit = meta?.unit ?? 'K';
+            const phys = vMin + norm * (vMax - vMin);
+            // Geographic coordinates
+            const vm = APP.viewportManager;
+            const sr = vm?.sourceRegion;
+            let lon = 0, lat = 0;
+            if (sr && APP.xToLon) {
+                const lonMin = APP.xToLon(sr.offsetX);
+                const lonMax = APP.xToLon(sr.offsetX + sr.sizeX - 1);
+                const latMax = APP.yToLat(sr.offsetY);
+                const latMin = APP.yToLat(sr.offsetY + sr.sizeY - 1);
+                lon = lonMin + u * (lonMax - lonMin);
+                lat = latMax - v * (latMax - latMin);
+            }
+            const depthKm = -5 + w * 2815.5;
+            const dsName = ds?.name ?? 'Volume';
+            const html =
+                `<div style="color:#4fc3f7;font-weight:bold;margin-bottom:4px">${dsName}</div>` +
+                `<b>Voxel</b> [${ix}, ${iy}, ${iz}] <span style="color:#888">of ${W}&times;${H}&times;${D}</span><br>` +
+                `<b>UVW</b> ${u.toFixed(4)}, ${v.toFixed(4)}, ${w.toFixed(4)}<br>` +
+                `<b>Value</b> ${phys.toFixed(1)} ${unit} <span style="color:#888">(norm ${norm.toFixed(4)})</span><br>` +
+                `<b>Lon</b> ${lon.toFixed(4)}° <b>Lat</b> ${lat.toFixed(4)}°<br>` +
+                `<b>Depth</b> ${depthKm.toFixed(1)} km`;
+            _voxTip.innerHTML = html;
+            _voxTip.style.display = 'block';
+            let x = e.clientX + 18, y = e.clientY + 18;
+            const tw = _voxTip.offsetWidth, th = _voxTip.offsetHeight;
+            if (x + tw > window.innerWidth) x = e.clientX - tw - 12;
+            if (y + th > window.innerHeight) y = e.clientY - th - 12;
+            _voxTip.style.left = x + 'px';
+            _voxTip.style.top = y + 'px';
+        }
+        function _hideVoxelTooltip() {
+            if (_voxTip && _voxTip.style.display !== 'none' && !APP.tooltipDispatcher?._activeProvider) {
+                _voxTip.style.display = 'none';
+            }
         }
 
         function getContainerAspect() {
