@@ -2662,7 +2662,10 @@
                     const norm = data[iz * W * H + iy * W + ix];
                     if (norm >= sigThreshold && norm <= rMax) {
                         vr.setDebugVoxel({ x: u, y: v, z: w });
-                        _showVoxelTooltip(e, ix, iy, iz, W, H, D, u, v, w, norm);
+                        // Yield tooltip to dispatcher providers (earthquakes, etc.)
+                        if (!APP.tooltipDispatcher?._activeProvider) {
+                            _showVoxelTooltip(e, ix, iy, iz, W, H, D, u, v, w, norm);
+                        }
                         return;
                     }
                 }
