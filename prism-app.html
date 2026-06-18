@@ -2234,18 +2234,6 @@
         const extractViewportData = () => viewportManager.extractViewportData();
         const recreateTexture = () => viewportManager.recreateTexture();
 
-        // Sync resolution slider max values to the current viewport crop.
-        // Called from the debounced onViewportChanged path so it runs at
-        // most every 50ms during pan/zoom, not 60fps.
-        function _syncResolutionSliderRanges() {
-            const cp = APP.controlPanel;
-            if (!cp) return;
-            const sr = viewportManager.sourceRegion;
-            cp.setSliderRange('Lon Samples', 1, sr.sizeX);
-            cp.setSliderRange('Lat Samples', 1, sr.sizeY);
-            cp.setSliderRange('Depth Levels', 1, sr.sizeZ);
-        }
-
         // Wire the post-viewport-change sync callback.
         // Corner labels + coastline/DEM scale are cheap (transform only).
         // IHO + TS position updates are debounced to avoid 60×/sec overhead.
@@ -2261,8 +2249,6 @@
                 updateS102Position();
                 updateS104Positions();
                 tsRenderer.updatePositions();
-                // Update resolution slider max to match current viewport data size
-                _syncResolutionSliderRanges();
             }, 50);
             // Notify listeners (e.g. RemoteDataPanel "Snap to viewport")
             eventBus.emit('viewport:changed');
