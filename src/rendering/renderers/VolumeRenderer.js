@@ -818,7 +818,7 @@ export class VolumeRenderer extends BaseRenderer {
             uniform float steps;
             uniform float opacity;
             uniform int raycastMode; // 0 = ISO-surface, 1 = MIP
-            uniform bool Trilinear;  // Enable manual trilinear interpolation
+            uniform bool Trilinear;  // Bilinear mode: snap Z to nearest depth slice
             uniform float lightingIntensity; // 0 = flat color, 1 = full lighting
             uniform mat4 modelMatrix; // For local-to-world transform in SDF clipping
 
@@ -1070,38 +1070,9 @@ export class VolumeRenderer extends BaseRenderer {
                 return vec2(t0, t1);
             }
 
-            // Manual trilinear interpolation - 8-sample blend (matches world_temp_v7.html)
-            float trilinearSample(vec3 coord) {
-                vec3 texSize = vec3(textureSize(map, 0));
-                vec3 texelCoord = coord * texSize - 0.5;
-                vec3 base = floor(texelCoord);
-                vec3 frac = texelCoord - base;
-                // Sample at texel boundaries (GPU bilinear will smooth these)
-                vec3 baseTex = base / texSize;
-                vec3 nextTex = (base + vec3(1.0)) / texSize;
-
-                // 8 corner samples (each already bilinearly interpolated by GPU)
-                float c000 = texture(map, baseTex).r;
-                float c100 = texture(map, vec3(nextTex.x, baseTex.y, baseTex.z)).r;
-                float c010 = texture(map, vec3(baseTex.x, nextTex.y, baseTex.z)).r;
-                float c110 = texture(map, vec3(nextTex.x, nextTex.y, baseTex.z)).r;
-                float c001 = texture(map, vec3(baseTex.x, baseTex.y, nextTex.z)).r;
-                float c101 = texture(map, vec3(nextTex.x, baseTex.y, nextTex.z)).r;
-                float c011 = texture(map, vec3(baseTex.x, nextTex.y, nextTex.z)).r;
-                float c111 = texture(map, nextTex).r;
-
-                // Trilinear blend
-                float c00 = mix(c000, c100, frac.x);
-                float c10 = mix(c010, c110, frac.x);
-                float c01 = mix(c001, c101, frac.x);
-                float c11 = mix(c011, c111, frac.x);
-                float c0 = mix(c00, c10, frac.y);
-                float c1 = mix(c01, c11, frac.y);
-                return mix(c0, c1, frac.z);
-            }
-
-            // Sample function - uses trilinear if enabled, otherwise hardware filtering
-            // Applies geographic clipping, then remaps depth z for non-uniform levels
+            // Sample function — applies geographic clipping, depth remap,
+            // and optional bilinear Z-snap (Trilinear uniform = bilinear mode).
+            // Nearest/trilinear modes rely purely on the GPU texture filter.
             float sampleVolume(vec3 coord) {
                 // Clipping in physical space (before depth remap)
                 if (isClipped(coord)) {
@@ -1115,7 +1086,10 @@ export class VolumeRenderer extends BaseRenderer {
                 vec3 tc = coord;
                 if (useDepthRemap) tc.z = texture(depthRemapTex, vec2(clamp(coord.z, 0.0, 1.0), 0.5)).r;
                 if (Trilinear) {
-                    return trilinearSample(tc);
+                    // Bilinear mode: snap Z to nearest texel center so GPU
+                    // LinearFilter interpolates in XY only (discrete depth slices).
+                    float zSize = float(textureSize(map, 0).z);
+                    tc.z = (clamp(floor(tc.z * zSize), 0.0, zSize - 1.0) + 0.5) / zSize;
                 }
                 return texture(map, tc).r;
             }
@@ -1404,7 +1378,7 @@ export class VolumeRenderer extends BaseRenderer {
             uniform float geoLatMin;
             uniform float geoLatMax;
             uniform int raycastMode; // 0 = ISO-surface, 1 = MIP
-            uniform bool Trilinear;  // Enable manual trilinear interpolation
+            uniform bool Trilinear;  // Bilinear mode: snap Z to nearest depth slice
             uniform float lightingIntensity; // 0 = flat color, 1 = full lighting
             uniform mat4 modelMatrix; // For local-to-world transform in SDF clipping
 
@@ -1629,38 +1603,9 @@ export class VolumeRenderer extends BaseRenderer {
                 return vec2((-b - sqrtDisc) / (2.0 * a), (-b + sqrtDisc) / (2.0 * a));
             }
 
-            // Manual trilinear interpolation - 8-sample blend (matches world_temp_v7.html)
-            float trilinearSample(vec3 coord) {
-                vec3 texSize = vec3(textureSize(map, 0));
-                vec3 texelCoord = coord * texSize - 0.5;
-                vec3 base = floor(texelCoord);
-                vec3 frac = texelCoord - base;
-                // Sample at texel boundaries (GPU bilinear will smooth these)
-                vec3 baseTex = base / texSize;
-                vec3 nextTex = (base + vec3(1.0)) / texSize;
-
-                // 8 corner samples (each already bilinearly interpolated by GPU)
-                float c000 = texture(map, baseTex).r;
-                float c100 = texture(map, vec3(nextTex.x, baseTex.y, baseTex.z)).r;
-                float c010 = texture(map, vec3(baseTex.x, nextTex.y, baseTex.z)).r;
-                float c110 = texture(map, vec3(nextTex.x, nextTex.y, baseTex.z)).r;
-                float c001 = texture(map, vec3(baseTex.x, baseTex.y, nextTex.z)).r;
-                float c101 = texture(map, vec3(nextTex.x, baseTex.y, nextTex.z)).r;
-                float c011 = texture(map, vec3(baseTex.x, nextTex.y, nextTex.z)).r;
-                float c111 = texture(map, nextTex).r;
-
-                // Trilinear blend
-                float c00 = mix(c000, c100, frac.x);
-                float c10 = mix(c010, c110, frac.x);
-                float c01 = mix(c001, c101, frac.x);
-                float c11 = mix(c011, c111, frac.x);
-                float c0 = mix(c00, c10, frac.y);
-                float c1 = mix(c01, c11, frac.y);
-                return mix(c0, c1, frac.z);
-            }
-
-            // Sample function - uses trilinear if enabled, otherwise hardware filtering
-            // Applies geographic clipping, then remaps depth z for non-uniform levels
+            // Sample function — applies geographic clipping, depth remap,
+            // and optional bilinear Z-snap (Trilinear uniform = bilinear mode).
+            // Nearest/trilinear modes rely purely on the GPU texture filter.
             float sampleVolume(vec3 coord) {
                 // Clipping in physical space (before depth remap)
                 if (isClipped(coord)) {
@@ -1674,7 +1619,10 @@ export class VolumeRenderer extends BaseRenderer {
                 vec3 tc = coord;
                 if (useDepthRemap) tc.z = texture(depthRemapTex, vec2(clamp(coord.z, 0.0, 1.0), 0.5)).r;
                 if (Trilinear) {
-                    return trilinearSample(tc);
+                    // Bilinear mode: snap Z to nearest texel center so GPU
+                    // LinearFilter interpolates in XY only (discrete depth slices).
+                    float zSize = float(textureSize(map, 0).z);
+                    tc.z = (clamp(floor(tc.z * zSize), 0.0, zSize - 1.0) + 0.5) / zSize;
                 }
                 return texture(map, tc).r;
             }
@@ -2494,8 +2442,10 @@ export class VolumeRenderer extends BaseRenderer {
     }
 
     /**
-     * Enable/disable trilinear interpolation
-     * @param {boolean} enabled - Whether to use trilinear
+     * Enable/disable bilinear Z-snap (depth-slice snapping).
+     * When true the shader snaps the Z coordinate to the nearest
+     * texel center so GPU LinearFilter only interpolates in XY.
+     * @param {boolean} enabled - Whether to snap Z (bilinear mode)
      */
     setTrilinear(enabled) {
         this.params.trilinear = enabled;
@@ -2549,24 +2499,27 @@ export class VolumeRenderer extends BaseRenderer {
                 break;
 
             case 'bilinear':
-                // Bilinear - GPU hardware filtering (linear in XY, nearest in Z)
+                // Bilinear: GPU LinearFilter for smooth XY + shader snaps Z to
+                // nearest depth-slice center → true bilinear (smooth lon/lat,
+                // discrete depth layers).
                 if (tex) {
                     tex.minFilter = THREE.LinearFilter;
                     tex.magFilter = THREE.LinearFilter;
                     tex.needsUpdate = true;
                 }
-                this.setTrilinear(false);
+                this.setTrilinear(true); // enable Z-snap
                 break;
 
             case 'trilinear':
-                // Trilinear - 8-sample interpolation via shader on top of GPU bilinear
-                // Keep LinearFilter so each sample is bilinearly interpolated (matches world_temp_v7.html)
+                // Trilinear: GPU native LinearFilter on Data3DTexture = full
+                // hardware trilinear (smooth in all 3 dimensions). No shader
+                // intervention — zero spatial shift vs nearest/bilinear.
                 if (tex) {
                     tex.minFilter = THREE.LinearFilter;
                     tex.magFilter = THREE.LinearFilter;
                     tex.needsUpdate = true;
                 }
-                this.setTrilinear(true);
+                this.setTrilinear(false); // no Z-snap
                 break;
 
             default:
