@@ -2678,6 +2678,7 @@
             window.addEventListener('mouseup', (e) => {
                 if (e.button === 0 && _dbgVoxelLocked) {
                     _dbgVoxelLocked = false;
+                    _hideVoxelTooltip();
                 }
             });
         }
@@ -2727,6 +2728,7 @@
                 `<b>Depth</b> ${depthKm.toFixed(1)} km`;
             _voxTip.innerHTML = html;
             _voxTip.style.display = 'block';
+            _voxTip.dataset.voxelLock = '1';
             let x = e.clientX + 18, y = e.clientY + 18;
             const tw = _voxTip.offsetWidth, th = _voxTip.offsetHeight;
             if (x + tw > window.innerWidth) x = e.clientX - tw - 12;
@@ -2735,8 +2737,11 @@
             _voxTip.style.top = y + 'px';
         }
         function _hideVoxelTooltip() {
-            if (_voxTip && _voxTip.style.display !== 'none' && !APP.tooltipDispatcher?._activeProvider) {
-                _voxTip.style.display = 'none';
+            if (_voxTip) {
+                delete _voxTip.dataset.voxelLock;
+                if (_voxTip.style.display !== 'none' && !APP.tooltipDispatcher?._activeProvider) {
+                    _voxTip.style.display = 'none';
+                }
             }
         }
 

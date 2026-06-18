@@ -122,7 +122,8 @@ export class TooltipDispatcher {
 
         const ctrlState = this._app.controls?._state;
         if (ctrlState !== undefined && ctrlState !== -1) {
-            this._hideHoverTooltip();
+            // Don't hide when the voxel data tooltip is pinned during rotation
+            if (!this._tooltip.el.dataset.voxelLock) this._hideHoverTooltip();
             return;
         }
         const _ls = this._app.lassoTool?.state;
