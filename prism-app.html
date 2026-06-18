@@ -2234,6 +2234,18 @@
         const extractViewportData = () => viewportManager.extractViewportData();
         const recreateTexture = () => viewportManager.recreateTexture();
 
+        // Sync resolution slider max values to the current viewport crop.
+        // Called from the debounced onViewportChanged path so it runs at
+        // most every 50ms during pan/zoom, not 60fps.
+        function _syncResolutionSliderRanges() {
+            const cp = APP.controlPanel;
+            if (!cp) return;
+            const sr = viewportManager.sourceRegion;
+            cp.setSliderRange('Lon Samples', 1, sr.sizeX);
+            cp.setSliderRange('Lat Samples', 1, sr.sizeY);
+            cp.setSliderRange('Depth Levels', 1, sr.sizeZ);
+        }
+
         // Wire the post-viewport-change sync callback.
         // Corner labels + coastline/DEM scale are cheap (transform only).
         // IHO + TS position updates are debounced to avoid 60×/sec overhead.
@@ -2249,6 +2261,8 @@
                 updateS102Position();
                 updateS104Positions();
                 tsRenderer.updatePositions();
+                // Update resolution slider max to match current viewport data size
+                _syncResolutionSliderRanges();
             }, 50);
             // Notify listeners (e.g. RemoteDataPanel "Snap to viewport")
             eventBus.emit('viewport:changed');
@@ -3555,10 +3569,15 @@
                 if (APP.demRendererVGG) APP.demRendererVGG.setUseAtlas(enabled);
             });
 
-            // Show only the detail control matching the active projection
+            // Show only the detail control matching the active projection.
+            // When a VOLUMETRIC_3D dataset is active, all DEM detail controls
+            // stay hidden (syncGlobalControls hides them on dataset switch;
+            // this function must not re-show them on projection toggle).
             function _syncProjectionDetailVisibility(mode) {
                 const cp = APP.controlPanel;
                 if (!cp) return;
+                const activeDs = APP.projectManager?.getActiveDataset?.();
+                const isVolume = activeDs?.dataSpec === DataSpec.VOLUMETRIC_3D;
                 const show = (name, vis) => {
                     const c = cp.controls.get(name);
                     if (c?.element) {
@@ -3567,8 +3586,8 @@
                     }
                 };
                 const planar = mode === 'planar';
-                show('Planar Detail', planar);
-                show('Sphere Detail', !planar);
+                show('Planar Detail', planar && !isVolume);
+                show('Sphere Detail', !planar && !isVolume);
             }
             _syncProjectionDetailVisibility('planar');
 
@@ -6171,10 +6190,15 @@
                 APP.lastFpsUpdate = now;
             }
             // Zoom: show viewport sizeX (data pixels) + GEBCO tile zoom level
+            // When volume resolution override is active, also show effective tex dims
             const _sr = viewportManager.sourceRegion;
             const _gz = APP.demRendererGEBCO?.zoom ?? '-';
-            document.getElementById('zoom-value').textContent =
-                `${_sr.sizeX}×${_sr.sizeY} (GEBCO z${_gz})`;
+            const _tr = viewportManager.getTextureResolution();
+            const _hasOvr = viewportManager.hasResolutionOverride();
+            const _zoomBase = `${_sr.sizeX}×${_sr.sizeY} (GEBCO z${_gz})`;
+            document.getElementById('zoom-value').textContent = _hasOvr
+                ? `${_zoomBase} tex:${_tr.x}×${_tr.y}×${_tr.z}`
+                : _zoomBase;
             // Data Resolution: effective level + texture size
             const _dem = APP.demRendererGEBCO;
             if (_dem) {

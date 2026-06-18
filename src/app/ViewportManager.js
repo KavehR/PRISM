@@ -51,6 +51,11 @@ export class ViewportManager {
         this._idleTimer = null;
         this.onIdlePrefetch = null;
 
+        // ── Per-axis resolution override (set by UI sliders) ──
+        // When non-null, the 3D texture uses min(override, sourceRegion.size*)
+        // instead of full sourceRegion dimensions. Null = native resolution.
+        this._resolutionOverride = { x: null, y: null, z: null };
+
         // Expose coordinate helpers on APP for external access
         APP.xToLon = (x) => this.xToLon(x);
         APP.yToLat = (y) => this.yToLat(y);
@@ -383,18 +388,44 @@ export class ViewportManager {
     }
 
     /**
+     * Effective texture resolution, accounting for per-axis overrides.
+     * Each axis is clamped to min(override, sourceRegion.size*) so we
+     * never upsample beyond available data.
+     * @returns {{ x: number, y: number, z: number }}
+     */
+    getTextureResolution() {
+        const { sizeX, sizeY, sizeZ } = this.sourceRegion;
+        const o = this._resolutionOverride;
+        return {
+            x: o.x != null ? Math.max(1, Math.min(o.x, sizeX)) : sizeX,
+            y: o.y != null ? Math.max(1, Math.min(o.y, sizeY)) : sizeY,
+            z: o.z != null ? Math.max(1, Math.min(o.z, sizeZ)) : sizeZ,
+        };
+    }
+
+    /**
+     * @returns {boolean} True if any axis has a resolution override set.
+     */
+    hasResolutionOverride() {
+        const o = this._resolutionOverride;
+        return o.x != null || o.y != null || o.z != null;
+    }
+
+    /**
      * Extract the current viewport subset from full world data.
-     * Reuses a persistent buffer to avoid GC pressure during zoom
-     * (previously allocated 4.2MB Float32Array every frame).
+     * When resolution overrides are active, subsamples via nearest-neighbor
+     * stride so the output array matches getTextureResolution() dimensions.
+     * Reuses a persistent buffer to avoid GC pressure during zoom.
      * @returns {Float32Array|null}
      */
     extractViewportData() {
         if (!this.worldData) return null;
 
         const { offsetX, offsetY, offsetZ, sizeX, sizeY, sizeZ } = this.sourceRegion;
+        const res = this.getTextureResolution();
         const worldW = this.APP.WORLD_SIZE.x;
         const worldH = this.APP.WORLD_SIZE.y;
-        const needed = sizeX * sizeY * sizeZ;
+        const needed = res.x * res.y * res.z;
 
         // Reuse buffer — only reallocate when dimensions grow
         if (!this._viewportBuffer || this._viewportBuffer.length < needed) {
@@ -402,20 +433,37 @@ export class ViewportManager {
         }
         const data = this._viewportBuffer;
 
-        for (let z = 0; z < sizeZ; z++) {
-            for (let y = 0; y < sizeY; y++) {
-                for (let x = 0; x < sizeX; x++) {
-                    const srcX = offsetX + x;
-                    const srcY = offsetY + y;
-                    const srcZ = offsetZ + z;
-                    const srcIdx = srcZ * worldW * worldH + srcY * worldW + srcX;
-                    const dstIdx = z * sizeX * sizeY + y * sizeX + x;
-                    data[dstIdx] = this.worldData[srcIdx] || 0;
+        // Fast path: no subsampling needed (all axes at native resolution)
+        if (res.x === sizeX && res.y === sizeY && res.z === sizeZ) {
+            for (let z = 0; z < sizeZ; z++) {
+                for (let y = 0; y < sizeY; y++) {
+                    for (let x = 0; x < sizeX; x++) {
+                        const srcIdx = (offsetZ + z) * worldW * worldH + (offsetY + y) * worldW + (offsetX + x);
+                        data[z * sizeX * sizeY + y * sizeX + x] = this.worldData[srcIdx] || 0;
+                    }
                 }
             }
+        } else {
+            // Subsampled extraction: nearest-neighbor stride
+            const xScale = sizeX > 1 ? (sizeX - 1) / Math.max(res.x - 1, 1) : 0;
+            const yScale = sizeY > 1 ? (sizeY - 1) / Math.max(res.y - 1, 1) : 0;
+            const zScale = sizeZ > 1 ? (sizeZ - 1) / Math.max(res.z - 1, 1) : 0;
+            for (let z = 0; z < res.z; z++) {
+                const srcZ = offsetZ + Math.round(z * zScale);
+                for (let y = 0; y < res.y; y++) {
+                    const srcY = offsetY + Math.round(y * yScale);
+                    for (let x = 0; x < res.x; x++) {
+                        const srcX = offsetX + Math.round(x * xScale);
+                        const srcIdx = srcZ * worldW * worldH + srcY * worldW + srcX;
+                        data[z * res.x * res.y + y * res.x + x] = this.worldData[srcIdx] || 0;
+                    }
+                }
+            }
+            log.info('Subsampled extraction:', { source: [sizeX, sizeY, sizeZ], target: [res.x, res.y, res.z] });
         }
 
-        return data;
+        // Return exact-sized view so Data3DTexture never sees trailing stale data
+        return data.length === needed ? data : data.subarray(0, needed);
     }
 
     /**
@@ -460,17 +508,19 @@ export class ViewportManager {
         // setVolumeTexture → setDatasetTexture(_activeDatasetId), so it
         // would destroy the MEDSEA slot's texture with sat_world data.
         if (!this._isActiveSlotRegional() && this._anyVolumeVisible()) {
-            if (this._viewportWorker) {
+            const res = this.getTextureResolution();
+            // Skip worker when resolution override is active — the
+            // subsampled main-thread extraction is fast (fewer elements)
+            // and avoids having to modify the worker protocol.
+            if (this._viewportWorker && !this.hasResolutionOverride()) {
                 this._requestWorkerExtract();
             } else {
+                // Invalidate any in-flight worker result so it can't
+                // overwrite this main-thread texture with full-res data.
+                this._pendingExtractDims = null;
                 const viewportData = this.extractViewportData();
                 if (viewportData) {
-                    this.APP.volumeRenderer.createPlanarTexture(
-                        viewportData,
-                        this.viewportSize.x,
-                        this.viewportSize.y,
-                        this.viewportSize.z
-                    );
+                    this.APP.volumeRenderer.createPlanarTexture(viewportData, res.x, res.y, res.z);
                 }
             }
             this._volumeTextureStale = false;
@@ -483,7 +533,8 @@ export class ViewportManager {
         this.updateMeshScale();
         if (this.onViewportChanged) this.onViewportChanged();
 
-        log.info('Texture recreated:', this.viewportSize);
+        const _r = this.getTextureResolution();
+        log.info('Texture recreated:', this.viewportSize, 'effective:', [_r.x, _r.y, _r.z]);
     }
 
     // ====================================================================
@@ -837,7 +888,9 @@ export class ViewportManager {
                 // animation frames, keeping the volume data fresh
                 // during sustained panning.
                 // Skip entirely for regional slots — their textures are immutable.
-                if (!_regional && this._viewportWorker) {
+                // Also skip worker when resolution override is active (same
+                // as recreateTexture — subsampled main-thread path is used).
+                if (!_regional && this._viewportWorker && !this.hasResolutionOverride()) {
                     this._requestWorkerExtract();
                     this._volumeTextureStale = false;
                 } else if (!_regional) {
