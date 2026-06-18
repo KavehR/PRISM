@@ -501,26 +501,18 @@ export class ControlPanel {
         const viz = dataset.visualization;
 
         // Update render mode dropdown options based on aptitudes
-        this._updateDropdownOptions(
-            'Render Mode',
-            aptitudes.renderModes.map((m) => m.label)
-        );
+        this._updateDropdownOptions('Render Mode', aptitudes.renderModes);
 
         // Update projection dropdown options based on aptitudes
-        this._updateDropdownOptions(
-            'Projection',
-            aptitudes.projections.map((p) => p.label)
-        );
+        this._updateDropdownOptions('Projection', aptitudes.projections);
 
-        // Sync current values
+        // Sync current values (use the value, not label — options now have proper value attributes)
         if (viz.renderMode) {
-            const modeLabel = viz.renderMode === 'iso' ? 'ISO Surface' : 'MIP';
-            this.setValue('Render Mode', modeLabel);
+            this.setValue('Render Mode', viz.renderMode);
         }
 
         if (viz.projection) {
-            const projLabel = viz.projection === 'planar' ? 'Planar' : 'Spherical';
-            this.setValue('Projection', projLabel);
+            this.setValue('Projection', viz.projection);
         }
 
         if (viz.thresholdMin !== undefined) {
@@ -577,7 +569,7 @@ export class ControlPanel {
     /**
      * Update dropdown options dynamically
      * @param {string} name - Control name
-     * @param {Array<string>} options - New option values
+     * @param {Array<string|{value:string,label:string}>} options - New options
      * @private
      */
     _updateDropdownOptions(name, options) {
@@ -590,20 +582,28 @@ export class ControlPanel {
         // Clear existing options
         select.innerHTML = '';
 
-        // Add new options
+        // Add new options — accept both {value,label} objects and plain strings
+        const values = [];
         options.forEach((opt) => {
             const option = document.createElement('option');
-            option.value = opt;
-            option.textContent = opt;
-            if (opt === currentValue) {
+            if (typeof opt === 'object' && opt.value !== undefined) {
+                option.value = opt.value;
+                option.textContent = opt.label || opt.value;
+                values.push(opt.value);
+            } else {
+                option.value = opt;
+                option.textContent = opt;
+                values.push(opt);
+            }
+            if (option.value === currentValue) {
                 option.selected = true;
             }
             select.appendChild(option);
         });
 
         // If current value no longer exists, select first option
-        if (!options.includes(currentValue) && options.length > 0) {
-            select.value = options[0];
+        if (!values.includes(currentValue) && values.length > 0) {
+            select.value = values[0];
         }
     }
 

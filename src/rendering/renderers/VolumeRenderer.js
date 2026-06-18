@@ -2473,6 +2473,15 @@ export class VolumeRenderer extends BaseRenderer {
      * @param {RenderMode|string} mode - Render mode (0/'iso' or 1/'mip')
      */
     setRenderMode(mode) {
+        // Normalize: the dropdown may pass labels ("ISO Surface") or values ("iso")
+        if (typeof mode === 'string') {
+            const lower = mode.toLowerCase();
+            if (lower.startsWith('iso')) mode = 'iso';
+            else if (lower === 'mip ao' || lower === 'mip_ao') mode = 'mip_ao';
+            else if (lower === 'mip lit' || lower === 'mip_lit') mode = 'mip_lit';
+            else if (lower === 'mip') mode = 'mip';
+            else if (lower === 'mida') mode = 'mida';
+        }
         this._renderModeString = typeof mode === 'string' ? mode : mode === 0 ? 'iso' : mode === 2 ? 'mida' : 'mip';
         const modeValue =
             mode === 'iso' || mode === 0
@@ -2485,6 +2494,18 @@ export class VolumeRenderer extends BaseRenderer {
         const aoOn = this._renderModeString === 'mip_ao';
         // Flat MIP: force lighting to 0; ISO/MIP Lit/AO: restore stored value
         const litVal = this._renderModeString === 'mip' ? 0 : (this.params.lightingIntensity ?? 1);
+        // Update ALL slot materials, not just the active one — the active
+        // pointers (this.materialPlanar/Spherical) may lag behind if
+        // setActiveDataset hasn't re-synced yet.
+        for (const slot of this._datasetSlots.values()) {
+            for (const mat of [slot.materialPlanar, slot.materialSpherical]) {
+                if (!mat) continue;
+                mat.uniforms.raycastMode.value = modeValue;
+                mat.uniforms.lightingIntensity.value = litVal;
+                mat.uniforms.aoEnabled.value = aoOn;
+            }
+        }
+        // Also update the top-level pointers (legacy / pre-slot callers)
         [this.materialPlanar, this.materialSpherical].forEach((mat) => {
             if (!mat) return;
             mat.uniforms.raycastMode.value = modeValue;
@@ -2492,6 +2513,7 @@ export class VolumeRenderer extends BaseRenderer {
             mat.uniforms.aoEnabled.value = aoOn;
         });
         eventBus.emit(VolumeRendererEvents.RENDER_MODE_CHANGE, { mode: modeValue });
+        log.info('Render mode set:', this._renderModeString, '→ raycastMode', modeValue);
     }
 
     /**
@@ -2533,6 +2555,11 @@ export class VolumeRenderer extends BaseRenderer {
      */
     _setInterpMode(mode) {
         this.params.interpMode = mode;
+        for (const slot of this._datasetSlots.values()) {
+            for (const mat of [slot.materialPlanar, slot.materialSpherical]) {
+                if (mat) mat.uniforms.interpMode.value = mode;
+            }
+        }
         [this.materialPlanar, this.materialSpherical].forEach((mat) => {
             if (mat) mat.uniforms.interpMode.value = mode;
         });
