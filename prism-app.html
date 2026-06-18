@@ -2709,8 +2709,17 @@
             }
             const depthKm = -5 + w * 2815.5;
             const dsName = ds?.name ?? 'Volume';
+            // Sample gradient texture for header color
+            let hdrColor = '#4fc3f7';
+            const gt = APP.gradientTexture;
+            if (gt?.image?.data) {
+                const gw = gt.image.width;
+                const gi = Math.max(0, Math.min(gw - 1, Math.round(norm * (gw - 1)))) * 4;
+                const r = gt.image.data[gi], g = gt.image.data[gi + 1], b = gt.image.data[gi + 2];
+                hdrColor = `rgb(${r},${g},${b})`;
+            }
             const html =
-                `<div style="color:#4fc3f7;font-weight:bold;margin-bottom:4px">${dsName}</div>` +
+                `<div style="color:${hdrColor};font-weight:bold;margin-bottom:4px">${dsName}</div>` +
                 `<b>Voxel</b> [${ix}, ${iy}, ${iz}] <span style="color:#888">of ${W}&times;${H}&times;${D}</span><br>` +
                 `<b>UVW</b> ${u.toFixed(4)}, ${v.toFixed(4)}, ${w.toFixed(4)}<br>` +
                 `<b>Value</b> ${phys.toFixed(1)} ${unit} <span style="color:#888">(norm ${norm.toFixed(4)})</span><br>` +
