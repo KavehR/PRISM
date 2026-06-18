@@ -140,13 +140,6 @@ export function createVolumeBridge(app, datasetId) {
         const ds = app.projectManager?.getDataset(datasetId);
         return ds?.visualization;
     };
-    let _resDebounce = null;
-    const _debouncedRecreate = () => {
-        clearTimeout(_resDebounce);
-        _resDebounce = setTimeout(() => {
-            if (app.viewportManager) app.viewportManager.recreateTexture();
-        }, 150);
-    };
     return {
         applyValue(controlId, value) {
             switch (controlId) {
@@ -167,18 +160,6 @@ export function createVolumeBridge(app, datasetId) {
                         }
                     }
                     log.info('Interpolation mode:', value);
-                    break;
-                }
-                case 'resolution_lon':
-                case 'resolution_lat':
-                case 'resolution_depth': {
-                    const vm = app.viewportManager;
-                    if (vm) {
-                        const axis = controlId === 'resolution_lon' ? 'x' : controlId === 'resolution_lat' ? 'y' : 'z';
-                        vm._resolutionOverride[axis] = Math.round(value);
-                        log.info(`Resolution override ${axis}=${Math.round(value)}`, vm.getTextureResolution());
-                    }
-                    _debouncedRecreate();
                     break;
                 }
                 case 'threshold_min':
@@ -737,28 +718,6 @@ export function syncGlobalControls(app, dataset) {
         'Projection',
         aptitudes.projections.map((p) => p.label)
     );
-
-    // Show/hide DEM-specific global controls (irrelevant for volumes).
-    // Also respects projection mode: Planar Detail only in planar, Sphere Detail only in spherical.
-    const isVolume = dataset.dataSpec === DataSpec.VOLUMETRIC_3D;
-    const _showControl = (name, vis) => {
-        const c = app.controlPanel.controls.get(name);
-        if (c?.element) {
-            const row = c.element.closest('.prism-control-row');
-            if (row) row.style.display = vis ? '' : 'none';
-        }
-    };
-    const planar = (app.currentProjection || 'planar') === 'planar';
-    _showControl('Data Resolution', !isVolume);
-    _showControl('Planar Detail', !isVolume && planar);
-    _showControl('Sphere Detail', !isVolume && !planar);
-    _showControl('GPU Atlas', !isVolume);
-
-    // Reset per-axis resolution override on dataset switch so each
-    // dataset starts at native resolution (sliders show schema default).
-    if (app.viewportManager?._resolutionOverride) {
-        app.viewportManager._resolutionOverride = { x: null, y: null, z: null };
-    }
 
     // Show/hide Lasso Tool based on aptitudes
     const lassoFolder = app.controlPanel.getFolder('Lasso Tool');
