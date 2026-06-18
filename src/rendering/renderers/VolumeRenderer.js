@@ -864,13 +864,16 @@ export class VolumeRenderer extends BaseRenderer {
                 return clamp(abs(mod(h * 6.0 + vec3(0.0, 4.0, 2.0), 6.0) - 3.0) - 1.0, 0.0, 1.0);
             }
 
-            // Check if coord falls in the same discrete voxel as debugVoxelUVW
-            bool isDebugVoxel(vec3 coord) {
-                if (!debugVoxelEnabled) return false;
-                ivec3 texSz = ivec3(textureSize(map, 0));
-                ivec3 cur = ivec3(floor(coord * vec3(texSz)));
-                ivec3 dbg = ivec3(floor(debugVoxelUVW * vec3(texSz)));
-                return cur == dbg;
+            // Trilinear weight: 1.0 at debug voxel center, smooth
+            // falloff to 0.0 at neighboring voxel centers.
+            float debugVoxelWeight(vec3 coord) {
+                if (!debugVoxelEnabled) return 0.0;
+                vec3 texSz = vec3(textureSize(map, 0));
+                vec3 cur = coord * texSz;
+                vec3 dbgCenter = floor(debugVoxelUVW * texSz) + 0.5;
+                vec3 d = abs(cur - dbgCenter);
+                vec3 w = max(1.0 - d, 0.0);
+                return w.x * w.y * w.z;
             }
 
             // Rotation functions for clipping
@@ -1199,9 +1202,10 @@ export class VolumeRenderer extends BaseRenderer {
                                 // Blend between flat color (0) and lit color (1) based on intensity
                                 vec3 litColor = (diff1 + diff2) * gradColor;
                                 vec3 finalColor = mix(gradColor, litColor, lightingIntensity);
-                                // Debug: rainbow-paint the hovered voxel
-                                if (isDebugVoxel(p + 0.5)) {
-                                    finalColor = hsv2rgb(debugVoxelTime);
+                                // Debug: trilinear rainbow blend on hovered voxel
+                                float dbgW = debugVoxelWeight(p + 0.5);
+                                if (dbgW > 0.0) {
+                                    finalColor = mix(finalColor, hsv2rgb(debugVoxelTime), dbgW);
                                 }
                                 color = vec4(finalColor, opacity);
                                 return;
@@ -1271,10 +1275,11 @@ export class VolumeRenderer extends BaseRenderer {
                                     }
                                 }
 
-                                // Debug: rainbow-paint the hovered voxel
-                                if (isDebugVoxel(p + 0.5)) {
-                                    gradColor = hsv2rgb(debugVoxelTime);
-                                    alpha = opacity;
+                                // Debug: trilinear rainbow blend on hovered voxel
+                                float dbgW = debugVoxelWeight(p + 0.5);
+                                if (dbgW > 0.0) {
+                                    gradColor = mix(gradColor, hsv2rgb(debugVoxelTime), dbgW);
+                                    alpha = mix(alpha, opacity, dbgW);
                                 }
 
                                 accColor.rgb += (1.0 - accColor.a) * alpha * gradColor;
@@ -1330,10 +1335,11 @@ export class VolumeRenderer extends BaseRenderer {
                                         gradColor = mix(gradColor, litColor, lightingIntensity);
                                     }
                                 }
-                                // Debug: rainbow-paint the hovered voxel
-                                if (isDebugVoxel(p + 0.5)) {
-                                    gradColor = hsv2rgb(debugVoxelTime);
-                                    alpha = opacity;
+                                // Debug: trilinear rainbow blend on hovered voxel
+                                float dbgW = debugVoxelWeight(p + 0.5);
+                                if (dbgW > 0.0) {
+                                    gradColor = mix(gradColor, hsv2rgb(debugVoxelTime), dbgW);
+                                    alpha = mix(alpha, opacity, dbgW);
                                 }
                                 accColor.rgb += (1.0 - accColor.a) * alpha * gradColor;
                                 accColor.a += (1.0 - accColor.a) * alpha;
