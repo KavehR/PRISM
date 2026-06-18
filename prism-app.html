@@ -2611,7 +2611,7 @@
             const canvas = document.getElementById('canvas-container');
             canvas.addEventListener('mousemove', (e) => {
                 // While rotating, keep the locked voxel highlighted
-                if (_dbgVoxelLocked) { _hideVoxelTooltip(); return; }
+                if (_dbgVoxelLocked) return;
 
                 const vr = APP.volumeRenderer;
                 const volMesh = vr?.meshPlanar;
