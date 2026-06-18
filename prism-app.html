@@ -2467,52 +2467,95 @@
         const _pivotNdc = new THREE.Vector2(0, 0);
         const _pivotInv = new THREE.Matrix4();
         const _pivotPt = new THREE.Vector3();
+        let _lastPivotUVW = null;   // UVW of the last volume-march hit
+        let _dbgVoxelLocked = false; // true while left button is down
         APP.controls.findPivot = (camera, ndc) => {
+            // Always lock hover detection during rotation — even if no
+            // volume voxel is found, the debug highlight must not keep
+            // cycling candidates while the user drags.
+            _dbgVoxelLocked = true;
+
             const targets = APP.controls.getRaycastTargets();
             if (!targets || targets.length === 0) return null;
 
             _pivotRaycaster.setFromCamera(ndc || _pivotNdc, camera);
             const hits = _pivotRaycaster.intersectObjects(targets, false);
-            if (hits.length === 0) {
-                // Fallback: ground plane at the click ray intersection
-                const ray = _pivotRaycaster.ray;
-                if (Math.abs(ray.direction.y) < 1e-8) return null;
-                const t = -ray.origin.y / ray.direction.y;
-                if (t <= 0) return null;
-                return _pivotPt.copy(ray.origin).addScaledVector(ray.direction, t);
-            }
 
-            const hit = hits[0];
             const volMesh = APP.volumeRenderer?.meshPlanar;
 
-            // If the hit is on a volume mesh, march through the 3D texture
-            if (volMesh && hit.object === volMesh && volMesh.visible) {
+            // Try volume march first — works whether the ray enters
+            // from outside (2 hits) or starts inside (1 hit).
+            if (volMesh && volMesh.visible) {
                 const tex = APP.volumeRenderer?.volumeTexture;
                 if (tex?.image?.data) {
-                    // Need entry + exit: raycast with DoubleSide for back face
                     const savedSide = volMesh.material.side;
                     volMesh.material.side = THREE.DoubleSide;
                     const allHits = _pivotRaycaster.intersectObject(volMesh, false);
                     volMesh.material.side = savedSide;
 
-                    if (allHits.length >= 2) {
-                        const entry = allHits[0].point;
+                    if (allHits.length >= 1) {
+                        const inside = allHits.length === 1;
+                        const entry = inside
+                            ? _pivotPt.copy(camera.position)
+                            : allHits[0].point;
                         const exit = allHits[allHits.length - 1].point;
                         const found = _marchVolumeForPivot(entry, exit, volMesh, tex);
-                        if (found) return found;
+                        if (found) {
+                            if (_lastPivotUVW) {
+                                APP.volumeRenderer.setDebugVoxel(_lastPivotUVW);
+                            }
+                            return found;
+                        }
                     }
                 }
             }
 
-            // DEM, grid, or volume box surface fallback
-            return _pivotPt.copy(hit.point);
+            // Click landed outside volume data — pivot at the center
+            // of all visible layers (accounts for elevation exaggeration
+            // through each mesh's matrixWorld).
+            APP.volumeRenderer?.setDebugVoxel(null);
+            return _visibleLayersCenter(_pivotPt);
         };
 
-        // March through volume texture, return world-space point of first
-        // clearly visible voxel (matching the shader's ISO surface).
-        // Uses the same step count as the volume shader for matching resolution,
-        // and requires the voxel to be 25% into the visible range to skip
-        // faint noise at the threshold edge.
+        // Center of the world-space bounding box of every visible data
+        // layer.  matrixWorld already encodes elevation exaggeration
+        // (scale.y), so the result reflects the exaggerated geometry.
+        const _vlcBox = new THREE.Box3();
+        function _visibleLayersCenter(out) {
+            _vlcBox.makeEmpty();
+            const candidates = [
+                APP.volumeRenderer?.meshPlanar,
+                APP.demRendererGEBCO?.planeMesh,
+                APP.demRendererVGG?.planeMesh,
+                ihoSurfaceManager?._s102Mesh,
+            ];
+            if (_s104Layers) {
+                for (const layer of _s104Layers) {
+                    if (layer.mesh) candidates.push(layer.mesh);
+                }
+            }
+            // TS station meshes
+            if (APP._tsStations) {
+                for (const st of Object.values(APP._tsStations)) {
+                    if (st.mesh) candidates.push(st.mesh);
+                }
+            }
+            for (const m of candidates) {
+                if (!m?.visible) continue;
+                m.updateMatrixWorld(true);
+                if (!m.geometry?.boundingBox) m.geometry?.computeBoundingBox?.();
+                if (m.geometry?.boundingBox) {
+                    const b = m.geometry.boundingBox.clone().applyMatrix4(m.matrixWorld);
+                    _vlcBox.union(b);
+                }
+            }
+            if (_vlcBox.isEmpty()) return out.set(0, 0, 0);
+            return _vlcBox.getCenter(out);
+        }
+
+        // March through volume texture, return world-space BARYCENTER of
+        // the first clearly visible voxel (matching the shader's ISO surface).
+        // Also stores the voxel UVW in _lastPivotUVW for debug highlight.
         function _marchVolumeForPivot(entry, exit, mesh, tex) {
             const data = tex.image.data;
             const W = tex.image.width, H = tex.image.height, D = tex.image.depth;
@@ -2543,15 +2586,97 @@
                 const iz = Math.min(Math.floor(w * D), D - 1);
                 const norm = data[iz * W * H + iy * W + ix];
                 if (norm >= sigThreshold && norm <= rMax) {
-                    _pivotPt.set(
-                        entry.x + (exit.x - entry.x) * t,
-                        entry.y + (exit.y - entry.y) * t,
-                        entry.z + (exit.z - entry.z) * t
-                    );
+                    // Voxel barycenter in UVW [0,1]³
+                    const cu = (ix + 0.5) / W;
+                    const cv = (iy + 0.5) / H;
+                    const cw = (iz + 0.5) / D;
+                    _lastPivotUVW = { x: cu, y: cv, z: cw };
+                    // Convert barycenter to local [-0.5,0.5]³ → world
+                    _pivotPt.set(cu - 0.5, cv - 0.5, cw - 0.5);
+                    _pivotPt.applyMatrix4(mesh.matrixWorld);
                     return _pivotPt;
                 }
             }
+            _lastPivotUVW = null;
             return null;
+        }
+
+        // =================================================================
+        // Debug: highlight hovered pivot-candidate voxel with rainbow
+        // =================================================================
+        const _dbgRaycaster = new THREE.Raycaster();
+        const _dbgNdc = new THREE.Vector2();
+        const _dbgInv = new THREE.Matrix4();
+        {
+            const canvas = document.getElementById('canvas-container');
+            canvas.addEventListener('mousemove', (e) => {
+                // While rotating, keep the locked voxel highlighted
+                if (_dbgVoxelLocked) return;
+
+                const vr = APP.volumeRenderer;
+                const volMesh = vr?.meshPlanar;
+                if (!volMesh?.visible) { vr?.setDebugVoxel(null); return; }
+                const tex = vr.volumeTexture;
+                if (!tex?.image?.data) { vr.setDebugVoxel(null); return; }
+
+                const rect = APP.renderer.domElement.getBoundingClientRect();
+                _dbgNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+                _dbgNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+                _dbgRaycaster.setFromCamera(_dbgNdc, APP.camera);
+
+                // Entry + exit via DoubleSide.
+                // 1 hit = camera inside volume (exit face only) →
+                // use camera position as entry.
+                const savedSide = volMesh.material.side;
+                volMesh.material.side = THREE.DoubleSide;
+                const hits = _dbgRaycaster.intersectObject(volMesh, false);
+                volMesh.material.side = savedSide;
+                if (hits.length < 1) { vr.setDebugVoxel(null); return; }
+
+                const inside = hits.length === 1;
+                const entry = inside ? APP.camera.position : hits[0].point;
+                const exit  = hits[hits.length - 1].point;
+                const data = tex.image.data;
+                const W = tex.image.width, H = tex.image.height, D = tex.image.depth;
+                const inv = _dbgInv.copy(volMesh.matrixWorld).invert();
+
+                const le = new THREE.Vector3().copy(entry).applyMatrix4(inv);
+                const lx = new THREE.Vector3().copy(exit).applyMatrix4(inv);
+                const eu = le.x + 0.5, ev = le.y + 0.5, ew = le.z + 0.5;
+                const xu = lx.x + 0.5, xv = lx.y + 0.5, xw = lx.z + 0.5;
+
+                const rMin = APP.rangeMin ?? 0.1;
+                const rMax = APP.rangeMax ?? 0.9;
+                const sigThreshold = rMin + (rMax - rMin) * 0.25;
+                const steps = vr.params?.steps || 300;
+
+                for (let i = 0; i < steps; i++) {
+                    const t = i / (steps - 1);
+                    const u = eu + (xu - eu) * t;
+                    const v = ev + (xv - ev) * t;
+                    const w = ew + (xw - ew) * t;
+                    if (u < 0 || u > 1 || v < 0 || v > 1 || w < 0 || w > 1) continue;
+                    const ix = Math.min(Math.floor(u * W), W - 1);
+                    const iy = Math.min(Math.floor(v * H), H - 1);
+                    const iz = Math.min(Math.floor(w * D), D - 1);
+                    const norm = data[iz * W * H + iy * W + ix];
+                    if (norm >= sigThreshold && norm <= rMax) {
+                        vr.setDebugVoxel({ x: u, y: v, z: w });
+                        return;
+                    }
+                }
+                vr.setDebugVoxel(null);
+            });
+            canvas.addEventListener('mouseleave', () => {
+                if (!_dbgVoxelLocked) APP.volumeRenderer?.setDebugVoxel(null);
+            });
+            // Unlock the debug voxel on mouseup (window-level so it
+            // fires even if the pointer drifts outside the canvas)
+            window.addEventListener('mouseup', (e) => {
+                if (e.button === 0 && _dbgVoxelLocked) {
+                    _dbgVoxelLocked = false;
+                }
+            });
         }
 
         function getContainerAspect() {
@@ -5898,6 +6023,7 @@
             // Update volume renderer camera uniforms (CRITICAL for raymarching)
             if (APP.volumeRenderer) {
                 APP.volumeRenderer.update(0);
+                APP.volumeRenderer.tickDebugVoxelTime(now * 0.001);
             }
 
             // Render main scene (measure actual render time for potential FPS)

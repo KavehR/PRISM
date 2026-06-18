@@ -319,6 +319,10 @@ export class VolumeRenderer extends BaseRenderer {
             useDepthRemap: { value: false },
             // Local ambient occlusion
             aoEnabled: { value: false },
+            // Debug: highlight hovered voxel with animated rainbow
+            debugVoxelUVW: { value: new THREE.Vector3(-1, -1, -1) },
+            debugVoxelEnabled: { value: false },
+            debugVoxelTime: { value: 0.0 },
         };
 
         // TEMPLATE planar material — slots clone this.
@@ -848,7 +852,26 @@ export class VolumeRenderer extends BaseRenderer {
             // Local ambient occlusion
             uniform bool aoEnabled;
 
+            // Debug: highlight hovered voxel with animated rainbow
+            uniform vec3 debugVoxelUVW;
+            uniform bool debugVoxelEnabled;
+            uniform float debugVoxelTime;
+
             const float PI = 3.14159265359;
+
+            // HSV-to-RGB: hue in [0,1] → saturated rainbow
+            vec3 hsv2rgb(float h) {
+                return clamp(abs(mod(h * 6.0 + vec3(0.0, 4.0, 2.0), 6.0) - 3.0) - 1.0, 0.0, 1.0);
+            }
+
+            // Check if coord falls in the same discrete voxel as debugVoxelUVW
+            bool isDebugVoxel(vec3 coord) {
+                if (!debugVoxelEnabled) return false;
+                ivec3 texSz = ivec3(textureSize(map, 0));
+                ivec3 cur = ivec3(floor(coord * vec3(texSz)));
+                ivec3 dbg = ivec3(floor(debugVoxelUVW * vec3(texSz)));
+                return cur == dbg;
+            }
 
             // Rotation functions for clipping
             vec3 rotateX(vec3 p, float angle) {
@@ -1081,6 +1104,10 @@ export class VolumeRenderer extends BaseRenderer {
                 if (isClipped(coord)) {
                     return -1.0;
                 }
+                // Keep samples away from texture edges — edge texels contain
+                // viewport boundary data that creates dark-line artifacts
+                // when ClampToEdge wrapping repeats them.
+                coord = clamp(coord, vec3(0.002), vec3(0.998));
                 // Remap z for non-uniform depth levels
                 vec3 tc = coord;
                 if (useDepthRemap) tc.z = texture(depthRemapTex, vec2(clamp(coord.z, 0.0, 1.0), 0.5)).r;
@@ -1105,10 +1132,12 @@ export class VolumeRenderer extends BaseRenderer {
             // visual cut, not a data modification.
             vec3 computeNormal(vec3 coord) {
                 float h = 0.01;
+                vec3 lo = max(coord - h, 0.001);
+                vec3 hi = min(coord + h, 0.999);
                 return normalize(vec3(
-                    sampleForNormal(coord + vec3(-h, 0.0, 0.0)) - sampleForNormal(coord + vec3(h, 0.0, 0.0)),
-                    sampleForNormal(coord + vec3(0.0, -h, 0.0)) - sampleForNormal(coord + vec3(0.0, h, 0.0)),
-                    sampleForNormal(coord + vec3(0.0, 0.0, -h)) - sampleForNormal(coord + vec3(0.0, 0.0, h))
+                    sampleForNormal(vec3(lo.x, coord.y, coord.z)) - sampleForNormal(vec3(hi.x, coord.y, coord.z)),
+                    sampleForNormal(vec3(coord.x, lo.y, coord.z)) - sampleForNormal(vec3(coord.x, hi.y, coord.z)),
+                    sampleForNormal(vec3(coord.x, coord.y, lo.z)) - sampleForNormal(vec3(coord.x, coord.y, hi.z))
                 ));
             }
 
@@ -1170,6 +1199,10 @@ export class VolumeRenderer extends BaseRenderer {
                                 // Blend between flat color (0) and lit color (1) based on intensity
                                 vec3 litColor = (diff1 + diff2) * gradColor;
                                 vec3 finalColor = mix(gradColor, litColor, lightingIntensity);
+                                // Debug: rainbow-paint the hovered voxel
+                                if (isDebugVoxel(p + 0.5)) {
+                                    finalColor = hsv2rgb(debugVoxelTime);
+                                }
                                 color = vec4(finalColor, opacity);
                                 return;
                             }
@@ -1238,6 +1271,12 @@ export class VolumeRenderer extends BaseRenderer {
                                     }
                                 }
 
+                                // Debug: rainbow-paint the hovered voxel
+                                if (isDebugVoxel(p + 0.5)) {
+                                    gradColor = hsv2rgb(debugVoxelTime);
+                                    alpha = opacity;
+                                }
+
                                 accColor.rgb += (1.0 - accColor.a) * alpha * gradColor;
                                 accColor.a += (1.0 - accColor.a) * alpha;
                             }
@@ -1290,6 +1329,11 @@ export class VolumeRenderer extends BaseRenderer {
                                         vec3 litColor = (diff1 + diff2) * gradColor;
                                         gradColor = mix(gradColor, litColor, lightingIntensity);
                                     }
+                                }
+                                // Debug: rainbow-paint the hovered voxel
+                                if (isDebugVoxel(p + 0.5)) {
+                                    gradColor = hsv2rgb(debugVoxelTime);
+                                    alpha = opacity;
                                 }
                                 accColor.rgb += (1.0 - accColor.a) * alpha * gradColor;
                                 accColor.a += (1.0 - accColor.a) * alpha;
@@ -1616,6 +1660,10 @@ export class VolumeRenderer extends BaseRenderer {
                 if (isClipped(coord)) {
                     return -1.0;
                 }
+                // Keep samples away from texture edges — edge texels contain
+                // viewport boundary data that creates dark-line artifacts
+                // when ClampToEdge wrapping repeats them.
+                coord = clamp(coord, vec3(0.002), vec3(0.998));
                 // Remap z for non-uniform depth levels
                 vec3 tc = coord;
                 if (useDepthRemap) tc.z = texture(depthRemapTex, vec2(clamp(coord.z, 0.0, 1.0), 0.5)).r;
@@ -1640,10 +1688,12 @@ export class VolumeRenderer extends BaseRenderer {
             // visual cut, not a data modification.
             vec3 computeNormal(vec3 coord) {
                 float h = 0.01;
+                vec3 lo = max(coord - h, 0.001);
+                vec3 hi = min(coord + h, 0.999);
                 return normalize(vec3(
-                    sampleForNormal(coord + vec3(-h, 0.0, 0.0)) - sampleForNormal(coord + vec3(h, 0.0, 0.0)),
-                    sampleForNormal(coord + vec3(0.0, -h, 0.0)) - sampleForNormal(coord + vec3(0.0, h, 0.0)),
-                    sampleForNormal(coord + vec3(0.0, 0.0, -h)) - sampleForNormal(coord + vec3(0.0, 0.0, h))
+                    sampleForNormal(vec3(lo.x, coord.y, coord.z)) - sampleForNormal(vec3(hi.x, coord.y, coord.z)),
+                    sampleForNormal(vec3(coord.x, lo.y, coord.z)) - sampleForNormal(vec3(coord.x, hi.y, coord.z)),
+                    sampleForNormal(vec3(coord.x, coord.y, lo.z)) - sampleForNormal(vec3(coord.x, coord.y, hi.z))
                 ));
             }
 
@@ -2140,6 +2190,34 @@ export class VolumeRenderer extends BaseRenderer {
             mat.uniforms.sdfCameraPosition.value.copy(cameraPos);
             mesh.updateMatrixWorld(true);
             mat.uniforms.modelMatrix.value.copy(mesh.matrixWorld);
+        }
+    }
+
+    /**
+     * Set the debug-highlight voxel (UVW in [0,1]³ texture space).
+     * Pass null to clear.
+     */
+    setDebugVoxel(uvw) {
+        for (const { mat } of this._iterMaterials()) {
+            if (!mat) continue;
+            if (uvw) {
+                mat.uniforms.debugVoxelEnabled.value = true;
+                mat.uniforms.debugVoxelUVW.value.set(uvw.x, uvw.y, uvw.z);
+            } else {
+                mat.uniforms.debugVoxelEnabled.value = false;
+            }
+        }
+    }
+
+    /**
+     * Tick the debug-voxel rainbow animation clock.
+     * Call once per frame from the animate loop.
+     */
+    tickDebugVoxelTime(timeSeconds) {
+        const hue = (timeSeconds * 0.5) % 1.0; // cycle every 2s
+        for (const { mat } of this._iterMaterials()) {
+            if (!mat) continue;
+            mat.uniforms.debugVoxelTime.value = hue;
         }
     }
 

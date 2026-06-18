@@ -134,6 +134,14 @@ class PrismOrbitControls extends EventDispatcher {
         this._panOffset = new Vector3();
         this._arcballRadius = 0; // screen-px distance from target to grab point
 
+        // Pivot convergence animation: smoothly slide target from
+        // projected (no-jump) point toward actual voxel barycenter.
+        this._pivotAnimEnd = new Vector3();
+        this._pivotAnimStart = new Vector3();
+        this._pivotAnimActive = false;
+        this._pivotAnimStartTime = 0;
+        this._pivotAnimDuration = 500; // ms
+
         // Change detection
         this._lastPosition = new Vector3();
         this._lastQuaternion = new Quaternion();
@@ -236,6 +244,22 @@ class PrismOrbitControls extends EventDispatcher {
 
     update(deltaTime = null) {
         const EPS = 0.000001;
+
+        // ── Pivot convergence animation ───────────────────────────
+        // Smoothly slide target (+ camera) from projected point toward
+        // actual voxel barycenter. Both move by the same delta so the
+        // offset is unchanged and there is no visual jump.
+        if (this._pivotAnimActive) {
+            const elapsed = performance.now() - this._pivotAnimStartTime;
+            const rawT = Math.min(elapsed / this._pivotAnimDuration, 1);
+            // Ease-out quadratic (fast start, gentle settle)
+            const ease = 1 - (1 - rawT) * (1 - rawT);
+            _hitPt.lerpVectors(this._pivotAnimStart, this._pivotAnimEnd, ease);
+            _v.subVectors(_hitPt, this.target); // delta this frame
+            this.target.copy(_hitPt);
+            this.object.position.add(_v);
+            if (rawT >= 1) this._pivotAnimActive = false;
+        }
 
         // ── Sync from camera if needed ───────────────────────────
         if (!this._inited) {
@@ -442,20 +466,8 @@ class PrismOrbitControls extends EventDispatcher {
     _pivotToSurface(event) {
         if (!this.pivotOnGroundPlane) return false;
 
-        // 1. Re-anchor the orbit target at the screen-center intersection.
-        //    Uses findPivot (volume march) so the pivot lands on the first
-        //    visible voxel inside the volume, not the bounding box edge.
-        //    The camera is already looking there, so no view jump.
-        const centerHit = this.findPivot
-            ? this.findPivot(this.object, _ndcCenter)
-            : this._raycastScreenCenter(_ndcCenter);
-        if (centerHit) {
-            this.target.copy(centerHit);
-            this._syncFromCamera();
-        }
-
-        // 2. Arcball: raycast from mouse position to find the grab point,
-        //    then compute screen-space apparent radius for rotation scaling.
+        // Pivot at the mouse-hovered voxel barycenter (not screen center)
+        // so the orbit rotates around the exact feature the user clicked.
         let ndc = _ndcCenter;
         if (event && this.domElement) {
             const rect = this.domElement.getBoundingClientRect();
@@ -465,21 +477,52 @@ class PrismOrbitControls extends EventDispatcher {
         }
 
         const hit = this.findPivot ? this.findPivot(this.object, ndc) : this._raycastScreenCenter(ndc);
+
         if (!hit) {
+            // No surface hit (camera may be inside the volume).
+            // Place a fallback pivot along the view direction, close
+            // in front of the camera so rotation has a tight lever arm.
+            this.object.getWorldDirection(_hitPt);
+            const fallbackDist = 0.05;
+            this.target.copy(this.object.position).addScaledVector(_hitPt, fallbackDist);
+            this._syncFromCamera();
+            this._pivotAnimActive = false;
             this._arcballRadius = 0;
-            return false;
+            return true;
         }
 
+        // Project the hit point onto the camera's current view ray.
+        // The target moves FORWARD/BACK along the look direction to
+        // the hit's depth, so the view direction is unchanged and
+        // there is no orientation jump when the target shifts.
+        this.object.getWorldDirection(_hitPt);
+        const depth = _v.subVectors(hit, this.object.position).dot(_hitPt);
+        this.target.copy(this.object.position).addScaledVector(_hitPt, depth);
+        this._syncFromCamera();
+
+        // If the projected target diverges from the actual hit by more
+        // than a small threshold, animate convergence over 0.5s so the
+        // orbit pivot ends up at the true voxel barycenter.
+        const gap = this.target.distanceTo(hit);
+        if (gap > 1e-4) {
+            this._pivotAnimStart.copy(this.target);
+            this._pivotAnimEnd.copy(hit);
+            this._pivotAnimActive = true;
+            this._pivotAnimStartTime = performance.now();
+        } else {
+            this._pivotAnimActive = false;
+        }
+
+        // Arcball radius = screen distance from hit to screen center.
+        // Clicking near center → small radius → fast rotation (near axis);
+        // clicking near edge → large radius → finer control.
         const rect = this.domElement.getBoundingClientRect();
         const halfW = rect.width / 2,
             halfH = rect.height / 2;
-        _v.copy(this.target).project(this.object);
-        const tsx = (1 + _v.x) * halfW,
-            tsy = (1 - _v.y) * halfH;
         _v.copy(hit).project(this.object);
-        const gsx = (1 + _v.x) * halfW,
-            gsy = (1 - _v.y) * halfH;
-        this._arcballRadius = Math.sqrt((gsx - tsx) ** 2 + (gsy - tsy) ** 2);
+        const hsx = (1 + _v.x) * halfW,
+            hsy = (1 - _v.y) * halfH;
+        this._arcballRadius = Math.sqrt((hsx - halfW) ** 2 + (hsy - halfH) ** 2);
         return true;
     }
 
@@ -616,6 +659,7 @@ class PrismOrbitControls extends EventDispatcher {
             this.domElement.removeEventListener('pointerup', this._onPointerUp);
             this.dispatchEvent(_endEvent);
             this._state = _STATE.NONE;
+            this._pivotAnimActive = false;
         } else if (this._pointers.length === 1) {
             const id = this._pointers[0];
             const pos = this._pointerPositions[id];
@@ -726,7 +770,10 @@ class PrismOrbitControls extends EventDispatcher {
     }
 
     _onMouseWheel(event) {
-        if (!this.enabled || !this.enableZoom || this._state !== _STATE.NONE) return;
+        if (!this.enabled || !this.enableZoom) return;
+        // Allow wheel zoom during rotation (combined orbit + zoom),
+        // but block during dolly or pan drag to avoid conflicts.
+        if (this._state !== _STATE.NONE && this._state !== _STATE.ROTATE) return;
         event.preventDefault();
 
         // Normalize deltaY across deltaMode (pixel / line / page)
