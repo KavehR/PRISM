@@ -494,58 +494,36 @@ export class ControlPanel {
 
         log.info(`Updating controls for dataset: ${dataset.name}`);
 
-        // Get visualization aptitudes for this dataset type
         const aptitudes = dataset.getVisualizationAptitudes();
 
-        // Sync visualization settings to controls
-        const viz = dataset.visualization;
-
-        // Update render mode dropdown options based on aptitudes
+        // Update dropdown options that depend on aptitudes
         this._updateDropdownOptions('Render Mode', aptitudes.renderModes);
-
-        // Update projection dropdown options based on aptitudes
         this._updateDropdownOptions('Projection', aptitudes.projections);
 
-        // Sync current values (use the value, not label — options now have proper value attributes)
-        if (viz.renderMode) {
-            this.setValue('Render Mode', viz.renderMode);
+        // Schema-driven sync: iterate the dataset's control schema and
+        // push every saved value into the matching UI control via setValue.
+        // This replaces the old manual list (which went stale whenever a
+        // control was added) and guarantees ALL controls — including new
+        // ones like Interpolation, Resolution, etc. — round-trip correctly.
+        const schema = dataset.getControlSchema();
+        for (const entry of schema) {
+            if (!entry.valueKey || !entry.label) continue;
+            const val = this._resolveSchemaValue(dataset, entry.valueKey, entry.default);
+            if (val !== undefined && this.controls.has(entry.label)) {
+                this.setValue(entry.label, val);
+            }
         }
 
+        // Global controls (Projection mode)
+        const viz = dataset.visualization;
         if (viz.projection) {
             this.setValue('Projection', viz.projection);
         }
 
-        if (viz.thresholdMin !== undefined) {
-            this.setValue('Threshold Min', viz.thresholdMin);
-        }
-
-        if (viz.thresholdMax !== undefined) {
-            this.setValue('Threshold Max', viz.thresholdMax);
-        }
-
-        if (viz.opacity !== undefined) {
-            this.setValue('Opacity', viz.opacity);
-        }
-
-        if (viz.lighting !== undefined) {
-            this.setValue('Lighting', viz.lighting);
-        }
-
-        if (viz.raySteps !== undefined) {
-            this.setValue('Ray Steps', viz.raySteps);
-        }
-
         // Show/hide folders based on aptitudes
-        // Geographic Clipping is always visible — it's a shared cross-layer feature
-        // with per-layer enable checkboxes
-
         const lassoFolder = this.getFolder('Lasso Tool');
         if (lassoFolder) {
-            if (aptitudes.supportsLasso) {
-                lassoFolder.element.style.display = '';
-            } else {
-                lassoFolder.element.style.display = 'none';
-            }
+            lassoFolder.element.style.display = aptitudes.supportsLasso ? '' : 'none';
         }
 
         // Sync clipping values if supported
@@ -564,6 +542,23 @@ export class ControlPanel {
         }
 
         log.info(`Controls updated for dataset: ${dataset.name} (${dataset.dataSpec})`);
+    }
+
+    /**
+     * Read a value from a dataset using a dot-path valueKey (e.g. 'visualization.interpolation').
+     * Used by the schema-driven updateForDataset sync.
+     * @private
+     */
+    _resolveSchemaValue(dataset, valueKey, defaultValue) {
+        if (!valueKey || !dataset) return defaultValue;
+        if (valueKey.includes(',')) return defaultValue; // skip vec2 paths
+        const parts = valueKey.split('.');
+        let obj = dataset;
+        for (const p of parts) {
+            if (obj == null) return defaultValue;
+            obj = obj[p];
+        }
+        return obj !== undefined ? obj : defaultValue;
     }
 
     /**

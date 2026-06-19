@@ -166,7 +166,10 @@ export function createVolumeBridge(app, datasetId) {
                             vr.setInterpolation(value, vr.sphericalTexture);
                         }
                     }
-                    log.info('Interpolation mode:', value);
+                    {
+                        const v = _vis();
+                        if (v) v.interpolation = value;
+                    }
                     break;
                 }
                 case 'resolution_lon':
@@ -175,8 +178,12 @@ export function createVolumeBridge(app, datasetId) {
                     const vm = app.viewportManager;
                     if (vm) {
                         const axis = controlId === 'resolution_lon' ? 'x' : controlId === 'resolution_lat' ? 'y' : 'z';
-                        vm._resolutionOverride[axis] = Math.round(value);
-                        log.info(`Resolution override ${axis}=${Math.round(value)}`, vm.getTextureResolution());
+                        const ds = app.projectManager?.getDataset(datasetId);
+                        const dimKey = axis === 'x' ? 'x' : axis === 'y' ? 'y' : 'z';
+                        const nativeDim = ds?.dataMetadata?.dimensions?.[dimKey];
+                        // Value equal to native dimension → no override (null)
+                        const v = Math.round(value);
+                        vm._resolutionOverride[axis] = nativeDim && v >= nativeDim ? null : v;
                     }
                     _debouncedRecreate();
                     break;

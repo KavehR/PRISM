@@ -71,6 +71,17 @@ export class ControlFactory {
             }
         }
 
+        // Hydrate: push saved visualization values into the renderer via
+        // the bridge so the renderer state matches the UI after .prism load.
+        // Without this, controls show saved values but the renderer stays
+        // at whatever the recipe/auto-load set.
+        if (bridge?.applyValue) {
+            for (const entry of filtered) {
+                const val = this._readValue(dataset, entry.valueKey, entry.default);
+                if (val !== undefined) bridge.applyValue(entry.id, val);
+            }
+        }
+
         log.info(
             `Built ${filtered.length} controls in ${groups.size} folders from schema (${schema.length - filtered.length} routed elsewhere)`
         );
