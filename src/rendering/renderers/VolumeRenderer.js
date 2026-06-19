@@ -883,7 +883,8 @@ export class VolumeRenderer extends BaseRenderer {
                 return w.x * w.y * w.z;
             }
 
-            // Earthquake ripple: radial sinusoidal displacement, 3-voxel diameter
+            // Earthquake ripple: radial sinusoidal displacement (expanding explosion)
+            const float QUAKE_RADIUS = 5.0; // voxel radius (debug: 5, production: 1.5)
             vec3 quakeRipple(vec3 coord) {
                 if (quakeCount <= 0) return coord;
                 vec3 texSz = vec3(textureSize(map, 0));
@@ -893,10 +894,11 @@ export class VolumeRenderer extends BaseRenderer {
                     vec4 q = texelFetch(quakeMap, ivec2(i, 0), 0);
                     vec3 dv = (coord - q.xyz) * texSz; // delta in voxel units
                     vec3 adv = abs(dv);
-                    if (adv.x > 1.5 || adv.y > 1.5 || adv.z > 1.5) continue;
+                    if (adv.x > QUAKE_RADIUS || adv.y > QUAKE_RADIUS || adv.z > QUAKE_RADIUS) continue;
                     float dist = length(dv);
-                    if (dist < 0.001 || dist > 1.5) continue;
-                    float wave = sin(dist / 1.5 * PI) * q.w;
+                    if (dist < 0.001 || dist > QUAKE_RADIUS) continue;
+                    // Negate: push sample coord TOWARD center so texture expands outward
+                    float wave = -sin(dist / QUAKE_RADIUS * PI) * q.w;
                     total += normalize(dv) * wave * invSz;
                 }
                 return coord + total;

@@ -222,7 +222,7 @@
             "fflate": "./node_modules/fflate/esm/browser.js",
             "./src/ui/components/ControlPanel.js":        "./src/ui/components/ControlPanel.js?v=11",
             "./src/ui/components/PerformanceMonitor.js":  "./src/ui/components/PerformanceMonitor.js?v=7",
-            "./src/rendering/renderers/VolumeRenderer.js":"./src/rendering/renderers/VolumeRenderer.js?v=23",
+            "./src/rendering/renderers/VolumeRenderer.js":"./src/rendering/renderers/VolumeRenderer.js?v=24",
             "./src/ui/tools/LassoTool.js":                "./src/ui/tools/LassoTool.js?v=42",
             "./src/rendering/renderers/DEMTileRenderer.js":"./src/rendering/renderers/DEMTileRenderer.js?v=70",
             "./src/ui/bridges/ControlBridges.js":           "./src/ui/bridges/ControlBridges.js?v=18",
@@ -2215,11 +2215,16 @@
                     const ds = volId && APP.projectManager?.getDataset?.(volId);
                     const levels = ds?._depthLevels;
                     if (!sr || !levels?.length) { APP.volumeRenderer.setQuakeRipples(new Float32Array(64), 0); return; }
+                    // Edge-to-edge bounds (texture u=0/1 map to pixel edges, not centers)
+                    const de = APP.DATA_EXTENTS;
+                    const ws = APP.WORLD_SIZE;
+                    const cellLon = (de.lonMax - de.lonMin) / ws.x;
+                    const cellLat = (de.latMax - de.latMin) / ws.y;
                     const vp = {
-                        lonMin: vm.xToLon(sr.offsetX),
-                        lonMax: vm.xToLon(sr.offsetX + sr.sizeX - 1),
-                        latMax: vm.yToLat(sr.offsetY),
-                        latMin: vm.yToLat(sr.offsetY + sr.sizeY - 1),
+                        lonMin: de.lonMin + sr.offsetX * cellLon,
+                        lonMax: de.lonMin + (sr.offsetX + sr.sizeX) * cellLon,
+                        latMax: de.latMax - sr.offsetY * cellLat,
+                        latMin: de.latMax - (sr.offsetY + sr.sizeY) * cellLat,
                     };
                     const { data, count } = gtr.getActiveQuakeUVWs(p, vp, levels);
                     APP.volumeRenderer.setQuakeRipples(data, count);
