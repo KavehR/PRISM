@@ -73,11 +73,13 @@ export class ControlFactory {
 
         // Hydrate: push saved visualization values into the renderer via
         // the bridge so the renderer state matches the UI after .prism load.
-        // Without this, controls show saved values but the renderer stays
-        // at whatever the recipe/auto-load set.
+        // Use `undefined` as fallback so only *actually stored* dataset
+        // values are pushed — schema defaults are NOT applied here.  This
+        // prevents routine Outliner clicks from resetting renderer state
+        // (e.g. elevation exaggeration → 1.0) when no value was saved.
         if (bridge?.applyValue) {
             for (const entry of filtered) {
-                const val = this._readValue(dataset, entry.valueKey, entry.default);
+                const val = this._readValue(dataset, entry.valueKey, undefined);
                 if (val !== undefined) bridge.applyValue(entry.id, val);
             }
         }

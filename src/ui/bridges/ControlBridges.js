@@ -251,6 +251,27 @@ export function createVolumeBridge(app, datasetId) {
                     break;
             }
         },
+        getInitialValue(controlId) {
+            const vr = app.volumeRenderer;
+            if (!vr) return undefined;
+            const mat = vr.materialPlanar;
+            switch (controlId) {
+                case 'render_mode':
+                    return vr._renderModeString || undefined;
+                case 'threshold_min':
+                    return mat?.uniforms?.rangeMin?.value;
+                case 'threshold_max':
+                    return mat?.uniforms?.rangeMax?.value;
+                case 'opacity':
+                    return mat?.uniforms?.opacity?.value;
+                case 'lighting':
+                    return mat?.uniforms?.lightingIntensity?.value;
+                case 'ray_steps':
+                    return mat?.uniforms?.steps?.value;
+                default:
+                    return undefined;
+            }
+        },
     };
 }
 
@@ -679,6 +700,15 @@ function _wrapWithElevation(app, inner) {
                 return;
             }
             inner.applyValue(controlId, value);
+        },
+        getInitialValue(controlId) {
+            if (controlId === 'exaggeration_surface') {
+                return Number.isFinite(app.elevationExaggerationSurface) ? app.elevationExaggerationSurface : undefined;
+            }
+            if (controlId === 'exaggeration_depth') {
+                return Number.isFinite(app.elevationExaggerationDepth) ? app.elevationExaggerationDepth : undefined;
+            }
+            return inner.getInitialValue?.(controlId);
         },
     });
 }

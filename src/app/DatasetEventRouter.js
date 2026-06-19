@@ -85,6 +85,13 @@ export class DatasetEventRouter {
         const APP = this.APP;
         if (!dataset || dataset.dataSpec !== DataSpec.VOLUMETRIC_3D || !APP.volumeRenderer) return;
 
+        // Already the active volume — skip re-application of visualization
+        // state. Routine Outliner clicks (dataset or group re-selection)
+        // must not mutate renderer state; setRenderMode() has side effects
+        // (e.g. zeroing lighting for MIP) that can desync from the live
+        // uniform values.
+        if (APP.volumeRenderer._activeDatasetId === dataset.id) return;
+
         // Unregister prior streamed 4D adapter
         if (APP._activeStreamedTimelineAdapter) {
             APP.timelineAnimator?.unregisterRenderer(APP._activeStreamedTimelineAdapter);
