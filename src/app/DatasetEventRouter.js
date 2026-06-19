@@ -851,6 +851,7 @@ export class DatasetEventRouter {
             }
             log.info(`TS ${st.meta.station.name} visibility:`, visible);
         }
+        APP.requestRender?.();
     }
 
     _onS111SubVisibility({ datasetId, tierKey, periodKey, layerIndex, visible }) {

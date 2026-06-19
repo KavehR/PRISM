@@ -558,6 +558,7 @@ export class ViewportManager {
 
         const _r = this.getTextureResolution();
         log.info('Texture recreated:', this.viewportSize, 'effective:', [_r.x, _r.y, _r.z]);
+        this.APP.requestRender?.();
     }
 
     // ====================================================================
