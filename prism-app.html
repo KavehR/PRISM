@@ -2630,10 +2630,15 @@
             }
 
             // Click landed outside volume data — pivot at world-origin
-            // XZ, preserving the current orbit height. Set directly
-            // (no convergence ease).
+            // XZ, preserving the current orbit height. Move camera by
+            // the same lateral delta so the view direction is unchanged.
             APP.volumeRenderer?.setDebugVoxel(null);
-            APP.controls.target.set(0, APP.controls.target.y, 0);
+            const _dx = -APP.controls.target.x;
+            const _dz = -APP.controls.target.z;
+            APP.controls.target.x = 0;
+            APP.controls.target.z = 0;
+            APP.controls.object.position.x += _dx;
+            APP.controls.object.position.z += _dz;
             APP.controls._syncFromCamera();
             APP.controls._pivotAnimActive = false;
             return null; // signals _pivotToSurface: already handled
