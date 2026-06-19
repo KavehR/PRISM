@@ -229,7 +229,8 @@ export class TSRenderer {
     }
 
     updatePositions() {
-        for (const id in this._stations) this._updateStationPosition(this._stations[id]);
+        const s = this._stations;
+        for (const id in s) if (s[id].mesh?.visible) this._updateStationPosition(s[id]);
     }
 
     // ══════════════════════════════════════════════════════════════════════

@@ -2641,42 +2641,6 @@
             return null;
         };
 
-        // Center of the world-space bounding box of every visible data
-        // layer.  matrixWorld already encodes elevation exaggeration
-        // (scale.y), so the result reflects the exaggerated geometry.
-        const _vlcBox = new THREE.Box3();
-        function _visibleLayersCenter(out) {
-            _vlcBox.makeEmpty();
-            const candidates = [
-                APP.volumeRenderer?.meshPlanar,
-                APP.demRendererGEBCO?.planeMesh,
-                APP.demRendererVGG?.planeMesh,
-                ihoSurfaceManager?._s102Mesh,
-            ];
-            if (_s104Layers) {
-                for (const layer of _s104Layers) {
-                    if (layer.mesh) candidates.push(layer.mesh);
-                }
-            }
-            // TS station meshes
-            if (APP._tsStations) {
-                for (const st of Object.values(APP._tsStations)) {
-                    if (st.mesh) candidates.push(st.mesh);
-                }
-            }
-            for (const m of candidates) {
-                if (!m?.visible) continue;
-                m.updateMatrixWorld(true);
-                if (!m.geometry?.boundingBox) m.geometry?.computeBoundingBox?.();
-                if (m.geometry?.boundingBox) {
-                    const b = m.geometry.boundingBox.clone().applyMatrix4(m.matrixWorld);
-                    _vlcBox.union(b);
-                }
-            }
-            if (_vlcBox.isEmpty()) return out.set(0, 0, 0);
-            return _vlcBox.getCenter(out);
-        }
-
         // March through volume texture, return world-space BARYCENTER of
         // the first clearly visible voxel (matching the shader's ISO surface).
         // Also stores the voxel UVW in _lastPivotUVW for debug highlight.

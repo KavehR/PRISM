@@ -186,6 +186,7 @@ export function createScene(APP, containerId = 'canvas-container', opts = {}) {
         const marker = new THREE.LineSegments(g, m);
         marker.renderOrder = 99999;
         marker.frustumCulled = false;
+        marker.visible = false; // enable manually when debugging orbit pivot
         APP.scene.add(marker);
         APP._debugTargetMarker = marker;
     }
