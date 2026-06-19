@@ -134,12 +134,13 @@ class PrismOrbitControls extends EventDispatcher {
         this._panOffset = new Vector3();
         this._arcballRadius = 0; // screen-px distance from target to grab point
 
-        // Scene-rotation orbit: rotate scene around the picked pivot
-        // (instead of moving camera/target), bake on mouseup.
-        this.scene = null; // host sets to APP.scene
-        this._scenePivot = new Vector3();
-        this._sceneRotating = false;
-        this._sceneRight = new Vector3(1, 0, 0);
+        // Pivot convergence animation: smoothly slide target from
+        // projected (no-jump) point toward actual voxel barycenter.
+        this._pivotAnimEnd = new Vector3();
+        this._pivotAnimStart = new Vector3();
+        this._pivotAnimActive = false;
+        this._pivotAnimStartTime = 0;
+        this._pivotAnimDuration = 500; // ms
 
         // Change detection
         this._lastPosition = new Vector3();
@@ -244,6 +245,22 @@ class PrismOrbitControls extends EventDispatcher {
     update(deltaTime = null) {
         const EPS = 0.000001;
 
+        // ── Pivot convergence animation ───────────────────────────
+        // Smoothly slide target (+ camera) from projected point toward
+        // actual voxel barycenter. Both move by the same delta so the
+        // offset is unchanged and there is no visual jump.
+        if (this._pivotAnimActive) {
+            const elapsed = performance.now() - this._pivotAnimStartTime;
+            const rawT = Math.min(elapsed / this._pivotAnimDuration, 1);
+            // Ease-out quadratic (fast start, gentle settle)
+            const ease = 1 - (1 - rawT) * (1 - rawT);
+            _hitPt.lerpVectors(this._pivotAnimStart, this._pivotAnimEnd, ease);
+            _v.subVectors(_hitPt, this.target); // delta this frame
+            this.target.copy(_hitPt);
+            this.object.position.add(_v);
+            if (rawT >= 1) this._pivotAnimActive = false;
+        }
+
         // ── Sync from camera if needed ───────────────────────────
         if (!this._inited) {
             this._syncFromCamera();
@@ -272,42 +289,28 @@ class PrismOrbitControls extends EventDispatcher {
         const dPhi = this._phiDelta * damp;
 
         if (Math.abs(dTheta) > EPS || Math.abs(dPhi) > EPS) {
-            if (this._sceneRotating && this.scene) {
-                // ── Scene-rotation orbit ─────────────────────────
-                // Rotate the scene around the picked pivot instead
-                // of moving the camera. Camera/target stay put.
-                const P = this._scenePivot;
+            const radius = this._offset.length();
 
-                if (Math.abs(dTheta) > EPS) {
-                    _quatH.setFromAxisAngle(_v.set(0, 1, 0), -dTheta);
-                    this.scene.position.sub(P).applyQuaternion(_quatH).add(P);
-                    this.scene.quaternion.premultiply(_quatH);
-                    // Track virtual right (what persistentRight would
-                    // be if the camera had orbited normally).
-                    _quatH.setFromAxisAngle(_v.set(0, 1, 0), dTheta);
-                    this._sceneRight.applyQuaternion(_quatH);
-                }
-                if (Math.abs(dPhi) > EPS) {
-                    _quatV.setFromAxisAngle(this._sceneRight, -dPhi);
-                    this.scene.position.sub(P).applyQuaternion(_quatV).add(P);
-                    this.scene.quaternion.premultiply(_quatV);
-                }
-            } else {
-                // ── Standard camera orbit ────────────────────────
-                const radius = this._offset.length();
-
-                if (Math.abs(dTheta) > EPS) {
-                    _quatH.setFromAxisAngle(_v.set(0, 1, 0), dTheta);
-                    this._offset.applyQuaternion(_quatH);
-                    this._persistentRight.applyQuaternion(_quatH);
-                }
-                if (Math.abs(dPhi) > EPS) {
-                    _quatV.setFromAxisAngle(this._persistentRight, dPhi);
-                    this._offset.applyQuaternion(_quatV);
-                }
-
-                this._offset.normalize().multiplyScalar(radius);
+            // ── Horizontal: turntable around world Y ─────────────
+            // Also rotate the persistent right vector so it tracks
+            // the horizontal orbit position.
+            if (Math.abs(dTheta) > EPS) {
+                _quatH.setFromAxisAngle(_v.set(0, 1, 0), dTheta);
+                this._offset.applyQuaternion(_quatH);
+                this._persistentRight.applyQuaternion(_quatH);
             }
+
+            // ── Vertical: rotate around persistent right ─────────
+            // Dive-loop: the right axis stays FIXED during the loop
+            // (no recomputation from offset, no flip at the pole).
+            // The camera orbits freely through the zenith/nadir.
+            if (Math.abs(dPhi) > EPS) {
+                _quatV.setFromAxisAngle(this._persistentRight, dPhi);
+                this._offset.applyQuaternion(_quatV);
+            }
+
+            // Preserve radius exactly
+            this._offset.normalize().multiplyScalar(radius);
         }
 
         // ── Pan ──────────────────────────────────────────────────
@@ -364,7 +367,6 @@ class PrismOrbitControls extends EventDispatcher {
 
         // ── Change detection ─────────────────────────────────────
         if (
-            this._sceneRotating ||
             this._lastPosition.distanceToSquared(this.object.position) > EPS ||
             8 * (1 - this._lastQuaternion.dot(this.object.quaternion)) > EPS ||
             this._lastTarget.distanceToSquared(this.target) > 0
@@ -477,32 +479,47 @@ class PrismOrbitControls extends EventDispatcher {
         const hit = this.findPivot ? this.findPivot(this.object, ndc) : this._raycastScreenCenter(ndc);
 
         if (!hit) {
+            // No surface hit (camera may be inside the volume).
+            // Place a fallback pivot along the view direction, close
+            // in front of the camera so rotation has a tight lever arm.
             this.object.getWorldDirection(_hitPt);
             const fallbackDist = 0.05;
-            this._scenePivot.copy(this.object.position).addScaledVector(_hitPt, fallbackDist);
-        } else {
-            this._scenePivot.copy(hit);
+            this.target.copy(this.object.position).addScaledVector(_hitPt, fallbackDist);
+            this._syncFromCamera();
+            this._pivotAnimActive = false;
+            this._arcballRadius = 0;
+            return true;
         }
 
-        // Scene-rotation mode: store pivot, init virtual right vector.
-        // Camera and target stay put — the scene rotates around the
-        // pivot during drag, baked into camera state on mouseup.
-        if (this.scene) {
-            this._sceneRotating = true;
-            this._sceneRight.copy(this._persistentRight);
+        // Project the hit point onto the camera's current view ray.
+        // The target moves FORWARD/BACK along the look direction to
+        // the hit's depth, so the view direction is unchanged and
+        // there is no orientation jump when the target shifts.
+        this.object.getWorldDirection(_hitPt);
+        const depth = _v.subVectors(hit, this.object.position).dot(_hitPt);
+        this.target.copy(this.object.position).addScaledVector(_hitPt, depth);
+        this._syncFromCamera();
+
+        // If the projected target diverges from the actual hit by more
+        // than a small threshold, animate convergence over 0.5s so the
+        // orbit pivot ends up at the true voxel barycenter.
+        const gap = this.target.distanceTo(hit);
+        if (gap > 1e-4) {
+            this._pivotAnimStart.copy(this.target);
+            this._pivotAnimEnd.copy(hit);
+            this._pivotAnimActive = true;
+            this._pivotAnimStartTime = performance.now();
         } else {
-            // Fallback: move target to projected depth (legacy behavior)
-            this.object.getWorldDirection(_hitPt);
-            const depth = _v.subVectors(this._scenePivot, this.object.position).dot(_hitPt);
-            this.target.copy(this.object.position).addScaledVector(_hitPt, depth);
-            this._syncFromCamera();
+            this._pivotAnimActive = false;
         }
 
         // Arcball radius = screen distance from hit to screen center.
+        // Clicking near center → small radius → fast rotation (near axis);
+        // clicking near edge → large radius → finer control.
         const rect = this.domElement.getBoundingClientRect();
         const halfW = rect.width / 2,
             halfH = rect.height / 2;
-        _v.copy(this._scenePivot).project(this.object);
+        _v.copy(hit).project(this.object);
         const hsx = (1 + _v.x) * halfW,
             hsy = (1 - _v.y) * halfH;
         this._arcballRadius = Math.sqrt((hsx - halfW) ** 2 + (hsy - halfH) ** 2);
@@ -637,47 +654,17 @@ class PrismOrbitControls extends EventDispatcher {
         this._removePointer(event);
 
         if (this._pointers.length === 0) {
-            // Bake scene rotation into camera state before releasing.
-            if (this._sceneRotating && this.scene) {
-                this._bakeSceneRotation();
-            }
             this.domElement.releasePointerCapture(event.pointerId);
             this.domElement.removeEventListener('pointermove', this._onPointerMove);
             this.domElement.removeEventListener('pointerup', this._onPointerUp);
             this.dispatchEvent(_endEvent);
             this._state = _STATE.NONE;
-            this._sceneRotating = false;
+            this._pivotAnimActive = false;
         } else if (this._pointers.length === 1) {
             const id = this._pointers[0];
             const pos = this._pointerPositions[id];
             this._onTouchStart({ pointerId: id, pageX: pos.x, pageY: pos.y });
         }
-    }
-
-    /**
-     * Bake accumulated scene rotation into equivalent camera state.
-     * Rotating the scene by Q around P is visually identical to
-     * orbiting the camera by Q⁻¹ around P. After this call the
-     * scene transform is identity and the camera is at the
-     * equivalent orbited position.
-     */
-    _bakeSceneRotation() {
-        const s = this.scene;
-        const P = this._scenePivot;
-        const invQ = s.quaternion.clone().invert();
-
-        // Move camera + target as if they had orbited around P
-        this.object.position.sub(P).applyQuaternion(invQ).add(P);
-        this.target.sub(P).applyQuaternion(invQ).add(P);
-        this._persistentRight.applyQuaternion(invQ);
-
-        // Reset scene transform
-        s.position.set(0, 0, 0);
-        s.quaternion.identity();
-
-        // Re-derive internal state from new camera position
-        this._syncFromCamera();
-        this._stableLookAt();
     }
 
     // ── Mouse ────────────────────────────────────────────────────
