@@ -222,7 +222,7 @@
             "fflate": "./node_modules/fflate/esm/browser.js",
             "./src/ui/components/ControlPanel.js":        "./src/ui/components/ControlPanel.js?v=11",
             "./src/ui/components/PerformanceMonitor.js":  "./src/ui/components/PerformanceMonitor.js?v=7",
-            "./src/rendering/renderers/VolumeRenderer.js":"./src/rendering/renderers/VolumeRenderer.js?v=25",
+            "./src/rendering/renderers/VolumeRenderer.js":"./src/rendering/renderers/VolumeRenderer.js?v=27",
             "./src/ui/tools/LassoTool.js":                "./src/ui/tools/LassoTool.js?v=42",
             "./src/rendering/renderers/DEMTileRenderer.js":"./src/rendering/renderers/DEMTileRenderer.js?v=70",
             "./src/ui/bridges/ControlBridges.js":           "./src/ui/bridges/ControlBridges.js?v=18",
@@ -2170,21 +2170,42 @@
                     <input type="checkbox" class="shockwave-cb" style="accent-color:#ff6644;cursor:pointer;width:14px;height:14px;" checked>
                     Shockwaves
                 </label>
-                <span class="ripple-slider-span" style="display:flex;align-items:center;gap:4px;">
-                    <span style="color:#888;font-size:11px;white-space:nowrap;">Ripple Radius</span>
-                    <input type="range" class="ripple-radius" min="1" max="20" value="5" step="0.5"
-                           style="min-width:50px;flex:1;accent-color:#ff6644;cursor:pointer;">
-                    <span class="ripple-val" style="color:#aaa;font-size:11px;min-width:20px;">5</span>
+                <span class="sw-options" style="display:flex;align-items:center;gap:10px;">
+                    <span style="display:flex;align-items:center;gap:6px;">
+                        <label style="display:flex;align-items:center;gap:3px;cursor:pointer;color:#aaa;font-size:11px;white-space:nowrap;">
+                            <input type="radio" name="quake-mode" value="0" checked style="accent-color:#ff6644;cursor:pointer;width:12px;height:12px;">
+                            Radial
+                        </label>
+                        <label style="display:flex;align-items:center;gap:3px;cursor:pointer;color:#aaa;font-size:11px;white-space:nowrap;" title="PREM 1D velocity profile (Dziewonski &amp; Anderson 1981): wavefront elongated with depth as P-wave velocity increases ~6.8→13.7 km/s">
+                            <input type="radio" name="quake-mode" value="1" style="accent-color:#ff6644;cursor:pointer;width:12px;height:12px;">
+                            PREM
+                        </label>
+                        <label style="display:flex;align-items:center;gap:3px;cursor:pointer;color:#aaa;font-size:11px;white-space:nowrap;" title="PREM depth profile + lateral velocity anomalies from UU-P07 tomography (15x exaggerated). Cold/rigid slabs propagate faster, hot plumes slower.">
+                            <input type="radio" name="quake-mode" value="2" style="accent-color:#ff6644;cursor:pointer;width:12px;height:12px;">
+                            Tomographic
+                        </label>
+                    </span>
+                    <span style="display:flex;align-items:center;gap:4px;">
+                        <span style="color:#888;font-size:11px;white-space:nowrap;">Ripple Radius</span>
+                        <input type="range" class="ripple-radius" min="1" max="20" value="5" step="0.5"
+                               style="min-width:50px;flex:1;accent-color:#ff6644;cursor:pointer;">
+                        <span class="ripple-val" style="color:#aaa;font-size:11px;min-width:20px;">5</span>
+                    </span>
                 </span>`;
             const cb = container.querySelector('.shockwave-cb');
-            const sliderSpan = container.querySelector('.ripple-slider-span');
+            const optionsSpan = container.querySelector('.sw-options');
             const radiusSlider = container.querySelector('.ripple-radius');
             const radiusVal = container.querySelector('.ripple-val');
             APP._quakeShockwavesEnabled = true;
             cb.addEventListener('change', () => {
                 APP._quakeShockwavesEnabled = cb.checked;
-                sliderSpan.style.display = cb.checked ? 'flex' : 'none';
+                optionsSpan.style.display = cb.checked ? 'flex' : 'none';
                 if (!cb.checked) APP.volumeRenderer?.setQuakeRipples(new Float32Array(64), 0);
+            });
+            container.querySelectorAll('input[name="quake-mode"]').forEach(r => {
+                r.addEventListener('change', () => {
+                    APP.volumeRenderer?.setQuakeMode(parseInt(r.value));
+                });
             });
             radiusSlider.addEventListener('input', () => {
                 const v = parseFloat(radiusSlider.value);

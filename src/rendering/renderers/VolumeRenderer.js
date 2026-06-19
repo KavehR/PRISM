@@ -327,6 +327,7 @@ export class VolumeRenderer extends BaseRenderer {
             quakeMap: { value: null },
             quakeCount: { value: 0 },
             quakeRadius: { value: 5.0 },
+            quakeMode: { value: 0 }, // 0 = radial, 1 = anisotropic (velocity-modulated)
         };
 
         // TEMPLATE planar material — slots clone this.
@@ -861,10 +862,11 @@ export class VolumeRenderer extends BaseRenderer {
             uniform bool debugVoxelEnabled;
             uniform float debugVoxelTime;
 
-            // Earthquake ripple — 3-voxel-diameter deformation at active quake positions
+            // Earthquake ripple — deformation at active quake positions
             uniform sampler2D quakeMap;  // Nx1 RGBA Float32: u, v, w, amplitude
             uniform int quakeCount;
             uniform float quakeRadius;
+            uniform int quakeMode; // 0 = radial, 1 = anisotropic (velocity-modulated)
 
             const float PI = 3.14159265359;
 
@@ -885,21 +887,66 @@ export class VolumeRenderer extends BaseRenderer {
                 return w.x * w.y * w.z;
             }
 
-            // Earthquake ripple: radial sinusoidal displacement (expanding explosion)
+            // PREM P-wave velocity approximation (Dziewonski & Anderson 1981).
+            // depthFrac: texture z-fraction [0,1], 0=~5km, 1=~2815km.
+            // Returns velocity in km/s. Captures Moho jump + 660 discontinuity.
+            float premVelocity(float f) {
+                float base = 8.1 + f * 5.6; // linear ramp 8.1→13.7
+                float moho = mix(6.8, base, smoothstep(0.0, 0.03, f));
+                return moho + smoothstep(0.18, 0.25, f) * 0.5; // 660 step
+            }
+
+            // Earthquake ripple: expanding deformation at active quake positions.
+            // Mode 0 — Radial: isotropic spherical wavefront.
+            // Mode 1 — PREM: depth-dependent velocity → egg-shaped wavefront
+            //   elongated downward where P-wave velocity is ~2x higher.
+            //   Dziewonski & Anderson 1981 (PREM), Kennett et al. 1995 (ak135).
+            // Mode 2 — Tomographic: PREM egg + lateral distortion from volume
+            //   data (seismic velocity anomaly proxy). Cold/rigid regions
+            //   (low data value) propagate faster; hot/ductile regions slower.
+            //   Exaggerated 15x for visibility (real anomalies are ±2-5%).
             vec3 quakeRipple(vec3 coord) {
                 if (quakeCount <= 0) return coord;
                 vec3 texSz = vec3(textureSize(map, 0));
                 vec3 invSz = 1.0 / texSz;
                 vec3 total = vec3(0.0);
+                float maxR = quakeRadius * (quakeMode > 0 ? 2.5 : 1.0);
                 for (int i = 0; i < quakeCount; i++) {
                     vec4 q = texelFetch(quakeMap, ivec2(i, 0), 0);
-                    vec3 dv = (coord - q.xyz) * texSz; // delta in voxel units
+                    vec3 dv = (coord - q.xyz) * texSz;
                     vec3 adv = abs(dv);
-                    if (adv.x > quakeRadius || adv.y > quakeRadius || adv.z > quakeRadius) continue;
-                    float dist = length(dv);
-                    if (dist < 0.001 || dist > quakeRadius) continue;
-                    // Negate: push sample coord TOWARD center so texture expands outward
-                    float wave = -sin(dist / quakeRadius * PI) * q.w;
+                    if (adv.x > maxR || adv.y > maxR || adv.z > maxR) continue;
+                    if (length(dv) < 0.001) continue;
+
+                    float normDist;
+                    if (quakeMode == 0) {
+                        // Radial: isotropic sphere
+                        normDist = length(dv) / quakeRadius;
+                    } else {
+                        // PREM depth-velocity: ellipsoid elongated along depth
+                        float vQ = premVelocity(q.z);
+                        float vMid = premVelocity((q.z + coord.z) * 0.5);
+                        float depthStretch = vMid / vQ; // >1 deeper, <1 shallower
+
+                        float effRxy = quakeRadius;
+                        float effRz = quakeRadius * depthStretch;
+
+                        if (quakeMode == 2) {
+                            // Tomographic: add lateral heterogeneity from volume data
+                            vec3 mid = clamp((q.xyz + coord) * 0.5, 0.002, 0.998);
+                            float volVal = texture(map, mid).r;
+                            // Low value = cold/rigid = fast, high = hot/ductile = slow
+                            // 15x exaggeration (real anomalies are ±2-5%)
+                            float latFactor = 1.0 + (0.5 - volVal) * 15.0;
+                            effRxy *= clamp(latFactor, 0.3, 2.5);
+                        }
+
+                        vec3 nDv = vec3(dv.x / effRxy, dv.y / effRxy, dv.z / effRz);
+                        normDist = length(nDv);
+                    }
+
+                    if (normDist > 1.0) continue;
+                    float wave = -sin(normDist * PI) * q.w;
                     total += normalize(dv) * wave * invSz;
                 }
                 return coord + total;
@@ -2345,6 +2392,13 @@ export class VolumeRenderer extends BaseRenderer {
         for (const { mat } of this._iterMaterials()) {
             if (!mat) continue;
             mat.uniforms.quakeRadius.value = radius;
+        }
+    }
+
+    setQuakeMode(mode) {
+        for (const { mat } of this._iterMaterials()) {
+            if (!mat) continue;
+            mat.uniforms.quakeMode.value = mode;
         }
     }
 
