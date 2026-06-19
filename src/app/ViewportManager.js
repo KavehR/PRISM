@@ -56,6 +56,13 @@ export class ViewportManager {
         // instead of full sourceRegion dimensions. Null = native resolution.
         this._resolutionOverride = { x: null, y: null, z: null };
 
+        // ── Continuous zoom level (smooth mesh scale) ──
+        // Float counterpart to the integer sourceRegion.sizeX/Y. The mesh
+        // scale derives from these so it changes smoothly during zoom,
+        // while the integer sizes still control texture extraction.
+        this._continuousSizeX = this.sourceRegion.sizeX;
+        this._continuousSizeY = this.sourceRegion.sizeY;
+
         // Expose coordinate helpers on APP for external access
         APP.xToLon = (x) => this.xToLon(x);
         APP.yToLat = (y) => this.yToLat(y);
@@ -215,12 +222,24 @@ export class ViewportManager {
 
     /**
      * Aspect-preserved fit of effective ROI inside gridSize × gridSize.
+     * Uses _continuousSizeX/Y for geographic extent so the mesh scale
+     * changes smoothly during zoom (no integer-quantization jitter).
      * Returned shape matches LayerSync._computeViewportScale's contract.
      */
     getSubRectDims(gridSize = this.APP.SCENE_GRID_SIZE ?? 2) {
-        const { lonMin, lonMax, latMin, latMax } = this.getEffectiveLatLonRange();
-        const lonRange = lonMax - lonMin;
-        const latRange = latMax - latMin;
+        // Derive geographic extent from the continuous (float) zoom level
+        // centered on stableGeoCenter. This eliminates the ±3% scale jumps
+        // that occurred when integer sizeX changed by 1 at deep zoom.
+        const center = this.getStableGeoCenter();
+        const APP = this.APP;
+        const dppLon = (APP.DATA_EXTENTS.lonMax - APP.DATA_EXTENTS.lonMin) / APP.WORLD_SIZE.x || 1;
+        const dppLat = (APP.DATA_EXTENTS.latMax - APP.DATA_EXTENTS.latMin) / APP.WORLD_SIZE.y || 1;
+        const lonRange = this._continuousSizeX * dppLon;
+        const latRange = this._continuousSizeY * dppLat;
+        const lonMin = center.lon - lonRange / 2;
+        const lonMax = center.lon + lonRange / 2;
+        const latMin = center.lat - latRange / 2;
+        const latMax = center.lat + latRange / 2;
         const geoAR = lonRange / latRange;
 
         let scaleX, scaleZ;
@@ -378,6 +397,10 @@ export class ViewportManager {
         this.viewportSize.x = sizeX;
         this.viewportSize.y = sizeY;
         this.viewportSize.z = this.sourceRegion.sizeZ;
+
+        // Sync continuous zoom level (explicit viewport set = exact match)
+        this._continuousSizeX = sizeX;
+        this._continuousSizeY = sizeY;
 
         log.info('Viewport set:', {
             lon: [lonMin, lonMax],
@@ -559,17 +582,17 @@ export class ViewportManager {
         const APP = this.APP;
         if (!APP.volumeRenderer) return;
 
-        const { scaleX, scaleZ, lonMin, lonMax, latMin, latMax, lonRange, latRange } = this.getSubRectDims();
-
-        // The volume texture is sampled from integer-quantized sourceRegion
-        // whose center oscillates ±0.5 data pixels during zoom. DEM and
-        // coastlines now use the stable center. Shift the volume mesh so
-        // its texture content aligns with the stable reference frame.
+        const { scaleX, scaleZ, lonRange, latRange } = this.getSubRectDims();
         const stableCenter = this.getStableGeoCenter();
-        const qCenterLon = (lonMin + lonMax) / 2;
-        const qCenterLat = (latMin + latMax) / 2;
-        const shiftX = lonRange > 0 ? ((qCenterLon - stableCenter.lon) / lonRange) * scaleX : 0;
-        const shiftZ = latRange > 0 ? ((stableCenter.lat - qCenterLat) / latRange) * scaleZ : 0;
+
+        // Sub-pixel pan compensation: the texture is centered on the
+        // integer-quantized grid (offsetX + sizeX/2) but the mesh and all
+        // other layers track stableCenter (which includes fractionalOffset).
+        // Shift the mesh so the texture content aligns with stableCenter.
+        const csX = this._continuousSizeX;
+        const csY = this._continuousSizeY;
+        const shiftX = csX > 0 ? (-this.fractionalOffsetX / csX) * scaleX : 0;
+        const shiftZ = csY > 0 ? (-this.fractionalOffsetY / csY) * scaleZ : 0;
 
         // Unified elevation exaggeration. Every volumetric slot uses the
         // global surface/depth exag sliders from the Elevation folder.
@@ -614,7 +637,9 @@ export class ViewportManager {
                     slot.meshPlanar.scale.set(sx, sz, depthScale || APP.VOLUME_SCALE.y);
                     slot.meshPlanar.position.set(px, midWorldY, pz);
                 } else {
-                    // Full-viewport volume (e.g. UU-P07): fill the viewport
+                    // Full-viewport volume (e.g. UU-P07): fill the viewport.
+                    // shiftX/Z aligns the integer-quantized texture content
+                    // with the sub-pixel stableCenter that other layers use.
                     slot.meshPlanar.scale.set(scaleX, scaleZ, depthScale || APP.VOLUME_SCALE.y);
                     slot.meshPlanar.position.set(shiftX, midWorldY, shiftZ);
                 }
@@ -717,6 +742,17 @@ export class ViewportManager {
 
         const zoomIn = factor < 1;
 
+        // Continuous zoom: multiply the float size by the factor BEFORE
+        // rounding to integer. The float drives the mesh scale (smooth);
+        // the integer drives texture extraction (quantized to data grid).
+        const dppLon = (APP.DATA_EXTENTS.lonMax - APP.DATA_EXTENTS.lonMin) / APP.WORLD_SIZE.x || 1;
+        const dppLat = (APP.DATA_EXTENTS.latMax - APP.DATA_EXTENTS.latMin) / APP.WORLD_SIZE.y || 1;
+
+        let contX = this._continuousSizeX * factor;
+        contX = Math.max(8, Math.min(APP.WORLD_SIZE.x, contX));
+        let contY = (contX * dppLon) / dppLat;
+        contY = Math.max(8, Math.min(APP.WORLD_SIZE.y, contY));
+
         // X: round with guaranteed ±1 so every key press changes the data
         let newSizeX = Math.round(this.sourceRegion.sizeX * factor);
         if (zoomIn && newSizeX >= this.sourceRegion.sizeX && this.sourceRegion.sizeX > 8)
@@ -729,8 +765,6 @@ export class ViewportManager {
         // so the mesh fills the entire scene grid. When zoomed out past the
         // world bounds, Y clamps and the grid shows empty space — correct
         // for earth-sized (2:1) datasets.
-        const dppLon = (APP.DATA_EXTENTS.lonMax - APP.DATA_EXTENTS.lonMin) / APP.WORLD_SIZE.x || 1;
-        const dppLat = (APP.DATA_EXTENTS.latMax - APP.DATA_EXTENTS.latMin) / APP.WORLD_SIZE.y || 1;
         let newSizeY = Math.round((newSizeX * dppLon) / dppLat);
 
         // Clamp both axes
@@ -744,14 +778,21 @@ export class ViewportManager {
         newOffsetX = Math.max(0, Math.min(APP.WORLD_SIZE.x - newSizeX, newOffsetX));
         newOffsetY = Math.max(0, Math.min(APP.WORLD_SIZE.y - newSizeY, newOffsetY));
 
-        // No-op guard — zoom hit a clamp (min/max world size); skip mutation + camera dolly
+        // Always update the continuous size (smooth per-frame), even when
+        // the integer grid hasn't changed yet (no-op for texture but the
+        // mesh scale still advances smoothly).
+        this._continuousSizeX = contX;
+        this._continuousSizeY = contY;
+
+        // No-op guard — integer grid unchanged (texture stays the same).
+        // Return false so caller knows only a mesh-scale update is needed.
         if (
             newSizeX === this.sourceRegion.sizeX &&
             newSizeY === this.sourceRegion.sizeY &&
             newOffsetX === this.sourceRegion.offsetX &&
             newOffsetY === this.sourceRegion.offsetY
         ) {
-            return;
+            return false;
         }
 
         this.sourceRegion.offsetX = newOffsetX;
@@ -765,6 +806,7 @@ export class ViewportManager {
         this.fractionalOffsetY = 0;
 
         log.info('Zoom applied:', { factor, size: [newSizeX, newSizeY] });
+        return true;
     }
 
     // ====================================================================
@@ -869,13 +911,17 @@ export class ViewportManager {
 
         // Continuous per-frame zoom — key held fires each frame, releases on keyup.
         // Per-frame factor 0.97 ≈ 50% zoom per second at 60 fps; symmetric inverse for zoom-out.
+        // zoomViewport returns true when the integer grid changed (texture
+        // needs recreation), false when only the continuous float advanced
+        // (mesh scale update only — no expensive texture extraction).
+        let needsMeshOnly = false;
         if (this.keys['+'] || this.keys['='] || this.keys['NumpadAdd']) {
-            this.zoomViewport(0.97);
-            needsUpdate = true;
+            if (this.zoomViewport(0.97)) needsUpdate = true;
+            else needsMeshOnly = true;
         }
         if (this.keys['-'] || this.keys['_'] || this.keys['NumpadSubtract']) {
-            this.zoomViewport(1.0309);
-            needsUpdate = true;
+            if (this.zoomViewport(1.0309)) needsUpdate = true;
+            else needsMeshOnly = true;
         }
 
         if (needsUpdate) {
@@ -916,6 +962,12 @@ export class ViewportManager {
             this._idleTimer = setTimeout(() => {
                 if (this.onIdlePrefetch) this.onIdlePrefetch(this._lastPanDx || 0, this._lastPanDy || 0);
             }, 500);
+        } else if (needsMeshOnly) {
+            // Continuous zoom: the float size advanced but the integer grid
+            // didn't change yet. Update mesh scale + all layers (smooth
+            // scaling) without the expensive texture extraction/upload.
+            this.updateMeshScale();
+            if (this.onViewportChanged) this.onViewportChanged();
         } else if (isPanning) {
             // Sub-pixel pan frame: reposition ALL layers so DEM, coastlines,
             // and tracking track the fractional offset every frame.  Without
