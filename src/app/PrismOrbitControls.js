@@ -491,7 +491,7 @@ class PrismOrbitControls extends EventDispatcher {
                 this.target.copy(this.object.position).addScaledVector(_hitPt, 0.05);
                 this._syncFromCamera();
             }
-            this._convActive = false;
+            // _convActive already set by findPivot (true for voxel, false for empty-space)
             this._arcballRadius = 0;
             return true;
         }
