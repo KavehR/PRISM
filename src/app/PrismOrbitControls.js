@@ -142,6 +142,7 @@ class PrismOrbitControls extends EventDispatcher {
         this._convActive = false;
         this._convProgress = 0;
         this._convAngle = 0.5; // radians of rotation for full convergence
+        this._convCamVoxelDist = 0; // locked camera-to-voxel distance
 
         // Change detection
         this._lastPosition = new Vector3();
@@ -341,6 +342,20 @@ class PrismOrbitControls extends EventDispatcher {
         // ── Set camera position ──────────────────────────────────
         this.object.position.copy(this.target).add(this._offset);
 
+        // ── Lock camera-voxel distance during convergence ────────
+        // Scale the camera position so its distance to the voxel
+        // stays constant. The offset adjusts accordingly — orbit
+        // radius shrinks as the target approaches the voxel.
+        if (this._convActive && this._convCamVoxelDist > 0) {
+            _v.subVectors(this.object.position, this._convEnd);
+            const curDist = _v.length();
+            if (curDist > 1e-8) {
+                _v.multiplyScalar(this._convCamVoxelDist / curDist);
+                this.object.position.copy(this._convEnd).add(_v);
+                this._offset.subVectors(this.object.position, this.target);
+            }
+        }
+
         // ── Dynamic near plane — scale with orbit distance so the
         // camera can zoom arbitrarily close without clipping.
         // far stays fixed; near shrinks proportionally.
@@ -504,6 +519,7 @@ class PrismOrbitControls extends EventDispatcher {
         this._convStart.copy(this.target);
         this._convEnd.copy(hit);
         this._convProgress = 0;
+        this._convCamVoxelDist = this.object.position.distanceTo(hit);
         this._convActive = true;
 
         // Arcball radius = screen distance from hit to screen center.
