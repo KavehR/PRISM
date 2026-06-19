@@ -6196,8 +6196,19 @@
         };
 
         // ====================================================================
-        // RENDER LOOP
+        // RENDER LOOP  (dirty-flag — skip GPU work when idle)
         // ====================================================================
+
+        // ── 1a: render-budget counter ────────────────────────────────
+        let _renderBudget = 120; // startup frames (~2s at 60fps), then on-demand
+        /** Request N rendered frames (default 2 for double-buffer safety). */
+        APP.requestRender = function (frames) {
+            _renderBudget = Math.max(_renderBudget, frames ?? 2);
+        };
+
+        // ── 1b: OrbitControls → requestRender ────────────────────────
+        APP.controls.addEventListener('change', () => { _renderBudget = Math.max(_renderBudget, 2); });
+
         function startRenderLoop() {
             APP.running = true;
             APP.lastFpsUpdate = performance.now();
@@ -6215,68 +6226,80 @@
 
             const now = performance.now();
 
-            // Process keyboard navigation
+            // ── Always-run: input + animation state ──────────────────
             processKeyboardInput();
-
-            // Tick smooth camera animation (before controls.update)
             _tickCameraAnimation();
-
-            // Update controls (skipped while camera animation is active)
             if (!_cameraAnim) APP.controls.update();
 
-            // Debug: sync orbit-target crosshair
-            if (APP._debugTargetMarker) {
-                APP._debugTargetMarker.position.copy(APP.controls.target);
+            // ── 1c+1d: decide whether to render this frame ───────────
+            const k = viewportManager.keys;
+            const navActive = k['ArrowRight'] || k['ArrowLeft']
+                || k['ArrowUp'] || k['ArrowDown']
+                || k['+'] || k['='] || k['NumpadAdd']
+                || k['-'] || k['_'] || k['NumpadSubtract'];
+            const shouldRender = _renderBudget > 0
+                || !!_cameraAnim
+                || !!navActive
+                || APP.timelineAnimator?.isPlaying
+                || s111Renderer._smokeMode
+                || s111Renderer._particleMode;
+
+            if (shouldRender) {
+                if (_renderBudget > 0) _renderBudget--;
+
+                // Debug: sync orbit-target crosshair
+                if (APP._debugTargetMarker?.visible) {
+                    APP._debugTargetMarker.position.copy(APP.controls.target);
+                }
+
+                // S-111 screen-space arrows + advection
+                s111Renderer.updatePositions();
+                s111Renderer.advectParticles();
+                s111Renderer.advectSmoke();
+
+                // TS station position sync
+                tsRenderer.updatePositions();
+
+                // Tracking arrows screen-space sizing
+                if (APP.trackingRenderer?.arrowMode) APP.trackingRenderer.refreshArrows();
+
+                // Sting gizmo screen-space sizing
+                if (APP.dataAnalysisPanel) APP.dataAnalysisPanel.updateGizmoScale();
+
+                // Volume renderer camera uniforms
+                if (APP.volumeRenderer) {
+                    APP.volumeRenderer.update(0);
+                    APP.volumeRenderer.tickDebugVoxelTime(now * 0.001);
+                    _tickVoxelTooltip();
+                }
+
+                // Render scene
+                if (APP.perfMonitor) {
+                    APP.perfMonitor.beginRender();
+                    APP.perfMonitor.beginGpuTimer();
+                }
+                APP.renderer.render(APP.scene, APP.camera);
+                if (APP.perfMonitor) {
+                    APP.perfMonitor.endGpuTimer();
+                    APP.perfMonitor.endRender();
+                }
+
+                // CSS2D labels
+                if (APP.labelRenderer) {
+                    APP.labelRenderer.render(APP.scene, APP.camera);
+                }
+
+                // FPS counts only rendered frames
+                APP.frameCount++;
             }
 
-            // Keep S-111 arrows at constant screen-space size (must track camera zoom)
-            s111Renderer.updatePositions();
-            // Advect particle-flow tadpoles / smoke when mode is on. No-op otherwise.
-            s111Renderer.advectParticles();
-            s111Renderer.advectSmoke();
-
-            // Keep TS station meshes synced with viewport (same per-frame pattern as S-111)
-            tsRenderer.updatePositions();
-
-            // Keep tracking arrows at constant screen-space size when in arrow mode
-            if (APP.trackingRenderer?.arrowMode) APP.trackingRenderer.refreshArrows();
-
-            // Keep sting translation gizmo at constant screen-space size
-            if (APP.dataAnalysisPanel) APP.dataAnalysisPanel.updateGizmoScale();
-
-            // Update volume renderer camera uniforms (CRITICAL for raymarching)
-            if (APP.volumeRenderer) {
-                APP.volumeRenderer.update(0);
-                APP.volumeRenderer.tickDebugVoxelTime(now * 0.001);
-                _tickVoxelTooltip();
-            }
-
-            // Render main scene (measure actual render time for potential FPS)
-            if (APP.perfMonitor) {
-                APP.perfMonitor.beginRender();
-                APP.perfMonitor.beginGpuTimer();
-            }
-            APP.renderer.render(APP.scene, APP.camera);
-            if (APP.perfMonitor) {
-                APP.perfMonitor.endGpuTimer();
-                APP.perfMonitor.endRender();
-            }
-
-            // Render CSS2D labels
-            if (APP.labelRenderer) {
-                APP.labelRenderer.render(APP.scene, APP.camera);
-            }
-
-            // Status bar FPS + zoom level
-            APP.frameCount++;
+            // ── Always-run: status bar ───────────────────────────────
             if (now - APP.lastFpsUpdate > 1000) {
                 const fps = Math.round(APP.frameCount * 1000 / (now - APP.lastFpsUpdate));
                 document.getElementById('fps-value').textContent = fps;
                 APP.frameCount = 0;
                 APP.lastFpsUpdate = now;
             }
-            // Zoom: show viewport sizeX (data pixels) + GEBCO tile zoom level
-            // When volume resolution override is active, also show effective tex dims
             const _sr = viewportManager.sourceRegion;
             const _gz = APP.demRendererGEBCO?.zoom ?? '-';
             const _tr = viewportManager.getTextureResolution();
@@ -6285,7 +6308,6 @@
             document.getElementById('zoom-value').textContent = _hasOvr
                 ? `${_zoomBase} tex:${_tr.x}×${_tr.y}×${_tr.z}`
                 : _zoomBase;
-            // Data Resolution: effective level + texture size
             const _dem = APP.demRendererGEBCO;
             if (_dem) {
                 const _uz = _dem._userZoom;
@@ -6294,7 +6316,6 @@
                 document.getElementById('datares-value').textContent =
                     _uz != null ? `L${_ez} tex:${_ps}` : `Auto L${_ez}`;
             }
-            // Tessellation: planar segment count
             const _ts = APP.demRendererGEBCO?.planarSegments;
             const _tv = _ts != null ? _ts + 1 : '-';
             document.getElementById('tess-value').textContent = `${_tv}×${_tv}`;
