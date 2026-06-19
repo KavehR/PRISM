@@ -229,6 +229,16 @@ export class VolumeRenderer extends BaseRenderer {
          * @type {THREE.Camera|null}
          */
         this.camera = null;
+
+        /** Pre-allocated scratch vectors for update() — avoids per-frame allocation */
+        this._scratchDir = new THREE.Vector3();
+        this._lastCamX = NaN;
+        this._lastCamY = NaN;
+        this._lastCamZ = NaN;
+        this._lastCamIsOrtho = false;
+
+        /** Renderer-level flag for debug-voxel highlight */
+        this._debugVoxelActive = false;
     }
 
     // ========================================================================
@@ -670,6 +680,7 @@ export class VolumeRenderer extends BaseRenderer {
                 slot.meshSpherical.visible = this._shouldSlotSphericalRender(slot);
             }
         }
+        this._uniformsDirty = true;
     }
 
     /**
@@ -2332,24 +2343,35 @@ export class VolumeRenderer extends BaseRenderer {
         if (!this.camera || !this.isReady()) return;
 
         const cameraPos = this.camera.position;
-        const cameraDir = new THREE.Vector3();
-        this.camera.getWorldDirection(cameraDir);
         const isOrtho = this.camera.isOrthographicCamera;
 
-        // Iterate every slot — camera + modelMatrix uniforms must stay
-        // fresh on ALL slots, not just the active one, so an inactive
-        // slot whose mesh is currently visible still raymarches against
-        // the correct camera.
+        // Skip full uniform update when camera + meshes haven't changed.
+        const cx = cameraPos.x,
+            cy = cameraPos.y,
+            cz = cameraPos.z;
+        if (
+            cx === this._lastCamX &&
+            cy === this._lastCamY &&
+            cz === this._lastCamZ &&
+            isOrtho === this._lastCamIsOrtho &&
+            !this._uniformsDirty
+        ) {
+            return;
+        }
+        this._lastCamX = cx;
+        this._lastCamY = cy;
+        this._lastCamZ = cz;
+        this._lastCamIsOrtho = isOrtho;
+        this._uniformsDirty = false;
+
+        const cameraDir = this._scratchDir;
+        this.camera.getWorldDirection(cameraDir);
+
         for (const { mesh, mat } of this._iterMaterials()) {
             if (!mat || !mesh) continue;
             mat.uniforms.cameraPos.value.copy(cameraPos);
             mat.uniforms.cameraDirection.value.copy(cameraDir);
             mat.uniforms.isOrthographic.value = isOrtho;
-            // Ortho: use BackSide only — DoubleSide renders both front+back
-            // faces which project to the SAME pixels in parallel projection,
-            // causing a ghost "double volume" artifact. BackSide gives one
-            // clean ray per pixel. Perspective needs DoubleSide so the
-            // camera can sit inside the volume.
             mat.side = isOrtho ? THREE.BackSide : THREE.DoubleSide;
             mat.uniforms.sdfCameraPosition.value.copy(cameraPos);
             mesh.updateMatrixWorld(true);
@@ -2357,11 +2379,17 @@ export class VolumeRenderer extends BaseRenderer {
         }
     }
 
+    /** Force the next update() to re-upload uniforms (call after mesh repositioning). */
+    invalidateUniforms() {
+        this._uniformsDirty = true;
+    }
+
     /**
      * Set the debug-highlight voxel (UVW in [0,1]³ texture space).
      * Pass null to clear.
      */
     setDebugVoxel(uvw) {
+        this._debugVoxelActive = !!uvw;
         for (const { mat } of this._iterMaterials()) {
             if (!mat) continue;
             if (uvw) {
@@ -2378,6 +2406,7 @@ export class VolumeRenderer extends BaseRenderer {
      * Call once per frame from the animate loop.
      */
     tickDebugVoxelTime(timeSeconds) {
+        if (!this._debugVoxelActive) return;
         const hue = (timeSeconds * 0.5) % 1.0; // cycle every 2s
         for (const { mat } of this._iterMaterials()) {
             if (!mat) continue;
