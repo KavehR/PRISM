@@ -349,7 +349,7 @@ export class AutoLoaders {
                     bounds: {
                         lon: [APP.DATA_EXTENTS.lonMin, APP.DATA_EXTENTS.lonMax],
                         lat: [APP.DATA_EXTENTS.latMin, APP.DATA_EXTENTS.latMax],
-                        depth: [5000, -2_815_000],
+                        depth: [-5_000, -2_815_000],
                     },
                     valueRange: { min: -400, max: 400 },
                     unit: 'K',

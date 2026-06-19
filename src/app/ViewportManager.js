@@ -576,8 +576,8 @@ export class ViewportManager {
      *   scale-on-depth-axis = |topAlt - bottomAlt| * WORLD_Y_PER_METER
      *   position.y          = midAlt               * WORLD_Y_PER_METER
      * so the mesh's top lands at Y=topAlt*k and bottom at Y=bottomAlt*k.
-     * UU-P07 ([5000, -2815000] m) sits almost entirely below Y=0 with its
-     * top at ~Y=0; NCOM ([0, -5000] m) is a thin slab hugging Y=0.
+     * UU-P07 ([-5000, -2815000] m) sits entirely below Y=0 with its
+     * top at -5 km; NCOM ([0, -5000] m) is a thin slab hugging Y=0.
      */
     updateMeshScale() {
         const APP = this.APP;
@@ -622,7 +622,17 @@ export class ViewportManager {
                 const topWorld = alt.topM * APP.WORLD_Y_PER_METER * topExag;
                 const botWorld = alt.bottomM * APP.WORLD_Y_PER_METER * botExag;
                 const depthScale = Math.abs(topWorld - botWorld);
-                const midWorldY = (topWorld + botWorld) / 2;
+                // Visual gap: when topM < 0 the linear gap from sea level
+                // is sub-pixel for deep volumes (5 km / 2820 km ≈ 0.18%).
+                // Ensure a minimum visible gap of 0.8% of mesh height so
+                // the volume visibly starts below the surface/coastline.
+                const linearGap = alt.topM < 0 ? Math.abs(topWorld) : 0;
+                const minGap = depthScale * 0.008;
+                const extraGap = linearGap < minGap ? minGap - linearGap : 0;
+                const midWorldY = (topWorld + botWorld) / 2 - extraGap;
+
+                // Store for depth ruler alignment (same shift)
+                slot._visualGapOffset = extraGap;
 
                 const vg = slot.viewportGeo;
                 if (vg?.lon && vg?.lat && lonRange > 0 && latRange > 0) {
@@ -686,7 +696,7 @@ export class ViewportManager {
      * `dataMetadata.bounds.depth` is authored as [topAltM, bottomAltM]
      * where positive = above sea level and negative = below.
      *
-     * Falls back to a UU-P07-shaped default ([5000, -2815000]) so the
+     * Falls back to a UU-P07-shaped default ([-5000, -2815000]) so the
      * mesh always renders something reasonable during startup before
      * `setActiveDataset` fires.
      *
@@ -696,7 +706,7 @@ export class ViewportManager {
     _depthAltBoundsForActiveDataset() {
         const APP = this.APP;
         const pm = APP.projectManager;
-        const fallback = { topM: 5000, bottomM: -2_815_000 };
+        const fallback = { topM: -5_000, bottomM: -2_815_000 };
         if (!pm) return fallback;
 
         const ds =

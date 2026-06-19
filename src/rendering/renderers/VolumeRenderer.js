@@ -490,7 +490,7 @@ export class VolumeRenderer extends BaseRenderer {
             gradientTex: opts.gradientTex || null,
             clipValues: clipValuesArray, // Session 11: per-slot clippingValues
             visible: opts.visible !== false,
-            altBounds: opts.altBounds || { topM: 5000, bottomM: -2_815_000 },
+            altBounds: opts.altBounds || { topM: -5_000, bottomM: -2_815_000 },
             // Fixed geographic extent for regional/streamed volumes.
             // updateMeshScale positions the mesh within the viewport
             // instead of filling it. null = fill the viewport (default).

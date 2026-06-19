@@ -801,8 +801,8 @@ export class ClippingManager {
         // S8: `bounds.depth` is signed altitude in METRES, ordered
         // [topAltM, bottomAltM]. The slider UI still works in positive km
         // depth ("Top Depth (km)" / "Bottom Depth (km)"), so convert on the
-        // way in: depth_km = -altitude_m / 1000. UU-P07's [5000, -2815000]
-        // → slider range [-5, 2815]. NCOM's [0, -5000] → slider range
+        // way in: depth_km = -altitude_m / 1000. UU-P07's [-5000, -2815000]
+        // → slider range [5, 2815]. NCOM's [0, -5000] → slider range
         // [0, 5]. Ordering is normalised to [min, max] so the slider
         // doesn't flip regardless of how the source authored its array.
         const depthArr = dataset?.dataMetadata?.bounds?.depth;
