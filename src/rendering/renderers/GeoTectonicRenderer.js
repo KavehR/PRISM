@@ -1261,12 +1261,15 @@ export class GeoTectonicRenderer {
                         varying vec3 vColor;
                         varying vec3 vWorldPos;
                         varying float vTimeNorm;
+                        uniform float u_timeThreshold;
                         void main() {
                             vColor = color;
                             vTimeNorm = timeNorm;
                             vWorldPos = (modelMatrix * vec4(position, 1.0)).xyz;
                             vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
-                            gl_PointSize = pointSize;
+                            float age = u_timeThreshold - timeNorm;
+                            float pulse = 1.0 + 4.0 * (1.0 - smoothstep(0.0, 0.03, age));
+                            gl_PointSize = pointSize * pulse;
                             gl_Position = projectionMatrix * mvPosition;
                         }
                     `,
@@ -1515,13 +1518,16 @@ export class GeoTectonicRenderer {
                         attribute float pointSize;
                         attribute float timeNorm;
                         attribute vec3 color;
+                        uniform float u_timeThreshold;
                         varying vec3 vColor;
                         varying float vTimeNorm;
                         void main() {
                             vColor = color;
                             vTimeNorm = timeNorm;
                             vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
-                            gl_PointSize = pointSize;
+                            float age = u_timeThreshold - timeNorm;
+                            float pulse = 1.0 + 4.0 * (1.0 - smoothstep(0.0, 0.03, age));
+                            gl_PointSize = pointSize * pulse;
                             gl_Position = projectionMatrix * mvPosition;
                         }
                     `,
