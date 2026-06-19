@@ -2636,16 +2636,18 @@
                 }
             }
 
-            // Click landed outside volume data — pivot at world-origin
-            // XZ, preserving the current orbit height. Move camera by
-            // the same lateral delta so the view direction is unchanged.
+            // Click landed outside volume data — slide the orbit target
+            // along the view ray to the depth of (0, currentY, 0).
+            // Camera stays put, view direction unchanged → zero jump.
             APP.volumeRenderer?.setDebugVoxel(null);
-            const _dx = -APP.controls.target.x;
-            const _dz = -APP.controls.target.z;
-            APP.controls.target.x = 0;
-            APP.controls.target.z = 0;
-            APP.controls.object.position.x += _dx;
-            APP.controls.object.position.z += _dz;
+            {
+                const _vd = new THREE.Vector3();
+                APP.camera.getWorldDirection(_vd);
+                const _dy = APP.controls.target.y - APP.camera.position.y;
+                // Depth along view ray to the Y = target.y plane
+                const _t = Math.abs(_vd.y) > 1e-8 ? _dy / _vd.y : APP.controls.object.position.distanceTo(APP.controls.target);
+                APP.controls.target.copy(APP.camera.position).addScaledVector(_vd, _t);
+            }
             APP.controls._syncFromCamera();
             APP.controls._pivotAnimActive = false;
             return null; // signals _pivotToSurface: already handled
