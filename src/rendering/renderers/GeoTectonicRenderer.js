@@ -560,6 +560,7 @@ export class GeoTectonicRenderer {
         this._seismicityMaterials = []; // ShaderMaterials with clip uniforms
         this._seismicityExag = 1; // current depth exaggeration factor
         this._seismicityPointCounts = []; // per-material point count (for timeNorm)
+        this._quakeCatalog = []; // [{lon, lat, depthKm, mag, timeNorm}]
         // Clipping planes to restrict rendering to data viewport bounds
         this._clipPlanes = [
             new THREE.Plane(new THREE.Vector3(1, 0, 0), 0),
@@ -685,6 +686,44 @@ export class GeoTectonicRenderer {
         return {
             setProgress: (p) => this.setTimeProgress(p),
         };
+    }
+
+    /**
+     * Return active earthquake positions in volume UVW space for ripple effect.
+     * @param {number} threshold - current timeline progress 0-1
+     * @param {{lonMin,lonMax,latMin,latMax}} viewport - geographic extent
+     * @param {number[]} depthLevels - depth level table in km
+     * @param {number} [maxCount=16] - max quakes to return
+     * @returns {Float32Array} packed RGBA: u, v, w, amplitude (4 floats per quake)
+     */
+    getActiveQuakeUVWs(threshold, viewport, depthLevels, maxCount = 16) {
+        const buf = new Float32Array(maxCount * 4);
+        if (!this._quakeCatalog.length || !viewport || !depthLevels?.length) return { data: buf, count: 0 };
+        const lonRange = viewport.lonMax - viewport.lonMin;
+        const latRange = viewport.latMax - viewport.latMin;
+        const pw = 0.03; // pulse window (matches dot pulse)
+        let count = 0;
+        // Scan from most recent arrivals backward (catalog is sorted by timeNorm)
+        for (let i = this._quakeCatalog.length - 1; i >= 0 && count < maxCount; i--) {
+            const q = this._quakeCatalog[i];
+            const age = threshold - q.timeNorm;
+            if (age < 0) continue; // not yet arrived
+            if (age > pw) break; // past pulse window; all earlier are older
+            const freshness = 1.0 - age / pw;
+            const u = (q.lon - viewport.lonMin) / lonRange;
+            // Texture row 0 = north (latMax), so v is inverted
+            const v = (viewport.latMax - q.lat) / latRange;
+            const w = depthToTexFrac(q.depthKm, depthLevels);
+            if (u < 0 || u > 1 || v < 0 || v > 1) continue; // outside viewport
+            const amplitude = freshness * Math.min((q.mag - 3) / 5, 1.0);
+            const off = count * 4;
+            buf[off] = u;
+            buf[off + 1] = v;
+            buf[off + 2] = w;
+            buf[off + 3] = amplitude;
+            count++;
+        }
+        return { data: buf, count };
     }
 
     /**
@@ -1013,6 +1052,7 @@ export class GeoTectonicRenderer {
         const decorTriVerts = []; // filled triangles for sawteeth decorations
         const fillGeoms = [];
         const isSeismicity = !!style.seismicity;
+        const seismicGeo = []; // per-layer catalog for volume ripple
         const hasFill = style.fill != null;
         const decorType = style.decor || DECOR.NONE;
         const decorSpacing = style.decorSpacing || 0.5;
@@ -1045,6 +1085,7 @@ export class GeoTectonicRenderer {
                         pointColors.push(r, gg, b);
                         pointSizes.push(_magnitudeToSize(mag));
                         pointDepths.push(mag);
+                        seismicGeo.push({ lon: coord[0], lat: coord[1], depthKm: Math.abs(depth), mag });
                     } else {
                         pointVerts.push(lonToX(coord[0]), PLANAR_Y, latToZ(coord[1]));
                     }
@@ -1246,6 +1287,12 @@ export class GeoTectonicRenderer {
                 const timeNorms = new Float32Array(nPts);
                 for (let i = 0; i < nPts; i++) timeNorms[i] = nPts > 1 ? i / (nPts - 1) : 0;
                 geom.setAttribute('timeNorm', new THREE.Float32BufferAttribute(timeNorms, 1));
+                // Merge catalog entries with their timeNorms for volume ripple
+                const catBase = this._quakeCatalog.length;
+                for (let i = 0; i < seismicGeo.length; i++) {
+                    seismicGeo[i].timeNorm = timeNorms[i];
+                }
+                this._quakeCatalog.push(...seismicGeo);
                 const hx = this._meshScale.x / 2;
                 const hz = this._meshScale.z / 2;
                 mat = new THREE.ShaderMaterial({

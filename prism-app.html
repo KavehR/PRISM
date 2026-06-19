@@ -222,7 +222,7 @@
             "fflate": "./node_modules/fflate/esm/browser.js",
             "./src/ui/components/ControlPanel.js":        "./src/ui/components/ControlPanel.js?v=11",
             "./src/ui/components/PerformanceMonitor.js":  "./src/ui/components/PerformanceMonitor.js?v=7",
-            "./src/rendering/renderers/VolumeRenderer.js":"./src/rendering/renderers/VolumeRenderer.js?v=22",
+            "./src/rendering/renderers/VolumeRenderer.js":"./src/rendering/renderers/VolumeRenderer.js?v=23",
             "./src/ui/tools/LassoTool.js":                "./src/ui/tools/LassoTool.js?v=42",
             "./src/rendering/renderers/DEMTileRenderer.js":"./src/rendering/renderers/DEMTileRenderer.js?v=70",
             "./src/ui/bridges/ControlBridges.js":           "./src/ui/bridges/ControlBridges.js?v=18",
@@ -246,7 +246,7 @@
             "./src/app/IHOHelpers.js":                      "./src/app/IHOHelpers.js?v=1",
             "./src/app/IHOSurfaceManager.js":               "./src/app/IHOSurfaceManager.js?v=1",
             "./src/app/NavigationHelpers.js":               "./src/app/NavigationHelpers.js?v=1",
-            "./src/app/DatasetEventRouter.js":              "./src/app/DatasetEventRouter.js?v=2",
+            "./src/app/DatasetEventRouter.js":              "./src/app/DatasetEventRouter.js?v=3",
             "./src/app/AutoLoaders.js":                     "./src/app/AutoLoaders.js?v=2",
             "./src/app/CornerLabels.js":                    "./src/app/CornerLabels.js?v=4",
             "./src/app/AppInitializer.js":                  "./src/app/AppInitializer.js?v=7",
@@ -260,7 +260,7 @@
             "./src/project/ProjectManager.js":              "./src/project/ProjectManager.js?v=3",
             "./src/project/Dataset.js":                     "./src/project/Dataset.js?v=17",
             "./src/data/loaders/ShapefileLoader.js":          "./src/data/loaders/ShapefileLoader.js?v=1",
-            "./src/rendering/renderers/GeoTectonicRenderer.js":"./src/rendering/renderers/GeoTectonicRenderer.js?v=15",
+            "./src/rendering/renderers/GeoTectonicRenderer.js":"./src/rendering/renderers/GeoTectonicRenderer.js?v=16",
             "./src/data/loaders/GeoPackageLoader.js":        "./src/data/loaders/GeoPackageLoader.js?v=1",
             "./src/ui/providers/GeoTectonicTooltipProvider.js":"./src/ui/providers/GeoTectonicTooltipProvider.js?v=5",
             "./src/ui/panels/LegendPanel.js":                "./src/ui/panels/LegendPanel.js?v=2",
@@ -1694,6 +1694,7 @@
         // ====================================================================
         const geoTectonicRenderer = new GeoTectonicRenderer(APP);
         APP.geoTectonicRenderer = geoTectonicRenderer;
+        APP._quakeShockwavesEnabled = true;
 
         // S-111 SURFACE CURRENT RENDERER (extracted to S111Renderer.js — Phase 5 H8)
         // ====================================================================
@@ -2155,6 +2156,36 @@
             return container;
         }
 
+        /**
+         * Lazily create the "Shockwaves" checkbox in the timeline header.
+         */
+        function _ensureShockwaveToggle() {
+            let container = document.getElementById('quake-shockwave-toggle');
+            if (container) return container;
+            container = document.createElement('div');
+            container.id = 'quake-shockwave-toggle';
+            container.style.cssText = 'display:none;align-items:center;gap:8px;margin-left:16px;padding:8px 0 4px;';
+            container.innerHTML = `
+                <label style="display:flex;align-items:center;gap:4px;cursor:pointer;color:#aaa;font-size:11px;white-space:nowrap;">
+                    <input type="checkbox" class="shockwave-cb" style="accent-color:#ff6644;cursor:pointer;width:14px;height:14px;" checked>
+                    Shockwaves
+                </label>`;
+            const cb = container.querySelector('.shockwave-cb');
+            APP._quakeShockwavesEnabled = true;
+            cb.addEventListener('change', () => {
+                APP._quakeShockwavesEnabled = cb.checked;
+                if (!cb.checked) APP.volumeRenderer?.setQuakeRipples(new Float32Array(64), 0);
+            });
+            const tlHeader = APP.timelinePanel.panel?.querySelector('.prism-panel-header, .timeline-header');
+            if (tlHeader) {
+                tlHeader.style.flexWrap = 'wrap';
+                tlHeader.appendChild(container);
+            } else {
+                APP.timelinePanel.panel?.insertBefore(container, APP.timelinePanel.panel.children[1]);
+            }
+            return container;
+        }
+
         // _syncTimelineForDataset / _syncTimelineForGroup → DatasetEventRouter.js
 
 
@@ -2169,7 +2200,31 @@
             const gtr = APP.geoTectonicRenderer;
             if (!gtr || !APP.timelineAnimator || APP._geoTectonicTimelineAdapter) return;
             if (gtr._seismicityMaterials.length === 0) return;
-            APP._geoTectonicTimelineAdapter = gtr.createTimelineAdapter();
+            const dotAdapter = gtr.createTimelineAdapter();
+            APP._geoTectonicTimelineAdapter = {
+                setProgress(p) {
+                    dotAdapter.setProgress(p);
+                    // Volume ripple: push active quake positions into volume shader
+                    if (!APP.volumeRenderer || !APP._quakeShockwavesEnabled) {
+                        APP.volumeRenderer?.setQuakeRipples(new Float32Array(64), 0);
+                        return;
+                    }
+                    const vm = APP.viewportManager;
+                    const sr = vm?.sourceRegion;
+                    const volId = APP.projectManager?.volumeDatasetId;
+                    const ds = volId && APP.projectManager?.getDataset?.(volId);
+                    const levels = ds?._depthLevels;
+                    if (!sr || !levels?.length) { APP.volumeRenderer.setQuakeRipples(new Float32Array(64), 0); return; }
+                    const vp = {
+                        lonMin: vm.xToLon(sr.offsetX),
+                        lonMax: vm.xToLon(sr.offsetX + sr.sizeX - 1),
+                        latMax: vm.yToLat(sr.offsetY),
+                        latMin: vm.yToLat(sr.offsetY + sr.sizeY - 1),
+                    };
+                    const { data, count } = gtr.getActiveQuakeUVWs(p, vp, levels);
+                    APP.volumeRenderer.setQuakeRipples(data, count);
+                },
+            };
             APP.timelineAnimator.registerRenderer(APP._geoTectonicTimelineAdapter);
             APP._geoTectonicTimeRange = {
                 min: new Date('1970-01-01').getTime(),
@@ -5236,6 +5291,7 @@
                 ensureS111SmokeToggle: _ensureS111SmokeToggle,
                 ensureS111PhysicsToggles: _ensureS111PhysicsToggles,
                 ensureTrackingArrowToggle: _ensureTrackingArrowToggle,
+                ensureShockwaveToggle: _ensureShockwaveToggle,
                 updateCoastlines,
                 updateCornerLabels,
             });

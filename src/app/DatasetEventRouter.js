@@ -33,6 +33,7 @@ export class DatasetEventRouter {
      * @param {Function} opts.ensureS111SmokeToggle
      * @param {Function} opts.ensureS111PhysicsToggles
      * @param {Function} opts.ensureTrackingArrowToggle
+     * @param {Function} opts.ensureShockwaveToggle
      * @param {Function} opts.updateCoastlines
      * @param {Function} opts.updateCornerLabels
      */
@@ -47,6 +48,7 @@ export class DatasetEventRouter {
         this._ensureS111SmokeToggle = opts.ensureS111SmokeToggle;
         this._ensureS111PhysicsToggles = opts.ensureS111PhysicsToggles;
         this._ensureTrackingArrowToggle = opts.ensureTrackingArrowToggle;
+        this._ensureShockwaveToggle = opts.ensureShockwaveToggle;
         this._updateCoastlines = opts.updateCoastlines;
         this._updateCornerLabels = opts.updateCornerLabels;
     }
@@ -251,6 +253,8 @@ export class DatasetEventRouter {
         if (s111Physics) s111Physics.style.display = 'none';
         const trackingToggle = document.getElementById('tracking-arrow-toggle');
         if (trackingToggle) trackingToggle.style.display = 'none';
+        const shockwaveToggle = document.getElementById('quake-shockwave-toggle');
+        if (shockwaveToggle) shockwaveToggle.style.display = 'none';
 
         const apt = dataset.getVisualizationAptitudes();
 
@@ -361,6 +365,8 @@ export class DatasetEventRouter {
             if (tr) APP.timelinePanel.setTimeRange(tr);
             APP.timelinePanel.setTitle(`Timeline: ${dataset.name}`);
             APP.timelinePanel.show();
+            const swToggle = this._ensureShockwaveToggle?.();
+            if (swToggle) swToggle.style.display = 'flex';
             return;
         }
 
@@ -390,6 +396,8 @@ export class DatasetEventRouter {
         if (s111Physics) s111Physics.style.display = 'none';
         const trackingToggle = document.getElementById('tracking-arrow-toggle');
         if (trackingToggle) trackingToggle.style.display = 'none';
+        const shockwaveToggle2 = document.getElementById('quake-shockwave-toggle');
+        if (shockwaveToggle2) shockwaveToggle2.style.display = 'none';
 
         const firstChild = APP.projectManager.getDataset(childIds[0]);
         if (!firstChild) {

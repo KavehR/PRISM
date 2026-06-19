@@ -323,6 +323,9 @@ export class VolumeRenderer extends BaseRenderer {
             debugVoxelUVW: { value: new THREE.Vector3(-1, -1, -1) },
             debugVoxelEnabled: { value: false },
             debugVoxelTime: { value: 0.0 },
+            // Earthquake ripple (progressive timeline)
+            quakeMap: { value: null },
+            quakeCount: { value: 0 },
         };
 
         // TEMPLATE planar material — slots clone this.
@@ -857,6 +860,10 @@ export class VolumeRenderer extends BaseRenderer {
             uniform bool debugVoxelEnabled;
             uniform float debugVoxelTime;
 
+            // Earthquake ripple — 3-voxel-diameter deformation at active quake positions
+            uniform sampler2D quakeMap;  // Nx1 RGBA Float32: u, v, w, amplitude
+            uniform int quakeCount;
+
             const float PI = 3.14159265359;
 
             // HSV-to-RGB: hue in [0,1] → saturated rainbow
@@ -874,6 +881,25 @@ export class VolumeRenderer extends BaseRenderer {
                 vec3 d = abs(cur - dbgCenter);
                 vec3 w = max(1.0 - d, 0.0);
                 return w.x * w.y * w.z;
+            }
+
+            // Earthquake ripple: radial sinusoidal displacement, 3-voxel diameter
+            vec3 quakeRipple(vec3 coord) {
+                if (quakeCount <= 0) return coord;
+                vec3 texSz = vec3(textureSize(map, 0));
+                vec3 invSz = 1.0 / texSz;
+                vec3 total = vec3(0.0);
+                for (int i = 0; i < quakeCount; i++) {
+                    vec4 q = texelFetch(quakeMap, ivec2(i, 0), 0);
+                    vec3 dv = (coord - q.xyz) * texSz; // delta in voxel units
+                    vec3 adv = abs(dv);
+                    if (adv.x > 1.5 || adv.y > 1.5 || adv.z > 1.5) continue;
+                    float dist = length(dv);
+                    if (dist < 0.001 || dist > 1.5) continue;
+                    float wave = sin(dist / 1.5 * PI) * q.w;
+                    total += normalize(dv) * wave * invSz;
+                }
+                return coord + total;
             }
 
             // Rotation functions for clipping
@@ -1124,6 +1150,7 @@ export class VolumeRenderer extends BaseRenderer {
                 if (isClipped(coord)) {
                     return -1.0;
                 }
+                coord = quakeRipple(coord);
                 coord = clamp(coord, vec3(0.002), vec3(0.998));
                 vec3 tc = coord;
                 if (useDepthRemap) tc.z = texture(depthRemapTex, vec2(clamp(coord.z, 0.0, 1.0), 0.5)).r;
@@ -1455,7 +1482,30 @@ export class VolumeRenderer extends BaseRenderer {
             // Local ambient occlusion
             uniform bool aoEnabled;
 
+            // Earthquake ripple
+            uniform sampler2D quakeMap;
+            uniform int quakeCount;
+
             const float PI = 3.14159265359;
+
+            // Earthquake ripple: radial sinusoidal displacement, 3-voxel diameter
+            vec3 quakeRipple(vec3 coord) {
+                if (quakeCount <= 0) return coord;
+                vec3 texSz = vec3(textureSize(map, 0));
+                vec3 invSz = 1.0 / texSz;
+                vec3 total = vec3(0.0);
+                for (int i = 0; i < quakeCount; i++) {
+                    vec4 q = texelFetch(quakeMap, ivec2(i, 0), 0);
+                    vec3 dv = (coord - q.xyz) * texSz;
+                    vec3 adv = abs(dv);
+                    if (adv.x > 1.5 || adv.y > 1.5 || adv.z > 1.5) continue;
+                    float dist = length(dv);
+                    if (dist < 0.001 || dist > 1.5) continue;
+                    float wave = sin(dist / 1.5 * PI) * q.w;
+                    total += normalize(dv) * wave * invSz;
+                }
+                return coord + total;
+            }
 
             // Rotation functions for clipping
             vec3 rotateX(vec3 p, float angle) {
@@ -1700,6 +1750,7 @@ export class VolumeRenderer extends BaseRenderer {
                 if (isClipped(coord)) {
                     return -1.0;
                 }
+                coord = quakeRipple(coord);
                 coord = clamp(coord, vec3(0.002), vec3(0.998));
                 vec3 tc = coord;
                 if (useDepthRemap) tc.z = texture(depthRemapTex, vec2(clamp(coord.z, 0.0, 1.0), 0.5)).r;
@@ -2258,6 +2309,31 @@ export class VolumeRenderer extends BaseRenderer {
         for (const { mat } of this._iterMaterials()) {
             if (!mat) continue;
             mat.uniforms.debugVoxelTime.value = hue;
+        }
+    }
+
+    /**
+     * Update earthquake ripple data for volume deformation.
+     * @param {Float32Array} data - Packed RGBA: u,v,w,amplitude (4 floats per quake)
+     * @param {number} count - Number of active quakes
+     */
+    setQuakeRipples(data, count) {
+        for (const { mat } of this._iterMaterials()) {
+            if (!mat) continue;
+            mat.uniforms.quakeCount.value = count;
+            if (count > 0) {
+                let tex = mat.uniforms.quakeMap.value;
+                const width = data.length / 4;
+                if (!tex || tex.image.width !== width) {
+                    tex?.dispose();
+                    tex = new THREE.DataTexture(data, width, 1, THREE.RGBAFormat, THREE.FloatType);
+                    tex.minFilter = THREE.NearestFilter;
+                    tex.magFilter = THREE.NearestFilter;
+                    mat.uniforms.quakeMap.value = tex;
+                }
+                tex.image.data.set(data);
+                tex.needsUpdate = true;
+            }
         }
     }
 
