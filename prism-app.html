@@ -4864,6 +4864,17 @@
             // Link timeline panel to animator
             APP.timelineAnimator.setTimelinePanel(APP.timelinePanel);
 
+            // Register geotectonic earthquake timeline adapter (progressive reveal)
+            if (APP.geoTectonicRenderer?._seismicityMaterials?.length > 0) {
+                APP._geoTectonicTimelineAdapter = APP.geoTectonicRenderer.createTimelineAdapter();
+                APP.timelineAnimator.registerRenderer(APP._geoTectonicTimelineAdapter);
+                // Earthquake time range (Mascle datasets: 1974-2011)
+                APP._geoTectonicTimeRange = {
+                    min: new Date('1974-01-01').getTime(),
+                    max: new Date('2011-12-31').getTime(),
+                };
+            }
+
             // Register MHW playhead adapter — syncs Data Analysis playhead with timeline
             if (APP.dataAnalysisPanel) {
                 APP.timelineAnimator.registerRenderer({

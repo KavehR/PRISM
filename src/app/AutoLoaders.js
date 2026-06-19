@@ -239,20 +239,6 @@ export class AutoLoaders {
         APP.setSurfaceExaggeration(103);
         APP.setDepthExaggeration(250);
 
-        // Register seismicity timeline adapter for progressive earthquake reveal.
-        // The Mascle earthquake layers span 1974-2011 — the 45s animation sweeps
-        // through, making dots appear chronologically by record index.
-        if (APP.timelineAnimator && geoTectonicRenderer._seismicityMaterials.length > 0) {
-            APP._geoTectonicTimelineAdapter = geoTectonicRenderer.createTimelineAdapter();
-            APP.timelineAnimator.registerRenderer(APP._geoTectonicTimelineAdapter);
-            // Set earthquake time range (1974-2011 from layer names)
-            const tMin = new Date('1974-01-01').getTime();
-            const tMax = new Date('2011-12-31').getTime();
-            if (APP.timelinePanel) {
-                APP.timelinePanel.setTimeRange({ min: tMin, max: tMax });
-            }
-        }
-
         APP.loading.hide();
     }
 

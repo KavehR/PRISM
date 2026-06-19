@@ -355,6 +355,15 @@ export class DatasetEventRouter {
             return;
         }
 
+        // GeoTectonic seismicity (earthquake progressive reveal)
+        if (dataset.dataSpec === DataSpec.GEO_TECTONIC && dataset.dataMetadata?.colorQuantified) {
+            const tr = APP._geoTectonicTimeRange;
+            if (tr) APP.timelinePanel.setTimeRange(tr);
+            APP.timelinePanel.setTitle(`Timeline: ${dataset.name}`);
+            APP.timelinePanel.show();
+            return;
+        }
+
         // Generic
         APP.timelinePanel.setTitle(`Timeline: ${dataset.name}`);
         APP.timelinePanel.show();
