@@ -2619,16 +2619,10 @@
                             if (_lastPivotUVW) {
                                 APP.volumeRenderer.setDebugVoxel(_lastPivotUVW);
                             }
-                            // Pivot at origin XZ, preserve view-center Y.
-                            // Shift camera by the same lateral delta so
-                            // view direction is unchanged (no Y jump).
-                            const _vdx = -APP.controls.target.x;
-                            const _vdz = -APP.controls.target.z;
-                            APP.controls.target.x = 0;
-                            APP.controls.target.z = 0;
-                            APP.controls.object.position.x += _vdx;
-                            APP.controls.object.position.z += _vdz;
-                            APP.controls._syncFromCamera();
+                            // Keep current target — no repositioning.
+                            // Lateral shifts cause violent jumps when the
+                            // camera is inside the volume (tiny orbit
+                            // radius + large XZ delta = view explosion).
                             APP.controls._pivotAnimActive = false;
                             return null;
                         }
