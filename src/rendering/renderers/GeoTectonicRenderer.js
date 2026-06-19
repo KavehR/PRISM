@@ -696,7 +696,7 @@ export class GeoTectonicRenderer {
      * @param {number} [maxCount=16] - max quakes to return
      * @returns {Float32Array} packed RGBA: u, v, w, amplitude (4 floats per quake)
      */
-    getActiveQuakeUVWs(threshold, viewport, depthLevels, maxCount = 16) {
+    getActiveQuakeUVWs(threshold, viewport, depthLevels, maxCount = 4) {
         const buf = new Float32Array(maxCount * 4);
         if (!this._quakeCatalog.length || !viewport || !depthLevels?.length) return { data: buf, count: 0 };
         const lonRange = viewport.lonMax - viewport.lonMin;
