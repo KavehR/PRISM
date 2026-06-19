@@ -744,7 +744,8 @@ export class ViewportManager {
 
         // Continuous zoom: multiply the float size by the factor BEFORE
         // rounding to integer. The float drives the mesh scale (smooth);
-        // the integer drives texture extraction (quantized to data grid).
+        // the integer is derived by rounding the float so they never
+        // diverge (old code computed them independently, causing drift).
         const dppLon = (APP.DATA_EXTENTS.lonMax - APP.DATA_EXTENTS.lonMin) / APP.WORLD_SIZE.x || 1;
         const dppLat = (APP.DATA_EXTENTS.latMax - APP.DATA_EXTENTS.latMin) / APP.WORLD_SIZE.y || 1;
 
@@ -753,23 +754,11 @@ export class ViewportManager {
         let contY = (contX * dppLon) / dppLat;
         contY = Math.max(8, Math.min(APP.WORLD_SIZE.y, contY));
 
-        // X: round with guaranteed ±1 so every key press changes the data
-        let newSizeX = Math.round(this.sourceRegion.sizeX * factor);
-        if (zoomIn && newSizeX >= this.sourceRegion.sizeX && this.sourceRegion.sizeX > 8)
-            newSizeX = this.sourceRegion.sizeX - 1;
-        if (!zoomIn && newSizeX <= this.sourceRegion.sizeX && this.sourceRegion.sizeX < APP.WORLD_SIZE.x)
-            newSizeX = this.sourceRegion.sizeX + 1;
-
-        // Y: derive from X to fill the grid (geoAR ≈ 1). When zoomed in
-        // enough that data surrounds the viewport, this makes sizeY ≈ sizeX
-        // so the mesh fills the entire scene grid. When zoomed out past the
-        // world bounds, Y clamps and the grid shows empty space — correct
-        // for earth-sized (2:1) datasets.
-        let newSizeY = Math.round((newSizeX * dppLon) / dppLat);
-
-        // Clamp both axes
-        newSizeX = Math.max(8, Math.min(APP.WORLD_SIZE.x, newSizeX));
-        newSizeY = Math.max(8, Math.min(APP.WORLD_SIZE.y, newSizeY));
+        // Integer grid: round the continuous float so mesh and texture
+        // stay in lockstep. No separate guaranteed-±1 forcing needed —
+        // the float advances every frame and the integer follows naturally.
+        let newSizeX = Math.max(8, Math.min(APP.WORLD_SIZE.x, Math.round(contX)));
+        let newSizeY = Math.max(8, Math.min(APP.WORLD_SIZE.y, Math.round(contY)));
 
         // Center on the stored zoom center, then clamp offset to world bounds
         let newOffsetX = Math.round(cx - newSizeX / 2);
