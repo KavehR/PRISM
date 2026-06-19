@@ -2619,7 +2619,11 @@
                             if (_lastPivotUVW) {
                                 APP.volumeRenderer.setDebugVoxel(_lastPivotUVW);
                             }
-                            return found;
+                            // Pivot at origin XZ, preserve view-center Y
+                            APP.controls.target.set(0, APP.controls.target.y, 0);
+                            APP.controls._syncFromCamera();
+                            APP.controls._pivotAnimActive = false;
+                            return null;
                         }
                     }
                 }
