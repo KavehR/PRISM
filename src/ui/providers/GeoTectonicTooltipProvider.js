@@ -69,8 +69,12 @@ export function createGeoTectonicTooltipProvider(app, renderer) {
                 const featureIndices = mesh.userData?.featureIndices;
                 const sizeAttr = mesh.geometry.attributes.pointSize;
                 const uniformSize = mesh.material?.uniforms?.uSize?.value;
+                // Timeline reveal: only pick dots whose timeNorm ≤ threshold
+                const timeNormAttr = mesh.geometry.attributes.timeNorm;
+                const timeThreshold = mesh.material?.uniforms?.u_timeThreshold?.value;
 
                 for (let i = 0; i < pos.count; i++) {
+                    if (timeNormAttr && timeThreshold != null && timeNormAttr.getX(i) > timeThreshold) continue;
                     _v3.set(pos.getX(i), pos.getY(i), pos.getZ(i));
                     _v3.applyMatrix4(mesh.matrixWorld);
                     // Skip points outside the data viewport
