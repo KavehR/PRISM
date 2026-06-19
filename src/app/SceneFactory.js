@@ -129,6 +129,7 @@ export function createScene(APP, containerId = 'canvas-container', opts = {}) {
 
     // ── PrismOrbitControls (dive-loop enabled, no pole lock) ───────
     APP.controls = new PrismOrbitControls(APP.camera, APP.renderer.domElement);
+    APP.controls.scene = APP.scene;
     APP.controls.enableDamping = false;
     APP.controls.dampingFactor = cfg.dampingFactor;
     APP.controls.minDistance = 0;
