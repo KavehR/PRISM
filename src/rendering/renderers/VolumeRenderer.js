@@ -950,9 +950,7 @@ export class VolumeRenderer extends BaseRenderer {
                     // Magnitude scales intensity; freshness drives color
                     float magScale = (mag - 3.0) / 6.0;
                     float intensity = ring * magScale * freshness;
-                    // Rainbow: red(fresh=1) → yellow → green → cyan → blue → purple(fresh=0)
-                    float hue = (1.0 - freshness) * 0.83;
-                    colorAcc += rainbowHue(hue) * intensity;
+                    colorAcc += vec3(intensity);
                     intensityAcc += intensity;
                 }
                 float totalI = clamp(intensityAcc, 0.0, 1.0);
