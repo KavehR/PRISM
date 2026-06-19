@@ -2619,11 +2619,13 @@
                             if (_lastPivotUVW) {
                                 APP.volumeRenderer.setDebugVoxel(_lastPivotUVW);
                             }
-                            // Keep current target — no repositioning.
-                            // Lateral shifts cause violent jumps when the
-                            // camera is inside the volume (tiny orbit
-                            // radius + large XZ delta = view explosion).
-                            APP.controls._pivotAnimActive = false;
+                            // Start rotation-driven convergence: target
+                            // stays put now, slides toward the voxel as
+                            // the user drags (~30° for full convergence).
+                            APP.controls._convStart.copy(APP.controls.target);
+                            APP.controls._convEnd.copy(found);
+                            APP.controls._convProgress = 0;
+                            APP.controls._convActive = true;
                             return null;
                         }
                     }
@@ -2634,7 +2636,7 @@
             // target as-is. No repositioning avoids degenerate cases
             // (near-horizontal view → infinite depth) and eliminates jumps.
             APP.volumeRenderer?.setDebugVoxel(null);
-            APP.controls._pivotAnimActive = false;
+            APP.controls._convActive = false;
             return null;
         };
 

@@ -134,13 +134,14 @@ class PrismOrbitControls extends EventDispatcher {
         this._panOffset = new Vector3();
         this._arcballRadius = 0; // screen-px distance from target to grab point
 
-        // Pivot convergence animation: smoothly slide target from
-        // projected (no-jump) point toward actual voxel barycenter.
-        this._pivotAnimEnd = new Vector3();
-        this._pivotAnimStart = new Vector3();
-        this._pivotAnimActive = false;
-        this._pivotAnimStartTime = 0;
-        this._pivotAnimDuration = 500; // ms
+        // Rotation-driven pivot convergence: target slides from its
+        // current position toward the picked voxel, but only advances
+        // as the user drags. Full convergence at ~0.5 rad (~30°).
+        this._convStart = new Vector3();
+        this._convEnd = new Vector3();
+        this._convActive = false;
+        this._convProgress = 0;
+        this._convAngle = 0.5; // radians of rotation for full convergence
 
         // Change detection
         this._lastPosition = new Vector3();
@@ -245,22 +246,6 @@ class PrismOrbitControls extends EventDispatcher {
     update(deltaTime = null) {
         const EPS = 0.000001;
 
-        // ── Pivot convergence animation ───────────────────────────
-        // Smoothly slide target (+ camera) from projected point toward
-        // actual voxel barycenter. Both move by the same delta so the
-        // offset is unchanged and there is no visual jump.
-        if (this._pivotAnimActive) {
-            const elapsed = performance.now() - this._pivotAnimStartTime;
-            const rawT = Math.min(elapsed / this._pivotAnimDuration, 1);
-            // Ease-out quadratic (fast start, gentle settle)
-            const ease = 1 - (1 - rawT) * (1 - rawT);
-            _hitPt.lerpVectors(this._pivotAnimStart, this._pivotAnimEnd, ease);
-            _v.subVectors(_hitPt, this.target); // delta this frame
-            this.target.copy(_hitPt);
-            this.object.position.add(_v);
-            if (rawT >= 1) this._pivotAnimActive = false;
-        }
-
         // ── Sync from camera if needed ───────────────────────────
         if (!this._inited) {
             this._syncFromCamera();
@@ -318,6 +303,21 @@ class PrismOrbitControls extends EventDispatcher {
             this.target.addScaledVector(this._panOffset, this.dampingFactor);
         } else {
             this.target.add(this._panOffset);
+        }
+
+        // ── Rotation-driven pivot convergence ─────────────────────
+        // Advance only while the user is actively rotating. The target
+        // slides from _convStart toward _convEnd with ease-in-out,
+        // paced by accumulated rotation angle (not wall-clock time).
+        if (this._convActive) {
+            const rotAmt = Math.abs(dTheta) + Math.abs(dPhi);
+            if (rotAmt > EPS) {
+                this._convProgress = Math.min(1, this._convProgress + rotAmt / this._convAngle);
+            }
+            const t = this._convProgress;
+            const ease = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+            this.target.lerpVectors(this._convStart, this._convEnd, ease);
+            if (t >= 1) this._convActive = false;
         }
 
         // ── Zoom (dolly) ─────────────────────────────────────────
@@ -491,32 +491,17 @@ class PrismOrbitControls extends EventDispatcher {
                 this.target.copy(this.object.position).addScaledVector(_hitPt, 0.05);
                 this._syncFromCamera();
             }
-            this._pivotAnimActive = false;
+            this._convActive = false;
             this._arcballRadius = 0;
             return true;
         }
 
-        // Project the hit point onto the camera's current view ray.
-        // The target moves FORWARD/BACK along the look direction to
-        // the hit's depth, so the view direction is unchanged and
-        // there is no orientation jump when the target shifts.
-        this.object.getWorldDirection(_hitPt);
-        const depth = _v.subVectors(hit, this.object.position).dot(_hitPt);
-        this.target.copy(this.object.position).addScaledVector(_hitPt, depth);
-        this._syncFromCamera();
-
-        // If the projected target diverges from the actual hit by more
-        // than a small threshold, animate convergence over 0.5s so the
-        // orbit pivot ends up at the true voxel barycenter.
-        const gap = this.target.distanceTo(hit);
-        if (gap > 1e-4) {
-            this._pivotAnimStart.copy(this.target);
-            this._pivotAnimEnd.copy(hit);
-            this._pivotAnimActive = true;
-            this._pivotAnimStartTime = performance.now();
-        } else {
-            this._pivotAnimActive = false;
-        }
+        // Start rotation-driven convergence: target stays put now,
+        // slides toward the hit as the user drags.
+        this._convStart.copy(this.target);
+        this._convEnd.copy(hit);
+        this._convProgress = 0;
+        this._convActive = true;
 
         // Arcball radius = screen distance from hit to screen center.
         // Clicking near center → small radius → fast rotation (near axis);
@@ -664,7 +649,7 @@ class PrismOrbitControls extends EventDispatcher {
             this.domElement.removeEventListener('pointerup', this._onPointerUp);
             this.dispatchEvent(_endEvent);
             this._state = _STATE.NONE;
-            this._pivotAnimActive = false;
+            this._convActive = false;
         } else if (this._pointers.length === 1) {
             const id = this._pointers[0];
             const pos = this._pointerPositions[id];
