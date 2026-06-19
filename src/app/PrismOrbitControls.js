@@ -479,13 +479,18 @@ class PrismOrbitControls extends EventDispatcher {
         const hit = this.findPivot ? this.findPivot(this.object, ndc) : this._raycastScreenCenter(ndc);
 
         if (!hit) {
-            // No surface hit (camera may be inside the volume).
-            // Place a fallback pivot along the view direction, close
-            // in front of the camera so rotation has a tight lever arm.
-            this.object.getWorldDirection(_hitPt);
-            const fallbackDist = 0.05;
-            this.target.copy(this.object.position).addScaledVector(_hitPt, fallbackDist);
-            this._syncFromCamera();
+            // findPivot returned null — it may have set the target
+            // directly (e.g. empty-space click → origin pivot). If
+            // the offset changed, trust it; otherwise fall back to a
+            // close pivot in front of the camera.
+            _v.copy(this.target).add(this._offset);
+            if (_v.distanceToSquared(this.object.position) > 1e-6) {
+                // findPivot already repositioned — accept it.
+            } else if (!this.findPivot) {
+                this.object.getWorldDirection(_hitPt);
+                this.target.copy(this.object.position).addScaledVector(_hitPt, 0.05);
+                this._syncFromCamera();
+            }
             this._pivotAnimActive = false;
             this._arcballRadius = 0;
             return true;

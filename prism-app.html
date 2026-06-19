@@ -2625,11 +2625,14 @@
                 }
             }
 
-            // Click landed outside volume data — pivot at the center
-            // of all visible layers (accounts for elevation exaggeration
-            // through each mesh's matrixWorld).
+            // Click landed outside volume data — pivot at world-origin
+            // XZ, preserving the current orbit height. Set directly
+            // (no convergence ease).
             APP.volumeRenderer?.setDebugVoxel(null);
-            return _visibleLayersCenter(_pivotPt);
+            APP.controls.target.set(0, APP.controls.target.y, 0);
+            APP.controls._syncFromCamera();
+            APP.controls._pivotAnimActive = false;
+            return null; // signals _pivotToSurface: already handled
         };
 
         // Center of the world-space bounding box of every visible data
