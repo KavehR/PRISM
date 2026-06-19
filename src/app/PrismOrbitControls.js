@@ -142,6 +142,7 @@ class PrismOrbitControls extends EventDispatcher {
         this._convActive = false;
         this._convProgress = 0;
         this._convAngle = 0.5; // radians of rotation for full convergence
+        this._convRadius = 0; // locked orbit radius during convergence
 
         // Change detection
         this._lastPosition = new Vector3();
@@ -317,6 +318,8 @@ class PrismOrbitControls extends EventDispatcher {
             const t = this._convProgress;
             const ease = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
             this.target.lerpVectors(this._convStart, this._convEnd, ease);
+            // Lock orbit radius: keep camera-target distance constant
+            this._offset.normalize().multiplyScalar(this._convRadius);
             if (t >= 1) this._convActive = false;
         }
 
@@ -501,6 +504,7 @@ class PrismOrbitControls extends EventDispatcher {
         this._convStart.copy(this.target);
         this._convEnd.copy(hit);
         this._convProgress = 0;
+        this._convRadius = this._offset.length();
         this._convActive = true;
 
         // Arcball radius = screen distance from hit to screen center.
