@@ -715,12 +715,14 @@ export class GeoTectonicRenderer {
             const v = (viewport.latMax - q.lat) / latRange;
             const w = depthToTexFrac(q.depthKm, depthLevels);
             if (u < 0 || u > 1 || v < 0 || v > 1) continue; // outside viewport
-            const amplitude = freshness * Math.min((q.mag - 3) / 5, 1.0);
+            // Pack magnitude (integer) + freshness (fractional × 0.1) into q.w
+            // Shader recovers: mag = floor(q.w), freshness = fract(q.w) * 10.0
+            const packed = Math.floor(Math.min(q.mag, 9)) + freshness * 0.1;
             const off = count * 4;
             buf[off] = u;
             buf[off + 1] = v;
             buf[off + 2] = w;
-            buf[off + 3] = amplitude;
+            buf[off + 3] = packed;
             count++;
         }
         return { data: buf, count };

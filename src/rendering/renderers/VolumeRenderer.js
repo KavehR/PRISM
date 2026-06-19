@@ -896,26 +896,35 @@ export class VolumeRenderer extends BaseRenderer {
                 return moho + smoothstep(0.18, 0.25, f) * 0.5; // 660 step
             }
 
-            // Seismic wave flash: brightness pulse sweeping through visible
-            // voxels near active earthquake epicenters. Only modulates COLOR
-            // of already-visible samples — no new iso-surfaces, no blobs.
+            // Rainbow ramp: hue 0→0.83 (red→yellow→green→cyan→blue→purple).
+            // Standalone HSV→RGB so both planar and spherical shaders have it.
+            vec3 rainbowHue(float h) {
+                return clamp(abs(mod(h * 6.0 + vec3(0.0, 4.0, 2.0), 6.0) - 3.0) - 1.0, 0.0, 1.0);
+            }
+
+            // Seismic wave flash: color pulse sweeping through visible voxels.
+            // Returns vec4(color.rgb, intensity). q.w packs magnitude (integer)
+            // + freshness (fract × 10). Color cycles red→purple identically for
+            // ALL quakes; only ring intensity scales with magnitude.
             //
             // Mode 0 — Radial: isotropic spherical wavefront.
             // Mode 1 — PREM: egg-shaped, elongated with depth (6.8→13.7 km/s).
-            //   Dziewonski & Anderson 1981, Kennett et al. 1995.
             // Mode 2 — Tomographic: PREM + lateral warping from volume data.
-            //   Cold/rigid (low value) → shells extend further. 15x exaggerated.
-            // Returns flash intensity [0,1] for color blending.
-            float quakeFlash(vec3 coord) {
-                if (quakeCount <= 0) return 0.0;
+            vec4 quakeFlash(vec3 coord) {
+                if (quakeCount <= 0) return vec4(0.0);
                 vec3 texSz = vec3(textureSize(map, 0));
                 float maxR = quakeRadius * (quakeMode > 0 ? 2.5 : 1.0);
-                float flash = 0.0;
+                vec3 colorAcc = vec3(0.0);
+                float intensityAcc = 0.0;
                 for (int i = 0; i < quakeCount; i++) {
                     vec4 q = texelFetch(quakeMap, ivec2(i, 0), 0);
                     vec3 dv = (coord - q.xyz) * texSz;
                     vec3 adv = abs(dv);
                     if (adv.x > maxR || adv.y > maxR || adv.z > maxR) continue;
+
+                    // Unpack: magnitude = integer part, freshness = fractional × 10
+                    float mag = floor(q.w);
+                    float freshness = clamp(fract(q.w) * 10.0, 0.0, 1.0);
 
                     float normDist;
                     if (quakeMode == 0) {
@@ -937,12 +946,18 @@ export class VolumeRenderer extends BaseRenderer {
                     }
 
                     if (normDist > 1.0) continue;
-                    // Thin expanding ring: narrow Gaussian shell at ~70% radius,
-                    // fading at center and edge. q.w encodes magnitude × freshness.
                     float ring = exp(-pow((normDist - 0.7) * 4.0, 2.0));
-                    flash += ring * q.w;
+                    // Magnitude scales intensity; freshness drives color
+                    float magScale = (mag - 3.0) / 6.0;
+                    float intensity = ring * magScale * freshness;
+                    // Rainbow: red(fresh=1) → yellow → green → cyan → blue → purple(fresh=0)
+                    float hue = (1.0 - freshness) * 0.83;
+                    colorAcc += rainbowHue(hue) * intensity;
+                    intensityAcc += intensity;
                 }
-                return clamp(flash, 0.0, 1.0);
+                float totalI = clamp(intensityAcc, 0.0, 1.0);
+                vec3 finalCol = intensityAcc > 0.001 ? colorAcc / intensityAcc : vec3(1.0);
+                return vec4(finalCol, totalI);
             }
 
             // Rotation functions for clipping
@@ -1288,9 +1303,9 @@ export class VolumeRenderer extends BaseRenderer {
                                 // Blend between flat color (0) and lit color (1) based on intensity
                                 vec3 litColor = (diff1 + diff2) * gradColor;
                                 vec3 finalColor = mix(gradColor, litColor, lightingIntensity);
-                                // Seismic wave flash — brighten existing voxels
-                                float qf = quakeFlash(p + 0.5);
-                                if (qf > 0.0) finalColor = mix(finalColor, vec3(1.0), qf * 0.6);
+                                // Seismic wave flash — color pulse on existing voxels
+                                vec4 qf = quakeFlash(p + 0.5);
+                                if (qf.a > 0.0) finalColor = mix(finalColor, qf.rgb, qf.a * 0.7);
                                 // Debug: trilinear rainbow blend on hovered voxel
                                 float dbgW = debugVoxelWeight(p + 0.5);
                                 if (dbgW > 0.0) {
@@ -1364,11 +1379,11 @@ export class VolumeRenderer extends BaseRenderer {
                                     }
                                 }
 
-                                // Seismic wave flash — brighten existing voxels
-                                float qf = quakeFlash(p + 0.5);
-                                if (qf > 0.0) {
-                                    gradColor = mix(gradColor, vec3(1.0), qf * 0.6);
-                                    alpha = min(alpha + qf * 0.15, 0.8);
+                                // Seismic wave flash — color pulse on existing voxels
+                                vec4 qfm = quakeFlash(p + 0.5);
+                                if (qfm.a > 0.0) {
+                                    gradColor = mix(gradColor, qfm.rgb, qfm.a * 0.7);
+                                    alpha = min(alpha + qfm.a * 0.15, 0.8);
                                 }
 
                                 // Debug: trilinear rainbow blend on hovered voxel
@@ -1432,10 +1447,10 @@ export class VolumeRenderer extends BaseRenderer {
                                     }
                                 }
                                 // Seismic wave flash
-                                float qf2 = quakeFlash(p + 0.5);
-                                if (qf2 > 0.0) {
-                                    gradColor = mix(gradColor, vec3(1.0), qf2 * 0.6);
-                                    alpha = min(alpha + qf2 * 0.15, 0.8);
+                                vec4 qf2 = quakeFlash(p + 0.5);
+                                if (qf2.a > 0.0) {
+                                    gradColor = mix(gradColor, qf2.rgb, qf2.a * 0.7);
+                                    alpha = min(alpha + qf2.a * 0.15, 0.8);
                                 }
                                 // Debug: trilinear rainbow blend on hovered voxel
                                 float dbgW = debugVoxelWeight(p + 0.5);
@@ -1863,8 +1878,8 @@ export class VolumeRenderer extends BaseRenderer {
                 if (d >= rangeMin && d <= rangeMax) {
                     float gradPos = getGradientPosition(d);
                     vec3 gradColor = texture(gradientMap, vec2(gradPos, 0.5)).rgb;
-                    float qfS = quakeFlash(vec3(x, y, z));
-                    if (qfS > 0.0) gradColor = mix(gradColor, vec3(1.0), qfS * 0.6);
+                    vec4 qfS = quakeFlash(vec3(x, y, z));
+                    if (qfS.a > 0.0) gradColor = mix(gradColor, qfS.rgb, qfS.a * 0.7);
                     return vec4(gradColor, d);
                 }
                 return vec4(0.0);
