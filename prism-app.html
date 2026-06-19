@@ -222,7 +222,7 @@
             "fflate": "./node_modules/fflate/esm/browser.js",
             "./src/ui/components/ControlPanel.js":        "./src/ui/components/ControlPanel.js?v=11",
             "./src/ui/components/PerformanceMonitor.js":  "./src/ui/components/PerformanceMonitor.js?v=7",
-            "./src/rendering/renderers/VolumeRenderer.js":"./src/rendering/renderers/VolumeRenderer.js?v=24",
+            "./src/rendering/renderers/VolumeRenderer.js":"./src/rendering/renderers/VolumeRenderer.js?v=25",
             "./src/ui/tools/LassoTool.js":                "./src/ui/tools/LassoTool.js?v=42",
             "./src/rendering/renderers/DEMTileRenderer.js":"./src/rendering/renderers/DEMTileRenderer.js?v=70",
             "./src/ui/bridges/ControlBridges.js":           "./src/ui/bridges/ControlBridges.js?v=18",
@@ -2169,12 +2169,27 @@
                 <label style="display:flex;align-items:center;gap:4px;cursor:pointer;color:#aaa;font-size:11px;white-space:nowrap;">
                     <input type="checkbox" class="shockwave-cb" style="accent-color:#ff6644;cursor:pointer;width:14px;height:14px;" checked>
                     Shockwaves
-                </label>`;
+                </label>
+                <span class="ripple-slider-span" style="display:flex;align-items:center;gap:4px;">
+                    <span style="color:#888;font-size:11px;white-space:nowrap;">Ripple Radius</span>
+                    <input type="range" class="ripple-radius" min="1" max="20" value="5" step="0.5"
+                           style="min-width:50px;flex:1;accent-color:#ff6644;cursor:pointer;">
+                    <span class="ripple-val" style="color:#aaa;font-size:11px;min-width:20px;">5</span>
+                </span>`;
             const cb = container.querySelector('.shockwave-cb');
+            const sliderSpan = container.querySelector('.ripple-slider-span');
+            const radiusSlider = container.querySelector('.ripple-radius');
+            const radiusVal = container.querySelector('.ripple-val');
             APP._quakeShockwavesEnabled = true;
             cb.addEventListener('change', () => {
                 APP._quakeShockwavesEnabled = cb.checked;
+                sliderSpan.style.display = cb.checked ? 'flex' : 'none';
                 if (!cb.checked) APP.volumeRenderer?.setQuakeRipples(new Float32Array(64), 0);
+            });
+            radiusSlider.addEventListener('input', () => {
+                const v = parseFloat(radiusSlider.value);
+                radiusVal.textContent = v;
+                APP.volumeRenderer?.setQuakeRadius(v);
             });
             const tlHeader = APP.timelinePanel.panel?.querySelector('.prism-panel-header, .timeline-header');
             if (tlHeader) {

@@ -326,6 +326,7 @@ export class VolumeRenderer extends BaseRenderer {
             // Earthquake ripple (progressive timeline)
             quakeMap: { value: null },
             quakeCount: { value: 0 },
+            quakeRadius: { value: 5.0 },
         };
 
         // TEMPLATE planar material — slots clone this.
@@ -863,6 +864,7 @@ export class VolumeRenderer extends BaseRenderer {
             // Earthquake ripple — 3-voxel-diameter deformation at active quake positions
             uniform sampler2D quakeMap;  // Nx1 RGBA Float32: u, v, w, amplitude
             uniform int quakeCount;
+            uniform float quakeRadius;
 
             const float PI = 3.14159265359;
 
@@ -884,7 +886,6 @@ export class VolumeRenderer extends BaseRenderer {
             }
 
             // Earthquake ripple: radial sinusoidal displacement (expanding explosion)
-            const float QUAKE_RADIUS = 5.0; // voxel radius (debug: 5, production: 1.5)
             vec3 quakeRipple(vec3 coord) {
                 if (quakeCount <= 0) return coord;
                 vec3 texSz = vec3(textureSize(map, 0));
@@ -894,11 +895,11 @@ export class VolumeRenderer extends BaseRenderer {
                     vec4 q = texelFetch(quakeMap, ivec2(i, 0), 0);
                     vec3 dv = (coord - q.xyz) * texSz; // delta in voxel units
                     vec3 adv = abs(dv);
-                    if (adv.x > QUAKE_RADIUS || adv.y > QUAKE_RADIUS || adv.z > QUAKE_RADIUS) continue;
+                    if (adv.x > quakeRadius || adv.y > quakeRadius || adv.z > quakeRadius) continue;
                     float dist = length(dv);
-                    if (dist < 0.001 || dist > QUAKE_RADIUS) continue;
+                    if (dist < 0.001 || dist > quakeRadius) continue;
                     // Negate: push sample coord TOWARD center so texture expands outward
-                    float wave = -sin(dist / QUAKE_RADIUS * PI) * q.w;
+                    float wave = -sin(dist / quakeRadius * PI) * q.w;
                     total += normalize(dv) * wave * invSz;
                 }
                 return coord + total;
@@ -1487,6 +1488,7 @@ export class VolumeRenderer extends BaseRenderer {
             // Earthquake ripple
             uniform sampler2D quakeMap;
             uniform int quakeCount;
+            uniform float quakeRadius;
 
             const float PI = 3.14159265359;
 
@@ -2336,6 +2338,13 @@ export class VolumeRenderer extends BaseRenderer {
                 tex.image.data.set(data);
                 tex.needsUpdate = true;
             }
+        }
+    }
+
+    setQuakeRadius(radius) {
+        for (const { mat } of this._iterMaterials()) {
+            if (!mat) continue;
+            mat.uniforms.quakeRadius.value = radius;
         }
     }
 
