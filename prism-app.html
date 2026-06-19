@@ -6196,18 +6196,31 @@
         };
 
         // ====================================================================
-        // RENDER LOOP  (dirty-flag — skip GPU work when idle)
+        // RENDER LOOP  (activity-based idle detection)
+        //
+        // Renders continuously while the user is active (mouse, keyboard,
+        // touch, resize). After IDLE_TIMEOUT ms of zero input the loop
+        // skips renderer.render(), dropping GPU to near-zero. Continuous
+        // animations (timeline, smoke, particles, camera anim) bypass the
+        // timeout. APP.requestRender() covers async completions that
+        // arrive after user input stops (data loads, worker results).
         // ====================================================================
+        const IDLE_TIMEOUT = 3000; // ms after last input before going idle
+        let _lastActivityTime = performance.now();
+        let _renderBudget = 0; // for async completions after input stops
 
-        // ── 1a: render-budget counter ────────────────────────────────
-        let _renderBudget = 120; // startup frames (~2s at 60fps), then on-demand
-        /** Request N rendered frames (default 2 for double-buffer safety). */
+        function _onUserActivity() { _lastActivityTime = performance.now(); }
+        document.addEventListener('mousemove', _onUserActivity, { passive: true });
+        document.addEventListener('mousedown', _onUserActivity, { passive: true });
+        document.addEventListener('keydown', _onUserActivity, { passive: true });
+        document.addEventListener('wheel', _onUserActivity, { passive: true });
+        document.addEventListener('touchstart', _onUserActivity, { passive: true });
+        window.addEventListener('resize', _onUserActivity, { passive: true });
+
+        /** Request N rendered frames for async events (data load, worker). */
         APP.requestRender = function (frames) {
             _renderBudget = Math.max(_renderBudget, frames ?? 2);
         };
-
-        // ── 1b: OrbitControls → requestRender ────────────────────────
-        APP.controls.addEventListener('change', () => { _renderBudget = Math.max(_renderBudget, 2); });
 
         function startRenderLoop() {
             APP.running = true;
@@ -6231,15 +6244,11 @@
             _tickCameraAnimation();
             if (!_cameraAnim) APP.controls.update();
 
-            // ── 1c+1d: decide whether to render this frame ───────────
-            const k = viewportManager.keys;
-            const navActive = k['ArrowRight'] || k['ArrowLeft']
-                || k['ArrowUp'] || k['ArrowDown']
-                || k['+'] || k['='] || k['NumpadAdd']
-                || k['-'] || k['_'] || k['NumpadSubtract'];
-            const shouldRender = _renderBudget > 0
+            // ── Decide whether to render this frame ──────────────────
+            const userActive = (now - _lastActivityTime) < IDLE_TIMEOUT;
+            const shouldRender = userActive
+                || _renderBudget > 0
                 || !!_cameraAnim
-                || !!navActive
                 || APP.timelineAnimator?.isPlaying
                 || s111Renderer._smokeMode
                 || s111Renderer._particleMode;
