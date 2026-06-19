@@ -142,7 +142,6 @@ class PrismOrbitControls extends EventDispatcher {
         this._convActive = false;
         this._convProgress = 0;
         this._convAngle = 0.5; // radians of rotation for full convergence
-        this._convRadius = 0; // locked orbit radius during convergence
 
         // Change detection
         this._lastPosition = new Vector3();
@@ -307,9 +306,9 @@ class PrismOrbitControls extends EventDispatcher {
         }
 
         // ── Rotation-driven pivot convergence ─────────────────────
-        // Advance only while the user is actively rotating. The target
-        // slides from _convStart toward _convEnd with ease-in-out,
-        // paced by accumulated rotation angle (not wall-clock time).
+        // Advance only while the user is actively rotating. Both target
+        // and camera shift by the same delta so the offset (direction +
+        // length) is untouched — orbit radius cannot drift.
         if (this._convActive) {
             const rotAmt = Math.abs(dTheta) + Math.abs(dPhi);
             if (rotAmt > EPS) {
@@ -317,9 +316,10 @@ class PrismOrbitControls extends EventDispatcher {
             }
             const t = this._convProgress;
             const ease = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+            // Only move the target. The offset is untouched so
+            // camera = target + offset carries the camera along
+            // at constant distance and direction.
             this.target.lerpVectors(this._convStart, this._convEnd, ease);
-            // Lock orbit radius: keep camera-target distance constant
-            this._offset.normalize().multiplyScalar(this._convRadius);
             if (t >= 1) this._convActive = false;
         }
 
@@ -504,7 +504,6 @@ class PrismOrbitControls extends EventDispatcher {
         this._convStart.copy(this.target);
         this._convEnd.copy(hit);
         this._convProgress = 0;
-        this._convRadius = this._offset.length();
         this._convActive = true;
 
         // Arcball radius = screen distance from hit to screen center.
