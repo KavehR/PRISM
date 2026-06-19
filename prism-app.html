@@ -3822,6 +3822,13 @@
                 const activeDs = projectManager.getDataset(projectManager.activeDatasetId);
                 if (activeDs && APP.controlPanel) {
                     APP.controlPanel.updateForDataset(activeDs);
+                    // Re-sync clipping uniforms from the reconciled dataset.
+                    // syncSlidersForDataset reads dataset.clipping, updates
+                    // slider ranges/values, AND calls updateUniforms() to
+                    // push the saved clipping state into the renderer.
+                    if (clippingManager) {
+                        clippingManager.syncSlidersForDataset(activeDs);
+                    }
                 }
             }
             if (loaded?._pendingView) {
