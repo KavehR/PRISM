@@ -247,7 +247,7 @@
             "./src/app/IHOSurfaceManager.js":               "./src/app/IHOSurfaceManager.js?v=1",
             "./src/app/NavigationHelpers.js":               "./src/app/NavigationHelpers.js?v=1",
             "./src/app/DatasetEventRouter.js":              "./src/app/DatasetEventRouter.js?v=2",
-            "./src/app/AutoLoaders.js":                     "./src/app/AutoLoaders.js?v=1",
+            "./src/app/AutoLoaders.js":                     "./src/app/AutoLoaders.js?v=2",
             "./src/app/CornerLabels.js":                    "./src/app/CornerLabels.js?v=4",
             "./src/app/AppInitializer.js":                  "./src/app/AppInitializer.js?v=7",
             "./src/app/LayerSync.js":                       "./src/app/LayerSync.js?v=19",
@@ -260,7 +260,7 @@
             "./src/project/ProjectManager.js":              "./src/project/ProjectManager.js?v=3",
             "./src/project/Dataset.js":                     "./src/project/Dataset.js?v=17",
             "./src/data/loaders/ShapefileLoader.js":          "./src/data/loaders/ShapefileLoader.js?v=1",
-            "./src/rendering/renderers/GeoTectonicRenderer.js":"./src/rendering/renderers/GeoTectonicRenderer.js?v=13",
+            "./src/rendering/renderers/GeoTectonicRenderer.js":"./src/rendering/renderers/GeoTectonicRenderer.js?v=14",
             "./src/data/loaders/GeoPackageLoader.js":        "./src/data/loaders/GeoPackageLoader.js?v=1",
             "./src/ui/providers/GeoTectonicTooltipProvider.js":"./src/ui/providers/GeoTectonicTooltipProvider.js?v=5",
             "./src/ui/panels/LegendPanel.js":                "./src/ui/panels/LegendPanel.js?v=2",
@@ -914,7 +914,7 @@
                             await tsRenderer.autoLoad(_autoloadCfg.tropicalSignals);
                         }
                         // Mascle Geo-Tectonic Map
-                        try { await autoLoadGeoTectonic(); } catch (e) { log.warn('GeoTectonic autoload failed:', e.message); }
+                        try { await autoLoadGeoTectonic(); _ensureGeoTectonicTimelineAdapter(); } catch (e) { log.warn('GeoTectonic autoload failed:', e.message); }
                     } else {
                         log.info(`AUTOLOAD_MODE=${AUTOLOAD_MODE}: IHO + TS + GeoTectonic skipped`);
                     }
@@ -986,6 +986,7 @@
                             APP._geoTectonicLayerMap = APP._geoTectonicLayerMap || {};
                             APP._geoTectonicLayerMap[dsId] = layerName;
                             APP._usgsEarthquakesLoaded = true;
+                            _ensureGeoTectonicTimelineAdapter();
                             log.info(`USGS earthquakes loaded: ${merged.length} events`);
                         } catch (e) {
                             log.warn('USGS earthquake fetch failed:', e.message);
@@ -1533,6 +1534,7 @@
                     geoTectonic: async () => {
                         if (APP._geoTectonicLoaded) return;
                         await autoLoadGeoTectonic();
+                        _ensureGeoTectonicTimelineAdapter();
                         APP._geoTectonicLoaded = true;
                     },
                 });
@@ -2162,6 +2164,18 @@
         // autoLoaders is instantiated later (after viewportManager).
         async function autoLoadIHO(cfg) { return APP.autoLoaders.loadIHO(cfg); }
         async function autoLoadGeoTectonic() { return APP.autoLoaders.loadGeoTectonic(); }
+        /** Register the earthquake progressive-reveal adapter once seismicity materials exist. */
+        function _ensureGeoTectonicTimelineAdapter() {
+            const gtr = APP.geoTectonicRenderer;
+            if (!gtr || !APP.timelineAnimator || APP._geoTectonicTimelineAdapter) return;
+            if (gtr._seismicityMaterials.length === 0) return;
+            APP._geoTectonicTimelineAdapter = gtr.createTimelineAdapter();
+            APP.timelineAnimator.registerRenderer(APP._geoTectonicTimelineAdapter);
+            APP._geoTectonicTimeRange = {
+                min: new Date('1970-01-01').getTime(),
+                max: new Date('2025-12-31').getTime(),
+            };
+        }
         async function _loadMEDSEA() { return APP.autoLoaders.loadMEDSEA(); }
         async function _loadMEDSEADaily() { return APP.autoLoaders.loadMEDSEADaily(); }
         async function _loadMEDSEADailySalinity() { return APP.autoLoaders.loadMEDSEADailySalinity(); }
@@ -4864,16 +4878,9 @@
             // Link timeline panel to animator
             APP.timelineAnimator.setTimelinePanel(APP.timelinePanel);
 
-            // Register geotectonic earthquake timeline adapter (progressive reveal)
-            if (APP.geoTectonicRenderer?._seismicityMaterials?.length > 0) {
-                APP._geoTectonicTimelineAdapter = APP.geoTectonicRenderer.createTimelineAdapter();
-                APP.timelineAnimator.registerRenderer(APP._geoTectonicTimelineAdapter);
-                // Earthquake time range (Mascle datasets: 1974-2011)
-                APP._geoTectonicTimeRange = {
-                    min: new Date('1974-01-01').getTime(),
-                    max: new Date('2011-12-31').getTime(),
-                };
-            }
+            // NOTE: geotectonic earthquake timeline adapter is registered at the
+            // end of AutoLoaders.loadGeoTectonic(), after _seismicityMaterials
+            // are actually populated (this function runs before auto-load).
 
             // Register MHW playhead adapter — syncs Data Analysis playhead with timeline
             if (APP.dataAnalysisPanel) {
