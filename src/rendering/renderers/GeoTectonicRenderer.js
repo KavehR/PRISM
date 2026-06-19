@@ -559,6 +559,7 @@ export class GeoTectonicRenderer {
         this._meshScale = new THREE.Vector3(1, 1, 1);
         this._seismicityMaterials = []; // ShaderMaterials with clip uniforms
         this._seismicityExag = 1; // current depth exaggeration factor
+        this._seismicityPointCounts = []; // per-material point count (for timeNorm)
         // Clipping planes to restrict rendering to data viewport bounds
         this._clipPlanes = [
             new THREE.Plane(new THREE.Vector3(1, 0, 0), 0),
@@ -663,6 +664,27 @@ export class GeoTectonicRenderer {
                 mesh.geometry.computeBoundingSphere();
             }
         }
+    }
+
+    /**
+     * Set the time-reveal threshold for all seismicity materials.
+     * @param {number} progress - 0 (no dots) to 1 (all dots visible)
+     */
+    setTimeProgress(progress) {
+        const t = Math.max(0, Math.min(1, progress));
+        for (const mat of this._seismicityMaterials) {
+            mat.uniforms.u_timeThreshold.value = t;
+        }
+    }
+
+    /**
+     * Create a timeline adapter for progressive earthquake reveal.
+     * @returns {{ setProgress(p: number): void }}
+     */
+    createTimelineAdapter() {
+        return {
+            setProgress: (p) => this.setTimeProgress(p),
+        };
     }
 
     /**
@@ -1219,20 +1241,29 @@ export class GeoTectonicRenderer {
             if (isSeismicity && pointColors.length > 0) {
                 geom.setAttribute('color', new THREE.Float32BufferAttribute(pointColors, 3));
                 geom.setAttribute('pointSize', new THREE.Float32BufferAttribute(pointSizes, 1));
+                // Per-vertex normalized time (0→1) for progressive reveal animation
+                const nPts = pointSizes.length;
+                const timeNorms = new Float32Array(nPts);
+                for (let i = 0; i < nPts; i++) timeNorms[i] = nPts > 1 ? i / (nPts - 1) : 0;
+                geom.setAttribute('timeNorm', new THREE.Float32BufferAttribute(timeNorms, 1));
                 const hx = this._meshScale.x / 2;
                 const hz = this._meshScale.z / 2;
                 mat = new THREE.ShaderMaterial({
                     uniforms: {
                         clipMin: { value: new THREE.Vector2(-hx, -hz) },
                         clipMax: { value: new THREE.Vector2(hx, hz) },
+                        u_timeThreshold: { value: 1.0 },
                     },
                     vertexShader: `
                         attribute float pointSize;
+                        attribute float timeNorm;
                         attribute vec3 color;
                         varying vec3 vColor;
                         varying vec3 vWorldPos;
+                        varying float vTimeNorm;
                         void main() {
                             vColor = color;
+                            vTimeNorm = timeNorm;
                             vWorldPos = (modelMatrix * vec4(position, 1.0)).xyz;
                             vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
                             gl_PointSize = pointSize;
@@ -1242,9 +1273,12 @@ export class GeoTectonicRenderer {
                     fragmentShader: `
                         uniform vec2 clipMin;
                         uniform vec2 clipMax;
+                        uniform float u_timeThreshold;
                         varying vec3 vColor;
                         varying vec3 vWorldPos;
+                        varying float vTimeNorm;
                         void main() {
+                            if (vTimeNorm > u_timeThreshold) discard;
                             if (vWorldPos.x < clipMin.x || vWorldPos.x > clipMax.x ||
                                 vWorldPos.z < clipMin.y || vWorldPos.z > clipMax.y) discard;
                             float r = length(gl_PointCoord - vec2(0.5));
@@ -1262,6 +1296,7 @@ export class GeoTectonicRenderer {
                     depthWrite: false,
                 });
                 this._seismicityMaterials.push(mat);
+                this._seismicityPointCounts.push(nPts);
             } else {
                 // Non-seismicity points: uniform color + white outline.
                 // clipping: true + Three.js includes so material.clippingPlanes
@@ -1470,21 +1505,32 @@ export class GeoTectonicRenderer {
             if (isSeismicity && pointColors.length > 0) {
                 geom.setAttribute('color', new THREE.Float32BufferAttribute(pointColors, 3));
                 geom.setAttribute('pointSize', new THREE.Float32BufferAttribute(pointSizes, 1));
+                const nPts = pointSizes.length;
+                const timeNorms = new Float32Array(nPts);
+                for (let i = 0; i < nPts; i++) timeNorms[i] = nPts > 1 ? i / (nPts - 1) : 0;
+                geom.setAttribute('timeNorm', new THREE.Float32BufferAttribute(timeNorms, 1));
                 mat = new THREE.ShaderMaterial({
+                    uniforms: { u_timeThreshold: { value: 1.0 } },
                     vertexShader: `
                         attribute float pointSize;
+                        attribute float timeNorm;
                         attribute vec3 color;
                         varying vec3 vColor;
+                        varying float vTimeNorm;
                         void main() {
                             vColor = color;
+                            vTimeNorm = timeNorm;
                             vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
                             gl_PointSize = pointSize;
                             gl_Position = projectionMatrix * mvPosition;
                         }
                     `,
                     fragmentShader: `
+                        uniform float u_timeThreshold;
                         varying vec3 vColor;
+                        varying float vTimeNorm;
                         void main() {
+                            if (vTimeNorm > u_timeThreshold) discard;
                             float r = length(gl_PointCoord - vec2(0.5));
                             if (r > 0.5) discard;
                             float alpha = smoothstep(0.5, 0.38, r) * 0.9;
@@ -1495,6 +1541,7 @@ export class GeoTectonicRenderer {
                     depthTest: false,
                     depthWrite: false,
                 });
+                this._seismicityMaterials.push(mat);
             } else {
                 mat = new THREE.PointsMaterial({
                     color: style.color || 0xcccccc,

@@ -520,6 +520,7 @@ export class Dataset {
                     supportsLasso: false,
                     supportsTrilinear: false,
                     supportsLighting: false,
+                    supportsTimeline: !!this.dataMetadata?.colorQuantified,
                 };
             default:
                 log.warn(`Unknown dataSpec: ${this.dataSpec}`);
