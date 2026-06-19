@@ -172,6 +172,24 @@ export function createScene(APP, containerId = 'canvas-container', opts = {}) {
     APP.scene.add(floorMesh);
     APP._gridFloor = floorMesh;
 
+    // ── Debug: orbit-target crosshair ─────────────────────────────
+    // Small 3-axis cross rendered on top of everything so the orbit
+    // pivot is always visible. Toggle via APP._debugTargetMarker.visible.
+    {
+        const S = 0.015; // arm length
+        const verts = new Float32Array([-S, 0, 0, S, 0, 0, 0, -S, 0, 0, S, 0, 0, 0, -S, 0, 0, S]);
+        const cols = new Float32Array([1, 0, 0, 1, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0.5, 1, 0, 0.5, 1]);
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.BufferAttribute(verts, 3));
+        g.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+        const m = new THREE.LineBasicMaterial({ vertexColors: true, depthTest: false });
+        const marker = new THREE.LineSegments(g, m);
+        marker.renderOrder = 99999;
+        marker.frustumCulled = false;
+        APP.scene.add(marker);
+        APP._debugTargetMarker = marker;
+    }
+
     // ── Resize handler ───────────────────────────────────────────────
     function onWindowResize() {
         const w = container.clientWidth;

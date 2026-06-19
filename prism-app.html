@@ -6259,6 +6259,11 @@
             // Update controls (skipped while camera animation is active)
             if (!_cameraAnim) APP.controls.update();
 
+            // Debug: sync orbit-target crosshair
+            if (APP._debugTargetMarker) {
+                APP._debugTargetMarker.position.copy(APP.controls.target);
+            }
+
             // Keep S-111 arrows at constant screen-space size (must track camera zoom)
             s111Renderer.updatePositions();
             // Advect particle-flow tadpoles / smoke when mode is on. No-op otherwise.
