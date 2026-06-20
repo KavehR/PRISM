@@ -233,7 +233,7 @@
             "./src/ui/DockManager.js":                       "./src/ui/DockManager.js?v=9",
             "./src/ui/mixins/DockablePanelMixin.js":        "./src/ui/mixins/DockablePanelMixin.js?v=11",
             "./src/ui/panels/TimelinePanel.js":             "./src/ui/panels/TimelinePanel.js?v=6",
-            "./src/ui/panels/OutlinerPanel.js":             "./src/ui/panels/OutlinerPanel.js?v=26",
+            "./src/ui/panels/OutlinerPanel.js":             "./src/ui/panels/OutlinerPanel.js?v=27",
             "./src/rendering/renderers/TSRenderer.js":      "./src/rendering/renderers/TSRenderer.js?v=9",
             "./src/rendering/renderers/TrackingRenderer.js":"./src/rendering/renderers/TrackingRenderer.js?v=10",
             "./src/ui/panels/SpinoffPanel.js":              "./src/ui/panels/SpinoffPanel.js?v=16",
@@ -5484,13 +5484,147 @@
                     APP._geoTectonicLayerMap = APP._geoTectonicLayerMap || {};
                     APP._geoTectonicLayerMap[dataset.id] = layerName;
                     _ensureGeoTectonicTimelineAdapter();
-                    // Clean up transient property
+                    // Move features to permanent storage for Convert-to-Static export
+                    dataset._geoJsonFeatures = dataset._restFeatures;
                     delete dataset._restFeatures;
                     delete dataset._restGeomType;
                     log.info(`REST GEO_TECTONIC imported: ${layerName} (${features.length} features)`);
                 }).catch((err) => {
                     log.warn(`GeoTectonic layer load failed: ${err?.message || err}`);
                 });
+            });
+
+            // ── Convert to Static ─────────────────────────────────────────
+            // Outliner context menu "Convert to static" for remote datasets.
+            // Shows a dialog with storage options, converts the dataset to
+            // static, and removes the RDS badge.
+            eventBus.on('dataset:convert-to-static', async ({ dataset }) => {
+                if (!dataset) return;
+
+                // Estimate data size for display
+                const features = dataset._geoJsonFeatures;
+                const hasData = features?.length > 0;
+                const sizeEstimate = hasData
+                    ? (JSON.stringify(features).length / 1024 / 1024).toFixed(1)
+                    : '?';
+
+                // Wrap PrismDialog in a custom Promise so we can read the
+                // radio state BEFORE the overlay is removed from the DOM.
+                const result = await new Promise((resolve) => {
+                    const uid = `prism-static-${Date.now()}`;
+                    const overlay = document.createElement('div');
+                    overlay.className = 'prism-dialog-overlay';
+                    overlay.style.cssText =
+                        'position:fixed;inset:0;z-index:99999;display:flex;align-items:center;' +
+                        'justify-content:center;background:rgba(0,0,0,0.5);';
+
+                    const box = document.createElement('div');
+                    box.className = 'prism-dialog-box';
+                    box.style.cssText =
+                        'background:rgba(25,25,42,0.98);border:1px solid #444466;border-radius:6px;' +
+                        'padding:20px 24px;max-width:420px;min-width:320px;color:#ccc;' +
+                        'font-family:Segoe UI,Tahoma,sans-serif;box-shadow:0 8px 32px rgba(0,0,0,0.6);';
+
+                    const title = document.createElement('div');
+                    title.className = 'prism-dialog-title';
+                    title.style.cssText = 'font-size:15px;font-weight:600;color:#4fc3f7;margin-bottom:12px;';
+                    title.textContent = `Convert to Static \u2014 ${dataset.name}`;
+                    box.appendChild(title);
+
+                    const body = document.createElement('div');
+                    body.className = 'prism-dialog-message';
+                    body.style.cssText = 'font-size:13px;line-height:1.5;margin-bottom:16px;';
+                    body.innerHTML = [
+                        `<b>Dataset:</b> ${dataset.name}`,
+                        hasData ? `<b>Data size:</b> ~${sizeEstimate} MB (${features.length} features)` : '',
+                        '<div style="margin:10px 0 6px;color:#aaa">Choose where to save the static copy:</div>',
+                        `<label style="display:flex;align-items:center;gap:8px;cursor:pointer;padding:5px 0">`,
+                        `  <input type="radio" name="${uid}" value="download" checked style="accent-color:#4fc3f7">`,
+                        `  <span>\uD83D\uDCE5 <b>Download to local folder</b><br><small style="color:#888">Save GeoJSON file to your computer</small></span>`,
+                        `</label>`,
+                        `<label style="display:flex;align-items:center;gap:8px;cursor:pointer;padding:5px 0">`,
+                        `  <input type="radio" name="${uid}" value="embed" style="accent-color:#4fc3f7">`,
+                        `  <span>\uD83D\uDCE6 <b>Embed in project file</b><br><small style="color:#888">Included in next .prism save` +
+                            (sizeEstimate !== '?' && parseFloat(sizeEstimate) > 5 ? ' \u26A0\uFE0F large file' : '') +
+                            `</small></span>`,
+                        `</label>`,
+                        `<label style="display:flex;align-items:center;gap:8px;cursor:default;padding:5px 0;opacity:0.4">`,
+                        `  <input type="radio" name="${uid}" value="server" disabled style="accent-color:#4fc3f7">`,
+                        `  <span>\uD83C\uDF10 <b>Upload to remote server</b><br><small style="color:#666">Coming soon</small></span>`,
+                        `</label>`,
+                    ].join('');
+                    box.appendChild(body);
+
+                    const btnRow = document.createElement('div');
+                    btnRow.style.cssText = 'display:flex;gap:8px;justify-content:flex-end;';
+
+                    const close = (val) => {
+                        // Read radio state BEFORE removing overlay
+                        let backend = 'download';
+                        if (val) {
+                            const radios = overlay.querySelectorAll(`input[name="${uid}"]`);
+                            for (const r of radios) { if (r.checked) { backend = r.value; break; } }
+                        }
+                        overlay.remove();
+                        document.removeEventListener('keydown', onKey);
+                        resolve(val ? backend : null);
+                    };
+
+                    const onKey = (e) => { if (e.key === 'Escape') close(null); };
+                    document.addEventListener('keydown', onKey);
+
+                    const cancelBtn = document.createElement('button');
+                    cancelBtn.className = 'prism-dialog-btn';
+                    cancelBtn.textContent = 'Cancel';
+                    cancelBtn.style.cssText = 'padding:6px 16px;border:1px solid #555;background:transparent;color:#aaa;border-radius:4px;cursor:pointer;';
+                    cancelBtn.onclick = () => close(null);
+                    btnRow.appendChild(cancelBtn);
+
+                    const convertBtn = document.createElement('button');
+                    convertBtn.className = 'prism-dialog-btn';
+                    convertBtn.textContent = 'Convert';
+                    convertBtn.style.cssText = 'padding:6px 16px;border:none;background:#4fc3f7;color:#111;border-radius:4px;cursor:pointer;font-weight:600;';
+                    convertBtn.onclick = () => close(true);
+                    btnRow.appendChild(convertBtn);
+
+                    box.appendChild(btnRow);
+                    overlay.appendChild(box);
+                    document.body.appendChild(overlay);
+                    convertBtn.focus();
+                });
+
+                if (!result) return;
+                const backend = result; // 'download' | 'embed'
+
+                if (backend === 'download') {
+                    if (!hasData) {
+                        await PrismDialog.show({
+                            title: 'No Data Available',
+                            message: 'This dataset has no cached features to export.',
+                            buttons: [{ label: 'OK', value: null, primary: true }],
+                        });
+                        return;
+                    }
+                    const geojson = { type: 'FeatureCollection', features };
+                    const blob = new Blob([JSON.stringify(geojson)], { type: 'application/geo+json' });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = `${dataset.name.replace(/[^a-zA-Z0-9_-]/g, '_')}.geojson`;
+                    a.click();
+                    URL.revokeObjectURL(url);
+                }
+
+                // Mark dataset as static — applies to all backends
+                dataset.dataSource.type = 'static';
+                if (backend === 'embed') {
+                    dataset.dataSource.embedded = true;
+                }
+
+                // Refresh Outliner to remove RDS badge
+                APP.outlinerPanel?.refresh();
+
+                log.info(`Dataset converted to static (${backend}): ${dataset.name}`);
             });
 
             // fetch, and dispose on DATASET_REMOVED. No per-viewport

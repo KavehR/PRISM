@@ -790,10 +790,13 @@ export class OutlinerPanel {
                 }
 
                 // ── RDS badge for remote-origin datasets ──
+                // Only shown when the dataset is currently remote (not converted to static).
+                // Datasets converted to static keep remoteQuery for Phase 4 round-trip
+                // but lose the badge.
                 $span.find('.outliner-rds-badge').remove();
                 if (d.datasetId) {
                     const ds = projectManager.getDataset(d.datasetId);
-                    if (ds?.dataMetadata?.remoteQuery || ds?.dataSource?.type === 'remote') {
+                    if (ds?.dataSource?.type === 'remote') {
                         const $badge = $(
                             '<span class="outliner-rds-badge" title="Remote Data Stream">\uD83D\uDCE1</span>'
                         );
@@ -1843,16 +1846,16 @@ export class OutlinerPanel {
         if (!dataset) return;
 
         const query = dataset.dataMetadata?.remoteQuery;
-        const isRemote = !!(query || dataset.dataSource?.type === 'remote');
+        const isCurrentlyRemote = dataset.dataSource?.type === 'remote';
         const hasQuery = !!query;
 
         const items = [];
 
-        // "View remote query" — only for remote datasets with stored query
+        // "View remote query" — any dataset with stored query (remote or converted)
         items.push({
             label: 'View remote query...',
             icon: '\uD83D\uDCE1',
-            visible: isRemote && hasQuery,
+            visible: hasQuery,
             action: () => {
                 if (query?.protocolId) {
                     eventBus.emit('remote:reconfigure', { dataset });
@@ -1862,20 +1865,19 @@ export class OutlinerPanel {
             },
         });
 
-        // "Convert to static" — only for remote datasets (Phase 3 placeholder)
+        // "Convert to static" — only for currently-remote datasets
         items.push({
             label: 'Convert to static...',
             icon: '\uD83D\uDCBE',
-            visible: isRemote,
-            enabled: false,
-            action: () => {},
+            visible: isCurrentlyRemote,
+            action: () => eventBus.emit('dataset:convert-to-static', { dataset }),
         });
 
         // "Switch to remote" — only for static datasets with saved query (Phase 4 placeholder)
         items.push({
             label: 'Switch to remote...',
             icon: '\uD83D\uDD04',
-            visible: !isRemote && hasQuery,
+            visible: !isCurrentlyRemote && hasQuery,
             enabled: false,
             action: () => {},
         });
@@ -2084,6 +2086,11 @@ export class OutlinerPanel {
      * Refresh the entire tree
      * @private
      */
+    /** Public refresh — rebuilds the tree from current dataset state. */
+    refresh() {
+        this._refreshTree();
+    }
+
     _refreshTree() {
         if (this.fancytree) {
             // Rebuild entire tree from flat dataset list
