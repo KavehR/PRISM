@@ -264,6 +264,11 @@ export class RemoteDataPanel {
             this.showQueryInfo(dataset);
         });
 
+        // Phase 4 round-trip: walk the REST cascade from a saved query.
+        this._restReconfigureUnsub = eventBus.on('remote:rest-reconfigure', ({ dataset }) => {
+            this.openForRestReconfigure(dataset);
+        });
+
         // Live viewport tracking for extent sliders.
         this._viewportUnsub = eventBus.on('viewport:changed', () => {
             if (!this._snapToViewport) return;
@@ -4425,6 +4430,99 @@ export class RemoteDataPanel {
     }
 
     /**
+     * Open the panel pre-populated for a REST-API dataset's stored query.
+     * Walks the REST cascade: protocol → server → dataset → parameter,
+     * matching the stored query to a preset or falling back to custom.
+     * @param {Object} dataset — Dataset instance with dataMetadata.remoteQuery
+     */
+    async openForRestReconfigure(dataset) {
+        const q = dataset?.dataMetadata?.remoteQuery;
+        if (!q || q.type !== 'rest-api') {
+            log.warn('openForRestReconfigure: not a REST-API query');
+            return;
+        }
+
+        if (!this.visible) this.show();
+
+        // Protocol → REST API
+        this._protocolSection.select.value = 'rest';
+        await this._onProtocolChanged();
+
+        // Server → match baseUrl to a known server option
+        const serverSel = this._serverSection.select;
+        const known = Array.from(serverSel.options).some((o) => o.value === q.baseUrl);
+        if (known) {
+            serverSel.value = q.baseUrl;
+        } else {
+            // Fall back to custom URL
+            serverSel.value = '__custom__';
+        }
+        await this._onServerChanged();
+        if (serverSel.value === '__custom__' && this._customUrlInput) {
+            this._customUrlInput.value = q.baseUrl;
+            this._customUrlInput.dispatchEvent(new Event('change'));
+            await this._onServerChanged();
+        }
+
+        // Dataset → select first endpoint (typically 'query')
+        const dsSel = this._datasetSection.select;
+        if (dsSel.options.length > 1) {
+            dsSel.selectedIndex = 1; // first non-placeholder
+            await this._onDatasetChanged();
+        }
+
+        // Parameter → try to match stored requests to a preset
+        const paramSel = this._paramSection.select;
+        if (this._parameters?.length && q.requests?.length) {
+            let matched = false;
+            for (const param of this._parameters) {
+                if (!param.isPreset) continue;
+                const cfg = param.presetConfig;
+                // Match single-request presets
+                if (!cfg.multi && q.requests.length === 1 && cfg.params) {
+                    const storedQS = new URLSearchParams(q.requests[0].params).toString();
+                    const presetQS = new URLSearchParams(cfg.params).toString();
+                    if (storedQS === presetQS) {
+                        paramSel.value = param.id;
+                        matched = true;
+                        break;
+                    }
+                }
+                // Match multi-request presets
+                if (cfg.multi && q.requests.length === cfg.multi.length) {
+                    const allMatch = cfg.multi.every((mp, i) => {
+                        const pQS = new URLSearchParams(mp).toString();
+                        const sQS = new URLSearchParams(q.requests[i]?.params || {}).toString();
+                        return pQS === sQS;
+                    });
+                    if (allMatch) {
+                        paramSel.value = param.id;
+                        matched = true;
+                        break;
+                    }
+                }
+            }
+            if (!matched) {
+                // Fall back to custom query, pre-fill fields from first request
+                paramSel.value = '__custom__';
+            }
+            this._onParameterChanged();
+
+            // If custom was selected, populate the query field inputs
+            if (!matched && q.requests[0]?.params && this._restFieldInputs) {
+                for (const [key, val] of Object.entries(q.requests[0].params)) {
+                    if (key === 'format') continue; // implicit
+                    const input = this._restFieldInputs[key];
+                    if (input) input.value = val;
+                }
+            }
+        }
+
+        this._setStatus(`Re-access: ${dataset.name}. Adjust parameters and press Fetch & Import.`, 'info');
+        log.info(`REST reconfigure opened for: ${dataset.name}`);
+    }
+
+    /**
      * Programmatic restore: walk the cascade from a stored remoteQuery
      * and auto-trigger streaming. Used by RecipeRunner to re-stream
      * lightweight project datasets that weren't embedded as binary.
@@ -6102,7 +6200,7 @@ export class RemoteDataPanel {
 
     dispose() {
         if (this._adapter) this._adapter.abort();
-        for (const key of ['_reaccessUnsub', '_showQueryUnsub']) {
+        for (const key of ['_reaccessUnsub', '_showQueryUnsub', '_restReconfigureUnsub']) {
             if (this[key]) {
                 try {
                     this[key]();

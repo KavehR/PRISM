@@ -1873,13 +1873,12 @@ export class OutlinerPanel {
             action: () => eventBus.emit('dataset:convert-to-static', { dataset }),
         });
 
-        // "Switch to remote" — only for static datasets with saved query (Phase 4 placeholder)
+        // "Switch to remote" — only for static datasets with saved query
         items.push({
             label: 'Switch to remote...',
             icon: '\uD83D\uDD04',
             visible: !isCurrentlyRemote && hasQuery,
-            enabled: false,
-            action: () => {},
+            action: () => eventBus.emit('dataset:switch-to-remote', { dataset }),
         });
 
         // Only show if there are visible items
