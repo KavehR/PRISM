@@ -863,9 +863,15 @@ export class AppInitializer {
                     this.switchCameraView(val);
                 }
             );
-            viewFolder.addDropdown('Camera Focus Mode', ['Auto-Center', 'Auto-Center XZ'], 'Auto-Center', (val) => {
-                APP.controls.focusMode = val === 'Auto-Center XZ' ? 'auto-center-xz' : 'auto-center';
-            });
+            viewFolder.addDropdown(
+                'Camera Focus Mode',
+                ['Auto-Center', 'Auto-Center XZ', 'Free'],
+                'Auto-Center',
+                (val) => {
+                    APP.controls.focusMode =
+                        val === 'Auto-Center XZ' ? 'auto-center-xz' : val === 'Free' ? 'free' : 'auto-center';
+                }
+            );
         }
 
         // Projection folder (skip if projection excluded)

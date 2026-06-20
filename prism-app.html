@@ -2593,6 +2593,12 @@
             // cycling candidates while the user drags.
             _dbgVoxelLocked = true;
 
+            // Free mode: skip pivot search entirely — orbit around current target
+            if (APP.controls.focusMode === 'free') {
+                APP.controls._convActive = false;
+                return null;
+            }
+
             const targets = APP.controls.getRaycastTargets();
             if (!targets || targets.length === 0) return null;
 
@@ -3411,8 +3417,8 @@
             viewFolder.addDropdown('Camera', ['persp', 'top', 'bottom', 'front', 'rear', 'left', 'right'], 'persp', (value) => {
                 switchCameraView(value);
             });
-            viewFolder.addDropdown('Camera Focus Mode', ['Auto-Center', 'Auto-Center XZ'], 'Auto-Center', (value) => {
-                APP.controls.focusMode = value === 'Auto-Center XZ' ? 'auto-center-xz' : 'auto-center';
+            viewFolder.addDropdown('Camera Focus Mode', ['Auto-Center', 'Auto-Center XZ', 'Free'], 'Auto-Center', (value) => {
+                APP.controls.focusMode = value === 'Auto-Center XZ' ? 'auto-center-xz' : value === 'Free' ? 'free' : 'auto-center';
             });
             viewFolder.addToggle('Orthographic', false, (value) => {
                 setOrthographicMode(value);
