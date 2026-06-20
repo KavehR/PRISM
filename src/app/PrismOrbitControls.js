@@ -144,6 +144,11 @@ class PrismOrbitControls extends EventDispatcher {
         this._convAngle = 0.5; // radians of rotation for full convergence
         this._convCamVoxelDist = 0; // locked camera-to-voxel distance
 
+        // Focus mode: 'auto-center' (XYZ) or 'auto-center-xz' (lock camera Y)
+        this.focusMode = 'auto-center';
+        this._lockedCamY = null; // saved camera Y for drag-scope lock
+        this._lockedTgtY = null; // saved target Y for drag-scope lock
+
         // Change detection
         this._lastPosition = new Vector3();
         this._lastQuaternion = new Quaternion();
@@ -356,6 +361,13 @@ class PrismOrbitControls extends EventDispatcher {
             }
         }
 
+        // Auto-Center XZ: lock camera + target Y for the full drag
+        if (this._lockedCamY !== null) {
+            this.object.position.y = this._lockedCamY;
+            this.target.y = this._lockedTgtY;
+            this._offset.subVectors(this.object.position, this.target);
+        }
+
         // ── Dynamic near plane — scale with orbit distance so the
         // camera can zoom arbitrarily close without clipping.
         // far stays fixed; near shrinks proportionally.
@@ -522,6 +534,15 @@ class PrismOrbitControls extends EventDispatcher {
         this._convCamVoxelDist = this.object.position.distanceTo(hit);
         this._convActive = true;
 
+        // Auto-Center XZ: lock camera + target Y for the entire drag
+        if (this.focusMode === 'auto-center-xz') {
+            this._lockedCamY = this.object.position.y;
+            this._lockedTgtY = this.target.y;
+        } else {
+            this._lockedCamY = null;
+            this._lockedTgtY = null;
+        }
+
         // Arcball radius = screen distance from hit to screen center.
         // Clicking near center → small radius → fast rotation (near axis);
         // clicking near edge → large radius → finer control.
@@ -669,6 +690,8 @@ class PrismOrbitControls extends EventDispatcher {
             this.dispatchEvent(_endEvent);
             this._state = _STATE.NONE;
             this._convActive = false;
+            this._lockedCamY = null;
+            this._lockedTgtY = null;
         } else if (this._pointers.length === 1) {
             const id = this._pointers[0];
             const pos = this._pointerPositions[id];

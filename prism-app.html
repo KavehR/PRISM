@@ -2630,6 +2630,11 @@
                             APP.controls._convProgress = 0;
                             APP.controls._convCamVoxelDist = APP.camera.position.distanceTo(found);
                             APP.controls._convActive = true;
+                            // Auto-Center XZ: lock camera + target Y for entire drag
+                            if (APP.controls.focusMode === 'auto-center-xz') {
+                                APP.controls._lockedCamY = APP.camera.position.y;
+                                APP.controls._lockedTgtY = APP.controls.target.y;
+                            }
                             return null;
                         }
                     }
@@ -3405,6 +3410,9 @@
             const viewFolder = APP.controlPanel.addFolder('View', true);
             viewFolder.addDropdown('Camera', ['persp', 'top', 'bottom', 'front', 'rear', 'left', 'right'], 'persp', (value) => {
                 switchCameraView(value);
+            });
+            viewFolder.addDropdown('Camera Focus Mode', ['Auto-Center', 'Auto-Center XZ'], 'Auto-Center', (value) => {
+                APP.controls.focusMode = value === 'Auto-Center XZ' ? 'auto-center-xz' : 'auto-center';
             });
             viewFolder.addToggle('Orthographic', false, (value) => {
                 setOrthographicMode(value);
