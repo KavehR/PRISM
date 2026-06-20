@@ -20,6 +20,7 @@ import { WFSAdapter } from '../../data/adapters/WFSAdapter.js';
 import { WCSAdapter } from '../../data/adapters/WCSAdapter.js';
 import { SOSAdapter } from '../../data/adapters/SOSAdapter.js';
 import { CMEMSAdapter } from '../../data/adapters/CMEMSAdapter.js';
+import { RESTAdapter } from '../../data/adapters/RESTAdapter.js';
 import { ERDDAPStreamLoader, runWithConcurrency } from '../../data/loaders/ERDDAPStreamLoader.js';
 import { OPeNDAPStreamLoader } from '../../data/loaders/OPeNDAPStreamLoader.js';
 import { Dataset, DataSpec } from '../../project/Dataset.js';
@@ -48,6 +49,7 @@ const PROTOCOL_REGISTRY = [
     { id: 'wcs', label: 'WCS', factory: () => new WCSAdapter() },
     { id: 'sos', label: 'SOS', factory: () => new SOSAdapter() },
     { id: 'cmems', label: 'Copernicus Marine', factory: () => new CMEMSAdapter() },
+    { id: 'rest', label: 'REST API', factory: () => new RESTAdapter() },
 ];
 
 /**
@@ -917,6 +919,26 @@ export class RemoteDataPanel {
             this._refreshActionLabel();
             return;
         }
+
+        // REST API branch: preset queries import directly; custom shows
+        // dynamic query fields. No value-range probe.
+        if (this._isRestAdapter()) {
+            this._selectedParameter = this._parameters.find((p) => p.id === id) || null;
+            this._valueSubRange = { min: 0, max: 1 };
+            this._valueRangeContainer.innerHTML = '';
+            this._valueRangeContainer.style.display = 'none';
+            this._restQueryContainer?.remove();
+            this._restQueryContainer = null;
+
+            if (this._selectedParameter?.isCustom) {
+                this._buildRestQueryFields(this._selectedParameter.queryFields);
+            }
+
+            this._importBtn.style.display = 'block';
+            this._importBtn.disabled = false;
+            this._refreshActionLabel();
+            return;
+        }
         // Phase C1: the "Currents (u, v)" pseudo-option has no matching entry
         // in `this._parameters` — resolve it to the synthetic descriptor.
         this._selectedParameter =
@@ -1220,6 +1242,8 @@ export class RemoteDataPanel {
         if (this._isSosAdapter()) return false;
         // CMEMS delegates to the WMS overlay pipeline — no numeric stream.
         if (this._isCmemsAdapter()) return false;
+        // REST API fetches pre-built responses — no numeric streaming.
+        if (this._isRestAdapter()) return false;
         const hasLat = !!this._extents.lat;
         const hasLon = !!this._extents.lon;
         if (!hasLat || !hasLon) return false;
@@ -1295,6 +1319,11 @@ export class RemoteDataPanel {
         return this._adapter?.name === 'CMEMS';
     }
 
+    /** @private — true when the active protocol adapter is REST API. */
+    _isRestAdapter() {
+        return this._adapter?.name === 'REST API';
+    }
+
     /**
      * Update the action button label based on streamability and mode.
      * Re-access mode (Outliner dblclick on a streamed dataset) always
@@ -1324,6 +1353,10 @@ export class RemoteDataPanel {
         }
         if (this._isCmemsAdapter()) {
             this._importBtn.textContent = 'Import';
+            return;
+        }
+        if (this._isRestAdapter()) {
+            this._importBtn.textContent = 'Fetch & Import';
             return;
         }
         const kind = this._isStreamable();
@@ -5049,6 +5082,13 @@ export class RemoteDataPanel {
             return;
         }
 
+        // REST API branch: fetch GeoJSON from the REST endpoint, create
+        // a GEO_TECTONIC dataset, and emit DATASET_IMPORTED.
+        if (this._isRestAdapter()) {
+            void this._importRestDataset();
+            return;
+        }
+
         const streamKind = this._isStreamable();
 
         // Pseudo-parameters (currents pair) MUST take a stream path.
@@ -5341,6 +5381,154 @@ export class RemoteDataPanel {
         if (this.onImport) this.onImport(dataset, null);
 
         this._setStatus(`Imported: ${dataset.name}`, 'success');
+    }
+
+    /**
+     * Build dynamic query field controls for REST API "Custom query".
+     * @param {Array} fields — query field descriptors from the adapter
+     * @private
+     */
+    _buildRestQueryFields(fields) {
+        if (!fields?.length) return;
+
+        const container = document.createElement('div');
+        container.className = 'rest-query-fields';
+        container.style.cssText = 'margin-top: 8px; display: flex; flex-direction: column; gap: 4px;';
+
+        const heading = document.createElement('div');
+        heading.textContent = 'Query Parameters';
+        heading.style.cssText = 'font-size: 12px; color: #4fc3f7; margin-bottom: 2px;';
+        container.appendChild(heading);
+
+        this._restFieldInputs = {};
+
+        for (const field of fields) {
+            const row = document.createElement('div');
+            row.style.cssText = 'display: flex; align-items: center; gap: 6px;';
+
+            const label = document.createElement('label');
+            label.textContent = field.label || field.id;
+            label.style.cssText = 'flex: 0 0 120px; font-size: 11px; color: #aaa;';
+            row.appendChild(label);
+
+            const input = document.createElement('input');
+            input.type = field.type === 'date' ? 'date' : 'number';
+            input.style.cssText =
+                'flex: 1; background: #1a1a30; border: 1px solid #333; color: #ccc; ' +
+                'padding: 3px 6px; border-radius: 3px; font-size: 11px;';
+            if (field.default !== '' && field.default != null) input.value = field.default;
+            if (field.min != null) input.min = field.min;
+            if (field.max != null) input.max = field.max;
+            if (field.step != null) input.step = field.step;
+            if (field.type === 'date') input.placeholder = 'YYYY-MM-DD';
+            row.appendChild(input);
+
+            this._restFieldInputs[field.id] = input;
+            container.appendChild(row);
+        }
+
+        // Insert before the import button's parent row
+        this._importBtn.parentElement.before(container);
+        this._restQueryContainer = container;
+    }
+
+    /**
+     * Collect custom query field values from the dynamic REST controls.
+     * @returns {Object} — key/value pairs of non-empty fields
+     * @private
+     */
+    _collectRestQueryValues() {
+        const values = {};
+        if (!this._restFieldInputs) return values;
+        for (const [id, input] of Object.entries(this._restFieldInputs)) {
+            if (input.value !== '') values[id] = input.value;
+        }
+        return values;
+    }
+
+    /**
+     * Import a REST API dataset. Fetches data from the endpoint, creates
+     * a GEO_TECTONIC dataset, and emits DATASET_IMPORTED.
+     * @private
+     */
+    async _importRestDataset() {
+        const param = this._selectedParameter;
+        const adapter = this._adapter;
+        if (!param || !adapter?.fetchData) {
+            this._setStatus('REST parameter not selected', 'error');
+            return;
+        }
+
+        const serverUrl = this._selectedServer;
+        const endpointId = this._selectedDataset?.id || 'query';
+
+        // Build query config from preset or custom fields
+        let queryConfigs;
+        let mergeStrategy;
+
+        if (param.isPreset) {
+            const cfg = param.presetConfig;
+            if (cfg.multi) {
+                queryConfigs = cfg.multi;
+                mergeStrategy = cfg.mergeStrategy;
+            } else {
+                queryConfigs = [cfg.params];
+            }
+        } else if (param.isCustom) {
+            const values = this._collectRestQueryValues();
+            queryConfigs = [{ format: 'geojson', ...values }];
+        } else {
+            this._setStatus('Unknown REST parameter type', 'error');
+            return;
+        }
+
+        this._importBtn.disabled = true;
+        this._setStatus('Fetching data from REST API...', 'info');
+
+        try {
+            const result = await adapter.fetchData(serverUrl, endpointId, queryConfigs, mergeStrategy);
+            const features = result.features;
+
+            if (!features?.length) {
+                this._setStatus('No features returned from API', 'warn');
+                this._importBtn.disabled = false;
+                return;
+            }
+
+            const remoteQuery = adapter.buildRemoteQuery(param, param.isCustom ? this._collectRestQueryValues() : null);
+
+            const dataset = new Dataset({
+                name: `REST: ${param.name} (${features.length} features)`,
+                dataSpec: DataSpec.GEO_TECTONIC,
+                dataSource: { type: 'remote' },
+                dataMetadata: {
+                    group: 'Remote Streams',
+                    description: `${features.length} features from ${serverUrl}`,
+                    layerColor: '#ff4400',
+                    colorQuantified: true,
+                    remoteQuery,
+                },
+            });
+
+            // Attach features for the DATASET_IMPORTED handler
+            dataset._restFeatures = features;
+            dataset._restGeomType = 'Point';
+
+            eventBus.emit(RemoteDataEvents.DATASET_IMPORTED, { dataset, schema: null });
+            if (this.onImport) this.onImport(dataset, null);
+
+            this._setStatus(`Imported: ${features.length} features`, 'success');
+            log.info(`REST import: ${features.length} features from ${serverUrl}/${endpointId}`);
+        } catch (err) {
+            if (err.name === 'AbortError') {
+                this._setStatus('Fetch cancelled', 'info');
+            } else {
+                this._setStatus(`REST fetch failed: ${err.message}`, 'error');
+                log.warn('REST import error:', err);
+            }
+        } finally {
+            this._importBtn.disabled = false;
+        }
     }
 
     /**

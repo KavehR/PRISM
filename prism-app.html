@@ -272,7 +272,7 @@
             "./src/ui/providers/TrackingTooltipProvider.js": "./src/ui/providers/TrackingTooltipProvider.js?v=1",
             "./src/ui/providers/S111TooltipProvider.js":     "./src/ui/providers/S111TooltipProvider.js?v=2",
             "./src/ui/providers/SOSTooltipProvider.js":      "./src/ui/providers/SOSTooltipProvider.js?v=1",
-            "./src/ui/panels/RemoteDataPanel.js":            "./src/ui/panels/RemoteDataPanel.js?v=37",
+            "./src/ui/panels/RemoteDataPanel.js":            "./src/ui/panels/RemoteDataPanel.js?v=38",
             "./src/data/adapters/ProtocolAdapter.js":        "./src/data/adapters/ProtocolAdapter.js?v=1",
             "./src/data/adapters/ERDDAPAdapter.js":          "./src/data/adapters/ERDDAPAdapter.js?v=2",
             "./src/data/adapters/ERDDAPCanonicalInfo.js":    "./src/data/adapters/ERDDAPCanonicalInfo.js?v=2",
@@ -283,6 +283,7 @@
             "./src/data/adapters/WCSAdapter.js":             "./src/data/adapters/WCSAdapter.js?v=1",
             "./src/data/adapters/SOSAdapter.js":             "./src/data/adapters/SOSAdapter.js?v=1",
             "./src/data/adapters/CMEMSAdapter.js":           "./src/data/adapters/CMEMSAdapter.js?v=1",
+            "./src/data/adapters/RESTAdapter.js":             "./src/data/adapters/RESTAdapter.js?v=1",
             "./src/data/parsers/wms/WmsCapabilitiesParser.js": "./src/data/parsers/wms/WmsCapabilitiesParser.js?v=1",
             "./src/data/parsers/wfs/WfsCapabilitiesParser.js": "./src/data/parsers/wfs/WfsCapabilitiesParser.js?v=1",
             "./src/data/parsers/wcs/WcsCapabilitiesParser.js": "./src/data/parsers/wcs/WcsCapabilitiesParser.js?v=1",
@@ -5453,6 +5454,45 @@
             // ── WFS vector lifecycle ───────────────────────────────────────
             // Mirror of the WMS block above: spawn a per-dataset
             // WFSVectorRenderer on import, kick the first GetFeature
+            // ── GEO_TECTONIC (REST API) lifecycle ───────────────────────
+            // REST adapter imports GeoJSON features → GeoTectonicRenderer.
+            eventBus.on(RemoteDataEvents.DATASET_IMPORTED, ({ dataset }) => {
+                if (dataset?.dataSpec !== DataSpec.GEO_TECTONIC) return;
+                const features = dataset._restFeatures;
+                if (!features?.length) return;
+                const geomType = dataset._restGeomType || 'Point';
+
+                const gtr = APP.geoTectonicRenderer;
+                if (!gtr) { log.warn('GeoTectonicRenderer not available'); return; }
+                if (!gtr.groupPlanar.parent) {
+                    gtr.addToScene(APP.scene);
+                    gtr.setProjection(APP.currentProjection || 'planar');
+                }
+                if (viewportManager && !gtr._viewport) {
+                    const { scaleX, scaleZ, lonRange, latRange } = viewportManager.getSubRectDims();
+                    const center = viewportManager.getStableGeoCenter();
+                    gtr.setViewport(
+                        center.lon - lonRange / 2, center.lon + lonRange / 2,
+                        center.lat - latRange / 2, center.lat + latRange / 2,
+                        new THREE.Vector3(scaleX, 1, scaleZ),
+                    );
+                }
+
+                const layerName = dataset.name;
+                gtr.loadLayerFromData(layerName, { geomType, features }).then(() => {
+                    projectManager.addDataset(dataset);
+                    APP._geoTectonicLayerMap = APP._geoTectonicLayerMap || {};
+                    APP._geoTectonicLayerMap[dataset.id] = layerName;
+                    _ensureGeoTectonicTimelineAdapter();
+                    // Clean up transient property
+                    delete dataset._restFeatures;
+                    delete dataset._restGeomType;
+                    log.info(`REST GEO_TECTONIC imported: ${layerName} (${features.length} features)`);
+                }).catch((err) => {
+                    log.warn(`GeoTectonic layer load failed: ${err?.message || err}`);
+                });
+            });
+
             // fetch, and dispose on DATASET_REMOVED. No per-viewport
             // refetch — the GeoJSON stays cached on the renderer.
             eventBus.on(RemoteDataEvents.DATASET_IMPORTED, ({ dataset }) => {
