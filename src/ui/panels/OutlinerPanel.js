@@ -15,6 +15,7 @@ import { eventBus } from '../../utils/EventBus.js';
 import { projectManager, ProjectEvents } from '../../project/ProjectManager.js';
 import { DataSpec, DatasetEvents } from '../../project/Dataset.js';
 import { createLogger } from '../../utils/Logger.js';
+import { ContextMenu } from '../components/ContextMenu.js';
 
 const log = createLogger('OutlinerPanel');
 
@@ -37,6 +38,8 @@ export class OutlinerPanel {
         this.dockHeight = 250;
         this.minWidth = 200;
         this.minHeight = 150;
+
+        this._contextMenu = new ContextMenu();
 
         this._createPanel();
         this._injectStyles();
@@ -472,6 +475,17 @@ export class OutlinerPanel {
                 color: #888;
             }
 
+            /* RDS badge — small antenna icon after the tree icon */
+            .outliner-rds-badge {
+                display: inline-block;
+                font-size: 9px;
+                margin-left: -4px;
+                margin-right: 2px;
+                vertical-align: super;
+                opacity: 0.8;
+                cursor: default;
+            }
+
             /* Metadata info nodes — dimmer, smaller, word-wrap for readability */
             #outliner-tree .fancytree-node[data-is-metadata="true"] .fancytree-title,
             #outliner-tree .outliner-metadata-node .fancytree-title {
@@ -774,6 +788,18 @@ export class OutlinerPanel {
                     // Order: title → trash → eye (right-aligned via CSS margin-left:auto on trash)
                     $title.after($eye).after($trash);
                 }
+
+                // ── RDS badge for remote-origin datasets ──
+                $span.find('.outliner-rds-badge').remove();
+                if (d.datasetId) {
+                    const ds = projectManager.getDataset(d.datasetId);
+                    if (ds?.dataMetadata?.remoteQuery || ds?.dataSource?.type === 'remote') {
+                        const $badge = $(
+                            '<span class="outliner-rds-badge" title="Remote Data Stream">\uD83D\uDCE1</span>'
+                        );
+                        $span.find('.fancytree-custom-icon, .fancytree-icon').first().after($badge);
+                    }
+                }
             },
             extensions: ['filter', 'dnd5'],
             filter: {
@@ -819,6 +845,14 @@ export class OutlinerPanel {
         this.fancytree = $.ui.fancytree.getTree(this.treeElement);
 
         // Resize is now handled by DockablePanelMixin
+
+        // ── Context menu on right-click ──
+        $(this.treeElement).on('contextmenu', '.fancytree-node', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            const node = $.ui.fancytree.getNode(e.target);
+            if (node) this._showNodeContextMenu(e.pageX, e.pageY, node);
+        });
 
         log.info('Fancytree initialized');
     }
@@ -1107,6 +1141,7 @@ export class OutlinerPanel {
             'Imported Shapefiles': 'globe',
             'Imported GeoPackages': 'globe',
             'CIESM Malo Rio': 'globe',
+            'USGS Earthquake Hazards': 'globe',
             'Remote Streams': 'stream',
         };
         const grouped = [];
@@ -1767,14 +1802,12 @@ export class OutlinerPanel {
     }
 
     /**
-     * Handle double-click on a dataset row. Remote-origin datasets (those
-     * with `dataMetadata.remoteQuery` set by RemoteDataPanel at stream/
-     * import time) re-open the Remote Data Stream panel pre-seeded with
-     * their stored cascade via the `remote:reconfigure` event. Non-remote
-     * datasets fall through untouched.
+     * Handle double-click on a dataset row. Remote-origin datasets re-open
+     * the Remote Data Stream panel. RDSP cascade queries (protocolId set)
+     * use the existing reconfigure flow; generic REST-API queries open the
+     * panel with query info display.
      * @param {string} datasetId
-     * @returns {boolean|undefined} false when the event was handled, so
-     *   Fancytree skips its default dblclick behaviour.
+     * @returns {boolean|undefined} false when handled
      * @private
      */
     _onDatasetDoubleClicked(datasetId) {
@@ -1782,9 +1815,74 @@ export class OutlinerPanel {
         if (!dataset) return undefined;
         const query = dataset.dataMetadata?.remoteQuery;
         if (!query) return undefined;
-        eventBus.emit('remote:reconfigure', { dataset });
-        log.info(`Remote dataset dblclick → reconfigure: ${dataset.name}`);
+
+        if (query.protocolId) {
+            // RDSP cascade query (ERDDAP, OPeNDAP, etc.)
+            eventBus.emit('remote:reconfigure', { dataset });
+            log.info(`Remote dataset dblclick → reconfigure: ${dataset.name}`);
+        } else {
+            // Generic remote query (REST-API, etc.)
+            eventBus.emit('remote:show-query', { dataset });
+            log.info(`Remote dataset dblclick → show query: ${dataset.name}`);
+        }
         return false;
+    }
+
+    /**
+     * Show context menu for a Fancytree node.
+     * @param {number} x — pageX
+     * @param {number} y — pageY
+     * @param {Object} node — Fancytree node
+     * @private
+     */
+    _showNodeContextMenu(x, y, node) {
+        const d = node.data;
+        if (!d?.datasetId || d.isMetadata) return;
+
+        const dataset = projectManager.getDataset(d.datasetId);
+        if (!dataset) return;
+
+        const query = dataset.dataMetadata?.remoteQuery;
+        const isRemote = !!(query || dataset.dataSource?.type === 'remote');
+        const hasQuery = !!query;
+
+        const items = [];
+
+        // "View remote query" — only for remote datasets with stored query
+        items.push({
+            label: 'View remote query...',
+            icon: '\uD83D\uDCE1',
+            visible: isRemote && hasQuery,
+            action: () => {
+                if (query?.protocolId) {
+                    eventBus.emit('remote:reconfigure', { dataset });
+                } else {
+                    eventBus.emit('remote:show-query', { dataset });
+                }
+            },
+        });
+
+        // "Convert to static" — only for remote datasets (Phase 3 placeholder)
+        items.push({
+            label: 'Convert to static...',
+            icon: '\uD83D\uDCBE',
+            visible: isRemote,
+            enabled: false,
+            action: () => {},
+        });
+
+        // "Switch to remote" — only for static datasets with saved query (Phase 4 placeholder)
+        items.push({
+            label: 'Switch to remote...',
+            icon: '\uD83D\uDD04',
+            visible: !isRemote && hasQuery,
+            enabled: false,
+            action: () => {},
+        });
+
+        // Only show if there are visible items
+        const visibleItems = items.filter((i) => i.visible !== false);
+        if (visibleItems.length) this._contextMenu.show(x, y, items);
     }
 
     /**

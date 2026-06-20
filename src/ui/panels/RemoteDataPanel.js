@@ -256,6 +256,12 @@ export class RemoteDataPanel {
             this.openForReconfigure(dataset);
         });
 
+        // Generic remote queries (REST-API, etc.) that don't map to the
+        // RDSP cascade. Show the panel with a read-only query summary.
+        this._showQueryUnsub = eventBus.on('remote:show-query', ({ dataset }) => {
+            this.showQueryInfo(dataset);
+        });
+
         // Live viewport tracking for extent sliders.
         this._viewportUnsub = eventBus.on('viewport:changed', () => {
             if (!this._snapToViewport) return;
@@ -4348,6 +4354,44 @@ export class RemoteDataPanel {
     }
 
     /**
+     * Show stored query info for non-cascade remote datasets (REST-API).
+     * Displays a dialog with a read-only summary of the query parameters.
+     * @param {Object} dataset — Dataset instance
+     */
+    showQueryInfo(dataset) {
+        const q = dataset?.dataMetadata?.remoteQuery;
+        if (!q) return;
+
+        // Build human-readable summary
+        const parts = [];
+        if (q.baseUrl) parts.push(`<b>Base URL:</b> <code>${q.baseUrl}</code>`);
+        if (q.type) parts.push(`<b>Type:</b> ${q.type}`);
+        if (q.mergeStrategy) parts.push(`<b>Merge:</b> ${q.mergeStrategy}`);
+        if (q.requests?.length) {
+            parts.push('<b>Requests:</b>');
+            for (const req of q.requests) {
+                parts.push(`&nbsp;&nbsp;\u2022 ${req.label || 'Request'}`);
+                if (req.params) {
+                    for (const [k, v] of Object.entries(req.params)) {
+                        parts.push(`&nbsp;&nbsp;&nbsp;&nbsp;<code>${k}</code>: ${v}`);
+                    }
+                }
+            }
+        }
+        if (q.savedAt) {
+            parts.push(`<b>Fetched:</b> ${new Date(q.savedAt).toLocaleString()}`);
+        }
+
+        PrismDialog.show({
+            title: `Remote Query \u2014 ${dataset.name}`,
+            message: parts.join('<br>'),
+            rawHtml: true,
+            buttons: [{ label: 'Close', value: null, primary: true }],
+        });
+        log.info(`Showing query info for: ${dataset.name}`);
+    }
+
+    /**
      * Programmatic restore: walk the cascade from a stored remoteQuery
      * and auto-trigger streaming. Used by RecipeRunner to re-stream
      * lightweight project datasets that weren't embedded as binary.
@@ -5870,13 +5914,15 @@ export class RemoteDataPanel {
 
     dispose() {
         if (this._adapter) this._adapter.abort();
-        if (this._reaccessUnsub) {
-            try {
-                this._reaccessUnsub();
-            } catch (_) {
-                /* swallow */
+        for (const key of ['_reaccessUnsub', '_showQueryUnsub']) {
+            if (this[key]) {
+                try {
+                    this[key]();
+                } catch (_) {
+                    /* swallow */
+                }
+                this[key] = null;
             }
-            this._reaccessUnsub = null;
         }
         if (this.panel && this.panel.parentNode) {
             this.panel.parentNode.removeChild(this.panel);
