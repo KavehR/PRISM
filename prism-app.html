@@ -3417,8 +3417,8 @@
             viewFolder.addDropdown('Camera', ['persp', 'top', 'bottom', 'front', 'rear', 'left', 'right'], 'persp', (value) => {
                 switchCameraView(value);
             });
-            viewFolder.addDropdown('Camera Focus Mode', ['Auto-Center', 'Auto-Center XZ', 'Free'], 'Auto-Center', (value) => {
-                APP.controls.focusMode = value === 'Auto-Center XZ' ? 'auto-center-xz' : value === 'Free' ? 'free' : 'auto-center';
+            viewFolder.addDropdown('Orbit Mode', ['Auto-Center', 'Horizontal', 'Free'], 'Auto-Center', (value) => {
+                APP.controls.focusMode = value === 'Horizontal' ? 'auto-center-xz' : value === 'Free' ? 'free' : 'auto-center';
             });
             viewFolder.addToggle('Orthographic', false, (value) => {
                 setOrthographicMode(value);
