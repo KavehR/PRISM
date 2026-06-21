@@ -174,6 +174,7 @@ export function serializeRecipes(projectManager, options = {}) {
             step: 'file.geojson',
             datasetId: ds.id,
             name: ds.name,
+            layerName: ds.dataMetadata?.geoTectonicLayer || undefined,
             filename: ds.dataSource.path || '',
             dataSpec: ds.dataSpec,
         });

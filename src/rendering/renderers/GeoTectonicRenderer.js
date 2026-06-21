@@ -1664,6 +1664,9 @@ export class GeoTectonicRenderer {
             }
         }
         this.layers.clear();
+        this._seismicityMaterials = [];
+        this._seismicityPointCounts = [];
+        this._quakeCatalog = [];
     }
 }
 

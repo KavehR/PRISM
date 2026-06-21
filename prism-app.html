@@ -1094,6 +1094,7 @@
                                     description: `${merged.length} events: M5+ surface (2000-) + M4+ deep >70km (1970-)`,
                                     layerColor: '#ff4400',
                                     colorQuantified: true,
+                                    geoTectonicLayer: layerName,
                                     remoteQuery: {
                                         type: 'rest-api',
                                         baseUrl: 'https://earthquake.usgs.gov/fdsnws/event/1/query',
@@ -5602,6 +5603,7 @@
                     projectManager.addDataset(dataset);
                     APP._geoTectonicLayerMap = APP._geoTectonicLayerMap || {};
                     APP._geoTectonicLayerMap[dataset.id] = layerName;
+                    dataset.dataMetadata.geoTectonicLayer = layerName;
                     _ensureGeoTectonicTimelineAdapter();
                     // Move features to permanent storage for Convert-to-Static export
                     dataset._geoJsonFeatures = dataset._restFeatures;

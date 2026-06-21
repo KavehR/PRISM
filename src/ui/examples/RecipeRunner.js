@@ -591,7 +591,8 @@ async function fileGeojson(APP, step) {
                     new THREE.Vector3(scaleX, 1, scaleZ)
                 );
             }
-            const layerName = name || `GeoJSON (${features.length})`;
+            const layerName =
+                step.layerName || ds?.dataMetadata?.geoTectonicLayer || name || `GeoJSON (${features.length})`;
             await gtr.loadLayerFromData(layerName, { geomType: 'Point', features });
             APP._geoTectonicLayerMap = APP._geoTectonicLayerMap || {};
             if (ds) {
