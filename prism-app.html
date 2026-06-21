@@ -258,7 +258,7 @@
             "./src/data/loaders/S104Loader.js":               "./src/data/loaders/S104Loader.js?v=1",
             "./src/ui/components/ControlFactory.js":         "./src/ui/components/ControlFactory.js?v=5",
             "./src/ui/Formatters.js":                          "./src/ui/Formatters.js?v=2",
-            "./src/project/ProjectManager.js":              "./src/project/ProjectManager.js?v=3",
+            "./src/project/ProjectManager.js":              "./src/project/ProjectManager.js?v=4",
             "./src/project/Dataset.js":                     "./src/project/Dataset.js?v=17",
             "./src/data/loaders/ShapefileLoader.js":          "./src/data/loaders/ShapefileLoader.js?v=1",
             "./src/rendering/renderers/GeoTectonicRenderer.js":"./src/rendering/renderers/GeoTectonicRenderer.js?v=17",
@@ -311,7 +311,7 @@
             "./src/rendering/renderers/CoastlineRenderer.js":       "./src/rendering/renderers/CoastlineRenderer.js?v=2",
             "./src/rendering/renderers/CoastlineTileRenderer.js":   "./src/rendering/renderers/CoastlineTileRenderer.js?v=7",
             "./src/ui/components/MenuBar.js":                  "./src/ui/components/MenuBar.js?v=5",
-            "./src/ui/examples/RecipeRunner.js":               "./src/ui/examples/RecipeRunner.js?v=3"
+            "./src/ui/examples/RecipeRunner.js":               "./src/ui/examples/RecipeRunner.js?v=4"
         }
     }
     </script>
@@ -3209,6 +3209,7 @@
 
         // Expose for RecipeRunner's file.geojson step
         APP._readGeoJsonFile = _readGeoJsonFile;
+        APP._ensureGeoTectonicTimelineAdapter = _ensureGeoTectonicTimelineAdapter;
 
         /**
          * Get the extrusion axis (plane normal) for the current view

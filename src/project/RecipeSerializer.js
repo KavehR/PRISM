@@ -166,16 +166,28 @@ export function serializeRecipes(projectManager, options = {}) {
     }
 
     // Pass 2b: GeoJSON local-file datasets (Convert to Static > Download).
-    // These load from a user-chosen file path, not from a bundle or remote.
+    // Embed the GeoJSON in the ZIP so the .prism file is self-contained
+    // (no external file dependency). The user's downloaded copy is a
+    // convenience backup; the .prism carries its own.
     for (const ds of datasets) {
         if (ds.dataSource?.type !== 'file' || ds.dataSource?.format !== 'geojson') continue;
-        recipes.push({
+        const step = {
             step: 'file.geojson',
             datasetId: ds.id,
             name: ds.name,
             filename: ds.dataSource.path || '',
             dataSpec: ds.dataSpec,
-        });
+        };
+        // Embed features as a JSON asset in the ZIP
+        if (ds._geoJsonFeatures?.length) {
+            const json = JSON.stringify({ type: 'FeatureCollection', features: ds._geoJsonFeatures });
+            const bytes = new TextEncoder().encode(json);
+            const short = (ds.id || '').replace(/-/g, '').slice(0, 12);
+            const key = `assets/${short}_geojson.json`;
+            assetEntries.push({ key, data: bytes });
+            step.assetKey = key;
+        }
+        recipes.push(step);
     }
 
     // Pass 3: user import embedding (ALWAYS — original file may be gone)

@@ -467,6 +467,12 @@ class ProjectManager {
         // so downstream hydration can pick them up.
         if (manifest.recipes && assets) {
             for (const step of manifest.recipes) {
+                // GeoJSON assets are raw UTF-8 text (not Float32)
+                if (step.step === 'file.geojson') {
+                    if (step.assetKey && assets[step.assetKey]) {
+                        step._assetData = assets[step.assetKey]; // Uint8Array
+                    }
+                }
                 if (step.step === 'remote.restore' || step.step === 'import.restore') {
                     if (step.assetKey && assets[step.assetKey]) {
                         step._assetData = bytesToFloat32(assets[step.assetKey]);

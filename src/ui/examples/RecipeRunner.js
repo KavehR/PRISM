@@ -532,15 +532,38 @@ async function remoteRestore(APP, step) {
 // ────────────────────────────────────────────────────────────────────
 
 async function fileGeojson(APP, step) {
-    const { datasetId, name, filename } = step;
-    if (!APP._readGeoJsonFile) {
-        log.warn(`file.geojson: _readGeoJsonFile not available for "${name}"`);
-        return;
-    }
+    const { datasetId, name, filename, assetKey } = step;
 
     APP.loading?.show?.(`Loading local file: ${filename || name}...`);
     try {
-        const features = await APP._readGeoJsonFile(datasetId, filename);
+        let features = null;
+
+        // Priority 1: embedded asset in the .prism ZIP
+        if (assetKey && step._assetData) {
+            try {
+                const text = new TextDecoder().decode(step._assetData);
+                const json = JSON.parse(text);
+                features = json.features || [];
+                log.info(`file.geojson: loaded ${features.length} features from embedded asset`);
+            } catch (e) {
+                log.warn(`file.geojson: embedded asset parse failed, falling back:`, e.message);
+            }
+        }
+
+        // Priority 2: pre-deserialized dataset may already have features cached
+        if (!features?.length) {
+            const pm = APP.projectManager;
+            const existingDs = pm?.getAllDatasets().find((d) => d.id === datasetId || d.name === name);
+            if (existingDs?._geoJsonFeatures?.length) {
+                features = existingDs._geoJsonFeatures;
+                log.info(`file.geojson: using cached features from dataset`);
+            }
+        }
+
+        // Priority 3: IndexedDB handle or file picker
+        if (!features?.length && APP._readGeoJsonFile) {
+            features = await APP._readGeoJsonFile(datasetId, filename);
+        }
         if (!features?.length) {
             log.warn(`file.geojson: no features loaded for "${name}" — skipped`);
             return;
@@ -575,6 +598,8 @@ async function fileGeojson(APP, step) {
                 APP._geoTectonicLayerMap[ds.id] = layerName;
                 ds._geoJsonFeatures = features;
             }
+            // Wire up the timeline dot-reveal + volume ripple adapter
+            APP._ensureGeoTectonicTimelineAdapter?.();
         }
         log.info(`file.geojson loaded: ${name} (${features.length} features)`);
     } catch (err) {
