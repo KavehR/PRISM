@@ -5704,11 +5704,11 @@
                         hasData ? `<b>Data size:</b> ~${sizeEstimate} MB (${features.length} features)` : '',
                         '<div style="margin:10px 0 6px;color:#aaa">Choose where to save the static copy:</div>',
                         `<label style="display:flex;align-items:center;gap:8px;cursor:pointer;padding:5px 0">`,
-                        `  <input type="radio" name="${uid}" value="download" checked style="accent-color:#4fc3f7">`,
+                        `  <input type="radio" name="${uid}" value="download" style="accent-color:#4fc3f7">`,
                         `  <span>\uD83D\uDCE5 <b>Download to local folder</b><br><small style="color:#888">Save GeoJSON file to your computer</small></span>`,
                         `</label>`,
                         `<label style="display:flex;align-items:center;gap:8px;cursor:pointer;padding:5px 0">`,
-                        `  <input type="radio" name="${uid}" value="embed" style="accent-color:#4fc3f7">`,
+                        `  <input type="radio" name="${uid}" value="embed" checked style="accent-color:#4fc3f7">`,
                         `  <span>\uD83D\uDCE6 <b>Embed in project file</b><br><small style="color:#888">Included in next .prism save` +
                             (sizeEstimate !== '?' && parseFloat(sizeEstimate) > 5 ? ' \u26A0\uFE0F large file' : '') +
                             `</small></span>`,
