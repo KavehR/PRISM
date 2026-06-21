@@ -5661,7 +5661,7 @@
                     delete dataset._isReconfigure;
                 }
 
-                const layerName = dataset.name;
+                const layerName = dataset.dataMetadata?.geoTectonicLayer || dataset.name;
                 gtr.loadLayerFromData(layerName, { geomType, features }).then(() => {
                     if (!isReconf) projectManager.addDataset(dataset);
                     APP._geoTectonicLayerMap = APP._geoTectonicLayerMap || {};
