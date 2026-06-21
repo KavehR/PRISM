@@ -25,9 +25,10 @@ export function resolveBundleKey(dataset) {
     // Explicit tag wins (future-proofing: bundle loaders can set this)
     if (dataset.dataSource?.bundleKey) return dataset.dataSource.bundleKey;
 
-    // Local-file datasets (Convert to Static > Download) have their own
-    // load path (file.geojson recipe step) — never resolve to a bundle.
-    if (dataset.dataSource?.type === 'file') return null;
+    // Convert-to-Static GeoJSON downloads have their own load path
+    // (file.geojson recipe step). Don't match type='file' alone — that
+    // catches volume/DEM datasets loaded from local binary files.
+    if (dataset.dataSource?.type === 'file' && dataset.dataSource?.format === 'geojson') return null;
 
     // Remote-origin datasets are not bundles — unless they've been
     // converted to static (Phase 3 embed). Static datasets keep remoteQuery
@@ -164,10 +165,10 @@ export function serializeRecipes(projectManager, options = {}) {
         }
     }
 
-    // Pass 2b: local-file datasets (Convert to Static > Download).
+    // Pass 2b: GeoJSON local-file datasets (Convert to Static > Download).
     // These load from a user-chosen file path, not from a bundle or remote.
     for (const ds of datasets) {
-        if (ds.dataSource?.type !== 'file') continue;
+        if (ds.dataSource?.type !== 'file' || ds.dataSource?.format !== 'geojson') continue;
         recipes.push({
             step: 'file.geojson',
             datasetId: ds.id,
@@ -180,7 +181,7 @@ export function serializeRecipes(projectManager, options = {}) {
     // Pass 3: user import embedding (ALWAYS — original file may be gone)
     for (const ds of datasets) {
         if (ds.dataMetadata?.remoteQuery) continue; // handled above
-        if (ds.dataSource?.type === 'file') continue; // handled in Pass 2b
+        if (ds.dataSource?.type === 'file' && ds.dataSource?.format === 'geojson') continue; // handled in Pass 2b
         if (resolveBundleKey(ds)) continue; // bundle data on disk
 
         const hasBinary = ds._volumeData || ds._streamedFrames?.length > 0;
