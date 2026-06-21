@@ -4139,7 +4139,9 @@
         // v1 JSON: recipes run directly on current state (no newProject).
         // v2 ZIP:  loadProject → newProject → recipes → reconcile.
         async function _fetchAndRunExample(url, fileName) {
-            const res = await fetch(url);
+            // Cache-bust so browser always fetches the latest .prism file
+            const bustUrl = url + (url.includes('?') ? '&' : '?') + '_t=' + Date.now();
+            const res = await fetch(bustUrl);
             if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
             const ab = await res.arrayBuffer();
 
@@ -4148,7 +4150,7 @@
             try { jsonData = JSON.parse(new TextDecoder().decode(ab)); }
             catch { /* ZIP binary */ }
 
-            // v1 JSON: boot redirect check, then run recipes in-place
+            // v1 JSON: boot redirect check, then clean-slate + run recipes
             if (jsonData) {
                 if (jsonData.boot) {
                     const key = fileName.replace(/\.prism$/i, '');
@@ -4158,11 +4160,13 @@
                         return;
                     }
                 }
+                // Reset project state so guard flags and stale renderers are cleared
+                projectManager.newProject();
                 await runExample(APP, jsonData);
                 return;
             }
 
-            // v2 ZIP: full loadProject → recipes → reconcile
+            // v2 ZIP: full loadProject → newProject → recipes → reconcile
             const file = new File([ab], fileName);
             const loaded = await projectManager.loadProject(file);
             if (Array.isArray(loaded?.recipes) && loaded.recipes.length > 0) {
@@ -4400,6 +4404,46 @@
             projectManager.registerExtension('dockLayout', {
                 serialize: () => APP.dockManager.getLayoutState(),
                 deserialize: (state) => APP.dockManager.applyLayoutState(state),
+            });
+
+            // Timeline panel state (shockwave mode, ripple radius) travels with .prism files
+            projectManager.registerExtension('timelineState', {
+                serialize: () => {
+                    const container = document.getElementById('quake-shockwave-toggle');
+                    if (!container) return undefined;
+                    const cb = container.querySelector('.shockwave-cb');
+                    const modeRadio = container.querySelector('input[name="quake-mode"]:checked');
+                    const radiusSlider = container.querySelector('.ripple-radius');
+                    return {
+                        shockwavesEnabled: cb?.checked ?? true,
+                        shockwaveMode: modeRadio ? parseInt(modeRadio.value) : 0,
+                        rippleRadius: radiusSlider ? parseFloat(radiusSlider.value) : 5,
+                    };
+                },
+                deserialize: (state) => {
+                    if (!state) return;
+                    const container = document.getElementById('quake-shockwave-toggle');
+                    if (!container) return;
+                    const cb = container.querySelector('.shockwave-cb');
+                    const optionsSpan = container.querySelector('.sw-options');
+                    const radiusSlider = container.querySelector('.ripple-radius');
+                    const radiusVal = container.querySelector('.ripple-val');
+                    if (cb && state.shockwavesEnabled != null) {
+                        cb.checked = state.shockwavesEnabled;
+                        APP._quakeShockwavesEnabled = state.shockwavesEnabled;
+                        if (optionsSpan) optionsSpan.style.display = state.shockwavesEnabled ? 'flex' : 'none';
+                    }
+                    if (state.shockwaveMode != null) {
+                        const radio = container.querySelector(`input[name="quake-mode"][value="${state.shockwaveMode}"]`);
+                        if (radio) radio.checked = true;
+                        APP.volumeRenderer?.setQuakeMode(state.shockwaveMode);
+                    }
+                    if (state.rippleRadius != null && radiusSlider) {
+                        radiusSlider.value = state.rippleRadius;
+                        if (radiusVal) radiusVal.textContent = state.rippleRadius;
+                        APP.volumeRenderer?.setQuakeRadius(state.rippleRadius);
+                    }
+                },
             });
 
             // Register and apply dockable behavior to ControlPanel
