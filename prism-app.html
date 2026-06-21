@@ -5263,6 +5263,10 @@
                         APP.scene.remove(APP.geoTectonicRenderer.groupSpherical);
                     }
                     APP._geoTectonicLayerMap = {};
+                    if (APP._geoTectonicTimelineAdapter) {
+                        APP.timelineAnimator?.unregisterRenderer?.(APP._geoTectonicTimelineAdapter);
+                        APP._geoTectonicTimelineAdapter = null;
+                    }
 
                     // ── S-102 Bathymetric Surface ────────────────────
                     clearS102();
