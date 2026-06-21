@@ -25,8 +25,10 @@ export function resolveBundleKey(dataset) {
     // Explicit tag wins (future-proofing: bundle loaders can set this)
     if (dataset.dataSource?.bundleKey) return dataset.dataSource.bundleKey;
 
-    // Remote-origin datasets are not bundles
-    if (dataset.dataMetadata?.remoteQuery) return null;
+    // Remote-origin datasets are not bundles — unless they've been
+    // converted to static (Phase 3). Static datasets keep remoteQuery
+    // for Phase 4 round-trip but should resolve to their bundle key.
+    if (dataset.dataMetadata?.remoteQuery && dataset.dataSource?.type === 'remote') return null;
 
     const spec = dataset.dataSpec;
     const src = dataset.dataSource || {};
@@ -94,7 +96,9 @@ export function resolveBundleKey(dataset) {
  * @returns {'bundle'|'remote'|'import'|'unknown'}
  */
 export function classifyOrigin(dataset) {
-    if (dataset.dataMetadata?.remoteQuery) return 'remote';
+    // Converted-to-static datasets keep remoteQuery for Phase 4 round-trip
+    // but should classify as bundle/import, not remote.
+    if (dataset.dataMetadata?.remoteQuery && dataset.dataSource?.type === 'remote') return 'remote';
     if (resolveBundleKey(dataset)) return 'bundle';
     // User imports have no bundleKey and no remoteQuery
     // They typically have dataSource.type like 'csv', 'shapefile', etc.
