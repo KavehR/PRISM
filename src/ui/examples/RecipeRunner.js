@@ -167,6 +167,8 @@ async function dispatchStep(APP, step) {
             return cameraSetOrtho(APP, step);
         case 'remote.restore':
             return remoteRestore(APP, step);
+        case 'file.geojson':
+            return fileGeojson(APP, step);
         case 'import.restore':
             return importRestore(APP, step);
         case 'loading.show':
@@ -522,6 +524,63 @@ async function remoteRestore(APP, step) {
         }
     } catch (err) {
         log.warn(`Re-stream failed for "${step.name}":`, err.message || err);
+    }
+}
+
+// ────────────────────────────────────────────────────────────────────
+// file.geojson — load GeoJSON from a local file (Convert to Static)
+// ────────────────────────────────────────────────────────────────────
+
+async function fileGeojson(APP, step) {
+    const { datasetId, name, filename } = step;
+    if (!APP._readGeoJsonFile) {
+        log.warn(`file.geojson: _readGeoJsonFile not available for "${name}"`);
+        return;
+    }
+
+    APP.loading?.show?.(`Loading local file: ${filename || name}...`);
+    try {
+        const features = await APP._readGeoJsonFile(datasetId, filename);
+        if (!features?.length) {
+            log.warn(`file.geojson: no features loaded for "${name}" — skipped`);
+            return;
+        }
+
+        // Find the pre-deserialized dataset from the manifest
+        const pm = APP.projectManager;
+        const ds = pm?.getAllDatasets().find((d) => d.id === datasetId || d.name === name);
+
+        // Feed to GeoTectonicRenderer
+        const gtr = APP.geoTectonicRenderer;
+        if (gtr) {
+            if (!gtr.groupPlanar.parent) {
+                gtr.addToScene(APP.scene);
+                gtr.setProjection(APP.currentProjection || 'planar');
+            }
+            if (APP.viewportManager && !gtr._viewport) {
+                const { scaleX, scaleZ, lonRange, latRange } = APP.viewportManager.getSubRectDims();
+                const center = APP.viewportManager.getStableGeoCenter();
+                gtr.setViewport(
+                    center.lon - lonRange / 2,
+                    center.lon + lonRange / 2,
+                    center.lat - latRange / 2,
+                    center.lat + latRange / 2,
+                    new THREE.Vector3(scaleX, 1, scaleZ)
+                );
+            }
+            const layerName = name || `GeoJSON (${features.length})`;
+            await gtr.loadLayerFromData(layerName, { geomType: 'Point', features });
+            APP._geoTectonicLayerMap = APP._geoTectonicLayerMap || {};
+            if (ds) {
+                APP._geoTectonicLayerMap[ds.id] = layerName;
+                ds._geoJsonFeatures = features;
+            }
+        }
+        log.info(`file.geojson loaded: ${name} (${features.length} features)`);
+    } catch (err) {
+        log.warn(`file.geojson failed for "${name}":`, err.message || err);
+    } finally {
+        APP.loading?.hide?.();
     }
 }
 

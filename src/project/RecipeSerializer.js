@@ -25,8 +25,12 @@ export function resolveBundleKey(dataset) {
     // Explicit tag wins (future-proofing: bundle loaders can set this)
     if (dataset.dataSource?.bundleKey) return dataset.dataSource.bundleKey;
 
+    // Local-file datasets (Convert to Static > Download) have their own
+    // load path (file.geojson recipe step) — never resolve to a bundle.
+    if (dataset.dataSource?.type === 'file') return null;
+
     // Remote-origin datasets are not bundles — unless they've been
-    // converted to static (Phase 3). Static datasets keep remoteQuery
+    // converted to static (Phase 3 embed). Static datasets keep remoteQuery
     // for Phase 4 round-trip but should resolve to their bundle key.
     if (dataset.dataMetadata?.remoteQuery && dataset.dataSource?.type === 'remote') return null;
 
@@ -160,9 +164,23 @@ export function serializeRecipes(projectManager, options = {}) {
         }
     }
 
+    // Pass 2b: local-file datasets (Convert to Static > Download).
+    // These load from a user-chosen file path, not from a bundle or remote.
+    for (const ds of datasets) {
+        if (ds.dataSource?.type !== 'file') continue;
+        recipes.push({
+            step: 'file.geojson',
+            datasetId: ds.id,
+            name: ds.name,
+            filename: ds.dataSource.path || '',
+            dataSpec: ds.dataSpec,
+        });
+    }
+
     // Pass 3: user import embedding (ALWAYS — original file may be gone)
     for (const ds of datasets) {
         if (ds.dataMetadata?.remoteQuery) continue; // handled above
+        if (ds.dataSource?.type === 'file') continue; // handled in Pass 2b
         if (resolveBundleKey(ds)) continue; // bundle data on disk
 
         const hasBinary = ds._volumeData || ds._streamedFrames?.length > 0;

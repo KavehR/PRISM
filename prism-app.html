@@ -311,7 +311,7 @@
             "./src/rendering/renderers/CoastlineRenderer.js":       "./src/rendering/renderers/CoastlineRenderer.js?v=2",
             "./src/rendering/renderers/CoastlineTileRenderer.js":   "./src/rendering/renderers/CoastlineTileRenderer.js?v=7",
             "./src/ui/components/MenuBar.js":                  "./src/ui/components/MenuBar.js?v=5",
-            "./src/ui/examples/RecipeRunner.js":               "./src/ui/examples/RecipeRunner.js?v=2"
+            "./src/ui/examples/RecipeRunner.js":               "./src/ui/examples/RecipeRunner.js?v=3"
         }
     }
     </script>
@@ -408,6 +408,115 @@
 
         setLogLevel(LogLevel.WARN);
         const log = createLogger('PRISM-App');
+
+        // ====================================================================
+        // IndexedDB helpers for File System Access API handle persistence
+        // ====================================================================
+        const _IDB_NAME = 'prism-file-handles';
+        const _IDB_STORE = 'handles';
+
+        function _openHandleDB() {
+            return new Promise((resolve, reject) => {
+                const req = indexedDB.open(_IDB_NAME, 1);
+                req.onupgradeneeded = () => req.result.createObjectStore(_IDB_STORE);
+                req.onsuccess = () => resolve(req.result);
+                req.onerror = () => reject(req.error);
+            });
+        }
+
+        async function _storeFileHandle(datasetId, handle) {
+            try {
+                const db = await _openHandleDB();
+                const tx = db.transaction(_IDB_STORE, 'readwrite');
+                tx.objectStore(_IDB_STORE).put(handle, datasetId);
+                await new Promise((res, rej) => { tx.oncomplete = res; tx.onerror = rej; });
+                db.close();
+            } catch (e) { log.warn('Failed to store file handle:', e.message); }
+        }
+
+        async function _getFileHandle(datasetId) {
+            try {
+                const db = await _openHandleDB();
+                const tx = db.transaction(_IDB_STORE, 'readonly');
+                const req = tx.objectStore(_IDB_STORE).get(datasetId);
+                const handle = await new Promise((res, rej) => { req.onsuccess = () => res(req.result); req.onerror = rej; });
+                db.close();
+                return handle || null;
+            } catch (e) { return null; }
+        }
+
+        /**
+         * Read a GeoJSON file — tries stored handle first, falls back to file picker.
+         * @param {string} datasetId — dataset ID for IndexedDB lookup
+         * @param {string} filename — suggested filename for the picker prompt
+         * @returns {Promise<Object[]|null>} — GeoJSON features array, or null on cancel
+         */
+        async function _readGeoJsonFile(datasetId, filename) {
+            // Try stored FileSystemFileHandle (Chrome/Edge)
+            const handle = await _getFileHandle(datasetId);
+            if (handle) {
+                try {
+                    const perm = await handle.requestPermission({ mode: 'read' });
+                    if (perm === 'granted') {
+                        const file = await handle.getFile();
+                        const text = await file.text();
+                        const json = JSON.parse(text);
+                        return json.features || [];
+                    }
+                } catch (e) {
+                    log.warn('Stored handle read failed, falling back to picker:', e.message);
+                }
+            }
+
+            // Fallback: prompt user to locate the file
+            if (window.showOpenFilePicker) {
+                try {
+                    const [fh] = await window.showOpenFilePicker({
+                        types: [{ description: 'GeoJSON', accept: { 'application/geo+json': ['.geojson', '.json'] } }],
+                    });
+                    _storeFileHandle(datasetId, fh); // cache for next time
+                    const file = await fh.getFile();
+                    const text = await file.text();
+                    const json = JSON.parse(text);
+                    return json.features || [];
+                } catch (e) {
+                    if (e.name === 'AbortError') return null;
+                    log.warn('showOpenFilePicker failed:', e.message);
+                }
+            }
+
+            // Firefox / final fallback: <input type="file">
+            return new Promise((resolve) => {
+                const input = document.createElement('input');
+                input.type = 'file';
+                input.accept = '.geojson,.json';
+                input.onchange = async () => {
+                    const file = input.files?.[0];
+                    if (!file) { resolve(null); return; }
+                    try {
+                        const text = await file.text();
+                        const json = JSON.parse(text);
+                        resolve(json.features || []);
+                    } catch (e) {
+                        log.warn('File read failed:', e.message);
+                        resolve(null);
+                    }
+                };
+                // Show a dialog explaining what file to pick
+                PrismDialog.show({
+                    title: 'Locate Data File',
+                    message: `Please select the GeoJSON file for this layer:<br><br><b>${filename || 'data.geojson'}</b>`,
+                    rawHtml: true,
+                    buttons: [
+                        { label: 'Browse...', value: 'browse', primary: true },
+                        { label: 'Skip', value: null },
+                    ],
+                }).then((choice) => {
+                    if (choice === 'browse') input.click();
+                    else resolve(null);
+                });
+            });
+        }
 
         // ====================================================================
         // APPLICATION STATE
@@ -3098,6 +3207,9 @@
         const navHelpers = new NavigationHelpers(APP);
         APP.navigationHelpers = navHelpers;
 
+        // Expose for RecipeRunner's file.geojson step
+        APP._readGeoJsonFile = _readGeoJsonFile;
+
         /**
          * Get the extrusion axis (plane normal) for the current view
          * Used for view-dependent clipping in the lasso tool
@@ -5607,19 +5719,56 @@
                         });
                         return;
                     }
-                    const geojson = { type: 'FeatureCollection', features };
-                    const blob = new Blob([JSON.stringify(geojson)], { type: 'application/geo+json' });
-                    const url = URL.createObjectURL(blob);
-                    const a = document.createElement('a');
-                    a.href = url;
-                    a.download = `${dataset.name.replace(/[^a-zA-Z0-9_-]/g, '_')}.geojson`;
-                    a.click();
-                    URL.revokeObjectURL(url);
-                }
+                    const geojsonStr = JSON.stringify({ type: 'FeatureCollection', features });
+                    const safeName = dataset.name.replace(/[^a-zA-Z0-9_-]/g, '_');
+                    let savedFilename = `${safeName}.geojson`;
 
-                // Mark dataset as static — applies to all backends
-                dataset.dataSource.type = 'static';
-                if (backend === 'embed') {
+                    // Chrome/Edge: showSaveFilePicker → store handle in IndexedDB
+                    if (window.showSaveFilePicker) {
+                        try {
+                            const handle = await window.showSaveFilePicker({
+                                suggestedName: savedFilename,
+                                types: [{ description: 'GeoJSON', accept: { 'application/geo+json': ['.geojson'] } }],
+                            });
+                            const writable = await handle.createWritable();
+                            await writable.write(geojsonStr);
+                            await writable.close();
+                            savedFilename = handle.name;
+
+                            // Persist handle in IndexedDB for reload
+                            _storeFileHandle(dataset.id, handle);
+                            log.info(`GeoJSON saved via File System Access: ${savedFilename}`);
+                        } catch (err) {
+                            if (err.name === 'AbortError') return; // user cancelled
+                            log.warn('showSaveFilePicker failed, falling back to download:', err.message);
+                            // Fallback to <a download>
+                            const blob = new Blob([geojsonStr], { type: 'application/geo+json' });
+                            const url = URL.createObjectURL(blob);
+                            const a = document.createElement('a');
+                            a.href = url;
+                            a.download = savedFilename;
+                            a.click();
+                            URL.revokeObjectURL(url);
+                        }
+                    } else {
+                        // Firefox / fallback: <a download>
+                        const blob = new Blob([geojsonStr], { type: 'application/geo+json' });
+                        const url = URL.createObjectURL(blob);
+                        const a = document.createElement('a');
+                        a.href = url;
+                        a.download = savedFilename;
+                        a.click();
+                        URL.revokeObjectURL(url);
+                    }
+
+                    // Mark dataset as local file
+                    dataset.dataSource.type = 'file';
+                    dataset.dataSource.path = savedFilename;
+                    dataset.dataSource.format = 'geojson';
+                    delete dataset.dataSource.bundleKey;
+                    delete dataset.dataSource.embedded;
+                } else if (backend === 'embed') {
+                    dataset.dataSource.type = 'static';
                     dataset.dataSource.embedded = true;
                 }
 
@@ -5627,6 +5776,19 @@
                 APP.outlinerPanel?.refresh();
 
                 log.info(`Dataset converted to static (${backend}): ${dataset.name}`);
+
+                // Prompt to save project now
+                const saveNow = await PrismDialog.show({
+                    title: 'Save Project?',
+                    message: 'The layer has been converted to static. Save the project now to preserve this change?',
+                    buttons: [
+                        { label: 'Save As...', value: 'save', primary: true },
+                        { label: 'Later', value: null },
+                    ],
+                });
+                if (saveNow === 'save' && projectManager.saveProject) {
+                    projectManager.saveProject();
+                }
             });
 
             // ── Switch to Remote (Phase 4 round-trip) ────────────────────
@@ -5639,6 +5801,8 @@
                 // Restore remote state
                 dataset.dataSource.type = 'remote';
                 delete dataset.dataSource.embedded;
+                delete dataset.dataSource.path;
+                delete dataset.dataSource.format;
 
                 // Refresh Outliner to restore RDS badge
                 APP.outlinerPanel?.refresh();
