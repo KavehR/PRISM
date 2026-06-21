@@ -138,9 +138,12 @@ export function serializeRecipes(projectManager, options = {}) {
         }
     }
 
-    // Pass 2: remote stream steps (remoteQuery datasets)
+    // Pass 2: remote stream steps (currently-remote datasets only).
+    // Converted-to-static datasets keep remoteQuery for Phase 4 but
+    // are handled by Pass 1 (bundle) — skip them here.
     for (const ds of datasets) {
         if (!ds.dataMetadata?.remoteQuery) continue;
+        if (ds.dataSource?.type !== 'remote') continue;
         const q = ds.dataMetadata.remoteQuery;
         const step = {
             step: 'remote.restore',

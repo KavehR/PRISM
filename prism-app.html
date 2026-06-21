@@ -997,6 +997,8 @@
                                     },
                                 },
                             });
+                            // Cache features for Convert-to-Static export
+                            ds._geoJsonFeatures = merged;
                             projectManager.addDataset(ds);
                             APP._geoTectonicLayerMap = APP._geoTectonicLayerMap || {};
                             APP._geoTectonicLayerMap[dsId] = layerName;
