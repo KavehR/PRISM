@@ -2307,13 +2307,13 @@
                             <input type="radio" name="quake-mode" value="1" style="accent-color:#ff6644;cursor:pointer;width:12px;height:12px;">
                             PREM
                         </label>
-                        <label style="display:flex;align-items:center;gap:3px;cursor:pointer;color:#aaa;font-size:11px;white-space:nowrap;" title="PREM depth profile + lateral velocity anomalies from UU-P07 tomography (15x exaggerated). Cold/rigid slabs propagate faster, hot plumes slower.">
+                        <label style="display:flex;align-items:center;gap:3px;cursor:pointer;color:#aaa;font-size:11px;white-space:nowrap;" title="PREM 1D profile + lateral P-wave velocity anomalies from UU-P07 tomography (Amaru 2007, Utrecht; Bijwaard, Spakman &amp; Engdahl 1998 JGR). Wavefront stretches through cold/rigid subducting slabs (faster Vp) and contracts through hot mantle plumes (slower Vp). Lateral perturbation 15x exaggerated for visibility.">
                             <input type="radio" name="quake-mode" value="2" style="accent-color:#ff6644;cursor:pointer;width:12px;height:12px;">
                             Tomographic
                         </label>
                     </span>
                     <span style="display:flex;align-items:center;gap:4px;">
-                        <span style="color:#888;font-size:11px;white-space:nowrap;">Ripple Radius</span>
+                        <span style="color:#888;font-size:11px;white-space:nowrap;" title="Spatial extent of the seismic wavefront ring in texture-coordinate units. Larger values spread the ripple across more of the volume, revealing wave propagation patterns across tectonic structures. Not a physical wavelength &#8212; a visualization scale control.">Ripple Radius</span>
                         <input type="range" class="ripple-radius" min="1" max="20" value="5" step="0.5"
                                style="min-width:50px;flex:1;accent-color:#ff6644;cursor:pointer;">
                         <span class="ripple-val" style="color:#aaa;font-size:11px;min-width:20px;">5</span>
