@@ -4518,6 +4518,9 @@ export class RemoteDataPanel {
             }
         }
 
+        // Store reference so _importRestData can update instead of creating new
+        this._restReconfigureDataset = dataset;
+
         this._setStatus(`Re-access: ${dataset.name}. Adjust parameters and press Fetch & Import.`, 'info');
         log.info(`REST reconfigure opened for: ${dataset.name}`);
     }
@@ -5595,25 +5598,41 @@ export class RemoteDataPanel {
 
             const remoteQuery = adapter.buildRemoteQuery(param, param.isCustom ? this._collectRestQueryValues() : null);
 
-            const dataset = new Dataset({
-                name: `REST: ${param.name} (${features.length} features)`,
-                dataSpec: DataSpec.GEO_TECTONIC,
-                dataSource: { type: 'remote' },
-                dataMetadata: {
-                    group: 'Remote Streams',
-                    description: `${features.length} features from ${serverUrl}`,
-                    layerColor: '#ff4400',
-                    colorQuantified: true,
-                    remoteQuery,
-                },
-            });
+            // Reconfigure path: update the existing dataset in-place
+            const reconfDs = this._restReconfigureDataset;
+            if (reconfDs) {
+                this._restReconfigureDataset = null;
+                reconfDs.name = `REST: ${param.name} (${features.length} features)`;
+                reconfDs.dataSource = { type: 'remote' };
+                reconfDs.dataMetadata.description = `${features.length} features from ${serverUrl}`;
+                reconfDs.dataMetadata.remoteQuery = remoteQuery;
+                reconfDs._restFeatures = features;
+                reconfDs._restGeomType = 'Point';
+                reconfDs._isReconfigure = true;
 
-            // Attach features for the DATASET_IMPORTED handler
-            dataset._restFeatures = features;
-            dataset._restGeomType = 'Point';
+                eventBus.emit(RemoteDataEvents.DATASET_IMPORTED, { dataset: reconfDs, schema: null });
+                if (this.onImport) this.onImport(reconfDs, null);
+            } else {
+                const dataset = new Dataset({
+                    name: `REST: ${param.name} (${features.length} features)`,
+                    dataSpec: DataSpec.GEO_TECTONIC,
+                    dataSource: { type: 'remote' },
+                    dataMetadata: {
+                        group: 'Remote Streams',
+                        description: `${features.length} features from ${serverUrl}`,
+                        layerColor: '#ff4400',
+                        colorQuantified: true,
+                        remoteQuery,
+                    },
+                });
 
-            eventBus.emit(RemoteDataEvents.DATASET_IMPORTED, { dataset, schema: null });
-            if (this.onImport) this.onImport(dataset, null);
+                // Attach features for the DATASET_IMPORTED handler
+                dataset._restFeatures = features;
+                dataset._restGeomType = 'Point';
+
+                eventBus.emit(RemoteDataEvents.DATASET_IMPORTED, { dataset, schema: null });
+                if (this.onImport) this.onImport(dataset, null);
+            }
 
             this._setStatus(`Imported: ${features.length} features`, 'success');
             log.info(`REST import: ${features.length} features from ${serverUrl}/${endpointId}`);

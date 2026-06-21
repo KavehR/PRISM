@@ -5642,9 +5642,28 @@
                     );
                 }
 
+                // Reconfigure: remove old layer before loading new features
+                const isReconf = !!dataset._isReconfigure;
+                if (isReconf) {
+                    const oldLayer = APP._geoTectonicLayerMap?.[dataset.id];
+                    if (oldLayer && gtr.layers.has(oldLayer)) {
+                        gtr.setLayerVisible(oldLayer, false);
+                        gtr.layers.delete(oldLayer);
+                    }
+                    // Clear stale seismicity state so new materials are created fresh
+                    gtr._seismicityMaterials = [];
+                    gtr._seismicityPointCounts = [];
+                    gtr._quakeCatalog = [];
+                    if (APP._geoTectonicTimelineAdapter) {
+                        APP.timelineAnimator?.unregisterRenderer?.(APP._geoTectonicTimelineAdapter);
+                        APP._geoTectonicTimelineAdapter = null;
+                    }
+                    delete dataset._isReconfigure;
+                }
+
                 const layerName = dataset.name;
                 gtr.loadLayerFromData(layerName, { geomType, features }).then(() => {
-                    projectManager.addDataset(dataset);
+                    if (!isReconf) projectManager.addDataset(dataset);
                     APP._geoTectonicLayerMap = APP._geoTectonicLayerMap || {};
                     APP._geoTectonicLayerMap[dataset.id] = layerName;
                     dataset.dataMetadata.geoTectonicLayer = layerName;
@@ -5653,7 +5672,8 @@
                     dataset._geoJsonFeatures = dataset._restFeatures;
                     delete dataset._restFeatures;
                     delete dataset._restGeomType;
-                    log.info(`REST GEO_TECTONIC imported: ${layerName} (${features.length} features)`);
+                    if (isReconf) APP.outlinerPanel?.refresh();
+                    log.info(`REST GEO_TECTONIC ${isReconf ? 'updated' : 'imported'}: ${layerName} (${features.length} features)`);
                 }).catch((err) => {
                     log.warn(`GeoTectonic layer load failed: ${err?.message || err}`);
                 });
