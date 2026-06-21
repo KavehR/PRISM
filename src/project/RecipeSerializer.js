@@ -165,19 +165,28 @@ export function serializeRecipes(projectManager, options = {}) {
         }
     }
 
-    // Pass 2b: GeoJSON local-file datasets (Convert to Static > Download).
-    // Lightweight reference — data lives in the user's local file, not
-    // in the ZIP. On reload: IndexedDB handle (Chrome) or file picker.
+    // Pass 2b: GeoJSON local-file datasets (Convert to Static).
+    // Download path: lightweight reference (IndexedDB handle or file picker on reload).
+    // Embed path: features packed into ZIP asset for self-contained .prism file.
     for (const ds of datasets) {
         if (ds.dataSource?.type !== 'file' || ds.dataSource?.format !== 'geojson') continue;
-        recipes.push({
+        const step = {
             step: 'file.geojson',
             datasetId: ds.id,
             name: ds.name,
             layerName: ds.dataMetadata?.geoTectonicLayer || undefined,
             filename: ds.dataSource.path || '',
             dataSpec: ds.dataSpec,
-        });
+        };
+        if (ds.dataSource.embedded && ds._geoJsonFeatures?.length) {
+            const json = JSON.stringify({ type: 'FeatureCollection', features: ds._geoJsonFeatures });
+            const bytes = new TextEncoder().encode(json);
+            const short = ds.id.replace(/-/g, '').slice(0, 12);
+            const key = `assets/${short}_geojson.json`;
+            assetEntries.push({ key, data: bytes });
+            step.assetKey = key;
+        }
+        recipes.push(step);
     }
 
     // Pass 3: user import embedding (ALWAYS — original file may be gone)

@@ -5819,8 +5819,11 @@
                     delete dataset.dataSource.bundleKey;
                     delete dataset.dataSource.embedded;
                 } else if (backend === 'embed') {
-                    dataset.dataSource.type = 'static';
+                    dataset.dataSource.type = 'file';
+                    dataset.dataSource.format = 'geojson';
+                    dataset.dataSource.path = '';
                     dataset.dataSource.embedded = true;
+                    delete dataset.dataSource.bundleKey;
                 }
 
                 // Refresh Outliner to remove RDS badge
