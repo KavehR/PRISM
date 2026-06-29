@@ -96,6 +96,23 @@ assets/data/*.hdf5
 Giuseppe/**/*.zip
 Giuseppe/**/*.tar.gz
 
+# ============================================================================
+# Large binary data — tile pyramids, raw datasets, archives
+# Already on server via tar/scp; managed outside git.
+# ============================================================================
+data/GEBCO_2024_tile_lz4/
+data/GEBCO_2024_tile_lz4.zip
+data/old_vgg_smooth_8km_tile_lz4/
+data/old_vgg_smooth_8km_tile_lz4.zip
+data/vgg_smooth_Oct16_tile_lz4/
+data/vgg_smooth_Oct16_tile_lz4.zip
+data/Spakman/
+data/CoastlinesHD/
+data/MEDSEA/
+data/IHO/
+data/TS/
+data/Mascle/
+
 # Generated test files
 test-*.html
 world_temp_v6_optimized_step1.html
