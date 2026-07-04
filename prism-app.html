@@ -249,7 +249,7 @@
             "./src/app/NavigationHelpers.js":               "./src/app/NavigationHelpers.js?v=1",
             "./src/app/DatasetEventRouter.js":              "./src/app/DatasetEventRouter.js?v=6",
             "./src/app/AutoLoaders.js":                     "./src/app/AutoLoaders.js?v=2",
-            "./src/simulation/MantleDynamics.js":           "./src/simulation/MantleDynamics.js?v=2",
+            "./src/simulation/MantleDynamics.js":           "./src/simulation/MantleDynamics.js?v=5",
             "./src/app/CornerLabels.js":                    "./src/app/CornerLabels.js?v=4",
             "./src/app/AppInitializer.js":                  "./src/app/AppInitializer.js?v=7",
             "./src/app/LayerSync.js":                       "./src/app/LayerSync.js?v=19",
@@ -2416,28 +2416,24 @@
             let playing   = false;
             let lastTick  = 0;
             let currentTimeMa = 0;
+            let liveState = null; // Float32Array — running advected state
 
+            function fmtTime(t) {
+                const abs = Math.abs(t);
+                const dec = abs >= 10 ? 0 : abs >= 1 ? 1 : 2;
+                return (t >= 0 ? '+' : '') + t.toFixed(dec) + ' Ma';
+            }
             function setTimeMa(t) {
                 currentTimeMa = Math.max(-100, Math.min(100, t));
                 timeSlider.value = Math.round(currentTimeMa * 100);
-                const abs = Math.abs(currentTimeMa);
-                const dec = abs >= 10 ? 0 : abs >= 1 ? 1 : 2;
-                timeVal.textContent = (currentTimeMa >= 0 ? '+' : '') + currentTimeMa.toFixed(dec) + ' Ma';
+                timeVal.textContent = fmtTime(currentTimeMa);
             }
 
-            function applyFrame(timeMa) {
-                if (!mantleSim?.active) return;
+            function pushToTexture() {
+                if (!liveState) return;
                 const volTex = APP.volumeRenderer?.volumeTexture;
                 if (!volTex?.image?.data) return;
-                const d = mantleSim._dims;
-                if (volTex.image.width !== d.x || volTex.image.height !== d.y || volTex.image.depth !== d.z) {
-                    mantleSim.init(volTex.image.data, { x: volTex.image.width, y: volTex.image.height, z: volTex.image.depth });
-                }
-                if (Math.abs(timeMa) < 0.005) {
-                    volTex.image.data.set(mantleSim.getOriginalData());
-                } else {
-                    volTex.image.data.set(mantleSim.computeFrame(timeMa));
-                }
+                volTex.image.data.set(liveState);
                 volTex.needsUpdate = true;
                 APP.requestRender(2);
             }
@@ -2449,19 +2445,31 @@
             }
 
             function startAnimation() {
+                if (!mantleSim?.active || !liveState) return;
                 if (playing) return;
                 playing = true;
                 playBtn.textContent = '\u23f8';
                 lastTick = performance.now();
                 (function tick(now) {
                     if (!playing) return;
-                    const dt = (now - lastTick) / 1000;
+                    const wallDt = (now - lastTick) / 1000;
                     lastTick = now;
                     const speed = parseFloat(speedSel.value);
-                    let t = currentTimeMa + dt * speed * (200 / 30); // 200 Ma / 30 s
-                    if (t >= 100) t = -100; // loop: jump back to start
-                    setTimeMa(t);
-                    applyFrame(t);
+                    const simDt = wallDt * speed * (200 / 30); // 200 Ma / 30 s
+
+                    // Advance the live state iteratively
+                    mantleSim.advanceState(liveState, simDt);
+                    currentTimeMa += simDt;
+                    if (currentTimeMa >= 100) {
+                        // Loop: reset to original and start from -100
+                        liveState.set(mantleSim.getOriginalData());
+                        currentTimeMa = -100;
+                        // Iterate to -100 (one big jump — acceptable since it's a loop reset)
+                        const jumpState = mantleSim.computeStateTo(-100);
+                        liveState.set(jumpState);
+                    }
+                    setTimeMa(currentTimeMa);
+                    pushToTexture();
                     animId = requestAnimationFrame(tick);
                 })(performance.now());
             }
@@ -2473,6 +2481,7 @@
                 if (!volTex?.image?.data) return;
                 mantleSim = new MantleDynamics();
                 mantleSim.init(volTex.image.data, { x: volTex.image.width, y: volTex.image.height, z: volTex.image.depth });
+                liveState = new Float32Array(volTex.image.data);
                 setTimeMa(0);
             }
 
@@ -2488,14 +2497,17 @@
                     mantleSim.dispose();
                 }
                 mantleSim = null;
+                liveState = null;
             }
 
             timeSlider.addEventListener('input', () => {
-                currentTimeMa = parseFloat(timeSlider.value) / 100;
-                const abs = Math.abs(currentTimeMa);
-                const dec = abs >= 10 ? 0 : abs >= 1 ? 1 : 2;
-                timeVal.textContent = (currentTimeMa >= 0 ? '+' : '') + currentTimeMa.toFixed(dec) + ' Ma';
-                applyFrame(currentTimeMa);
+                if (!mantleSim?.active) return;
+                const targetT = parseFloat(timeSlider.value) / 100;
+                currentTimeMa = targetT;
+                timeVal.textContent = fmtTime(targetT);
+                // Recompute state from scratch (iterative from t=0)
+                liveState = mantleSim.computeStateTo(targetT);
+                pushToTexture();
             });
 
             playBtn.addEventListener('click', () => { playing ? stopAnimation() : startAnimation(); });
