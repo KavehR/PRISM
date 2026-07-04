@@ -41,8 +41,13 @@ export class MantleDynamics {
         this._active = false;
 
         // Max displacement in depth-indices per Ma (at full anomaly, peak depth)
-        this.maxSinkRate = 3.0;   // cold slabs  (~60 km/Ma at mid-upper-mantle spacing)
-        this.maxRiseRate = 2.0;   // hot plumes  (~40 km/Ma)
+        // Calibrated to Calabrian slab history: ~600 km descent in ~80 Ma
+        // through upper mantle (~50 km/level) = 0.15 levels/Ma for strong anomaly.
+        // Depth factors already model the acceleration: slow at lithosphere (0.1-0.4),
+        // full at upper mantle (1.0), slow at lower mantle (0.05-0.25) — matching
+        // slow Tethyan onset ~80 Ma, rollback acceleration ~35-30 Ma (Faccenna 2014).
+        this.maxSinkRate = 0.20;  // cold slabs  (~8 km/Ma at ~50 km grid spacing)
+        this.maxRiseRate = 0.12;  // hot plumes  (~5 km/Ma)
     }
 
     get active() { return this._active; }
