@@ -247,9 +247,9 @@
             "./src/app/IHOHelpers.js":                      "./src/app/IHOHelpers.js?v=1",
             "./src/app/IHOSurfaceManager.js":               "./src/app/IHOSurfaceManager.js?v=1",
             "./src/app/NavigationHelpers.js":               "./src/app/NavigationHelpers.js?v=1",
-            "./src/app/DatasetEventRouter.js":              "./src/app/DatasetEventRouter.js?v=5",
+            "./src/app/DatasetEventRouter.js":              "./src/app/DatasetEventRouter.js?v=6",
             "./src/app/AutoLoaders.js":                     "./src/app/AutoLoaders.js?v=2",
-            "./src/simulation/MantleDynamics.js":           "./src/simulation/MantleDynamics.js?v=1",
+            "./src/simulation/MantleDynamics.js":           "./src/simulation/MantleDynamics.js?v=2",
             "./src/app/CornerLabels.js":                    "./src/app/CornerLabels.js?v=4",
             "./src/app/AppInitializer.js":                  "./src/app/AppInitializer.js?v=7",
             "./src/app/LayerSync.js":                       "./src/app/LayerSync.js?v=19",
@@ -2379,8 +2379,8 @@
         // _syncTimelineForDataset / _syncTimelineForGroup → DatasetEventRouter.js
 
         /**
-         * Lazily create the "Mantle Dynamics" checkbox + controls in the timeline header.
-         * Semi-Lagrangian advection of UU-P07 volume ±1 Ma from present.
+         * Lazily create the Mantle Dynamics controls in the timeline header.
+         * Main animation for UU-P07: auto-inits when selected, loops -1 Ma -> +1 Ma.
          */
         function _ensureMantleDynamicsToggle() {
             let container = document.getElementById('mantle-dynamics-toggle');
@@ -2389,30 +2389,23 @@
             container.id = 'mantle-dynamics-toggle';
             container.style.cssText = 'display:none;align-items:center;gap:8px;margin-left:16px;padding:4px 0;flex-basis:100%;';
             container.innerHTML = `
-                <label style="display:flex;align-items:center;gap:4px;cursor:pointer;color:#aaa;font-size:11px;white-space:nowrap;"
-                       title="Kinematic mantle convection simulation \u2014 advects UU-P07 tomographic anomalies \u00b11 Ma from present. Cold (fast Vp) slabs sink at 2\u20138 cm/yr; hot (slow Vp) plumes rise at 1\u20135 cm/yr. Depth-dependent viscosity with upper/lower mantle jump at 660 km (Faccenna et al. 2014; Goes et al. 2017).">
-                    <input type="checkbox" class="mantle-cb" style="accent-color:#44aaff;cursor:pointer;width:14px;height:14px;">
-                    Mantle Dynamics
-                </label>
-                <span class="mantle-controls" style="display:none;align-items:center;gap:6px;">
-                    <span style="color:#666;font-size:10px;white-space:nowrap;">\u22121 Ma</span>
-                    <input type="range" class="mantle-time" min="-100" max="100" value="0" step="1"
-                           style="min-width:90px;flex:1;accent-color:#44aaff;cursor:pointer;">
-                    <span class="mantle-time-val" style="color:#aaa;font-size:11px;min-width:50px;text-align:center;">0.00 Ma</span>
-                    <span style="color:#666;font-size:10px;white-space:nowrap;">+1 Ma</span>
-                    <button class="mantle-play" style="background:none;border:1px solid #555;color:#aaa;cursor:pointer;font-size:11px;padding:1px 6px;border-radius:3px;"
-                            title="Play/Pause \u2014 ping-pong \u22121 Ma \u2194 +1 Ma over 30 s at 1\u00d7">\u25b6</button>
-                    <select class="mantle-speed" style="background:#1a1a2e;color:#aaa;border:1px solid #555;font-size:10px;padding:1px 2px;cursor:pointer;border-radius:3px;"
-                            title="Animation speed multiplier">
-                        <option value="0.5">\u00bd\u00d7</option>
-                        <option value="1" selected>1\u00d7</option>
-                        <option value="2">2\u00d7</option>
-                        <option value="4">4\u00d7</option>
-                    </select>
-                </span>`;
+                <span style="color:#aaa;font-size:11px;white-space:nowrap;"
+                      title="Kinematic mantle convection simulation \u2014 advects UU-P07 tomographic anomalies \u00b11 Ma from present. 3D incompressible flow: cold slabs sink and curve (rollback), hot plumes rise and tilt, horizontal return flow enforced by pressure projection (Faccenna et al. 2014; Schellart et al. 2007).">Mantle Dynamics</span>
+                <span style="color:#666;font-size:10px;white-space:nowrap;">\u22121 Ma</span>
+                <input type="range" class="mantle-time" min="-100" max="100" value="0" step="1"
+                       style="min-width:90px;flex:1;accent-color:#44aaff;cursor:pointer;">
+                <span class="mantle-time-val" style="color:#aaa;font-size:11px;min-width:50px;text-align:center;">0.00 Ma</span>
+                <span style="color:#666;font-size:10px;white-space:nowrap;">+1 Ma</span>
+                <button class="mantle-play" style="background:none;border:1px solid #555;color:#aaa;cursor:pointer;font-size:11px;padding:1px 6px;border-radius:3px;"
+                        title="Play/Pause \u2014 loop \u22121 Ma \u2192 +1 Ma over 30 s at 1\u00d7">\u25b6</button>
+                <select class="mantle-speed" style="background:#1a1a2e;color:#aaa;border:1px solid #555;font-size:10px;padding:1px 2px;cursor:pointer;border-radius:3px;"
+                        title="Animation speed multiplier">
+                    <option value="0.5">\u00bd\u00d7</option>
+                    <option value="1" selected>1\u00d7</option>
+                    <option value="2">2\u00d7</option>
+                    <option value="4">4\u00d7</option>
+                </select>`;
 
-            const cb        = container.querySelector('.mantle-cb');
-            const controls  = container.querySelector('.mantle-controls');
             const timeSlider= container.querySelector('.mantle-time');
             const timeVal   = container.querySelector('.mantle-time-val');
             const playBtn   = container.querySelector('.mantle-play');
@@ -2421,11 +2414,9 @@
             let mantleSim = null;
             let animId    = null;
             let playing   = false;
-            let direction = 1;
             let lastTick  = 0;
-            let currentTimeMa = 0;  // continuous float (slider is integer-quantized)
+            let currentTimeMa = 0;
 
-            function getTimeMa()  { return currentTimeMa; }
             function setTimeMa(t) {
                 currentTimeMa = Math.max(-1, Math.min(1, t));
                 timeSlider.value = Math.round(currentTimeMa * 100);
@@ -2436,7 +2427,6 @@
                 if (!mantleSim?.active) return;
                 const volTex = APP.volumeRenderer?.volumeTexture;
                 if (!volTex?.image?.data) return;
-                // Re-init if viewport changed (texture recreated with different dims)
                 const d = mantleSim._dims;
                 if (volTex.image.width !== d.x || volTex.image.height !== d.y || volTex.image.depth !== d.z) {
                     mantleSim.init(volTex.image.data, { x: volTex.image.width, y: volTex.image.height, z: volTex.image.depth });
@@ -2461,19 +2451,27 @@
                 playing = true;
                 playBtn.textContent = '\u23f8';
                 lastTick = performance.now();
-                direction = 1;
                 (function tick(now) {
                     if (!playing) return;
                     const dt = (now - lastTick) / 1000;
                     lastTick = now;
                     const speed = parseFloat(speedSel.value);
-                    let t = getTimeMa() + direction * dt * speed * (2 / 30); // 2 Ma / 30 s
-                    if (t >= 1)  { t = 1;  direction = -1; }
-                    if (t <= -1) { t = -1; direction =  1; }
+                    let t = currentTimeMa + dt * speed * (2 / 30); // 2 Ma / 30 s
+                    if (t >= 1) t = -1; // loop: jump back to start
                     setTimeMa(t);
                     applyFrame(t);
                     animId = requestAnimationFrame(tick);
                 })(performance.now());
+            }
+
+            function enable() {
+                if (mantleSim?.active) return;
+                if (APP.currentProjection === 'spherical') return;
+                const volTex = APP.volumeRenderer?.volumeTexture;
+                if (!volTex?.image?.data) return;
+                mantleSim = new MantleDynamics();
+                mantleSim.init(volTex.image.data, { x: volTex.image.width, y: volTex.image.height, z: volTex.image.depth });
+                setTimeMa(0);
             }
 
             function disable() {
@@ -2488,23 +2486,7 @@
                     mantleSim.dispose();
                 }
                 mantleSim = null;
-                cb.checked = false;
-                controls.style.display = 'none';
             }
-
-            cb.addEventListener('change', () => {
-                if (cb.checked) {
-                    if (APP.currentProjection === 'spherical') { cb.checked = false; return; }
-                    const volTex = APP.volumeRenderer?.volumeTexture;
-                    if (!volTex?.image?.data) { cb.checked = false; return; }
-                    mantleSim = new MantleDynamics();
-                    mantleSim.init(volTex.image.data, { x: volTex.image.width, y: volTex.image.height, z: volTex.image.depth });
-                    controls.style.display = 'flex';
-                    setTimeMa(0);
-                } else {
-                    disable();
-                }
-            });
 
             timeSlider.addEventListener('input', () => {
                 currentTimeMa = parseFloat(timeSlider.value) / 100;
@@ -2514,7 +2496,7 @@
 
             playBtn.addEventListener('click', () => { playing ? stopAnimation() : startAnimation(); });
 
-            // Expose disable for DatasetEventRouter cleanup
+            APP._enableMantleDynamics = enable;
             APP._disableMantleDynamics = disable;
 
             const tlHeader = APP.timelinePanel.panel?.querySelector('.prism-panel-header, .timeline-header');
@@ -2541,6 +2523,13 @@
             const dotAdapter = gtr.createTimelineAdapter();
             APP._geoTectonicTimelineAdapter = {
                 setProgress(p) {
+                    // Only reveal earthquake dots when an earthquake dataset is active
+                    const aId = APP.projectManager?.activeDatasetId;
+                    const aDs = aId && APP.projectManager.getDataset(aId);
+                    if (!aDs?.dataMetadata?.colorQuantified) {
+                        APP.volumeRenderer?.setQuakeRipples(new Float32Array(64), 0);
+                        return;
+                    }
                     dotAdapter.setProgress(p);
                     // Volume ripple: push active quake positions into volume shader
                     if (!APP.volumeRenderer || !APP._quakeShockwavesEnabled) {

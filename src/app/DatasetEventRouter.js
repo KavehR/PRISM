@@ -274,6 +274,7 @@ export class DatasetEventRouter {
             APP.timelinePanel.show();
             const mdToggle = this._ensureMantleDynamicsToggle?.();
             if (mdToggle) mdToggle.style.display = 'flex';
+            APP._enableMantleDynamics?.();
             APP.dockManager?.recalculateLayout();
             return;
         }
