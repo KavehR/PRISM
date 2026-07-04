@@ -174,16 +174,34 @@ export class MantleDynamics {
     }
 
     /**
+     * Logarithmic time compression: linear within +/-1 Ma (full
+     * resolution for near-present dynamics), sub-linear beyond
+     * (prevents trace-backs from exiting the grid at large |t|,
+     * which would cause boundary-clamp granularity artifacts).
+     *
+     * Max effective displacement ~17 depth-indices at +/-100 Ma
+     * (~58% of the 29-level grid — significant but no saturation).
+     * @param {number} t — raw time in Ma
+     * @returns {number} compressed effective time
+     */
+    _compressTime(t) {
+        const abs = Math.abs(t);
+        return abs <= 1 ? t : Math.sign(t) * (1 + Math.log(abs));
+    }
+
+    /**
      * Compute an advected frame at time t.
      * Semi-Lagrangian: trace back along the 3D velocity field, then
-     * trilinear-interpolate the original data.
+     * trilinear-interpolate the original data.  Time is logarithmically
+     * compressed so features maintain their spatial scale at large |t|.
      *
-     * @param {number} timeMa — offset from present in Ma (-1 to +1)
+     * @param {number} timeMa — offset from present in Ma (-100 to +100)
      * @returns {Float32Array}
      */
     computeFrame(timeMa) {
         if (!this._active) return null;
 
+        const effectiveT = this._compressTime(timeMa);
         const { x: W, y: H, z: D } = this._dims;
         const src = this._originalData;
         const out = this._frameBuffer;
@@ -198,10 +216,10 @@ export class MantleDynamics {
                 for (let x = 0; x < W; x++) {
                     const idx = z * WH + y * W + x;
 
-                    // Trace back along velocity
-                    let sx = x - _vx[idx] * timeMa;
-                    let sy = y - _vy[idx] * timeMa;
-                    let sz = z - _vz[idx] * timeMa;
+                    // Trace back along velocity (compressed time)
+                    let sx = x - _vx[idx] * effectiveT;
+                    let sy = y - _vy[idx] * effectiveT;
+                    let sz = z - _vz[idx] * effectiveT;
 
                     // Clamp to domain
                     if (sx < 0) sx = 0; else if (sx > Wm1) sx = Wm1;
