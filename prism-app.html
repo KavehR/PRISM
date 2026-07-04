@@ -2390,14 +2390,14 @@
             container.style.cssText = 'display:none;align-items:center;gap:8px;margin-left:16px;padding:4px 0;flex-basis:100%;';
             container.innerHTML = `
                 <span style="color:#aaa;font-size:11px;white-space:nowrap;"
-                      title="Kinematic mantle convection simulation \u2014 advects UU-P07 tomographic anomalies \u00b11 Ma from present. 3D incompressible flow: cold slabs sink and curve (rollback), hot plumes rise and tilt, horizontal return flow enforced by pressure projection (Faccenna et al. 2014; Schellart et al. 2007).">Mantle Dynamics</span>
-                <span style="color:#666;font-size:10px;white-space:nowrap;">\u22121 Ma</span>
-                <input type="range" class="mantle-time" min="-100" max="100" value="0" step="1"
+                      title="Kinematic mantle convection simulation \u2014 advects UU-P07 tomographic anomalies \u00b1100 Ma from present. 3D incompressible flow: cold slabs sink and curve (rollback), hot plumes rise and tilt, horizontal return flow enforced by pressure projection (Faccenna et al. 2014; Schellart et al. 2007).">Mantle Dynamics</span>
+                <span style="color:#666;font-size:10px;white-space:nowrap;">\u2212100 Ma</span>
+                <input type="range" class="mantle-time" min="-10000" max="10000" value="0" step="1"
                        style="min-width:90px;flex:1;accent-color:#44aaff;cursor:pointer;">
-                <span class="mantle-time-val" style="color:#aaa;font-size:11px;min-width:50px;text-align:center;">0.00 Ma</span>
-                <span style="color:#666;font-size:10px;white-space:nowrap;">+1 Ma</span>
+                <span class="mantle-time-val" style="color:#aaa;font-size:11px;min-width:55px;text-align:center;">0.0 Ma</span>
+                <span style="color:#666;font-size:10px;white-space:nowrap;">+100 Ma</span>
                 <button class="mantle-play" style="background:none;border:1px solid #555;color:#aaa;cursor:pointer;font-size:11px;padding:1px 6px;border-radius:3px;"
-                        title="Play/Pause \u2014 loop \u22121 Ma \u2192 +1 Ma over 30 s at 1\u00d7">\u25b6</button>
+                        title="Play/Pause \u2014 loop \u2212100 Ma \u2192 +100 Ma over 30 s at 1\u00d7">\u25b6</button>
                 <select class="mantle-speed" style="background:#1a1a2e;color:#aaa;border:1px solid #555;font-size:10px;padding:1px 2px;cursor:pointer;border-radius:3px;"
                         title="Animation speed multiplier">
                     <option value="0.5">\u00bd\u00d7</option>
@@ -2418,9 +2418,11 @@
             let currentTimeMa = 0;
 
             function setTimeMa(t) {
-                currentTimeMa = Math.max(-1, Math.min(1, t));
+                currentTimeMa = Math.max(-100, Math.min(100, t));
                 timeSlider.value = Math.round(currentTimeMa * 100);
-                timeVal.textContent = (currentTimeMa >= 0 ? '+' : '') + currentTimeMa.toFixed(2) + ' Ma';
+                const abs = Math.abs(currentTimeMa);
+                const dec = abs >= 10 ? 0 : abs >= 1 ? 1 : 2;
+                timeVal.textContent = (currentTimeMa >= 0 ? '+' : '') + currentTimeMa.toFixed(dec) + ' Ma';
             }
 
             function applyFrame(timeMa) {
@@ -2456,8 +2458,8 @@
                     const dt = (now - lastTick) / 1000;
                     lastTick = now;
                     const speed = parseFloat(speedSel.value);
-                    let t = currentTimeMa + dt * speed * (2 / 30); // 2 Ma / 30 s
-                    if (t >= 1) t = -1; // loop: jump back to start
+                    let t = currentTimeMa + dt * speed * (200 / 30); // 200 Ma / 30 s
+                    if (t >= 100) t = -100; // loop: jump back to start
                     setTimeMa(t);
                     applyFrame(t);
                     animId = requestAnimationFrame(tick);
@@ -2490,7 +2492,9 @@
 
             timeSlider.addEventListener('input', () => {
                 currentTimeMa = parseFloat(timeSlider.value) / 100;
-                timeVal.textContent = (currentTimeMa >= 0 ? '+' : '') + currentTimeMa.toFixed(2) + ' Ma';
+                const abs = Math.abs(currentTimeMa);
+                const dec = abs >= 10 ? 0 : abs >= 1 ? 1 : 2;
+                timeVal.textContent = (currentTimeMa >= 0 ? '+' : '') + currentTimeMa.toFixed(dec) + ' Ma';
                 applyFrame(currentTimeMa);
             });
 
