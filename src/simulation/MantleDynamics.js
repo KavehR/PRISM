@@ -28,10 +28,8 @@ export class MantleDynamics {
         this._tempBuf = null;   // scratch buffer for advection output
         this._active = false;
 
-        // Rates tuned for +/-100 Ma iterative advection.
-        // Real slabs: 2-8 cm/yr = 0.2-0.8 cells/Ma at ~100km grid spacing.
-        this.maxSinkRate = 0.15;
-        this.maxRiseRate = 0.10;
+        this.maxSinkRate = 3.0;
+        this.maxRiseRate = 2.0;
     }
 
     get active() { return this._active; }
