@@ -34,6 +34,7 @@ export class DatasetEventRouter {
      * @param {Function} opts.ensureS111PhysicsToggles
      * @param {Function} opts.ensureTrackingArrowToggle
      * @param {Function} opts.ensureShockwaveToggle
+     * @param {Function} opts.ensureMantleDynamicsToggle
      * @param {Function} opts.updateCoastlines
      * @param {Function} opts.updateCornerLabels
      */
@@ -49,6 +50,7 @@ export class DatasetEventRouter {
         this._ensureS111PhysicsToggles = opts.ensureS111PhysicsToggles;
         this._ensureTrackingArrowToggle = opts.ensureTrackingArrowToggle;
         this._ensureShockwaveToggle = opts.ensureShockwaveToggle;
+        this._ensureMantleDynamicsToggle = opts.ensureMantleDynamicsToggle;
         this._updateCoastlines = opts.updateCoastlines;
         this._updateCornerLabels = opts.updateCornerLabels;
     }
@@ -262,6 +264,19 @@ export class DatasetEventRouter {
         if (trackingToggle) trackingToggle.style.display = 'none';
         const shockwaveToggle = document.getElementById('quake-shockwave-toggle');
         if (shockwaveToggle) shockwaveToggle.style.display = 'none';
+        const mantleToggle = document.getElementById('mantle-dynamics-toggle');
+        if (mantleToggle) mantleToggle.style.display = 'none';
+        APP._disableMantleDynamics?.();
+
+        // UU-P07 Volume — Mantle Dynamics Simulation (no supportsTimeline flag)
+        if (dataset.id === APP.projectManager?.volumeDatasetId) {
+            APP.timelinePanel.setTitle(`Timeline: ${dataset.name}`);
+            APP.timelinePanel.show();
+            const mdToggle = this._ensureMantleDynamicsToggle?.();
+            if (mdToggle) mdToggle.style.display = 'flex';
+            APP.dockManager?.recalculateLayout();
+            return;
+        }
 
         const apt = dataset.getVisualizationAptitudes();
 
@@ -405,6 +420,9 @@ export class DatasetEventRouter {
         if (trackingToggle) trackingToggle.style.display = 'none';
         const shockwaveToggle2 = document.getElementById('quake-shockwave-toggle');
         if (shockwaveToggle2) shockwaveToggle2.style.display = 'none';
+        const mantleToggle2 = document.getElementById('mantle-dynamics-toggle');
+        if (mantleToggle2) mantleToggle2.style.display = 'none';
+        APP._disableMantleDynamics?.();
 
         const firstChild = APP.projectManager.getDataset(childIds[0]);
         if (!firstChild) {
