@@ -336,8 +336,10 @@ export class VolumeRenderer extends BaseRenderer {
             // Earthquake ripple (progressive timeline)
             quakeMap: { value: null },
             quakeCount: { value: 0 },
-            quakeRadius: { value: 5.0 },
-            quakeMode: { value: 0 }, // 0 = radial, 1 = anisotropic (velocity-modulated)
+            quakeRadius: { value: 50.0 },
+            quakeMode: { value: 0 }, // 0 = radial, 1 = PREM, 2 = tomographic
+            quakeLatExag: { value: 15.0 }, // lateral distortion multiplier (tomo only)
+            quakeStrict: { value: 0 }, // 0 = pedagogical (opaque masks), 1 = physically strict
         };
 
         // TEMPLATE planar material — slots clone this.
@@ -873,11 +875,13 @@ export class VolumeRenderer extends BaseRenderer {
             uniform bool debugVoxelEnabled;
             uniform float debugVoxelTime;
 
-            // Earthquake ripple — deformation at active quake positions
-            uniform sampler2D quakeMap;  // Nx1 RGBA Float32: u, v, w, amplitude
+            // Earthquake ripple — expanding P-wave shell
+            uniform sampler2D quakeMap;  // Nx1 RGBA Float32: u, v, w, packed(mag+freshness)
             uniform int quakeCount;
-            uniform float quakeRadius;
-            uniform int quakeMode; // 0 = radial, 1 = anisotropic (velocity-modulated)
+            uniform float quakeRadius;   // max propagation extent (texel units)
+            uniform int quakeMode;       // 0 = radial, 1 = PREM, 2 = tomographic
+            uniform float quakeLatExag;  // lateral distortion multiplier (tomo mode)
+            uniform int quakeStrict;     // 0 = pedagogical, 1 = physically strict
 
             const float PI = 3.14159265359;
 
@@ -913,19 +917,18 @@ export class VolumeRenderer extends BaseRenderer {
                 return clamp(abs(mod(h * 6.0 + vec3(0.0, 4.0, 2.0), 6.0) - 3.0) - 1.0, 0.0, 1.0);
             }
 
-            // Seismic wave flash: color pulse sweeping through visible voxels.
-            // Returns vec4(color.rgb, intensity). q.w packs magnitude (integer)
-            // + freshness (fract × 10). Color cycles red→purple identically for
-            // ALL quakes; only ring intensity scales with magnitude.
-            //
-            // Mode 0 — Radial: isotropic spherical wavefront.
-            // Mode 1 — PREM: egg-shaped, elongated with depth (6.8→13.7 km/s).
-            // Mode 2 — Tomographic: PREM + lateral warping from volume data.
+            // Expanding P-wave shell: physically-motivated wavefront visualization.
+            // The shell expands outward from the hypocenter over time (driven by
+            // freshness), with shape governed by velocity structure:
+            //   Mode 0 — Radial: isotropic spherical shell.
+            //   Mode 1 — PREM: egg-shaped (faster downward, 6.8→13.7 km/s).
+            //   Mode 2 — Tomographic: PREM + lateral warping from UU-P07 anomalies.
+            // Opacity: fully opaque white for the first half of propagation,
+            // then fades out linearly. Shell exits the volume naturally.
             vec4 quakeFlash(vec3 coord) {
                 if (quakeCount <= 0) return vec4(0.0);
                 vec3 texSz = vec3(textureSize(map, 0));
                 float maxR = quakeRadius * (quakeMode > 0 ? 2.5 : 1.0);
-                vec3 colorAcc = vec3(0.0);
                 float intensityAcc = 0.0;
                 for (int i = 0; i < quakeCount; i++) {
                     vec4 q = texelFetch(quakeMap, ivec2(i, 0), 0);
@@ -936,37 +939,72 @@ export class VolumeRenderer extends BaseRenderer {
                     // Unpack: magnitude = integer part, freshness = fractional × 10
                     float mag = floor(q.w);
                     float freshness = clamp(fract(q.w) * 10.0, 0.0, 1.0);
+                    if (freshness < 0.01) continue;
 
-                    float normDist;
+                    // Shell radius expands as freshness decays (1→0)
+                    float shellR = (1.0 - freshness) * quakeRadius;
+                    if (shellR < 0.3) continue; // too small to see
+
+                    // Compute effective distance based on mode
+                    float dist;
+                    float thickMult = 1.0; // velocity-dependent thickness
                     if (quakeMode == 0) {
-                        normDist = length(dv) / quakeRadius;
+                        dist = length(dv);
                     } else {
+                        // PREM: stretch vertically by velocity ratio
                         float vQ = premVelocity(q.z);
                         float vMid = premVelocity((q.z + coord.z) * 0.5);
                         float depthStretch = vMid / vQ;
-                        float effRxy = quakeRadius;
-                        float effRz = quakeRadius * depthStretch;
+                        float effRxy = 1.0;
+                        float effRz = depthStretch;
+                        thickMult = sqrt(depthStretch); // longer λ in faster media
                         if (quakeMode == 2) {
+                            // Tomographic: lateral warping from volume data
                             vec3 mid = clamp((q.xyz + coord) * 0.5, 0.002, 0.998);
                             float volVal = texture(map, mid).r;
-                            float latFactor = 1.0 + (0.5 - volVal) * 15.0;
-                            effRxy *= clamp(latFactor, 0.3, 2.5);
+                            float latFactor = 1.0 + (0.5 - volVal) * quakeLatExag;
+                            effRxy *= clamp(latFactor, 0.3, 3.0);
                         }
                         vec3 nDv = vec3(dv.x / effRxy, dv.y / effRxy, dv.z / effRz);
-                        normDist = length(nDv);
+                        dist = length(nDv);
                     }
 
-                    if (normDist > 1.0) continue;
-                    float ring = exp(-pow((normDist - 0.7) * 4.0, 2.0));
-                    // Magnitude scales intensity; freshness drives color
-                    float magScale = (mag - 3.0) / 6.0;
-                    float intensity = ring * magScale * freshness;
-                    colorAcc += vec3(intensity);
+                    // Shell profile: Gaussian envelope with wave-train stripes.
+                    // Physically represents the wave packet nature of a seismic
+                    // pulse — multiple oscillation crests within a finite envelope.
+                    float halfThick = max(shellR * 0.14, 0.6) * thickMult;
+                    float envelope = exp(-pow((dist - shellR) / halfThick, 2.0));
+                    if (envelope < 0.01) continue;
+                    // Cosine modulation: ~4 concentric wavefronts within envelope
+                    float wavePhase = (dist - shellR) / halfThick * 4.0 * PI;
+                    float waves = 0.55 + 0.45 * cos(wavePhase);
+                    float ring = envelope * waves;
+
+                    // Smooth exit at volume boundaries (no hard cutoff)
+                    float edge = min(
+                        min(coord.x, 1.0 - coord.x),
+                        min(min(coord.y, 1.0 - coord.y), min(coord.z, 1.0 - coord.z))
+                    ) * 6.0;
+                    edge = clamp(edge, 0.0, 1.0);
+
+                    float fade, magScale;
+                    if (quakeStrict == 0) {
+                        // Pedagogical: fully opaque for first 2/3, then fade.
+                        // Magnitude floor raised so small quakes stay visible.
+                        fade = smoothstep(0.0, 0.67, freshness);
+                        magScale = max((mag - 3.0) / 6.0, 0.4);
+                    } else {
+                        // Physically strict: geometric spreading (1/r decay),
+                        // real magnitude scaling, earlier fade (first half opaque).
+                        float spreading = 1.0 / (1.0 + shellR * 0.12);
+                        fade = smoothstep(0.0, 0.5, freshness) * spreading;
+                        magScale = (mag - 3.0) / 6.0;
+                    }
+                    float intensity = ring * fade * edge * magScale;
                     intensityAcc += intensity;
                 }
                 float totalI = clamp(intensityAcc, 0.0, 1.0);
-                vec3 finalCol = intensityAcc > 0.001 ? colorAcc / intensityAcc : vec3(1.0);
-                return vec4(finalCol, totalI);
+                return vec4(vec3(1.0), totalI);
             }
 
             // Rotation functions for clipping
@@ -1312,9 +1350,10 @@ export class VolumeRenderer extends BaseRenderer {
                                 // Blend between flat color (0) and lit color (1) based on intensity
                                 vec3 litColor = (diff1 + diff2) * gradColor;
                                 vec3 finalColor = mix(gradColor, litColor, lightingIntensity);
-                                // Seismic wave flash — color pulse on existing voxels
+                                // Seismic wave shell
                                 vec4 qf = quakeFlash(p + 0.5);
-                                if (qf.a > 0.0) finalColor = mix(finalColor, qf.rgb, qf.a * 0.7);
+                                if (quakeStrict == 0) { if (qf.a > 0.1) finalColor = vec3(1.0); }
+                                else if (qf.a > 0.01) finalColor = mix(finalColor, vec3(1.0), qf.a * 0.7);
                                 // Debug: trilinear rainbow blend on hovered voxel
                                 float dbgW = debugVoxelWeight(p + 0.5);
                                 if (dbgW > 0.0) {
@@ -1388,12 +1427,10 @@ export class VolumeRenderer extends BaseRenderer {
                                     }
                                 }
 
-                                // Seismic wave flash — color pulse on existing voxels
+                                // Seismic wave shell
                                 vec4 qfm = quakeFlash(p + 0.5);
-                                if (qfm.a > 0.0) {
-                                    gradColor = mix(gradColor, qfm.rgb, qfm.a * 0.7);
-                                    alpha = min(alpha + qfm.a * 0.15, 0.8);
-                                }
+                                if (quakeStrict == 0) { if (qfm.a > 0.1) gradColor = vec3(1.0); }
+                                else if (qfm.a > 0.01) gradColor = mix(gradColor, vec3(1.0), qfm.a * 0.7);
 
                                 // Debug: trilinear rainbow blend on hovered voxel
                                 float dbgW = debugVoxelWeight(p + 0.5);
@@ -1455,12 +1492,10 @@ export class VolumeRenderer extends BaseRenderer {
                                         gradColor = mix(gradColor, litColor, lightingIntensity);
                                     }
                                 }
-                                // Seismic wave flash
+                                // Seismic wave shell
                                 vec4 qf2 = quakeFlash(p + 0.5);
-                                if (qf2.a > 0.0) {
-                                    gradColor = mix(gradColor, qf2.rgb, qf2.a * 0.7);
-                                    alpha = min(alpha + qf2.a * 0.15, 0.8);
-                                }
+                                if (quakeStrict == 0) { if (qf2.a > 0.1) gradColor = vec3(1.0); }
+                                else if (qf2.a > 0.01) gradColor = mix(gradColor, vec3(1.0), qf2.a * 0.7);
                                 // Debug: trilinear rainbow blend on hovered voxel
                                 float dbgW = debugVoxelWeight(p + 0.5);
                                 if (dbgW > 0.0) {
@@ -1888,7 +1923,8 @@ export class VolumeRenderer extends BaseRenderer {
                     float gradPos = getGradientPosition(d);
                     vec3 gradColor = texture(gradientMap, vec2(gradPos, 0.5)).rgb;
                     vec4 qfS = quakeFlash(vec3(x, y, z));
-                    if (qfS.a > 0.0) gradColor = mix(gradColor, qfS.rgb, qfS.a * 0.7);
+                    if (quakeStrict == 0) { if (qfS.a > 0.1) gradColor = vec3(1.0); }
+                    else if (qfS.a > 0.01) gradColor = mix(gradColor, vec3(1.0), qfS.a * 0.7);
                     return vec4(gradColor, d);
                 }
                 return vec4(0.0);
@@ -2450,6 +2486,20 @@ export class VolumeRenderer extends BaseRenderer {
         for (const { mat } of this._iterMaterials()) {
             if (!mat) continue;
             mat.uniforms.quakeMode.value = mode;
+        }
+    }
+
+    setQuakeLatExag(value) {
+        for (const { mat } of this._iterMaterials()) {
+            if (!mat) continue;
+            mat.uniforms.quakeLatExag.value = value;
+        }
+    }
+
+    setQuakeStrict(enabled) {
+        for (const { mat } of this._iterMaterials()) {
+            if (!mat) continue;
+            mat.uniforms.quakeStrict.value = enabled ? 1 : 0;
         }
     }
 

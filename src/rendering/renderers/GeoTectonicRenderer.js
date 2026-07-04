@@ -696,12 +696,12 @@ export class GeoTectonicRenderer {
      * @param {number} [maxCount=16] - max quakes to return
      * @returns {Float32Array} packed RGBA: u, v, w, amplitude (4 floats per quake)
      */
-    getActiveQuakeUVWs(threshold, viewport, depthLevels, maxCount = 4) {
+    getActiveQuakeUVWs(threshold, viewport, depthLevels, maxCount = 8) {
         const buf = new Float32Array(maxCount * 4);
         if (!this._quakeCatalog.length || !viewport || !depthLevels?.length) return { data: buf, count: 0 };
         const lonRange = viewport.lonMax - viewport.lonMin;
         const latRange = viewport.latMax - viewport.latMin;
-        const pw = 0.03; // pulse window (matches dot pulse)
+        const pw = 0.09; // extended pulse: 1/3 opaque + 2/3 fade-out
         let count = 0;
         // Scan from most recent arrivals backward (catalog is sorted by timeNorm)
         for (let i = this._quakeCatalog.length - 1; i >= 0 && count < maxCount; i--) {
