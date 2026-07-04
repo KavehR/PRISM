@@ -1,45 +1,37 @@
 /**
- * MantleDynamics.js — Iterative semi-Lagrangian advection of UU-P07 volume.
+ * MantleDynamics.js — Buoyancy-driven advection of UU-P07 volume.
  *
- * computeFrame(timeMa) iterates internally in small steps, rebuilding
- * vertical velocity from the CURRENT anomaly state at each step (self-
- * regulating).  Consecutive calls with advancing time are incremental
- * (~17 ms each) thanks to cached state.  Slider jumps recompute from
- * scratch.  The animation loop in prism-app.html is unchanged.
+ * Cold material sinks, hot material rises — simple gravity-driven
+ * fluid dynamics.  Horizontal return flow enforced by pressure
+ * projection (incompressibility).  Depth-dependent viscosity
+ * (660 km discontinuity).
  *
- * Horizontal return flow (pressure projection) is computed once from
- * the present-day field and held fixed through iterations.
- *
- * Calibrated to Calabrian slab: ~600 km descent in ~80 Ma.
+ * Rates from literature:
+ *  - Slab sinking: ~4 cm/yr = 40 km/Ma (Faccenna et al. 2014)
+ *  - Plume rising:  ~2 cm/yr = 20 km/Ma
+ *  - At ~50 km grid spacing: 0.8 / 0.4 depth-indices per Ma
  *
  * @license MIT
  */
 
 const DISC_660_Z = 14.5;
 const PRESSURE_ITERS = 30;
-const ITER_DT = 2;  // max Ma per internal iteration step
 
 export class MantleDynamics {
     constructor() {
         this._originalData = null;
         this._dims = null;
-        this._fixedVx = null;   // horizontal velocity (pressure-projected, frozen)
-        this._fixedVy = null;
-        this._velocityZ = null; // vertical velocity (rebuilt per step)
+        this._velocityX = null;
+        this._velocityY = null;
+        this._velocityZ = null;
         this._frameBuffer = null;
-        this._tempBuf = null;
         this._active = false;
 
-        // Cached iterative state for incremental animation
-        this._cachedState = null;
-        this._cachedTime = null;
-
-        // Calibrated to Calabrian slab history: ~600 km descent in ~80 Ma
-        // through upper mantle (~50 km/level). Depth factors model the
-        // acceleration: slow at lithosphere, full at upper mantle, slow
-        // at lower mantle (Faccenna et al. 2014).
-        this.maxSinkRate = 0.20;
-        this.maxRiseRate = 0.12;
+        // Paper-based rates (depth-indices per Ma at full anomaly)
+        // Slab: ~4 cm/yr = 40 km/Ma, grid ~50 km/level → 0.8
+        // Plume: ~2 cm/yr = 20 km/Ma → 0.4
+        this.maxSinkRate = 0.8;
+        this.maxRiseRate = 0.4;
     }
 
     get active() { return this._active; }
@@ -48,38 +40,25 @@ export class MantleDynamics {
         this._originalData = new Float32Array(data);
         this._dims = { x: dims.x, y: dims.y, z: dims.z };
         const N = dims.x * dims.y * dims.z;
+        this._velocityX = new Float32Array(N);
+        this._velocityY = new Float32Array(N);
         this._velocityZ = new Float32Array(N);
         this._frameBuffer = new Float32Array(N);
-        this._tempBuf = new Float32Array(N);
-        this._cachedState = null;
-        this._cachedTime = null;
-
-        // Build pressure-projected horizontal velocity (once)
-        const vx = new Float32Array(N);
-        const vy = new Float32Array(N);
-        this._buildPressureField(vx, vy);
-        this._fixedVx = vx;
-        this._fixedVy = vy;
-
+        this._buildVelocityField();
         this._active = true;
     }
 
     dispose() {
         this._active = false;
         this._originalData = null;
-        this._fixedVx = null;
-        this._fixedVy = null;
+        this._velocityX = null;
+        this._velocityY = null;
         this._velocityZ = null;
         this._frameBuffer = null;
-        this._tempBuf = null;
-        this._cachedState = null;
-        this._cachedTime = null;
         this._dims = null;
     }
 
     getOriginalData() { return this._originalData; }
-
-    // ── depth factor ───────────────────────────────────────────────────
 
     _depthFactor(z) {
         if (z <= 1) return 0.1 + z * 0.15;
@@ -90,14 +69,15 @@ export class MantleDynamics {
         return 0.25 * (1.0 - 0.8 * lmFrac);
     }
 
-    // ── initial horizontal velocity via pressure projection ────────────
-
-    _buildPressureField(vx, vy) {
+    _buildVelocityField() {
         const { x: W, y: H, z: D } = this._dims;
         const src = this._originalData;
+        const vx = this._velocityX;
+        const vy = this._velocityY;
         const vz = this._velocityZ;
         const WH = W * H, N = WH * D;
 
+        // Vertical velocity from anomalies: cold sinks, hot rises
         vx.fill(0); vy.fill(0);
         for (let z = 0; z < D; z++) {
             const df = this._depthFactor(z);
@@ -109,6 +89,7 @@ export class MantleDynamics {
             }
         }
 
+        // Pressure projection for incompressible horizontal return flow
         const div = new Float32Array(N);
         for (let z = 0; z < D; z++) {
             const off = z * WH;
@@ -145,43 +126,40 @@ export class MantleDynamics {
                     const mx = x > 0     ? p[idx - 1]  : p[idx];
                     const py = y < H - 1 ? p[idx + W]  : p[idx];
                     const my = y > 0     ? p[idx - W]  : p[idx];
-                    vx[idx] = -(px - mx) * 0.5;
-                    vy[idx] = -(py - my) * 0.5;
+                    const pz = z < D - 1 ? p[idx + WH] : p[idx];
+                    const mz = z > 0     ? p[idx - WH] : p[idx];
+                    vx[idx]  = -(px - mx) * 0.5;
+                    vy[idx]  = -(py - my) * 0.5;
+                    vz[idx] -= (pz - mz) * 0.5;
                 }
             }
         }
     }
 
-    // ── per-step helpers ───────────────────────────────────────────────
+    /**
+     * Advect the original data by timeMa using the fixed velocity field.
+     * Simple trace-back + trilinear interpolation.
+     */
+    computeFrame(timeMa) {
+        if (!this._active) return null;
 
-    _rebuildVz(data) {
         const { x: W, y: H, z: D } = this._dims;
-        const vz = this._velocityZ;
-        const WH = W * H;
-        for (let z = 0; z < D; z++) {
-            const df = this._depthFactor(z);
-            const off = z * WH;
-            for (let i = 0; i < WH; i++) {
-                const anomaly = data[off + i] - 0.5;
-                const rate = anomaly < 0 ? this.maxSinkRate : this.maxRiseRate;
-                vz[off + i] = -anomaly * 2.0 * rate * df;
-            }
-        }
-    }
-
-    _advectStep(src, dst, dt) {
-        const { x: W, y: H, z: D } = this._dims;
-        const vx = this._fixedVx, vy = this._fixedVy, vz = this._velocityZ;
-        const WH = W * H;
+        const src = this._originalData;
+        const out = this._frameBuffer;
+        const _vx = this._velocityX;
+        const _vy = this._velocityY;
+        const _vz = this._velocityZ;
+        const WH  = W * H;
         const Wm1 = W - 1, Hm1 = H - 1, Dm1 = D - 1;
 
         for (let z = 0; z < D; z++) {
             for (let y = 0; y < H; y++) {
                 for (let x = 0; x < W; x++) {
                     const idx = z * WH + y * W + x;
-                    let sx = x - vx[idx] * dt;
-                    let sy = y - vy[idx] * dt;
-                    let sz = z - vz[idx] * dt;
+
+                    let sx = x - _vx[idx] * timeMa;
+                    let sy = y - _vy[idx] * timeMa;
+                    let sz = z - _vz[idx] * timeMa;
 
                     if (sx < 0) sx = 0; else if (sx > Wm1) sx = Wm1;
                     if (sy < 0) sy = 0; else if (sy > Hm1) sy = Hm1;
@@ -199,7 +177,7 @@ export class MantleDynamics {
                     const o01 = z1 * WH + y0 * W;
                     const o11 = z1 * WH + y1 * W;
 
-                    dst[idx] =
+                    out[idx] =
                         itz * (ity * (itx * src[o00 + x0] + tx * src[o00 + x1])
                              +  ty * (itx * src[o10 + x0] + tx * src[o10 + x1]))
                       + tz  * (ity * (itx * src[o01 + x0] + tx * src[o01 + x1])
@@ -207,63 +185,6 @@ export class MantleDynamics {
                 }
             }
         }
-    }
-
-    /** Iterate state from `src` by `totalDt` Ma in ITER_DT steps. */
-    _iterateTo(src, totalDt) {
-        const N = src.length;
-        const state = new Float32Array(src);
-        const nSteps = Math.max(1, Math.ceil(Math.abs(totalDt) / ITER_DT));
-        const dt = totalDt / nSteps;
-        for (let i = 0; i < nSteps; i++) {
-            this._rebuildVz(state);
-            this._advectStep(state, this._tempBuf, dt);
-            state.set(this._tempBuf);
-        }
-        return state;
-    }
-
-    // ── public API (drop-in for the existing animation loop) ───────────
-
-    /**
-     * Return the advected state at timeMa using iterative self-regulating
-     * advection.  Consecutive calls with advancing time are incremental
-     * (one step, ~17 ms).  Jumps recompute from t=0.
-     *
-     * @param {number} timeMa
-     * @returns {Float32Array}
-     */
-    computeFrame(timeMa) {
-        if (!this._active) return null;
-        if (Math.abs(timeMa) < 0.01) {
-            this._cachedState = null;
-            this._cachedTime = null;
-            this._frameBuffer.set(this._originalData);
-            return this._frameBuffer;
-        }
-
-        // ── Incremental path: advance from cached state ──
-        if (this._cachedState && this._cachedTime !== null) {
-            const delta = timeMa - this._cachedTime;
-            const sameDir = Math.sign(timeMa) === Math.sign(this._cachedTime)
-                         || this._cachedTime === 0;
-            const advancing = Math.abs(timeMa) >= Math.abs(this._cachedTime);
-
-            if (sameDir && advancing && Math.abs(delta) < ITER_DT * 3) {
-                // One small step from cached state
-                this._rebuildVz(this._cachedState);
-                this._advectStep(this._cachedState, this._tempBuf, delta);
-                this._cachedState.set(this._tempBuf);
-                this._cachedTime = timeMa;
-                this._frameBuffer.set(this._cachedState);
-                return this._frameBuffer;
-            }
-        }
-
-        // ── Full recompute from t=0 ──
-        this._cachedState = this._iterateTo(this._originalData, timeMa);
-        this._cachedTime = timeMa;
-        this._frameBuffer.set(this._cachedState);
-        return this._frameBuffer;
+        return out;
     }
 }
