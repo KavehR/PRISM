@@ -53,6 +53,10 @@ const SURFACE_TARGET    = 0.3;    // normalised surface temperature
 const SURFACE_LAYERS    = 2;      // cooled boundary thickness (z-indices)
 const RADIO_HEAT_RATE   = 0.001;  // uniform radioactive warming per Ma
 
+// Subduction feed — persistent cold source at slab entry
+const FEED_COLD_THRESH  = 0.4;   // original data below this → subduction zone
+const FEED_LAYERS       = 3;     // top z-layers where feed applies
+
 export class MantleDynamics {
     constructor() {
         this._originalData = null;
@@ -270,6 +274,19 @@ export class MantleDynamics {
             }
         }
         this._smoothVz();
+        // Plate convergence: enforce minimum downward velocity at subduction zones.
+        // Without this, depthFactor (0.1 at z=0) throttles surface sinking to ~0.03
+        // idx/Ma while the slab body at depth sinks at ~0.5 — tearing them apart.
+        const orig = this._originalData;
+        const minVz = this.maxSinkRate * 0.5;
+        for (let z = 0; z < FEED_LAYERS && z < D; z++) {
+            const off = z * WH;
+            for (let i = 0; i < WH; i++) {
+                if (orig[off + i] < FEED_COLD_THRESH && data[off + i] < FEED_COLD_THRESH) {
+                    if (vz[off + i] < minVz) vz[off + i] = minVz;
+                }
+            }
+        }
     }
 
     /**
@@ -297,6 +314,68 @@ export class MantleDynamics {
             }
             // Copy smoothed values back
             for (let i = 0; i < WH * D; i++) vz[i] = tmp[i];
+        }
+    }
+
+    // ── 3D simplex noise (utility for future use) ─────────────────────
+
+    /** 3D simplex noise → approximately [-1, 1]. */
+    _simplex3D(xin, yin, zin) {
+        const F3 = 1/3, G3 = 1/6;
+        const s = (xin + yin + zin) * F3;
+        const i = Math.floor(xin+s), j = Math.floor(yin+s), k = Math.floor(zin+s);
+        const t = (i + j + k) * G3;
+        const x0 = xin-(i-t), y0 = yin-(j-t), z0 = zin-(k-t);
+
+        let i1,j1,k1,i2,j2,k2;
+        if (x0 >= y0) {
+            if (y0 >= z0)      { i1=1;j1=0;k1=0;i2=1;j2=1;k2=0; }
+            else if (x0 >= z0) { i1=1;j1=0;k1=0;i2=1;j2=0;k2=1; }
+            else               { i1=0;j1=0;k1=1;i2=1;j2=0;k2=1; }
+        } else {
+            if (y0 < z0)       { i1=0;j1=0;k1=1;i2=0;j2=1;k2=1; }
+            else if (x0 < z0)  { i1=0;j1=1;k1=0;i2=0;j2=1;k2=1; }
+            else               { i1=0;j1=1;k1=0;i2=1;j2=1;k2=0; }
+        }
+
+        const x1=x0-i1+G3, y1=y0-j1+G3, z1=z0-k1+G3;
+        const x2=x0-i2+2*G3, y2=y0-j2+2*G3, z2=z0-k2+2*G3;
+        const x3=x0-1+0.5, y3=y0-1+0.5, z3=z0-1+0.5;
+
+        const _g = (hx,hy,hz, dx,dy,dz) => {
+            let h = ((hx*374761393 + hy*668265263 + hz*1440670219)|0);
+            h = ((h ^ (h>>>13)) * 1274126177) | 0;
+            h &= 11;
+            const u = h < 8 ? dx : dy;
+            const v = h < 4 ? dy : (h===12||h===14 ? dx : dz);
+            return ((h&1) ? -u : u) + ((h&2) ? -v : v);
+        };
+
+        let n = 0, t0, t1, t2, t3;
+        t0 = 0.6 - x0*x0 - y0*y0 - z0*z0;
+        if (t0>0) { t0*=t0; n += t0*t0 * _g(i,j,k, x0,y0,z0); }
+        t1 = 0.6 - x1*x1 - y1*y1 - z1*z1;
+        if (t1>0) { t1*=t1; n += t1*t1 * _g(i+i1,j+j1,k+k1, x1,y1,z1); }
+        t2 = 0.6 - x2*x2 - y2*y2 - z2*z2;
+        if (t2>0) { t2*=t2; n += t2*t2 * _g(i+i2,j+j2,k+k2, x2,y2,z2); }
+        t3 = 0.6 - x3*x3 - y3*y3 - z3*z3;
+        if (t3>0) { t3*=t3; n += t3*t3 * _g(i+1,j+1,k+1, x3,y3,z3); }
+        return 32 * n;
+    }
+
+    /** Continuous cold source at subduction zones — river cascade feed.
+     *  Where the original data is cold at the surface, reset to original value
+     *  each step.  Cold material sinks via buoyancy, source replenishes → cascade. */
+    _applySubductionFeed(state) {
+        const WH = this._dims.x * this._dims.y;
+        const orig = this._originalData;
+        for (let z = 0; z < FEED_LAYERS && z < this._dims.z; z++) {
+            const off = z * WH;
+            for (let i = 0; i < WH; i++) {
+                if (orig[off + i] < FEED_COLD_THRESH) {
+                    state[off + i] = orig[off + i];
+                }
+            }
         }
     }
 
@@ -482,6 +561,7 @@ export class MantleDynamics {
             this._applyCoreHeating(state, stepDt);
             this._applySurfaceCooling(state, stepDt);
             this._applyInternalHeating(state, stepDt);
+            this._applySubductionFeed(state);
         }
         return state;
     }
@@ -500,6 +580,7 @@ export class MantleDynamics {
      */
     computeFrame(timeMa) {
         if (!this._active) return null;
+        timeMa = Math.max(-50, Math.min(15, timeMa));
 
         // At present: return original data, clear cache
         if (Math.abs(timeMa) < 0.01) {
@@ -530,6 +611,7 @@ export class MantleDynamics {
                 this._applyCoreHeating(this._cachedState, tDt);
                 this._applySurfaceCooling(this._cachedState, tDt);
                 this._applyInternalHeating(this._cachedState, tDt);
+                this._applySubductionFeed(this._cachedState);
                 this._cachedTime = timeMa;
                 this._frameBuffer.set(this._cachedState);
                 return this._frameBuffer;
