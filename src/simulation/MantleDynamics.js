@@ -11,6 +11,13 @@
  * Forward time: semi-Lagrangian gather (velocity at destination).
  * Backward time: push-based scatter (velocity at source) — correctly
  * undoes forward sinking by evaluating each voxel's own velocity.
+ *
+ * Live horizontal velocity: pressure projection (div(v)=0) recomputed
+ * at each step so cold matter pushes hot mantle aside and follows curved
+ * paths along density interfaces — like a carpet sliding underneath,
+ * not leaking straight through.  Warm-start Gauss-Seidel (5 iterations
+ * after the first 30) keeps this fast.
+ *
  * Per-step mass conservation prevents numerical diffusion from dissolving
  * the cold anomaly.  Depth-wise velocity smoothing (viscous coupling)
  * prevents slab pinch-off at the material boundary.
@@ -29,14 +36,16 @@
 
 const DISC_660_Z = 14.5;
 const PRESSURE_ITERS = 30;
+const PRESSURE_WARM  = 5;   // warm-start iterations (subsequent steps)
 const ITER_DT = 1;  // Ma per internal iteration step (CFL ≤ 0.8)
 
 export class MantleDynamics {
     constructor() {
         this._originalData = null;
         this._dims = null;
-        this._fixedVx = null;   // horizontal velocity (pressure-projected, frozen)
+        this._fixedVx = null;   // horizontal velocity (pressure-projected, live)
         this._fixedVy = null;
+        this._pressureBuffer = null; // persistent pressure for warm-start
         this._velocityZ = null; // vertical velocity (rebuilt per step)
         this._frameBuffer = null;
         this._tempBuf = null;
@@ -62,6 +71,7 @@ export class MantleDynamics {
         this._frameBuffer = new Float32Array(N);
         this._tempBuf = new Float32Array(N);
         this._weightsBuffer = new Float32Array(N);
+        this._pressureBuffer = new Float32Array(N);
         this._cachedState = null;
         this._cachedTime = null;
 
@@ -80,6 +90,7 @@ export class MantleDynamics {
         this._originalData = null;
         this._fixedVx = null;
         this._fixedVy = null;
+        this._pressureBuffer = null;
         this._velocityZ = null;
         this._frameBuffer = null;
         this._tempBuf = null;
@@ -161,6 +172,66 @@ export class MantleDynamics {
                     const mx = x > 0     ? p[idx - 1]  : p[idx];
                     const py = y < H - 1 ? p[idx + W]  : p[idx];
                     const my = y > 0     ? p[idx - W]  : p[idx];
+                    vx[idx] = -(px - mx) * 0.5;
+                    vy[idx] = -(py - my) * 0.5;
+                }
+            }
+        }
+    }
+
+    // ── live horizontal velocity (per-step) ────────────────────────────
+
+    /**
+     * Recompute horizontal velocity from the current vertical velocity via
+     * pressure projection.  Enforces div(v)=0 at every step so cold matter
+     * pushes hot mantle aside (lateral displacement) instead of leaking
+     * straight through.  Uses warm-start from the previous pressure field.
+     */
+    _rebuildHorizontalVelocity(nIters) {
+        const { x: W, y: H, z: D } = this._dims;
+        const vz = this._velocityZ;
+        const vx = this._fixedVx, vy = this._fixedVy;
+        const WH = W * H;
+
+        // Divergence of vertical velocity (scratch: _weightsBuffer)
+        const div = this._weightsBuffer;
+        for (let z = 0; z < D; z++) {
+            const off = z * WH;
+            for (let i = 0; i < WH; i++) {
+                const zp = z < D - 1 ? vz[off + WH + i] : vz[off + i];
+                const zm = z > 0     ? vz[off - WH + i] : vz[off + i];
+                div[off + i] = (zp - zm) * 0.5;
+            }
+        }
+
+        // Gauss-Seidel pressure solve (warm-start from _pressureBuffer)
+        const p = this._pressureBuffer;
+        for (let iter = 0; iter < nIters; iter++) {
+            for (let z = 0; z < D; z++) {
+                for (let y = 0; y < H; y++) {
+                    for (let x = 0; x < W; x++) {
+                        const idx = z * WH + y * W + x;
+                        const px = x < W - 1 ? p[idx + 1]  : p[idx];
+                        const mx = x > 0     ? p[idx - 1]  : p[idx];
+                        const py = y < H - 1 ? p[idx + W]  : p[idx];
+                        const my = y > 0     ? p[idx - W]  : p[idx];
+                        const pz = z < D - 1 ? p[idx + WH] : p[idx];
+                        const mz = z > 0     ? p[idx - WH] : p[idx];
+                        p[idx] = (px + mx + py + my + pz + mz - div[idx]) / 6;
+                    }
+                }
+            }
+        }
+
+        // Extract horizontal velocity from pressure gradient
+        for (let z = 0; z < D; z++) {
+            for (let y = 0; y < H; y++) {
+                for (let x = 0; x < W; x++) {
+                    const idx = z * WH + y * W + x;
+                    const px = x < W - 1 ? p[idx + 1] : p[idx];
+                    const mx = x > 0     ? p[idx - 1] : p[idx];
+                    const py = y < H - 1 ? p[idx + W] : p[idx];
+                    const my = y > 0     ? p[idx - W] : p[idx];
                     vx[idx] = -(px - mx) * 0.5;
                     vy[idx] = -(py - my) * 0.5;
                 }
@@ -348,8 +419,10 @@ export class MantleDynamics {
         const nSteps = Math.max(1, Math.ceil(Math.abs(totalDt) / ITER_DT));
         const stepDt = Math.abs(totalDt) / nSteps;   // always positive
         const backward = totalDt < 0;
+        this._pressureBuffer.fill(0);  // cold start for new trajectory
         for (let i = 0; i < nSteps; i++) {
             this._rebuildVz(state);
+            this._rebuildHorizontalVelocity(i === 0 ? PRESSURE_ITERS : PRESSURE_WARM);
             if (backward) {
                 this._advectStepScatter(state, this._tempBuf, stepDt);
             } else {
@@ -393,6 +466,7 @@ export class MantleDynamics {
 
             if (sameDirection && advancing && Math.abs(delta) < ITER_DT * 3) {
                 this._rebuildVz(this._cachedState);
+                this._rebuildHorizontalVelocity(PRESSURE_WARM);
                 if (timeMa < 0) {
                     this._advectStepScatter(this._cachedState, this._tempBuf, Math.abs(delta));
                 } else {
