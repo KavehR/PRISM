@@ -222,7 +222,7 @@
             "fflate": "./node_modules/fflate/esm/browser.js",
             "./src/ui/components/ControlPanel.js":        "./src/ui/components/ControlPanel.js?v=11",
             "./src/ui/components/PerformanceMonitor.js":  "./src/ui/components/PerformanceMonitor.js?v=7",
-            "./src/rendering/renderers/VolumeRenderer.js":"./src/rendering/renderers/VolumeRenderer.js?v=32",
+            "./src/rendering/renderers/VolumeRenderer.js":"./src/rendering/renderers/VolumeRenderer.js?v=33",
             "./src/ui/tools/LassoTool.js":                "./src/ui/tools/LassoTool.js?v=42",
             "./src/rendering/renderers/DEMTileRenderer.js":"./src/rendering/renderers/DEMTileRenderer.js?v=70",
             "./src/ui/bridges/ControlBridges.js":           "./src/ui/bridges/ControlBridges.js?v=18",
@@ -2404,12 +2404,22 @@
                     <option value="1" selected>1\u00d7</option>
                     <option value="2">2\u00d7</option>
                     <option value="4">4\u00d7</option>
-                </select>`;
+                </select>
+                <label style="display:flex;align-items:center;gap:3px;margin-left:6px;cursor:pointer;" title="Show out-of-threshold voxels at reduced opacity to visualize hot mantle deformation">
+                    <input type="checkbox" class="mantle-otp" style="accent-color:#44aaff;cursor:pointer;">
+                    <span style="color:#777;font-size:10px;white-space:nowrap;">Out-threshold</span>
+                </label>`;
 
             const timeSlider= container.querySelector('.mantle-time');
             const timeVal   = container.querySelector('.mantle-time-val');
             const playBtn   = container.querySelector('.mantle-play');
             const speedSel  = container.querySelector('.mantle-speed');
+            const otpCheck  = container.querySelector('.mantle-otp');
+
+            otpCheck.addEventListener('change', () => {
+                APP.volumeRenderer?.setOutThresholdPreview(otpCheck.checked);
+                APP.requestRender(2);
+            });
 
             let mantleSim = null;
             let animId    = null;

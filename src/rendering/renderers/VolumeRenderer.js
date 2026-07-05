@@ -299,6 +299,7 @@ export class VolumeRenderer extends BaseRenderer {
             isOrthographic: { value: false },
             rangeMin: { value: 0.0 },
             rangeMax: { value: 1.0 },
+            outThresholdPreview: { value: false }, // Show out-of-range at reduced opacity
             thresholdToMaterial: { value: false }, // Remap gradient to threshold range
             steps: { value: this.params.steps },
             clippingValues: { value: this.clipping.values },
@@ -832,6 +833,7 @@ export class VolumeRenderer extends BaseRenderer {
             uniform sampler2D gradientMap;
             uniform float rangeMin;
             uniform float rangeMax;
+            uniform bool outThresholdPreview;
             uniform bool thresholdToMaterial; // Remap gradient to threshold range
             uniform float steps;
             uniform float opacity;
@@ -1383,12 +1385,15 @@ export class VolumeRenderer extends BaseRenderer {
 
                         if (shouldRender) {
                             float d = sampleVolume(p + 0.5);
-                            if (d >= rangeMin && d <= rangeMax) {
+                            bool inRange = d >= rangeMin && d <= rangeMax;
+                            if (inRange || outThresholdPreview) {
                                 float gradPos = getGradientPosition(d);
                                 vec3 gradColor = texture(gradientMap, vec2(gradPos, 0.5)).rgb;
                                 // Depth cueing: front samples stronger, back fades
                                 float depthFade = 1.0 - (t - bounds.x) / rayLen * 0.5;
                                 float alpha = opacity * 0.1 * depthFade;
+                                // Out-of-threshold: render at 8% opacity for ghostly preview
+                                float otpFade = inRange ? 1.0 : 0.08;
 
                                 if (lightingIntensity > 0.0) {
                                     vec3 coord = p + 0.5;
@@ -1439,6 +1444,7 @@ export class VolumeRenderer extends BaseRenderer {
                                     alpha = mix(alpha, opacity, dbgW);
                                 }
 
+                                alpha *= otpFade;
                                 accColor.rgb += (1.0 - accColor.a) * alpha * gradColor;
                                 accColor.a += (1.0 - accColor.a) * alpha;
                             }
@@ -2777,6 +2783,16 @@ export class VolumeRenderer extends BaseRenderer {
         this.params.rangeMax = value;
         [this.materialPlanar, this.materialSpherical].forEach((mat) => {
             if (mat) mat.uniforms.rangeMax.value = value;
+        });
+    }
+
+    /**
+     * Toggle out-of-threshold preview (ghostly rendering of out-of-range voxels)
+     * @param {boolean} enabled
+     */
+    setOutThresholdPreview(enabled) {
+        [this.materialPlanar, this.materialSpherical].forEach((mat) => {
+            if (mat) mat.uniforms.outThresholdPreview.value = !!enabled;
         });
     }
 
