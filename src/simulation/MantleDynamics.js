@@ -3,10 +3,17 @@
  *
  * Cold material sinks, hot material rises — gravity-driven fluid dynamics
  * with incompressible horizontal return flow.  Iterative: the entire field
- * advances in 2 Ma steps, rebuilding vertical velocity from the current
+ * advances in 1 Ma steps, rebuilding vertical velocity from the current
  * anomaly distribution at each step.  The slab moves as a coherent body
  * because all its voxels share similar cold anomalies and are advected
  * together — no per-voxel scattering.
+ *
+ * Forward time: semi-Lagrangian gather (velocity at destination).
+ * Backward time: push-based scatter (velocity at source) — correctly
+ * undoes forward sinking by evaluating each voxel's own velocity.
+ * Per-step mass conservation prevents numerical diffusion from dissolving
+ * the cold anomaly.  Depth-wise velocity smoothing (viscous coupling)
+ * prevents slab pinch-off at the material boundary.
  *
  * Consecutive animation frames use cached state for ~17 ms incremental
  * advancement.  The computeFrame() API is unchanged from the caller's
@@ -22,7 +29,7 @@
 
 const DISC_660_Z = 14.5;
 const PRESSURE_ITERS = 30;
-const ITER_DT = 2;  // Ma per internal iteration step
+const ITER_DT = 1;  // Ma per internal iteration step (CFL ≤ 0.8)
 
 export class MantleDynamics {
     constructor() {
@@ -34,6 +41,7 @@ export class MantleDynamics {
         this._frameBuffer = null;
         this._tempBuf = null;
         this._active = false;
+        this._weightsBuffer = null; // for scatter advection
 
         // Cached iterative state — enables incremental animation frames
         this._cachedState = null;  // Float32Array
@@ -53,6 +61,7 @@ export class MantleDynamics {
         this._velocityZ = new Float32Array(N);
         this._frameBuffer = new Float32Array(N);
         this._tempBuf = new Float32Array(N);
+        this._weightsBuffer = new Float32Array(N);
         this._cachedState = null;
         this._cachedTime = null;
 
@@ -74,6 +83,7 @@ export class MantleDynamics {
         this._velocityZ = null;
         this._frameBuffer = null;
         this._tempBuf = null;
+        this._weightsBuffer = null;
         this._cachedState = null;
         this._cachedTime = null;
         this._dims = null;
@@ -174,6 +184,35 @@ export class MantleDynamics {
                 vz[off + i] = -anomaly * 2.0 * rate * df;
             }
         }
+        this._smoothVz();
+    }
+
+    /**
+     * Depth-wise box-filter smoothing of vertical velocity (2 passes).
+     * Models mantle viscous coupling — prevents the sharp velocity jump
+     * at the slab boundary from causing pinch-off / fragmentation in
+     * the semi-Lagrangian gather step.
+     */
+    _smoothVz() {
+        const { x: W, y: H, z: D } = this._dims;
+        const vz = this._velocityZ;
+        const tmp = this._tempBuf;
+        const WH = W * H;
+        for (let pass = 0; pass < 2; pass++) {
+            for (let y = 0; y < H; y++) {
+                for (let x = 0; x < W; x++) {
+                    const col = y * W + x;
+                    for (let z = 0; z < D; z++) {
+                        const idx = z * WH + col;
+                        const prev = z > 0     ? vz[idx - WH] : vz[idx];
+                        const next = z < D - 1 ? vz[idx + WH] : vz[idx];
+                        tmp[idx] = (prev + vz[idx] + next) / 3;
+                    }
+                }
+            }
+            // Copy smoothed values back
+            for (let i = 0; i < WH * D; i++) vz[i] = tmp[i];
+        }
     }
 
     /** Advect src → dst by dt Ma. */
@@ -217,14 +256,106 @@ export class MantleDynamics {
         }
     }
 
+    /**
+     * Push-based (scatter) advection for backward time.
+     *
+     * Semi-Lagrangian gather evaluates velocity at the DESTINATION — fine for
+     * forward time, but for backward it makes the slab sink instead of rise
+     * because the hot region above the slab never "sees" the cold below.
+     *
+     * Scatter evaluates velocity at the SOURCE: each voxel pushes its value
+     * to dest = source − v × dt, which undoes the forward motion and
+     * translates the slab upward as a coherent body.
+     */
+    _advectStepScatter(src, dst, dt) {
+        const { x: W, y: H, z: D } = this._dims;
+        const vx = this._fixedVx, vy = this._fixedVy, vz = this._velocityZ;
+        const WH = W * H, N = WH * D;
+        const wt = this._weightsBuffer;
+        const Wm1 = W - 1, Hm1 = H - 1, Dm1 = D - 1;
+
+        dst.fill(0);
+        wt.fill(0);
+
+        for (let z = 0; z < D; z++) {
+            for (let y = 0; y < H; y++) {
+                for (let x = 0; x < W; x++) {
+                    const idx = z * WH + y * W + x;
+                    const val = src[idx];
+
+                    // Reverse displacement: undo forward v*dt
+                    let dx = x - vx[idx] * dt;
+                    let dy = y - vy[idx] * dt;
+                    let dz = z - vz[idx] * dt;
+
+                    if (dx < 0) dx = 0; else if (dx > Wm1) dx = Wm1;
+                    if (dy < 0) dy = 0; else if (dy > Hm1) dy = Hm1;
+                    if (dz < 0) dz = 0; else if (dz > Dm1) dz = Dm1;
+
+                    const x0 = dx | 0, y0 = dy | 0, z0 = dz | 0;
+                    const x1 = x0 < Wm1 ? x0 + 1 : Wm1;
+                    const y1 = y0 < Hm1 ? y0 + 1 : Hm1;
+                    const z1 = z0 < Dm1 ? z0 + 1 : Dm1;
+                    const fx = dx - x0, fy = dy - y0, fz = dz - z0;
+                    const ifx = 1 - fx, ify = 1 - fy, ifz = 1 - fz;
+
+                    const w000 = ifx * ify * ifz, w100 = fx * ify * ifz;
+                    const w010 = ifx * fy  * ifz, w110 = fx * fy  * ifz;
+                    const w001 = ifx * ify * fz,  w101 = fx * ify * fz;
+                    const w011 = ifx * fy  * fz,  w111 = fx * fy  * fz;
+
+                    let j;
+                    j = z0*WH + y0*W + x0; dst[j] += val*w000; wt[j] += w000;
+                    j = z0*WH + y0*W + x1; dst[j] += val*w100; wt[j] += w100;
+                    j = z0*WH + y1*W + x0; dst[j] += val*w010; wt[j] += w010;
+                    j = z0*WH + y1*W + x1; dst[j] += val*w110; wt[j] += w110;
+                    j = z1*WH + y0*W + x0; dst[j] += val*w001; wt[j] += w001;
+                    j = z1*WH + y0*W + x1; dst[j] += val*w101; wt[j] += w101;
+                    j = z1*WH + y1*W + x0; dst[j] += val*w011; wt[j] += w011;
+                    j = z1*WH + y1*W + x1; dst[j] += val*w111; wt[j] += w111;
+                }
+            }
+        }
+
+        // Normalize; un-reached voxels keep source value
+        for (let i = 0; i < N; i++) {
+            dst[i] = wt[i] > 1e-6 ? dst[i] / wt[i] : src[i];
+        }
+    }
+
+    /**
+     * Rescale anomalies so total cold/hot mass is preserved after advection.
+     * Trilinear interpolation + boundary clamping bleed anomaly magnitude;
+     * this correction prevents the slab from gradually dissolving.
+     */
+    _conserveMass(before, after) {
+        const N = before.length;
+        let sumBefore = 0, sumAfter = 0;
+        for (let i = 0; i < N; i++) {
+            sumBefore += before[i] - 0.5;
+            sumAfter  += after[i]  - 0.5;
+        }
+        if (Math.abs(sumAfter) < 1e-8) return;
+        const scale = sumBefore / sumAfter;
+        for (let i = 0; i < N; i++) {
+            after[i] = 0.5 + (after[i] - 0.5) * scale;
+        }
+    }
+
     /** Iterate from src by totalDt Ma in ITER_DT steps, return new state. */
     _iterateTo(src, totalDt) {
         const state = new Float32Array(src);
         const nSteps = Math.max(1, Math.ceil(Math.abs(totalDt) / ITER_DT));
-        const dt = totalDt / nSteps;
+        const stepDt = Math.abs(totalDt) / nSteps;   // always positive
+        const backward = totalDt < 0;
         for (let i = 0; i < nSteps; i++) {
             this._rebuildVz(state);
-            this._advectStep(state, this._tempBuf, dt);
+            if (backward) {
+                this._advectStepScatter(state, this._tempBuf, stepDt);
+            } else {
+                this._advectStep(state, this._tempBuf, stepDt);
+            }
+            this._conserveMass(state, this._tempBuf);
             state.set(this._tempBuf);
         }
         return state;
@@ -262,7 +393,12 @@ export class MantleDynamics {
 
             if (sameDirection && advancing && Math.abs(delta) < ITER_DT * 3) {
                 this._rebuildVz(this._cachedState);
-                this._advectStep(this._cachedState, this._tempBuf, delta);
+                if (timeMa < 0) {
+                    this._advectStepScatter(this._cachedState, this._tempBuf, Math.abs(delta));
+                } else {
+                    this._advectStep(this._cachedState, this._tempBuf, delta);
+                }
+                this._conserveMass(this._cachedState, this._tempBuf);
                 this._cachedState.set(this._tempBuf);
                 this._cachedTime = timeMa;
                 this._frameBuffer.set(this._cachedState);
