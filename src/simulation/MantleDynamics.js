@@ -18,9 +18,11 @@
  * not leaking straight through.  Warm-start Gauss-Seidel (5 iterations
  * after the first 30) keeps this fast.
  *
- * No artificial mass conservation — numerical diffusion from trilinear
- * interpolation acts as a proxy for real thermal diffusion (~55 km over
- * 100 Ma at mantle κ), so the slab gradually warms as it descends.
+ * Thermal physics (ragout/butter cycle):
+ *  - Diffusion: 3D Laplacian smoothing (κ ≈ 10⁻⁶ m²/s)
+ *  - Core heating: bottom boundary nudges toward hot (cold blocks melt)
+ *  - Surface cooling: top boundary nudges toward cold (new lithosphere)
+ *  - Internal heating: uniform radioactive warming
  * Depth-wise velocity smoothing (viscous coupling) prevents slab
  * pinch-off at the material boundary.
  *
@@ -40,6 +42,16 @@ const DISC_660_Z = 14.5;
 const PRESSURE_ITERS = 30;
 const PRESSURE_WARM  = 5;   // warm-start iterations (subsequent steps)
 const ITER_DT = 1;  // Ma per internal iteration step (CFL ≤ 0.8)
+
+// Thermal physics (ragout/butter cycle)
+const THERMAL_ALPHA     = 0.013;  // κ·dt/dx² per Ma (κ ≈ 10⁻⁶ m²/s, dx ≈ 50 km)
+const CORE_HEAT_RATE    = 0.02;   // boundary nudge per Ma at z = D-1
+const CORE_TARGET       = 0.7;    // normalised core temperature
+const CORE_LAYERS       = 3;      // heated boundary thickness (z-indices)
+const SURFACE_COOL_RATE = 0.02;   // boundary nudge per Ma at z = 0
+const SURFACE_TARGET    = 0.3;    // normalised surface temperature
+const SURFACE_LAYERS    = 2;      // cooled boundary thickness (z-indices)
+const RADIO_HEAT_RATE   = 0.001;  // uniform radioactive warming per Ma
 
 export class MantleDynamics {
     constructor() {
@@ -288,6 +300,60 @@ export class MantleDynamics {
         }
     }
 
+    // ── thermal physics (ragout/butter cycle) ─────────────────────────
+
+    /** 3D Laplacian smoothing — heat spreads toward neighbors each step. */
+    _applyThermalDiffusion(state, dt) {
+        const { x: W, y: H, z: D } = this._dims;
+        const WH = W * H, a = THERMAL_ALPHA * dt;
+        const s = this._tempBuf;
+        s.set(state);
+        for (let z = 0; z < D; z++) {
+            const off = z * WH;
+            for (let y = 0; y < H; y++) {
+                for (let x = 0; x < W; x++) {
+                    const i = off + y * W + x, c = s[i];
+                    state[i] = c + a * (
+                        (x < W-1 ? s[i+1] : c) + (x > 0 ? s[i-1] : c) +
+                        (y < H-1 ? s[i+W] : c) + (y > 0 ? s[i-W] : c) +
+                        (z < D-1 ? s[i+WH] : c) + (z > 0 ? s[i-WH] : c) - 6*c);
+                }
+            }
+        }
+    }
+
+    /** Core heating — voxels near z=D-1 nudge toward hot (cold blocks melt). */
+    _applyCoreHeating(state, dt) {
+        const { z: D } = this._dims, WH = this._dims.x * this._dims.y;
+        for (let dz = 0; dz < CORE_LAYERS; dz++) {
+            const z = D - 1 - dz;
+            if (z < 0) break;
+            const str = CORE_HEAT_RATE * dt * (1 - dz / CORE_LAYERS);
+            const off = z * WH;
+            for (let i = 0; i < WH; i++) state[off+i] += (CORE_TARGET - state[off+i]) * str;
+        }
+    }
+
+    /** Surface cooling — voxels near z=0 nudge toward cold (new lithosphere). */
+    _applySurfaceCooling(state, dt) {
+        const WH = this._dims.x * this._dims.y;
+        for (let z = 0; z < SURFACE_LAYERS && z < this._dims.z; z++) {
+            const str = SURFACE_COOL_RATE * dt * (1 - z / SURFACE_LAYERS);
+            const off = z * WH;
+            for (let i = 0; i < WH; i++) state[off+i] += (SURFACE_TARGET - state[off+i]) * str;
+        }
+    }
+
+    /** Radioactive internal heating — tiny uniform nudge toward hot. */
+    _applyInternalHeating(state, dt) {
+        const N = this._dims.x * this._dims.y * this._dims.z;
+        const r = RADIO_HEAT_RATE * dt;
+        for (let i = 0; i < N; i++) {
+            const v = state[i] + r;
+            state[i] = v > 1 ? 1 : v;
+        }
+    }
+
     /** Advect src → dst by dt Ma. */
     _advectStep(src, dst, dt) {
         const { x: W, y: H, z: D } = this._dims;
@@ -412,6 +478,10 @@ export class MantleDynamics {
                 this._advectStep(state, this._tempBuf, stepDt);
             }
             state.set(this._tempBuf);
+            this._applyThermalDiffusion(state, stepDt);
+            this._applyCoreHeating(state, stepDt);
+            this._applySurfaceCooling(state, stepDt);
+            this._applyInternalHeating(state, stepDt);
         }
         return state;
     }
@@ -455,6 +525,11 @@ export class MantleDynamics {
                     this._advectStep(this._cachedState, this._tempBuf, delta);
                 }
                 this._cachedState.set(this._tempBuf);
+                const tDt = Math.abs(delta);
+                this._applyThermalDiffusion(this._cachedState, tDt);
+                this._applyCoreHeating(this._cachedState, tDt);
+                this._applySurfaceCooling(this._cachedState, tDt);
+                this._applyInternalHeating(this._cachedState, tDt);
                 this._cachedTime = timeMa;
                 this._frameBuffer.set(this._cachedState);
                 return this._frameBuffer;
