@@ -18,9 +18,11 @@
  * not leaking straight through.  Warm-start Gauss-Seidel (5 iterations
  * after the first 30) keeps this fast.
  *
- * Per-step mass conservation prevents numerical diffusion from dissolving
- * the cold anomaly.  Depth-wise velocity smoothing (viscous coupling)
- * prevents slab pinch-off at the material boundary.
+ * No artificial mass conservation — numerical diffusion from trilinear
+ * interpolation acts as a proxy for real thermal diffusion (~55 km over
+ * 100 Ma at mantle κ), so the slab gradually warms as it descends.
+ * Depth-wise velocity smoothing (viscous coupling) prevents slab
+ * pinch-off at the material boundary.
  *
  * Consecutive animation frames use cached state for ~17 ms incremental
  * advancement.  The computeFrame() API is unchanged from the caller's
@@ -394,25 +396,6 @@ export class MantleDynamics {
         }
     }
 
-    /**
-     * Rescale anomalies so total cold/hot mass is preserved after advection.
-     * Trilinear interpolation + boundary clamping bleed anomaly magnitude;
-     * this correction prevents the slab from gradually dissolving.
-     */
-    _conserveMass(before, after) {
-        const N = before.length;
-        let sumBefore = 0, sumAfter = 0;
-        for (let i = 0; i < N; i++) {
-            sumBefore += before[i] - 0.5;
-            sumAfter  += after[i]  - 0.5;
-        }
-        if (Math.abs(sumAfter) < 1e-8) return;
-        const scale = sumBefore / sumAfter;
-        for (let i = 0; i < N; i++) {
-            after[i] = 0.5 + (after[i] - 0.5) * scale;
-        }
-    }
-
     /** Iterate from src by totalDt Ma in ITER_DT steps, return new state. */
     _iterateTo(src, totalDt) {
         const state = new Float32Array(src);
@@ -428,7 +411,6 @@ export class MantleDynamics {
             } else {
                 this._advectStep(state, this._tempBuf, stepDt);
             }
-            this._conserveMass(state, this._tempBuf);
             state.set(this._tempBuf);
         }
         return state;
@@ -472,7 +454,6 @@ export class MantleDynamics {
                 } else {
                     this._advectStep(this._cachedState, this._tempBuf, delta);
                 }
-                this._conserveMass(this._cachedState, this._tempBuf);
                 this._cachedState.set(this._tempBuf);
                 this._cachedTime = timeMa;
                 this._frameBuffer.set(this._cachedState);
