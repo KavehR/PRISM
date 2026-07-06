@@ -13,6 +13,7 @@ import { createLogger } from '../../utils/Logger.js';
 import { eventBus } from '../../utils/EventBus.js';
 import { DataSpec } from '../../project/Dataset.js';
 import { projectManager, ProjectEvents } from '../../project/ProjectManager.js';
+import { PrismDialog } from '../components/PrismDialog.js';
 
 const log = createLogger('RawDataPanel');
 
@@ -688,8 +689,13 @@ export class RawDataPanel {
             if (this._selectedRows.has(idx)) this._selectedRows.delete(idx);
             else this._selectedRows.add(idx);
         } else {
-            this._selectedRows.clear();
-            this._selectedRows.add(idx);
+            // Plain click: toggle if already sole selection, else select
+            if (this._selectedRows.size === 1 && this._selectedRows.has(idx)) {
+                this._selectedRows.clear();
+            } else {
+                this._selectedRows.clear();
+                this._selectedRows.add(idx);
+            }
         }
         this._lastClickedRow = idx;
         this._renderVisibleRows();
@@ -735,9 +741,33 @@ export class RawDataPanel {
         return { cols, rows };
     }
 
-    _export(format) {
-        const { cols, rows } = this._getExportData();
-        if (!cols.length || !rows.length) return;
+    async _export(format) {
+        const hasSelection = this._selectedRows.size > 0;
+        const allCols = this._columns.filter(c => this._checkedCols.has(c.key));
+        if (!allCols.length || !this._rows.length) return;
+
+        let exportAll = true;
+
+        if (hasSelection) {
+            const nSel = this._selectedRows.size;
+            const nTotal = this._rows.length;
+            const choice = await PrismDialog.show({
+                title: 'Export Data',
+                message: `${nSel} row${nSel > 1 ? 's' : ''} selected out of ${nTotal.toLocaleString()}. What would you like to export?`,
+                buttons: [
+                    { label: `Selected (${nSel})`, value: 'selected', primary: true },
+                    { label: `All (${nTotal.toLocaleString()})`, value: 'all' },
+                    { label: 'Cancel', value: null },
+                ],
+            });
+            if (choice === null) return;
+            exportAll = choice === 'all';
+        }
+
+        const cols = allCols;
+        const rows = exportAll
+            ? this._rows
+            : [...this._selectedRows].sort((a, b) => a - b).map(i => this._rows[i]).filter(Boolean);
 
         const dsName = this._titleEl.textContent.replace('Raw Data', '').replace(/\s*\u2014\s*/, '').trim() || 'data';
         const safeFilename = dsName.replace(/[^a-zA-Z0-9_-]/g, '_');
