@@ -1047,13 +1047,18 @@ export class GeoTectonicRenderer {
             pointVerts = [],
             pointColors = [],
             pointSizes = [],
-            pointDepths = [];
+            pointDepths = [],
+            pointTimes = [];
         const pointData = [],
             lineData = [];
         const decorVerts = [];
         const decorTriVerts = []; // filled triangles for sawteeth decorations
         const fillGeoms = [];
         const isSeismicity = !!style.seismicity;
+        // Sort seismicity features chronologically so timeNorm is time-proportional
+        if (isSeismicity) {
+            features.sort((a, b) => (a.properties?.time || 0) - (b.properties?.time || 0));
+        }
         const seismicGeo = []; // per-layer catalog for volume ripple
         const hasFill = style.fill != null;
         const decorType = style.decor || DECOR.NONE;
@@ -1088,6 +1093,7 @@ export class GeoTectonicRenderer {
                         pointSizes.push(_magnitudeToSize(mag));
                         pointDepths.push(mag);
                         seismicGeo.push({ lon: coord[0], lat: coord[1], depthKm: Math.abs(depth), mag });
+                        pointTimes.push(f.properties?.time || 0);
                     } else {
                         pointVerts.push(lonToX(coord[0]), PLANAR_Y, latToZ(coord[1]));
                     }
@@ -1284,10 +1290,18 @@ export class GeoTectonicRenderer {
             if (isSeismicity && pointColors.length > 0) {
                 geom.setAttribute('color', new THREE.Float32BufferAttribute(pointColors, 3));
                 geom.setAttribute('pointSize', new THREE.Float32BufferAttribute(pointSizes, 1));
-                // Per-vertex normalized time (0→1) for progressive reveal animation
+                // Per-vertex normalized time (0→1) — time-proportional, not index-based
                 const nPts = pointSizes.length;
                 const timeNorms = new Float32Array(nPts);
-                for (let i = 0; i < nPts; i++) timeNorms[i] = nPts > 1 ? i / (nPts - 1) : 0;
+                if (nPts > 1 && pointTimes.length === nPts) {
+                    let minT = pointTimes[0], maxT = pointTimes[0];
+                    for (let i = 1; i < nPts; i++) {
+                        if (pointTimes[i] < minT) minT = pointTimes[i];
+                        if (pointTimes[i] > maxT) maxT = pointTimes[i];
+                    }
+                    const range = maxT - minT || 1;
+                    for (let i = 0; i < nPts; i++) timeNorms[i] = (pointTimes[i] - minT) / range;
+                }
                 geom.setAttribute('timeNorm', new THREE.Float32BufferAttribute(timeNorms, 1));
                 // Merge catalog entries with their timeNorms for volume ripple
                 const catBase = this._quakeCatalog.length;
@@ -1444,13 +1458,18 @@ export class GeoTectonicRenderer {
         const features = layer.data.features;
         const style = layer.style;
         const isSeismicity = !!style.seismicity;
+        // Sort seismicity features chronologically so timeNorm is time-proportional
+        if (isSeismicity) {
+            features.sort((a, b) => (a.properties?.time || 0) - (b.properties?.time || 0));
+        }
         const decorType = style.decor || DECOR.NONE;
         const decorSpacing = style.decorSpacing || 0.5;
 
         const lineVerts = [],
             pointVerts = [],
             pointColors = [],
-            pointSizes = [];
+            pointSizes = [],
+            pointTimes = [];
         const pointData = [],
             lineData = [],
             decorVerts = [];
@@ -1479,6 +1498,7 @@ export class GeoTectonicRenderer {
                         const [r, gg, b] = _magnitudeToColor(mag);
                         pointColors.push(r, gg, b);
                         pointSizes.push(_magnitudeToSize(mag));
+                        pointTimes.push(f.properties?.time || 0);
                     } else {
                         const [x, y, z] = toSphere(coord[0], coord[1], SPHERE_R);
                         pointVerts.push(x, y, z);
@@ -1559,7 +1579,15 @@ export class GeoTectonicRenderer {
                 geom.setAttribute('pointSize', new THREE.Float32BufferAttribute(pointSizes, 1));
                 const nPts = pointSizes.length;
                 const timeNorms = new Float32Array(nPts);
-                for (let i = 0; i < nPts; i++) timeNorms[i] = nPts > 1 ? i / (nPts - 1) : 0;
+                if (nPts > 1 && pointTimes.length === nPts) {
+                    let minT = pointTimes[0], maxT = pointTimes[0];
+                    for (let i = 1; i < nPts; i++) {
+                        if (pointTimes[i] < minT) minT = pointTimes[i];
+                        if (pointTimes[i] > maxT) maxT = pointTimes[i];
+                    }
+                    const range = maxT - minT || 1;
+                    for (let i = 0; i < nPts; i++) timeNorms[i] = (pointTimes[i] - minT) / range;
+                }
                 geom.setAttribute('timeNorm', new THREE.Float32BufferAttribute(timeNorms, 1));
                 mat = new THREE.ShaderMaterial({
                     uniforms: { u_timeThreshold: { value: -0.001 } },
