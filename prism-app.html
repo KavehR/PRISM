@@ -2445,13 +2445,36 @@
             // map uniform to read from volumeTexture during the sim, then
             // restore sphericalTexture on disable.
             let _mantleSwappedMap = false;
+            let _mantleSavedGeoBounds = null; // saved full-globe radians
 
             function _mantleSwapToVolumeTex() {
                 if (_mantleSwappedMap) return;
                 if (APP.currentProjection !== 'spherical') return;
                 const vr = APP.volumeRenderer;
                 if (!vr?.materialSpherical || !vr.volumeTexture) return;
-                vr.materialSpherical.uniforms.map.value = vr.volumeTexture;
+                const u = vr.materialSpherical.uniforms;
+
+                // Save the full-globe geo bounds so we can restore them
+                _mantleSavedGeoBounds = {
+                    lonMin: u.geoLonMin.value, lonMax: u.geoLonMax.value,
+                    latMin: u.geoLatMin.value, latMax: u.geoLatMax.value,
+                };
+
+                // Compute viewport geographic extent from sourceRegion
+                const vm = APP.viewportManager;
+                const sr = vm.sourceRegion;
+                const DEG = Math.PI / 180;
+                const lonMin = vm.xToLon(sr.offsetX) * DEG;
+                const lonMax = vm.xToLon(sr.offsetX + sr.sizeX - 1) * DEG;
+                const latMax = vm.yToLat(sr.offsetY) * DEG;
+                const latMin = vm.yToLat(sr.offsetY + sr.sizeY - 1) * DEG;
+
+                // Swap map to planar texture + update geo bounds to viewport
+                u.map.value = vr.volumeTexture;
+                u.geoLonMin.value = lonMin;
+                u.geoLonMax.value = lonMax;
+                u.geoLatMin.value = latMin;
+                u.geoLatMax.value = latMax;
                 _mantleSwappedMap = true;
             }
 
@@ -2459,8 +2482,18 @@
                 if (!_mantleSwappedMap) return;
                 const vr = APP.volumeRenderer;
                 if (!vr?.materialSpherical || !vr.sphericalTexture) return;
-                vr.materialSpherical.uniforms.map.value = vr.sphericalTexture;
+                const u = vr.materialSpherical.uniforms;
+
+                // Restore full-globe texture + geo bounds
+                u.map.value = vr.sphericalTexture;
                 vr.sphericalTexture.needsUpdate = true;
+                if (_mantleSavedGeoBounds) {
+                    u.geoLonMin.value = _mantleSavedGeoBounds.lonMin;
+                    u.geoLonMax.value = _mantleSavedGeoBounds.lonMax;
+                    u.geoLatMin.value = _mantleSavedGeoBounds.latMin;
+                    u.geoLatMax.value = _mantleSavedGeoBounds.latMax;
+                    _mantleSavedGeoBounds = null;
+                }
                 _mantleSwappedMap = false;
             }
 
