@@ -359,6 +359,7 @@
         import { createBridgeForDataset, createMergedBridge, mergeGroupSchemas, syncGlobalControls } from './src/ui/bridges/ControlBridges.js';
         import { ViewportManager } from './src/app/ViewportManager.js';
         import { createScene } from './src/app/SceneFactory.js';
+        import { PrismOrbitControls } from './src/app/PrismOrbitControls.js';
         import { ClippingManager } from './src/app/ClippingManager.js';
         import { GradientManager } from './src/app/GradientManager.js';
         import { ihoBoundsCenterOnSphere, IHO_SPHERE_R } from './src/app/IHOHelpers.js';
@@ -3312,6 +3313,51 @@
             }
         }
 
+        // ====================================================================
+        // ORBIT CONTROLS SWAP (Standard ↔ Prism)
+        // ====================================================================
+        // Pivot-wiring callback — stored so it can be re-applied after swap
+        const _pivotWiring = {
+            pivotOnGroundPlane: APP.controls.pivotOnGroundPlane,
+            getRaycastTargets: APP.controls.getRaycastTargets,
+            findPivot: APP.controls.findPivot,
+        };
+
+        function _swapOrbitControls(mode) {
+            const old = APP.controls;
+            const target = old.target.clone();
+            const damping = old.enableDamping;
+            const dampFactor = old.dampingFactor;
+
+            old.dispose();
+
+            if (mode === 'standard') {
+                const ctrl = new OrbitControls(APP.camera, APP.renderer.domElement);
+                ctrl.enableDamping = damping;
+                ctrl.dampingFactor = dampFactor;
+                ctrl.minDistance = 0;
+                ctrl.target.copy(target);
+                ctrl.screenSpacePanning = true;
+                APP.controls = ctrl;
+            } else {
+                const ctrl = new PrismOrbitControls(APP.camera, APP.renderer.domElement);
+                ctrl.enableDamping = damping;
+                ctrl.dampingFactor = dampFactor;
+                ctrl.minDistance = 0;
+                ctrl.target.copy(target);
+                ctrl.pivotOnGroundPlane = _pivotWiring.pivotOnGroundPlane;
+                ctrl.getRaycastTargets = _pivotWiring.getRaycastTargets;
+                ctrl.findPivot = _pivotWiring.findPivot;
+                ctrl.focusMode = mode === 'horizontal' ? 'auto-center-xz'
+                    : mode === 'free' ? 'free' : 'auto-center';
+                APP.controls = ctrl;
+            }
+            APP.controls.update();
+        }
+
+        // Swap to stock OrbitControls immediately (default orbit mode)
+        _swapOrbitControls('standard');
+
         function getContainerAspect() {
             const container = document.getElementById('canvas-container');
             return container.clientWidth / container.clientHeight;
@@ -3838,8 +3884,14 @@
             viewFolder.addDropdown('Camera', ['persp', 'top', 'bottom', 'front', 'rear', 'left', 'right'], 'persp', (value) => {
                 switchCameraView(value);
             });
-            viewFolder.addDropdown('Orbit Mode', ['Auto-Center', 'Horizontal', 'Free'], 'Auto-Center', (value) => {
-                APP.controls.focusMode = value === 'Horizontal' ? 'auto-center-xz' : value === 'Free' ? 'free' : 'auto-center';
+            viewFolder.addDropdown('Orbit Mode', ['Standard', 'Auto-Center', 'Horizontal', 'Free'], 'Standard', (value) => {
+                if (value === 'Standard') {
+                    _swapOrbitControls('standard');
+                } else {
+                    const isPrism = APP.controls.focusMode !== undefined;
+                    if (!isPrism) _swapOrbitControls(value.toLowerCase());
+                    else APP.controls.focusMode = value === 'Horizontal' ? 'auto-center-xz' : value === 'Free' ? 'free' : 'auto-center';
+                }
             });
             viewFolder.addToggle('Orthographic', false, (value) => {
                 setOrthographicMode(value);
@@ -3900,6 +3952,7 @@
 
                 // Ground-plane orbit pivot: planar only
                 if (APP.controls) APP.controls.pivotOnGroundPlane = (mode === 'planar');
+                _pivotWiring.pivotOnGroundPlane = (mode === 'planar');
 
                 // Update projection state (BEFORE redraw so layers read the new mode)
                 APP.currentProjection = mode;
