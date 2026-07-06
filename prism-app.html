@@ -2440,30 +2440,88 @@
                 timeVal.textContent = (currentTimeMa >= 0 ? '+' : '') + currentTimeMa.toFixed(dec) + ' Ma';
             }
 
-            /** Return the active texture for the current projection. */
-            function _mantleTex() {
-                const vr = APP.volumeRenderer;
-                if (!vr) return null;
-                return APP.currentProjection === 'spherical'
-                    ? (vr.sphericalTexture || vr.volumeTexture)
-                    : vr.volumeTexture;
+            // Spherical sim: downsample 720×360→SIM_W×SIM_H, run sim, upscale back.
+            const SIM_W = 180, SIM_H = 90;
+            let _simDownsampled = null; // Float32Array at SIM_W×SIM_H×D
+            let _sphOrigData = null;    // backup of sphericalTexture for restore
+
+            /** Downsample spherical texture to sim grid via area-average. */
+            function _downsample(src, sW, sH, dW, dH, D) {
+                const dst = new Float32Array(dW * dH * D);
+                const sWH = sW * sH, dWH = dW * dH;
+                const sx = sW / dW, sy = sH / dH;
+                for (let z = 0; z < D; z++) {
+                    const sOff = z * sWH, dOff = z * dWH;
+                    for (let dy = 0; dy < dH; dy++) {
+                        const y0 = Math.floor(dy * sy), y1 = Math.min(sH, Math.ceil((dy + 1) * sy));
+                        for (let dx = 0; dx < dW; dx++) {
+                            const x0 = Math.floor(dx * sx), x1 = Math.min(sW, Math.ceil((dx + 1) * sx));
+                            let sum = 0, n = 0;
+                            for (let y = y0; y < y1; y++)
+                                for (let x = x0; x < x1; x++) { sum += src[sOff + y * sW + x]; n++; }
+                            dst[dOff + dy * dW + dx] = n > 0 ? sum / n : 0;
+                        }
+                    }
+                }
+                return dst;
+            }
+
+            /** Upscale sim result into spherical texture via bilinear. */
+            function _upscale(src, sW, sH, dst, dW, dH, D) {
+                const sWH = sW * sH, dWH = dW * dH;
+                for (let z = 0; z < D; z++) {
+                    const sOff = z * sWH, dOff = z * dWH;
+                    for (let dy = 0; dy < dH; dy++) {
+                        const sy = dy / (dH - 1) * (sH - 1);
+                        const syLo = Math.floor(sy), syHi = Math.min(sH - 1, syLo + 1);
+                        const fy = sy - syLo;
+                        for (let dx = 0; dx < dW; dx++) {
+                            const sx = dx / (dW - 1) * (sW - 1);
+                            const sxLo = Math.floor(sx), sxHi = Math.min(sW - 1, sxLo + 1);
+                            const fx = sx - sxLo;
+                            const v00 = src[sOff + syLo * sW + sxLo];
+                            const v10 = src[sOff + syLo * sW + sxHi];
+                            const v01 = src[sOff + syHi * sW + sxLo];
+                            const v11 = src[sOff + syHi * sW + sxHi];
+                            dst[dOff + dy * dW + dx] =
+                                v00 * (1 - fx) * (1 - fy) + v10 * fx * (1 - fy) +
+                                v01 * (1 - fx) * fy + v11 * fx * fy;
+                        }
+                    }
+                }
             }
 
             function applyFrame(timeMa) {
                 if (!mantleSim?.active) return;
-                const tex = _mantleTex();
-                if (!tex?.image?.data) return;
-                const d = mantleSim._dims;
-                if (tex.image.width !== d.x || tex.image.height !== d.y || tex.image.depth !== d.z) {
-                    // Projection changed — re-init on the new texture
-                    mantleSim.init(tex.image.data, { x: tex.image.width, y: tex.image.height, z: tex.image.depth });
-                }
-                if (Math.abs(timeMa) < 0.005) {
-                    tex.image.data.set(mantleSim.getOriginalData());
+                if (APP.currentProjection === 'spherical') {
+                    // Spherical: sim runs on downsampled grid, upscale into spherical tex
+                    const sphTex = APP.volumeRenderer?.sphericalTexture;
+                    if (!sphTex?.image?.data || !_simDownsampled) return;
+                    const D = sphTex.image.depth;
+                    let frame;
+                    if (Math.abs(timeMa) < 0.005) {
+                        frame = mantleSim.getOriginalData();
+                    } else {
+                        frame = mantleSim.computeFrame(timeMa);
+                    }
+                    _upscale(frame, SIM_W, SIM_H, sphTex.image.data,
+                             sphTex.image.width, sphTex.image.height, D);
+                    sphTex.needsUpdate = true;
                 } else {
-                    tex.image.data.set(mantleSim.computeFrame(timeMa));
+                    // Planar: sim runs directly on volumeTexture
+                    const volTex = APP.volumeRenderer?.volumeTexture;
+                    if (!volTex?.image?.data) return;
+                    const d = mantleSim._dims;
+                    if (volTex.image.width !== d.x || volTex.image.height !== d.y || volTex.image.depth !== d.z) {
+                        mantleSim.init(volTex.image.data, { x: volTex.image.width, y: volTex.image.height, z: volTex.image.depth });
+                    }
+                    if (Math.abs(timeMa) < 0.005) {
+                        volTex.image.data.set(mantleSim.getOriginalData());
+                    } else {
+                        volTex.image.data.set(mantleSim.computeFrame(timeMa));
+                    }
+                    volTex.needsUpdate = true;
                 }
-                tex.needsUpdate = true;
                 APP.requestRender(2);
             }
 
@@ -2493,24 +2551,46 @@
 
             function enable() {
                 if (mantleSim?.active) return;
-                const tex = _mantleTex();
-                if (!tex?.image?.data) return;
-                mantleSim = new MantleDynamics();
-                mantleSim.init(tex.image.data, { x: tex.image.width, y: tex.image.height, z: tex.image.depth });
+                if (APP.currentProjection === 'spherical') {
+                    // Downsample spherical texture to sim grid
+                    const sphTex = APP.volumeRenderer?.sphericalTexture;
+                    if (!sphTex?.image?.data) return;
+                    const D = sphTex.image.depth;
+                    _sphOrigData = new Float32Array(sphTex.image.data);
+                    _simDownsampled = _downsample(sphTex.image.data,
+                        sphTex.image.width, sphTex.image.height, SIM_W, SIM_H, D);
+                    mantleSim = new MantleDynamics();
+                    mantleSim.init(_simDownsampled, { x: SIM_W, y: SIM_H, z: D });
+                } else {
+                    const volTex = APP.volumeRenderer?.volumeTexture;
+                    if (!volTex?.image?.data) return;
+                    mantleSim = new MantleDynamics();
+                    mantleSim.init(volTex.image.data, { x: volTex.image.width, y: volTex.image.height, z: volTex.image.depth });
+                }
                 setTimeMa(0);
             }
 
             function disable() {
                 stopAnimation();
                 if (mantleSim?.active) {
-                    const tex = _mantleTex();
-                    if (tex?.image?.data && mantleSim.getOriginalData()) {
-                        tex.image.data.set(mantleSim.getOriginalData());
-                        tex.needsUpdate = true;
-                        APP.requestRender(2);
+                    if (APP.currentProjection === 'spherical') {
+                        const sphTex = APP.volumeRenderer?.sphericalTexture;
+                        if (sphTex?.image?.data && _sphOrigData) {
+                            sphTex.image.data.set(_sphOrigData);
+                            sphTex.needsUpdate = true;
+                        }
+                    } else {
+                        const volTex = APP.volumeRenderer?.volumeTexture;
+                        if (volTex?.image?.data && mantleSim.getOriginalData()) {
+                            volTex.image.data.set(mantleSim.getOriginalData());
+                            volTex.needsUpdate = true;
+                        }
                     }
                     mantleSim.dispose();
+                    APP.requestRender(2);
                 }
+                _simDownsampled = null;
+                _sphOrigData = null;
                 mantleSim = null;
             }
 
@@ -2528,16 +2608,13 @@
             APP._disableMantleDynamics = disable;
             APP._mantleDynamicsOnProjectionSwitch = (mode) => {
                 if (!mantleSim?.active) return;
-                // Restore current texture, re-init on the new projection's texture
-                const oldTex = mode === 'spherical' ? APP.volumeRenderer?.volumeTexture : APP.volumeRenderer?.sphericalTexture;
-                if (oldTex?.image?.data && mantleSim.getOriginalData()) {
-                    oldTex.image.data.set(mantleSim.getOriginalData());
-                    oldTex.needsUpdate = true;
-                }
-                const newTex = _mantleTex();
-                if (newTex?.image?.data) {
-                    mantleSim.init(newTex.image.data, { x: newTex.image.width, y: newTex.image.height, z: newTex.image.depth });
-                    if (Math.abs(currentTimeMa) >= 0.005) applyFrame(currentTimeMa);
+                // Clean disable + re-enable on the new projection's texture
+                const savedTime = currentTimeMa;
+                disable();
+                enable();
+                if (Math.abs(savedTime) >= 0.005) {
+                    setTimeMa(savedTime);
+                    applyFrame(savedTime);
                 }
             };
 
