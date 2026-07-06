@@ -270,6 +270,7 @@ export class RawDataPanel {
         // Virtual scroll state
         this._startIdx = 0;
         this._rowHeight = ROW_HEIGHT;
+        this._hoverRow = -1;          // transient hover highlight (voxel mouseover)
 
         this._createPanel();
         this._bindEvents();
@@ -605,13 +606,14 @@ export class RawDataPanel {
 
             const isGreyed = this._isOutOfThreshold(row);
             const isSelected = this._selectedRows.has(i);
+            const isHover = i === this._hoverRow;
 
             rowEl.style.cssText = `
                 display: flex;
                 height: ${this._rowHeight}px;
                 border-bottom: 1px solid #111122;
                 ${isGreyed ? 'opacity: 0.35;' : ''}
-                ${isSelected ? 'background: rgba(80, 130, 170, 0.2);' : ''}
+                ${isSelected ? 'background: rgba(80, 180, 220, 0.25);' : isHover ? 'background: rgba(80, 130, 170, 0.12);' : ''}
                 cursor: default;
             `;
             rowEl.dataset.rowIdx = i;
@@ -825,21 +827,16 @@ export class RawDataPanel {
     // ========================================================================
 
     /**
-     * Scroll to and highlight the row corresponding to a volume voxel.
-     * @param {number} ix - voxel X index
-     * @param {number} iy - voxel Y index
-     * @param {number} iz - voxel Z index (depth slice)
-     * @param {number} W  - texture width
-     * @param {number} H  - texture height
+     * Scroll to and highlight the row corresponding to a hovered volume voxel.
+     * This is a transient highlight — does not affect persistent selection.
      */
     highlightVoxel(ix, iy, iz, W, H) {
         if (!this.visible || !this._rows.length) return;
         const rowIdx = iz * W * H + iy * W + ix;
         if (rowIdx < 0 || rowIdx >= this._rows.length) return;
+        if (rowIdx === this._hoverRow) return;
 
-        // Highlight
-        this._selectedRows.clear();
-        this._selectedRows.add(rowIdx);
+        this._hoverRow = rowIdx;
 
         // Scroll so the row is centered in the viewport
         const containerH = this._scrollContainer.clientHeight;
@@ -850,12 +847,34 @@ export class RawDataPanel {
     }
 
     /**
-     * Clear voxel highlight (called when hover leaves the volume).
+     * Clear transient hover highlight.
      */
     clearHighlight() {
-        if (!this.visible) return;
-        this._selectedRows.clear();
+        if (!this.visible || this._hoverRow < 0) return;
+        this._hoverRow = -1;
         this._renderVisibleRows();
+    }
+
+    /**
+     * Persistently select (pin) a voxel row. Additive — click again to unpin.
+     */
+    pinVoxel(ix, iy, iz, W, H) {
+        if (!this._rows.length) return;
+        const rowIdx = iz * W * H + iy * W + ix;
+        if (rowIdx < 0 || rowIdx >= this._rows.length) return;
+
+        if (this._selectedRows.has(rowIdx)) {
+            this._selectedRows.delete(rowIdx);
+        } else {
+            this._selectedRows.add(rowIdx);
+        }
+        this._updateSelectionStatus();
+        if (this.visible) this._renderVisibleRows();
+    }
+
+    _updateSelectionStatus() {
+        const n = this._selectedRows.size;
+        this._statusBar.textContent = n > 0 ? `${n} voxel(s) selected for export` : '';
     }
 
     show() {

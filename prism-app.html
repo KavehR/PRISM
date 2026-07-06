@@ -3122,6 +3122,64 @@
         }
 
         // =================================================================
+        // Pinned voxels — click-to-select for Raw Data export
+        // =================================================================
+        const _pinnedVoxels = new Map(); // key "iz_iy_ix" → {ix,iy,iz,W,H,D,u,v,w}
+        let _pinnedMesh = null;          // THREE.Points for pinned voxel markers
+        let _lastHoverVoxel = null;      // cached from mousemove for click handler
+        let _voxClickDownX = 0, _voxClickDownY = 0;
+
+        function _updatePinnedMesh() {
+            const volMesh = APP.volumeRenderer?.meshPlanar;
+            if (_pinnedMesh) {
+                _pinnedMesh.geometry.dispose();
+                _pinnedMesh.parent?.remove(_pinnedMesh);
+                _pinnedMesh = null;
+            }
+            if (!_pinnedVoxels.size || !volMesh) return;
+
+            const verts = [];
+            for (const v of _pinnedVoxels.values()) {
+                // UVW → volume local coords (-0.5 to 0.5)
+                verts.push(v.u - 0.5, v.v - 0.5, v.w - 0.5);
+            }
+            const geom = new THREE.BufferGeometry();
+            geom.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+            const mat = new THREE.ShaderMaterial({
+                uniforms: { uTime: { value: 0 } },
+                vertexShader: `
+                    uniform float uTime;
+                    void main() {
+                        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+                        float pulse = 8.0 + 4.0 * sin(uTime * 4.0);
+                        gl_PointSize = pulse;
+                        gl_Position = projectionMatrix * mv;
+                    }
+                `,
+                fragmentShader: `
+                    uniform float uTime;
+                    void main() {
+                        float r = length(gl_PointCoord - vec2(0.5));
+                        if (r > 0.5) discard;
+                        float ring = smoothstep(0.50, 0.42, r);
+                        float inner = smoothstep(0.36, 0.26, r);
+                        float pulse = 0.7 + 0.3 * sin(uTime * 4.0);
+                        vec3 col = mix(vec3(1.0), vec3(0.3, 0.9, 1.0), inner);
+                        gl_FragColor = vec4(col, ring * pulse);
+                    }
+                `,
+                transparent: true,
+                depthTest: false,
+                depthWrite: false,
+            });
+            _pinnedMesh = new THREE.Points(geom, mat);
+            _pinnedMesh.renderOrder = 9998;
+            _pinnedMesh.frustumCulled = false;
+            // Parent to volume mesh so it inherits its transform
+            volMesh.add(_pinnedMesh);
+        }
+
+        // =================================================================
         // Debug: highlight hovered pivot-candidate voxel with rainbow
         // =================================================================
         const _dbgRaycaster = new THREE.Raycaster();
@@ -3184,6 +3242,7 @@
                         vr.setDebugVoxel({ x: u, y: v, z: w });
                         // Update pivot UVW at voxel center (same as _marchVolumeForPivot)
                         _lastPivotUVW = { x: (ix + 0.5) / W, y: (iy + 0.5) / H, z: (iz + 0.5) / D };
+                        _lastHoverVoxel = { ix, iy, iz, W, H, D, u, v, w };
                         // Yield tooltip to dispatcher providers (earthquakes, etc.)
                         if (!APP.tooltipDispatcher?._activeProvider) {
                             _showVoxelTooltip(e, ix, iy, iz, W, H, D, u, v, w, norm);
@@ -3193,13 +3252,37 @@
                     }
                 }
                 vr.setDebugVoxel(null);
+                _lastHoverVoxel = null;
                 _hideVoxelTooltip();
                 APP.rawDataPanel?.clearHighlight();
             });
             canvas.addEventListener('mouseleave', () => {
                 if (!_dbgVoxelLocked) APP.volumeRenderer?.setDebugVoxel(null);
                 _hideVoxelTooltip();
+                _lastHoverVoxel = null;
                 APP.rawDataPanel?.clearHighlight();
+            });
+            // Track mousedown for click-vs-drag detection
+            canvas.addEventListener('mousedown', (e) => {
+                _voxClickDownX = e.clientX;
+                _voxClickDownY = e.clientY;
+            });
+            // Click-to-pin: toggle voxel selection for export
+            canvas.addEventListener('click', (e) => {
+                const dx = e.clientX - _voxClickDownX;
+                const dy = e.clientY - _voxClickDownY;
+                if (dx * dx + dy * dy > 25) return; // was a drag, not a click
+                if (!_lastHoverVoxel) return;
+
+                const v = _lastHoverVoxel;
+                const key = `${v.iz}_${v.iy}_${v.ix}`;
+                if (_pinnedVoxels.has(key)) {
+                    _pinnedVoxels.delete(key);
+                } else {
+                    _pinnedVoxels.set(key, v);
+                }
+                APP.rawDataPanel?.pinVoxel(v.ix, v.iy, v.iz, v.W, v.H);
+                _updatePinnedMesh();
             });
             // Unlock the debug voxel on mouseup (window-level so it
             // fires even if the pointer drifts outside the canvas)
@@ -7144,6 +7227,7 @@
                 if (APP.volumeRenderer) {
                     APP.volumeRenderer.update(0);
                     APP.volumeRenderer.tickDebugVoxelTime(now * 0.001);
+                    if (_pinnedMesh) _pinnedMesh.material.uniforms.uTime.value = now * 0.001;
                     _tickVoxelTooltip();
                 }
 
