@@ -2440,6 +2440,30 @@
                 timeVal.textContent = (currentTimeMa >= 0 ? '+' : '') + currentTimeMa.toFixed(dec) + ' Ma';
             }
 
+            // In spherical mode the simulation still runs on volumeTexture
+            // (calibrated for ~98×98 grid). We swap the spherical material's
+            // map uniform to read from volumeTexture during the sim, then
+            // restore sphericalTexture on disable.
+            let _mantleSwappedMap = false;
+
+            function _mantleSwapToVolumeTex() {
+                if (_mantleSwappedMap) return;
+                if (APP.currentProjection !== 'spherical') return;
+                const vr = APP.volumeRenderer;
+                if (!vr?.materialSpherical || !vr.volumeTexture) return;
+                vr.materialSpherical.uniforms.map.value = vr.volumeTexture;
+                _mantleSwappedMap = true;
+            }
+
+            function _mantleRestoreSphericalTex() {
+                if (!_mantleSwappedMap) return;
+                const vr = APP.volumeRenderer;
+                if (!vr?.materialSpherical || !vr.sphericalTexture) return;
+                vr.materialSpherical.uniforms.map.value = vr.sphericalTexture;
+                vr.sphericalTexture.needsUpdate = true;
+                _mantleSwappedMap = false;
+            }
+
             function applyFrame(timeMa) {
                 if (!mantleSim?.active) return;
                 const volTex = APP.volumeRenderer?.volumeTexture;
@@ -2454,6 +2478,8 @@
                     volTex.image.data.set(mantleSim.computeFrame(timeMa));
                 }
                 volTex.needsUpdate = true;
+                // In spherical mode, point the shader at the modified planar texture
+                _mantleSwapToVolumeTex();
                 APP.requestRender(2);
             }
 
@@ -2483,7 +2509,6 @@
 
             function enable() {
                 if (mantleSim?.active) return;
-                if (APP.currentProjection === 'spherical') return;
                 const volTex = APP.volumeRenderer?.volumeTexture;
                 if (!volTex?.image?.data) return;
                 mantleSim = new MantleDynamics();
@@ -2502,6 +2527,8 @@
                     }
                     mantleSim.dispose();
                 }
+                // Restore spherical texture if we swapped it
+                _mantleRestoreSphericalTex();
                 mantleSim = null;
             }
 
@@ -2517,6 +2544,11 @@
 
             APP._enableMantleDynamics = enable;
             APP._disableMantleDynamics = disable;
+            APP._mantleDynamicsOnProjectionSwitch = (mode) => {
+                if (!mantleSim?.active) return;
+                if (mode === 'spherical') _mantleSwapToVolumeTex();
+                else _mantleRestoreSphericalTex();
+            };
 
             const tlHeader = APP.timelinePanel.panel?.querySelector('.prism-panel-header, .timeline-header');
             if (tlHeader) {
@@ -3856,6 +3888,11 @@
 
                 // Update corner labels (hides in spherical, shows in planar)
                 updateCornerLabels();
+
+                // Mantle Dynamics: swap/restore spherical map when sim is active
+                if (APP._mantleDynamicsOnProjectionSwitch) {
+                    APP._mantleDynamicsOnProjectionSwitch(mode);
+                }
 
                 document.getElementById('mode-value').textContent = value;
                 _syncProjectionDetailVisibility(mode);
