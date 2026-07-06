@@ -2578,14 +2578,17 @@
                 if (mantleSim?.active) {
                     if (APP.currentProjection === 'spherical') {
                         const sphTex = APP.volumeRenderer?.sphericalTexture;
-                        if (sphTex?.image?.data && _sphOrigData) {
+                        if (sphTex?.image?.data && _sphOrigData &&
+                            sphTex.image.data.length === _sphOrigData.length) {
                             sphTex.image.data.set(_sphOrigData);
                             sphTex.needsUpdate = true;
                         }
                     } else {
                         const volTex = APP.volumeRenderer?.volumeTexture;
-                        if (volTex?.image?.data && mantleSim.getOriginalData()) {
-                            volTex.image.data.set(mantleSim.getOriginalData());
+                        const orig = mantleSim.getOriginalData();
+                        if (volTex?.image?.data && orig &&
+                            volTex.image.data.length === orig.length) {
+                            volTex.image.data.set(orig);
                             volTex.needsUpdate = true;
                         }
                     }
