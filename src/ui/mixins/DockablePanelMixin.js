@@ -287,16 +287,16 @@ export function applyDockableBehavior(panel, dockManager) {
         dragging = false;
         dockManager.hideDockPreview();
 
-        // Restore original size + opacity from drag thumbnail
+        // Restore opacity + overflow from drag thumbnail
         el.style.opacity = '';
         el.style.overflow = preDragOverflow || '';
-        if (preDragWidth != null) {
-            el.style.width = preDragWidth + 'px';
-            el.style.height = preDragHeight + 'px';
-        }
 
         if (currentDockZone) {
-            // Save floating rect using pre-drag dimensions
+            // Docking — restore pre-drag dimensions (dock manager will override)
+            if (preDragWidth != null) {
+                el.style.width = preDragWidth + 'px';
+                el.style.height = preDragHeight + 'px';
+            }
             floatingRect = {
                 left: parseFloat(el.style.left), top: parseFloat(el.style.top),
                 width: preDragWidth, height: preDragHeight,
@@ -305,9 +305,15 @@ export function applyDockableBehavior(panel, dockManager) {
             dockManager.dockPanel(panel, currentDockZone, currentDockBehind);
             currentDockZone = null;
             currentDockBehind = false;
-        } else if (dockState === 'floating') {
-            // Floating drag landed in open space — persist the new position
-            dockManager.saveLayout();
+        } else {
+            // Floating — cap height to 40% of screen so undocked panels
+            // don't inherit the full docked height
+            const maxFloatH = Math.round(window.innerHeight * 0.4);
+            const w = preDragWidth || 720;
+            const h = Math.min(preDragHeight || maxFloatH, maxFloatH);
+            el.style.width = w + 'px';
+            el.style.height = h + 'px';
+            if (dockState === 'floating') dockManager.saveLayout();
         }
         preDragWidth = preDragHeight = null;
     });
