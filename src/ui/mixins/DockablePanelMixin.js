@@ -190,9 +190,11 @@ export function applyDockableBehavior(panel, dockManager) {
     // ========================================================================
 
     const DRAG_THRESHOLD = 15; // px of movement before drag commits
+    const DRAG_THUMB = 100;   // px — shrunken panel size while dragging
     let dragging = false;
     let dragPending = false; // mousedown happened, waiting for threshold
     let dragStartX, dragStartY, dragStartLeft, dragStartTop;
+    let preDragWidth = null, preDragHeight = null, preDragOverflow = null;
     let currentDockZone = null;
     let currentDockBehind = false;
 
@@ -230,21 +232,29 @@ export function applyDockableBehavior(panel, dockManager) {
             // If docked, undock now (not on mousedown)
             if (dockState !== 'floating') {
                 _undockToFloating(e.clientX, e.clientY);
-                const rect = el.getBoundingClientRect();
-                dragStartLeft = rect.left;
-                dragStartTop = rect.top;
-                dragStartX = e.clientX;
-                dragStartY = e.clientY;
-                return; // position set by _undockToFloating, skip this frame
             }
 
-            // Ensure top/left positioning — clear any CSS bottom/right/transform
-            el.style.top = dragStartTop + 'px';
-            el.style.left = dragStartLeft + 'px';
-            el.style.width = el.getBoundingClientRect().width + 'px';
+            // Save original size, then shrink to thumbnail
+            const rect = el.getBoundingClientRect();
+            preDragWidth = rect.width;
+            preDragHeight = rect.height;
+            preDragOverflow = el.style.overflow;
+
+            el.style.top = (e.clientY - DRAG_THUMB / 2) + 'px';
+            el.style.left = (e.clientX - DRAG_THUMB / 2) + 'px';
+            el.style.width = DRAG_THUMB + 'px';
+            el.style.height = DRAG_THUMB + 'px';
+            el.style.overflow = 'hidden';
             el.style.bottom = 'auto';
             el.style.right = 'auto';
             el.style.transform = 'none';
+            el.style.opacity = '0.85';
+
+            // Re-anchor drag offsets so panel stays centered on cursor
+            dragStartLeft = e.clientX - DRAG_THUMB / 2;
+            dragStartTop = e.clientY - DRAG_THUMB / 2;
+            dragStartX = e.clientX;
+            dragStartY = e.clientY;
         }
 
         el.style.left = dragStartLeft + dx + 'px';
@@ -277,9 +287,20 @@ export function applyDockableBehavior(panel, dockManager) {
         dragging = false;
         dockManager.hideDockPreview();
 
+        // Restore original size + opacity from drag thumbnail
+        el.style.opacity = '';
+        el.style.overflow = preDragOverflow || '';
+        if (preDragWidth != null) {
+            el.style.width = preDragWidth + 'px';
+            el.style.height = preDragHeight + 'px';
+        }
+
         if (currentDockZone) {
-            // Save floating rect before docking
-            floatingRect = el.getBoundingClientRect();
+            // Save floating rect using pre-drag dimensions
+            floatingRect = {
+                left: parseFloat(el.style.left), top: parseFloat(el.style.top),
+                width: preDragWidth, height: preDragHeight,
+            };
             lastDockEdge = currentDockZone;
             dockManager.dockPanel(panel, currentDockZone, currentDockBehind);
             currentDockZone = null;
@@ -288,6 +309,7 @@ export function applyDockableBehavior(panel, dockManager) {
             // Floating drag landed in open space — persist the new position
             dockManager.saveLayout();
         }
+        preDragWidth = preDragHeight = null;
     });
 
     // ========================================================================
