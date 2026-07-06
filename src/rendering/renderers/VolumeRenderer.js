@@ -2712,6 +2712,8 @@ export class VolumeRenderer extends BaseRenderer {
                 slot.meshSpherical.visible = this._shouldSlotSphericalRender(slot);
             }
         }
+        // Force uniform re-upload (modelMatrix differs between planar/spherical mesh)
+        this._uniformsDirty = true;
         eventBus.emit(VolumeRendererEvents.PROJECTION_CHANGE, { mode });
         log.info('Projection changed', { mode });
     }

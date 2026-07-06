@@ -655,12 +655,14 @@ export class ViewportManager {
                     slot.meshPlanar.position.set(shiftX, midWorldY, shiftZ);
                 }
 
-                // Spherical: update depth radii + geo bounds
+                // Spherical: update depth radii + geo bounds.
+                // Use raw Earth proportions — planar exaggeration does NOT apply
+                // to the spherical shell (the 44% thickness is already visible).
                 const ms = slot.materialSpherical;
                 if (ms) {
                     const EARTH_R_M = 6_371_000;
-                    const oR = 1.0 + (alt.topM / EARTH_R_M) * topExag;
-                    const iR = 1.0 + (alt.bottomM / EARTH_R_M) * botExag;
+                    const oR = 1.0 + (alt.topM / EARTH_R_M);
+                    const iR = 1.0 + (alt.bottomM / EARTH_R_M);
                     ms.uniforms.outerRadius.value = oR;
                     ms.uniforms.innerRadius.value = iR;
                     if (vg?.lon && vg?.lat) {
