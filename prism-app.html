@@ -3188,15 +3188,18 @@
                         if (!APP.tooltipDispatcher?._activeProvider) {
                             _showVoxelTooltip(e, ix, iy, iz, W, H, D, u, v, w, norm);
                         }
+                        APP.rawDataPanel?.highlightVoxel(ix, iy, iz, W, H);
                         return;
                     }
                 }
                 vr.setDebugVoxel(null);
                 _hideVoxelTooltip();
+                APP.rawDataPanel?.clearHighlight();
             });
             canvas.addEventListener('mouseleave', () => {
                 if (!_dbgVoxelLocked) APP.volumeRenderer?.setDebugVoxel(null);
                 _hideVoxelTooltip();
+                APP.rawDataPanel?.clearHighlight();
             });
             // Unlock the debug voxel on mouseup (window-level so it
             // fires even if the pointer drifts outside the canvas)

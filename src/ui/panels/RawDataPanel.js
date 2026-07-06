@@ -824,6 +824,40 @@ export class RawDataPanel {
     // Public API
     // ========================================================================
 
+    /**
+     * Scroll to and highlight the row corresponding to a volume voxel.
+     * @param {number} ix - voxel X index
+     * @param {number} iy - voxel Y index
+     * @param {number} iz - voxel Z index (depth slice)
+     * @param {number} W  - texture width
+     * @param {number} H  - texture height
+     */
+    highlightVoxel(ix, iy, iz, W, H) {
+        if (!this.visible || !this._rows.length) return;
+        const rowIdx = iz * W * H + iy * W + ix;
+        if (rowIdx < 0 || rowIdx >= this._rows.length) return;
+
+        // Highlight
+        this._selectedRows.clear();
+        this._selectedRows.add(rowIdx);
+
+        // Scroll so the row is centered in the viewport
+        const containerH = this._scrollContainer.clientHeight;
+        const targetTop = rowIdx * this._rowHeight - containerH / 2 + this._rowHeight / 2;
+        this._scrollContainer.scrollTop = Math.max(0, targetTop);
+        this._onScroll();
+        this._renderVisibleRows();
+    }
+
+    /**
+     * Clear voxel highlight (called when hover leaves the volume).
+     */
+    clearHighlight() {
+        if (!this.visible) return;
+        this._selectedRows.clear();
+        this._renderVisibleRows();
+    }
+
     show() {
         this.panel.style.display = 'flex';
         this.visible = true;
