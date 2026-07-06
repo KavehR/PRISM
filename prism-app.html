@@ -1088,6 +1088,9 @@
                                 if (id) seen.add(id);
                                 merged.push(f);
                             }
+                            // Sort chronologically (oldest first) so timeNorm
+                            // maps linearly to real time during progressive reveal
+                            merged.sort((a, b) => (a.properties?.time || 0) - (b.properties?.time || 0));
                             const layerName = 'USGS Global Earthquakes';
                             await gtr.loadLayerFromData(layerName, { geomType: 'Point', features: merged });
                             const dsId = 'usgs-global-earthquakes';
