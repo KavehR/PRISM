@@ -2440,9 +2440,18 @@
                 timeVal.textContent = (currentTimeMa >= 0 ? '+' : '') + currentTimeMa.toFixed(dec) + ' Ma';
             }
 
+            /** Return the active volume texture for the current projection. */
+            function _mantleTex() {
+                const vr = APP.volumeRenderer;
+                if (!vr) return null;
+                return APP.currentProjection === 'spherical'
+                    ? (vr.sphericalTexture || vr.volumeTexture)
+                    : vr.volumeTexture;
+            }
+
             function applyFrame(timeMa) {
                 if (!mantleSim?.active) return;
-                const volTex = APP.volumeRenderer?.volumeTexture;
+                const volTex = _mantleTex();
                 if (!volTex?.image?.data) return;
                 const d = mantleSim._dims;
                 if (volTex.image.width !== d.x || volTex.image.height !== d.y || volTex.image.depth !== d.z) {
@@ -2483,8 +2492,7 @@
 
             function enable() {
                 if (mantleSim?.active) return;
-                if (APP.currentProjection === 'spherical') return;
-                const volTex = APP.volumeRenderer?.volumeTexture;
+                const volTex = _mantleTex();
                 if (!volTex?.image?.data) return;
                 mantleSim = new MantleDynamics();
                 mantleSim.init(volTex.image.data, { x: volTex.image.width, y: volTex.image.height, z: volTex.image.depth });
@@ -2494,7 +2502,7 @@
             function disable() {
                 stopAnimation();
                 if (mantleSim?.active) {
-                    const volTex = APP.volumeRenderer?.volumeTexture;
+                    const volTex = _mantleTex();
                     if (volTex?.image?.data && mantleSim.getOriginalData()) {
                         volTex.image.data.set(mantleSim.getOriginalData());
                         volTex.needsUpdate = true;
@@ -3856,6 +3864,11 @@
 
                 // Update corner labels (hides in spherical, shows in planar)
                 updateCornerLabels();
+
+                // Mantle Dynamics: re-init on the new projection's texture
+                if (APP._disableMantleDynamics && APP._enableMantleDynamics) {
+                    APP._disableMantleDynamics();
+                }
 
                 document.getElementById('mode-value').textContent = value;
                 _syncProjectionDetailVisibility(mode);
