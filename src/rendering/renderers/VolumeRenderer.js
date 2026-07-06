@@ -1605,12 +1605,37 @@ export class VolumeRenderer extends BaseRenderer {
             // Local ambient occlusion
             uniform bool aoEnabled;
 
-            // Earthquake ripple
+            // Earthquake ripple + flash
             uniform sampler2D quakeMap;
             uniform int quakeCount;
             uniform float quakeRadius;
+            uniform int quakeMode;       // 0 = radial, 1 = PREM, 2 = tomographic
+            uniform float quakeLatExag;
+            uniform int quakeStrict;     // 0 = pedagogical, 1 = physically strict
+
+            // Out-threshold preview (shows out-of-range at reduced opacity)
+            uniform bool outThresholdPreview;
 
             const float PI = 3.14159265359;
+
+            // Earthquake flash — white pulse at epicentre (matches planar shader)
+            vec4 quakeFlash(vec3 coord) {
+                if (quakeCount <= 0) return vec4(0.0);
+                float maxR = quakeRadius * (quakeMode > 0 ? 2.5 : 1.0);
+                vec3 texSz = vec3(textureSize(map, 0));
+                for (int i = 0; i < quakeCount; i++) {
+                    vec4 q = texelFetch(quakeMap, ivec2(i, 0), 0);
+                    vec3 dv = (coord - q.xyz) * texSz;
+                    float dist = length(dv);
+                    float r = maxR * texSz.x;
+                    if (dist < r) {
+                        float t = dist / r;
+                        float alpha = (1.0 - t) * q.w;
+                        return vec4(1.0, 1.0, 1.0, alpha);
+                    }
+                }
+                return vec4(0.0);
+            }
 
             // Earthquake ripple: radial sinusoidal displacement, 3-voxel diameter
             vec3 quakeRipple(vec3 coord) {
