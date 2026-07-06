@@ -136,7 +136,12 @@ export function applyDockableBehavior(panel, dockManager) {
         const children = Array.from(el.children);
         children.forEach((child) => {
             if (child !== header) {
-                child.style.display = minimized ? 'none' : '';
+                if (minimized) {
+                    child._savedDisplay = child.style.display;
+                    child.style.display = 'none';
+                } else {
+                    child.style.display = child._savedDisplay ?? '';
+                }
             }
         });
 
