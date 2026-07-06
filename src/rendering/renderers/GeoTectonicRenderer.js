@@ -1301,7 +1301,7 @@ export class GeoTectonicRenderer {
                     uniforms: {
                         clipMin: { value: new THREE.Vector2(-hx, -hz) },
                         clipMax: { value: new THREE.Vector2(hx, hz) },
-                        u_timeThreshold: { value: 0.0 },
+                        u_timeThreshold: { value: -0.001 },
                     },
                     vertexShader: `
                         attribute float pointSize;
@@ -1562,7 +1562,7 @@ export class GeoTectonicRenderer {
                 for (let i = 0; i < nPts; i++) timeNorms[i] = nPts > 1 ? i / (nPts - 1) : 0;
                 geom.setAttribute('timeNorm', new THREE.Float32BufferAttribute(timeNorms, 1));
                 mat = new THREE.ShaderMaterial({
-                    uniforms: { u_timeThreshold: { value: 0.0 } },
+                    uniforms: { u_timeThreshold: { value: -0.001 } },
                     vertexShader: `
                         attribute float pointSize;
                         attribute float timeNorm;
