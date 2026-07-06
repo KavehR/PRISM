@@ -712,22 +712,46 @@ export class RawDataPanel {
         if (row[key] === parsed) return;
         row[key] = parsed;
 
-        // Update 3D view for volume data
+        // Update 3D volume texture
         const pm = this.APP.projectManager;
         const ds = pm?.activeDatasetId ? pm.getDataset(pm.activeDatasetId) : null;
-        if (!ds) return;
+        if (!ds || ds.dataSpec !== DataSpec.VOLUMETRIC_3D) return;
 
-        if (ds.dataSpec === DataSpec.VOLUMETRIC_3D && key === 'value') {
-            const volTex = this.APP.volumeRenderer?.volumeTexture;
-            if (!volTex?.image?.data) return;
-            const vr = ds.dataMetadata?.valueRange || { min: -400, max: 400 };
+        const volTex = this.APP.volumeRenderer?.volumeTexture;
+        if (!volTex?.image?.data) return;
+        const data = volTex.image.data;
+        const W = volTex.image.width, H = volTex.image.height, D = volTex.image.depth;
+        const meta = ds.dataMetadata || {};
+        const bounds = meta.bounds || { lon: [-180, 180], lat: [-90, 90], depth: [0, 2815] };
+        const vr = meta.valueRange || { min: -400, max: 400 };
+
+        if (key === 'value') {
+            // Update the normalized value at the current grid position
             const norm = (parsed - vr.min) / (vr.max - vr.min);
-            const W = volTex.image.width;
-            const H = volTex.image.height;
-            volTex.image.data[row.id] = Math.max(0, Math.min(1, norm));
-            volTex.needsUpdate = true;
-            if (this.APP.requestRender) this.APP.requestRender(2);
+            data[row.id] = Math.max(0, Math.min(1, norm));
+        } else if (key === 'lat' || key === 'lon' || key === 'depth') {
+            // Relocate voxel: compute new grid indices from edited coordinates
+            const lonRange = bounds.lon[1] - bounds.lon[0];
+            const latRange = bounds.lat[1] - bounds.lat[0];
+            const depthRange = bounds.depth[1] - bounds.depth[0];
+
+            const nx = Math.max(0, Math.min(W - 1, Math.round((row.lon - bounds.lon[0]) / lonRange * (W - 1))));
+            const ny = Math.max(0, Math.min(H - 1, Math.round((bounds.lat[1] - row.lat) / latRange * (H - 1))));
+            const nz = Math.max(0, Math.min(D - 1, Math.round((row.depth - bounds.depth[0]) / depthRange * (D - 1))));
+            const newIdx = nz * W * H + ny * W + nx;
+
+            if (newIdx !== row.id) {
+                const val = data[row.id];
+                data[row.id] = 0;       // clear old position
+                data[newIdx] = val;      // write at new position
+                const oldId = row.id;
+                row.id = newIdx;
+                eventBus.emit('rawdata:voxel:moved', { oldId, newId: newIdx, row });
+            }
         }
+
+        volTex.needsUpdate = true;
+        this.APP.requestRender?.(5);
     }
 
     // ========================================================================

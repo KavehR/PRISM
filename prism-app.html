@@ -3179,6 +3179,31 @@
             volMesh.add(_pinnedMesh);
         }
 
+        // Listen for voxel relocation from Raw Data panel edits
+        eventBus.on('rawdata:voxel:moved', ({ oldId, newId, row }) => {
+            // Update pinned voxels if the moved voxel was pinned
+            const volTex = APP.volumeRenderer?.volumeTexture;
+            if (!volTex) return;
+            const W = volTex.image.width, H = volTex.image.height, D = volTex.image.depth;
+
+            // Find by old index and re-key
+            for (const [key, v] of _pinnedVoxels) {
+                const flatIdx = v.iz * v.W * v.H + v.iy * v.W + v.ix;
+                if (flatIdx === oldId) {
+                    _pinnedVoxels.delete(key);
+                    // Compute new grid coords
+                    const nix = newId % W;
+                    const niy = Math.floor(newId / W) % H;
+                    const niz = Math.floor(newId / (W * H));
+                    const nv = { ...v, ix: nix, iy: niy, iz: niz,
+                        u: (nix + 0.5) / W, v: (niy + 0.5) / H, w: (niz + 0.5) / D };
+                    _pinnedVoxels.set(`${niz}_${niy}_${nix}`, nv);
+                    _updatePinnedMesh();
+                    break;
+                }
+            }
+        });
+
         // =================================================================
         // Debug: highlight hovered pivot-candidate voxel with rainbow
         // =================================================================
