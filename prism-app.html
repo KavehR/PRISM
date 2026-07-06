@@ -4276,7 +4276,23 @@
                     break;
 
                 case 'window:timeline':
-                    if (APP.timelinePanel) APP.timelinePanel.toggle();
+                    if (APP.timelinePanel) {
+                        if (APP.timelinePanel.visible) {
+                            APP.timelinePanel.hide();
+                        } else {
+                            // Sync controls for the active dataset/group so Mantle Dynamics,
+                            // shockwave toggles, etc. appear correctly on re-open
+                            const pm = APP.projectManager;
+                            const der = APP.datasetEventRouter;
+                            if (der && pm?.activeGroupId) {
+                                der.syncTimelineForGroup(pm.activeGroupId, pm.activeGroupChildren);
+                            } else if (der && pm?.getActiveDataset?.()) {
+                                der.syncTimelineForDataset(pm.getActiveDataset());
+                            } else {
+                                APP.timelinePanel.show();
+                            }
+                        }
+                    }
                     break;
 
                 case 'window:history':
