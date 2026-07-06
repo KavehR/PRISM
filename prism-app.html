@@ -2450,6 +2450,8 @@
             function _mantleSwapToVolumeTex() {
                 if (_mantleSwappedMap) return;
                 if (APP.currentProjection !== 'spherical') return;
+                // Only swap when simulation is actively computing frames
+                if (!mantleSim?.active || Math.abs(currentTimeMa) < 0.005) return;
                 const vr = APP.volumeRenderer;
                 if (!vr?.materialSpherical || !vr.volumeTexture) return;
                 const u = vr.materialSpherical.uniforms;
