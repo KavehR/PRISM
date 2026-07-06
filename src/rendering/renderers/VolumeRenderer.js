@@ -300,6 +300,7 @@ export class VolumeRenderer extends BaseRenderer {
             rangeMin: { value: 0.0 },
             rangeMax: { value: 1.0 },
             outThresholdPreview: { value: false }, // Show out-of-range at reduced opacity
+            outThresholdOpacity: { value: 0.08 },  // 0-1 opacity for out-of-range voxels
             thresholdToMaterial: { value: false }, // Remap gradient to threshold range
             steps: { value: this.params.steps },
             clippingValues: { value: this.clipping.values },
@@ -834,6 +835,7 @@ export class VolumeRenderer extends BaseRenderer {
             uniform float rangeMin;
             uniform float rangeMax;
             uniform bool outThresholdPreview;
+            uniform float outThresholdOpacity;
             uniform bool thresholdToMaterial; // Remap gradient to threshold range
             uniform float steps;
             uniform float opacity;
@@ -1392,8 +1394,8 @@ export class VolumeRenderer extends BaseRenderer {
                                 // Depth cueing: front samples stronger, back fades
                                 float depthFade = 1.0 - (t - bounds.x) / rayLen * 0.5;
                                 float alpha = opacity * 0.1 * depthFade;
-                                // Out-of-threshold: render at 8% opacity for ghostly preview
-                                float otpFade = inRange ? 1.0 : 0.08;
+                                // Out-of-threshold: render at user-controlled opacity
+                                float otpFade = inRange ? 1.0 : outThresholdOpacity;
 
                                 if (lightingIntensity > 0.0) {
                                     vec3 coord = p + 0.5;
@@ -1615,6 +1617,7 @@ export class VolumeRenderer extends BaseRenderer {
 
             // Out-threshold preview (shows out-of-range at reduced opacity)
             uniform bool outThresholdPreview;
+            uniform float outThresholdOpacity;
 
             const float PI = 3.14159265359;
 
@@ -2001,13 +2004,15 @@ export class VolumeRenderer extends BaseRenderer {
                 float z = (outerRadius - r) / (outerRadius - innerRadius);
 
                 float d = sampleVolume(vec3(x, y, z));
-                if (d >= rangeMin && d <= rangeMax) {
+                bool inRange = d >= rangeMin && d <= rangeMax;
+                if (inRange || outThresholdPreview) {
                     float gradPos = getGradientPosition(d);
                     vec3 gradColor = texture(gradientMap, vec2(gradPos, 0.5)).rgb;
                     vec4 qfS = quakeFlash(vec3(x, y, z));
                     if (quakeStrict == 0) { if (qfS.a > 0.1) gradColor = vec3(1.0); }
                     else if (qfS.a > 0.01) gradColor = mix(gradColor, vec3(1.0), qfS.a * 0.7);
-                    return vec4(gradColor, d);
+                    float otpFade = inRange ? 1.0 : outThresholdOpacity;
+                    return vec4(gradColor, d * otpFade);
                 }
                 return vec4(0.0);
             }
@@ -2869,9 +2874,15 @@ export class VolumeRenderer extends BaseRenderer {
      * @param {boolean} enabled
      */
     setOutThresholdPreview(enabled) {
-        [this.materialPlanar, this.materialSpherical].forEach((mat) => {
+        for (const { mat } of this._iterMaterials()) {
             if (mat) mat.uniforms.outThresholdPreview.value = !!enabled;
-        });
+        }
+    }
+
+    setOutThresholdOpacity(value) {
+        for (const { mat } of this._iterMaterials()) {
+            if (mat) mat.uniforms.outThresholdOpacity.value = value;
+        }
     }
 
     /**

@@ -2414,19 +2414,26 @@
                     <option value="2">2\u00d7</option>
                     <option value="4">4\u00d7</option>
                 </select>
-                <label style="display:flex;align-items:center;gap:3px;margin-left:6px;cursor:pointer;" title="Show out-of-threshold voxels at reduced opacity to visualize hot mantle deformation">
+                <label style="display:flex;align-items:center;gap:3px;margin-left:6px;cursor:pointer;" title="Show out-of-threshold voxels at reduced opacity">
                     <input type="checkbox" class="mantle-otp" style="accent-color:#44aaff;cursor:pointer;">
                     <span style="color:#777;font-size:10px;white-space:nowrap;">Out-threshold</span>
-                </label>`;
+                </label>
+                <input type="range" class="mantle-otp-opacity" min="0" max="100" value="8" style="width:60px;height:12px;accent-color:#44aaff;display:none;margin-left:2px;" title="Out-threshold opacity">`;
 
             const timeSlider= container.querySelector('.mantle-time');
             const timeVal   = container.querySelector('.mantle-time-val');
             const playBtn   = container.querySelector('.mantle-play');
             const speedSel  = container.querySelector('.mantle-speed');
             const otpCheck  = container.querySelector('.mantle-otp');
+            const otpSlider = container.querySelector('.mantle-otp-opacity');
 
             otpCheck.addEventListener('change', () => {
                 APP.volumeRenderer?.setOutThresholdPreview(otpCheck.checked);
+                otpSlider.style.display = otpCheck.checked ? 'inline-block' : 'none';
+                APP.requestRender(2);
+            });
+            otpSlider.addEventListener('input', () => {
+                APP.volumeRenderer?.setOutThresholdOpacity(parseInt(otpSlider.value) / 100);
                 APP.requestRender(2);
             });
 
