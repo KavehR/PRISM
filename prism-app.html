@@ -266,6 +266,7 @@
             "./src/data/loaders/GeoPackageLoader.js":        "./src/data/loaders/GeoPackageLoader.js?v=1",
             "./src/ui/providers/GeoTectonicTooltipProvider.js":"./src/ui/providers/GeoTectonicTooltipProvider.js?v=5",
             "./src/ui/panels/LegendPanel.js":                "./src/ui/panels/LegendPanel.js?v=2",
+            "./src/ui/panels/RawDataPanel.js":               "./src/ui/panels/RawDataPanel.js?v=1",
             "./src/utils/PrismStorage.js":                  "./src/utils/PrismStorage.js?v=1",
             "./src/utils/GebcoDepth.js":                    "./src/utils/GebcoDepth.js?v=2",
             "./src/ui/TooltipManager.js":                    "./src/ui/TooltipManager.js?v=1",
@@ -404,6 +405,7 @@
         import { GeoTectonicRenderer } from './src/rendering/renderers/GeoTectonicRenderer.js';
         import { createGeoTectonicTooltipProvider } from './src/ui/providers/GeoTectonicTooltipProvider.js';
         import { LegendPanel } from './src/ui/panels/LegendPanel.js';
+        import { RawDataPanel } from './src/ui/panels/RawDataPanel.js';
         import { loadGpkgLayer } from './src/data/loaders/GeoPackageLoader.js';
         import { TimelinePanel, TimelineEvents } from './src/ui/panels/TimelinePanel.js';
         import { TimelineAnimator, AnimatorEvents } from './src/rendering/controllers/TimelineAnimator.js';
@@ -929,6 +931,9 @@
 
                 // Initialize Legend Panel (hidden by default)
                 initLegendPanel();
+
+                // Initialize Raw Data Panel (hidden by default)
+                initRawDataPanel();
 
                 // Initialize History Panel (hidden by default)
                 initHistoryPanel();
@@ -2715,6 +2720,8 @@
                 'Numpad6': () => APP.dataAnalysisPanel && APP.dataAnalysisPanel.toggle(),
                 'Digit7': () => APP.legendPanel && APP.legendPanel.toggle(),
                 'Numpad7': () => APP.legendPanel && APP.legendPanel.toggle(),
+                'Digit8': () => APP.rawDataPanel && APP.rawDataPanel.toggle(),
+                'Numpad8': () => APP.rawDataPanel && APP.rawDataPanel.toggle(),
             };
 
             document.addEventListener('keydown', (e) => {
@@ -2809,7 +2816,9 @@
                     ['4', 'Remote Data Stream'],
                     ['5', 'Gradient Editor'],
                     ['6', 'Data Analysis'],
-                    [`${mod}+Shift+1\u20136`, 'Same (works in input fields)'],
+                    ['7', 'Legend'],
+                    ['8', 'Raw Data'],
+                    [`${mod}+Shift+1\u20138`, 'Same (works in input fields)'],
                 ]],
                 ['Navigation', [
                     ['\u2190 \u2191 \u2192 \u2193', 'Pan viewport'],
@@ -4167,6 +4176,10 @@
                     if (APP.remoteDataPanel) APP.remoteDataPanel.toggle();
                     break;
 
+                case 'window:raw-data':
+                    if (APP.rawDataPanel) APP.rawDataPanel.toggle();
+                    break;
+
                 case 'edit:undo':
                     projectManager.undo();
                     break;
@@ -4522,6 +4535,11 @@
         function initLegendPanel() {
             APP.legendPanel = new LegendPanel(document.body);
             log.info('LegendPanel initialized (press 7 or Windows > Legend to show)');
+        }
+
+        function initRawDataPanel() {
+            APP.rawDataPanel = new RawDataPanel(document.body, { APP });
+            log.info('RawDataPanel initialized (press 8 or Windows > Raw Data to show)');
         }
 
         // ====================================================================
@@ -4919,6 +4937,11 @@
             if (APP.legendPanel) {
                 APP.dockManager.registerPanel(APP.legendPanel);
                 applyDockableBehavior(APP.legendPanel, APP.dockManager);
+            }
+
+            if (APP.rawDataPanel) {
+                APP.dockManager.registerPanel(APP.rawDataPanel);
+                applyDockableBehavior(APP.rawDataPanel, APP.dockManager);
             }
 
             log.info('DockManager initialized');

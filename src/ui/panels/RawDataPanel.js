@@ -1,0 +1,812 @@
+/**
+ * RawDataPanel.js — Excel-like dataset viewer/editor with virtual scroll.
+ *
+ * Exposes raw data of the Outliner-selected dataset in an editable, sortable,
+ * exportable table. 500-row sliding window in DOM; full dataset in RAM.
+ *
+ * Dockable panel: Windows > "Raw Data" (shortcut 8 or Ctrl+Shift+8).
+ *
+ * @license MIT
+ */
+
+import { createLogger } from '../../utils/Logger.js';
+import { eventBus } from '../../utils/EventBus.js';
+import { DataSpec } from '../../project/Dataset.js';
+import { projectManager, ProjectEvents } from '../../project/ProjectManager.js';
+
+const log = createLogger('RawDataPanel');
+
+const ROW_HEIGHT = 26;       // px per row
+const WINDOW_SIZE = 500;     // rows rendered in DOM at once
+const HEADER_HEIGHT = 28;    // column header row height
+
+// ============================================================================
+// Data extraction helpers — one per DataSpec
+// ============================================================================
+
+function _extractVolumeData(APP) {
+    const volTex = APP.volumeRenderer?.volumeTexture;
+    if (!volTex?.image?.data) return null;
+    const data = volTex.image.data;
+    const W = volTex.image.width;
+    const H = volTex.image.height;
+    const D = volTex.image.depth;
+    const ds = projectManager.getDataset(projectManager.volumeDatasetId);
+    const meta = ds?.dataMetadata || {};
+    const bounds = meta.bounds || { lon: [-180, 180], lat: [-90, 90], depth: [0, 2815] };
+    const vr = meta.valueRange || { min: -400, max: 400 };
+    const unit = meta.unit || 'K';
+
+    const lonRange = bounds.lon[1] - bounds.lon[0];
+    const latRange = bounds.lat[1] - bounds.lat[0];
+    const depthRange = bounds.depth[1] - bounds.depth[0];
+
+    const columns = [
+        { key: 'id', label: 'ID' },
+        { key: 'lat', label: 'Lat (\u00b0)' },
+        { key: 'lon', label: 'Lon (\u00b0)' },
+        { key: 'depth', label: 'Depth (m)' },
+        { key: 'value', label: `Value (${unit})` },
+    ];
+
+    const rows = [];
+    let id = 0;
+    for (let z = 0; z < D; z++) {
+        const depth = bounds.depth[0] + (z / (D - 1)) * depthRange;
+        for (let y = 0; y < H; y++) {
+            const lat = bounds.lat[1] - (y / (H - 1)) * latRange;
+            for (let x = 0; x < W; x++) {
+                const lon = bounds.lon[0] + (x / (W - 1)) * lonRange;
+                const norm = data[z * W * H + y * W + x];
+                const value = vr.min + norm * (vr.max - vr.min);
+                rows.push({ id: id++, lat: +lat.toFixed(4), lon: +lon.toFixed(4), depth: +depth.toFixed(1), value: +value.toFixed(2) });
+            }
+        }
+    }
+
+    // threshold info for greying
+    const rangeMin = APP.volumeRenderer?.material?.uniforms?.rangeMin?.value ?? 0;
+    const rangeMax = APP.volumeRenderer?.material?.uniforms?.rangeMax?.value ?? 1;
+
+    return { columns, rows, threshold: { min: rangeMin, max: rangeMax, key: 'value', vr } };
+}
+
+function _extractDEMData(APP) {
+    const dem = APP.demTileRenderer?.currentAssembledData;
+    if (!dem?.data) return null;
+    const { data, width, height } = dem;
+    const bounds = dem.bounds || { west: -180, east: 180, south: -90, north: 90 };
+    const lonRange = bounds.east - bounds.west;
+    const latRange = bounds.north - bounds.south;
+
+    const columns = [
+        { key: 'id', label: 'ID' },
+        { key: 'lat', label: 'Lat (\u00b0)' },
+        { key: 'lon', label: 'Lon (\u00b0)' },
+        { key: 'depth', label: 'Depth (m)' },
+    ];
+
+    const rows = [];
+    let id = 0;
+    for (let y = 0; y < height; y++) {
+        const lat = bounds.north - (y / (height - 1)) * latRange;
+        for (let x = 0; x < width; x++) {
+            const lon = bounds.west + (x / (width - 1)) * lonRange;
+            const val = data[y * width + x];
+            if (isNaN(val)) continue;
+            rows.push({ id: id++, lat: +lat.toFixed(4), lon: +lon.toFixed(4), depth: +val.toFixed(1) });
+        }
+    }
+    return { columns, rows, threshold: null };
+}
+
+function _extractGeoTectonicData(APP) {
+    const gtr = APP.geoTectonicRenderer;
+    if (!gtr?.layers?.size) return null;
+
+    // Collect all property keys across all features
+    const propKeys = new Set();
+    const allFeatures = [];
+    for (const layer of gtr.layers.values()) {
+        if (!layer.data?.features) continue;
+        for (const f of layer.data.features) {
+            if (f.properties) Object.keys(f.properties).forEach(k => propKeys.add(k));
+            allFeatures.push({ feature: f, layerName: layer.name });
+        }
+    }
+
+    const columns = [
+        { key: 'id', label: 'ID' },
+        { key: '_layer', label: 'Layer' },
+        { key: 'lat', label: 'Lat (\u00b0)' },
+        { key: 'lon', label: 'Lon (\u00b0)' },
+        { key: 'depth', label: 'Depth (km)' },
+    ];
+    for (const k of propKeys) {
+        columns.push({ key: `prop_${k}`, label: k });
+    }
+
+    const rows = [];
+    let id = 0;
+    for (const { feature, layerName } of allFeatures) {
+        const coords = feature.geometry?.coordinates;
+        let lon = NaN, lat = NaN, depth = NaN;
+        if (Array.isArray(coords)) {
+            if (typeof coords[0] === 'number') {
+                lon = coords[0]; lat = coords[1]; depth = coords[2] ?? NaN;
+            } else if (Array.isArray(coords[0])) {
+                // Use centroid for lines/polygons
+                let sLon = 0, sLat = 0, n = 0;
+                const flat = coords.flat(Infinity);
+                for (let i = 0; i < flat.length - 1; i += 2) {
+                    sLon += flat[i]; sLat += flat[i + 1]; n++;
+                }
+                if (n) { lon = sLon / n; lat = sLat / n; }
+            }
+        }
+        const row = {
+            id: id++,
+            _layer: layerName,
+            lat: isNaN(lat) ? '' : +lat.toFixed(4),
+            lon: isNaN(lon) ? '' : +lon.toFixed(4),
+            depth: isNaN(depth) ? '' : +depth.toFixed(1),
+        };
+        if (feature.properties) {
+            for (const k of propKeys) {
+                row[`prop_${k}`] = feature.properties[k] ?? '';
+            }
+        }
+        rows.push(row);
+    }
+    return { columns, rows, threshold: null };
+}
+
+function _extractTrackingData(APP) {
+    const tr = APP.trackingRenderer;
+    if (!tr?.dataLoader?.dataByIndividual) return null;
+    const individuals = tr.dataLoader.dataByIndividual;
+
+    const columns = [
+        { key: 'id', label: 'ID' },
+        { key: 'bird', label: 'Individual' },
+        { key: 'datetime', label: 'Date/Time' },
+        { key: 'lat', label: 'Lat (\u00b0)' },
+        { key: 'lon', label: 'Lon (\u00b0)' },
+        { key: 'alt', label: 'Alt (m)' },
+        { key: 'speed', label: 'Speed' },
+        { key: 'direction', label: 'Direction (\u00b0)' },
+    ];
+
+    const rows = [];
+    let id = 0;
+    for (const [key, indiv] of Object.entries(individuals)) {
+        for (const rec of indiv.records) {
+            rows.push({
+                id: id++,
+                bird: key,
+                datetime: rec.datetime || '',
+                lat: +rec.lat.toFixed(4),
+                lon: +rec.lon.toFixed(4),
+                alt: +(rec.alt || 0).toFixed(1),
+                speed: +(rec.speed || 0).toFixed(1),
+                direction: +(rec.direction || 0).toFixed(1),
+            });
+        }
+    }
+    return { columns, rows, threshold: null };
+}
+
+function _extractS111Data(APP) {
+    // S-111 arrow data from renderer
+    const renderer = APP.s111Renderer;
+    if (!renderer?._gridData) return null;
+    const grid = renderer._gridData;
+
+    const columns = [
+        { key: 'id', label: 'ID' },
+        { key: 'lat', label: 'Lat (\u00b0)' },
+        { key: 'lon', label: 'Lon (\u00b0)' },
+        { key: 'speed', label: 'Speed (m/s)' },
+        { key: 'direction', label: 'Direction (\u00b0)' },
+    ];
+
+    const rows = [];
+    let id = 0;
+    for (const cell of grid) {
+        rows.push({
+            id: id++,
+            lat: +cell.lat.toFixed(4),
+            lon: +cell.lon.toFixed(4),
+            speed: +(cell.speed || 0).toFixed(3),
+            direction: +(cell.direction || 0).toFixed(1),
+        });
+    }
+    return { columns, rows, threshold: null };
+}
+
+/**
+ * Extract data from the currently active dataset.
+ * Returns { columns, rows, threshold } or null.
+ */
+function extractDataForDataset(APP) {
+    const pm = APP.projectManager;
+    const activeId = pm?.activeDatasetId;
+    const activeGroupId = pm?.activeGroupId;
+    if (!activeId && !activeGroupId) return null;
+
+    const ds = activeId ? pm.getDataset(activeId) : null;
+    if (!ds) return null;
+
+    switch (ds.dataSpec) {
+        case DataSpec.VOLUMETRIC_3D:   return _extractVolumeData(APP);
+        case DataSpec.DEM_TILED:       return _extractDEMData(APP);
+        case DataSpec.GEO_TECTONIC:    return _extractGeoTectonicData(APP);
+        case DataSpec.TRACKING_DATA:   return _extractTrackingData(APP);
+        case DataSpec.S111_CURRENT:    return _extractS111Data(APP);
+        default: return null;
+    }
+}
+
+// ============================================================================
+// Panel
+// ============================================================================
+
+export class RawDataPanel {
+    constructor(container, opts = {}) {
+        this.APP = opts.APP;
+        this.container = container;
+        this.visible = false;
+
+        // Data state
+        this._columns = [];
+        this._rows = [];
+        this._threshold = null;         // { min, max, key, vr }
+        this._sortKey = null;
+        this._sortDir = 0;              // 0=none, 1=asc, -1=desc
+        this._checkedCols = new Set();  // column keys selected for export
+        this._selectedRows = new Set(); // row indices selected for export
+
+        // Virtual scroll state
+        this._startIdx = 0;
+        this._rowHeight = ROW_HEIGHT;
+
+        this._createPanel();
+        this._bindEvents();
+
+        // Dockable panel interface
+        this.panelId = 'raw-data-panel';
+        this.panelElement = this.panel;
+        this.dockWidth = 700;
+        this.dockHeight = 500;
+        this.minWidth = 400;
+        this.minHeight = 250;
+
+        log.info('RawDataPanel created');
+    }
+
+    // ========================================================================
+    // DOM
+    // ========================================================================
+
+    _createPanel() {
+        this.panel = document.createElement('div');
+        this.panel.id = 'raw-data-panel';
+        this.panel.className = 'prism-panel raw-data-panel';
+        this.panel.style.cssText = `
+            position: fixed; top: 80px; left: 340px;
+            width: 720px; height: 500px;
+            background: rgba(12, 12, 24, 0.96);
+            border: 1px solid #2a2a44;
+            border-radius: 6px;
+            display: none; flex-direction: column;
+            z-index: 1001;
+            box-shadow: 0 6px 24px rgba(0, 0, 0, 0.5);
+            backdrop-filter: blur(12px);
+            font-family: 'Play', sans-serif;
+            font-size: 13px;
+            overflow: hidden;
+        `;
+
+        // Header
+        const header = document.createElement('div');
+        header.style.cssText = `
+            display: flex; align-items: center; justify-content: space-between;
+            padding: 10px 14px;
+            background: rgba(20, 20, 40, 0.9);
+            border-bottom: 1px solid #2a2a44;
+            cursor: move; flex-shrink: 0;
+        `;
+
+        this._titleEl = document.createElement('span');
+        this._titleEl.style.cssText = 'color:#80cbc4; font-size:15px; font-weight:600; letter-spacing:0.5px;';
+        this._titleEl.textContent = 'Raw Data';
+        header.appendChild(this._titleEl);
+
+        const closeBtn = document.createElement('span');
+        closeBtn.textContent = '\u00d7';
+        closeBtn.className = 'outliner-close-btn';
+        closeBtn.style.cssText = 'color:#888; font-size:18px; cursor:pointer; padding:0 4px;';
+        closeBtn.addEventListener('click', () => this.hide());
+        header.appendChild(closeBtn);
+        this.headerElement = header;
+        this.panel.appendChild(header);
+
+        // Toolbar (row count + export buttons)
+        const toolbar = document.createElement('div');
+        toolbar.style.cssText = `
+            display: flex; align-items: center; gap: 8px;
+            padding: 6px 14px;
+            border-bottom: 1px solid #1a1a33;
+            flex-shrink: 0;
+        `;
+
+        this._rowCountEl = document.createElement('span');
+        this._rowCountEl.style.cssText = 'color: #889; font-size: 12px; flex: 1;';
+        toolbar.appendChild(this._rowCountEl);
+
+        for (const fmt of ['CSV', 'XLS', 'XLSX']) {
+            const btn = document.createElement('button');
+            btn.textContent = fmt;
+            btn.style.cssText = `
+                background: rgba(40, 40, 70, 0.8);
+                border: 1px solid #3a3a5a;
+                color: #aab;
+                padding: 3px 10px;
+                border-radius: 3px;
+                cursor: pointer;
+                font-size: 11px;
+                font-family: inherit;
+            `;
+            btn.addEventListener('mouseenter', () => { btn.style.background = 'rgba(60, 60, 100, 0.9)'; });
+            btn.addEventListener('mouseleave', () => { btn.style.background = 'rgba(40, 40, 70, 0.8)'; });
+            btn.addEventListener('click', () => this._export(fmt.toLowerCase()));
+            toolbar.appendChild(btn);
+        }
+        this.panel.appendChild(toolbar);
+
+        // Table area (column header + virtual scroll body)
+        const tableArea = document.createElement('div');
+        tableArea.style.cssText = 'flex: 1; display: flex; flex-direction: column; overflow: hidden;';
+
+        // Column header row
+        this._colHeaderRow = document.createElement('div');
+        this._colHeaderRow.style.cssText = `
+            display: flex; flex-shrink: 0;
+            height: ${HEADER_HEIGHT}px;
+            background: rgba(25, 25, 50, 0.95);
+            border-bottom: 1px solid #2a2a44;
+            overflow: hidden;
+        `;
+        tableArea.appendChild(this._colHeaderRow);
+
+        // Scroll container
+        this._scrollContainer = document.createElement('div');
+        this._scrollContainer.style.cssText = 'flex: 1; overflow-y: auto; position: relative;';
+        this._scrollContainer.addEventListener('scroll', () => this._onScroll());
+
+        // Inner spacer (gives full-height scrollbar)
+        this._innerSpacer = document.createElement('div');
+        this._innerSpacer.style.cssText = 'position: relative; width: 100%;';
+        this._scrollContainer.appendChild(this._innerSpacer);
+
+        // Visible rows container (positioned absolutely within spacer)
+        this._rowsContainer = document.createElement('div');
+        this._rowsContainer.style.cssText = 'position: absolute; left: 0; right: 0;';
+        this._innerSpacer.appendChild(this._rowsContainer);
+
+        tableArea.appendChild(this._scrollContainer);
+        this.panel.appendChild(tableArea);
+
+        // Status bar
+        this._statusBar = document.createElement('div');
+        this._statusBar.style.cssText = `
+            padding: 4px 14px;
+            border-top: 1px solid #1a1a33;
+            color: #556;
+            font-size: 11px;
+            flex-shrink: 0;
+        `;
+        this.panel.appendChild(this._statusBar);
+
+        this.container.appendChild(this.panel);
+    }
+
+    // ========================================================================
+    // Events
+    // ========================================================================
+
+    _bindEvents() {
+        eventBus.on(ProjectEvents.ACTIVE_DATASET_CHANGED, () => {
+            if (this.visible) this._refresh();
+        });
+        eventBus.on('ACTIVE_GROUP_CHANGED', () => {
+            if (this.visible) this._refresh();
+        });
+    }
+
+    // ========================================================================
+    // Data refresh
+    // ========================================================================
+
+    _refresh() {
+        const result = extractDataForDataset(this.APP);
+        if (!result) {
+            this._columns = [];
+            this._rows = [];
+            this._threshold = null;
+            this._renderEmpty('No data available for this dataset');
+            return;
+        }
+
+        this._columns = result.columns;
+        this._rows = result.rows;
+        this._threshold = result.threshold;
+        this._sortKey = null;
+        this._sortDir = 0;
+        this._selectedRows.clear();
+
+        // Default: all columns checked
+        this._checkedCols = new Set(this._columns.map(c => c.key));
+
+        // Update title
+        const pm = this.APP.projectManager;
+        const ds = pm?.activeDatasetId ? pm.getDataset(pm.activeDatasetId) : null;
+        this._titleEl.textContent = ds ? `Raw Data \u2014 ${ds.name}` : 'Raw Data';
+
+        this._rowCountEl.textContent = `${this._rows.length.toLocaleString()} rows`;
+        this._statusBar.textContent = '';
+
+        this._buildColumnHeaders();
+        this._resetScroll();
+    }
+
+    _renderEmpty(msg) {
+        this._titleEl.textContent = 'Raw Data';
+        this._rowCountEl.textContent = '';
+        this._colHeaderRow.innerHTML = '';
+        this._rowsContainer.innerHTML = `<div style="padding:30px; color:#667; text-align:center;">${msg}</div>`;
+        this._innerSpacer.style.height = '100px';
+        this._statusBar.textContent = '';
+    }
+
+    // ========================================================================
+    // Column headers
+    // ========================================================================
+
+    _buildColumnHeaders() {
+        this._colHeaderRow.innerHTML = '';
+        const colW = this._colWidth();
+
+        for (const col of this._columns) {
+            const cell = document.createElement('div');
+            cell.style.cssText = `
+                display: flex; align-items: center; gap: 4px;
+                width: ${colW}px; min-width: ${colW}px;
+                padding: 0 6px;
+                height: ${HEADER_HEIGHT}px;
+                color: #aab;
+                font-size: 11px;
+                font-weight: 600;
+                cursor: pointer;
+                user-select: none;
+                border-right: 1px solid #1a1a33;
+                white-space: nowrap;
+                overflow: hidden;
+                text-overflow: ellipsis;
+            `;
+            cell.title = col.label;
+
+            // Checkbox
+            const cb = document.createElement('input');
+            cb.type = 'checkbox';
+            cb.checked = this._checkedCols.has(col.key);
+            cb.style.cssText = 'margin:0; cursor:pointer; flex-shrink:0;';
+            cb.addEventListener('change', (e) => {
+                e.stopPropagation();
+                if (cb.checked) this._checkedCols.add(col.key);
+                else this._checkedCols.delete(col.key);
+            });
+            cell.appendChild(cb);
+
+            // Label
+            const lbl = document.createElement('span');
+            lbl.textContent = col.label;
+            lbl.style.cssText = 'flex: 1; overflow: hidden; text-overflow: ellipsis;';
+            cell.appendChild(lbl);
+
+            // Sort indicator
+            const sortInd = document.createElement('span');
+            sortInd.style.cssText = 'font-size: 10px; color: #556; flex-shrink: 0;';
+            if (this._sortKey === col.key) {
+                sortInd.textContent = this._sortDir === 1 ? '\u25b2' : '\u25bc';
+                sortInd.style.color = '#80cbc4';
+            }
+            cell.appendChild(sortInd);
+
+            cell.addEventListener('click', (e) => {
+                if (e.target === cb) return;
+                this._toggleSort(col.key);
+            });
+
+            this._colHeaderRow.appendChild(cell);
+        }
+    }
+
+    _colWidth() {
+        const panelW = this.panel.offsetWidth || 720;
+        const n = this._columns.length || 1;
+        return Math.max(90, Math.floor((panelW - 20) / n));
+    }
+
+    // ========================================================================
+    // Sorting
+    // ========================================================================
+
+    _toggleSort(key) {
+        if (this._sortKey === key) {
+            this._sortDir = this._sortDir === 1 ? -1 : this._sortDir === -1 ? 0 : 1;
+        } else {
+            this._sortKey = key;
+            this._sortDir = 1;
+        }
+
+        if (this._sortDir === 0) {
+            // Restore original order
+            this._rows.sort((a, b) => a.id - b.id);
+        } else {
+            const dir = this._sortDir;
+            this._rows.sort((a, b) => {
+                const va = a[key], vb = b[key];
+                if (va === vb) return 0;
+                if (va === '' || va == null) return 1;
+                if (vb === '' || vb == null) return -1;
+                if (typeof va === 'number' && typeof vb === 'number') return (va - vb) * dir;
+                return String(va).localeCompare(String(vb)) * dir;
+            });
+        }
+
+        this._buildColumnHeaders();
+        this._resetScroll();
+    }
+
+    // ========================================================================
+    // Virtual scroll
+    // ========================================================================
+
+    _resetScroll() {
+        const totalH = this._rows.length * this._rowHeight;
+        this._innerSpacer.style.height = totalH + 'px';
+        this._scrollContainer.scrollTop = 0;
+        this._startIdx = 0;
+        this._renderVisibleRows();
+    }
+
+    _onScroll() {
+        const scrollTop = this._scrollContainer.scrollTop;
+        const newStart = Math.max(0, Math.floor(scrollTop / this._rowHeight));
+        if (newStart !== this._startIdx) {
+            this._startIdx = newStart;
+            this._renderVisibleRows();
+        }
+    }
+
+    _renderVisibleRows() {
+        const start = this._startIdx;
+        const end = Math.min(start + WINDOW_SIZE, this._rows.length);
+        const colW = this._colWidth();
+
+        this._rowsContainer.innerHTML = '';
+        this._rowsContainer.style.top = (start * this._rowHeight) + 'px';
+
+        for (let i = start; i < end; i++) {
+            const row = this._rows[i];
+            const rowEl = document.createElement('div');
+
+            const isGreyed = this._isOutOfThreshold(row);
+            const isSelected = this._selectedRows.has(i);
+
+            rowEl.style.cssText = `
+                display: flex;
+                height: ${this._rowHeight}px;
+                border-bottom: 1px solid #111122;
+                ${isGreyed ? 'opacity: 0.35;' : ''}
+                ${isSelected ? 'background: rgba(80, 130, 170, 0.2);' : ''}
+                cursor: default;
+            `;
+            rowEl.dataset.rowIdx = i;
+
+            rowEl.addEventListener('click', (e) => {
+                if (e.target.tagName === 'INPUT' || e.target.isContentEditable) return;
+                this._handleRowClick(i, e);
+            });
+
+            for (const col of this._columns) {
+                const cell = document.createElement('div');
+                cell.style.cssText = `
+                    width: ${colW}px; min-width: ${colW}px;
+                    padding: 0 6px;
+                    display: flex; align-items: center;
+                    color: #ccd;
+                    font-size: 12px;
+                    border-right: 1px solid #111122;
+                    overflow: hidden;
+                    white-space: nowrap;
+                    text-overflow: ellipsis;
+                `;
+
+                const val = row[col.key];
+                cell.textContent = val != null ? String(val) : '';
+                cell.contentEditable = col.key !== 'id';
+                cell.spellcheck = false;
+                if (col.key !== 'id') {
+                    cell.style.cursor = 'text';
+                    cell.addEventListener('blur', () => {
+                        this._onCellEdit(row, col.key, cell.textContent.trim());
+                    });
+                    cell.addEventListener('keydown', (e) => {
+                        if (e.key === 'Enter') { e.preventDefault(); cell.blur(); }
+                        if (e.key === 'Tab') {
+                            e.preventDefault();
+                            const next = e.shiftKey ? cell.previousElementSibling : cell.nextElementSibling;
+                            if (next?.isContentEditable) { cell.blur(); next.focus(); }
+                        }
+                    });
+                }
+
+                rowEl.appendChild(cell);
+            }
+            this._rowsContainer.appendChild(rowEl);
+        }
+
+        this._statusBar.textContent = `Showing rows ${start + 1}\u2013${end} of ${this._rows.length.toLocaleString()}`;
+    }
+
+    // ========================================================================
+    // Threshold (grey out-of-range rows)
+    // ========================================================================
+
+    _isOutOfThreshold(row) {
+        if (!this._threshold) return false;
+        const { min, max, key, vr } = this._threshold;
+        const val = row[key];
+        if (val == null || val === '') return false;
+        // Normalize value back to 0-1
+        const norm = (val - vr.min) / (vr.max - vr.min);
+        return norm < min || norm > max;
+    }
+
+    // ========================================================================
+    // Row selection
+    // ========================================================================
+
+    _handleRowClick(idx, e) {
+        if (e.shiftKey && this._lastClickedRow != null) {
+            const from = Math.min(this._lastClickedRow, idx);
+            const to = Math.max(this._lastClickedRow, idx);
+            for (let i = from; i <= to; i++) this._selectedRows.add(i);
+        } else if (e.ctrlKey || e.metaKey) {
+            if (this._selectedRows.has(idx)) this._selectedRows.delete(idx);
+            else this._selectedRows.add(idx);
+        } else {
+            this._selectedRows.clear();
+            this._selectedRows.add(idx);
+        }
+        this._lastClickedRow = idx;
+        this._renderVisibleRows();
+    }
+
+    // ========================================================================
+    // Cell editing → 3D update
+    // ========================================================================
+
+    _onCellEdit(row, key, newValue) {
+        const parsed = isNaN(+newValue) ? newValue : +newValue;
+        if (row[key] === parsed) return;
+        row[key] = parsed;
+
+        // Update 3D view for volume data
+        const pm = this.APP.projectManager;
+        const ds = pm?.activeDatasetId ? pm.getDataset(pm.activeDatasetId) : null;
+        if (!ds) return;
+
+        if (ds.dataSpec === DataSpec.VOLUMETRIC_3D && key === 'value') {
+            const volTex = this.APP.volumeRenderer?.volumeTexture;
+            if (!volTex?.image?.data) return;
+            const vr = ds.dataMetadata?.valueRange || { min: -400, max: 400 };
+            const norm = (parsed - vr.min) / (vr.max - vr.min);
+            const W = volTex.image.width;
+            const H = volTex.image.height;
+            volTex.image.data[row.id] = Math.max(0, Math.min(1, norm));
+            volTex.needsUpdate = true;
+            if (this.APP.requestRender) this.APP.requestRender(2);
+        }
+    }
+
+    // ========================================================================
+    // Export
+    // ========================================================================
+
+    _getExportData() {
+        const cols = this._columns.filter(c => this._checkedCols.has(c.key));
+        const rowIndices = this._selectedRows.size > 0
+            ? [...this._selectedRows].sort((a, b) => a - b)
+            : this._rows.map((_, i) => i);
+        const rows = rowIndices.map(i => this._rows[i]).filter(Boolean);
+        return { cols, rows };
+    }
+
+    _export(format) {
+        const { cols, rows } = this._getExportData();
+        if (!cols.length || !rows.length) return;
+
+        const dsName = this._titleEl.textContent.replace('Raw Data', '').replace(/\s*\u2014\s*/, '').trim() || 'data';
+        const safeFilename = dsName.replace(/[^a-zA-Z0-9_-]/g, '_');
+
+        if (format === 'csv') {
+            this._exportCSV(cols, rows, safeFilename);
+        } else {
+            this._exportXLSX(cols, rows, safeFilename, format);
+        }
+    }
+
+    _exportCSV(cols, rows, filename) {
+        const header = cols.map(c => `"${c.label}"`).join(',');
+        const lines = rows.map(r =>
+            cols.map(c => {
+                const v = r[c.key];
+                return v != null ? `"${String(v).replace(/"/g, '""')}"` : '""';
+            }).join(',')
+        );
+        const csv = header + '\n' + lines.join('\n');
+        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+        this._downloadBlob(blob, `${filename}.csv`);
+    }
+
+    async _exportXLSX(cols, rows, filename, format) {
+        try {
+            const XLSX = await import('xlsx');
+            const aoaData = [cols.map(c => c.label)];
+            for (const r of rows) {
+                aoaData.push(cols.map(c => r[c.key] ?? ''));
+            }
+            const ws = XLSX.utils.aoa_to_sheet(aoaData);
+            const wb = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(wb, ws, 'Data');
+            const ext = format === 'xls' ? 'xls' : 'xlsx';
+            const bookType = format === 'xls' ? 'biff8' : 'xlsx';
+            XLSX.writeFile(wb, `${filename}.${ext}`, { bookType });
+        } catch (err) {
+            log.error('Export failed:', err);
+            this._statusBar.textContent = `Export failed: ${err.message}`;
+        }
+    }
+
+    _downloadBlob(blob, filename) {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        a.click();
+        URL.revokeObjectURL(url);
+    }
+
+    // ========================================================================
+    // Public API
+    // ========================================================================
+
+    show() {
+        this.panel.style.display = 'flex';
+        this.visible = true;
+        this._refresh();
+    }
+
+    hide() {
+        this.panel.style.display = 'none';
+        this.visible = false;
+    }
+
+    toggle() {
+        if (this.visible) this.hide();
+        else this.show();
+    }
+}
