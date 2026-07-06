@@ -280,7 +280,7 @@ export class RawDataPanel {
         this.dockWidth = 700;
         this.dockHeight = 500;
         this.minWidth = 400;
-        this.minHeight = 250;
+        this.minHeight = 150;
 
         log.info('RawDataPanel created');
     }
@@ -367,7 +367,7 @@ export class RawDataPanel {
 
         // Table area (column header + virtual scroll body)
         const tableArea = document.createElement('div');
-        tableArea.style.cssText = 'flex: 1; display: flex; flex-direction: column; overflow: hidden;';
+        tableArea.style.cssText = 'flex: 1; display: flex; flex-direction: column; overflow: hidden; min-height: 0;';
 
         // Column header row
         this._colHeaderRow = document.createElement('div');
@@ -382,7 +382,7 @@ export class RawDataPanel {
 
         // Scroll container
         this._scrollContainer = document.createElement('div');
-        this._scrollContainer.style.cssText = 'flex: 1; overflow-y: auto; position: relative;';
+        this._scrollContainer.style.cssText = 'flex: 1; overflow-y: auto; position: relative; min-height: 0;';
         this._scrollContainer.addEventListener('scroll', () => this._onScroll());
 
         // Inner spacer (gives full-height scrollbar)
