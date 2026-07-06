@@ -1618,23 +1618,74 @@ export class VolumeRenderer extends BaseRenderer {
 
             const float PI = 3.14159265359;
 
-            // Earthquake flash — white pulse at epicentre (matches planar shader)
+            // PREM P-wave velocity (same as planar shader)
+            float premVelocity(float f) {
+                float base = 8.1 + f * 5.6;
+                float moho = mix(6.8, base, smoothstep(0.0, 0.03, f));
+                return moho + smoothstep(0.18, 0.25, f) * 0.5;
+            }
+
+            // Earthquake flash — expanding P-wave shell (full planar shader version)
             vec4 quakeFlash(vec3 coord) {
                 if (quakeCount <= 0) return vec4(0.0);
-                float maxR = quakeRadius * (quakeMode > 0 ? 2.5 : 1.0);
                 vec3 texSz = vec3(textureSize(map, 0));
+                float maxR = quakeRadius * (quakeMode > 0 ? 2.5 : 1.0);
+                float intensityAcc = 0.0;
                 for (int i = 0; i < quakeCount; i++) {
                     vec4 q = texelFetch(quakeMap, ivec2(i, 0), 0);
                     vec3 dv = (coord - q.xyz) * texSz;
-                    float dist = length(dv);
-                    float r = maxR * texSz.x;
-                    if (dist < r) {
-                        float t = dist / r;
-                        float alpha = (1.0 - t) * q.w;
-                        return vec4(1.0, 1.0, 1.0, alpha);
+                    vec3 adv = abs(dv);
+                    if (adv.x > maxR || adv.y > maxR || adv.z > maxR) continue;
+                    float mag = floor(q.w);
+                    float freshness = clamp(fract(q.w) * 10.0, 0.0, 1.0);
+                    if (freshness < 0.01) continue;
+                    float shellR = (1.0 - freshness) * quakeRadius;
+                    if (shellR < 0.3) continue;
+                    float dist;
+                    float thickMult = 1.0;
+                    if (quakeMode == 0) {
+                        dist = length(dv);
+                    } else {
+                        float vQ = premVelocity(q.z);
+                        float vMid = premVelocity((q.z + coord.z) * 0.5);
+                        float depthStretch = vMid / vQ;
+                        float effRxy = 1.0;
+                        float effRz = depthStretch;
+                        thickMult = sqrt(depthStretch);
+                        if (quakeMode == 2) {
+                            vec3 mid = clamp((q.xyz + coord) * 0.5, 0.002, 0.998);
+                            float volVal = texture(map, mid).r;
+                            float latFactor = 1.0 + (0.5 - volVal) * quakeLatExag;
+                            effRxy *= clamp(latFactor, 0.3, 3.0);
+                        }
+                        vec3 nDv = vec3(dv.x / effRxy, dv.y / effRxy, dv.z / effRz);
+                        dist = length(nDv);
                     }
+                    float halfThick = max(shellR * 0.14, 0.6) * thickMult;
+                    float envelope = exp(-pow((dist - shellR) / halfThick, 2.0));
+                    if (envelope < 0.01) continue;
+                    float wavePhase = (dist - shellR) / halfThick * 4.0 * PI;
+                    float waves = 0.55 + 0.45 * cos(wavePhase);
+                    float ring = envelope * waves;
+                    float edge = min(
+                        min(coord.x, 1.0 - coord.x),
+                        min(min(coord.y, 1.0 - coord.y), min(coord.z, 1.0 - coord.z))
+                    ) * 6.0;
+                    edge = clamp(edge, 0.0, 1.0);
+                    float fade, magScale;
+                    if (quakeStrict == 0) {
+                        fade = smoothstep(0.0, 0.67, freshness);
+                        magScale = max((mag - 3.0) / 6.0, 0.4);
+                    } else {
+                        float spreading = 1.0 / (1.0 + shellR * 0.12);
+                        fade = smoothstep(0.0, 0.5, freshness) * spreading;
+                        magScale = (mag - 3.0) / 6.0;
+                    }
+                    float intensity = ring * fade * edge * magScale;
+                    intensityAcc += intensity;
                 }
-                return vec4(0.0);
+                float totalI = clamp(intensityAcc, 0.0, 1.0);
+                return vec4(vec3(1.0), totalI);
             }
 
             // Earthquake ripple: radial sinusoidal displacement, 3-voxel diameter
