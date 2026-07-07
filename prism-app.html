@@ -3298,6 +3298,7 @@
                 _hideVoxelTooltip();
                 _lastHoverVoxel = null;
                 _clearStatusGeo();
+                _hideDemDisc();
                 APP.rawDataPanel?.clearHighlight();
             });
             // Track mousedown for click-vs-drag detection
@@ -3358,6 +3359,93 @@
         }
         function _clearStatusGeo() {
             _statusGeo.style.display = 'none';
+        }
+
+        // =================================================================
+        // DEM hover — disc gizmo + Raw Data + status bar geo
+        // =================================================================
+        const _demRaycaster = new THREE.Raycaster();
+        const _demNdc = new THREE.Vector2();
+        let _demDiscMesh = null;
+
+        function _ensureDemDisc() {
+            if (_demDiscMesh) return _demDiscMesh;
+            const geom = new THREE.CircleGeometry(0.008, 32);
+            const mat = new THREE.MeshBasicMaterial({
+                color: 0x44ccff, transparent: true, opacity: 0.6,
+                side: THREE.DoubleSide, depthTest: false, depthWrite: false,
+            });
+            _demDiscMesh = new THREE.Mesh(geom, mat);
+            _demDiscMesh.renderOrder = 9999;
+            _demDiscMesh.visible = false;
+            APP.scene.add(_demDiscMesh);
+            return _demDiscMesh;
+        }
+
+        {
+            const canvas = document.getElementById('canvas-container');
+            canvas.addEventListener('mousemove', (e) => {
+                // Only when a DEM dataset is active
+                const pm = APP.projectManager;
+                const dsId = pm?.activeDatasetId;
+                const ds = dsId ? pm.getDataset(dsId) : null;
+                if (!ds || ds.dataSpec !== 'dem_tiled') return;
+
+                const dem = dsId === pm.gebcoDatasetId
+                    ? APP.demRendererGEBCO : APP.demRendererVGG;
+                if (!dem) return;
+                const demMesh = APP.currentProjection === 'spherical'
+                    ? dem.sphereMesh : dem.planeMesh;
+                if (!demMesh?.visible) { _hideDemDisc(); return; }
+
+                const rect = APP.renderer.domElement.getBoundingClientRect();
+                _demNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+                _demNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+                _demRaycaster.setFromCamera(_demNdc, APP.camera);
+                const hits = _demRaycaster.intersectObject(demMesh, false);
+                if (!hits.length || !hits[0].uv) { _hideDemDisc(); return; }
+
+                const hit = hits[0];
+                const uv = hit.uv;
+                const size = dem.currentAssembledSize;
+                if (!size) { _hideDemDisc(); return; }
+
+                const col = Math.max(0, Math.min(size - 1, Math.floor(uv.x * size)));
+                const row = Math.max(0, Math.min(size - 1, Math.floor((1 - uv.y) * size)));
+
+                // Status bar geo
+                const bounds = dem.settings?.bounds || { west: -180, east: 180, south: -90, north: 90 };
+                const lon = bounds.west + (col / (size - 1)) * (bounds.east - bounds.west);
+                const lat = bounds.north - (row / (size - 1)) * (bounds.north - bounds.south);
+                const elev = dem.currentAssembledData?.[row * size + col];
+                _statusLat.textContent = lat.toFixed(2) + '\u00b0';
+                _statusLon.textContent = lon.toFixed(2) + '\u00b0';
+                _statusDepth.textContent = (isNaN(elev) ? '--' : elev.toFixed(1) + ' m');
+                _statusGeo.style.display = '';
+
+                // Raw Data panel highlight
+                APP.rawDataPanel?.highlightDEM(col, row, size);
+
+                // Disc gizmo at hit point, oriented to face normal
+                const disc = _ensureDemDisc();
+                disc.position.copy(hit.point);
+                if (hit.face) {
+                    const normal = hit.face.normal.clone()
+                        .transformDirection(demMesh.matrixWorld).normalize();
+                    disc.quaternion.setFromUnitVectors(
+                        new THREE.Vector3(0, 0, 1), normal
+                    );
+                }
+                // Scale disc relative to camera distance
+                const camDist = APP.camera.position.distanceTo(hit.point);
+                const s = camDist * 0.03;
+                disc.scale.set(s, s, s);
+                disc.visible = true;
+            });
+        }
+
+        function _hideDemDisc() {
+            if (_demDiscMesh) _demDiscMesh.visible = false;
         }
 
         // Voxel data tooltip (driven by "Show Data details" checkbox)

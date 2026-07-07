@@ -72,11 +72,24 @@ function _extractVolumeData(APP) {
     return { columns, rows, threshold: { min: rangeMin, max: rangeMax, key: 'value', vr } };
 }
 
+function _getActiveDEM(APP) {
+    const pm = APP.projectManager;
+    const id = pm?.activeDatasetId;
+    if (id === pm?.gebcoDatasetId) return APP.demRendererGEBCO;
+    if (id === pm?.vggDatasetId) return APP.demRendererVGG;
+    // Fallback: any DEM renderer with data
+    if (APP.demRendererGEBCO?.currentAssembledData) return APP.demRendererGEBCO;
+    if (APP.demRendererVGG?.currentAssembledData) return APP.demRendererVGG;
+    return null;
+}
+
 function _extractDEMData(APP) {
-    const dem = APP.demTileRenderer?.currentAssembledData;
-    if (!dem?.data) return null;
-    const { data, width, height } = dem;
-    const bounds = dem.bounds || { west: -180, east: 180, south: -90, north: 90 };
+    const dem = _getActiveDEM(APP);
+    if (!dem) return null;
+    const data = dem.currentAssembledData;
+    const size = dem.currentAssembledSize;
+    if (!data || !size) return null;
+    const bounds = dem.settings?.bounds || { west: -180, east: 180, south: -90, north: 90 };
     const lonRange = bounds.east - bounds.west;
     const latRange = bounds.north - bounds.south;
 
@@ -89,16 +102,16 @@ function _extractDEMData(APP) {
 
     const rows = [];
     let id = 0;
-    for (let y = 0; y < height; y++) {
-        const lat = bounds.north - (y / (height - 1)) * latRange;
-        for (let x = 0; x < width; x++) {
-            const lon = bounds.west + (x / (width - 1)) * lonRange;
-            const val = data[y * width + x];
+    for (let y = 0; y < size; y++) {
+        const lat = bounds.north - (y / (size - 1)) * latRange;
+        for (let x = 0; x < size; x++) {
+            const lon = bounds.west + (x / (size - 1)) * lonRange;
+            const val = data[y * size + x];
             if (isNaN(val)) continue;
-            rows.push({ id: id++, lat: +lat.toFixed(4), lon: +lon.toFixed(4), depth: +val.toFixed(1) });
+            rows.push({ id: id++, _gridIdx: y * size + x, lat: +lat.toFixed(4), lon: +lon.toFixed(4), depth: +val.toFixed(1) });
         }
     }
-    return { columns, rows, threshold: null };
+    return { columns, rows, threshold: null, _demSize: size };
 }
 
 function _extractGeoTectonicData(APP) {
@@ -446,6 +459,15 @@ export class RawDataPanel {
         this._sortKey = null;
         this._sortDir = 0;
         this._selectedRows.clear();
+
+        // Build grid-index → row-index map for DEM hover lookup
+        this._gridToRow = null;
+        if (result._demSize) {
+            this._gridToRow = new Map();
+            for (let i = 0; i < this._rows.length; i++) {
+                if (this._rows[i]._gridIdx != null) this._gridToRow.set(this._rows[i]._gridIdx, i);
+            }
+        }
 
         // Default: all columns checked
         this._checkedCols = new Set(this._columns.map(c => c.key));
@@ -863,6 +885,27 @@ export class RawDataPanel {
         this._hoverRow = rowIdx;
 
         // Scroll so the row is centered in the viewport
+        const containerH = this._scrollContainer.clientHeight;
+        const targetTop = rowIdx * this._rowHeight - containerH / 2 + this._rowHeight / 2;
+        this._scrollContainer.scrollTop = Math.max(0, targetTop);
+        this._onScroll();
+        this._renderVisibleRows();
+    }
+
+    /**
+     * Scroll to and highlight the row corresponding to a DEM grid cell.
+     * @param {number} col - grid column (x)
+     * @param {number} row - grid row (y)
+     * @param {number} size - grid side length
+     */
+    highlightDEM(col, row, size) {
+        if (!this.visible || !this._rows.length) return;
+        const gridIdx = row * size + col;
+        const rowIdx = this._gridToRow?.get(gridIdx);
+        if (rowIdx == null) return;
+        if (rowIdx === this._hoverRow) return;
+
+        this._hoverRow = rowIdx;
         const containerH = this._scrollContainer.clientHeight;
         const targetTop = rowIdx * this._rowHeight - containerH / 2 + this._rowHeight / 2;
         this._scrollContainer.scrollTop = Math.max(0, targetTop);
