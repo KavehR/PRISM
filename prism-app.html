@@ -3402,22 +3402,26 @@
                 _demNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
                 _demNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
                 _demRaycaster.setFromCamera(_demNdc, APP.camera);
-                const hits = _demRaycaster.intersectObject(demMesh, false);
-                if (!hits.length || !hits[0].uv) { _hideDemDisc(); return; }
+                const hits = _demRaycaster.intersectObjects(
+                    demMesh.isGroup ? demMesh.children : [demMesh], false
+                );
+                if (!hits.length) { _hideDemDisc(); return; }
 
                 const hit = hits[0];
                 const uv = hit.uv;
-                const size = dem.currentAssembledSize;
-                if (!size) { _hideDemDisc(); return; }
 
-                const col = Math.max(0, Math.min(size - 1, Math.floor(uv.x * size)));
-                const row = Math.max(0, Math.min(size - 1, Math.floor((1 - uv.y) * size)));
-
-                // Geo coords from viewport source region (same pipeline as volume)
+                // Compute geo coords from hit UV via mosaic → viewport pipeline
                 const vm = APP.viewportManager;
                 const sr = vm?.sourceRegion;
-                let lon = 0, lat = 0;
-                if (sr && APP.xToLon) {
+                let lon = 0, lat = 0, elev = NaN;
+                if (uv && dem.sampleAtMosaic && dem.planeMaterial?.uniforms?.mosaicOrigin) {
+                    const mu = dem.planeMaterial.uniforms;
+                    const ps = mu.planeSize.value;
+                    const mx = mu.mosaicOrigin.value.x + uv.x * ps;
+                    const my = mu.mosaicOrigin.value.y + (1.0 - uv.y) * ps;
+                    elev = dem.sampleAtMosaic(mx, my);
+                }
+                if (sr && APP.xToLon && uv) {
                     const lonMin = APP.xToLon(sr.offsetX);
                     const lonMax = APP.xToLon(sr.offsetX + sr.sizeX - 1);
                     const latMax = APP.yToLat(sr.offsetY);
@@ -3425,14 +3429,10 @@
                     lon = lonMin + uv.x * (lonMax - lonMin);
                     lat = latMax - (1 - uv.y) * (latMax - latMin);
                 }
-                const elev = dem.currentAssembledData?.[row * size + col];
                 _statusLat.textContent = lat.toFixed(2) + '\u00b0';
                 _statusLon.textContent = lon.toFixed(2) + '\u00b0';
                 _statusDepth.textContent = (isNaN(elev) ? '--' : elev.toFixed(1) + ' m');
                 _statusGeo.style.display = '';
-
-                // Raw Data panel highlight
-                APP.rawDataPanel?.highlightDEM(col, row, size);
 
                 // Disc gizmo at hit point, oriented to face normal
                 const disc = _ensureDemDisc();

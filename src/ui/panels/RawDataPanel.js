@@ -77,19 +77,17 @@ function _getActiveDEM(APP) {
     const id = pm?.activeDatasetId;
     if (id === pm?.gebcoDatasetId) return APP.demRendererGEBCO;
     if (id === pm?.vggDatasetId) return APP.demRendererVGG;
-    // Fallback: any DEM renderer with data
-    if (APP.demRendererGEBCO?.currentAssembledData) return APP.demRendererGEBCO;
-    if (APP.demRendererVGG?.currentAssembledData) return APP.demRendererVGG;
+    // Fallback: any available DEM renderer
+    if (APP.demRendererGEBCO) return APP.demRendererGEBCO;
+    if (APP.demRendererVGG) return APP.demRendererVGG;
     return null;
 }
 
 function _extractDEMData(APP) {
     const dem = _getActiveDEM(APP);
     if (!dem) return null;
-    const data = dem.currentAssembledData;
-    const size = dem.currentAssembledSize;
-    if (!data || !size) return null;
-    // Geo bounds from viewport source region (same pipeline as volume)
+
+    // Geo bounds from viewport source region
     const vm = APP.viewportManager;
     const sr = vm?.sourceRegion;
     let bounds;
@@ -113,18 +111,50 @@ function _extractDEMData(APP) {
         { key: 'depth', label: 'Depth (m)' },
     ];
 
-    const rows = [];
-    let id = 0;
-    for (let y = 0; y < size; y++) {
-        const lat = bounds.north - (y / (size - 1)) * latRange;
-        for (let x = 0; x < size; x++) {
-            const lon = bounds.west + (x / (size - 1)) * lonRange;
-            const val = data[y * size + x];
-            if (isNaN(val)) continue;
-            rows.push({ id: id++, _gridIdx: y * size + x, lat: +lat.toFixed(4), lon: +lon.toFixed(4), depth: +val.toFixed(1) });
+    // CPU-assembled path (currentAssembledData)
+    const cpuData = dem.currentAssembledData;
+    const cpuSize = dem.currentAssembledSize;
+    if (cpuData && cpuSize) {
+        const rows = [];
+        let id = 0;
+        for (let y = 0; y < cpuSize; y++) {
+            const lat = bounds.north - (y / (cpuSize - 1)) * latRange;
+            for (let x = 0; x < cpuSize; x++) {
+                const lon = bounds.west + (x / (cpuSize - 1)) * lonRange;
+                const val = cpuData[y * cpuSize + x];
+                if (isNaN(val)) continue;
+                rows.push({ id: id++, _gridIdx: y * cpuSize + x, lat: +lat.toFixed(4), lon: +lon.toFixed(4), depth: +val.toFixed(1) });
+            }
         }
+        return { columns, rows, threshold: null, _demSize: cpuSize };
     }
-    return { columns, rows, threshold: null, _demSize: size };
+
+    // GPU atlas path — sample a grid via sampleAtMosaic
+    if (dem.sampleAtMosaic && dem.planeMaterial?.uniforms?.mosaicOrigin) {
+        const mu = dem.planeMaterial.uniforms;
+        const ps = mu.planeSize.value;
+        const ox = mu.mosaicOrigin.value.x;
+        const oy = mu.mosaicOrigin.value.y;
+        const GRID = 256; // sample 256×256 grid
+        const rows = [];
+        let id = 0;
+        for (let y = 0; y < GRID; y++) {
+            const v = y / (GRID - 1);
+            const lat = bounds.north - v * latRange;
+            const my = oy + (1.0 - v) * ps; // flip Y: UV v=0 is south on DEM
+            for (let x = 0; x < GRID; x++) {
+                const u = x / (GRID - 1);
+                const lon = bounds.west + u * lonRange;
+                const mx = ox + u * ps;
+                const val = dem.sampleAtMosaic(mx, my);
+                if (val == null || isNaN(val)) continue;
+                rows.push({ id: id++, _gridIdx: y * GRID + x, lat: +lat.toFixed(4), lon: +lon.toFixed(4), depth: +val.toFixed(1) });
+            }
+        }
+        return { columns, rows, threshold: null, _demSize: GRID };
+    }
+
+    return null;
 }
 
 function _extractGeoTectonicData(APP) {
