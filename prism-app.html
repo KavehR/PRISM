@@ -1057,6 +1057,13 @@
                         if (projectManager.volumeDatasetId) return;
                         const cfg = APP._autoloadCfg || {};
                         await autoLoadTestData(cfg.volume?.path);
+                        // Restore GEBCO visibility (cleared by newProject/onClearScene)
+                        if (APP.demRendererGEBCO) {
+                            APP.demRendererGEBCO.setVisible(true);
+                            if (APP.currentProjection !== 'spherical') {
+                                APP.demRendererGEBCO.renderTiles();
+                            }
+                        }
                     },
                     usgsEarthquakes: async () => {
                         if (APP._usgsEarthquakesLoaded) return;
