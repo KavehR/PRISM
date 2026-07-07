@@ -969,6 +969,7 @@ export class AppInitializer {
                 APP.demRendererGEBCO._datasetVisible = visible;
                 if (!visible) {
                     if (APP.demRendererGEBCO.planeMesh) APP.demRendererGEBCO.planeMesh.visible = false;
+                    if (APP.demRendererGEBCO.sphereMesh) APP.demRendererGEBCO.sphereMesh.visible = false;
                 } else if (APP.demRendererGEBCO._renderedOffset) {
                     APP.demRendererGEBCO.setVisible(visible);
                     APP.demRendererGEBCO.renderTiles();

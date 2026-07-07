@@ -3283,6 +3283,13 @@ export class DEMTileRenderer extends BaseRenderer {
      *   renders, no position oscillation. Tiles refresh once on settle.
      */
     renderTiles() {
+        // Spherical mode uses _loadGlobeTiles() → _renderTilesInternal() directly.
+        // Letting planar renderTiles() run in spherical mode causes OOM:
+        // _computeOptimalSnapshotSize() returns globe size (4096) while planeSize
+        // is the planar default (2048), triggering _updateSnapshotResolution →
+        // _createPlaneGeometry at 4096² which exhausts memory.
+        if (this.projection === 'spherical') return;
+
         const now = performance.now();
         const isBurst = now - this._lastRenderRequest < 100;
         this._lastRenderRequest = now;

@@ -175,6 +175,11 @@ export class LayerSync {
     ) {
         if (!dem?.planeMesh || !dem.metadata) return;
 
+        // Spherical mode: globe tiles are self-contained (_loadGlobeTiles).
+        // Planar sync (centerOnLatLon, renderTiles, mesh scale) is irrelevant
+        // and can corrupt shared state during async globe tile loading.
+        if (dem.projection === 'spherical') return;
+
         // Auto-adjust zoom — highest zoom whose planeSize covers the
         // viewport.  Manual override is honored directly — planeSize scales
         // to cover the viewport at the requested zoom (up to GPU limits).
