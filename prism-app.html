@@ -4187,7 +4187,7 @@
             });
 
             // View folder (camera presets)
-            const viewFolder = APP.controlPanel.addFolder('View', true);
+            const viewFolder = APP.controlPanel.addFolder('View');
             viewFolder.addDropdown('Camera', ['persp', 'top', 'bottom', 'front', 'rear', 'left', 'right'], 'persp', (value) => {
                 switchCameraView(value);
             });
@@ -4208,7 +4208,7 @@
             });
 
             // Projection folder
-            const projFolder = APP.controlPanel.addFolder('Projection', true);
+            const projFolder = APP.controlPanel.addFolder('Projection');
             projFolder.addDropdown('Projection', ['Planar', 'Spherical'], 'Planar', (value) => {
                 const mode = value.toLowerCase();
                 const previousProjection = APP.currentProjection;
@@ -4484,7 +4484,7 @@
             // Elevation folder (global) — unified vertical exaggeration for
             // ALL datasets including deep-Earth volumes like UU-P07.
             // Lasso folder
-            const lassoFolder = APP.controlPanel.addFolder('Lasso Tool', true);
+            const lassoFolder = APP.controlPanel.addFolder('Lasso Tool');
             lassoFolder.addDropdown('Mode', ['Polygonal', 'Freehand'], 'Polygonal', (value) => {
                 if (APP.lassoTool) {
                     const mode = value.toLowerCase();
