@@ -348,7 +348,7 @@ export class ControlPanel {
      * @param {boolean} [open=true] - Initially open
      * @returns {ControlFolder}
      */
-    addFolder(title, open = true) {
+    addFolder(title, open = false) {
         const folder = new ControlFolder(this, title, open);
         this.contentElement.appendChild(folder.element);
         this.folders.set(title, folder);
@@ -362,7 +362,7 @@ export class ControlPanel {
      * @param {boolean} [open=true] - Initially open
      * @returns {ControlFolder}
      */
-    addDatasetFolder(title, open = true) {
+    addDatasetFolder(title, open = false) {
         const folder = new ControlFolder(this, title, open);
         this.datasetContentElement.appendChild(folder.element);
         this.folders.set(title, folder);
