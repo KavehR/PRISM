@@ -3396,6 +3396,9 @@
             return _demDiscMesh;
         }
 
+        // Pre-allocated plane for Y=0 ray intersection (avoids raycasting 4M triangles)
+        const _demPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+        const _demHitPt = new THREE.Vector3();
         {
             const canvas = document.getElementById('canvas-container');
             canvas.addEventListener('mousemove', (e) => {
@@ -3416,74 +3419,68 @@
                 _demNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
                 _demNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
                 _demRaycaster.setFromCamera(_demNdc, APP.camera);
-                const hits = _demRaycaster.intersectObjects(
-                    demMesh.isGroup ? demMesh.children : [demMesh], false
-                );
-                if (!hits.length) { _hideDemDisc(); return; }
 
-                const hit = hits[0];
-                const uv = hit.uv;
+                // O(1) ray–plane intersection at Y=0 instead of raycasting 4M triangles
+                const ray = _demRaycaster.ray;
+                if (Math.abs(ray.direction.y) < 1e-8) { _hideDemDisc(); return; }
+                const t = -ray.origin.y / ray.direction.y;
+                if (t < 0) { _hideDemDisc(); return; }
+                _demHitPt.copy(ray.direction).multiplyScalar(t).add(ray.origin);
+                const worldX = _demHitPt.x, worldZ = _demHitPt.z;
 
-                // Compute geo coords from hit UV via mosaic → viewport pipeline
+                // World coords → UV via mesh transform
+                const mu = dem.planeMaterial.uniforms;
+                const ps = mu.planeSize.value;
+                const sc = demMesh.scale?.x || dem.coordinateScale;
+                const u = (worldX / sc + ps / 2) / ps;
+                const v = (-worldZ / sc + ps / 2) / ps;
+                if (u < 0 || u > 1 || v < 0 || v > 1) { _hideDemDisc(); return; }
+
+                // Sample elevation
+                const ox = mu.mosaicOrigin.value.x;
+                const oy = mu.mosaicOrigin.value.y;
+                const elev = dem.sampleAtMosaic(ox + u * ps, oy + (1 - v) * ps);
+                if (elev == null || isNaN(elev)) { _hideDemDisc(); return; }
+
+                // Geo coords from viewport source region
                 const vm = APP.viewportManager;
                 const sr = vm?.sourceRegion;
-                let lon = 0, lat = 0, elev = NaN;
-                if (uv && dem.sampleAtMosaic && dem.planeMaterial?.uniforms?.mosaicOrigin) {
-                    const mu = dem.planeMaterial.uniforms;
-                    const ps = mu.planeSize.value;
-                    const mx = mu.mosaicOrigin.value.x + uv.x * ps;
-                    const my = mu.mosaicOrigin.value.y + (1.0 - uv.y) * ps;
-                    elev = dem.sampleAtMosaic(mx, my);
-                }
-                if (sr && APP.xToLon && uv) {
+                let lon = 0, lat = 0;
+                if (sr && APP.xToLon) {
                     const lonMin = APP.xToLon(sr.offsetX);
                     const lonMax = APP.xToLon(sr.offsetX + sr.sizeX - 1);
                     const latMax = APP.yToLat(sr.offsetY);
                     const latMin = APP.yToLat(sr.offsetY + sr.sizeY - 1);
-                    lon = lonMin + uv.x * (lonMax - lonMin);
-                    lat = latMax - (1 - uv.y) * (latMax - latMin);
+                    lon = lonMin + u * (lonMax - lonMin);
+                    lat = latMax - (1 - v) * (latMax - latMin);
                 }
                 _statusLat.textContent = lat.toFixed(2) + '\u00b0';
                 _statusLon.textContent = lon.toFixed(2) + '\u00b0';
-                _statusDepth.textContent = (isNaN(elev) ? '--' : elev.toFixed(1) + ' m');
+                _statusDepth.textContent = elev.toFixed(1) + ' m';
                 _statusGeo.style.display = '';
 
                 // Raw Data panel highlight (matches the 256×256 grid in _extractDEMData)
-                if (uv) {
-                    const GRID = 256;
-                    const demCol = Math.max(0, Math.min(GRID - 1, Math.floor(uv.x * GRID)));
-                    const demRow = Math.max(0, Math.min(GRID - 1, Math.floor((1 - uv.y) * GRID)));
-                    APP.rawDataPanel?.highlightDEM(demCol, demRow, GRID);
-                }
+                const GRID = 256;
+                const demCol = Math.max(0, Math.min(GRID - 1, Math.floor(u * GRID)));
+                const demRow = Math.max(0, Math.min(GRID - 1, Math.floor((1 - v) * GRID)));
+                APP.rawDataPanel?.highlightDEM(demCol, demRow, GRID);
 
-                // Disc gizmo at hit point, oriented to displaced surface normal
+                // Disc gizmo at displaced surface point
+                const ry = dem.settings.rescaleY;
                 const disc = _ensureDemDisc();
-                disc.position.copy(hit.point);
-                if (hit.face && hit.object.geometry && uv && dem.sampleAtMosaic) {
-                    const geo = hit.object.geometry;
-                    const posA = geo.attributes.position;
-                    const uvA = geo.attributes.uv;
-                    const mu = dem.planeMaterial.uniforms;
-                    const ps = mu.planeSize.value;
-                    const ox = mu.mosaicOrigin.value.x;
-                    const oy = mu.mosaicOrigin.value.y;
-                    const ry = dem.settings.rescaleY;
-                    const { a, b, c } = hit.face;
-                    const wm = hit.object.matrixWorld;
-                    const verts = [a, b, c].map(idx => {
-                        const p = new THREE.Vector3().fromBufferAttribute(posA, idx);
-                        const eu = uvA.getX(idx), ev = uvA.getY(idx);
-                        const el = dem.sampleAtMosaic(ox + eu * ps, oy + (1 - ev) * ps);
-                        if (el != null && !isNaN(el)) p.z += el * ry;
-                        p.applyMatrix4(wm);
-                        return p;
-                    });
-                    const e1 = new THREE.Vector3().subVectors(verts[1], verts[0]);
-                    const e2 = new THREE.Vector3().subVectors(verts[2], verts[0]);
-                    const normal = new THREE.Vector3().crossVectors(e1, e2).normalize();
-                    disc.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), normal);
-                }
-                const camDist = APP.camera.position.distanceTo(hit.point);
+                disc.position.set(worldX, elev * ry, worldZ);
+
+                // Surface normal from elevation gradient (3-point central difference)
+                const eps = 0.002;
+                const eR = dem.sampleAtMosaic(ox + (u + eps) * ps, oy + (1 - v) * ps) || elev;
+                const eU = dem.sampleAtMosaic(ox + u * ps, oy + (1 - (v + eps)) * ps) || elev;
+                const hStep = eps * ps * sc; // world-space horizontal step
+                const dYdx = (eR - elev) * ry / hStep;
+                const dYdz = (eU - elev) * ry / hStep;
+                const normal = new THREE.Vector3(-dYdx, 1, -dYdz).normalize();
+                disc.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), normal);
+
+                const camDist = APP.camera.position.distanceTo(disc.position);
                 const s = camDist * 0.01;
                 disc.scale.set(s, s, s);
                 disc.visible = true;
