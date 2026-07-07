@@ -3368,6 +3368,7 @@
         const _demNdc = new THREE.Vector2();
         let _demDiscMesh = null;
 
+        let _demNormalLine = null;
         function _ensureDemDisc() {
             if (_demDiscMesh) return _demDiscMesh;
             const geom = new THREE.CircleGeometry(1.0, 32);
@@ -3379,6 +3380,19 @@
             _demDiscMesh.renderOrder = 9999;
             _demDiscMesh.visible = false;
             APP.scene.add(_demDiscMesh);
+
+            // Normal line — unit length along local +Z, scaled with disc
+            const lineGeom = new THREE.BufferGeometry().setFromPoints([
+                new THREE.Vector3(0, 0, 0),
+                new THREE.Vector3(0, 0, 1.5),
+            ]);
+            const lineMat = new THREE.LineBasicMaterial({
+                color: 0x44ccff, depthTest: false, depthWrite: false,
+            });
+            _demNormalLine = new THREE.Line(lineGeom, lineMat);
+            _demNormalLine.renderOrder = 10000;
+            _demDiscMesh.add(_demNormalLine); // child of disc — inherits transform + scale
+
             return _demDiscMesh;
         }
 
