@@ -2011,8 +2011,8 @@ export class VolumeRenderer extends BaseRenderer {
                     vec4 qfS = quakeFlash(vec3(x, y, z));
                     if (quakeStrict == 0) { if (qfS.a > 0.1) gradColor = vec3(1.0); }
                     else if (qfS.a > 0.01) gradColor = mix(gradColor, vec3(1.0), qfS.a * 0.7);
-                    float otpFade = inRange ? 1.0 : outThresholdOpacity;
-                    return vec4(gradColor, d * otpFade);
+                    // Alpha = d (positive = in-range, negative = out-of-threshold)
+                    return vec4(gradColor, inRange ? max(d, 0.001) : -max(d, 0.001));
                 }
                 return vec4(0.0);
             }
@@ -2138,8 +2138,9 @@ export class VolumeRenderer extends BaseRenderer {
 
                             if (shouldRender) {
                                 vec4 samp = sampleShell(pos);
-                                if (samp.a > 0.0) {
-                                    color = vec4(samp.rgb, opacity);
+                                if (samp.a != 0.0) {
+                                    float otpMult = samp.a > 0.0 ? 1.0 : outThresholdOpacity;
+                                    color = vec4(samp.rgb, opacity * otpMult);
                                     return;
                                 }
                             }
@@ -2164,8 +2165,9 @@ export class VolumeRenderer extends BaseRenderer {
 
                             if (shouldRender) {
                                 vec4 samp = sampleShell(pos);
-                                if (samp.a > 0.0) {
-                                    color = vec4(samp.rgb, opacity);
+                                if (samp.a != 0.0) {
+                                    float otpMult = samp.a > 0.0 ? 1.0 : outThresholdOpacity;
+                                    color = vec4(samp.rgb, opacity * otpMult);
                                     return;
                                 }
                             }
@@ -2197,10 +2199,11 @@ export class VolumeRenderer extends BaseRenderer {
 
                             if (shouldRender) {
                                 vec4 samp = sampleShell(pos);
-                                if (samp.a > 0.0) {
+                                if (samp.a != 0.0) {
                                     // Depth cueing: front samples stronger, back fades
+                                    float otpMult = samp.a > 0.0 ? 1.0 : outThresholdOpacity;
                                     float depthFade = 1.0 - (t - mipT0) / totalDistance * 0.5;
-                                    float alpha = 0.1 * depthFade;
+                                    float alpha = 0.1 * depthFade * otpMult;
                                     vec3 mipColor = samp.rgb;
 
                                     if (lightingIntensity > 0.0) {
@@ -2219,7 +2222,7 @@ export class VolumeRenderer extends BaseRenderer {
                                             sampleForNormal(tc + vec3(0,0,-h)) - sampleForNormal(tc + vec3(0,0,h))
                                         );
                                         float gradMag = length(grad);
-                                        alpha = 0.1 * (1.0 + gradMag * 20.0) * depthFade;
+                                        alpha = 0.1 * (1.0 + gradMag * 20.0) * depthFade * otpMult;
                                         alpha = min(alpha, 0.5);
                                         if (gradMag > 0.001) {
                                             vec3 N = grad / gradMag;
@@ -2269,10 +2272,11 @@ export class VolumeRenderer extends BaseRenderer {
 
                             if (shouldRender) {
                                 vec4 samp = sampleShell(pos);
-                                if (samp.a > 0.0) {
+                                if (samp.a != 0.0) {
                                     // Depth cueing: front samples stronger, back fades
+                                    float otpMult = samp.a > 0.0 ? 1.0 : outThresholdOpacity;
                                     float depthFade = 1.0 - (t - mipT0) / totalDistance * 0.5;
-                                    float alpha = 0.1 * depthFade;
+                                    float alpha = 0.1 * depthFade * otpMult;
                                     vec3 mipColor = samp.rgb;
 
                                     if (lightingIntensity > 0.0) {
@@ -2291,7 +2295,7 @@ export class VolumeRenderer extends BaseRenderer {
                                             sampleForNormal(tc + vec3(0,0,-h)) - sampleForNormal(tc + vec3(0,0,h))
                                         );
                                         float gradMag = length(grad);
-                                        alpha = 0.1 * (1.0 + gradMag * 20.0) * depthFade;
+                                        alpha = 0.1 * (1.0 + gradMag * 20.0) * depthFade * otpMult;
                                         alpha = min(alpha, 0.5);
                                         if (gradMag > 0.001) {
                                             vec3 N = grad / gradMag;
@@ -2345,11 +2349,13 @@ export class VolumeRenderer extends BaseRenderer {
                             }
                             if (shouldRender) {
                                 vec4 samp = sampleShell(pos);
-                                if (samp.a > 0.0) {
-                                    float excess = max(samp.a - maxVal, 0.0);
-                                    maxVal = max(maxVal, samp.a);
+                                if (samp.a != 0.0) {
+                                    float absD = abs(samp.a);
+                                    float otpMult = samp.a > 0.0 ? 1.0 : outThresholdOpacity;
+                                    float excess = max(absD - maxVal, 0.0);
+                                    maxVal = max(maxVal, absD);
                                     float depthFade = 1.0 - (t - mipT0) / totalDistance * 0.5;
-                                    float alpha = (0.05 + excess * 2.0) * depthFade;
+                                    float alpha = (0.05 + excess * 2.0) * depthFade * otpMult;
                                     alpha = min(alpha, 0.8);
                                     vec3 midaColor = samp.rgb;
                                     if (lightingIntensity > 0.0) {
@@ -2397,11 +2403,13 @@ export class VolumeRenderer extends BaseRenderer {
                             }
                             if (shouldRender) {
                                 vec4 samp = sampleShell(pos);
-                                if (samp.a > 0.0) {
-                                    float excess = max(samp.a - maxVal, 0.0);
-                                    maxVal = max(maxVal, samp.a);
+                                if (samp.a != 0.0) {
+                                    float absD = abs(samp.a);
+                                    float otpMult = samp.a > 0.0 ? 1.0 : outThresholdOpacity;
+                                    float excess = max(absD - maxVal, 0.0);
+                                    maxVal = max(maxVal, absD);
                                     float depthFade = 1.0 - (t - mipT0) / totalDistance * 0.5;
-                                    float alpha = (0.05 + excess * 2.0) * depthFade;
+                                    float alpha = (0.05 + excess * 2.0) * depthFade * otpMult;
                                     alpha = min(alpha, 0.8);
                                     vec3 midaColor = samp.rgb;
                                     if (lightingIntensity > 0.0) {
