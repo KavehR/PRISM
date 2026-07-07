@@ -3434,19 +3434,18 @@
                 _statusDepth.textContent = (isNaN(elev) ? '--' : elev.toFixed(1) + ' m');
                 _statusGeo.style.display = '';
 
-                // Disc gizmo at hit point, oriented to face normal
+                // Disc gizmo at hit point, oriented to surface normal
                 const disc = _ensureDemDisc();
                 disc.position.copy(hit.point);
                 if (hit.face) {
                     const normal = hit.face.normal.clone()
-                        .transformDirection(demMesh.matrixWorld).normalize();
+                        .transformDirection(hit.object.matrixWorld).normalize();
                     disc.quaternion.setFromUnitVectors(
                         new THREE.Vector3(0, 0, 1), normal
                     );
                 }
-                // Scale disc relative to camera distance
                 const camDist = APP.camera.position.distanceTo(hit.point);
-                const s = camDist * 0.03;
+                const s = camDist * 0.01;
                 disc.scale.set(s, s, s);
                 disc.visible = true;
             });
