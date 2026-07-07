@@ -3448,6 +3448,14 @@
                 _statusDepth.textContent = (isNaN(elev) ? '--' : elev.toFixed(1) + ' m');
                 _statusGeo.style.display = '';
 
+                // Raw Data panel highlight (matches the 256×256 grid in _extractDEMData)
+                if (uv) {
+                    const GRID = 256;
+                    const demCol = Math.max(0, Math.min(GRID - 1, Math.floor(uv.x * GRID)));
+                    const demRow = Math.max(0, Math.min(GRID - 1, Math.floor((1 - uv.y) * GRID)));
+                    APP.rawDataPanel?.highlightDEM(demCol, demRow, GRID);
+                }
+
                 // Disc gizmo at hit point, oriented to displaced surface normal
                 const disc = _ensureDemDisc();
                 disc.position.copy(hit.point);
