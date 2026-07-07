@@ -3370,9 +3370,9 @@
 
         function _ensureDemDisc() {
             if (_demDiscMesh) return _demDiscMesh;
-            const geom = new THREE.CircleGeometry(0.008, 32);
+            const geom = new THREE.CircleGeometry(1.0, 32);
             const mat = new THREE.MeshBasicMaterial({
-                color: 0x44ccff, transparent: true, opacity: 0.6,
+                color: 0x44ccff, transparent: true, opacity: 0.55,
                 side: THREE.DoubleSide, depthTest: false, depthWrite: false,
             });
             _demDiscMesh = new THREE.Mesh(geom, mat);
