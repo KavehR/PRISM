@@ -162,14 +162,16 @@
 
         var toggleBtn = document.createElement('div');
         toggleBtn.textContent = 'Console';
-        toggleBtn.style.cssText = 'position:fixed;bottom:8px;right:8px;z-index:100000;background:#4fc3f7;color:#000;padding:6px 12px;border-radius:4px;font:bold 12px sans-serif;cursor:pointer;';
+        toggleBtn.style.cssText = 'margin-left:auto;background:#4fc3f7;color:#000;padding:2px 10px;border-radius:3px;font:bold 11px sans-serif;cursor:pointer;line-height:18px;';
         toggleBtn.onclick = function() {
             overlay.style.display = overlay.style.display === 'none' ? 'block' : 'none';
         };
 
         document.addEventListener('DOMContentLoaded', function() {
             document.body.appendChild(overlay);
-            document.body.appendChild(toggleBtn);
+            var bar = document.getElementById('status-bar');
+            if (bar) bar.appendChild(toggleBtn);
+            else document.body.appendChild(toggleBtn);
         });
 
         var maxLines = 200;
