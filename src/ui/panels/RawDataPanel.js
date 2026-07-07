@@ -89,7 +89,20 @@ function _extractDEMData(APP) {
     const data = dem.currentAssembledData;
     const size = dem.currentAssembledSize;
     if (!data || !size) return null;
-    const bounds = dem.settings?.bounds || { west: -180, east: 180, south: -90, north: 90 };
+    // Geo bounds from viewport source region (same pipeline as volume)
+    const vm = APP.viewportManager;
+    const sr = vm?.sourceRegion;
+    let bounds;
+    if (sr && APP.xToLon) {
+        bounds = {
+            west: APP.xToLon(sr.offsetX),
+            east: APP.xToLon(sr.offsetX + sr.sizeX - 1),
+            north: APP.yToLat(sr.offsetY),
+            south: APP.yToLat(sr.offsetY + sr.sizeY - 1),
+        };
+    } else {
+        bounds = { west: -180, east: 180, south: -90, north: 90 };
+    }
     const lonRange = bounds.east - bounds.west;
     const latRange = bounds.north - bounds.south;
 

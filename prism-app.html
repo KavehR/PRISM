@@ -3389,7 +3389,7 @@
                 const pm = APP.projectManager;
                 const dsId = pm?.activeDatasetId;
                 const ds = dsId ? pm.getDataset(dsId) : null;
-                if (!ds || ds.dataSpec !== 'dem_tiled') return;
+                if (!ds || ds.dataSpec !== DataSpec.DEM_TILED) return;
 
                 const dem = dsId === pm.gebcoDatasetId
                     ? APP.demRendererGEBCO : APP.demRendererVGG;
@@ -3413,10 +3413,18 @@
                 const col = Math.max(0, Math.min(size - 1, Math.floor(uv.x * size)));
                 const row = Math.max(0, Math.min(size - 1, Math.floor((1 - uv.y) * size)));
 
-                // Status bar geo
-                const bounds = dem.settings?.bounds || { west: -180, east: 180, south: -90, north: 90 };
-                const lon = bounds.west + (col / (size - 1)) * (bounds.east - bounds.west);
-                const lat = bounds.north - (row / (size - 1)) * (bounds.north - bounds.south);
+                // Geo coords from viewport source region (same pipeline as volume)
+                const vm = APP.viewportManager;
+                const sr = vm?.sourceRegion;
+                let lon = 0, lat = 0;
+                if (sr && APP.xToLon) {
+                    const lonMin = APP.xToLon(sr.offsetX);
+                    const lonMax = APP.xToLon(sr.offsetX + sr.sizeX - 1);
+                    const latMax = APP.yToLat(sr.offsetY);
+                    const latMin = APP.yToLat(sr.offsetY + sr.sizeY - 1);
+                    lon = lonMin + uv.x * (lonMax - lonMin);
+                    lat = latMax - (1 - uv.y) * (latMax - latMin);
+                }
                 const elev = dem.currentAssembledData?.[row * size + col];
                 _statusLat.textContent = lat.toFixed(2) + '\u00b0';
                 _statusLon.textContent = lon.toFixed(2) + '\u00b0';
