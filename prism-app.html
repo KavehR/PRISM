@@ -3278,7 +3278,7 @@
                         // Update pivot UVW at voxel center (same as _marchVolumeForPivot)
                         _lastPivotUVW = { x: (ix + 0.5) / W, y: (iy + 0.5) / H, z: (iz + 0.5) / D };
                         _lastHoverVoxel = { ix, iy, iz, W, H, D, u, v, w };
-                        _updateStatusGeo(u, v, w);
+                        _updateStatusGeo(u, v, w, e);
                         // Yield tooltip to dispatcher providers (earthquakes, etc.)
                         if (!APP.tooltipDispatcher?._activeProvider) {
                             _showVoxelTooltip(e, ix, iy, iz, W, H, D, u, v, w, norm);
@@ -3339,7 +3339,7 @@
         const _statusLon = document.getElementById('status-lon');
         const _statusDepth = document.getElementById('status-depth');
 
-        function _updateStatusGeo(u, v, w) {
+        function _updateStatusGeo(u, v, w, mouseEvent) {
             const vm = APP.viewportManager;
             const sr = vm?.sourceRegion;
             let lon = 0, lat = 0;
@@ -3356,9 +3356,18 @@
             _statusLon.textContent = lon.toFixed(2) + '\u00b0';
             _statusDepth.textContent = depthKm.toFixed(1) + ' km';
             _statusGeo.style.display = '';
+
+            if (mouseEvent) {
+                _demCursorLabel.innerHTML =
+                    `Lat ${lat.toFixed(4)}\u00b0<br>Lon ${lon.toFixed(4)}\u00b0<br>Depth ${depthKm.toFixed(1)} km`;
+                _demCursorLabel.style.left = (mouseEvent.clientX + 14) + 'px';
+                _demCursorLabel.style.top = (mouseEvent.clientY + 14) + 'px';
+                _demCursorLabel.style.display = 'block';
+            }
         }
         function _clearStatusGeo() {
             _statusGeo.style.display = 'none';
+            _demCursorLabel.style.display = 'none';
         }
 
         // =================================================================
