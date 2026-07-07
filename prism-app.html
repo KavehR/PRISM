@@ -3434,15 +3434,32 @@
                 _statusDepth.textContent = (isNaN(elev) ? '--' : elev.toFixed(1) + ' m');
                 _statusGeo.style.display = '';
 
-                // Disc gizmo at hit point, oriented to surface normal
+                // Disc gizmo at hit point, oriented to displaced surface normal
                 const disc = _ensureDemDisc();
                 disc.position.copy(hit.point);
-                if (hit.face) {
-                    const normal = hit.face.normal.clone()
-                        .transformDirection(hit.object.matrixWorld).normalize();
-                    disc.quaternion.setFromUnitVectors(
-                        new THREE.Vector3(0, 0, 1), normal
-                    );
+                if (hit.face && hit.object.geometry && uv && dem.sampleAtMosaic) {
+                    const geo = hit.object.geometry;
+                    const posA = geo.attributes.position;
+                    const uvA = geo.attributes.uv;
+                    const mu = dem.planeMaterial.uniforms;
+                    const ps = mu.planeSize.value;
+                    const ox = mu.mosaicOrigin.value.x;
+                    const oy = mu.mosaicOrigin.value.y;
+                    const ry = dem.settings.rescaleY;
+                    const { a, b, c } = hit.face;
+                    const wm = hit.object.matrixWorld;
+                    const verts = [a, b, c].map(idx => {
+                        const p = new THREE.Vector3().fromBufferAttribute(posA, idx);
+                        const eu = uvA.getX(idx), ev = uvA.getY(idx);
+                        const el = dem.sampleAtMosaic(ox + eu * ps, oy + (1 - ev) * ps);
+                        if (el != null && !isNaN(el)) p.z += el * ry;
+                        p.applyMatrix4(wm);
+                        return p;
+                    });
+                    const e1 = new THREE.Vector3().subVectors(verts[1], verts[0]);
+                    const e2 = new THREE.Vector3().subVectors(verts[2], verts[0]);
+                    const normal = new THREE.Vector3().crossVectors(e1, e2).normalize();
+                    disc.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), normal);
                 }
                 const camDist = APP.camera.position.distanceTo(hit.point);
                 const s = camDist * 0.01;
