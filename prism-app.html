@@ -3278,7 +3278,7 @@
                         // Update pivot UVW at voxel center (same as _marchVolumeForPivot)
                         _lastPivotUVW = { x: (ix + 0.5) / W, y: (iy + 0.5) / H, z: (iz + 0.5) / D };
                         _lastHoverVoxel = { ix, iy, iz, W, H, D, u, v, w };
-                        _updateStatusGeo(u, v, w, e);
+                        _updateStatusGeo(u, v, w);
                         // Yield tooltip to dispatcher providers (earthquakes, etc.)
                         if (!APP.tooltipDispatcher?._activeProvider) {
                             _showVoxelTooltip(e, ix, iy, iz, W, H, D, u, v, w, norm);
