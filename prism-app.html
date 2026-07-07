@@ -134,6 +134,7 @@
         <span class="status-item">Zoom: <span class="status-value" id="zoom-value">--</span></span>
         <span class="status-item">Data Res: <span class="status-value" id="datares-value">--</span></span>
         <span class="status-item">Tess: <span class="status-value" id="tess-value">--</span></span>
+        <span class="status-item" id="status-geo" style="display:none;">Lat: <span class="status-value" id="status-lat">--</span> Lon: <span class="status-value" id="status-lon">--</span> Depth: <span class="status-value" id="status-depth">--</span></span>
     </div>
 
     <div id="gradient-editor-container" style="display:none">
@@ -3277,6 +3278,7 @@
                         // Update pivot UVW at voxel center (same as _marchVolumeForPivot)
                         _lastPivotUVW = { x: (ix + 0.5) / W, y: (iy + 0.5) / H, z: (iz + 0.5) / D };
                         _lastHoverVoxel = { ix, iy, iz, W, H, D, u, v, w };
+                        _updateStatusGeo(u, v, w);
                         // Yield tooltip to dispatcher providers (earthquakes, etc.)
                         if (!APP.tooltipDispatcher?._activeProvider) {
                             _showVoxelTooltip(e, ix, iy, iz, W, H, D, u, v, w, norm);
@@ -3288,12 +3290,14 @@
                 vr.setDebugVoxel(null);
                 _lastHoverVoxel = null;
                 _hideVoxelTooltip();
+                _clearStatusGeo();
                 APP.rawDataPanel?.clearHighlight();
             });
             canvas.addEventListener('mouseleave', () => {
                 if (!_dbgVoxelLocked) APP.volumeRenderer?.setDebugVoxel(null);
                 _hideVoxelTooltip();
                 _lastHoverVoxel = null;
+                _clearStatusGeo();
                 APP.rawDataPanel?.clearHighlight();
             });
             // Track mousedown for click-vs-drag detection
@@ -3326,6 +3330,34 @@
                     _hideVoxelTooltip();
                 }
             });
+        }
+
+        // Status bar geo readout — updated on voxel hover
+        const _statusGeo = document.getElementById('status-geo');
+        const _statusLat = document.getElementById('status-lat');
+        const _statusLon = document.getElementById('status-lon');
+        const _statusDepth = document.getElementById('status-depth');
+
+        function _updateStatusGeo(u, v, w) {
+            const vm = APP.viewportManager;
+            const sr = vm?.sourceRegion;
+            let lon = 0, lat = 0;
+            if (sr && APP.xToLon) {
+                const lonMin = APP.xToLon(sr.offsetX);
+                const lonMax = APP.xToLon(sr.offsetX + sr.sizeX - 1);
+                const latMax = APP.yToLat(sr.offsetY);
+                const latMin = APP.yToLat(sr.offsetY + sr.sizeY - 1);
+                lon = lonMin + u * (lonMax - lonMin);
+                lat = latMax - v * (latMax - latMin);
+            }
+            const depthKm = -5 + w * 2815.5;
+            _statusLat.textContent = lat.toFixed(2) + '\u00b0';
+            _statusLon.textContent = lon.toFixed(2) + '\u00b0';
+            _statusDepth.textContent = depthKm.toFixed(1) + ' km';
+            _statusGeo.style.display = '';
+        }
+        function _clearStatusGeo() {
+            _statusGeo.style.display = 'none';
         }
 
         // Voxel data tooltip (driven by "Show Data details" checkbox)
