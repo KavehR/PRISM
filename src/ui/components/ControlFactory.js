@@ -55,7 +55,7 @@ export class ControlFactory {
 
         for (const [groupName, entries] of groups) {
             // Create folder in the dataset content zone
-            const folder = this.panel.addDatasetFolder(groupName, true);
+            const folder = this.panel.addDatasetFolder(groupName);
             this._schemaFolders.add(groupName);
 
             for (const entry of entries) {
