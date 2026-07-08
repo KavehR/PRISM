@@ -1,5 +1,6 @@
 import * as MC_UI from './MGS.2.GUI.js';
 import * as updateRender from './MGS.2.geometry.js';
+import { MC } from './MGS.2.state.js';
 
 const NODE_ICONS = {
     sceneRoot: "🧊",

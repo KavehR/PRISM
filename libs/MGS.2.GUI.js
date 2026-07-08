@@ -3,6 +3,7 @@ import { GUI } from './lil-gui.esm.min.js';
 import * as updateRender from './MGS.2.geometry.js';
 import * as bioModels from './MGS.2.js';
 import * as UI from './ui.js';
+import { MC } from './MGS.2.state.js';
 //----------------------------------------------------------------------------------------- GUI functions
 export let fileGUIParameters, settingsGUIParameters;
 let settingsGUI;

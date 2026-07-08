@@ -38,6 +38,7 @@ import { MaskPass, ClearMaskPass } from 'three/addons/postprocessing/MaskPass.js
 import * as bioModels from './MGS.2.js';
 import * as MC_UI from './MGS.2.GUI.js';
 import * as UI from './ui.js';
+import { MC } from './MGS.2.state.js';
 
 // === TEMP PERF SWITCHES (safe to remove later) ===============================
 // Turn *all* pulses/tweens off (rings, reaction pulse). Keeps visuals static.
@@ -4316,58 +4317,8 @@ export function selectElement(uuid, type, isHighlight = null, isSelect) {
 }
 
 
-// === Selection helpers ======================================================
-(function ensureSelectionInfra() {
-    if (!Array.isArray(window.selection)) window.selection = [];
-    if (!window._selectionIndex) window._selectionIndex = new Map(); // key -> true
-
-    if (!window._selectionExclusions) window._selectionExclusions = new Set(); // reactionId-only
-
-
-    // Keying rules:
-    // - Pathways:  key = `pathway|${uuid}`
-    // - Reactions: key = `reaction|${pathwayUUID}|${reactionId}`
-    window._mkSelKey = function (type, pathwayUUID, reactionId = null) {
-        return type === 'pathway'
-            ? `pathway|${pathwayUUID}`
-            : `reaction|${pathwayUUID}|${reactionId}`;
-    };
-
-    window._addSelection = function (type, pathwayUUID, reactionId = null) {
-        const key = window._mkSelKey(type, pathwayUUID, reactionId);
-        if (!window._selectionIndex.has(key)) {
-            window.selection.push({ type, pathwayUUID, reactionId });
-            window._selectionIndex.set(key, true);
-        }
-    };
-
-    window._removeSelection = function (type, pathwayUUID, reactionId = null) {
-        const key = window._mkSelKey(type, pathwayUUID, reactionId);
-        if (window._selectionIndex.has(key)) {
-            window._selectionIndex.delete(key);
-            // prune array (small n, fine)
-            window.selection = window.selection.filter(
-                s => window._mkSelKey(s.type, s.pathwayUUID, s.reactionId) !== key
-            );
-        }
-    };
-
-    window._isPathwaySelected = function (pathwayUUID) {
-        return window._selectionIndex.has(`pathway|${pathwayUUID}`);
-    };
-
-    window._hasAnyReactionSelectedInPathway = function (pathwayUUID) {
-        // quick scan using Map keys
-        for (const k of window._selectionIndex.keys()) {
-            if (k.startsWith(`reaction|${pathwayUUID}|`)) return true;
-        }
-        return false;
-    };
-
-    window._isReactionSelected = function (pathwayUUID, reactionId) {
-        return window._selectionIndex.has(`reaction|${pathwayUUID}|${reactionId}`);
-    };
-})();
+// Selection helpers now live in MC.selection (MGS.2.state.js).
+// Window shims provide backward-compatible window._mkSelKey() etc.
 
 
 
