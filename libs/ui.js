@@ -815,9 +815,9 @@ export class UI {
                     autoExpand: true,
                     mode: "hide"
                 },
-                source: (window.booleans && window.booleans.booleans)
-                    ? window.__buildSceneGraphSourceBoolean()
-                    : window.__buildSceneGraphSourceNormal(),
+                source: (MC.ui.booleans && MC.ui.booleans.booleans)
+                    ? MC.functions.__buildSceneGraphSourceBoolean()
+                    : MC.functions.__buildSceneGraphSourceNormal(),
                 selectMode: 3,
                 checkbox: true,
                 // START REPLACEMENT: #sceneGraphTree select handler
@@ -1015,7 +1015,7 @@ export class UI {
             function addModelElement(type, parentNode, initData) {
                 // 1) Model
                 const element = new bioModels.ModelClasses[type](initData);
-                window.currentProject.add(type, element, parentNode.data.modelId);
+                MC.data.currentProject.add(type, element, parentNode.data.modelId);
 
                 // 2) Tree
                 const tree = $("#sceneGraphTree").fancytree("instance");
@@ -1034,7 +1034,7 @@ export class UI {
             }
 
             function renameModelElement(node, newName) {
-                const element = window.currentProject.getById(node.key);
+                const element = MC.data.currentProject.getById(node.key);
                 element.name = newName;
                 node.setTitle(newName);
                 updateThreeJSLabel(element.id, newName);
@@ -1042,7 +1042,7 @@ export class UI {
 
             function removeModelElement(node) {
                 // 1) Model
-                window.currentProject.removeById(node.key);
+                MC.data.currentProject.removeById(node.key);
                 // 2) Tree
                 node.remove();
                 // 3) Geometry
@@ -1050,7 +1050,7 @@ export class UI {
             }
 
             function moveModelElement(node, newParentNode) {
-                window.currentProject.move(node.key, newParentNode.key);
+                MC.data.currentProject.move(node.key, newParentNode.key);
                 // Fancytree’s DnD already moved the node for you
                 reparentMesh(node.key, newParentNode.key);
             }
@@ -1117,7 +1117,7 @@ export class UI {
             
 
             function rebuildTreeFromModel() {
-                const source = window.currentProject.toTreeSource();
+                const source = MC.data.currentProject.toTreeSource();
                 $("#sceneGraphTree").fancytree("instance").reload(source);
             }
             // your toggleNodeVisibility() and contextmenu setup…
@@ -1658,11 +1658,11 @@ export class UI {
 // ─────────────────────────────────────────────────────────────
 // Scene Graph source builders (normal vs boolean)
 // ─────────────────────────────────────────────────────────────
-window.__buildSceneGraphSourceNormal = function __buildSceneGraphSourceNormal() {
+MC.functions.__buildSceneGraphSourceNormal = function __buildSceneGraphSourceNormal() {
     // Try using toTreeSource if it exists and works
-    if (window.currentProject && typeof window.currentProject.toTreeSource === 'function') {
+    if (MC.data.currentProject && typeof MC.data.currentProject.toTreeSource === 'function') {
         try {
-            const source = window.currentProject.toTreeSource();
+            const source = MC.data.currentProject.toTreeSource();
             if (source && Array.isArray(source) && source.length > 0) {
                 return source;
             }
@@ -1673,7 +1673,7 @@ window.__buildSceneGraphSourceNormal = function __buildSceneGraphSourceNormal() 
 
     // Fallback: Build the source structure manually
     const rootNode = {
-        title: `scene graph [${window.currentProject && window.currentProject.title ? window.currentProject.title : 'project'}]`,
+        title: `scene graph [${MC.data.currentProject && MC.data.currentProject.title ? MC.data.currentProject.title : 'project'}]`,
         key: "mcproject",
         folder: true,
         expanded: true,
@@ -1683,8 +1683,8 @@ window.__buildSceneGraphSourceNormal = function __buildSceneGraphSourceNormal() 
     };
 
     // Add samples as children
-    if (window.currentProject && Array.isArray(window.currentProject.children)) {
-        window.currentProject.children.forEach(parent => {
+    if (MC.data.currentProject && Array.isArray(MC.data.currentProject.children)) {
+        MC.data.currentProject.children.forEach(parent => {
             if (parent.children && Array.isArray(parent.children)) {
                 parent.children.forEach(child => {
                     rootNode.children.push({
@@ -1704,16 +1704,16 @@ window.__buildSceneGraphSourceNormal = function __buildSceneGraphSourceNormal() 
     return [rootNode];
 };
 
-window.__buildSceneGraphSourceBoolean = function __buildSceneGraphSourceBoolean() {
+MC.functions.__buildSceneGraphSourceBoolean = function __buildSceneGraphSourceBoolean() {
     // Mirror the RESULT logic used in geometry for the boolean branch
-    const opSel = (window.booleanOperator && window.booleanOperator.selectEl) ? window.booleanOperator.selectEl.value : '';
-    const aSel = (window.ctrlA && window.ctrlA.selectEl) ? window.ctrlA.selectEl.value : '';
-    const bSel = (window.ctrlB && window.ctrlB.selectEl) ? window.ctrlB.selectEl.value : '';
+    const opSel = (MC.ui.booleanOperator && MC.ui.booleanOperator.selectEl) ? MC.ui.booleanOperator.selectEl.value : '';
+    const aSel = (MC.ui.ctrlA && MC.ui.ctrlA.selectEl) ? MC.ui.ctrlA.selectEl.value : '';
+    const bSel = (MC.ui.ctrlB && MC.ui.ctrlB.selectEl) ? MC.ui.ctrlB.selectEl.value : '';
 
-    if (!opSel || !aSel || !window.currentProject || !Array.isArray(window.currentProject.children)) {
+    if (!opSel || !aSel || !MC.data.currentProject || !Array.isArray(MC.data.currentProject.children)) {
         // Nothing to show
         return [{
-            title: `scene graph [${window.currentProject && window.currentProject.title ? window.currentProject.title : 'project'}]`,
+            title: `scene graph [${MC.data.currentProject && MC.data.currentProject.title ? MC.data.currentProject.title : 'project'}]`,
             key: "mcproject",
             folder: true,
             expanded: true,
@@ -1724,10 +1724,10 @@ window.__buildSceneGraphSourceBoolean = function __buildSceneGraphSourceBoolean(
     }
 
     const findRows = (id) => {
-        const p = window.currentProject.children.find(c => c.id === id);
+        const p = MC.data.currentProject.children.find(c => c.id === id);
         if (!p || !p.children || !p.children[0] || !Array.isArray(p.children[0].data)) return [];
         const raw = p.children[0].data;
-        return Array.isArray(window.uniqueReactions) ? raw.filter(r => window.uniqueReactions.includes(r[2])) : raw;
+        return Array.isArray(MC.data.uniqueReactions) ? raw.filter(r => MC.data.uniqueReactions.includes(r[2])) : raw;
     };
 
     const A = findRows(aSel);
@@ -1795,8 +1795,8 @@ window.__buildSceneGraphSourceBoolean = function __buildSceneGraphSourceBoolean(
 
     // Resolve pathway name -> UUID (consistent with geometry)
     const idByName = {};
-    if (Array.isArray(window.pathwayModels)) {
-        for (const m of window.pathwayModels) {
+    if (Array.isArray(MC.data.pathwayModels)) {
+        for (const m of MC.data.pathwayModels) {
             if (m && m.name && m.id) idByName[m.name] = m.id;
         }
     }
@@ -1827,7 +1827,7 @@ window.__buildSceneGraphSourceBoolean = function __buildSceneGraphSourceBoolean(
     });
 
     return [{
-        title: `scene graph [${window.currentProject.title}]`,
+        title: `scene graph [${MC.data.currentProject.title}]`,
         key: "mcproject",
         folder: true,
         expanded: true,
@@ -1847,9 +1847,9 @@ window.__buildSceneGraphSourceBoolean = function __buildSceneGraphSourceBoolean(
 };
 /*
 // Public refresher (called from GUI and internally)
-window.ensureSceneGraphMatchesBooleanMode = function ensureSceneGraphMatchesBooleanMode() {
-    const isBoolean = !!(window.booleans && (typeof window.booleans.booleans === 'boolean') && window.booleans.booleans);
-    const source = isBoolean ? window.__buildSceneGraphSourceBoolean() : window.__buildSceneGraphSourceNormal();
+MC.functions.ensureSceneGraphMatchesBooleanMode = function ensureSceneGraphMatchesBooleanMode() {
+    const isBoolean = !!(MC.ui.booleans && (typeof MC.ui.booleans.booleans === 'boolean') && MC.ui.booleans.booleans);
+    const source = isBoolean ? MC.functions.__buildSceneGraphSourceBoolean() : MC.functions.__buildSceneGraphSourceNormal();
 
     const treeInst = $("#sceneGraphTree").fancytree("instance");
     if (treeInst) {
