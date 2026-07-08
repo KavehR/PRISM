@@ -823,12 +823,6 @@ export function createFileGUI() {
                                 modal: true,
                                 title: 'Select data folder',
                                 width: 350,
-                                create: function () {
-                                    // turn the select into a themed Selectmenu
-                                    $select.selectmenu({
-                                        width: '100%'
-                                    });
-                                },
                                 buttons: {
                                     'OK': function () {
                                         const choice = $select.val();
@@ -1005,14 +999,14 @@ export function createFileGUI() {
                     datasetsOptions.push([child.id, child.children[0].name]);
                 });
                 let optionsMarkup = '';
-                $.each(datasetsOptions, (_, option) => {
+                datasetsOptions.forEach(option => {
                     optionsMarkup += `<option value="${option[0]}">${option[1]}</option>`;
                 });
 
                 // 2) Replace operand A’s <select>
-                MC.ui.operand_A.empty().append(optionsMarkup).selectmenu("refresh");
+                MC.ui.operand_A.innerHTML = optionsMarkup;
                 // 3) Replace operand B’s <select>
-                MC.ui.operand_B.empty().append(optionsMarkup).selectmenu("refresh");
+                MC.ui.operand_B.innerHTML = optionsMarkup;
 
                 // ----- RESTORE UI / JQUERY STATE (safe order: set params → restore booleans/op/operands → cosmetic updates) -----
                 const savedUI = envelope && envelope.ui ? envelope.ui : null;
@@ -1034,7 +1028,7 @@ export function createFileGUI() {
                 }
 
                 // Values present in the current operand <select>s
-                const allValues = MC.ui.operand_A.find("option").map((_, opt) => opt.value).get();
+                const allValues = Array.from(MC.ui.operand_A.options).map(o => o.value);
                 const pickFirst = () => allValues[0] || "";
 
                 // (B) Restore boolean enable and operator BEFORE operands/operator cause rebuilds
@@ -1069,7 +1063,7 @@ export function createFileGUI() {
                     // operator
                     if (savedJQ.operator && MC.ui.booleanOperator && MC.ui.booleanOperator.selectEl) {
                         MC.ui.booleanOperator.selectEl.value = savedJQ.operator;
-                        $(MC.ui.booleanOperator.selectEl).selectmenu('refresh');
+
                     }
 
                     // operands via canonical handlers (these call rebuildGeometry() themselves)
@@ -1091,7 +1085,7 @@ export function createFileGUI() {
                         const rxSel = rxRow ? rxRow.querySelector('select') : null;
                         if (rxSel) {
                             rxSel.value = savedJQ.sortReactionsBy;
-                            $(rxSel).selectmenu('refresh');
+
                         }
                     }
                     if (savedJQ.sortPathwaysBy) {
@@ -1102,7 +1096,7 @@ export function createFileGUI() {
                         const pwSel = pwRow ? pwRow.querySelector('select') : null;
                         if (pwSel) {
                             pwSel.value = savedJQ.sortPathwaysBy;
-                            $(pwSel).selectmenu('refresh');
+
                         }
                     }
 
@@ -1509,7 +1503,6 @@ let guard = false;
 function onA(val) {
 
     if (guard) return;
-    MC.ui.operand_A = val;
 
     updateRender.rebuildGeometry();
 
@@ -1530,8 +1523,8 @@ function onA(val) {
         const other = opts.find(v => v !== val) || '';
         // update B
         MC.ui.ctrlB.selectEl.value = other;
-        $(MC.ui.ctrlB.selectEl).selectmenu('refresh');
-        MC.ui.operand_B = other;
+
+
 
         updateRender.rebuildGeometry();
         guard = false;
@@ -1542,7 +1535,6 @@ function onA(val) {
 function onB(val) {
 
     if (guard) return;
-    MC.ui.operand_B = val;
 
     updateRender.rebuildGeometry();
 
@@ -1559,8 +1551,8 @@ function onB(val) {
         const opts = Array.from(MC.ui.ctrlB.selectEl.options).map(o => o.value);
         const other = opts.find(v => v !== val) || '';
         MC.ui.ctrlA.selectEl.value = other;
-        $(MC.ui.ctrlA.selectEl).selectmenu('refresh');
-        MC.ui.operand_A = other;
+
+
 
         updateRender.rebuildGeometry();
         guard = false;
@@ -1652,9 +1644,9 @@ export function createExamplesGUI() {
                 });
 
                 // 2) Replace operand A’s <select>
-                MC.ui.operand_A.empty().append(optionsMarkup).selectmenu("refresh");
+                MC.ui.operand_A.innerHTML = optionsMarkup;
                 // 3) Replace operand B’s <select>
-                MC.ui.operand_B.empty().append(optionsMarkup).selectmenu("refresh");
+                MC.ui.operand_B.innerHTML = optionsMarkup;
 
                 // ----- RESTORE UI / JQUERY STATE (safe order: set params → restore booleans/op/operands → cosmetic updates) -----
                 const savedUI = envelope && envelope.ui ? envelope.ui : null;
@@ -1675,7 +1667,7 @@ export function createExamplesGUI() {
                 }
 
                 // Values present in the current operand <select>s
-                const allValues = MC.ui.operand_A.find("option").map((_, opt) => opt.value).get();
+                const allValues = Array.from(MC.ui.operand_A.options).map(o => o.value);
                 const pickFirst = () => allValues[0] || "";
 
                 // (B) Restore boolean enable and operator BEFORE operands/operator cause rebuilds
@@ -1697,7 +1689,7 @@ export function createExamplesGUI() {
                     // operator
                     if (savedJQ.operator && MC.ui.booleanOperator && MC.ui.booleanOperator.selectEl) {
                         MC.ui.booleanOperator.selectEl.value = savedJQ.operator;
-                        $(MC.ui.booleanOperator.selectEl).selectmenu('refresh');
+
                     }
 
                     // operands via canonical handlers (these call rebuildGeometry() themselves)
@@ -1719,7 +1711,7 @@ export function createExamplesGUI() {
                         const rxSel = rxRow ? rxRow.querySelector('select') : null;
                         if (rxSel) {
                             rxSel.value = savedJQ.sortReactionsBy;
-                            $(rxSel).selectmenu('refresh');
+
                         }
                     }
                     if (savedJQ.sortPathwaysBy) {
@@ -1730,7 +1722,7 @@ export function createExamplesGUI() {
                         const pwSel = pwRow ? pwRow.querySelector('select') : null;
                         if (pwSel) {
                             pwSel.value = savedJQ.sortPathwaysBy;
-                            $(pwSel).selectmenu('refresh');
+
                         }
                     }
 
@@ -2097,29 +2089,13 @@ export function createSettingsGUI() {
         }
         view.appendChild(sel);
 
-        const men = $(sel).selectmenu({
-            width: sel.style.minWidth,
-            change: (_e, ui) => {
-
-                onChange(ui.item.value);
-                ctrl.updateDisplay();
-            }
+        sel.addEventListener('change', () => {
+            onChange(sel.value);
+            ctrl.updateDisplay();
         });
 
-        // upgrade to jQuery‑UI
-        if (label === "operand A") {
-            MC.ui.operand_A = men;
-        }
-        else if (label === "operand B") {
-            MC.ui.operand_B = men;
-
-        }
-
-
-        // your existing margin hack:
-        document
-            .getElementById(men[0].id + '-button')
-            .style.marginLeft = '-200px';
+        if (label === "operand A") MC.ui.operand_A = sel;
+        else if (label === "operand B") MC.ui.operand_B = sel;
 
         // hide the hover icon
         row.querySelector('.controller-icon')?.classList.add('hidden');
@@ -2239,7 +2215,7 @@ export function createSettingsGUI() {
     MC.ui.updateOperandsEnabled = function (enabled) {
         for (const { rowEl, selectEl, labelEl } of controls) {
             selectEl.parentElement.classList.toggle('ui-state-disabled', !enabled);
-            $(selectEl).selectmenu(enabled ? 'enable' : 'disable');
+            selectEl.disabled = !enabled;
         }
     }
 
