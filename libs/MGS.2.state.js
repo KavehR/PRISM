@@ -38,6 +38,12 @@ export const MC = {
         reactionMaterialClones:     [],
         reactionGeometryClones:     [],
         reactionLinesClones:        [],
+        pathwaysTransforms:         [],
+        pathwaysBaseYs:             null,   // Float32Array, set during animation
+        pathwaysInstancedOpacity:   null,   // array, set during render
+        reactionsMeshesMap:         {},
+        reactionsGroup:             null,   // THREE.Group
+        allReactionsInstances:      [],
     },
 
     // ── UI controls & boolean ops ──────────────────────────────────
@@ -103,6 +109,8 @@ export const MC = {
                 `reaction|${pathwayUUID}|${reactionId}`
             );
         },
+
+        _hasAnySelection: null,  // function ref, may be set externally
     },
 
     // ── Sort & scale settings ──────────────────────────────────────
@@ -114,6 +122,7 @@ export const MC = {
         currentScaleZ:   undefined,
         gridCellSize:    0.01,
         raycast:         true,
+        _pathwayPlaneBaseWidth: null,  // cached layout metric
     },
 
     // ── Hover tracking ─────────────────────────────────────────────
@@ -121,6 +130,7 @@ export const MC = {
         _hoveredReaction: null,
         _lastRayUuid:     null,
         _hoverCtx:        { type: null, pathwayUUID: null, reactionId: null },
+        _hoveredReactionId: null,
     },
 
     // ── CSS2D label maps ───────────────────────────────────────────

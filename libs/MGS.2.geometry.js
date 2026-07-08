@@ -40,36 +40,8 @@ import * as MC_UI from './MGS.2.GUI.js';
 import * as UI from './ui.js';
 import { MC } from './MGS.2.state.js';
 
-// === TEMP PERF SWITCHES (safe to remove later) ===============================
-// Turn *all* pulses/tweens off (rings, reaction pulse). Keeps visuals static.
-if (MC.animation.MC_ANIM_OFF === undefined) MC.animation.MC_ANIM_OFF = false;
-// Skip CSS2D label layout/position updates in highlight path.
-if (MC.animation.MC_LABELS_OFF === undefined) MC.animation.MC_LABELS_OFF = false; // set true if labels heavy
-// Freeze any per-frame “pulseFactor” at 0 (or at max if you prefer) in loops.
-if (MC.animation.MC_PULSE_FREEZE === undefined) MC.animation.MC_PULSE_FREEZE = false;
-
 export let mainScene, labelsScene, pathwaysScene;
 export let renderer, labelRenderer, camera, orbitControls, raycaster, mouse;
-
-// ─────────────────────────────────────────────────────────────
-// Raycast hover state (module-scope, NOT redeclared anywhere else)
-// ─────────────────────────────────────────────────────────────
-if (!MC.hover._hoveredReaction) MC.hover._hoveredReaction = null; // external read-only contract
-
-// Last UUID we triggered via raycast (prevents redundant calls)
-if (!MC.hover._lastRayUuid) MC.hover._lastRayUuid = null;
-
-
-// Map reactionId -> FancyTree node.key (composite uuid used by highlightElement)
-if (!MC.labels._reactionIdToNodeKey) MC.labels._reactionIdToNodeKey = new Map();
-
-MC.scene.pathwaysMeshesMap = MC.scene.pathwaysMeshesMap || {};
-
-MC.settings.raycast = MC.settings.raycast || true;
-
-
-
-
 
 export const gridRes = 100;
 
@@ -77,36 +49,7 @@ let pathwayHighlight;
 
 let depthWrite = true;
 
-MC.data.allPathways = [];
-MC.data.allPathwaysNames = [];
-
-MC.data.pathwaysPositions = [];
-MC.data.allReactionsXZ = [];
-MC.data.reactionsInstances = [];
-
-MC.scene.allPathwaysInstancesMeshes = [];
-
 MC.functions.rebuildGeometry = rebuildGeometry;
-
-//window.sortBy = "pathway";
-MC.settings.sortReactionsBy = "reaction";
-
-MC.settings.sortPathwaysBy = "pathway";
-
-MC.scene.reactionMaterialClones = [];
-MC.scene.reactionGeometryClones = [];
-MC.scene.reactionLinesClones = [];
-
-// === Hover tracking (non-breaking) ============================================
-// Tracks the last hovered context so we can properly close hover-only visuals.
-if (!MC.hover._hoverCtx) {
-    MC.hover._hoverCtx = {
-        type: null,            // "pathway" | "reaction"
-        pathwayUUID: null,     // string
-        reactionId: null       // string | null
-    };
-}
-
 
 // Returns true if THIS pathway must stay open because of selection state.
 function _isPathwayOpenBySelection(pathwayUUID) {
@@ -1057,7 +1000,7 @@ export function updatePathways() {
 
     const opacities = new Float32Array(count).fill(0.1);
     mesh.geometry.setAttribute('instancedOpacity', new THREE.InstancedBufferAttribute(opacities, 1));
-    window.pathwaysInstancedOpacity = opacities; // optional: store reference for external access
+    MC.scene.pathwaysInstancedOpacity = opacities; // optional: store reference for external access
 
     mesh.renderOrder = 0;
     mesh.frustumCulled = false;
@@ -1117,7 +1060,7 @@ export function updatePathways() {
     MC.scene.allPathwaysMesh = mesh;
 
     MC.scene.pathwaysMeshesMap = {};
-    window.pathwaysTransforms = [];
+    MC.scene.pathwaysTransforms = [];
 
     // ── 5) Update scene graph and record transforms ────────
     const tree = $("#sceneGraphTree").fancytree("getTree");
@@ -1162,14 +1105,14 @@ export function updatePathways() {
         dummy.position.set(midX * xScale, MC.data.pathwaysPositions[pw], midZ * zScale);
 
         // Keep cached transforms consistent with buildGroup()
-        if (!window.pathwaysTransforms[idx]) {
-            window.pathwaysTransforms[idx] = { pos: new THREE.Vector3(), quat: new THREE.Quaternion(), scale: new THREE.Vector3() };
+        if (!MC.scene.pathwaysTransforms[idx]) {
+            MC.scene.pathwaysTransforms[idx] = { pos: new THREE.Vector3(), quat: new THREE.Quaternion(), scale: new THREE.Vector3() };
         }
 
         // Store UN-SCALED base transforms. Rendering paths will apply the *current* scale.
-        window.pathwaysTransforms[idx].quat.copy(dummy.quaternion);
-        window.pathwaysTransforms[idx].pos.set(midX, MC.data.pathwaysPositions[pw], midZ);
-        window.pathwaysTransforms[idx].scale.set(scaleX, scaleZ, 1);
+        MC.scene.pathwaysTransforms[idx].quat.copy(dummy.quaternion);
+        MC.scene.pathwaysTransforms[idx].pos.set(midX, MC.data.pathwaysPositions[pw], midZ);
+        MC.scene.pathwaysTransforms[idx].scale.set(scaleX, scaleZ, 1);
 
 
         // Honor hidden state while applying correct extents
@@ -1346,7 +1289,7 @@ export function updateReactions() {
         mainScene.add(MC.scene.allReactionsLines);
     }
 
-    window.allReactionsInstances = [];
+    MC.scene.allReactionsInstances = [];
 
     // small helper to build one group from rows
     function buildGroup(sampleKey, rows) {
@@ -1401,7 +1344,7 @@ export function updateReactions() {
         }
         // ──────────────────────────────────────────────────────────────────
 
-        window.allReactionsInstances.push(instances);
+        MC.scene.allReactionsInstances.push(instances);
 
         const grp = new THREE.Group();
         grp.name = sampleKey;
@@ -1624,20 +1567,20 @@ gl_FragColor = vec4( finalColor, diffuseColor.a * vInstanceOpacity );
         MC.settings.gridCellSize = 0.01;
 
         // Pathway extent updates (UNCHANGED)
-        if (MC.scene.allPathwaysMesh && MC.scene.pathwaysMeshesMap && window.pathwaysTransforms) {
+        if (MC.scene.allPathwaysMesh && MC.scene.pathwaysMeshesMap && MC.scene.pathwaysTransforms) {
             const mesh = MC.scene.allPathwaysMesh;
             const dummy = new THREE.Object3D();
             Object.entries(pathwayExtents).forEach(([pw, ext]) => {
                 const idx = MC.scene.pathwaysMeshesMap[MC.data.pathwayModels.find(m => m.name === pw).id];
-                const pathwayY = window.pathwaysTransforms[idx].pos.y;
+                const pathwayY = MC.scene.pathwaysTransforms[idx].pos.y;
 
                 const midX = ((ext.minX + ext.maxX) / 2.0);
                 const midZ = ((ext.minZ + ext.maxZ) / 2.0);
                 const scaleX = ((ext.maxX - ext.minX) || 1) * gridCellSize;
                 const scaleZ = ((ext.maxZ - ext.minZ) || 1) * gridCellSize;
 
-                window.pathwaysTransforms[idx].scale.set(scaleX, scaleZ, 1);
-                window.pathwaysTransforms[idx].pos.set(midX, pathwayY, midZ);
+                MC.scene.pathwaysTransforms[idx].scale.set(scaleX, scaleZ, 1);
+                MC.scene.pathwaysTransforms[idx].pos.set(midX, pathwayY, midZ);
 
                 dummy.position.set(midX * xScale, pathwayY * yScale, midZ * zScale);
                 dummy.rotation.set(Math.PI / 2, 0, 0);
@@ -1783,7 +1726,7 @@ export function toggleElementVisibility(uuid, type, isHidden) {
         if (index === undefined || index === null) return;
 
         const pathwayDummy = new THREE.Object3D();
-        const t = window.pathwaysTransforms[index];
+        const t = MC.scene.pathwaysTransforms[index];
         const xScale = parseFloat(MC_UI.settingsGUIParameters.reactions_X_scale) || 1;
         const yScale = parseFloat(MC_UI.settingsGUIParameters.reactions_Y_scale) || 1;
         const zScale = parseFloat(MC_UI.settingsGUIParameters.reactions_Z_scale) || 1;
@@ -2314,19 +2257,19 @@ function getOrCreatePathwayLeader(pathwayIndex, isPrimary, side = "right") {
 
 
 function getPathwayPlaneBaseWidth() {
-    if (window._pathwayPlaneBaseWidth != null) return window._pathwayPlaneBaseWidth;
+    if (MC.settings._pathwayPlaneBaseWidth != null) return MC.settings._pathwayPlaneBaseWidth;
     const geo = MC.scene.allPathwaysMesh?.geometry;
     if (geo) {
         if (!geo.boundingBox) geo.computeBoundingBox();
         const bb = geo.boundingBox;
         if (bb) {
-            window._pathwayPlaneBaseWidth = (bb.max.x - bb.min.x); // geometry-space width
-            return window._pathwayPlaneBaseWidth;
+            MC.settings._pathwayPlaneBaseWidth = (bb.max.x - bb.min.x); // geometry-space width
+            return MC.settings._pathwayPlaneBaseWidth;
         }
     }
     // Fallback to previous assumption
-    window._pathwayPlaneBaseWidth = 101;
-    return window._pathwayPlaneBaseWidth;
+    MC.settings._pathwayPlaneBaseWidth = 101;
+    return MC.settings._pathwayPlaneBaseWidth;
 }
 
 
@@ -2795,10 +2738,10 @@ function _attachReactionPulseOBR(instanceMesh, epoch, indicesSet) {
         const yScale = parseFloat(MC_UI.settingsGUIParameters.reactions_Y_scale) || 1;
         const zScale = parseFloat(MC_UI.settingsGUIParameters.reactions_Z_scale) || 1;
         const basePositions = this.userData.basePositions; // you already fill this elsewhere
-        if (!basePositions || !this.userData._pulseIndices || !window.pathwaysTransforms) return;
+        if (!basePositions || !this.userData._pulseIndices || !MC.scene.pathwaysTransforms) return;
 
         // Recompute Y from current transforms so pulse stays glued after accordion settles
-        const transforms = window.pathwaysTransforms;
+        const transforms = MC.scene.pathwaysTransforms;
 
         for (const i of this.userData._pulseIndices) {
             const p = basePositions[i];
@@ -2837,7 +2780,7 @@ function _detachReactionPulseOBR(instanceMesh) {
     const yScale = parseFloat(MC_UI.settingsGUIParameters.reactions_Y_scale) || 1;
     const zScale = parseFloat(MC_UI.settingsGUIParameters.reactions_Z_scale) || 1;
     const basePositions = instanceMesh.userData.basePositions;
-    const transforms = window.pathwaysTransforms;
+    const transforms = MC.scene.pathwaysTransforms;
     if (!basePositions || !indicesSet || !transforms) return;
 
     const _dummy = new THREE.Object3D();
@@ -2896,11 +2839,11 @@ function pathwayIndicesForReaction(rxId) {
 // Canonical baseline of pathway Y's (never accumulates spacing)
 // ──────────────────────────────────────────────────────────────
 function ensurePathwaysBaseYs() {
-    const trs = window.pathwaysTransforms || [];
-    if (!window.pathwaysBaseYs || window.pathwaysBaseYs.length !== trs.length) {
-        window.pathwaysBaseYs = new Float32Array(trs.length);
+    const trs = MC.scene.pathwaysTransforms || [];
+    if (!MC.scene.pathwaysBaseYs || MC.scene.pathwaysBaseYs.length !== trs.length) {
+        MC.scene.pathwaysBaseYs = new Float32Array(trs.length);
         for (let i = 0; i < trs.length; i++) {
-            window.pathwaysBaseYs[i] = trs[i].pos.y; // capture current as baseline
+            MC.scene.pathwaysBaseYs[i] = trs[i].pos.y; // capture current as baseline
         }
     }
 }
@@ -3132,7 +3075,7 @@ function __animateAccordionCore(uuid, isOpening, duration = 500, isSelect, hover
         // If we are being asked to close (unhighlight) and this pathway is not “keepOpen”,
         // but there ARE selections elsewhere in the model, do nothing (let selections drive UI).
         if (!isOpening && !keepOpen) {
-            if (typeof window._hasAnySelection === 'function' ? window._hasAnySelection() : false) {
+            if (typeof MC.selection._hasAnySelection === 'function' ? MC.selection._hasAnySelection() : false) {
                 return; // Abort collapse; selected elements elsewhere will be reasserted by ui.js
             }
         }
@@ -3259,10 +3202,10 @@ function __animateAccordionCore(uuid, isOpening, duration = 500, isSelect, hover
 
         // Baseline that must never drift (captured once)
         ensurePathwaysBaseYs();
-        const baseYs0 = window.pathwaysBaseYs;
+        const baseYs0 = MC.scene.pathwaysBaseYs;
 
         // Current Ys snapshot (we animate from here)
-        const fromYs = window.pathwaysTransforms.map(t => t.pos.y);
+        const fromYs = MC.scene.pathwaysTransforms.map(t => t.pos.y);
 
         // Compute "open" target from the *baseline*, not from current
         const openYs = computeAccordionYs(baseYs0, primaryIdx, MC_UI.settingsGUIParameters.accordion_spacing || 0);
@@ -3316,14 +3259,14 @@ function __animateAccordionCore(uuid, isOpening, duration = 500, isSelect, hover
         // Collect indices to label for THIS pass (additive with selection via _selPathIdx)
         const _labelIndices = [];
         if (effectiveOpen) {
-            if (window.pathwaysTransforms[primaryIdx]) _labelIndices.push(primaryIdx);
+            if (MC.scene.pathwaysTransforms[primaryIdx]) _labelIndices.push(primaryIdx);
             secondaryPathwayIndices.forEach(idx => {
-                if (window.pathwaysTransforms[idx]) _labelIndices.push(idx);
+                if (MC.scene.pathwaysTransforms[idx]) _labelIndices.push(idx);
             });
         }
         // Also add any pre-selected pathway indices so their labels stay up
         _selPathIdx.forEach(idx => {
-            if (window.pathwaysTransforms[idx]) _labelIndices.push(idx);
+            if (MC.scene.pathwaysTransforms[idx]) _labelIndices.push(idx);
         });
 
         // --- Build GLOBAL selection sets early for UI (leaders+labels+reactions) ---
@@ -3420,7 +3363,7 @@ function __animateAccordionCore(uuid, isOpening, duration = 500, isSelect, hover
             _activePrimaryIdxForRings.forEach((idx) => {
                 const h = MC.scene.primaryHighlightsPool.children[used++];
                 if (!h) return;
-                const t = window.pathwaysTransforms[idx];
+                const t = MC.scene.pathwaysTransforms[idx];
                 if (!t) return;
 
                 const baseWidth = (101 * t.scale.x * xScale) + 10;
@@ -3485,7 +3428,7 @@ function __animateAccordionCore(uuid, isOpening, duration = 500, isSelect, hover
             secondaryPathwayIndices.forEach((idx, i) => {
                 const secondaryHighlight = MC.scene.secondaryHighlightsPool.children[i];
                 if (!secondaryHighlight) return;
-                const t = window.pathwaysTransforms[idx];
+                const t = MC.scene.pathwaysTransforms[idx];
                 if (!t) return;
 
                 const baseWidth = (101 * t.scale.x * xScale) + 10;
@@ -3576,7 +3519,7 @@ function __animateAccordionCore(uuid, isOpening, duration = 500, isSelect, hover
                     if (h.visible && h.userData.targetIdx != null && _activePrimaryIdxForRings.has(h.userData.targetIdx)) {
                         // Re-trigger pulse for selected primaries even during unhighlight
                         if (!h.userData.pulsing) {
-                            const t = window.pathwaysTransforms[h.userData.targetIdx];
+                            const t = MC.scene.pathwaysTransforms[h.userData.targetIdx];
                             if (t) {
                                 const baseWidth = (101 * t.scale.x * xScale) + 10;
                                 const baseDepth = (101 * t.scale.y * zScale) + 10;
@@ -3610,7 +3553,7 @@ function __animateAccordionCore(uuid, isOpening, duration = 500, isSelect, hover
 
             // Animate Pathways
             for (let i = 0; i < baseYs0.length; i++) {
-                const t = window.pathwaysTransforms[i];
+                const t = MC.scene.pathwaysTransforms[i];
                 pathwayDummy.position.set(t.pos.x * xScale, animatedYs[i] * yScale, t.pos.z * zScale);
                 pathwayDummy.scale.set(t.scale.x * xScale, t.scale.y * zScale, t.scale.z);
                 pathwayDummy.rotation.set(Math.PI / 2, 0, 0);
@@ -3689,7 +3632,7 @@ function __animateAccordionCore(uuid, isOpening, duration = 500, isSelect, hover
             // Update pathway label positions
             updatePathwayLabelPositions(
                 _activeLabels,
-                window.pathwaysTransforms,
+                MC.scene.pathwaysTransforms,
                 animatedYs, xScale, yScale, zScale,
                 primaryIdx,
                 secondaryPathwayIndices,
@@ -3698,7 +3641,7 @@ function __animateAccordionCore(uuid, isOpening, duration = 500, isSelect, hover
 
 
             // Keep the 50px leaders glued to the pathway edge (Y uses animatedYs[idx] * yScale)
-            updatePathwayLeaderPositions(_activeLeaders, window.pathwaysTransforms, animatedYs, xScale, yScale, zScale);
+            updatePathwayLeaderPositions(_activeLeaders, MC.scene.pathwaysTransforms, animatedYs, xScale, yScale, zScale);
 
             // Snap pathway labels to the far ends of their leaders (keeps CSS2D px length exact)
             attachLabelsToLeaderEnds(_activeLabels, _activeLeaders, 6); // 6px gap after the 50px line
@@ -3707,7 +3650,7 @@ function __animateAccordionCore(uuid, isOpening, duration = 500, isSelect, hover
             layoutPathwayLabelsMinimal(
                 _activeLabels,
                 _activeLeaders,
-                window.pathwaysTransforms, animatedYs, xScale, yScale, zScale,
+                MC.scene.pathwaysTransforms, animatedYs, xScale, yScale, zScale,
                 { gapPx: 6, marginPx: 2, maxExtraPx: 360 }
             );
 
@@ -3857,7 +3800,7 @@ function __animateAccordionCore(uuid, isOpening, duration = 500, isSelect, hover
             const growFactor = freezeAtMax ? 1 : (effectiveOpen ? u : (1 - u));
 
             if (pathwayHighlight && pathwayHighlight.visible) {
-                const t = window.pathwaysTransforms[primaryIdx];
+                const t = MC.scene.pathwaysTransforms[primaryIdx];
                 const centerPos = new THREE.Vector3(t.pos.x * xScale, animatedYs[primaryIdx] * yScale, t.pos.z * zScale);
                 pathwayHighlight.position.copy(centerPos);
                 pathwayHighlight.userData.grow = growFactor;
@@ -3882,7 +3825,7 @@ function __animateAccordionCore(uuid, isOpening, duration = 500, isSelect, hover
                 MC.scene.secondaryHighlightsPool.children.forEach(h => {
                     if (!h.visible || h.userData.targetIdx == null || h.userData.targetIdx < 0) return;
                     const idx = h.userData.targetIdx;
-                    const t = window.pathwaysTransforms[idx];
+                    const t = MC.scene.pathwaysTransforms[idx];
                     if (!t) return;
 
                     const centerPos = new THREE.Vector3(
@@ -3911,7 +3854,7 @@ function __animateAccordionCore(uuid, isOpening, duration = 500, isSelect, hover
                 MC.scene.primaryHighlightsPool.children.forEach(h => {
                     if (!h.visible || h.userData.targetIdx == null || h.userData.targetIdx < 0) return;
                     const idx = h.userData.targetIdx;
-                    const t = window.pathwaysTransforms[idx];
+                    const t = MC.scene.pathwaysTransforms[idx];
                     if (!t) return;
                     const centerPos = new THREE.Vector3(
                         t.pos.x * xScale,
@@ -3943,7 +3886,7 @@ function __animateAccordionCore(uuid, isOpening, duration = 500, isSelect, hover
 
             // Finalization at the end of the tween
             if (u > 0.99 && MC.animation._accordionEpoch === myEpoch) {
-                const transforms = window.pathwaysTransforms || [];
+                const transforms = MC.scene.pathwaysTransforms || [];
 
                 if (!isOpening && MC.selection.selection && MC.selection.selection.length > 0) {
                     return; // Don't close accordion when there are active selections
@@ -4026,7 +3969,7 @@ function __animateAccordionCore(uuid, isOpening, duration = 500, isSelect, hover
                 let selType = null;
                 if (MC.scene.pathwaysMeshesMap && MC.scene.pathwaysMeshesMap[selKey] != null) {
                     selType = 'pathway';
-                } else if (window.reactionsMeshesMap && window.reactionsMeshesMap[selKey] != null) {
+                } else if (MC.scene.reactionsMeshesMap && MC.scene.reactionsMeshesMap[selKey] != null) {
                     selType = 'reaction';
                 }
 
@@ -4281,7 +4224,7 @@ export function selectElement(uuid, type, isHighlight = null, isSelect) {
 
                 // Use the hovered reaction ID only for true hover (never for select/deselect).
                 const hId = (isHighlight === true && isSelect !== true)
-                    ? (typeof reactionID !== 'undefined' && reactionID !== null ? reactionID : window._hoveredReactionId)
+                    ? (typeof reactionID !== 'undefined' && reactionID !== null ? reactionID : MC.hover._hoveredReactionId)
                     : null;
 
                 // IMPORTANT: When hovering, re-sync every already-selected pathway so their
@@ -4439,8 +4382,8 @@ export function updatePathwaysOpacity() {
         }
 
         // If you cached the Float32Array, keep it consistent as well
-        if (window.pathwaysInstancedOpacity && window.pathwaysInstancedOpacity.length) {
-            const arr2 = window.pathwaysInstancedOpacity;
+        if (MC.scene.pathwaysInstancedOpacity && MC.scene.pathwaysInstancedOpacity.length) {
+            const arr2 = MC.scene.pathwaysInstancedOpacity;
             for (let i = 0; i < arr2.length; i++) {
                 arr2[i] = v;
             }
@@ -4497,22 +4440,22 @@ export function updateReactionsScale() {
     }
 
     // If geometry isn’t ready yet, stop here safely.
-    if (!window.pathwaysTransforms || !MC.scene.allPathwaysMesh) {
+    if (!MC.scene.pathwaysTransforms || !MC.scene.allPathwaysMesh) {
         return;
     }
 
     // ── Pathways instanced planes (keep your original transforms) ──
     const allPathwaysMesh = MC.scene.allPathwaysMesh;
     // (the rest of your existing function continues unchanged, starting from
-    //  the loop over window.pathwaysTransforms and updating instance matrices)
+    //  the loop over MC.scene.pathwaysTransforms and updating instance matrices)
 
 
     // ── Pathways instanced planes (keep your original transforms)
 
-    for (let i = 0; i < window.pathwaysTransforms.length; i++) {
+    for (let i = 0; i < MC.scene.pathwaysTransforms.length; i++) {
         const pathwayDummy = new THREE.Object3D();
-        const originalPosition = window.pathwaysTransforms[i].pos;
-        const originalScale = window.pathwaysTransforms[i].scale;
+        const originalPosition = MC.scene.pathwaysTransforms[i].pos;
+        const originalScale = MC.scene.pathwaysTransforms[i].scale;
 
         const newPosition = originalPosition.clone();
         newPosition.x *= MC.settings.currentScaleX;
@@ -4539,7 +4482,7 @@ export function updateReactionsScale() {
             if (!highlight.visible || highlight.userData.targetIdx == null || highlight.userData.targetIdx < 0) return;
 
             const idx = highlight.userData.targetIdx;
-            const t = window.pathwaysTransforms[idx];
+            const t = MC.scene.pathwaysTransforms[idx];
             if (!t) return;
 
             // Update position with current scale
@@ -4576,7 +4519,7 @@ export function updateReactionsScale() {
             let targetIdx = highlight.userData.targetIdx;
             if (targetIdx == null || targetIdx < 0) return;
 
-            const t = window.pathwaysTransforms[targetIdx];
+            const t = MC.scene.pathwaysTransforms[targetIdx];
             if (!t) return;
 
             // Update position with current scale
@@ -4610,7 +4553,7 @@ export function updateReactionsScale() {
         MC.labels._pathwayLabels.forEach((label, idx) => {
             if (!label.visible) return;
 
-            const t = window.pathwaysTransforms[idx];
+            const t = MC.scene.pathwaysTransforms[idx];
             if (!t) return;
 
             // Get current Y from transforms (this might be modified by accordion)
@@ -4630,7 +4573,7 @@ export function updateReactionsScale() {
         MC.labels._pathwayLeaders.forEach((leader, idx) => {
             if (!leader.visible) return;
 
-            const t = window.pathwaysTransforms[idx];
+            const t = MC.scene.pathwaysTransforms[idx];
             if (!t) return;
 
             // Half width of the pathway plane converted to *world* units (with current scale)
@@ -4678,7 +4621,7 @@ export function updateReactionsScale() {
             // Calculate the middle Y of all instances (using current transform Y positions)
             const pathwayYs = instances.map(inst => {
                 const pathwayIdx = Math.round(inst.position.y);
-                const t = window.pathwaysTransforms[pathwayIdx];
+                const t = MC.scene.pathwaysTransforms[pathwayIdx];
                 return t ? t.pos.y : inst.position.y;
             });
 
@@ -4711,7 +4654,7 @@ export function updateReactionsScale() {
                 // FIXED: Get the current Y position from pathway transforms
                 // p.y contains the pathway index, so we need to look up the current transform
                 const pathwayIdx = Math.round(p.y);
-                const t = window.pathwaysTransforms[pathwayIdx];
+                const t = MC.scene.pathwaysTransforms[pathwayIdx];
                 const currentY = t ? t.pos.y : p.y; // fallback to original if transform not found
 
                 dummy.position.set(
@@ -4750,9 +4693,9 @@ export function updateReactionsScale() {
             layoutPathwayLabelsMinimal(
                 activeLabels,
                 activeLeaders,
-                window.pathwaysTransforms,
+                MC.scene.pathwaysTransforms,
                 // Create animatedYs from current transform positions
-                new Float32Array(window.pathwaysTransforms.map(t => t.pos.y)),
+                new Float32Array(MC.scene.pathwaysTransforms.map(t => t.pos.y)),
                 MC.settings.currentScaleX,
                 MC.settings.currentScaleY,
                 MC.settings.currentScaleZ,
@@ -4860,7 +4803,7 @@ export function updateReactionsScale() {
                 let selType = null;
                 if (MC.scene.pathwaysMeshesMap && MC.scene.pathwaysMeshesMap[selKey] != null) {
                     selType = 'pathway';
-                } else if (window.reactionsMeshesMap && window.reactionsMeshesMap[selKey] != null) {
+                } else if (MC.scene.reactionsMeshesMap && MC.scene.reactionsMeshesMap[selKey] != null) {
                     selType = 'reaction';
                 }
 
@@ -4971,8 +4914,8 @@ export function renderCube() {
     if (MC.scene.allReactionsLines && MC.scene.allReactionsLines.children) {
         targets.push(...MC.scene.allReactionsLines.children);
     }
-    if (window.reactionsGroup && window.reactionsGroup.children) {
-        targets.push(...window.reactionsGroup.children);
+    if (MC.scene.reactionsGroup && MC.scene.reactionsGroup.children) {
+        targets.push(...MC.scene.reactionsGroup.children);
     }
     // Fallback: traverse the main scene for InstancedMesh that carry our metadata
     if (window.scene && targets.length === 0) {
@@ -5426,14 +5369,6 @@ export function clearAll() {
 //    after the subsequent left-button mouseup.
 // ─────────────────────────────────────────────────────────────────────────────
 (function __injectSelectSuppressionGate() {
-    // Tunable threshold (ms)
-    MC.animation.__SELECT_SUPPRESS_MS = 1000;
-
-    // Global state (NEW)
-    MC.animation._lmbDown = false;               // true while left button is down
-    MC.animation._lmbDownAt = 0;                 // performance.now() timestamp of mousedown
-    MC.animation._suppressSelectUntil = 0;       // any selectElement() until this time is discarded
-
     // Internal timer handle
     let __lmbHoldTimer = null;
 
