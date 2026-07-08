@@ -9,12 +9,12 @@ export let fileGUIParameters, settingsGUIParameters;
 let settingsGUI;
 let orbitControls;
 
-window.currentProject = new bioModels.MCProject();
-window.currentSample = new bioModels.Sample();
+MC.data.currentProject = new bioModels.MCProject();
+MC.data.currentSample = new bioModels.Sample();
 
-window.allProjects = [];
+MC.data.allProjects = [];
 
-window.ui = new UI.UI(updateRender.canvas, updateRender.renderer, updateRender.camera);
+MC.ui.ui = new UI.UI(updateRender.canvas, updateRender.renderer, updateRender.camera);
 
 export let depthWrite = false;
 
@@ -52,7 +52,7 @@ export function initUI() {
 
     //console.log("currentProject: ", currentProject);
 
-    window.currentProject.title = "New MCProject";
+    MC.data.currentProject.title = "New MCProject";
 
 
     const rootNode =
@@ -66,10 +66,10 @@ export function initUI() {
         icon: false
     };
 
-    window.allProjects.push(rootNode);
+    MC.data.allProjects.push(rootNode);
 
     /*
-        window.allProjects[0].children.push({
+        MC.data.allProjects[0].children.push({
     
             title: currentProject.title,
             folder: true,
@@ -81,7 +81,7 @@ export function initUI() {
     
     */
 
-    if (window.currentProject.children.length == 0) {
+    if (MC.data.currentProject.children.length == 0) {
         /*
                 const newMetagenome = new bioModels.Metagenome("New Metagenome");
                 currentProject.addMetagenome(newMetagenome);
@@ -426,7 +426,7 @@ export function createFileGUI() {
             const date = new Date().toUTCString();
 
             // flatten any one‐deep Sample wrappers (unchanged)
-            const flattenedChildren = window.currentProject.children.map(s => {
+            const flattenedChildren = MC.data.currentProject.children.map(s => {
                 if (s.children.length === 1 && s.children[0].type === 'sample') {
                     return s.children[0];
                 }
@@ -434,7 +434,7 @@ export function createFileGUI() {
             });
 
             const projectToSave = {
-                ...window.currentProject,
+                ...MC.data.currentProject,
                 children: flattenedChildren
             };
 
@@ -450,23 +450,23 @@ export function createFileGUI() {
             const jqState = {
                 // operands
                 operand_A:
-                    (window.ctrlA && window.ctrlA.selectEl && window.ctrlA.selectEl.value) ||
+                    (MC.ui.ctrlA && MC.ui.ctrlA.selectEl && MC.ui.ctrlA.selectEl.value) ||
                     ($("#operand_A").length ? $("#operand_A").val() : null) || null,
                 operand_B:
-                    (window.ctrlB && window.ctrlB.selectEl && window.ctrlB.selectEl.value) ||
+                    (MC.ui.ctrlB && MC.ui.ctrlB.selectEl && MC.ui.ctrlB.selectEl.value) ||
                     ($("#operand_B").length ? $("#operand_B").val() : null) || null,
 
                 // boolean operator (union, intersection, …)
                 operator:
-                    (window.booleanOperator && window.booleanOperator.selectEl && window.booleanOperator.selectEl.value) || "",
+                    (MC.ui.booleanOperator && MC.ui.booleanOperator.selectEl && MC.ui.booleanOperator.selectEl.value) || "",
 
                 // sort dropdowns (created with addJQueryUISelectToController)
-                sortReactionsBy: (typeof window.sortReactionsBy !== 'undefined') ? window.sortReactionsBy : null,
-                sortPathwaysBy: (typeof window.sortPathwaysBy !== 'undefined') ? window.sortPathwaysBy : null,
+                sortReactionsBy: (typeof MC.settings.sortReactionsBy !== 'undefined') ? MC.settings.sortReactionsBy : null,
+                sortPathwaysBy: (typeof MC.settings.sortPathwaysBy !== 'undefined') ? MC.settings.sortPathwaysBy : null,
 
                 // boolean enabler (the checkbox in the "operations" folder)
-                booleans: !!(window.booleans && typeof window.booleans.booleans === 'boolean'
-                    ? window.booleans.booleans
+                booleans: !!(MC.ui.booleans && typeof MC.ui.booleans.booleans === 'boolean'
+                    ? MC.ui.booleans.booleans
                     : false)
             };
 
@@ -475,7 +475,7 @@ export function createFileGUI() {
                 date: date,
                 project: projectToSave,
                 // already present in your file (kept intact)
-                selection: Array.isArray(window.selection) ? [...window.selection] : [],
+                selection: Array.isArray(MC.selection.selection) ? [...MC.selection.selection] : [],
                 // NEW
                 ui: {
                     settings: savedSettings,
@@ -555,7 +555,7 @@ export function createFileGUI() {
             const payload = {
                 id: `${uuid}_${name}`,
                 date: date,
-                sample: window.currentSample
+                sample: MC.data.currentSample
             };
             return JSON.stringify(payload);
         }
@@ -575,7 +575,7 @@ export function createFileGUI() {
                 const writable = await fileHandle.createWritable();
                 // extract base name without extension
                 let baseName = fileHandle.name.replace(/\.mgs$/i, '') || 'NewSample';
-                const jsonPayload = JSON.stringify(window.currentSample.children[0].children[0]);
+                const jsonPayload = JSON.stringify(MC.data.currentSample.children[0].children[0]);
                 const zip = new JSZip();
 
                 zip.file(`${baseName}.json`, jsonPayload);
@@ -778,10 +778,10 @@ export function createFileGUI() {
                             const sample = new bioModels.Sample(file.name, file);
                             sample.addSample(parsed);
 
-                            window.currentProject.addSample(sample);
-                            window.currentSample.addSample(sample);
+                            MC.data.currentProject.addSample(sample);
+                            MC.data.currentSample.addSample(sample);
 
-                            window.booleans = false;
+                            MC.ui.booleans = false;
 
                             const tree = $("#sceneGraphTree").fancytree("getTree");
                             const root = tree.getRootNode();
@@ -904,11 +904,11 @@ export function createFileGUI() {
     
                 // 6) Rehydrate into a real MCSample instance
                 //    (make sure you’ve added static fromJSON on MCSample)
-                window.currentSample = bioModels.Sample.fromJSON(envelope);
+                MC.data.currentSample = bioModels.Sample.fromJSON(envelope);
     
                 // 7) Attach this sample to your current project
                 //    (assumes you have a method like addSample on MCProject)
-                window.currentProject.addSample(window.currentSample);
+                MC.data.currentProject.addSample(MC.data.currentSample);
     
                 // 8) Update your FancyTree UI
                 const tree = $("#sceneGraphTree").fancytree("getTree");
@@ -916,10 +916,10 @@ export function createFileGUI() {
                 const root = tree.getRootNode();
     
     
-                //console.log("window.currentSample", window.currentSample);
+                //console.log("MC.data.currentSample", MC.data.currentSample);
     
                 // 9) For each child in your sample, render & add to the tree
-                window.currentSample.children.forEach(child => {
+                MC.data.currentSample.children.forEach(child => {
     
                     // Push into your 3D view, etc.
                     updateRender.buildGeometry();
@@ -977,7 +977,7 @@ export function createFileGUI() {
                 // 3) Parse envelope and rehydrate
                 const envelope = JSON.parse(jsonEntry.content);
                 // envelope has shape { id, date, project }
-                window.currentProject = bioModels.MCProject.fromJSON(envelope.project);
+                MC.data.currentProject = bioModels.MCProject.fromJSON(envelope.project);
 
                 // 4) Rebuild your FancyTree UI
                 const tree = $("#sceneGraphTree").fancytree("getTree");
@@ -985,7 +985,7 @@ export function createFileGUI() {
                 root.removeChildren();
 
                 const rootNode = {
-                    title: `scene graph [${window.currentProject.title}]`,
+                    title: `scene graph [${MC.data.currentProject.title}]`,
                     key: "mcproject",
                     folder: true,
                     expanded: true,
@@ -997,11 +997,11 @@ export function createFileGUI() {
 
                 // 5) Populate children exactly as before, but from the rehydrated instance
 
-                //console.log("window.currentProject", window.currentProject);
+                //console.log("MC.data.currentProject", MC.data.currentProject);
 
 
                 let datasetsOptions = [];
-                window.currentProject.children.forEach(child => {
+                MC.data.currentProject.children.forEach(child => {
                     datasetsOptions.push([child.id, child.children[0].name]);
                 });
                 let optionsMarkup = '';
@@ -1010,9 +1010,9 @@ export function createFileGUI() {
                 });
 
                 // 2) Replace operand A’s <select>
-                window.operand_A.empty().append(optionsMarkup).selectmenu("refresh");
+                MC.ui.operand_A.empty().append(optionsMarkup).selectmenu("refresh");
                 // 3) Replace operand B’s <select>
-                window.operand_B.empty().append(optionsMarkup).selectmenu("refresh");
+                MC.ui.operand_B.empty().append(optionsMarkup).selectmenu("refresh");
 
                 // ----- RESTORE UI / JQUERY STATE (safe order: set params → restore booleans/op/operands → cosmetic updates) -----
                 const savedUI = envelope && envelope.ui ? envelope.ui : null;
@@ -1023,8 +1023,8 @@ export function createFileGUI() {
                 if (savedSettings) {
                     Object.assign(settingsGUIParameters, savedSettings);
                     // Reflect saved values in the lil-gui without firing onChange handlers
-                    if (window._settingsCtrls) {
-                        const ctrls = window._settingsCtrls;
+                    if (MC.ui._settingsCtrls) {
+                        const ctrls = MC.ui._settingsCtrls;
                         for (const k in ctrls) {
                             const c = ctrls[k];
                             if (c && typeof c.updateDisplay === 'function') c.updateDisplay();
@@ -1034,19 +1034,19 @@ export function createFileGUI() {
                 }
 
                 // Values present in the current operand <select>s
-                const allValues = window.operand_A.find("option").map((_, opt) => opt.value).get();
+                const allValues = MC.ui.operand_A.find("option").map((_, opt) => opt.value).get();
                 const pickFirst = () => allValues[0] || "";
 
                 // (B) Restore boolean enable and operator BEFORE operands/operator cause rebuilds
                 if (savedJQ) {
 
                     // boolean enabler (DEFERRED)
-                    if (typeof savedJQ.booleans === 'boolean' && window.booleans) {
+                    if (typeof savedJQ.booleans === 'boolean' && MC.ui.booleans) {
                         // 1) Remember the intended state
                         __savedBoolean = savedJQ.booleans;
 
                         // 2) Force it OFF during load so intermediate rebuilds don't run boolean path
-                        window.booleans.booleans = false;
+                        MC.ui.booleans.booleans = false;
 
                         // Keep operand rows visually consistent while loading
                         if (typeof updateOperandsEnabled === 'function') {
@@ -1054,22 +1054,22 @@ export function createFileGUI() {
                         }
 
                         // Make the lil-gui reflect the temporary OFF state
-                        if (window.booleansCtrl && typeof window.booleansCtrl.updateDisplay === 'function') {
-                            window.booleansCtrl.updateDisplay();
+                        if (MC.ui.booleansCtrl && typeof MC.ui.booleansCtrl.updateDisplay === 'function') {
+                            MC.ui.booleansCtrl.updateDisplay();
                         }
                     }
 
 
                     // Mirror restored value into the lil-gui checkbox WITHOUT firing onChange:
-                    if (window.booleansCtrl && typeof window.booleansCtrl.updateDisplay === 'function') {
-                        window.booleansCtrl.updateDisplay();
+                    if (MC.ui.booleansCtrl && typeof MC.ui.booleansCtrl.updateDisplay === 'function') {
+                        MC.ui.booleansCtrl.updateDisplay();
                     }
 
 
                     // operator
-                    if (savedJQ.operator && window.booleanOperator && window.booleanOperator.selectEl) {
-                        window.booleanOperator.selectEl.value = savedJQ.operator;
-                        $(window.booleanOperator.selectEl).selectmenu('refresh');
+                    if (savedJQ.operator && MC.ui.booleanOperator && MC.ui.booleanOperator.selectEl) {
+                        MC.ui.booleanOperator.selectEl.value = savedJQ.operator;
+                        $(MC.ui.booleanOperator.selectEl).selectmenu('refresh');
                     }
 
                     // operands via canonical handlers (these call rebuildGeometry() themselves)
@@ -1084,7 +1084,7 @@ export function createFileGUI() {
 
                     // sort dropdowns (set both value and UI)
                     if (savedJQ.sortReactionsBy) {
-                        window.sortReactionsBy = savedJQ.sortReactionsBy;
+                        MC.settings.sortReactionsBy = savedJQ.sortReactionsBy;
                         const rxRow = Array.from(document.querySelectorAll('.controller')).find(r =>
                             r.querySelector('.name') && r.querySelector('.name').textContent.trim() === 'reactions by'
                         );
@@ -1095,7 +1095,7 @@ export function createFileGUI() {
                         }
                     }
                     if (savedJQ.sortPathwaysBy) {
-                        window.sortPathwaysBy = savedJQ.sortPathwaysBy;
+                        MC.settings.sortPathwaysBy = savedJQ.sortPathwaysBy;
                         const pwRow = Array.from(document.querySelectorAll('.controller')).find(r =>
                             r.querySelector('.name') && r.querySelector('.name').textContent.trim() === 'pathways by'
                         );
@@ -1127,7 +1127,7 @@ export function createFileGUI() {
                         updateRender.updateGridOpacity(settingsGUIParameters.grid_opacity);
 
                     if (typeof settingsGUIParameters.display_all_reactions_labels === 'boolean') {
-                        window.MC_LABELS_OFF = !settingsGUIParameters.display_all_reactions_labels;
+                        MC.animation.MC_LABELS_OFF = !settingsGUIParameters.display_all_reactions_labels;
                         if (typeof updateRender.refreshLabels === 'function') {
                             updateRender.refreshLabels();
                         }
@@ -1145,9 +1145,9 @@ export function createFileGUI() {
 
 
 
-                //console.log("window.booleanOperator",window.booleanOperator);
+                //console.log("MC.ui.booleanOperator",MC.ui.booleanOperator);
 
-                window.currentProject.children.forEach(parent => {
+                MC.data.currentProject.children.forEach(parent => {
 
                     parent.children.forEach(child => {
 
@@ -1174,14 +1174,14 @@ export function createFileGUI() {
                 // Restore persisted selection state (if present)
                 if (typeof envelope !== 'undefined' && Array.isArray(envelope.selection)) {
                     // Reset existing selection data structures
-                    window.selection = [];
-                    if (window._selectionIndex) {
-                        window._selectionIndex.clear();
+                    MC.selection.selection = [];
+                    if (MC.selection._selectionIndex) {
+                        MC.selection._selectionIndex.clear();
                     } else {
-                        window._selectionIndex = new Map();
+                        MC.selection._selectionIndex = new Map();
                     }
-                    if (window._selectionExclusions) {
-                        window._selectionExclusions.clear();
+                    if (MC.selection._selectionExclusions) {
+                        MC.selection._selectionExclusions.clear();
                     }
                     // Re‑apply each saved selection entry
                     const treeRef = $("#sceneGraphTree").fancytree("getTree");
@@ -1238,14 +1238,14 @@ export function createFileGUI() {
                 // and selection states restored.
                 if (__savedBoolean === true) {
                     // Flip the checkbox ON visually
-                    if (window.booleans) {
-                        window.booleans.booleans = true;
+                    if (MC.ui.booleans) {
+                        MC.ui.booleans.booleans = true;
                     }
                     if (typeof updateOperandsEnabled === 'function') {
                         updateOperandsEnabled(true);
                     }
-                    if (window.booleansCtrl && typeof window.booleansCtrl.updateDisplay === 'function') {
-                        window.booleansCtrl.updateDisplay();
+                    if (MC.ui.booleansCtrl && typeof MC.ui.booleansCtrl.updateDisplay === 'function') {
+                        MC.ui.booleansCtrl.updateDisplay();
                     }
 
                     // Now the scene is fully populated; recompute boolean result safely
@@ -1257,8 +1257,8 @@ export function createFileGUI() {
                 // === BOOLEAN TREE SYNC ON LOAD (INSERT THIS AT THE VERY END OF THE try {} BLOCK) ===
                 // If boolean mode is currently enabled, switch the fancytree to the single "AUB" sample view.
                 // If disabled, ensure we’re back to the normal per-sample view.
-                if (typeof window.ensureSceneGraphMatchesBooleanMode === 'function') {
-                    window.ensureSceneGraphMatchesBooleanMode();
+                if (typeof MC.functions.ensureSceneGraphMatchesBooleanMode === 'function') {
+                    MC.functions.ensureSceneGraphMatchesBooleanMode();
                 }
 
             } catch (err) {
@@ -1271,7 +1271,7 @@ export function createFileGUI() {
 
 
     newMCProject.addEventListener('click', async () => {
-        window.currentProject.reset();
+        MC.data.currentProject.reset();
         updateRender.clearAll();
         const tree = $("#sceneGraphTree").fancytree("getTree");
         const root = tree.getRootNode();
@@ -1451,7 +1451,7 @@ export function createGUI() {
                         // your creation logic here:
                         const re = new bioModels.Reaction(sampleId);
 
-                        window.currentProject.addReaction(re);
+                        MC.data.currentProject.addReaction(re);
                         //project.addMetagenome(re);
                         //console.log(currentProject);
 
@@ -1509,29 +1509,29 @@ let guard = false;
 function onA(val) {
 
     if (guard) return;
-    window.operand_A = val;
+    MC.ui.operand_A = val;
 
     updateRender.rebuildGeometry();
 
     // If boolean mode is active, refresh the tree to reflect the new result
-    if (window.booleans && (typeof window.booleans.booleans === 'boolean') && window.booleans.booleans) {
-        if (typeof window.ensureSceneGraphMatchesBooleanMode === 'function') {
-            window.ensureSceneGraphMatchesBooleanMode();
+    if (MC.ui.booleans && (typeof MC.ui.booleans.booleans === 'boolean') && MC.ui.booleans.booleans) {
+        if (typeof MC.functions.ensureSceneGraphMatchesBooleanMode === 'function') {
+            MC.functions.ensureSceneGraphMatchesBooleanMode();
         }
     }
 
     // collision?
-    const bVal = window.ctrlB.selectEl.value;
+    const bVal = MC.ui.ctrlB.selectEl.value;
     if (val === bVal) {
         guard = true;
         // grab A's full option list:
-        const opts = Array.from(window.ctrlA.selectEl.options).map(o => o.value);
+        const opts = Array.from(MC.ui.ctrlA.selectEl.options).map(o => o.value);
         // pick the first that isn't val
         const other = opts.find(v => v !== val) || '';
         // update B
-        window.ctrlB.selectEl.value = other;
-        $(window.ctrlB.selectEl).selectmenu('refresh');
-        window.operand_B = other;
+        MC.ui.ctrlB.selectEl.value = other;
+        $(MC.ui.ctrlB.selectEl).selectmenu('refresh');
+        MC.ui.operand_B = other;
 
         updateRender.rebuildGeometry();
         guard = false;
@@ -1542,25 +1542,25 @@ function onA(val) {
 function onB(val) {
 
     if (guard) return;
-    window.operand_B = val;
+    MC.ui.operand_B = val;
 
     updateRender.rebuildGeometry();
 
     // If boolean mode is active, refresh the tree to reflect the new result
-    if (window.booleans && (typeof window.booleans.booleans === 'boolean') && window.booleans.booleans) {
-        if (typeof window.ensureSceneGraphMatchesBooleanMode === 'function') {
-            window.ensureSceneGraphMatchesBooleanMode();
+    if (MC.ui.booleans && (typeof MC.ui.booleans.booleans === 'boolean') && MC.ui.booleans.booleans) {
+        if (typeof MC.functions.ensureSceneGraphMatchesBooleanMode === 'function') {
+            MC.functions.ensureSceneGraphMatchesBooleanMode();
         }
     }
 
-    const aVal = window.ctrlA.selectEl.value;
+    const aVal = MC.ui.ctrlA.selectEl.value;
     if (val === aVal) {
         guard = true;
-        const opts = Array.from(window.ctrlB.selectEl.options).map(o => o.value);
+        const opts = Array.from(MC.ui.ctrlB.selectEl.options).map(o => o.value);
         const other = opts.find(v => v !== val) || '';
-        window.ctrlA.selectEl.value = other;
-        $(window.ctrlA.selectEl).selectmenu('refresh');
-        window.operand_A = other;
+        MC.ui.ctrlA.selectEl.value = other;
+        $(MC.ui.ctrlA.selectEl).selectmenu('refresh');
+        MC.ui.operand_A = other;
 
         updateRender.rebuildGeometry();
         guard = false;
@@ -1623,7 +1623,7 @@ export function createExamplesGUI() {
 
                 // Parse and rehydrate project
                 const envelope = JSON.parse(jsonEntry.content);
-                window.currentProject = bioModels.MCProject.fromJSON(envelope.project);
+                MC.data.currentProject = bioModels.MCProject.fromJSON(envelope.project);
 
                 // Rebuild FancyTree UI
                 const tree = $("#sceneGraphTree").fancytree("getTree");
@@ -1631,7 +1631,7 @@ export function createExamplesGUI() {
                 root.removeChildren();
 
                 const rootNode = {
-                    title: `scene graph [${window.currentProject.title}]`,
+                    title: `scene graph [${MC.data.currentProject.title}]`,
                     key: "mcproject",
                     folder: true,
                     expanded: true,
@@ -1643,7 +1643,7 @@ export function createExamplesGUI() {
 
                 // Populate operand dropdowns
                 let datasetsOptions = [];
-                window.currentProject.children.forEach(child => {
+                MC.data.currentProject.children.forEach(child => {
                     datasetsOptions.push([child.id, child.children[0].name]);
                 });
                 let optionsMarkup = '';
@@ -1652,9 +1652,9 @@ export function createExamplesGUI() {
                 });
 
                 // 2) Replace operand A’s <select>
-                window.operand_A.empty().append(optionsMarkup).selectmenu("refresh");
+                MC.ui.operand_A.empty().append(optionsMarkup).selectmenu("refresh");
                 // 3) Replace operand B’s <select>
-                window.operand_B.empty().append(optionsMarkup).selectmenu("refresh");
+                MC.ui.operand_B.empty().append(optionsMarkup).selectmenu("refresh");
 
                 // ----- RESTORE UI / JQUERY STATE (safe order: set params → restore booleans/op/operands → cosmetic updates) -----
                 const savedUI = envelope && envelope.ui ? envelope.ui : null;
@@ -1665,8 +1665,8 @@ export function createExamplesGUI() {
                 if (savedSettings) {
                     Object.assign(settingsGUIParameters, savedSettings);
                     // Reflect saved values in the lil-gui without firing onChange handlers
-                    if (window._settingsCtrls) {
-                        const ctrls = window._settingsCtrls;
+                    if (MC.ui._settingsCtrls) {
+                        const ctrls = MC.ui._settingsCtrls;
                         for (const k in ctrls) {
                             const c = ctrls[k];
                             if (c && typeof c.updateDisplay === 'function') c.updateDisplay();
@@ -1675,29 +1675,29 @@ export function createExamplesGUI() {
                 }
 
                 // Values present in the current operand <select>s
-                const allValues = window.operand_A.find("option").map((_, opt) => opt.value).get();
+                const allValues = MC.ui.operand_A.find("option").map((_, opt) => opt.value).get();
                 const pickFirst = () => allValues[0] || "";
 
                 // (B) Restore boolean enable and operator BEFORE operands/operator cause rebuilds
                 if (savedJQ) {
                     // boolean enabler
-                    if (typeof savedJQ.booleans === 'boolean' && window.booleans) {
-                        window.booleans.booleans = savedJQ.booleans;
+                    if (typeof savedJQ.booleans === 'boolean' && MC.ui.booleans) {
+                        MC.ui.booleans.booleans = savedJQ.booleans;
                         if (typeof updateOperandsEnabled === 'function') {
                             updateOperandsEnabled(savedJQ.booleans);
                         }
                     }
 
                     // Mirror restored value into the lil-gui checkbox WITHOUT firing onChange:
-                    if (window.booleansCtrl && typeof window.booleansCtrl.updateDisplay === 'function') {
-                        window.booleansCtrl.updateDisplay();
+                    if (MC.ui.booleansCtrl && typeof MC.ui.booleansCtrl.updateDisplay === 'function') {
+                        MC.ui.booleansCtrl.updateDisplay();
                     }
 
 
                     // operator
-                    if (savedJQ.operator && window.booleanOperator && window.booleanOperator.selectEl) {
-                        window.booleanOperator.selectEl.value = savedJQ.operator;
-                        $(window.booleanOperator.selectEl).selectmenu('refresh');
+                    if (savedJQ.operator && MC.ui.booleanOperator && MC.ui.booleanOperator.selectEl) {
+                        MC.ui.booleanOperator.selectEl.value = savedJQ.operator;
+                        $(MC.ui.booleanOperator.selectEl).selectmenu('refresh');
                     }
 
                     // operands via canonical handlers (these call rebuildGeometry() themselves)
@@ -1712,7 +1712,7 @@ export function createExamplesGUI() {
 
                     // sort dropdowns (set both value and UI)
                     if (savedJQ.sortReactionsBy) {
-                        window.sortReactionsBy = savedJQ.sortReactionsBy;
+                        MC.settings.sortReactionsBy = savedJQ.sortReactionsBy;
                         const rxRow = Array.from(document.querySelectorAll('.controller')).find(r =>
                             r.querySelector('.name') && r.querySelector('.name').textContent.trim() === 'reactions by'
                         );
@@ -1723,7 +1723,7 @@ export function createExamplesGUI() {
                         }
                     }
                     if (savedJQ.sortPathwaysBy) {
-                        window.sortPathwaysBy = savedJQ.sortPathwaysBy;
+                        MC.settings.sortPathwaysBy = savedJQ.sortPathwaysBy;
                         const pwRow = Array.from(document.querySelectorAll('.controller')).find(r =>
                             r.querySelector('.name') && r.querySelector('.name').textContent.trim() === 'pathways by'
                         );
@@ -1755,7 +1755,7 @@ export function createExamplesGUI() {
                         updateRender.updateGridOpacity(settingsGUIParameters.grid_opacity);
 
                     if (typeof settingsGUIParameters.display_all_reactions_labels === 'boolean') {
-                        window.MC_LABELS_OFF = !settingsGUIParameters.display_all_reactions_labels;
+                        MC.animation.MC_LABELS_OFF = !settingsGUIParameters.display_all_reactions_labels;
                         if (typeof updateRender.refreshLabels === 'function') {
                             updateRender.refreshLabels();
                         }
@@ -1771,7 +1771,7 @@ export function createExamplesGUI() {
 
 
                 // Add samples to tree
-                window.currentProject.children.forEach(parent => {
+                MC.data.currentProject.children.forEach(parent => {
                     parent.children.forEach(child => {
                         const sample = new bioModels.Sample(child.name, "");
                         sample.title = `${child.name} (${sample.type})`;
@@ -1786,14 +1786,14 @@ export function createExamplesGUI() {
                 // Restore persisted selection state (if present)
                 if (typeof envelope !== 'undefined' && Array.isArray(envelope.selection)) {
                     // Reset existing selection data structures
-                    window.selection = [];
-                    if (window._selectionIndex) {
-                        window._selectionIndex.clear();
+                    MC.selection.selection = [];
+                    if (MC.selection._selectionIndex) {
+                        MC.selection._selectionIndex.clear();
                     } else {
-                        window._selectionIndex = new Map();
+                        MC.selection._selectionIndex = new Map();
                     }
-                    if (window._selectionExclusions) {
-                        window._selectionExclusions.clear();
+                    if (MC.selection._selectionExclusions) {
+                        MC.selection._selectionExclusions.clear();
                     }
                     // Re‑apply each saved selection entry
                     const treeRef = $("#sceneGraphTree").fancytree("getTree");
@@ -1850,14 +1850,14 @@ export function createExamplesGUI() {
                 // and selection states restored.
                 if (__savedBoolean === true) {
                     // Flip the checkbox ON visually
-                    if (window.booleans) {
-                        window.booleans.booleans = true;
+                    if (MC.ui.booleans) {
+                        MC.ui.booleans.booleans = true;
                     }
                     if (typeof updateOperandsEnabled === 'function') {
                         updateOperandsEnabled(true);
                     }
-                    if (window.booleansCtrl && typeof window.booleansCtrl.updateDisplay === 'function') {
-                        window.booleansCtrl.updateDisplay();
+                    if (MC.ui.booleansCtrl && typeof MC.ui.booleansCtrl.updateDisplay === 'function') {
+                        MC.ui.booleansCtrl.updateDisplay();
                     }
 
                     // Now the scene is fully populated; recompute boolean result safely
@@ -1924,7 +1924,7 @@ export function createWindowsGUI() {
             }
             else {
 
-                window.ui.initTaxonomyGraphDialog();
+                MC.ui.ui.initTaxonomyGraphDialog();
             }
         }
     };
@@ -1953,7 +1953,7 @@ export function createSettingsGUI() {
     const settingsGUI = new GUI({ width: 300 });
 
     // Store lil-gui controllers so we can refresh them without firing onChange
-    window._settingsCtrls = window._settingsCtrls || {};
+    MC.ui._settingsCtrls = MC.ui._settingsCtrls || {};
 
 
     window.dispatchEvent(new Event('MC_UI:ready'));
@@ -2059,13 +2059,13 @@ export function createSettingsGUI() {
 
     //gui.add(settingsGUIParameters, 'common_reaction').name('Highlight reaction on all pathways').onChange(selectCommonReaction);
 
-    window._settingsCtrls.reactions_opacity = settingsGUI.add(settingsGUIParameters, 'reactions_opacity', 0.0, 1.0, 0.01).name('all reactions opacity').onChange(updateRender.updateReactionsOpacity);
-    window._settingsCtrls.links_opacity = settingsGUI.add(settingsGUIParameters, 'links_opacity', 0.0, 1.0, 0.01).name('all links opacity').onChange(updateRender.updateLinksOpacity);
-    window._settingsCtrls.pathways_opacity = settingsGUI.add(settingsGUIParameters, 'pathways_opacity', 0.0, 1.0, 0.01).name('all pathways opacity').onChange(updateRender.updatePathwaysOpacity);
-    window._settingsCtrls.grid_opacity = settingsGUI.add(settingsGUIParameters, 'grid_opacity', 0.0, 1.0, 0.01).name('grid opacity').onChange(updateRender.updateGridOpacity);
-    window._settingsCtrls.reactions_X_scale = settingsGUI.add(settingsGUIParameters, 'reactions_X_scale', 0.01, 20.000, 0.01).name('reactions X scale').onChange(updateRender.updateReactionsScale);
-    window._settingsCtrls.reactions_Y_scale = settingsGUI.add(settingsGUIParameters, 'reactions_Y_scale', 0.01, 20.000, 0.01).name('reactions Y scale').onChange(updateRender.updateReactionsScale);
-    window._settingsCtrls.reactions_Z_scale = settingsGUI.add(settingsGUIParameters, 'reactions_Z_scale', 0.01, 20.000, 0.01).name('reactions Z scale').onChange(updateRender.updateReactionsScale);
+    MC.ui._settingsCtrls.reactions_opacity = settingsGUI.add(settingsGUIParameters, 'reactions_opacity', 0.0, 1.0, 0.01).name('all reactions opacity').onChange(updateRender.updateReactionsOpacity);
+    MC.ui._settingsCtrls.links_opacity = settingsGUI.add(settingsGUIParameters, 'links_opacity', 0.0, 1.0, 0.01).name('all links opacity').onChange(updateRender.updateLinksOpacity);
+    MC.ui._settingsCtrls.pathways_opacity = settingsGUI.add(settingsGUIParameters, 'pathways_opacity', 0.0, 1.0, 0.01).name('all pathways opacity').onChange(updateRender.updatePathwaysOpacity);
+    MC.ui._settingsCtrls.grid_opacity = settingsGUI.add(settingsGUIParameters, 'grid_opacity', 0.0, 1.0, 0.01).name('grid opacity').onChange(updateRender.updateGridOpacity);
+    MC.ui._settingsCtrls.reactions_X_scale = settingsGUI.add(settingsGUIParameters, 'reactions_X_scale', 0.01, 20.000, 0.01).name('reactions X scale').onChange(updateRender.updateReactionsScale);
+    MC.ui._settingsCtrls.reactions_Y_scale = settingsGUI.add(settingsGUIParameters, 'reactions_Y_scale', 0.01, 20.000, 0.01).name('reactions Y scale').onChange(updateRender.updateReactionsScale);
+    MC.ui._settingsCtrls.reactions_Z_scale = settingsGUI.add(settingsGUIParameters, 'reactions_Z_scale', 0.01, 20.000, 0.01).name('reactions Z scale').onChange(updateRender.updateReactionsScale);
 
 
 
@@ -2108,10 +2108,10 @@ export function createSettingsGUI() {
 
         // upgrade to jQuery‑UI
         if (label === "operand A") {
-            window.operand_A = men;
+            MC.ui.operand_A = men;
         }
         else if (label === "operand B") {
-            window.operand_B = men;
+            MC.ui.operand_B = men;
 
         }
 
@@ -2145,7 +2145,7 @@ export function createSettingsGUI() {
         ],
         initialValue: 'reaction',
         onChange: v => {
-            window.sortReactionsBy = v;
+            MC.settings.sortReactionsBy = v;
             updateRender.rebuildGeometry();
         }
     });
@@ -2162,26 +2162,26 @@ export function createSettingsGUI() {
         ],
         initialValue: 'pathway',
         onChange: v => {
-            window.sortPathwaysBy = v;
+            MC.settings.sortPathwaysBy = v;
             updateRender.rebuildGeometry();
         }
     });
 
 
     const operationsFolder = settingsGUI.addFolder('operations');
-    window.booleans = { booleans: false };
-    window.booleansCtrl = null; // NEW: keep a reference; used on load to refresh the UI
+    MC.ui.booleans = { booleans: false };
+    MC.ui.booleansCtrl = null; // NEW: keep a reference; used on load to refresh the UI
     const controls = [];  // only operand rows go here
 
-    window.booleansCtrl = operationsFolder
-        .add(window.booleans, 'booleans')
+    MC.ui.booleansCtrl = operationsFolder
+        .add(MC.ui.booleans, 'booleans')
         .name('boolean')
         .onChange(enabled => {
             updateOperandsEnabled(enabled);
             try { updateRender.rebuildGeometry(); }
             finally {
-                if (typeof window.ensureSceneGraphMatchesBooleanMode === 'function') {
-                    window.ensureSceneGraphMatchesBooleanMode();
+                if (typeof MC.functions.ensureSceneGraphMatchesBooleanMode === 'function') {
+                    MC.functions.ensureSceneGraphMatchesBooleanMode();
                 }
             }
         });
@@ -2189,27 +2189,27 @@ export function createSettingsGUI() {
 
 
     // Operand A
-    window.ctrlA = addJQueryUISelectToController({
+    MC.ui.ctrlA = addJQueryUISelectToController({
         folder: operationsFolder,
         label: 'operand A',
         options: [["none", "none"]],
         initialValue: 'none',
         onChange: onA
     });
-    controls.push(window.ctrlA);
+    controls.push(MC.ui.ctrlA);
 
 
     // Operand B
-    window.ctrlB = addJQueryUISelectToController({
+    MC.ui.ctrlB = addJQueryUISelectToController({
         folder: operationsFolder,
         label: 'operand B',
         options: [["none", "none"]],
         initialValue: 'none',
         onChange: onB
     });
-    controls.push(window.ctrlB);
+    controls.push(MC.ui.ctrlB);
 
-    window.booleanOperator = addJQueryUISelectToController({
+    MC.ui.booleanOperator = addJQueryUISelectToController({
         folder: operationsFolder,
         label: 'operator',
         options: [
@@ -2225,18 +2225,18 @@ export function createSettingsGUI() {
             updateRender.rebuildGeometry();
 
             // If boolean mode is active, refresh the tree to reflect the new result
-            if (window.booleans && (typeof window.booleans.booleans === 'boolean') && window.booleans.booleans) {
+            if (MC.ui.booleans && (typeof MC.ui.booleans.booleans === 'boolean') && MC.ui.booleans.booleans) {
                 ensureSceneGraphMatchesBooleanMode();
             }
         }
 
     });
 
-    controls.push(window.booleanOperator);
+    controls.push(MC.ui.booleanOperator);
 
 
     // Shared enabler
-    window.updateOperandsEnabled = function (enabled) {
+    MC.ui.updateOperandsEnabled = function (enabled) {
         for (const { rowEl, selectEl, labelEl } of controls) {
             selectEl.parentElement.classList.toggle('ui-state-disabled', !enabled);
             $(selectEl).selectmenu(enabled ? 'enable' : 'disable');
@@ -2391,12 +2391,12 @@ function onMouseUp(event) {
 // BOOLEAN MODE TREE HELPERS
 // These functions toggle the #sceneGraphTree between normal per-sample mode and
 // a single "AUB result" sample that contains only the boolean operation result.
-// They do not mutate window.currentProject; they only rebuild the tree UI.
+// They do not mutate MC.data.currentProject; they only rebuild the tree UI.
 // ───────────────────────────────────────────────────────────────────────────────
 
 function enterBooleanTreeMode() {
 
-    window.__wasBooleanTreeOnce = true;
+    MC.ui.__wasBooleanTreeOnce = true;
     const tree = $("#sceneGraphTree").fancytree("getTree");
     if (!tree) return;
 
@@ -2406,7 +2406,7 @@ function enterBooleanTreeMode() {
 
     // Re-add the root node like your normal rebuild path does
     const rootNode = {
-        title: `scene graph [${window.currentProject.title}]`,
+        title: `scene graph [${MC.data.currentProject.title}]`,
         key: "mcproject",
         folder: true,
         expanded: true,
@@ -2417,17 +2417,17 @@ function enterBooleanTreeMode() {
     tree.reload([rootNode]);
 
     // Compute boolean rows (union of the currently selected operator semantics)
-    const opSel = window.booleanOperator && window.booleanOperator.selectEl ? window.booleanOperator.selectEl.value : '';
-    const aSel = window.ctrlA && window.ctrlA.selectEl ? window.ctrlA.selectEl.value : '';
-    const bSel = window.ctrlB && window.ctrlB.selectEl ? window.ctrlB.selectEl.value : '';
+    const opSel = MC.ui.booleanOperator && MC.ui.booleanOperator.selectEl ? MC.ui.booleanOperator.selectEl.value : '';
+    const aSel = MC.ui.ctrlA && MC.ui.ctrlA.selectEl ? MC.ui.ctrlA.selectEl.value : '';
+    const bSel = MC.ui.ctrlB && MC.ui.ctrlB.selectEl ? MC.ui.ctrlB.selectEl.value : '';
 
     if (!opSel || !aSel) return;
 
     const findRows = (id) => {
-        const group = window.currentProject.children.find(c => c.id === id);
+        const group = MC.data.currentProject.children.find(c => c.id === id);
         if (!group || !group.children || !group.children[0] || !Array.isArray(group.children[0].data)) return [];
         // Keep the same inclusion filter you use for geometry build
-        return group.children[0].data.filter(r => Array.isArray(window.uniqueReactions) ? window.uniqueReactions.includes(r[2]) : true);
+        return group.children[0].data.filter(r => Array.isArray(MC.data.uniqueReactions) ? MC.data.uniqueReactions.includes(r[2]) : true);
     };
 
     const A = findRows(aSel);
@@ -2479,11 +2479,11 @@ function enterBooleanTreeMode() {
     sampleNode.data = Object.assign({}, sampleNode.data, { isBooleanResult: true });
 
     // We need pathway model IDs to be consistent with selectElement().
-    // We try to resolve pathway UUID via window.pathwayModels (rebuilt by geometry).
+    // We try to resolve pathway UUID via MC.data.pathwayModels (rebuilt by geometry).
     // Fallback: use the pathway name as ID (constructor uses name-based ids in your build path).
     const idByName = {};
-    if (Array.isArray(window.pathwayModels)) {
-        for (const m of window.pathwayModels) {
+    if (Array.isArray(MC.data.pathwayModels)) {
+        for (const m of MC.data.pathwayModels) {
             if (m && m.name && m.id) idByName[m.name] = m.id;
         }
     }
@@ -2528,7 +2528,7 @@ function exitBooleanTreeMode() {
 
     // 1. Reload the tree with just the root node (like loadMGPFile does)
     const rootNode = {
-        title: `scene graph [${window.currentProject.title || 'project'}]`,
+        title: `scene graph [${MC.data.currentProject.title || 'project'}]`,
         key: "mcproject",
         folder: true,
         expanded: true,
@@ -2543,8 +2543,8 @@ function exitBooleanTreeMode() {
     if (!mcNode) return;
 
     // 3. Rebuild the tree structure exactly like loadMGPFile does
-    if (window.currentProject && Array.isArray(window.currentProject.children)) {
-        window.currentProject.children.forEach(parent => {
+    if (MC.data.currentProject && Array.isArray(MC.data.currentProject.children)) {
+        MC.data.currentProject.children.forEach(parent => {
             if (parent.children && Array.isArray(parent.children)) {
                 parent.children.forEach(child => {
                     // Create sample node with proper structure
@@ -2570,13 +2570,13 @@ function exitBooleanTreeMode() {
     updateRender.rebuildGeometry();
 }
 
-window.exitBooleanTreeMode = exitBooleanTreeMode;
+MC.functions.exitBooleanTreeMode = exitBooleanTreeMode;
 
-window.ensureSceneGraphMatchesBooleanMode = function ensureSceneGraphMatchesBooleanMode() {
-    console.debug('ensureSceneGraphMatchesBooleanMode()', { val: window.booleans?.booleans, type: typeof window.booleans?.booleans });
+MC.functions.ensureSceneGraphMatchesBooleanMode = function ensureSceneGraphMatchesBooleanMode() {
+    console.debug('ensureSceneGraphMatchesBooleanMode()', { val: MC.ui.booleans?.booleans, type: typeof MC.ui.booleans?.booleans });
 
-    const isBoolean = !!(window.booleans && (typeof window.booleans.booleans === 'boolean') && window.booleans.booleans);
+    const isBoolean = !!(MC.ui.booleans && (typeof MC.ui.booleans.booleans === 'boolean') && MC.ui.booleans.booleans);
     if (isBoolean) {
         enterBooleanTreeMode();
-    } else if (window.__wasBooleanTreeOnce) { exitBooleanTreeMode(); }
+    } else if (MC.ui.__wasBooleanTreeOnce) { exitBooleanTreeMode(); }
 };
