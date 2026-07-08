@@ -42,11 +42,11 @@ import { MC } from './MGS.2.state.js';
 
 // === TEMP PERF SWITCHES (safe to remove later) ===============================
 // Turn *all* pulses/tweens off (rings, reaction pulse). Keeps visuals static.
-if (window.MC_ANIM_OFF === undefined) window.MC_ANIM_OFF = false;
+if (MC.animation.MC_ANIM_OFF === undefined) MC.animation.MC_ANIM_OFF = false;
 // Skip CSS2D label layout/position updates in highlight path.
-if (window.MC_LABELS_OFF === undefined) window.MC_LABELS_OFF = false; // set true if labels heavy
+if (MC.animation.MC_LABELS_OFF === undefined) MC.animation.MC_LABELS_OFF = false; // set true if labels heavy
 // Freeze any per-frame “pulseFactor” at 0 (or at max if you prefer) in loops.
-if (window.MC_PULSE_FREEZE === undefined) window.MC_PULSE_FREEZE = false;
+if (MC.animation.MC_PULSE_FREEZE === undefined) MC.animation.MC_PULSE_FREEZE = false;
 
 export let mainScene, labelsScene, pathwaysScene;
 export let renderer, labelRenderer, camera, orbitControls, raycaster, mouse;
@@ -54,18 +54,18 @@ export let renderer, labelRenderer, camera, orbitControls, raycaster, mouse;
 // ─────────────────────────────────────────────────────────────
 // Raycast hover state (module-scope, NOT redeclared anywhere else)
 // ─────────────────────────────────────────────────────────────
-if (!window._hoveredReaction) window._hoveredReaction = null; // external read-only contract
+if (!MC.hover._hoveredReaction) MC.hover._hoveredReaction = null; // external read-only contract
 
 // Last UUID we triggered via raycast (prevents redundant calls)
-if (!window._lastRayUuid) window._lastRayUuid = null;
+if (!MC.hover._lastRayUuid) MC.hover._lastRayUuid = null;
 
 
 // Map reactionId -> FancyTree node.key (composite uuid used by highlightElement)
-if (!window._reactionIdToNodeKey) window._reactionIdToNodeKey = new Map();
+if (!MC.labels._reactionIdToNodeKey) MC.labels._reactionIdToNodeKey = new Map();
 
-window.pathwaysMeshesMap = window.pathwaysMeshesMap || {};
+MC.scene.pathwaysMeshesMap = MC.scene.pathwaysMeshesMap || {};
 
-window.raycast = window.raycast || true;
+MC.settings.raycast = MC.settings.raycast || true;
 
 
 
@@ -77,30 +77,30 @@ let pathwayHighlight;
 
 let depthWrite = true;
 
-window.allPathways = [];
-window.allPathwaysNames = [];
+MC.data.allPathways = [];
+MC.data.allPathwaysNames = [];
 
-window.pathwaysPositions = [];
-window.allReactionsXZ = [];
-window.reactionsInstances = [];
+MC.data.pathwaysPositions = [];
+MC.data.allReactionsXZ = [];
+MC.data.reactionsInstances = [];
 
-window.allPathwaysInstancesMeshes = [];
+MC.scene.allPathwaysInstancesMeshes = [];
 
-window.rebuildGeometry = rebuildGeometry;
+MC.functions.rebuildGeometry = rebuildGeometry;
 
 //window.sortBy = "pathway";
-window.sortReactionsBy = "reaction";
+MC.settings.sortReactionsBy = "reaction";
 
-window.sortPathwaysBy = "pathway";
+MC.settings.sortPathwaysBy = "pathway";
 
-window.reactionMaterialClones = [];
-window.reactionGeometryClones = [];
-window.reactionLinesClones = [];
+MC.scene.reactionMaterialClones = [];
+MC.scene.reactionGeometryClones = [];
+MC.scene.reactionLinesClones = [];
 
 // === Hover tracking (non-breaking) ============================================
 // Tracks the last hovered context so we can properly close hover-only visuals.
-if (!window._hoverCtx) {
-    window._hoverCtx = {
+if (!MC.hover._hoverCtx) {
+    MC.hover._hoverCtx = {
         type: null,            // "pathway" | "reaction"
         pathwayUUID: null,     // string
         reactionId: null       // string | null
@@ -112,8 +112,8 @@ if (!window._hoverCtx) {
 function _isPathwayOpenBySelection(pathwayUUID) {
     if (!pathwayUUID) return false;
     try {
-        const pathwaySelected = !!window._isPathwaySelected(pathwayUUID);
-        const hasRxSelected = !!window._hasAnyReactionSelectedInPathway(pathwayUUID);
+        const pathwaySelected = !!MC.selection._isPathwaySelected(pathwayUUID);
+        const hasRxSelected = !!MC.selection._hasAnyReactionSelectedInPathway(pathwayUUID);
         return (pathwaySelected || hasRxSelected);
     } catch (e) {
         console.warn('[hover] _isPathwayOpenBySelection error:', e);
@@ -124,7 +124,7 @@ function _isPathwayOpenBySelection(pathwayUUID) {
 
 
 function _closePreviousHoverIfAny() {
-    const h = window._hoverCtx;
+    const h = MC.hover._hoverCtx;
     if (!h || !h.pathwayUUID) return;
 
     // If selection requires this pathway to remain open, re-assert "open" instead of closing it.
@@ -135,8 +135,8 @@ function _closePreviousHoverIfAny() {
         // Extra guard: if the hovered item was a reaction AND that reaction is selected, keep open.
         if (!shouldStayOpen && h.type === 'reaction' && h.reactionId) {
             try {
-                if (typeof window._isReactionSelected === 'function') {
-                    shouldStayOpen = !!window._isReactionSelected(h.pathwayUUID, h.reactionId);
+                if (typeof MC.selection._isReactionSelected === 'function') {
+                    shouldStayOpen = !!MC.selection._isReactionSelected(h.pathwayUUID, h.reactionId);
                 }
             } catch (e) {
                 // ignore
@@ -162,18 +162,18 @@ function _closePreviousHoverIfAny() {
     }
 
     // Clear hover state
-    window._hoverCtx.type = null;
-    window._hoverCtx.pathwayUUID = null;
-    window._hoverCtx.reactionId = null;
+    MC.hover._hoverCtx.type = null;
+    MC.hover._hoverCtx.pathwayUUID = null;
+    MC.hover._hoverCtx.reactionId = null;
 }
 
 
 // Open hover visuals for a new hovered item (records the hover context first).
 function _openNewHover(type, pathwayUUID, reactionId) {
     // Record hover state BEFORE applying visuals so subsequent calls can close it.
-    window._hoverCtx.type = type || null;
-    window._hoverCtx.pathwayUUID = pathwayUUID || null;
-    window._hoverCtx.reactionId = reactionId || null;
+    MC.hover._hoverCtx.type = type || null;
+    MC.hover._hoverCtx.pathwayUUID = pathwayUUID || null;
+    MC.hover._hoverCtx.reactionId = reactionId || null;
 
     try {
         // We "open" hover on that pathway.
@@ -251,7 +251,7 @@ async function loadPathwaysFromServer() {
     }
 }
 
-window.pathwaysDescription = await loadPathwaysFromServer();
+MC.data.pathwaysDescription = await loadPathwaysFromServer();
 
 async function loadReactionsFromServer() {
     try {
@@ -281,7 +281,7 @@ async function loadReactionsFromServer() {
     }
 }
 
-window.reactionsDescription = await loadReactionsFromServer();
+MC.data.reactionsDescription = await loadReactionsFromServer();
 
 
 // Update the setupPostProcessing function
@@ -319,8 +319,8 @@ function storeOriginalMaterials() {
     materials = {}; // Reset materials storage
 
     // Store reaction cube materials (with null check)
-    if (window.allReactionsInstancesMeshes) {
-        window.allReactionsInstancesMeshes.traverse(obj => {
+    if (MC.scene.allReactionsInstancesMeshes) {
+        MC.scene.allReactionsInstancesMeshes.traverse(obj => {
             if (obj.isInstancedMesh) {
                 materials[obj.uuid] = obj.material;
             }
@@ -328,8 +328,8 @@ function storeOriginalMaterials() {
     }
 
     // Store line materials (with null check)
-    if (window.allReactionsLines) {
-        window.allReactionsLines.traverse(obj => {
+    if (MC.scene.allReactionsLines) {
+        MC.scene.allReactionsLines.traverse(obj => {
             if (obj.isLineSegments) {
                 materials[obj.uuid] = obj.material;
             }
@@ -547,7 +547,7 @@ export function setupScenes() {
     // ─────────────────────────────────────────────────────────────
     (function initCss2DHoverRaycastGate() {
         // Make sure the flag exists and defaults to true
-        if (typeof window.raycast !== 'boolean') window.raycast = true;
+        if (typeof MC.settings.raycast !== 'boolean') MC.settings.raycast = true;
 
         // Match your label DOMs (adjust only if your classes differ)
         const LABEL_HOVER_SELECTOR = '.reactionLabel__content, .pathwayLabel__content';
@@ -556,7 +556,7 @@ export function setupScenes() {
         document.addEventListener('pointerover', function (e) {
             const el = e.target && e.target.closest ? e.target.closest(LABEL_HOVER_SELECTOR) : null;
             if (el) {
-                window.raycast = false;
+                MC.settings.raycast = false;
             }
         }, true);
 
@@ -564,7 +564,7 @@ export function setupScenes() {
             // When leaving, ensure the new hovered element (relatedTarget) isn't still inside a label
             const toEl = e.relatedTarget && (e.relatedTarget.closest ? e.relatedTarget.closest(LABEL_HOVER_SELECTOR) : null);
             if (!toEl) {
-                setTimeout("window.raycast = true;", 1000);
+                setTimeout("MC.settings.raycast = true;", 1000);
             }
         }, true);
     })();
@@ -666,7 +666,7 @@ export function setupScenes() {
 
     var gridLines = 101;
 
-    window.gridGroup = createGrid(gridDimensions, gridMin, gridMax, gridLines, gridColor, 1.0);
+    MC.scene.gridGroup = createGrid(gridDimensions, gridMin, gridMax, gridLines, gridColor, 1.0);
 
     const axesHelper = new THREE.AxesHelper(5);
 
@@ -676,7 +676,7 @@ export function setupScenes() {
 
     mainScene.add(axesHelper);
 
-    mainScene.add(window.gridGroup);
+    mainScene.add(MC.scene.gridGroup);
 
     // --- Rounded-corner 1×1 unit rect centered at origin (in XZ), to be scaled/positioned later
     // --- Rounded-corner 1×1 unit rect centered at origin (in XZ), to be scaled/positioned later
@@ -725,7 +725,7 @@ export function setupScenes() {
         side: THREE.DoubleSide
     });
 
-    window.secondaryHighlightsPool = new THREE.Group();
+    MC.scene.secondaryHighlightsPool = new THREE.Group();
     const poolSize = 50; // Max number of simultaneous secondary highlights
     for (let i = 0; i < poolSize; i++) {
         const secondary = new Line2(highlightGeom.clone(), secondaryHighlightMat);
@@ -733,13 +733,13 @@ export function setupScenes() {
         secondary.renderOrder = 998; // Just below primary
         secondary.frustumCulled = false;
         secondary.geometry.applyMatrix4(swapXZMatrix);
-        window.secondaryHighlightsPool.add(secondary);
+        MC.scene.secondaryHighlightsPool.add(secondary);
     }
-    mainScene.add(window.secondaryHighlightsPool);
+    mainScene.add(MC.scene.secondaryHighlightsPool);
 
     // --- NEW: Pool of primary (red) highlighters to support additive selection+hover ---
-    if (!window.primaryHighlightsPool) {
-        window.primaryHighlightsPool = new THREE.Group();
+    if (!MC.scene.primaryHighlightsPool) {
+        MC.scene.primaryHighlightsPool = new THREE.Group();
         const primaryPoolSize = 16; // enough for selected + one hovered
         for (let i = 0; i < primaryPoolSize; i++) {
             // Reuse highlight geometry; clone material so per-mesh props don't clash
@@ -750,9 +750,9 @@ export function setupScenes() {
             prim.geometry.applyMatrix4(swapXZMatrix);
             prim.userData = prim.userData || {};
             prim.userData.targetIdx = -1; // pathway index this ring follows
-            window.primaryHighlightsPool.add(prim);
+            MC.scene.primaryHighlightsPool.add(prim);
         }
-        mainScene.add(window.primaryHighlightsPool);
+        mainScene.add(MC.scene.primaryHighlightsPool);
     }
 
 
@@ -913,10 +913,10 @@ export function buildGeometry() {
 }
 
 export function rebuildGeometry() {
-    if (!window.allReactionsInstancesMeshes) return false;
+    if (!MC.scene.allReactionsInstancesMeshes) return false;
 
-    clearGroup(window.allReactionsInstancesMeshes);
-    clearGroup(window.allReactionsLines);
+    clearGroup(MC.scene.allReactionsInstancesMeshes);
+    clearGroup(MC.scene.allReactionsLines);
 
     samplesReady = false;
     updatePathways();
@@ -957,7 +957,7 @@ export function updatePathways() {
 
     // ── 1) Gather & sort pathways ──────────────────────────
     const rows = [];
-    window.currentProject.children.forEach(child => {
+    MC.data.currentProject.children.forEach(child => {
         child.children[0].data.forEach(([pw, , rx]) => {
             if (!pw.startsWith("unknown")) rows.push([pw, rx]);
         });
@@ -971,7 +971,7 @@ export function updatePathways() {
     }
 
     let names = Object.keys(pwToSet);
-    const mode = window.sortPathwaysBy;
+    const mode = MC.settings.sortPathwaysBy;
 
     switch (mode) {
         case "occurrence":
@@ -1008,29 +1008,29 @@ export function updatePathways() {
     // In updatePathways(), right after the sorting logic and before "Ensure stable Pathway models"
     // around line 640:
 
-    window.allPathwaysNames = names;
-    window.pathwaysPositions = Object.fromEntries(names.map((p, i) => [p, i]));
+    MC.data.allPathwaysNames = names;
+    MC.data.pathwaysPositions = Object.fromEntries(names.map((p, i) => [p, i]));
 
-    window.pathwayToReactionsMap = {};
+    MC.data.pathwayToReactionsMap = {};
     for (const [pw, rx] of rows) {
-        if (!window.pathwayToReactionsMap[pw]) {
-            window.pathwayToReactionsMap[pw] = new Set();
+        if (!MC.data.pathwayToReactionsMap[pw]) {
+            MC.data.pathwayToReactionsMap[pw] = new Set();
         }
-        window.pathwayToReactionsMap[pw].add(rx);
+        MC.data.pathwayToReactionsMap[pw].add(rx);
     }
 
 
     // ── 2) Ensure stable Pathway models ────────────────────
     // Always reorder models to match the new `names` order.
     // Reuse existing instances when possible (preserves IDs & tree nodes).
-    if (!window.pathwayModels) window.pathwayModels = [];
+    if (!MC.data.pathwayModels) MC.data.pathwayModels = [];
 
     const existingByName = Object.fromEntries(
-        window.pathwayModels.map(m => [m.name, m])
+        MC.data.pathwayModels.map(m => [m.name, m])
     );
 
     // Rebuild the array in the *current* sorted order.
-    window.pathwayModels = names.map(pw => {
+    MC.data.pathwayModels = names.map(pw => {
         let m = existingByName[pw];
         if (!m) {
             m = new bioModels.Pathway(pw, "");
@@ -1040,12 +1040,12 @@ export function updatePathways() {
     });
 
     // ── 3) Tear down old InstancedMesh ─────────────────────
-    if (window.allPathwaysMesh) {
-        pathwaysSet.remove(window.allPathwaysMesh);
-        window.allPathwaysMesh.geometry.dispose();
-        const mat = window.allPathwaysMesh.material;
+    if (MC.scene.allPathwaysMesh) {
+        pathwaysSet.remove(MC.scene.allPathwaysMesh);
+        MC.scene.allPathwaysMesh.geometry.dispose();
+        const mat = MC.scene.allPathwaysMesh.material;
         Array.isArray(mat) ? mat.forEach(m => m.dispose()) : mat.dispose();
-        window.allPathwaysMesh = null;
+        MC.scene.allPathwaysMesh = null;
     }
 
     // ── 4) Build new InstancedMesh ─────────────────────────
@@ -1114,31 +1114,31 @@ export function updatePathways() {
     mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
 
     pathwaysSet.add(mesh);
-    window.allPathwaysMesh = mesh;
+    MC.scene.allPathwaysMesh = mesh;
 
-    window.pathwaysMeshesMap = {};
+    MC.scene.pathwaysMeshesMap = {};
     window.pathwaysTransforms = [];
 
     // ── 5) Update scene graph and record transforms ────────
     const tree = $("#sceneGraphTree").fancytree("getTree");
     const rootNode = tree.getNodeByKey("mcproject");
     const sampleNodes = rootNode.children || [];
-    const samples = window.currentProject.children;
+    const samples = MC.data.currentProject.children;
     const dummy = new THREE.Object3D();
 
-    window.pathwayModels.forEach((model, idx) => {
+    MC.data.pathwayModels.forEach((model, idx) => {
 
         const pw = model.name;
 
         // a) record index & transform
-        window.pathwaysMeshesMap[model.id] = idx;
+        MC.scene.pathwaysMeshesMap[model.id] = idx;
         dummy.rotation.set(Math.PI / 2, 0, 0);
 
         // --- Compute extents from reactions of this pathway (like in buildGroup) ---
         const rxList = pwToList[pw] || [];
         let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
         for (let i = 0; i < rxList.length; i++) {
-            const xz = window.allReactionsXZ[rxList[i]];
+            const xz = MC.data.allReactionsXZ[rxList[i]];
             if (!xz) continue;
             const x = xz[0], z = xz[1];
             if (x < minX) minX = x;
@@ -1150,7 +1150,7 @@ export function updatePathways() {
         const xScale = MC_UI.settingsGUIParameters.reactions_X_scale || 1;
         const yScale = MC_UI.settingsGUIParameters.reactions_Y_scale || 1;
         const zScale = MC_UI.settingsGUIParameters.reactions_Z_scale || 1;
-        const gridCellSize = (typeof window.gridCellSize === 'number' ? window.gridCellSize : 0.01);
+        const gridCellSize = (typeof MC.settings.gridCellSize === 'number' ? MC.settings.gridCellSize : 0.01);
         const hasExtent = Number.isFinite(minX) && Number.isFinite(maxX) && Number.isFinite(minZ) && Number.isFinite(maxZ);
 
         const midX = hasExtent ? (minX + maxX) * 0.5 : (gridRes * 0.5);
@@ -1159,7 +1159,7 @@ export function updatePathways() {
         const scaleZ = hasExtent ? Math.max((maxZ - minZ) * gridCellSize, 0.0001) : 1;
 
         // Position pathway plate at reaction span center (Z in world uses zScale)
-        dummy.position.set(midX * xScale, window.pathwaysPositions[pw], midZ * zScale);
+        dummy.position.set(midX * xScale, MC.data.pathwaysPositions[pw], midZ * zScale);
 
         // Keep cached transforms consistent with buildGroup()
         if (!window.pathwaysTransforms[idx]) {
@@ -1168,7 +1168,7 @@ export function updatePathways() {
 
         // Store UN-SCALED base transforms. Rendering paths will apply the *current* scale.
         window.pathwaysTransforms[idx].quat.copy(dummy.quaternion);
-        window.pathwaysTransforms[idx].pos.set(midX, window.pathwaysPositions[pw], midZ);
+        window.pathwaysTransforms[idx].pos.set(midX, MC.data.pathwaysPositions[pw], midZ);
         window.pathwaysTransforms[idx].scale.set(scaleX, scaleZ, 1);
 
 
@@ -1210,28 +1210,28 @@ export function updatePathways() {
 
 export function updateReactions() {
     // Read the authoritative current scale set by updateReactionsScale()
-    const xScale = Number.isFinite(window.currentScaleX)
-        ? window.currentScaleX
+    const xScale = Number.isFinite(MC.settings.currentScaleX)
+        ? MC.settings.currentScaleX
         : (parseFloat(MC_UI.settingsGUIParameters.reactions_X_scale) || 1);
 
-    const yScale = Number.isFinite(window.currentScaleY)
-        ? window.currentScaleY
+    const yScale = Number.isFinite(MC.settings.currentScaleY)
+        ? MC.settings.currentScaleY
         : (parseFloat(MC_UI.settingsGUIParameters.reactions_Y_scale) || 1);
 
-    const zScale = Number.isFinite(window.currentScaleZ)
-        ? window.currentScaleZ
+    const zScale = Number.isFinite(MC.settings.currentScaleZ)
+        ? MC.settings.currentScaleZ
         : (parseFloat(MC_UI.settingsGUIParameters.reactions_Z_scale) || 1);
 
 
     // ──────────────────────────────────────────────────────────────────────────
     // UI helpers (LOCAL to this function; no globals added)
-    // Build sampleKey → fancytree node map (aligned with window.currentProject.children)
+    // Build sampleKey → fancytree node map (aligned with MC.data.currentProject.children)
     const tree = $("#sceneGraphTree").fancytree("getTree");
     const rootNode = tree.getNodeByKey("mcproject");
     const sampleNodes = (rootNode && rootNode.children) ? rootNode.children : [];
     const sampleNodeByKey = {};
-    if (window.currentProject && Array.isArray(window.currentProject.children)) {
-        window.currentProject.children.forEach((child, i) => {
+    if (MC.data.currentProject && Array.isArray(MC.data.currentProject.children)) {
+        MC.data.currentProject.children.forEach((child, i) => {
             const node = sampleNodes[i];
             if (node) sampleNodeByKey[child.key] = node;
         });
@@ -1239,8 +1239,8 @@ export function updateReactions() {
 
     // pathwayName → model (so we can get model.id quickly)
     const pathwayModelByName = {};
-    if (Array.isArray(window.pathwayModels)) {
-        window.pathwayModels.forEach(m => { pathwayModelByName[m.name] = m; });
+    if (Array.isArray(MC.data.pathwayModels)) {
+        MC.data.pathwayModels.forEach(m => { pathwayModelByName[m.name] = m; });
     }
 
     // Return the *pathway node under a given sample* (not the global one).
@@ -1258,14 +1258,14 @@ export function updateReactions() {
 
     // 0) Gather + filter all rows
     const allRows = [];
-    window.currentProject.children.forEach(child => {
+    MC.data.currentProject.children.forEach(child => {
         child.children[0].data.forEach(row => {
             if (!row[0].startsWith("unknown")) allRows.push(row);
         });
     });
 
     // 1) Sort unique reactions (UNCHANGED except bugfixes for typos in 'uniqueReactions' vars)
-    const mode = window.sortReactionsBy;
+    const mode = MC.settings.sortReactionsBy;
     let uniqueRx = Array.from(new Set(allRows.map(r => r[2])));
 
     if (mode === 'occurrence') {
@@ -1325,25 +1325,25 @@ export function updateReactions() {
 
     // 2) Build the grid lookup (UNCHANGED)
     const W = 101;
-    window.allReactionsXZ = {};
+    MC.data.allReactionsXZ = {};
     uniqueRx.forEach((rx, i) => {
-        window.allReactionsXZ[rx] = [i % W, Math.floor(i / W)];
+        MC.data.allReactionsXZ[rx] = [i % W, Math.floor(i / W)];
     });
-    window.uniqueReactions = uniqueRx;
+    MC.data.uniqueReactions = uniqueRx;
 
     // 3) Tear down old (UNCHANGED)
-    if (window.allReactionsInstancesMeshes) {
-        clearGroup(window.allReactionsInstancesMeshes);
+    if (MC.scene.allReactionsInstancesMeshes) {
+        clearGroup(MC.scene.allReactionsInstancesMeshes);
     } else {
-        window.allReactionsInstancesMeshes = new THREE.Group();
-        mainScene.add(window.allReactionsInstancesMeshes);
+        MC.scene.allReactionsInstancesMeshes = new THREE.Group();
+        mainScene.add(MC.scene.allReactionsInstancesMeshes);
     }
 
-    if (window.allReactionsLines) {
-        clearGroup(window.allReactionsLines);
+    if (MC.scene.allReactionsLines) {
+        clearGroup(MC.scene.allReactionsLines);
     } else {
-        window.allReactionsLines = new THREE.Group();
-        mainScene.add(window.allReactionsLines);
+        MC.scene.allReactionsLines = new THREE.Group();
+        mainScene.add(MC.scene.allReactionsLines);
     }
 
     window.allReactionsInstances = [];
@@ -1357,8 +1357,8 @@ export function updateReactions() {
         const reactionsPerPathway = {};
 
         rows.forEach(([pw, , rx]) => {
-            const [x, z] = window.allReactionsXZ[rx];
-            const y = window.pathwaysPositions[pw];
+            const [x, z] = MC.data.allReactionsXZ[rx];
+            const y = MC.data.pathwaysPositions[pw];
             (instances[rx] ||= { xz: [x, z], ys: [] }).ys.push(y);
 
             const ext = (pathwayExtents[pw] ||= { minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity });
@@ -1405,7 +1405,7 @@ export function updateReactions() {
 
         const grp = new THREE.Group();
         grp.name = sampleKey;
-        window.allReactionsInstancesMeshes.add(grp);
+        MC.scene.allReactionsInstancesMeshes.add(grp);
 
         const total = Object.values(instances).reduce((s, o) => s + o.ys.length, 0);
         reactionMaterial.opacity = MC_UI.settingsGUIParameters.reactions_opacity;
@@ -1414,9 +1414,9 @@ export function updateReactions() {
         const geometryClone = reactionGeometry.clone();
         const reactionMaterialClone = reactionMaterial.clone();
 
-        window.reactionGeometryClones.push(geometryClone);
+        MC.scene.reactionGeometryClones.push(geometryClone);
 
-        window.reactionMaterialClones.push(reactionMaterialClone);
+        MC.scene.reactionMaterialClones.push(reactionMaterialClone);
 
         const im = new THREE.InstancedMesh(geometryClone, reactionMaterialClone, total);
         im.renderOrder = 2;
@@ -1618,17 +1618,17 @@ gl_FragColor = vec4( finalColor, diffuseColor.a * vInstanceOpacity );
             lines.userData.segmentInfo = lineSegmentsInfo;
             lines.userData.rxIdList = lineRxIds; // NEW: Store reaction IDs like we do for cubes
 
-            window.allReactionsLines.add(lines);
+            MC.scene.allReactionsLines.add(lines);
         }
 
-        window.gridCellSize = 0.01;
+        MC.settings.gridCellSize = 0.01;
 
         // Pathway extent updates (UNCHANGED)
-        if (window.allPathwaysMesh && window.pathwaysMeshesMap && window.pathwaysTransforms) {
-            const mesh = window.allPathwaysMesh;
+        if (MC.scene.allPathwaysMesh && MC.scene.pathwaysMeshesMap && window.pathwaysTransforms) {
+            const mesh = MC.scene.allPathwaysMesh;
             const dummy = new THREE.Object3D();
             Object.entries(pathwayExtents).forEach(([pw, ext]) => {
-                const idx = window.pathwaysMeshesMap[window.pathwayModels.find(m => m.name === pw).id];
+                const idx = MC.scene.pathwaysMeshesMap[MC.data.pathwayModels.find(m => m.name === pw).id];
                 const pathwayY = window.pathwaysTransforms[idx].pos.y;
 
                 const midX = ((ext.minX + ext.maxX) / 2.0);
@@ -1654,18 +1654,18 @@ gl_FragColor = vec4( finalColor, diffuseColor.a * vInstanceOpacity );
 
 
     // 4) Build per-sample or boolean mode (UNCHANGED)
-    const isBooleanMode = !!(window.booleans && (typeof window.booleans === 'object' ? window.booleans.booleans : window.booleans));
+    const isBooleanMode = !!(MC.ui.booleans && (typeof MC.ui.booleans === 'object' ? MC.ui.booleans.booleans : MC.ui.booleans));
     if (!isBooleanMode) {
-        window.currentProject.children.forEach(child => {
+        MC.data.currentProject.children.forEach(child => {
             const sampleKey = child.key; // Sample.id
-            const rows = child.children[0].data.filter(r => window.uniqueReactions.includes(r[2]));
+            const rows = child.children[0].data.filter(r => MC.data.uniqueReactions.includes(r[2]));
             buildGroup(sampleKey, rows);
         });
 
     } else {
-        const op = window.booleanOperator && window.booleanOperator.selectEl ? window.booleanOperator.selectEl.value : '';
-        const idA = window.ctrlA && window.ctrlA.selectEl ? window.ctrlA.selectEl.value : '';
-        const idB = window.ctrlB && window.ctrlB.selectEl ? window.ctrlB.selectEl.value : '';
+        const op = MC.ui.booleanOperator && MC.ui.booleanOperator.selectEl ? MC.ui.booleanOperator.selectEl.value : '';
+        const idA = MC.ui.ctrlA && MC.ui.ctrlA.selectEl ? MC.ui.ctrlA.selectEl.value : '';
+        const idB = MC.ui.ctrlB && MC.ui.ctrlB.selectEl ? MC.ui.ctrlB.selectEl.value : '';
 
         if (!op || !idA) {
             // Nothing to build
@@ -1673,11 +1673,11 @@ gl_FragColor = vec4( finalColor, diffuseColor.a * vInstanceOpacity );
         }
 
         const filterRows = (id) => {
-            const parent = window.currentProject.children.find(c => c.id === id);
+            const parent = MC.data.currentProject.children.find(c => c.id === id);
             if (!parent || !parent.children || !parent.children[0] || !Array.isArray(parent.children[0].data)) return [];
             const raw = parent.children[0].data;
-            return Array.isArray(window.uniqueReactions)
-                ? raw.filter(r => window.uniqueReactions.includes(r[2]))
+            return Array.isArray(MC.data.uniqueReactions)
+                ? raw.filter(r => MC.data.uniqueReactions.includes(r[2]))
                 : raw;
         };
 
@@ -1772,14 +1772,14 @@ export function toggleElementVisibility(uuid, type, isHidden) {
     //console.log("isHidden", isHidden);
 
     if (type === "sample") {
-        const mesh = window.allReactionsInstancesMeshes.getObjectByName(uuid);
-        const lines = window.allReactionsLines.getObjectByName(uuid);
+        const mesh = MC.scene.allReactionsInstancesMeshes.getObjectByName(uuid);
+        const lines = MC.scene.allReactionsLines.getObjectByName(uuid);
 
         if (mesh) mesh.visible = !isHidden;
         if (lines) lines.visible = !isHidden;
     }
     else if (type === "pathway") {
-        const index = window.pathwaysMeshesMap[uuid];
+        const index = MC.scene.pathwaysMeshesMap[uuid];
         if (index === undefined || index === null) return;
 
         const pathwayDummy = new THREE.Object3D();
@@ -1813,8 +1813,8 @@ export function toggleElementVisibility(uuid, type, isHidden) {
         }
 
         pathwayDummy.updateMatrix();
-        window.allPathwaysMesh.setMatrixAt(index, pathwayDummy.matrix);
-        window.allPathwaysMesh.instanceMatrix.needsUpdate = true;
+        MC.scene.allPathwaysMesh.setMatrixAt(index, pathwayDummy.matrix);
+        MC.scene.allPathwaysMesh.instanceMatrix.needsUpdate = true;
     }
 }
 
@@ -1842,8 +1842,8 @@ function computeAccordionYs(baseYs, pivotIndex, GAP = 50) {
 }
 
 // Global animation guards
-if (window._accordionEpoch == null) window._accordionEpoch = 0; // monotonic counter
-if (window._highlightIdx == null) window._highlightIdx = null; // last opened idx
+if (MC.animation._accordionEpoch == null) MC.animation._accordionEpoch = 0; // monotonic counter
+if (MC.animation._highlightIdx == null) MC.animation._highlightIdx = null; // last opened idx
 
 
 function tween(duration, onUpdate, easing = t => 1 - Math.pow(1 - t, 3)) {
@@ -1866,11 +1866,11 @@ function startHighlightPulse(targetHighlight, baseWidth, baseDepth, isSecondary 
     targetHighlight.userData.isSecondary = isSecondary; // Keep track of highlight type
 
     // Tag this pulse with the current global epoch
-    targetHighlight.userData.animEpoch = window._accordionEpoch;
+    targetHighlight.userData.animEpoch = MC.animation._accordionEpoch;
 
     // Per-frame pulse: opacity + slight scale wobble
     targetHighlight.onBeforeRender = function () {
-        if (this.userData.animEpoch !== window._accordionEpoch) return;
+        if (this.userData.animEpoch !== MC.animation._accordionEpoch) return;
 
         const now = performance.now();
         const sineWave = Math.sin(now * 0.004) * 0.5 + 0.5; // Oscillates 0..1
@@ -1896,7 +1896,7 @@ function startHighlightPulse(targetHighlight, baseWidth, baseDepth, isSecondary 
 function stopHighlightPulse(targetHighlight) {
     if (!targetHighlight) return;
 
-    if (targetHighlight.userData.animEpoch !== window._accordionEpoch) return;
+    if (targetHighlight.userData.animEpoch !== MC.animation._accordionEpoch) return;
 
     targetHighlight.userData.pulsing = false;
     delete targetHighlight.onBeforeRender; // restore prototype method; don't shadow with null
@@ -1984,7 +1984,7 @@ function ensureReactionLabelCSS() {
 
 
 // Global, reusable label map: reactionId -> CSS2DObject
-if (!window._reactionLabels) window._reactionLabels = new Map();
+if (!MC.labels._reactionLabels) MC.labels._reactionLabels = new Map();
 
 /**
  * Create (or reuse) a CSS2D label for a given reaction
@@ -1992,7 +1992,7 @@ if (!window._reactionLabels) window._reactionLabels = new Map();
 function getOrCreateReactionLabel(reactionId, reactionName, labelColor = null) {
     ensureReactionLabelCSS();
 
-    let entry = window._reactionLabels.get(reactionId);
+    let entry = MC.labels._reactionLabels.get(reactionId);
     if (!entry) {
         const div = document.createElement('div');
         div.className = 'reactionLabel';
@@ -2007,8 +2007,8 @@ function getOrCreateReactionLabel(reactionId, reactionName, labelColor = null) {
         }
 
         // Set content (name + optional description)
-        if (window.reactionsDescription && window.reactionsDescription[reactionId.slice(0, 6)]) {
-            inner.innerHTML = reactionName + " X:" + allReactionsXZ[reactionName][0] + " Z:" + allReactionsXZ[reactionName][1] + "<br>" + window.reactionsDescription[reactionId.slice(0, 6)];
+        if (MC.data.reactionsDescription && MC.data.reactionsDescription[reactionId.slice(0, 6)]) {
+            inner.innerHTML = reactionName + " X:" + allReactionsXZ[reactionName][0] + " Z:" + allReactionsXZ[reactionName][1] + "<br>" + MC.data.reactionsDescription[reactionId.slice(0, 6)];
         } else {
             inner.textContent = reactionName + " X:" + allReactionsXZ[reactionName][0] + " Z:" + allReactionsXZ[reactionName][1];
         }
@@ -2069,15 +2069,15 @@ function getOrCreateReactionLabel(reactionId, reactionName, labelColor = null) {
 
         labelsScene.add(label);
         entry = label;
-        window._reactionLabels.set(reactionId, entry);
+        MC.labels._reactionLabels.set(reactionId, entry);
 
     } else {
         if (entry.element) {
             const content = entry.element.querySelector('.reactionLabel__content') || entry.element;
 
             // Keep your current text behavior
-            if (window.reactionsDescription && window.reactionsDescription[reactionId.slice(0, 6)]) {
-                content.innerHTML = reactionName + " X:" + allReactionsXZ[reactionName][0] + " Z:" + allReactionsXZ[reactionName][1] + "<br><span style='font-size:8px;'>" + window.reactionsDescription[reactionId.slice(0, 6)].replace(";", ";<br>") + "</span>";
+            if (MC.data.reactionsDescription && MC.data.reactionsDescription[reactionId.slice(0, 6)]) {
+                content.innerHTML = reactionName + " X:" + allReactionsXZ[reactionName][0] + " Z:" + allReactionsXZ[reactionName][1] + "<br><span style='font-size:8px;'>" + MC.data.reactionsDescription[reactionId.slice(0, 6)].replace(";", ";<br>") + "</span>";
             } else {
                 content.textContent = reactionName;
             }
@@ -2100,11 +2100,11 @@ function getOrCreateReactionLabel(reactionId, reactionName, labelColor = null) {
  * Update reaction label positions based on the current layout
  */
 function updateReactionLabelPositions(highlightedRxSet, animatedYs, xScale, zScale) {
-    if (window.MC_LABELS_OFF) return;
+    if (MC.animation.MC_LABELS_OFF) return;
     if (!highlightedRxSet || highlightedRxSet.size === 0) return;
 
     // Hide all reaction labels first
-    window._reactionLabels.forEach(label => {
+    MC.labels._reactionLabels.forEach(label => {
         label.visible = false;
     });
 
@@ -2112,7 +2112,7 @@ function updateReactionLabelPositions(highlightedRxSet, animatedYs, xScale, zSca
     highlightedRxSet.forEach(reactionId => {
         // Find all instances of this reaction
         const instances = [];
-        window.allReactionsInstancesMeshes.traverse(obj => {
+        MC.scene.allReactionsInstancesMeshes.traverse(obj => {
             if (obj.isInstancedMesh && obj.userData && obj.userData.basePositions && obj.userData.rxIdList) {
                 const basePositions = obj.userData.basePositions;
                 const rxIdList = obj.userData.rxIdList;
@@ -2240,7 +2240,7 @@ function ensurePathwayLabelCSS() {
 
 
 // Global, reusable label map: pathwayIndex -> CSS2DObject
-if (!window._pathwayLabels) window._pathwayLabels = new Map();
+if (!MC.labels._pathwayLabels) MC.labels._pathwayLabels = new Map();
 
 /**
  * Create (or reuse) a CSS2D label for a given pathway index.
@@ -2272,7 +2272,7 @@ function ensurePathwayLeaderCSS() {
 }
 
 // Global, reusable leader map: pathwayIndex -> CSS2DObject
-if (!window._pathwayLeaders) window._pathwayLeaders = new Map();
+if (!MC.labels._pathwayLeaders) MC.labels._pathwayLeaders = new Map();
 
 /**
  * Create (or reuse) a 50px horizontal CSS2D leader starting at the pathway edge.
@@ -2286,7 +2286,7 @@ if (!window._pathwayLeaders) window._pathwayLeaders = new Map();
 function getOrCreatePathwayLeader(pathwayIndex, isPrimary, side = "right") {
     ensurePathwayLeaderCSS();
 
-    let entry = window._pathwayLeaders.get(pathwayIndex);
+    let entry = MC.labels._pathwayLeaders.get(pathwayIndex);
     if (!entry) {
         const div = document.createElement('div');
         div.className = 'pathwayLeader';
@@ -2295,7 +2295,7 @@ function getOrCreatePathwayLeader(pathwayIndex, isPrimary, side = "right") {
         leader.center.set(side === "right" ? 0 : 1, 0.5);
         leader.userData = { originalIndex: pathwayIndex, side };
         labelsScene.add(leader);
-        window._pathwayLeaders.set(pathwayIndex, leader);
+        MC.labels._pathwayLeaders.set(pathwayIndex, leader);
         entry = leader;
     } else if (entry.userData.side !== side) {
         // If you change side later, keep the anchor consistent
@@ -2315,7 +2315,7 @@ function getOrCreatePathwayLeader(pathwayIndex, isPrimary, side = "right") {
 
 function getPathwayPlaneBaseWidth() {
     if (window._pathwayPlaneBaseWidth != null) return window._pathwayPlaneBaseWidth;
-    const geo = window.allPathwaysMesh?.geometry;
+    const geo = MC.scene.allPathwaysMesh?.geometry;
     if (geo) {
         if (!geo.boundingBox) geo.computeBoundingBox();
         const bb = geo.boundingBox;
@@ -2620,7 +2620,7 @@ function updatePathwayLeaderPositions(activeLeaders, pathwaysTransforms, animate
 function getOrCreatePathwayLabel(pathwayIndex, pathwayName) {
     ensurePathwayLabelCSS();
 
-    let entry = window._pathwayLabels.get(pathwayIndex);
+    let entry = MC.labels._pathwayLabels.get(pathwayIndex);
     if (!entry) {
         // Parent container matches .reactionLabel structure
         const div = document.createElement('div');
@@ -2632,8 +2632,8 @@ function getOrCreatePathwayLabel(pathwayIndex, pathwayName) {
 
         // Name + optional description (keep your existing keying logic)
         const descKey = pathwayName ? pathwayName.slice(0, 5) : null;
-        if (window.pathwaysDescription && descKey && window.pathwaysDescription[descKey]) {
-            inner.innerHTML = pathwayName + "<br>" + window.pathwaysDescription[descKey];
+        if (MC.data.pathwaysDescription && descKey && MC.data.pathwaysDescription[descKey]) {
+            inner.innerHTML = pathwayName + "<br>" + MC.data.pathwaysDescription[descKey];
         } else {
             inner.textContent = pathwayName ?? "";
         }
@@ -2646,7 +2646,7 @@ function getOrCreatePathwayLabel(pathwayIndex, pathwayName) {
 
         labelsScene.add(label);
         entry = label;
-        window._pathwayLabels.set(pathwayIndex, entry);
+        MC.labels._pathwayLabels.set(pathwayIndex, entry);
 
     } else {
         // Update existing element content safely
@@ -2654,8 +2654,8 @@ function getOrCreatePathwayLabel(pathwayIndex, pathwayName) {
             const inner = entry.element.querySelector('.pathwayLabel__content') || entry.element;
             const descKey = pathwayName ? pathwayName.slice(0, 5) : null;
 
-            if (window.pathwaysDescription && descKey && window.pathwaysDescription[descKey]) {
-                inner.innerHTML = pathwayName + "<br>" + window.pathwaysDescription[descKey];
+            if (MC.data.pathwaysDescription && descKey && MC.data.pathwaysDescription[descKey]) {
+                inner.innerHTML = pathwayName + "<br>" + MC.data.pathwaysDescription[descKey];
             } else {
                 inner.textContent = pathwayName ?? "";
             }
@@ -2779,11 +2779,11 @@ function _attachReactionPulseOBR(instanceMesh, epoch, indicesSet) {
 
     instanceMesh.onBeforeRender = function () {
         // Stop if epoch changed (new accordion / hover)
-        if (window._accordionEpoch !== this.userData._pulseEpoch) return;
+        if (MC.animation._accordionEpoch !== this.userData._pulseEpoch) return;
 
         // During the accordion tween, positions/matrices are already updated there.
         // We skip here while tween is active to avoid fighting writes.
-        const grp = window.allReactionsInstancesMeshes;
+        const grp = MC.scene.allReactionsInstancesMeshes;
         if (grp && grp.userData && grp.userData._inTween) return;
 
         // Continuous ping-pong 1..10 scale
@@ -2860,7 +2860,7 @@ function _detachReactionPulseOBR(instanceMesh) {
 // ──────────────────────────────────────────────────────────────
 function nameToPathwayIndex(pwName) {
     // pathwayModels: [{ id, name/title, ... }], pathwaysMeshesMap: id → idx
-    const models = window.pathwayModels || [];
+    const models = MC.data.pathwayModels || [];
     const idByName = new Map();
     for (const m of models) {
         const n = (m && (m.name || m.title)) || null;
@@ -2868,7 +2868,7 @@ function nameToPathwayIndex(pwName) {
     }
     const id = idByName.get(pwName);
     if (id == null) return null;
-    const idx = window.pathwaysMeshesMap ? window.pathwaysMeshesMap[id] : null;
+    const idx = MC.scene.pathwaysMeshesMap ? MC.scene.pathwaysMeshesMap[id] : null;
     return (idx == null ? null : idx);
 }
 
@@ -2878,9 +2878,9 @@ function nameToPathwayIndex(pwName) {
 // ──────────────────────────────────────────────────────────────
 function pathwayIndicesForReaction(rxId) {
     const result = new Set();
-    if (!rxId || !window.currentProject) return result;
+    if (!rxId || !MC.data.currentProject) return result;
 
-    window.currentProject.children.forEach(child => {
+    MC.data.currentProject.children.forEach(child => {
         const rows = (child.children && child.children[0] && child.children[0].data) || [];
         rows.forEach(([pwName, , rx]) => {
             if (rx === rxId) {
@@ -2908,8 +2908,8 @@ function ensurePathwaysBaseYs() {
 
 function enableBloomForHighlightedObjects(highlightedRxSet, secondaryPathwayIndices) {
     // Enable bloom for reaction cubes (with null check)
-    if (window.allReactionsInstancesMeshes) {
-        window.allReactionsInstancesMeshes.traverse(obj => {
+    if (MC.scene.allReactionsInstancesMeshes) {
+        MC.scene.allReactionsInstancesMeshes.traverse(obj => {
             if (obj.isInstancedMesh && obj.userData && obj.userData.basePositions) {
                 const basePositions = obj.userData.basePositions;
                 const rxIdList = obj.userData.rxIdList;
@@ -2940,8 +2940,8 @@ function enableBloomForHighlightedObjects(highlightedRxSet, secondaryPathwayIndi
     }
 
     // Enable bloom for lines (with null check)
-    if (window.allReactionsLines) {
-        window.allReactionsLines.traverse(obj => {
+    if (MC.scene.allReactionsLines) {
+        MC.scene.allReactionsLines.traverse(obj => {
             if (obj.isLineSegments && obj.userData && obj.userData.segmentInfo) {
                 // Check if any segment should bloom
                 let hasHighlightedSegment = false;
@@ -2956,7 +2956,7 @@ function enableBloomForHighlightedObjects(highlightedRxSet, secondaryPathwayIndi
 
                         // Check if this line segment connects to a highlighted reaction
                         for (const rx of highlightedRxSet) {
-                            const xz = window.allReactionsXZ[rx];
+                            const xz = MC.data.allReactionsXZ[rx];
                             if (xz) {
                                 const rxKey = `${xz[0]}|${xz[1] * parseFloat(MC_UI.settingsGUIParameters.reactions_Z_scale) || 1}`;
                                 if (key === rxKey) {
@@ -2985,8 +2985,8 @@ function enableBloomForHighlightedObjects(highlightedRxSet, secondaryPathwayIndi
 
 function disableBloom() {
     // Disable bloom for all objects
-    if (window.allReactionsInstancesMeshes) {
-        window.allReactionsInstancesMeshes.traverse(obj => {
+    if (MC.scene.allReactionsInstancesMeshes) {
+        MC.scene.allReactionsInstancesMeshes.traverse(obj => {
             if (obj.isInstancedMesh) {
                 obj.layers.disable(1);
                 if (materials[obj.uuid] && materials[obj.uuid].originalMaterial) {
@@ -2996,8 +2996,8 @@ function disableBloom() {
         });
     }
 
-    if (window.allReactionsLines) {
-        window.allReactionsLines.traverse(obj => {
+    if (MC.scene.allReactionsLines) {
+        MC.scene.allReactionsLines.traverse(obj => {
             if (obj.isLineSegments && materials[obj.uuid] && materials[obj.uuid].originalMaterial) {
                 obj.layers.disable(1);
                 obj.material = materials[obj.uuid].originalMaterial;
@@ -3011,29 +3011,29 @@ function disableBloom() {
 // - __ACC_QUEUE: Map<pathwayUUID, {uuid,isOpening,duration,isSelect,hoveredReactionId}>
 // - __ACC_RAF: requestAnimationFrame handle (0 when idle)
 // - __ACC_LAST: Map<pathwayUUID, string> last processed signature to guard idempotence
-if (!window.__ACC_QUEUE) window.__ACC_QUEUE = new Map();
-if (!window.__ACC_LAST) window.__ACC_LAST = new Map();
-if (!window.__ACC_RAF) window.__ACC_RAF = 0;
+if (!MC.animation.__ACC_QUEUE) MC.animation.__ACC_QUEUE = new Map();
+if (!MC.animation.__ACC_LAST) MC.animation.__ACC_LAST = new Map();
+if (!MC.animation.__ACC_RAF) MC.animation.__ACC_RAF = 0;
 
 function animateAccordion(uuid, isOpening, duration = 500, isSelect, hoveredReactionId = null) {
     // Queue the latest request per pathway (last write wins)
-    window.__ACC_QUEUE.set(uuid, { uuid, isOpening, duration, isSelect, hoveredReactionId });
+    MC.animation.__ACC_QUEUE.set(uuid, { uuid, isOpening, duration, isSelect, hoveredReactionId });
 
     // Schedule one flush per frame
-    if (!window.__ACC_RAF) {
-        window.__ACC_RAF = requestAnimationFrame(() => {
-            const queue = window.__ACC_QUEUE;
-            window.__ACC_QUEUE = new Map();
-            window.__ACC_RAF = 0;
+    if (!MC.animation.__ACC_RAF) {
+        MC.animation.__ACC_RAF = requestAnimationFrame(() => {
+            const queue = MC.animation.__ACC_QUEUE;
+            MC.animation.__ACC_QUEUE = new Map();
+            MC.animation.__ACC_RAF = 0;
 
             // Drain unique pathways once per frame
             queue.forEach((req) => {
                 // Idempotence: if signature unchanged since last run, skip
                 const sig = `${req.uuid}|${req.isOpening ? 1 : 0}|${req.isSelect ? 1 : 0}|${req.hoveredReactionId || ""}|${req.duration}`;
-                const last = window.__ACC_LAST.get(req.uuid);
+                const last = MC.animation.__ACC_LAST.get(req.uuid);
                 if (last === sig) return;
 
-                window.__ACC_LAST.set(req.uuid, sig);
+                MC.animation.__ACC_LAST.set(req.uuid, sig);
                 __animateAccordionCore(req.uuid, req.isOpening, req.duration, req.isSelect, req.hoveredReactionId);
             });
         });
@@ -3051,8 +3051,8 @@ function __animateAccordionCore(uuid, isOpening, duration = 500, isSelect, hover
         // ─────────────────────────────────────────────────────────────
         // EXISTING: Resolve target indices and early outs
         // ─────────────────────────────────────────────────────────────
-        const mesh = window.allPathwaysMesh;
-        const primaryIdx = window.pathwaysMeshesMap[uuid];
+        const mesh = MC.scene.allPathwaysMesh;
+        const primaryIdx = MC.scene.pathwaysMeshesMap[uuid];
         if (primaryIdx == null) return;
 
         // ─────────────────────────────────────────────────────────────
@@ -3073,14 +3073,14 @@ function __animateAccordionCore(uuid, isOpening, duration = 500, isSelect, hover
         if (isOpening === false && !isSelect) {
             let __isSelected = false;
 
-            if (Array.isArray(window.selection)) {
+            if (Array.isArray(MC.selection.selection)) {
                 // Case A: caller passed a composite uuid already (contains pipes)
                 if (typeof uuid === 'string' && uuid.indexOf('|') !== -1) {
-                    __isSelected = window.selection.includes(uuid);
+                    __isSelected = MC.selection.selection.includes(uuid);
                 } else {
                     // Case B: reaction-specific unhighlight with separate reactionId
                     if (hoveredReactionId != null) {
-                        __isSelected = window.selection.some(k =>
+                        __isSelected = MC.selection.selection.some(k =>
                             typeof k === 'string' &&
                             k.startsWith(uuid + '|') &&
                             k.endsWith('|' + hoveredReactionId)
@@ -3088,7 +3088,7 @@ function __animateAccordionCore(uuid, isOpening, duration = 500, isSelect, hover
                     }
                     // Case C: pathway-level selection (no reactionId)
                     if (!__isSelected) {
-                        __isSelected = window.selection.some(k =>
+                        __isSelected = MC.selection.selection.some(k =>
                             (typeof k === 'string' && k === uuid) ||
                             (k && typeof k === 'object' && k.uuid === uuid && (k.reactionId == null))
                         );
@@ -3113,7 +3113,7 @@ function __animateAccordionCore(uuid, isOpening, duration = 500, isSelect, hover
         if (!uuid) return;
         if (!window || typeof window !== 'object') return;
 
-        const meshesMap = window.pathwaysMeshesMap;
+        const meshesMap = MC.scene.pathwaysMeshesMap;
 
         if (!meshesMap || typeof meshesMap !== 'object') return;
         if (!mesh) return;
@@ -3122,9 +3122,9 @@ function __animateAccordionCore(uuid, isOpening, duration = 500, isSelect, hover
 
         // === Selection gate ==========================================================
         const pathwayUUID = uuid; // clarity
-        const pathwaySelected = window._isPathwaySelected(pathwayUUID);
-        const hasRxSelected = window._hasAnyReactionSelectedInPathway(pathwayUUID);
-        const thisRxSelected = hoveredReactionId ? window._isReactionSelected(pathwayUUID, hoveredReactionId) : false;
+        const pathwaySelected = MC.selection._isPathwaySelected(pathwayUUID);
+        const hasRxSelected = MC.selection._hasAnyReactionSelectedInPathway(pathwayUUID);
+        const thisRxSelected = hoveredReactionId ? MC.selection._isReactionSelected(pathwayUUID, hoveredReactionId) : false;
 
         const keepOpen = !!(pathwaySelected || hasRxSelected || thisRxSelected);
 
@@ -3148,11 +3148,11 @@ function __animateAccordionCore(uuid, isOpening, duration = 500, isSelect, hover
         // freezeAtMax: if we’re in a select operation OR the item is already selected, clamp pulses
         const freezeAtMax = !!(isSelect || keepOpen);
 
-        const myEpoch = ++window._accordionEpoch;
+        const myEpoch = ++MC.animation._accordionEpoch;
         // Keep the real HOVER in charge of the highlight target.
         // Selection re-assertions should NOT steal _highlightIdx.
         if (effectiveOpen && (isOpening === true && isSelect !== true)) {
-            window._highlightIdx = primaryIdx;
+            MC.animation._highlightIdx = primaryIdx;
         }
 
 
@@ -3169,9 +3169,9 @@ function __animateAccordionCore(uuid, isOpening, duration = 500, isSelect, hover
 
         // Gather selected reactions (for this pathway), if any
         let selectedRxSet = null;
-        if (window._selectionIndex) {
+        if (MC.selection._selectionIndex) {
             selectedRxSet = new Set();
-            for (const k of window._selectionIndex.keys()) {
+            for (const k of MC.selection._selectionIndex.keys()) {
                 if (k.startsWith(`reaction|${uuid}|`)) {
                     const parts = k.split('|');
                     if (parts.length === 3) selectedRxSet.add(parts[2]);
@@ -3185,7 +3185,7 @@ function __animateAccordionCore(uuid, isOpening, duration = 500, isSelect, hover
         // Add bloom effect when "effectively opening"
         if (effectiveOpen) {
             enableBloomForHighlightedObjects(highlightedRxSet, secondaryPathwayIndices);
-        } else if (!(Array.isArray(window.selection) && window.selection.length)) {
+        } else if (!(Array.isArray(MC.selection.selection) && MC.selection.selection.length)) {
             // Only disable bloom when nothing is selected globally
             disableBloom();
         }
@@ -3212,19 +3212,19 @@ function __animateAccordionCore(uuid, isOpening, duration = 500, isSelect, hover
                 secondaryPathwayIndices = Array.from(carriers);
             } else {
                 // Pathway highlight mode
-                const primaryPathwayName = window.pathwayModels.find(m => m.id === uuid)?.name;
+                const primaryPathwayName = MC.data.pathwayModels.find(m => m.id === uuid)?.name;
 
                 // If some reactions in this pathway are *selected*, show exactly those.
                 // Otherwise (e.g., pathway selected), show *all* reactions.
                 if (selectedRxSet && selectedRxSet.size) {
                     highlightedRxSet = selectedRxSet;
-                } else if (primaryPathwayName && window.pathwayToReactionsMap[primaryPathwayName]) {
-                    highlightedRxSet = window.pathwayToReactionsMap[primaryPathwayName];
+                } else if (primaryPathwayName && MC.data.pathwayToReactionsMap[primaryPathwayName]) {
+                    highlightedRxSet = MC.data.pathwayToReactionsMap[primaryPathwayName];
                 }
 
                 // Prune reactions explicitly unchecked while parent is selected
-                if (highlightedRxSet && highlightedRxSet.size && window._selectionExclusions && window._selectionExclusions.size) {
-                    for (const rid of window._selectionExclusions) {
+                if (highlightedRxSet && highlightedRxSet.size && MC.selection._selectionExclusions && MC.selection._selectionExclusions.size) {
+                    for (const rid of MC.selection._selectionExclusions) {
                         // Keep explicitly selected reactions; drop only the unchecked ones
                         if (!selectedRxSet || !selectedRxSet.has(rid)) {
                             highlightedRxSet.delete(rid);
@@ -3233,10 +3233,10 @@ function __animateAccordionCore(uuid, isOpening, duration = 500, isSelect, hover
                 }
 
                 const seen = new Set();
-                window.pathwayModels.forEach((model) => {
+                MC.data.pathwayModels.forEach((model) => {
                     const idxMesh = nameToPathwayIndex(model.name);
                     if (idxMesh == null || idxMesh === primaryIdx) return;
-                    const secondaryReactions = window.pathwayToReactionsMap[model.name];
+                    const secondaryReactions = MC.data.pathwayToReactionsMap[model.name];
                     if (!secondaryReactions) return;
                     for (const rx of secondaryReactions) {
                         if (highlightedRxSet.has(rx)) { seen.add(idxMesh); break; }
@@ -3252,8 +3252,8 @@ function __animateAccordionCore(uuid, isOpening, duration = 500, isSelect, hover
         const zScale = parseFloat(MC_UI.settingsGUIParameters.reactions_Z_scale) || 1;
 
         // Keep lines group scaling consistent with updateReactionsScale()
-        if (window.allReactionsLines) {
-            window.allReactionsLines.scale.set(xScale, yScale, zScale);
+        if (MC.scene.allReactionsLines) {
+            MC.scene.allReactionsLines.scale.set(xScale, yScale, zScale);
         }
 
 
@@ -3275,16 +3275,16 @@ function __animateAccordionCore(uuid, isOpening, duration = 500, isSelect, hover
         const _selPathIdx = new Set();
         const _selRxIds = new Set();
 
-        if (window._selectionIndex && typeof window._selectionIndex.keys === 'function') {
-            for (const k of window._selectionIndex.keys()) {
+        if (MC.selection._selectionIndex && typeof MC.selection._selectionIndex.keys === 'function') {
+            for (const k of MC.selection._selectionIndex.keys()) {
                 if (k.startsWith('pathway|')) {
                     const puid = k.split('|')[1];
-                    const pidx = window.pathwaysMeshesMap ? window.pathwaysMeshesMap[puid] : null;
+                    const pidx = MC.scene.pathwaysMeshesMap ? MC.scene.pathwaysMeshesMap[puid] : null;
                     if (Number.isInteger(pidx)) _selPathIdx.add(pidx);
                 } else if (k.startsWith('reaction|')) {
                     const parts = k.split('|');
                     if (parts.length === 3) {
-                        const pidx = window.pathwaysMeshesMap ? window.pathwaysMeshesMap[parts[1]] : null;
+                        const pidx = MC.scene.pathwaysMeshesMap ? MC.scene.pathwaysMeshesMap[parts[1]] : null;
                         if (Number.isInteger(pidx)) _selPathIdx.add(pidx);
                         _selRxIds.add(parts[2]);
                     }
@@ -3294,21 +3294,21 @@ function __animateAccordionCore(uuid, isOpening, duration = 500, isSelect, hover
 
 
         // Pathway labels setup (preserve selected)
-        if (window._pathwayLabels) {
-            window._pathwayLabels.forEach((lbl, idx) => {
+        if (MC.labels._pathwayLabels) {
+            MC.labels._pathwayLabels.forEach((lbl, idx) => {
                 if (!_selPathIdx.has(idx)) lbl.visible = false;
             });
         }
 
-        if (window._pathwayLeaders) {
-            window._pathwayLeaders.forEach((leader, idx) => {
+        if (MC.labels._pathwayLeaders) {
+            MC.labels._pathwayLeaders.forEach((leader, idx) => {
                 if (!_selPathIdx.has(idx)) leader.visible = false;
             });
         }
 
         // Reaction labels setup (preserve selected)
-        if (window._reactionLabels) {
-            window._reactionLabels.forEach((label, rid) => {
+        if (MC.labels._reactionLabels) {
+            MC.labels._reactionLabels.forEach((label, rid) => {
                 if (!_selRxIds.has(String(rid))) label.visible = false;
             });
         }
@@ -3330,16 +3330,16 @@ function __animateAccordionCore(uuid, isOpening, duration = 500, isSelect, hover
         // Keep previously selected primaries/leaders/labels styled while hovering others.
         const _selPrimaryIdxForUI = new Set();
         const _selRxGlobalForUI = new Set();
-        if (window._selectionIndex && typeof window._selectionIndex.keys === 'function') {
-            for (const k of window._selectionIndex.keys()) {
+        if (MC.selection._selectionIndex && typeof MC.selection._selectionIndex.keys === 'function') {
+            for (const k of MC.selection._selectionIndex.keys()) {
                 if (k.startsWith('pathway|')) {
                     const puid = k.split('|')[1];
-                    const pidx = window.pathwaysMeshesMap ? window.pathwaysMeshesMap[puid] : null;
+                    const pidx = MC.scene.pathwaysMeshesMap ? MC.scene.pathwaysMeshesMap[puid] : null;
                     if (Number.isInteger(pidx)) _selPrimaryIdxForUI.add(pidx);
                 } else if (k.startsWith('reaction|')) {
                     const parts = k.split('|');
                     if (parts.length === 3) {
-                        const pidx = window.pathwaysMeshesMap ? window.pathwaysMeshesMap[parts[1]] : null;
+                        const pidx = MC.scene.pathwaysMeshesMap ? MC.scene.pathwaysMeshesMap[parts[1]] : null;
                         if (Number.isInteger(pidx)) _selPrimaryIdxForUI.add(pidx);
                         _selRxGlobalForUI.add(parts[2]);
                     }
@@ -3359,7 +3359,7 @@ function __animateAccordionCore(uuid, isOpening, duration = 500, isSelect, hover
         // Create/enable labels + leaders
         const _activeLabels = new Map();
         for (const idx of _labelIndices) {
-            const name = window.pathwayModels?.[idx]?.name ?? `Pathway ${idx}`;
+            const name = MC.data.pathwayModels?.[idx]?.name ?? `Pathway ${idx}`;
             const lbl = getOrCreatePathwayLabel(idx, name);
             _activeLabels.set(idx, lbl);
         }
@@ -3373,7 +3373,7 @@ function __animateAccordionCore(uuid, isOpening, duration = 500, isSelect, hover
             }
 
         } else {
-            if (window._pathwayLeaders) window._pathwayLeaders.forEach(l => { l.visible = false; });
+            if (MC.labels._pathwayLeaders) MC.labels._pathwayLeaders.forEach(l => { l.visible = false; });
         }
 
 
@@ -3391,16 +3391,16 @@ function __animateAccordionCore(uuid, isOpening, duration = 500, isSelect, hover
         // Build sets for primaries and secondaries we want visible simultaneously
         const _selPrimaryIdx = new Set();   // from global selection (pathways + parents of selected reactions)
         const _selRxGlobal = new Set();   // all selected reaction IDs (across all pathways)
-        if (window._selectionIndex && typeof window._selectionIndex.keys === 'function') {
-            for (const k of window._selectionIndex.keys()) {
+        if (MC.selection._selectionIndex && typeof MC.selection._selectionIndex.keys === 'function') {
+            for (const k of MC.selection._selectionIndex.keys()) {
                 if (k.startsWith('pathway|')) {
                     const puid = k.split('|')[1];
-                    const pidx = window.pathwaysMeshesMap ? window.pathwaysMeshesMap[puid] : null;
+                    const pidx = MC.scene.pathwaysMeshesMap ? MC.scene.pathwaysMeshesMap[puid] : null;
                     if (Number.isInteger(pidx)) _selPrimaryIdx.add(pidx);
                 } else if (k.startsWith('reaction|')) {
                     const parts = k.split('|');
                     if (parts.length === 3) {
-                        const pidx = window.pathwaysMeshesMap ? window.pathwaysMeshesMap[parts[1]] : null;
+                        const pidx = MC.scene.pathwaysMeshesMap ? MC.scene.pathwaysMeshesMap[parts[1]] : null;
                         if (Number.isInteger(pidx)) _selPrimaryIdx.add(pidx);
                         _selRxGlobal.add(parts[2]);
                     }
@@ -3412,13 +3412,13 @@ function __animateAccordionCore(uuid, isOpening, duration = 500, isSelect, hover
         if (showPathwayHighlight && Number.isInteger(primaryIdx)) _selPrimaryIdx.add(primaryIdx);
 
         // 1) PRIMARY RINGS — draw one red ring per active primary
-        if (window.primaryHighlightsPool) {
+        if (MC.scene.primaryHighlightsPool) {
             // clear pool
-            window.primaryHighlightsPool.children.forEach(h => { h.visible = false; h.userData.targetIdx = -1; });
+            MC.scene.primaryHighlightsPool.children.forEach(h => { h.visible = false; h.userData.targetIdx = -1; });
 
             let used = 0;
             _activePrimaryIdxForRings.forEach((idx) => {
-                const h = window.primaryHighlightsPool.children[used++];
+                const h = MC.scene.primaryHighlightsPool.children[used++];
                 if (!h) return;
                 const t = window.pathwaysTransforms[idx];
                 if (!t) return;
@@ -3479,11 +3479,11 @@ function __animateAccordionCore(uuid, isOpening, duration = 500, isSelect, hover
         // where you set up secondary highlights, modify it like this:
 
         // Draw green rings for all secondaries in the union
-        window.secondaryHighlightsPool.children.forEach(h => h.visible = false);
+        MC.scene.secondaryHighlightsPool.children.forEach(h => h.visible = false);
         const activeSecondaries = [];
         if (secondaryPathwayIndices && secondaryPathwayIndices.length) {
             secondaryPathwayIndices.forEach((idx, i) => {
-                const secondaryHighlight = window.secondaryHighlightsPool.children[i];
+                const secondaryHighlight = MC.scene.secondaryHighlightsPool.children[i];
                 if (!secondaryHighlight) return;
                 const t = window.pathwaysTransforms[idx];
                 if (!t) return;
@@ -3508,7 +3508,7 @@ function __animateAccordionCore(uuid, isOpening, duration = 500, isSelect, hover
         const highlightXZSet = new Set();
         if (effectiveOpen) {
             const addXZ = (rxId) => {
-                const xz = window.allReactionsXZ[rxId];
+                const xz = MC.data.allReactionsXZ[rxId];
                 if (xz) highlightXZSet.add(roundKey(xz[0] * xScale, xz[1] * zScale));
             };
             for (const rx of highlightedRxSet) addXZ(rx);
@@ -3521,15 +3521,15 @@ function __animateAccordionCore(uuid, isOpening, duration = 500, isSelect, hover
 
         // --- Reaction pulsing setup ---
         const pulsingReactionsByMesh = new Map();
-        const reactionsGroup = window.allReactionsInstancesMeshes;
+        const reactionsGroup = MC.scene.allReactionsInstancesMeshes;
         if (reactionsGroup && !reactionsGroup.userData) reactionsGroup.userData = {};
         reactionsGroup.userData._inTween = true;
 
-        if (!freezeAtMax && effectiveOpen && hoveredReactionId && window.allReactionsXZ[hoveredReactionId]) {
+        if (!freezeAtMax && effectiveOpen && hoveredReactionId && MC.data.allReactionsXZ[hoveredReactionId]) {
 
             const hoveredReactionKey = roundKey(
-                window.allReactionsXZ[hoveredReactionId][0] * xScale,
-                window.allReactionsXZ[hoveredReactionId][1] * zScale
+                MC.data.allReactionsXZ[hoveredReactionId][0] * xScale,
+                MC.data.allReactionsXZ[hoveredReactionId][1] * zScale
             );
             const allowedPulsePathways = new Set([primaryIdx, ...secondaryPathwayIndices]);
 
@@ -3572,7 +3572,7 @@ function __animateAccordionCore(uuid, isOpening, duration = 500, isSelect, hover
 
             // === Ensure selected primary rings keep pulsing ===
             if (!effectiveOpen && _activePrimaryIdxForRings && _activePrimaryIdxForRings.size) {
-                window.primaryHighlightsPool?.children.forEach(h => {
+                MC.scene.primaryHighlightsPool?.children.forEach(h => {
                     if (h.visible && h.userData.targetIdx != null && _activePrimaryIdxForRings.has(h.userData.targetIdx)) {
                         // Re-trigger pulse for selected primaries even during unhighlight
                         if (!h.userData.pulsing) {
@@ -3587,13 +3587,13 @@ function __animateAccordionCore(uuid, isOpening, duration = 500, isSelect, hover
                 });
             }
 
-            if (window._accordionEpoch !== myEpoch) return;
+            if (MC.animation._accordionEpoch !== myEpoch) return;
 
             const elapsed = performance.now() - animationStartTime;
             // Freeze pulses at maximum when selecting; otherwise keep the sinus
             const pulseFactor = freezeAtMax ? 1 : (effectiveOpen ? (Math.sin(elapsed * 0.008) + 1) / 2 : 0);
             /*
-                    const pulseFactor = (window.MC_PULSE_FREEZE)
+                    const pulseFactor = (MC.animation.MC_PULSE_FREEZE)
                         ? 0                           // <- no pulsing cost at all (static)
                         : (freezeAtMax ? 1 : (effectiveOpen ? (Math.sin(elapsed * 0.008) + 1) / 2 : 0));
             
@@ -3626,25 +3626,25 @@ function __animateAccordionCore(uuid, isOpening, duration = 500, isSelect, hover
 
                 // Check if we have any persisted selection globally
                 const hasAnySelection =
-                    (window._selectionIndex && typeof window._selectionIndex.size === 'number' && window._selectionIndex.size > 0) ||
-                    (Array.isArray(window.selection) && window.selection.length > 0);
+                    (MC.selection._selectionIndex && typeof MC.selection._selectionIndex.size === 'number' && MC.selection._selectionIndex.size > 0) ||
+                    (Array.isArray(MC.selection.selection) && MC.selection.selection.length > 0);
 
                 if (hasAnySelection) {
                     // Build global primary and secondary sets from actual selections
                     const globalPrimary = new Set();
                     const globalSecondary = new Set();
 
-                    for (const k of window._selectionIndex.keys()) {
+                    for (const k of MC.selection._selectionIndex.keys()) {
                         if (k.startsWith('pathway|')) {
                             const uuidSel = k.split('|')[1];
-                            const idx = window.pathwaysMeshesMap ? window.pathwaysMeshesMap[uuidSel] : null;
+                            const idx = MC.scene.pathwaysMeshesMap ? MC.scene.pathwaysMeshesMap[uuidSel] : null;
                             if (Number.isInteger(idx)) globalPrimary.add(idx);
                         } else if (k.startsWith('reaction|')) {
                             const parts = k.split('|');
                             if (parts.length === 3) {
                                 const pUUID = parts[1];
                                 const rid = parts[2];
-                                const idx = window.pathwaysMeshesMap ? window.pathwaysMeshesMap[pUUID] : null;
+                                const idx = MC.scene.pathwaysMeshesMap ? MC.scene.pathwaysMeshesMap[pUUID] : null;
                                 if (Number.isInteger(idx)) globalPrimary.add(idx);
 
                                 // Add carrier pathways as secondaries
@@ -3724,8 +3724,8 @@ function __animateAccordionCore(uuid, isOpening, duration = 500, isSelect, hover
                 updateReactionLabelPositions(labelRxSet, animatedYs, xScale, zScale);
             } else {
                 // FIXED: Only hide non-selected reaction labels when closing
-                if (window._reactionLabels) {
-                    window._reactionLabels.forEach((label, rid) => {
+                if (MC.labels._reactionLabels) {
+                    MC.labels._reactionLabels.forEach((label, rid) => {
                         // Keep selected reaction labels visible
                         if (!_selRxIds.has(String(rid))) {
                             label.visible = false;
@@ -3739,7 +3739,7 @@ function __animateAccordionCore(uuid, isOpening, duration = 500, isSelect, hover
             }
 
             // Animate Reactions with continuous pulsing
-            window.allReactionsInstancesMeshes.traverse(obj => {
+            MC.scene.allReactionsInstancesMeshes.traverse(obj => {
                 if (!(obj.isInstancedMesh && obj.userData.basePositions)) return;
                 const basePositions = obj.userData.basePositions;
                 const opacityAttr = obj.geometry.attributes?.instancedOpacity;
@@ -3749,7 +3749,7 @@ function __animateAccordionCore(uuid, isOpening, duration = 500, isSelect, hover
                 const selectedRxXZ = new Set();
                 if (_selRxGlobalForUI && _selRxGlobalForUI.size) {
                     _selRxGlobalForUI.forEach(rid => {
-                        const xz = window.allReactionsXZ[rid];
+                        const xz = MC.data.allReactionsXZ[rid];
                         if (xz) {
                             const key = roundKey(xz[0] * xScale, xz[1] * zScale);
                             selectedRxXZ.add(key);
@@ -3757,7 +3757,7 @@ function __animateAccordionCore(uuid, isOpening, duration = 500, isSelect, hover
                     });
                 }
 
-                const hasAnySelection = (window._selectionIndex && window._selectionIndex.size > 0);
+                const hasAnySelection = (MC.selection._selectionIndex && MC.selection._selectionIndex.size > 0);
 
                 for (let i = 0; i < obj.count; i++) {
                     const p = basePositions[i];
@@ -3799,7 +3799,7 @@ function __animateAccordionCore(uuid, isOpening, duration = 500, isSelect, hover
             });
 
             // Animate Lines
-            window.allReactionsLines.children.forEach(lines => {
+            MC.scene.allReactionsLines.children.forEach(lines => {
                 const opacityAttr = lines.geometry.getAttribute('opacity');
                 const positionAttr = lines.geometry.attributes.position;
                 const segmentInfo = lines.userData.segmentInfo;
@@ -3809,7 +3809,7 @@ function __animateAccordionCore(uuid, isOpening, duration = 500, isSelect, hover
                 const selectedLineKeys = new Set();
                 if (_selRxGlobalForUI && _selRxGlobalForUI.size) {
                     _selRxGlobalForUI.forEach(rid => {
-                        const xz = window.allReactionsXZ[rid];
+                        const xz = MC.data.allReactionsXZ[rid];
                         if (xz) {
                             const key = roundKey(xz[0] * xScale, xz[1] * zScale);
                             selectedLineKeys.add(key);
@@ -3817,7 +3817,7 @@ function __animateAccordionCore(uuid, isOpening, duration = 500, isSelect, hover
                     });
                 }
 
-                const hasAnySelection = (window._selectionIndex && window._selectionIndex.size > 0);
+                const hasAnySelection = (MC.selection._selectionIndex && MC.selection._selectionIndex.size > 0);
 
                 for (let i = 0; i < segmentInfo.length; i++) {
                     const info = segmentInfo[i];
@@ -3864,7 +3864,7 @@ function __animateAccordionCore(uuid, isOpening, duration = 500, isSelect, hover
             }
 
             // Update SECONDARY (green) highlights to follow their target indices
-            if (window.secondaryHighlightsPool) {
+            if (MC.scene.secondaryHighlightsPool) {
                 // Build set of selected secondary indices (carriers of selected reactions, excluding primaries)
                 const selectedSecondaries = new Set();
                 if (_selRxGlobalForUI && _selRxGlobalForUI.size) {
@@ -3879,7 +3879,7 @@ function __animateAccordionCore(uuid, isOpening, duration = 500, isSelect, hover
                     });
                 }
 
-                window.secondaryHighlightsPool.children.forEach(h => {
+                MC.scene.secondaryHighlightsPool.children.forEach(h => {
                     if (!h.visible || h.userData.targetIdx == null || h.userData.targetIdx < 0) return;
                     const idx = h.userData.targetIdx;
                     const t = window.pathwaysTransforms[idx];
@@ -3907,8 +3907,8 @@ function __animateAccordionCore(uuid, isOpening, duration = 500, isSelect, hover
 
 
             // Update pooled PRIMARY highlights (red) to follow their target indices
-            if (window.primaryHighlightsPool) {
-                window.primaryHighlightsPool.children.forEach(h => {
+            if (MC.scene.primaryHighlightsPool) {
+                MC.scene.primaryHighlightsPool.children.forEach(h => {
                     if (!h.visible || h.userData.targetIdx == null || h.userData.targetIdx < 0) return;
                     const idx = h.userData.targetIdx;
                     const t = window.pathwaysTransforms[idx];
@@ -3942,10 +3942,10 @@ function __animateAccordionCore(uuid, isOpening, duration = 500, isSelect, hover
 
 
             // Finalization at the end of the tween
-            if (u > 0.99 && window._accordionEpoch === myEpoch) {
+            if (u > 0.99 && MC.animation._accordionEpoch === myEpoch) {
                 const transforms = window.pathwaysTransforms || [];
 
-                if (!isOpening && window.selection && window.selection.length > 0) {
+                if (!isOpening && MC.selection.selection && MC.selection.selection.length > 0) {
                     return; // Don't close accordion when there are active selections
                 }
 
@@ -3959,11 +3959,11 @@ function __animateAccordionCore(uuid, isOpening, duration = 500, isSelect, hover
 
                 // Only skip cleanup if THIS pathway has selections (not just any pathway)
                 const thisPathwayHasSelection = !!(pathwaySelected || hasRxSelected || thisRxSelected);
-                if (!effectiveOpen && window._highlightIdx === primaryIdx && !thisPathwayHasSelection) {
+                if (!effectiveOpen && MC.animation._highlightIdx === primaryIdx && !thisPathwayHasSelection) {
 
                     // Add this to clear primary rings:
-                    if (window.primaryHighlightsPool) {
-                        window.primaryHighlightsPool.children.forEach(h => {
+                    if (MC.scene.primaryHighlightsPool) {
+                        MC.scene.primaryHighlightsPool.children.forEach(h => {
                             stopHighlightPulse(h);
                             h.visible = false;
                             h.userData.targetIdx = -1;
@@ -3987,10 +3987,10 @@ function __animateAccordionCore(uuid, isOpening, duration = 500, isSelect, hover
                         });
                     }
 
-                    window._highlightIdx = null;
+                    MC.animation._highlightIdx = null;
 
-                    if (window._pathwayLabels) {
-                        window._pathwayLabels.forEach(lbl => {
+                    if (MC.labels._pathwayLabels) {
+                        MC.labels._pathwayLabels.forEach(lbl => {
                             lbl.visible = false;
                             if (lbl.element) {
                                 lbl.element.style.marginLeft = '0px';
@@ -3999,12 +3999,12 @@ function __animateAccordionCore(uuid, isOpening, duration = 500, isSelect, hover
                         });
                     }
 
-                    if (window._pathwayLeaders) {
-                        window._pathwayLeaders.forEach(l => { l.visible = false; });
+                    if (MC.labels._pathwayLeaders) {
+                        MC.labels._pathwayLeaders.forEach(l => { l.visible = false; });
                     }
 
-                    if (window._reactionLabels) {
-                        window._reactionLabels.forEach(label => { label.visible = false; });
+                    if (MC.labels._reactionLabels) {
+                        MC.labels._reactionLabels.forEach(label => { label.visible = false; });
                     }
                 }
 
@@ -4012,9 +4012,9 @@ function __animateAccordionCore(uuid, isOpening, duration = 500, isSelect, hover
         });
 
         // We infer type from existing maps to avoid introducing new globals.
-        if (Array.isArray(window.selection) && window.selection.length) {
-            for (let i = 0; i < window.selection.length; i++) {
-                const entry = window.selection[i];
+        if (Array.isArray(MC.selection.selection) && MC.selection.selection.length) {
+            for (let i = 0; i < MC.selection.selection.length; i++) {
+                const entry = MC.selection.selection[i];
                 let selKey = null;
                 if (typeof entry === 'string') {
                     selKey = entry;
@@ -4024,7 +4024,7 @@ function __animateAccordionCore(uuid, isOpening, duration = 500, isSelect, hover
                 if (!selKey) continue;
 
                 let selType = null;
-                if (window.pathwaysMeshesMap && window.pathwaysMeshesMap[selKey] != null) {
+                if (MC.scene.pathwaysMeshesMap && MC.scene.pathwaysMeshesMap[selKey] != null) {
                     selType = 'pathway';
                 } else if (window.reactionsMeshesMap && window.reactionsMeshesMap[selKey] != null) {
                     selType = 'reaction';
@@ -4109,7 +4109,7 @@ export function highlightElement(uuid, type, isHighlight) {
 
 }
 
-window.selection = [];
+MC.selection.selection = [];
 
 
 export function selectElement(uuid, type, isHighlight = null, isSelect) {
@@ -4119,9 +4119,9 @@ export function selectElement(uuid, type, isHighlight = null, isSelect) {
         // If the left mouse has been held for > threshold, we discard selection
         // calls from that moment, and we keep discarding until threshold ms after
         // the next mouseup. This gate is time-based and source-agnostic.
-        if (typeof window._suppressSelectUntil === 'number') {
+        if (typeof MC.animation._suppressSelectUntil === 'number') {
             const __now_s = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
-            if (__now_s <= window._suppressSelectUntil) {
+            if (__now_s <= MC.animation._suppressSelectUntil) {
                 // Drop this selection call silently
                 return;
             }
@@ -4131,12 +4131,12 @@ export function selectElement(uuid, type, isHighlight = null, isSelect) {
         // === No-op short-circuit to avoid re-applying identical selection states ===
         // We only use guards that already exist in your codebase.
         if (isSelect === true && type === "pathway") {
-            if (window._isPathwaySelected && window._isPathwaySelected(uuid)) {
+            if (MC.selection._isPathwaySelected && MC.selection._isPathwaySelected(uuid)) {
                 return; // already selected; skip heavy work
             }
         }
         if (isSelect === false && type === "pathway") {
-            if (window._isPathwaySelected && !window._isPathwaySelected(uuid)) {
+            if (MC.selection._isPathwaySelected && !MC.selection._isPathwaySelected(uuid)) {
                 return; // already unselected; skip heavy work
             }
         }
@@ -4145,26 +4145,26 @@ export function selectElement(uuid, type, isHighlight = null, isSelect) {
         if (type === "pathway") {
             if (isSelect === true) {
                 // Add the pathway to selection
-                window._addSelection('pathway', uuid, null);
+                MC.selection._addSelection('pathway', uuid, null);
 
                 // === NEW: Add all child reactions of this pathway ===
-                const pathwayName = window.pathwayModels?.find(m => m.id === uuid)?.name;
-                if (pathwayName && window.pathwayToReactionsMap && window.pathwayToReactionsMap[pathwayName]) {
-                    const reactionSet = window.pathwayToReactionsMap[pathwayName];
+                const pathwayName = MC.data.pathwayModels?.find(m => m.id === uuid)?.name;
+                if (pathwayName && MC.data.pathwayToReactionsMap && MC.data.pathwayToReactionsMap[pathwayName]) {
+                    const reactionSet = MC.data.pathwayToReactionsMap[pathwayName];
                     for (const reactionId of reactionSet) {
-                        window._addSelection('reaction', uuid, reactionId);
+                        MC.selection._addSelection('reaction', uuid, reactionId);
                         // Remove from exclusions if it was there
-                        if (window._selectionExclusions) {
-                            window._selectionExclusions.delete(reactionId);
+                        if (MC.selection._selectionExclusions) {
+                            MC.selection._selectionExclusions.delete(reactionId);
                         }
                     }
                 }
             }
             if (isSelect === false) {
                 // Add this to clear primary rings when deselecting:
-                if (window.primaryHighlightsPool) {
-                    window.primaryHighlightsPool.children.forEach(h => {
-                        if (h.userData.targetIdx === window.pathwaysMeshesMap[uuid]) {
+                if (MC.scene.primaryHighlightsPool) {
+                    MC.scene.primaryHighlightsPool.children.forEach(h => {
+                        if (h.userData.targetIdx === MC.scene.pathwaysMeshesMap[uuid]) {
                             stopHighlightPulse(h);
                             h.visible = false;
                             h.userData.targetIdx = -1;
@@ -4173,31 +4173,31 @@ export function selectElement(uuid, type, isHighlight = null, isSelect) {
                 }
 
                 // Remove the pathway itself
-                window._removeSelection('pathway', uuid, null);
+                MC.selection._removeSelection('pathway', uuid, null);
 
                 // === MODIFIED: Remove all child reactions of this pathway ===
-                const pathwayName = window.pathwayModels?.find(m => m.id === uuid)?.name;
-                if (pathwayName && window.pathwayToReactionsMap && window.pathwayToReactionsMap[pathwayName]) {
-                    const reactionSet = window.pathwayToReactionsMap[pathwayName];
+                const pathwayName = MC.data.pathwayModels?.find(m => m.id === uuid)?.name;
+                if (pathwayName && MC.data.pathwayToReactionsMap && MC.data.pathwayToReactionsMap[pathwayName]) {
+                    const reactionSet = MC.data.pathwayToReactionsMap[pathwayName];
                     for (const reactionId of reactionSet) {
-                        window._removeSelection('reaction', uuid, reactionId);
+                        MC.selection._removeSelection('reaction', uuid, reactionId);
                         // Also remove from exclusions
-                        if (window._selectionExclusions) {
-                            window._selectionExclusions.delete(reactionId);
+                        if (MC.selection._selectionExclusions) {
+                            MC.selection._selectionExclusions.delete(reactionId);
                         }
                     }
                 } else {
                     // Fallback: remove any reaction selections under this pathway UUID
-                    if (window._selectionIndex) {
+                    if (MC.selection._selectionIndex) {
                         const dropKeys = [];
-                        for (const k of window._selectionIndex.keys()) {
+                        for (const k of MC.selection._selectionIndex.keys()) {
                             if (k.startsWith(`reaction|${uuid}|`)) dropKeys.push(k);
                         }
                         if (dropKeys.length) {
                             // Drop from the Map
-                            dropKeys.forEach(k => window._selectionIndex.delete(k));
+                            dropKeys.forEach(k => MC.selection._selectionIndex.delete(k));
                             // Prune the array mirror
-                            window.selection = (window.selection || []).filter(
+                            MC.selection.selection = (MC.selection.selection || []).filter(
                                 s => !(s.type === 'reaction' && s.pathwayUUID === uuid)
                             );
                         }
@@ -4218,48 +4218,48 @@ export function selectElement(uuid, type, isHighlight = null, isSelect) {
 
                 // Maintain reaction-level exclusions to coexist with parent pathway selection
                 if (isSelect === true) {
-                    window._addSelection('reaction', pathwayUUID, reactionID);
-                    if (window._selectionExclusions) window._selectionExclusions.delete(reactionID);
+                    MC.selection._addSelection('reaction', pathwayUUID, reactionID);
+                    if (MC.selection._selectionExclusions) MC.selection._selectionExclusions.delete(reactionID);
                 }
 
                 if (isSelect === false) {
-                    window._removeSelection('reaction', pathwayUUID, reactionID);
-                    if (!window._selectionExclusions) window._selectionExclusions = new Set();
-                    window._selectionExclusions.add(reactionID);
+                    MC.selection._removeSelection('reaction', pathwayUUID, reactionID);
+                    if (!MC.selection._selectionExclusions) MC.selection._selectionExclusions = new Set();
+                    MC.selection._selectionExclusions.add(reactionID);
 
                     // Check if this was the last selected reaction under the pathway
-                    const hasIndex = !!window._selectionIndex && typeof window._selectionIndex.keys === 'function';
+                    const hasIndex = !!MC.selection._selectionIndex && typeof MC.selection._selectionIndex.keys === 'function';
                     let remaining = 0;
                     if (hasIndex) {
                         const prefix = `reaction|${pathwayUUID}|`;
-                        for (const k of window._selectionIndex.keys()) {
+                        for (const k of MC.selection._selectionIndex.keys()) {
                             if (k.startsWith(prefix)) {
                                 remaining++;
                                 if (remaining > 0) break; // early exit once we find any
                             }
                         }
-                    } else if (Array.isArray(window.selection)) {
+                    } else if (Array.isArray(MC.selection.selection)) {
                         // Fallback if Map not present: check the array mirror
-                        remaining = window.selection.some(
+                        remaining = MC.selection.selection.some(
                             s => s.type === 'reaction' && s.pathwayUUID === pathwayUUID
                         ) ? 1 : 0;
                     }
 
                     if (remaining === 0) {
                         // === MODIFIED: Clear exclusions for this pathway's reactions ===
-                        if (window._selectionExclusions && typeof window._selectionExclusions.forEach === 'function') {
+                        if (MC.selection._selectionExclusions && typeof MC.selection._selectionExclusions.forEach === 'function') {
                             // Build the set of reactionIDs that belong to this pathway
                             const pathwayReactionIDs = new Set();
-                            const pathwayName = window.pathwayModels?.find(m => m.id === pathwayUUID)?.name;
-                            if (pathwayName && window.pathwayToReactionsMap && window.pathwayToReactionsMap[pathwayName]) {
-                                for (const rid of window.pathwayToReactionsMap[pathwayName]) {
+                            const pathwayName = MC.data.pathwayModels?.find(m => m.id === pathwayUUID)?.name;
+                            if (pathwayName && MC.data.pathwayToReactionsMap && MC.data.pathwayToReactionsMap[pathwayName]) {
+                                for (const rid of MC.data.pathwayToReactionsMap[pathwayName]) {
                                     pathwayReactionIDs.add(rid);
                                 }
                             }
 
                             // Collect entries to remove to avoid mutating the Set during iteration
                             const toDelete = [];
-                            window._selectionExclusions.forEach((val) => {
+                            MC.selection._selectionExclusions.forEach((val) => {
                                 if (typeof val === 'string') {
                                     if (val.includes('|')) {
                                         // Fully-qualified stored value: `${pathway}|${sample}|${rx}`
@@ -4270,7 +4270,7 @@ export function selectElement(uuid, type, isHighlight = null, isSelect) {
                                     }
                                 }
                             });
-                            toDelete.forEach(v => window._selectionExclusions.delete(v));
+                            toDelete.forEach(v => MC.selection._selectionExclusions.delete(v));
                         }
 
                         // Unselect the parent pathway and stop here to avoid double accordion animations
@@ -4287,9 +4287,9 @@ export function selectElement(uuid, type, isHighlight = null, isSelect) {
                 // IMPORTANT: When hovering, re-sync every already-selected pathway so their
                 // rings/labels remain visible while we add the hovered overlay.
                 if (isHighlight === true && isSelect !== true) {
-                    if (window._selectionIndex && window._selectionIndex.size > 0) {
+                    if (MC.selection._selectionIndex && MC.selection._selectionIndex.size > 0) {
                         const toRefresh = new Set();
-                        for (const k of window._selectionIndex.keys()) {
+                        for (const k of MC.selection._selectionIndex.keys()) {
                             if (k.startsWith('pathway|')) {
                                 const puuid = k.split('|')[1];
                                 if (puuid && puuid !== pathwayUUID) toRefresh.add(puuid);
@@ -4318,7 +4318,7 @@ export function selectElement(uuid, type, isHighlight = null, isSelect) {
 
 
 // Selection helpers now live in MC.selection (MGS.2.state.js).
-// Window shims provide backward-compatible window._mkSelKey() etc.
+// Window shims provide backward-compatible MC.selection._mkSelKey() etc.
 
 
 
@@ -4330,13 +4330,13 @@ export function updateReactionsOpacity() {
 
     // 1) Materials: keep existing opacity behavior
     reactionMaterial.opacity = v;
-    const matClones = window.reactionMaterialClones || [];
+    const matClones = MC.scene.reactionMaterialClones || [];
     for (let i = 0; i < matClones.length; i++) {
         matClones[i].opacity = v;
     }
 
     // 2) Geometries: set per-instance glow length attribute
-    const geoClones = window.reactionGeometryClones || [];
+    const geoClones = MC.scene.reactionGeometryClones || [];
     for (let i = 0; i < geoClones.length; i++) {
         const g = geoClones[i];
         if (!g) continue;
@@ -4382,7 +4382,7 @@ export function updateLinksOpacity() {
 
     // 2) Reacton vertical "lines": these are LineSegments using a ShaderMaterial
     //    that reads per-vertex `opacity` attribute. We must update that buffer.
-    const grp = window.allReactionsLines;
+    const grp = MC.scene.allReactionsLines;
     if (!grp) return;
 
     grp.traverse(obj => {
@@ -4423,7 +4423,7 @@ export function updatePathwaysOpacity() {
 
     // 2) If the InstancedMesh exists, propagate to its instancedOpacity attribute
     //    (this matches the "geometry attribute sync" pattern used for reactions)
-    const mesh = window.allPathwaysMesh;
+    const mesh = MC.scene.allPathwaysMesh;
     if (mesh && mesh.geometry) {
         // Prefer the live attribute on the mesh (authoritative)
         const attr = (mesh.geometry.getAttribute && mesh.geometry.getAttribute('instancedOpacity'))
@@ -4466,8 +4466,8 @@ export function updatePathwaysOpacity() {
 
 export function updateGridOpacity() {
 
-    for (let i = 0; i < window.gridGroup.children.length; i++) {
-        window.gridGroup.children[i].material.opacity = MC_UI.settingsGUIParameters.grid_opacity;
+    for (let i = 0; i < MC.scene.gridGroup.children.length; i++) {
+        MC.scene.gridGroup.children[i].material.opacity = MC_UI.settingsGUIParameters.grid_opacity;
     }
 
 }
@@ -4481,28 +4481,28 @@ export function updateReactionsScale() {
     if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return;
 
     // Persist current scale values
-    window.currentScaleX = x;
-    window.currentScaleY = y;
-    window.currentScaleZ = z;
+    MC.settings.currentScaleX = x;
+    MC.settings.currentScaleY = y;
+    MC.settings.currentScaleZ = z;
 
     // Always rescale the grid if it exists (safe even very early)
-    if (window.gridGroup) {
-        window.gridGroup.scale.set(window.currentScaleX, 1, window.currentScaleZ);
-        // If your grid needs vertical scale too, swap 1 → window.currentScaleY
+    if (MC.scene.gridGroup) {
+        MC.scene.gridGroup.scale.set(MC.settings.currentScaleX, 1, MC.settings.currentScaleZ);
+        // If your grid needs vertical scale too, swap 1 → MC.settings.currentScaleY
     }
 
     // Keep the lines group consistent if present
-    if (window.allReactionsLines) {
-        window.allReactionsLines.scale.set(window.currentScaleX, window.currentScaleY, window.currentScaleZ);
+    if (MC.scene.allReactionsLines) {
+        MC.scene.allReactionsLines.scale.set(MC.settings.currentScaleX, MC.settings.currentScaleY, MC.settings.currentScaleZ);
     }
 
     // If geometry isn’t ready yet, stop here safely.
-    if (!window.pathwaysTransforms || !window.allPathwaysMesh) {
+    if (!window.pathwaysTransforms || !MC.scene.allPathwaysMesh) {
         return;
     }
 
     // ── Pathways instanced planes (keep your original transforms) ──
-    const allPathwaysMesh = window.allPathwaysMesh;
+    const allPathwaysMesh = MC.scene.allPathwaysMesh;
     // (the rest of your existing function continues unchanged, starting from
     //  the loop over window.pathwaysTransforms and updating instance matrices)
 
@@ -4515,13 +4515,13 @@ export function updateReactionsScale() {
         const originalScale = window.pathwaysTransforms[i].scale;
 
         const newPosition = originalPosition.clone();
-        newPosition.x *= window.currentScaleX;
-        newPosition.y *= window.currentScaleY;
-        newPosition.z *= window.currentScaleZ;
+        newPosition.x *= MC.settings.currentScaleX;
+        newPosition.y *= MC.settings.currentScaleY;
+        newPosition.z *= MC.settings.currentScaleZ;
 
         const newScale = originalScale.clone();
-        newScale.x *= window.currentScaleX;
-        newScale.y *= window.currentScaleZ; // (your planes are rotated; keep your Y→Z mapping)
+        newScale.x *= MC.settings.currentScaleX;
+        newScale.y *= MC.settings.currentScaleZ; // (your planes are rotated; keep your Y→Z mapping)
 
         pathwayDummy.position.copy(newPosition);
         pathwayDummy.scale.copy(newScale);
@@ -4534,8 +4534,8 @@ export function updateReactionsScale() {
     allPathwaysMesh.instanceMatrix.needsUpdate = true;
 
     // ── Update Primary Highlight Pool positions and scales ──
-    if (window.primaryHighlightsPool) {
-        window.primaryHighlightsPool.children.forEach(highlight => {
+    if (MC.scene.primaryHighlightsPool) {
+        MC.scene.primaryHighlightsPool.children.forEach(highlight => {
             if (!highlight.visible || highlight.userData.targetIdx == null || highlight.userData.targetIdx < 0) return;
 
             const idx = highlight.userData.targetIdx;
@@ -4544,15 +4544,15 @@ export function updateReactionsScale() {
 
             // Update position with current scale
             const centerPos = new THREE.Vector3(
-                t.pos.x * window.currentScaleX,
-                t.pos.y * window.currentScaleY,
-                t.pos.z * window.currentScaleZ
+                t.pos.x * MC.settings.currentScaleX,
+                t.pos.y * MC.settings.currentScaleY,
+                t.pos.z * MC.settings.currentScaleZ
             );
             highlight.position.copy(centerPos);
 
             // Update the base width/depth for the highlight based on current scale
-            const baseWidth = (101 * t.scale.x * window.currentScaleX) + 10;
-            const baseDepth = (101 * t.scale.y * window.currentScaleZ) + 10;
+            const baseWidth = (101 * t.scale.x * MC.settings.currentScaleX) + 10;
+            const baseDepth = (101 * t.scale.y * MC.settings.currentScaleZ) + 10;
 
             // Update userData for pulse calculations
             highlight.userData.baseWidth = baseWidth;
@@ -4569,8 +4569,8 @@ export function updateReactionsScale() {
     }
 
     // ── Update Secondary Highlight Pool positions and scales ──
-    if (window.secondaryHighlightsPool) {
-        window.secondaryHighlightsPool.children.forEach(highlight => {
+    if (MC.scene.secondaryHighlightsPool) {
+        MC.scene.secondaryHighlightsPool.children.forEach(highlight => {
             if (!highlight.visible) return;
 
             let targetIdx = highlight.userData.targetIdx;
@@ -4581,15 +4581,15 @@ export function updateReactionsScale() {
 
             // Update position with current scale
             const centerPos = new THREE.Vector3(
-                t.pos.x * window.currentScaleX,
-                t.pos.y * window.currentScaleY,
-                t.pos.z * window.currentScaleZ
+                t.pos.x * MC.settings.currentScaleX,
+                t.pos.y * MC.settings.currentScaleY,
+                t.pos.z * MC.settings.currentScaleZ
             );
             highlight.position.copy(centerPos);
 
             // Update the base width/depth for the highlight based on current scale
-            const baseWidth = (101 * t.scale.x * window.currentScaleX) + 10;
-            const baseDepth = (101 * t.scale.y * window.currentScaleZ) + 10;
+            const baseWidth = (101 * t.scale.x * MC.settings.currentScaleX) + 10;
+            const baseDepth = (101 * t.scale.y * MC.settings.currentScaleZ) + 10;
 
             // Update userData for pulse calculations
             highlight.userData.baseWidth = baseWidth;
@@ -4606,8 +4606,8 @@ export function updateReactionsScale() {
     }
 
     // ── NEW: Update CSS2D Pathway Labels positions ──
-    if (window._pathwayLabels) {
-        window._pathwayLabels.forEach((label, idx) => {
+    if (MC.labels._pathwayLabels) {
+        MC.labels._pathwayLabels.forEach((label, idx) => {
             if (!label.visible) return;
 
             const t = window.pathwaysTransforms[idx];
@@ -4617,17 +4617,17 @@ export function updateReactionsScale() {
             const currentY = t.pos.y;
 
             // Calculate base position (left side of the pathway plane) with current scale
-            const baseX = (t.pos.x * window.currentScaleX) - ((101 * t.scale.x * window.currentScaleX) / 2) - LABEL_OFFSET;
-            const baseY = currentY * window.currentScaleY;
-            const baseZ = t.pos.z * window.currentScaleZ;
+            const baseX = (t.pos.x * MC.settings.currentScaleX) - ((101 * t.scale.x * MC.settings.currentScaleX) / 2) - LABEL_OFFSET;
+            const baseY = currentY * MC.settings.currentScaleY;
+            const baseZ = t.pos.z * MC.settings.currentScaleZ;
 
             label.position.set(baseX, baseY, baseZ);
         });
     }
 
     // ── NEW: Update CSS2D Pathway Leaders positions ──
-    if (window._pathwayLeaders) {
-        window._pathwayLeaders.forEach((leader, idx) => {
+    if (MC.labels._pathwayLeaders) {
+        MC.labels._pathwayLeaders.forEach((leader, idx) => {
             if (!leader.visible) return;
 
             const t = window.pathwaysTransforms[idx];
@@ -4635,29 +4635,29 @@ export function updateReactionsScale() {
 
             // Half width of the pathway plane converted to *world* units (with current scale)
             const baseW = getPathwayPlaneBaseWidth();        // geometry-space width
-            const halfW = (baseW * t.scale.x * window.currentScaleX) / 2;
-            const cx = t.pos.x * window.currentScaleX;
+            const halfW = (baseW * t.scale.x * MC.settings.currentScaleX) / 2;
+            const cx = t.pos.x * MC.settings.currentScaleX;
 
             // Edge X (exact plane edge) 
             const xEdge = (leader.userData.side === "right") ? (cx + halfW) : (cx - halfW);
 
             // Apply current scale to Y and Z
-            const y = t.pos.y * window.currentScaleY;
-            const z = t.pos.z * window.currentScaleZ;
+            const y = t.pos.y * MC.settings.currentScaleY;
+            const z = t.pos.z * MC.settings.currentScaleZ;
 
             leader.position.set(xEdge, y, z);
         });
     }
 
     // ── NEW: Update CSS2D Reaction Labels positions ──
-    if (window._reactionLabels) {
-        window._reactionLabels.forEach((label, reactionId) => {
+    if (MC.labels._reactionLabels) {
+        MC.labels._reactionLabels.forEach((label, reactionId) => {
             if (!label.visible) return;
 
             // Find all instances of this reaction and recalculate middle position
             const instances = [];
-            if (window.allReactionsInstancesMeshes) {
-                window.allReactionsInstancesMeshes.traverse(obj => {
+            if (MC.scene.allReactionsInstancesMeshes) {
+                MC.scene.allReactionsInstancesMeshes.traverse(obj => {
                     if (obj.isInstancedMesh && obj.userData && obj.userData.basePositions && obj.userData.rxIdList) {
                         const basePositions = obj.userData.basePositions;
                         const rxIdList = obj.userData.rxIdList;
@@ -4682,23 +4682,23 @@ export function updateReactionsScale() {
                 return t ? t.pos.y : inst.position.y;
             });
 
-            const minY = Math.min(...pathwayYs) * window.currentScaleY;
-            const maxY = Math.max(...pathwayYs) * window.currentScaleY;
+            const minY = Math.min(...pathwayYs) * MC.settings.currentScaleY;
+            const maxY = Math.max(...pathwayYs) * MC.settings.currentScaleY;
             const middleY = (minY + maxY) / 2;
 
             // Use the X and Z position of the first instance with current scale
             const firstInstance = instances[0];
-            const x = firstInstance.position.x * window.currentScaleX;
-            const z = firstInstance.position.z * window.currentScaleZ;
+            const x = firstInstance.position.x * MC.settings.currentScaleX;
+            const z = firstInstance.position.z * MC.settings.currentScaleZ;
 
             // Position the label to the right of the reaction column (with scale offset)
-            label.position.set(x + (1.5 * window.currentScaleX), middleY, z);
+            label.position.set(x + (1.5 * MC.settings.currentScaleX), middleY, z);
         });
     }
 
     // ── Reactions instanced meshes (FIXED: use current pathway transforms for Y positions)
-    if (window.allReactionsInstancesMeshes) {
-        window.allReactionsInstancesMeshes.traverse(obj => {
+    if (MC.scene.allReactionsInstancesMeshes) {
+        MC.scene.allReactionsInstancesMeshes.traverse(obj => {
             if (!obj.isInstancedMesh) return;
             const mesh = obj;
             const base = mesh.userData.basePositions;
@@ -4715,9 +4715,9 @@ export function updateReactionsScale() {
                 const currentY = t ? t.pos.y : p.y; // fallback to original if transform not found
 
                 dummy.position.set(
-                    p.x * window.currentScaleX,
-                    currentY * window.currentScaleY,  // Use current transformed Y position
-                    p.z * window.currentScaleZ
+                    p.x * MC.settings.currentScaleX,
+                    currentY * MC.settings.currentScaleY,  // Use current transformed Y position
+                    p.z * MC.settings.currentScaleZ
                 );
                 dummy.quaternion.set(0, 0, 0, 1);
                 dummy.scale.set(1, 1, 1);
@@ -4729,16 +4729,16 @@ export function updateReactionsScale() {
     }
 
     // ── NEW: If labels are currently attached to leaders, reattach them with updated positions ──
-    if (window._pathwayLabels && window._pathwayLeaders) {
+    if (MC.labels._pathwayLabels && MC.labels._pathwayLeaders) {
         // Get currently active labels and leaders
         const activeLabels = new Map();
         const activeLeaders = new Map();
 
-        window._pathwayLabels.forEach((label, idx) => {
+        MC.labels._pathwayLabels.forEach((label, idx) => {
             if (label.visible) activeLabels.set(idx, label);
         });
 
-        window._pathwayLeaders.forEach((leader, idx) => {
+        MC.labels._pathwayLeaders.forEach((leader, idx) => {
             if (leader.visible) activeLeaders.set(idx, leader);
         });
 
@@ -4753,9 +4753,9 @@ export function updateReactionsScale() {
                 window.pathwaysTransforms,
                 // Create animatedYs from current transform positions
                 new Float32Array(window.pathwaysTransforms.map(t => t.pos.y)),
-                window.currentScaleX,
-                window.currentScaleY,
-                window.currentScaleZ,
+                MC.settings.currentScaleX,
+                MC.settings.currentScaleY,
+                MC.settings.currentScaleZ,
                 { gapPx: 6, marginPx: 2, maxExtraPx: 360 }
             );
         }
@@ -4769,18 +4769,18 @@ export function updateReactionsScale() {
         // STEP 1: Hide all labels/leaders/rings for non-selected items
         const _actuallySelected = new Set();
 
-        if (window._selectionIndex && window._selectionIndex.size > 0) {
+        if (MC.selection._selectionIndex && MC.selection._selectionIndex.size > 0) {
             // Build set of truly selected pathway indices and reaction IDs
-            for (const k of window._selectionIndex.keys()) {
+            for (const k of MC.selection._selectionIndex.keys()) {
                 if (k.startsWith('pathway|')) {
                     const puid = k.split('|')[1];
-                    const pidx = window.pathwaysMeshesMap?.[puid];
+                    const pidx = MC.scene.pathwaysMeshesMap?.[puid];
                     if (Number.isInteger(pidx)) _actuallySelected.add(pidx);
                 } else if (k.startsWith('reaction|')) {
                     const parts = k.split('|');
                     if (parts.length === 3) {
                         const puid = parts[1];
-                        const pidx = window.pathwaysMeshesMap?.[puid];
+                        const pidx = MC.scene.pathwaysMeshesMap?.[puid];
                         if (Number.isInteger(pidx)) _actuallySelected.add(pidx);
                     }
                 }
@@ -4788,16 +4788,16 @@ export function updateReactionsScale() {
         }
 
         // Hide pathway labels/leaders for non-selected pathways
-        if (window._pathwayLabels) {
-            window._pathwayLabels.forEach((lbl, idx) => {
+        if (MC.labels._pathwayLabels) {
+            MC.labels._pathwayLabels.forEach((lbl, idx) => {
                 if (!_actuallySelected.has(idx)) {
                     lbl.visible = false;
                 }
             });
         }
 
-        if (window._pathwayLeaders) {
-            window._pathwayLeaders.forEach((leader, idx) => {
+        if (MC.labels._pathwayLeaders) {
+            MC.labels._pathwayLeaders.forEach((leader, idx) => {
                 if (!_actuallySelected.has(idx)) {
                     leader.visible = false;
                 }
@@ -4805,16 +4805,16 @@ export function updateReactionsScale() {
         }
 
         // Hide reaction labels for non-selected reactions
-        if (window._reactionLabels && window._selectionIndex) {
+        if (MC.labels._reactionLabels && MC.selection._selectionIndex) {
             const selectedRxIds = new Set();
-            for (const k of window._selectionIndex.keys()) {
+            for (const k of MC.selection._selectionIndex.keys()) {
                 if (k.startsWith('reaction|')) {
                     const parts = k.split('|');
                     if (parts.length === 3) selectedRxIds.add(parts[2]);
                 }
             }
 
-            window._reactionLabels.forEach((label, rid) => {
+            MC.labels._reactionLabels.forEach((label, rid) => {
                 if (!selectedRxIds.has(String(rid))) {
                     label.visible = false;
                 }
@@ -4822,8 +4822,8 @@ export function updateReactionsScale() {
         }
 
         // Hide non-selected rings
-        if (window.primaryHighlightsPool) {
-            window.primaryHighlightsPool.children.forEach(h => {
+        if (MC.scene.primaryHighlightsPool) {
+            MC.scene.primaryHighlightsPool.children.forEach(h => {
                 if (h.userData.targetIdx != null && !_actuallySelected.has(h.userData.targetIdx)) {
                     h.visible = false;
                     h.userData.targetIdx = -1;
@@ -4831,8 +4831,8 @@ export function updateReactionsScale() {
             });
         }
 
-        if (window.secondaryHighlightsPool) {
-            window.secondaryHighlightsPool.children.forEach(h => {
+        if (MC.scene.secondaryHighlightsPool) {
+            MC.scene.secondaryHighlightsPool.children.forEach(h => {
                 if (h.userData.targetIdx != null && !_actuallySelected.has(h.userData.targetIdx)) {
                     h.visible = false;
                     h.userData.targetIdx = -1;
@@ -4841,14 +4841,14 @@ export function updateReactionsScale() {
         }
 
         // STEP 2: Clear stale hover state (critical fix!)
-        if (window._highlightIdx != null && !_actuallySelected.has(window._highlightIdx)) {
-            window._highlightIdx = null;
+        if (MC.animation._highlightIdx != null && !_actuallySelected.has(MC.animation._highlightIdx)) {
+            MC.animation._highlightIdx = null;
         }
 
         // STEP 3: Re-assert ONLY truly selected items
-        if (Array.isArray(window.selection) && window.selection.length) {
-            for (let i = 0; i < window.selection.length; i++) {
-                const entry = window.selection[i];
+        if (Array.isArray(MC.selection.selection) && MC.selection.selection.length) {
+            for (let i = 0; i < MC.selection.selection.length; i++) {
+                const entry = MC.selection.selection[i];
                 let selKey = null;
                 if (typeof entry === 'string') {
                     selKey = entry;
@@ -4858,7 +4858,7 @@ export function updateReactionsScale() {
                 if (!selKey) continue;
 
                 let selType = null;
-                if (window.pathwaysMeshesMap && window.pathwaysMeshesMap[selKey] != null) {
+                if (MC.scene.pathwaysMeshesMap && MC.scene.pathwaysMeshesMap[selKey] != null) {
                     selType = 'pathway';
                 } else if (window.reactionsMeshesMap && window.reactionsMeshesMap[selKey] != null) {
                     selType = 'reaction';
@@ -4912,8 +4912,8 @@ export function updateReactionsScale() {
     }
 
     // 1) Update reaction cubes (InstancedMesh objects)
-    if (window.allReactionsInstancesMeshes) {
-        window.allReactionsInstancesMeshes.traverse(obj => {
+    if (MC.scene.allReactionsInstancesMeshes) {
+        MC.scene.allReactionsInstancesMeshes.traverse(obj => {
             if (obj.isInstancedMesh) {
                 updateInstancedMeshBounds(obj);
             }
@@ -4921,8 +4921,8 @@ export function updateReactionsScale() {
     }
 
     // 2) Update reaction lines (LineSegments - simpler case)
-    if (window.allReactionsLines) {
-        window.allReactionsLines.traverse(obj => {
+    if (MC.scene.allReactionsLines) {
+        MC.scene.allReactionsLines.traverse(obj => {
             if (obj.isLineSegments && obj.geometry) {
                 obj.geometry.boundingBox = null;
                 obj.geometry.boundingSphere = null;
@@ -4936,8 +4936,8 @@ export function updateReactionsScale() {
     }
 
     // 3) Update pathway plates (the main InstancedMesh)
-    if (window.allPathwaysMesh) {
-        updateInstancedMeshBounds(window.allPathwaysMesh);
+    if (MC.scene.allPathwaysMesh) {
+        updateInstancedMeshBounds(MC.scene.allPathwaysMesh);
     }
 
     // 4) Force the raycaster to recompute on next intersection check
@@ -4964,12 +4964,12 @@ export function renderCube() {
     // 1) Build a robust target list (don’t assume a single container name)
     const targets = [];
     // Preferred explicit containers if you have them:
-    if (window.allReactionsInstancesMeshes && window.allReactionsInstancesMeshes.children) {
-        targets.push(...window.allReactionsInstancesMeshes.children);
+    if (MC.scene.allReactionsInstancesMeshes && MC.scene.allReactionsInstancesMeshes.children) {
+        targets.push(...MC.scene.allReactionsInstancesMeshes.children);
     }
     // NEW: Add reaction lines to raycast targets
-    if (window.allReactionsLines && window.allReactionsLines.children) {
-        targets.push(...window.allReactionsLines.children);
+    if (MC.scene.allReactionsLines && MC.scene.allReactionsLines.children) {
+        targets.push(...MC.scene.allReactionsLines.children);
     }
     if (window.reactionsGroup && window.reactionsGroup.children) {
         targets.push(...window.reactionsGroup.children);
@@ -4987,7 +4987,7 @@ export function renderCube() {
 
 
 
-    if (targets.length && window.raycast) {
+    if (targets.length && MC.settings.raycast) {
         const hits = raycaster.intersectObjects(targets, true);
 
         // Two-pass approach: first look for non-line hits, then fall back to lines
@@ -5034,7 +5034,7 @@ export function renderCube() {
                 const basePos = obj.userData.basePositions;
                 const reactionId = rxIds ? rxIds[instanceId] : undefined;
 
-                window._hoveredReaction = {
+                MC.hover._hoveredReaction = {
                     reactionId,
                     instanceId,
                     mesh: obj,
@@ -5046,21 +5046,21 @@ export function renderCube() {
 
                 let compositeKey = null;
                 const bp = basePos ? basePos[instanceId] : null;
-                if (bp && Array.isArray(window.pathwayModels) && window.pathwayModels.length) {
+                if (bp && Array.isArray(MC.data.pathwayModels) && MC.data.pathwayModels.length) {
                     const pathwayIdx = Math.round(bp.y);
-                    const pathwayModel = window.pathwayModels[pathwayIdx];
+                    const pathwayModel = MC.data.pathwayModels[pathwayIdx];
                     const sample = (obj.parent && obj.parent.name) ? obj.parent.name : null;
                     if (pathwayModel && sample && reactionId) {
                         compositeKey = `${pathwayModel.id}|${sample}|${reactionId}`;
                     }
                 }
 
-                if (compositeKey && window._lastRayUuid && window._lastRayUuid !== compositeKey && typeof highlightElement === 'function') {
-                    const prev = window._lastRayUuid;
+                if (compositeKey && MC.hover._lastRayUuid && MC.hover._lastRayUuid !== compositeKey && typeof highlightElement === 'function') {
+                    const prev = MC.hover._lastRayUuid;
                 }
 
-                if (compositeKey && window._lastRayUuid !== compositeKey && typeof highlightElement === 'function') {
-                    window._lastRayUuid = compositeKey;
+                if (compositeKey && MC.hover._lastRayUuid !== compositeKey && typeof highlightElement === 'function') {
+                    MC.hover._lastRayUuid = compositeKey;
                     highlightElement(compositeKey, 'reaction', true);
                 }
 
@@ -5070,7 +5070,7 @@ export function renderCube() {
                 const reactionId = rxIds ? rxIds[segmentIndex] : undefined;
 
                 if (reactionId) {
-                    window._hoveredReaction = {
+                    MC.hover._hoveredReaction = {
                         reactionId,
                         segmentIndex,
                         mesh: obj,
@@ -5081,12 +5081,12 @@ export function renderCube() {
                     hitFound = true;
 
                     let compositeKey = null;
-                    const xz = window.allReactionsXZ[reactionId];
-                    if (xz && Array.isArray(window.pathwayModels)) {
+                    const xz = MC.data.allReactionsXZ[reactionId];
+                    if (xz && Array.isArray(MC.data.pathwayModels)) {
                         const pathwayIndices = pathwayIndicesForReaction(reactionId);
                         if (pathwayIndices.size > 0) {
                             const firstIdx = Array.from(pathwayIndices)[0];
-                            const pathwayModel = window.pathwayModels[firstIdx];
+                            const pathwayModel = MC.data.pathwayModels[firstIdx];
                             const sample = (obj.name || obj.parent?.name) || null;
                             if (pathwayModel && sample && reactionId) {
                                 compositeKey = `${pathwayModel.id}|${sample}|${reactionId}`;
@@ -5094,8 +5094,8 @@ export function renderCube() {
                         }
                     }
 
-                    if (compositeKey && window._lastRayUuid !== compositeKey && typeof highlightElement === 'function') {
-                        window._lastRayUuid = compositeKey;
+                    if (compositeKey && MC.hover._lastRayUuid !== compositeKey && typeof highlightElement === 'function') {
+                        MC.hover._lastRayUuid = compositeKey;
                         highlightElement(compositeKey, 'reaction', true);
                     }
                 }
@@ -5104,32 +5104,32 @@ export function renderCube() {
     }
 
     if (!hitFound) {
-        window._hoveredReaction = null;
+        MC.hover._hoveredReaction = null;
 
-        if (window._lastRayUuid && typeof highlightElement === 'function') {
-            const prev = window._lastRayUuid;
-            window._lastRayUuid = null;
+        if (MC.hover._lastRayUuid && typeof highlightElement === 'function') {
+            const prev = MC.hover._lastRayUuid;
+            MC.hover._lastRayUuid = null;
 
             // Parse the composite key
             const parts = prev.split('|');
             const isThisElementSelected = parts.length === 3 &&
-                window._isReactionSelected &&
-                window._isReactionSelected(parts[0], parts[2]);
+                MC.selection._isReactionSelected &&
+                MC.selection._isReactionSelected(parts[0], parts[2]);
 
             // Only unhighlight if THIS specific element is NOT selected
             if (!isThisElementSelected) {
                 highlightElement(prev, 'reaction', false);
 
                 // === NEW: Re-assert all active selections after closing hover ===
-                const hasAnySelection = Array.isArray(window.selection) && window.selection.length > 0;
+                const hasAnySelection = Array.isArray(MC.selection.selection) && MC.selection.selection.length > 0;
                 if (hasAnySelection) {
                     // Re-trigger animations for all selected items to restore their visuals
-                    window.selection.forEach(entry => {
+                    MC.selection.selection.forEach(entry => {
                         if (entry.type === 'pathway') {
                             animateAccordion(entry.pathwayUUID, true, 0, true, null);
                         } else if (entry.type === 'reaction') {
                             // Build composite key for reactions
-                            const pathwayModel = window.pathwayModels?.find(m => m.id === entry.pathwayUUID);
+                            const pathwayModel = MC.data.pathwayModels?.find(m => m.id === entry.pathwayUUID);
                             if (pathwayModel) {
                                 animateAccordion(entry.pathwayUUID, true, 0, true, entry.reactionId);
                             }
@@ -5220,12 +5220,12 @@ export function clearAll() {
     clearReactionsSet(reactionsSet, renderer);
 
     // Clean up reaction labels
-    if (window._reactionLabels) {
-        window._reactionLabels.forEach(label => {
+    if (MC.labels._reactionLabels) {
+        MC.labels._reactionLabels.forEach(label => {
             if (label.parent) labelsScene.remove(label);
             if (label.element) label.element.remove();
         });
-        window._reactionLabels.clear();
+        MC.labels._reactionLabels.clear();
     }
 }
 
@@ -5275,16 +5275,16 @@ export function clearAll() {
         const tree = $("#sceneGraphTree").fancytree("getTree");
         if (!tree) return;
 
-        if (window._lastRayUuid == null) return;
+        if (MC.hover._lastRayUuid == null) return;
 
         // ═══ FIX: Find the EXACT node using the full composite key ═══
-        const exactNode = tree.getNodeByKey(window._lastRayUuid);
+        const exactNode = tree.getNodeByKey(MC.hover._lastRayUuid);
         if (exactNode) {
             exactNode.toggleSelected(); // fires your existing select handlers
             exactNode.render();         // immediate UI refresh
         } else {
             // Fallback: if exact node not found, try finding by reaction ID
-            const parts = window._lastRayUuid.split("|");
+            const parts = MC.hover._lastRayUuid.split("|");
             const nodes = tree.findAll(parts[2]);
             if (nodes && nodes.length) {
 
@@ -5427,12 +5427,12 @@ export function clearAll() {
 // ─────────────────────────────────────────────────────────────────────────────
 (function __injectSelectSuppressionGate() {
     // Tunable threshold (ms)
-    window.__SELECT_SUPPRESS_MS = 1000;
+    MC.animation.__SELECT_SUPPRESS_MS = 1000;
 
     // Global state (NEW)
-    window._lmbDown = false;               // true while left button is down
-    window._lmbDownAt = 0;                 // performance.now() timestamp of mousedown
-    window._suppressSelectUntil = 0;       // any selectElement() until this time is discarded
+    MC.animation._lmbDown = false;               // true while left button is down
+    MC.animation._lmbDownAt = 0;                 // performance.now() timestamp of mousedown
+    MC.animation._suppressSelectUntil = 0;       // any selectElement() until this time is discarded
 
     // Internal timer handle
     let __lmbHoldTimer = null;
@@ -5443,20 +5443,20 @@ export function clearAll() {
     // Start tracking on LMB down
     document.addEventListener('mousedown', function __lmbDownHandler(e) {
         if (e && e.button === 0) {
-            window._lmbDown = true;
-            window._lmbDownAt = __now();
+            MC.animation._lmbDown = true;
+            MC.animation._lmbDownAt = __now();
 
             if (__lmbHoldTimer) { clearTimeout(__lmbHoldTimer); __lmbHoldTimer = null; }
             // At threshold, begin suppression "since then"
             __lmbHoldTimer = setTimeout(() => {
-                if (window._lmbDown) {
+                if (MC.animation._lmbDown) {
                     const t = __now();
                     // Begin suppression from this moment forward
-                    if (t > window._suppressSelectUntil) {
-                        window._suppressSelectUntil = t; // immediate block (selects since now are dropped)
+                    if (t > MC.animation._suppressSelectUntil) {
+                        MC.animation._suppressSelectUntil = t; // immediate block (selects since now are dropped)
                     }
                 }
-            }, window.__SELECT_SUPPRESS_MS);
+            }, MC.animation.__SELECT_SUPPRESS_MS);
         }
     }, true);
 
@@ -5466,14 +5466,14 @@ export function clearAll() {
             const t = __now();
             if (__lmbHoldTimer) { clearTimeout(__lmbHoldTimer); __lmbHoldTimer = null; }
 
-            const held = window._lmbDownAt ? (t - window._lmbDownAt) : 0;
+            const held = MC.animation._lmbDownAt ? (t - MC.animation._lmbDownAt) : 0;
             // If we crossed the hold threshold (or suppression is already active), keep blocking for +threshold
-            if (held >= window.__SELECT_SUPPRESS_MS || t <= window._suppressSelectUntil) {
-                window._suppressSelectUntil = t + window.__SELECT_SUPPRESS_MS;
+            if (held >= MC.animation.__SELECT_SUPPRESS_MS || t <= MC.animation._suppressSelectUntil) {
+                MC.animation._suppressSelectUntil = t + MC.animation.__SELECT_SUPPRESS_MS;
             }
 
-            window._lmbDown = false;
-            window._lmbDownAt = 0;
+            MC.animation._lmbDown = false;
+            MC.animation._lmbDownAt = 0;
         }
     }, true);
 })();
