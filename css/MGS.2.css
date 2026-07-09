@@ -499,17 +499,97 @@ body
     padding: 0px 0em 0px .5em;
 }
 
-/* fade out the entire row, its label, and its selectmenu button */
-.lil-gui .controller.disabled
-{
-    opacity: 0.7 !important;
-    pointer-events: none !important;
+/* ── Vanilla settings panel (replaces lil-gui) ─────────────────────────── */
+.mc-settings-panel {
+    font-family: ‘mainFont’, sans-serif;
+    font-size: 12px;
+    color: #bbf;
+    background: #1a1a2e;
+    border-radius: 4px;
+    padding: 2px 0;
+    width: 100%;
+    box-sizing: border-box;
 }
-
-/* but allow the button’s dropdown list when you re‑enable */
-.lil-gui .controller.disabled .ui-selectmenu-menu
-{
-    pointer-events: auto;
+.mc-ctrl-row {
+    display: flex;
+    align-items: center;
+    padding: 3px 8px;
+    gap: 6px;
+    border-bottom: 1px solid rgba(100,100,180,.15);
+}
+.mc-ctrl-row:hover { background: rgba(100,100,180,.08); }
+.mc-ctrl-label {
+    flex: 0 0 130px;
+    font-size: 11px;
+    color: #99b;
+    text-align: left;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.mc-ctrl-slider {
+    flex: 1;
+    -webkit-appearance: none;
+    appearance: none;
+    height: 4px;
+    background: #333;
+    border-radius: 2px;
+    outline: none;
+    cursor: pointer;
+}
+.mc-ctrl-slider::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 12px; height: 12px;
+    border-radius: 50%;
+    background: #88f;
+    cursor: pointer;
+}
+.mc-ctrl-value {
+    flex: 0 0 40px;
+    font-size: 10px;
+    color: #aac;
+    text-align: right;
+    font-family: monospace;
+}
+.mc-ctrl-select {
+    flex: 1;
+    background: #252540;
+    color: #bbf;
+    border: 1px solid #444;
+    border-radius: 3px;
+    padding: 2px 4px;
+    font-family: ‘mainFont’, sans-serif;
+    font-size: 11px;
+    cursor: pointer;
+}
+.mc-ctrl-checkbox {
+    width: 14px; height: 14px;
+    accent-color: #88f;
+    cursor: pointer;
+}
+.mc-folder {
+    border-top: 1px solid rgba(100,100,180,.2);
+}
+.mc-folder-header {
+    padding: 5px 8px;
+    font-size: 11px;
+    font-weight: bold;
+    color: #aaf;
+    background: rgba(50,50,100,.3);
+    cursor: pointer;
+    user-select: none;
+    text-transform: uppercase;
+    letter-spacing: .5px;
+}
+.mc-folder-header::before {
+    content: ‘▾ ‘;
+    font-size: 9px;
+}
+.mc-folder-closed .mc-folder-header::before { content: ‘▸ ‘; }
+.mc-folder-closed .mc-folder-body { display: none; }
+.mc-ctrl-disabled {
+    opacity: 0.4;
+    pointer-events: none;
 }
 
 

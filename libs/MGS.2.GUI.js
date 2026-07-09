@@ -1,4 +1,4 @@
-import { GUI } from './lil-gui.esm.min.js';
+import { MenuBar } from '../src/ui/components/MenuBar.js';
 
 import * as updateRender from './MGS.2.geometry.js';
 import * as bioModels from './MGS.2.js';
@@ -1054,8 +1054,8 @@ export function createFileGUI() {
                         MC.ui.booleans.booleans = false;
 
                         // Keep operand rows visually consistent while loading
-                        if (typeof updateOperandsEnabled === 'function') {
-                            updateOperandsEnabled(false);
+                        if (typeof MC.ui.updateOperandsEnabled === 'function') {
+                            MC.ui.updateOperandsEnabled(false);
                         }
 
                         // Make the lil-gui reflect the temporary OFF state
@@ -1246,8 +1246,8 @@ export function createFileGUI() {
                     if (MC.ui.booleans) {
                         MC.ui.booleans.booleans = true;
                     }
-                    if (typeof updateOperandsEnabled === 'function') {
-                        updateOperandsEnabled(true);
+                    if (typeof MC.ui.updateOperandsEnabled === 'function') {
+                        MC.ui.updateOperandsEnabled(true);
                     }
                     if (MC.ui.booleansCtrl && typeof MC.ui.booleansCtrl.updateDisplay === 'function') {
                         MC.ui.booleansCtrl.updateDisplay();
@@ -1294,175 +1294,62 @@ export function createFileGUI() {
     });
 
 
+    // Store action handlers (menu UI created in createMenuBar)
     fileGUIParameters = {
-
-        newMCProject: function () {
-            newMCProject.click();
-        },
-
-        loadMGPFile: function () {
-            loadMGPFile.click();
-        },
-
-        saveMGPFileAs: function () {
-            saveMGPFileAs.click();
-        },
-        /*
-                loadData: function () {
-                    loadMGSFile.click();
-                },
-        
-                saveData: function () {
-        
-                    saveMGSFileButton.click();
-        
-                },
-        
-                saveSelection: function () {
-                    saveSelectionButton.click();
-                },
-                */
-
-        importCompressed: function () {
-            loadZipFile.click();
-        },
-
-        exportCompressed: function () {
-            document.getElementById('loadFileInputElement').click();
-        }
+        newMCProject: () => newMCProject.click(),
+        loadMGPFile: () => loadMGPFile.click(),
+        saveMGPFileAs: () => saveMGPFileAs.click(),
+        importCompressed: () => loadZipFile.click(),
+        exportCompressed: () => document.getElementById('loadFileInputElement')?.click()
     };
-
-    const fileGUI = new GUI({ width: 100 });
-    fileGUI.domElement.id = 'fileGUI';
-
-    fileGUI.add(fileGUIParameters, 'newMCProject').name('New project...');
-
-    fileGUI.add(fileGUIParameters, 'loadMGPFile').name('Load project..');
-
-    fileGUI.add(fileGUIParameters, 'saveMGPFileAs').name('Save project as...');
-    /*
-        fileGUI.add(fileGUIParameters, 'loadData').name('Load sample...');
-    
-        fileGUI.add(fileGUIParameters, 'saveData').name('Save sample as...');
-    
-        fileGUI.add(fileGUIParameters, 'saveSelection').name('Save selection as...');
-        */
-
-    fileGUI.add(fileGUIParameters, 'importCompressed').name('Import (MetaDAG) zip...');
-
-    fileGUI.add(fileGUIParameters, 'exportCompressed').name('Export (MetaDAG) zip...');
-
-    //console.log(fileGUI.domElement.onMouseOver);
-
-    fileGUI.$title.innerHTML = "File";
-
-    fileGUI.close();
-
-    fileGUI.domElement.onMouseOver = "fileGUI.open();";
-
-    fileGUI.domElement.addEventListener('mouseover', onMouseOverFile, false);
-    fileGUI.domElement.addEventListener('mouseout', onMouseOutFile, false);
-
-
-    function onMouseOverFile() {
-        event.preventDefault();
-        fileGUI.open();
-    }
-
-    function onMouseOutFile() {
-        event.preventDefault();
-        fileGUI.close();
-    }
-
-
-
 }
 
-export function createGUI() {
+// Create menu action handlers (menu UI created in createMenuBar)
+const _createActions = {
+    metagenome: () => {
+        const _nameIn = document.createElement('input');
+        _nameIn.type = 'text'; _nameIn.required = true;
+        const _form = document.createElement('form');
+        const _lbl = document.createElement('label');
+        _lbl.textContent = 'Name: ';
+        _form.append(_lbl, _nameIn);
 
-    // ── “Create” menu ───────────────────────────────────────────────────────────────
-    const createGUI = new GUI({ width: 80 });
-    createGUI.domElement.style.marginLeft = '120px';
-    createGUI.domElement.id = 'createGUI';
+        _mcModal('New Metagenome', _form, {
+            OK: (close) => {
+                const name = _nameIn.value.trim();
+                if (!name) { alert('Please enter a name'); return; }
+                new Metagenome(name);
+                close();
+            },
+            Cancel: (close) => close()
+        });
+    },
+    organism: () => { updateRender.openTaxonomyGraph(); },
+    metabolism: () => { /* … */ },
+    pathway: () => { /* … */ },
+    reaction: () => {
+        const _idIn = document.createElement('input');
+        _idIn.type = 'text'; _idIn.required = true;
+        const _form2 = document.createElement('form');
+        const _lbl2 = document.createElement('label');
+        _lbl2.textContent = 'reaction ID: ';
+        _form2.append(_lbl2, _idIn);
 
-    const createGUIParameters = {
-        createMetagenome: () => {
-            const _nameIn = document.createElement('input');
-            _nameIn.type = 'text'; _nameIn.required = true;
-            const _form = document.createElement('form');
-            const _lbl = document.createElement('label');
-            _lbl.textContent = 'Name: ';
-            _form.append(_lbl, _nameIn);
-
-            _mcModal('New Metagenome', _form, {
-                OK: (close) => {
-                    const name = _nameIn.value.trim();
-                    if (!name) { alert('Please enter a name'); return; }
-                    new Metagenome(name);
-                    close();
-                },
-                Cancel: (close) => close()
-            });
-        },
-        createOrganism: () => { updateRender.openTaxonomyGraph(); },
-        createMetabolism: () => { /* … */ },
-        createPathway: () => { /* … */ },
-        createReaction: () => {
-
-            const _idIn = document.createElement('input');
-            _idIn.type = 'text'; _idIn.required = true;
-            const _form2 = document.createElement('form');
-            const _lbl2 = document.createElement('label');
-            _lbl2.textContent = 'reaction ID: ';
-            _form2.append(_lbl2, _idIn);
-
-            _mcModal('New Reaction', _form2, {
-                OK: (close) => {
-                    const id = _idIn.value.trim();
-                    if (!id) { alert('Please enter a name'); return; }
-                    const re = new bioModels.Reaction(id);
-                    MC.data.currentProject.addReaction(re);
-                    updateRender.createReactionsGeometry(re);
-                    close();
-                },
-                Cancel: (close) => close()
-            });
-
-
-        },
-        createEnzyme: () => { /* … */ },
-        createEnzymeSubType: () => { /* … allow user to pick subclass */ },
-        createGene: () => { /* … */ }
-    };
-
-    createGUI.add(createGUIParameters, 'createMetagenome').name('Metagenome');
-    createGUI.add(createGUIParameters, 'createOrganism').name('Organism');
-    createGUI.add(createGUIParameters, 'createMetabolism').name('Metabolism');
-    createGUI.add(createGUIParameters, 'createPathway').name('Pathway');
-    createGUI.add(createGUIParameters, 'createReaction').name('Reaction');
-    createGUI.add(createGUIParameters, 'createEnzyme').name('Enzyme');
-    createGUI.add(createGUIParameters, 'createEnzymeSubType').name('Custom Enzyme SubType');
-    /*createGUI.add(createGUIParameters, 'createGene').name('Gene');*/
-
-    createGUI.$title.innerHTML = 'Create';
-    createGUI.close();
-
-    createGUI.domElement.onMouseOver = "createGUI.open();";
-
-    createGUI.domElement.addEventListener('mouseover', onMouseOverFile, false);
-    createGUI.domElement.addEventListener('mouseout', onMouseOutFile, false);
-
-    function onMouseOverFile() {
-        event.preventDefault();
-        createGUI.open();
-    }
-
-    function onMouseOutFile() {
-        event.preventDefault();
-        createGUI.close();
-    }
-    // ────────────────────────────────────────────────────────────────────────────────
-}
+        _mcModal('New Reaction', _form2, {
+            OK: (close) => {
+                const id = _idIn.value.trim();
+                if (!id) { alert('Please enter a name'); return; }
+                const re = new bioModels.Reaction(id);
+                MC.data.currentProject.addReaction(re);
+                updateRender.createReactionsGeometry(re);
+                close();
+            },
+            Cancel: (close) => close()
+        });
+    },
+    enzyme: () => { /* … */ },
+    enzymeSubType: () => { /* … */ }
+};
 let guard = false;
 // 6) when A changes
 function onA(val) {
@@ -1527,31 +1414,13 @@ function onB(val) {
 // ────────────────────────────────────────────────────────────────────────────────
 // Examples menu (next to Create) — loads a .mgp from a URL just like loadMGPFile
 // ────────────────────────────────────────────────────────────────────────────────
-export function createExamplesGUI() {
-    // 1) Define the examples list (label, url)
-    const examplesList = [
-        ["Korean vs Western diet", "https://prism.ciesm.org/metacube/data/LastKoreanWestern.mgp"]/*,
-        ["Korean and Western pathways (local)", "Giuseppe/LastKoreanWestern.mgp"]*/
-    ];
+// Example loader (menu UI created in createMenuBar)
+const MC_EXAMPLES = [
+    { label: 'Korean vs Western diet', url: 'https://prism.ciesm.org/metacube/data/LastKoreanWestern.mgp' }
+];
 
-    // 2) Build the lil-gui panel
-    const examplesGUI = new GUI({ width: 160 });
-    examplesGUI.domElement.id = 'examplesGUI';
-    examplesGUI.domElement.style.marginLeft = '250px';
-    examplesGUI.$title.innerHTML = "Examples";
-    examplesGUI.close();
-
-    // 3) Add hover behavior
-    examplesGUI.domElement.addEventListener('mouseover', () => examplesGUI.open(), false);
-    examplesGUI.domElement.addEventListener('mouseout', () => examplesGUI.close(), false);
-
-    // 4) Add one button per example
-    for (let i = 0; i < examplesList.length; i++) {
-        const label = examplesList[i][0];
-        const url = examplesList[i][1];
-
-        const action = {};
-        action[label] = async () => {
+async function _loadExampleFromURL(url, label) {
+            let __savedBoolean = null;
             try {
                 console.info("[Examples] Loading example:", label);
 
@@ -1640,8 +1509,8 @@ export function createExamplesGUI() {
                     // boolean enabler
                     if (typeof savedJQ.booleans === 'boolean' && MC.ui.booleans) {
                         MC.ui.booleans.booleans = savedJQ.booleans;
-                        if (typeof updateOperandsEnabled === 'function') {
-                            updateOperandsEnabled(savedJQ.booleans);
+                        if (typeof MC.ui.updateOperandsEnabled === 'function') {
+                            MC.ui.updateOperandsEnabled(savedJQ.booleans);
                         }
                     }
 
@@ -1810,8 +1679,8 @@ export function createExamplesGUI() {
                     if (MC.ui.booleans) {
                         MC.ui.booleans.booleans = true;
                     }
-                    if (typeof updateOperandsEnabled === 'function') {
-                        updateOperandsEnabled(true);
+                    if (typeof MC.ui.updateOperandsEnabled === 'function') {
+                        MC.ui.updateOperandsEnabled(true);
                     }
                     if (MC.ui.booleansCtrl && typeof MC.ui.booleansCtrl.updateDisplay === 'function') {
                         MC.ui.booleansCtrl.updateDisplay();
@@ -1831,66 +1700,108 @@ export function createExamplesGUI() {
                 console.error("[Examples] Error loading example:", err);
                 alert("Failed to load the example project. See console for details.");
             }
-        };
-
-        examplesGUI.add(action, label);
-    }
 }
 
-export function createWindowsGUI() {
-    const windowsGUI = new GUI({ width: 120 });
-    windowsGUI.domElement.id = 'windowsGUI';
-    windowsGUI.domElement.style.marginLeft = '420px';
-    windowsGUI.$title.innerHTML = "Windows";
-    windowsGUI.close();
-
-    // Add hover behavior
-    windowsGUI.domElement.addEventListener('mouseover', () => windowsGUI.open(), false);
-    windowsGUI.domElement.addEventListener('mouseout', () => windowsGUI.close(), false);
-
-
-    const windowsGUIParameters = {
-        sceneGraph: function () {
-            const $dialog = $("#sceneGraphDialog");
-            if ($dialog.length === 0) {
-                console.error('sceneGraphDialog element not found');
-                return;
-            }
-
-            // Check if dialog instance exists and is initialized
-            if ($dialog.dialog('instance')) {
-                // Dialog exists, just open it
-                if (!$dialog.dialog('isOpen')) {
-                    $dialog.dialog('open');
-                }
-            }
-        },
-        taxonomyGraph: function () {
-            const $dialog = $("#TaxonomyGraphDialog");
-            if ($dialog.length === 0) {
-                console.error('TaxonomyGraphDialog element not found');
-                return;
-            }
-
-            // Check if dialog instance exists and is initialized
-            if ($dialog.dialog('instance')) {
-                // Dialog exists, just open it
-                if (!$dialog.dialog('isOpen')) {
-                    $dialog.dialog('open');
-                }
-            }
-            else {
-
-                MC.ui.ui.initTaxonomyGraphDialog();
-            }
+// Window action handlers (menu UI created in createMenuBar)
+const _windowActions = {
+    sceneGraph() {
+        const $dialog = $("#sceneGraphDialog");
+        if ($dialog.length === 0) return;
+        if ($dialog.dialog('instance') && !$dialog.dialog('isOpen')) {
+            $dialog.dialog('open');
         }
+    },
+    taxonomyGraph() {
+        const $dialog = $("#TaxonomyGraphDialog");
+        if ($dialog.length === 0) return;
+        if ($dialog.dialog('instance')) {
+            if (!$dialog.dialog('isOpen')) $dialog.dialog('open');
+        } else {
+            MC.ui.ui.initTaxonomyGraphDialog();
+        }
+    }
+};
+
+// ============================================================================
+// PRISM MenuBar — replaces 4 lil-gui menus (File, Create, Examples, Windows)
+// ============================================================================
+const MC_MENUS = {
+    file: {
+        id: 'file',
+        label: 'File',
+        items: [
+            { id: 'mc-new', label: 'New project...', action: 'mc:file:new' },
+            { id: 'mc-load', label: 'Load project...', action: 'mc:file:load' },
+            { id: 'mc-save', label: 'Save project as...', action: 'mc:file:save' },
+            { type: 'separator' },
+            { id: 'mc-import', label: 'Import (MetaDAG) zip...', action: 'mc:file:import' },
+            { id: 'mc-export', label: 'Export (MetaDAG) zip...', action: 'mc:file:export' },
+        ]
+    },
+    create: {
+        id: 'create',
+        label: 'Create',
+        items: [
+            { id: 'mc-metagenome', label: 'Metagenome', action: 'mc:create:metagenome' },
+            { id: 'mc-organism', label: 'Organism', action: 'mc:create:organism' },
+            { id: 'mc-metabolism', label: 'Metabolism', action: 'mc:create:metabolism', disabled: true },
+            { id: 'mc-pathway', label: 'Pathway', action: 'mc:create:pathway', disabled: true },
+            { id: 'mc-reaction', label: 'Reaction', action: 'mc:create:reaction' },
+            { id: 'mc-enzyme', label: 'Enzyme', action: 'mc:create:enzyme', disabled: true },
+            { id: 'mc-enzyme-sub', label: 'Custom Enzyme SubType', action: 'mc:create:enzyme-sub', disabled: true },
+        ]
+    },
+    examples: {
+        id: 'examples',
+        label: 'Examples',
+        items: MC_EXAMPLES.map((ex, i) => ({
+            id: `mc-example-${i}`,
+            label: ex.label,
+            action: 'mc:example:load',
+            url: ex.url
+        }))
+    },
+    windows: {
+        id: 'windows',
+        label: 'Windows',
+        items: [
+            { id: 'mc-taxonomy', label: 'Taxonomy Graph', action: 'mc:window:taxonomy' },
+            { id: 'mc-scene', label: 'Scene Graph', action: 'mc:window:scene-graph' },
+        ]
+    }
+};
+
+export function createMenuBar() {
+    const menuBar = new MenuBar({
+        menus: MC_MENUS
+    });
+
+    // Wire menu actions to existing handlers
+    const actionMap = {
+        'mc:file:new':      () => fileGUIParameters.newMCProject(),
+        'mc:file:load':     () => fileGUIParameters.loadMGPFile(),
+        'mc:file:save':     () => fileGUIParameters.saveMGPFileAs(),
+        'mc:file:import':   () => fileGUIParameters.importCompressed(),
+        'mc:file:export':   () => fileGUIParameters.exportCompressed(),
+        'mc:create:metagenome': () => _createActions.metagenome(),
+        'mc:create:organism':   () => _createActions.organism(),
+        'mc:create:reaction':   () => _createActions.reaction(),
+        'mc:window:taxonomy':    () => _windowActions.taxonomyGraph(),
+        'mc:window:scene-graph': () => _windowActions.sceneGraph(),
     };
 
-    windowsGUI.add(windowsGUIParameters, 'taxonomyGraph').name('Taxonomy Graph');
+    menuBar.on('action', ({ action, item }) => {
+        if (action === 'mc:example:load' && item?.url) {
+            _loadExampleFromURL(item.url, item.label);
+            return;
+        }
+        const handler = actionMap[action];
+        if (handler) handler();
+    });
 
-    windowsGUI.add(windowsGUIParameters, 'sceneGraph').name('Scene Graph');
+    menuBar.mount(document.body);
+    MC.ui.menuBar = menuBar;
 }
-
 
 export function createSettingsGUI() {
 
@@ -1907,316 +1818,203 @@ export function createSettingsGUI() {
         reactions_Z_scale: 1.0
     };
 
-    const settingsGUI = new GUI({ width: 300 });
-
-    // Store lil-gui controllers so we can refresh them without firing onChange
     MC.ui._settingsCtrls = MC.ui._settingsCtrls || {};
 
 
     window.dispatchEvent(new Event('MC_UI:ready'));
 
-    /*    // 1) root container
-        const guiElSG = settingsGUI.domElement;
-        guiElSG.classList.add('ui-widget', 'ui-widget-content', 'ui-corner-all');
-    
-        // 2) the title bar
-        const titleEl = guiElSG.querySelector('.title');
-        if (titleEl) {
-            titleEl.classList.add('ui-widget-header', 'ui-corner-top', 'ui-corner-all');
-        }
-    
-        // 3) each folder header
-        guiElSG.querySelectorAll('.folder > .title').forEach(el => {
-            el.classList.add('ui-widget-header', 'ui-corner-all');
+    const panel = document.getElementById("settingsPanel");
+
+    // ── Vanilla slider builder ──────────────────────────────────────────────
+    function _mcSlider(container, label, key, min, max, step, onChange) {
+        const row = document.createElement('div');
+        row.className = 'mc-ctrl-row';
+        const lbl = document.createElement('span');
+        lbl.className = 'mc-ctrl-label';
+        lbl.textContent = label;
+        const inp = document.createElement('input');
+        inp.type = 'range'; inp.min = min; inp.max = max; inp.step = step;
+        inp.value = settingsGUIParameters[key];
+        inp.className = 'mc-ctrl-slider';
+        const valSpan = document.createElement('span');
+        valSpan.className = 'mc-ctrl-value';
+        valSpan.textContent = Number(inp.value).toFixed(2);
+        inp.addEventListener('input', () => {
+            const v = parseFloat(inp.value);
+            settingsGUIParameters[key] = v;
+            valSpan.textContent = v.toFixed(2);
+            onChange(v);
         });
-    
-        // 4) each controller row
-        guiElSG.querySelectorAll('.controller').forEach(el => {
-            el.classList.add('ui-widget-content');
-        });
-    
-        // 5) buttons & selects & inputs
-        guiElSG.querySelectorAll('button, .button, select, input').forEach(el => {
-            // use jQuery‑UI’s button theming
-            el.classList.add('ui-button', 'ui-widget', 'ui-state-default', 'ui-corner-all');
-    
-            // if you want the hover states:
-            el.addEventListener('mouseenter', () => el.classList.add('ui-state-hover'));
-            el.addEventListener('mouseleave', () => el.classList.remove('ui-state-hover'));
-        });
-    */
-
-    const settingsPanel = document.getElementById("settingsPanel");
-
-    const el = settingsGUI.domElement;
-    el.style.position = 'absolute';
-    el.style.top = '0px';
-    el.style.right = '0px';
-    el.style.overflow = 'auto';
-    el.style.minWidth = '150px';
-
-    settingsGUI.domElement.id = 'settingsGUI';
-
-
-
-
-
-    function makeResizable(panel) {
-        const leftHandle = panel.querySelector('.resizer.left');
-        const bottomHandle = panel.querySelector('.resizer.bottom');
-
-        let startX, startY;
-        let startW, startH;
-
-        function onLeftDown(e) {
-            e.preventDefault();
-            startX = e.clientX;
-            startW = panel.getBoundingClientRect().width;
-            document.addEventListener('mousemove', onLeftMove);
-            document.addEventListener('mouseup', onUp);
-        }
-        function onLeftMove(e) {
-            const dx = startX - e.clientX;
-            const newW = startW + dx;
-            if (newW >= parseFloat(getComputedStyle(panel).minWidth)) {
-                panel.style.width = `${newW}px`;
+        row.append(lbl, inp, valSpan);
+        container.appendChild(row);
+        MC.ui._settingsCtrls[key] = {
+            updateDisplay() {
+                inp.value = settingsGUIParameters[key];
+                valSpan.textContent = Number(inp.value).toFixed(2);
             }
-        }
-        /*
-                function onBottomDown(e) {
-                    e.preventDefault();
-                    startY = e.clientY;
-                    startH = panel.getBoundingClientRect().height;
-                    document.addEventListener('mousemove', onBottomMove);
-                    document.addEventListener('mouseup', onUp);
-                }
-                function onBottomMove(e) {
-                    const dy = e.clientY - startY;
-                    const newH = startH + dy;
-                    if (newH >= parseFloat(getComputedStyle(panel).minHeight)) {
-                        panel.style.height = `${newH}px`;
-                    }
-                }
-        */
-        function onUp() {
-            document.removeEventListener('mousemove', onLeftMove);
-            //document.removeEventListener('mousemove', onBottomMove);
-            document.removeEventListener('mouseup', onUp);
-        }
-
-        leftHandle.addEventListener('mousedown', onLeftDown);
-        //bottomHandle.addEventListener('mousedown', onBottomDown);
+        };
+        return row;
     }
 
-
-
-
-
-    //gui.add(settingsGUIParameters, 'display_all_reactions_labels').name('display all reactions labels');
-
-    //gui.add(settingsGUIParameters, 'common_reaction').name('Highlight reaction on all pathways').onChange(selectCommonReaction);
-
-    MC.ui._settingsCtrls.reactions_opacity = settingsGUI.add(settingsGUIParameters, 'reactions_opacity', 0.0, 1.0, 0.01).name('all reactions opacity').onChange(updateRender.updateReactionsOpacity);
-    MC.ui._settingsCtrls.links_opacity = settingsGUI.add(settingsGUIParameters, 'links_opacity', 0.0, 1.0, 0.01).name('all links opacity').onChange(updateRender.updateLinksOpacity);
-    MC.ui._settingsCtrls.pathways_opacity = settingsGUI.add(settingsGUIParameters, 'pathways_opacity', 0.0, 1.0, 0.01).name('all pathways opacity').onChange(updateRender.updatePathwaysOpacity);
-    MC.ui._settingsCtrls.grid_opacity = settingsGUI.add(settingsGUIParameters, 'grid_opacity', 0.0, 1.0, 0.01).name('grid opacity').onChange(updateRender.updateGridOpacity);
-    MC.ui._settingsCtrls.reactions_X_scale = settingsGUI.add(settingsGUIParameters, 'reactions_X_scale', 0.01, 20.000, 0.01).name('reactions X scale').onChange(updateRender.updateReactionsScale);
-    MC.ui._settingsCtrls.reactions_Y_scale = settingsGUI.add(settingsGUIParameters, 'reactions_Y_scale', 0.01, 20.000, 0.01).name('reactions Y scale').onChange(updateRender.updateReactionsScale);
-    MC.ui._settingsCtrls.reactions_Z_scale = settingsGUI.add(settingsGUIParameters, 'reactions_Z_scale', 0.01, 20.000, 0.01).name('reactions Z scale').onChange(updateRender.updateReactionsScale);
-
-
-
-
-    const sortFolder = settingsGUI.addFolder('sort');
-
-    function addJQueryUISelectToController({ folder, label, options, initialValue, onChange }) {
-        const holder = { [label]: initialValue };
-        const ctrl = folder.add(holder, label);
-
-        const view = ctrl.domElement;      // <div class="view">
-        const row = view.parentElement;   // <div class="controller">
-        const labelEl = row.children[0];      // ALWAYS the <div class="name">
-
-        // strip lil‑gui’s native widget
-        view.querySelector('input, select')?.remove();
-        const widget = row.querySelector('.widget');
-        if (widget?.querySelector('select')) widget.remove();
-
-        // build & insert our <select>
+    // ── Vanilla dropdown builder ────────────────────────────────────────────
+    function _mcDropdown(container, label, options, initialValue, onChange) {
+        const row = document.createElement('div');
+        row.className = 'mc-ctrl-row';
+        const lbl = document.createElement('span');
+        lbl.className = 'mc-ctrl-label';
+        lbl.textContent = label;
         const sel = document.createElement('select');
-        sel.style.minWidth = '140px';
+        sel.className = 'mc-ctrl-select';
         for (const [txt, val] of options) {
             const o = document.createElement('option');
-            o.value = val;
-            o.textContent = txt;
+            o.value = val; o.textContent = txt;
             if (val === initialValue) o.selected = true;
             sel.appendChild(o);
         }
-        view.appendChild(sel);
-
-        sel.addEventListener('change', () => {
-            onChange(sel.value);
-            ctrl.updateDisplay();
-        });
-
-        if (label === "operand A") MC.ui.operand_A = sel;
-        else if (label === "operand B") MC.ui.operand_B = sel;
-
-        // hide the hover icon
-        row.querySelector('.controller-icon')?.classList.add('hidden');
-
-        return { rowEl: row, selectEl: sel, labelEl };
+        sel.addEventListener('change', () => onChange(sel.value));
+        row.append(lbl, sel);
+        container.appendChild(row);
+        return { rowEl: row, selectEl: sel, labelEl: lbl };
     }
 
+    // ── Vanilla folder builder ──────────────────────────────────────────────
+    function _mcFolder(container, title) {
+        const folder = document.createElement('div');
+        folder.className = 'mc-folder';
+        const hdr = document.createElement('div');
+        hdr.className = 'mc-folder-header';
+        hdr.textContent = title;
+        const body = document.createElement('div');
+        body.className = 'mc-folder-body';
+        hdr.addEventListener('click', () => folder.classList.toggle('mc-folder-closed'));
+        folder.append(hdr, body);
+        container.appendChild(folder);
+        return body;
+    }
 
+    // ── Build the settings panel ────────────────────────────────────────────
+    const guiRoot = document.createElement('div');
+    guiRoot.id = 'settingsGUI';
+    guiRoot.className = 'mc-settings-panel';
 
+    _mcSlider(guiRoot, 'all reactions opacity', 'reactions_opacity', 0, 1, 0.01, updateRender.updateReactionsOpacity);
+    _mcSlider(guiRoot, 'all links opacity', 'links_opacity', 0, 1, 0.01, updateRender.updateLinksOpacity);
+    _mcSlider(guiRoot, 'all pathways opacity', 'pathways_opacity', 0, 1, 0.01, updateRender.updatePathwaysOpacity);
+    _mcSlider(guiRoot, 'grid opacity', 'grid_opacity', 0, 1, 0.01, updateRender.updateGridOpacity);
+    _mcSlider(guiRoot, 'reactions X scale', 'reactions_X_scale', 0.01, 20, 0.01, updateRender.updateReactionsScale);
+    _mcSlider(guiRoot, 'reactions Y scale', 'reactions_Y_scale', 0.01, 20, 0.01, updateRender.updateReactionsScale);
+    _mcSlider(guiRoot, 'reactions Z scale', 'reactions_Z_scale', 0.01, 20, 0.01, updateRender.updateReactionsScale);
 
+    // Sort folder
+    const sortBody = _mcFolder(guiRoot, 'sort');
+    _mcDropdown(sortBody, 'reactions by', [
+        ['reaction name', 'reaction'], ['pathway name', 'pathway'],
+        ['reactions occurrences', 'occurrence'], ['primary pathway', 'primaryPathway'],
+        ['median pathway', 'medianPathway']
+    ], 'reaction', v => { MC.settings.sortReactionsBy = v; updateRender.rebuildGeometry(); });
+    _mcDropdown(sortBody, 'pathways by', [
+        ['reaction name', 'reaction'], ['pathway name', 'pathway'],
+        ['reactions occurrences', 'occurrence'], ['top enzyme', 'topEnzyme'],
+        ['median reaction', 'medianReaction']
+    ], 'pathway', v => { MC.settings.sortPathwaysBy = v; updateRender.rebuildGeometry(); });
 
-    // then your two calls remain the same...
-    addJQueryUISelectToController({
-        folder: sortFolder,
-        label: 'reactions by',
-        options: [
-            ['reaction name', 'reaction'],
-            ['pathway name', 'pathway'],
-            ['reactions occurrences', 'occurrence'],
-            ['primary pathway', 'primaryPathway'],
-            ['median pathway', 'medianPathway']
-
-        ],
-        initialValue: 'reaction',
-        onChange: v => {
-            MC.settings.sortReactionsBy = v;
-            updateRender.rebuildGeometry();
-        }
-    });
-
-    addJQueryUISelectToController({
-        folder: sortFolder,
-        label: 'pathways by',
-        options: [
-            ['reaction name', 'reaction'],
-            ['pathway name', 'pathway'],
-            ['reactions occurrences', 'occurrence'],
-            ['top enzyme', 'topEnzyme'],
-            ['median reaction', 'medianReaction']
-        ],
-        initialValue: 'pathway',
-        onChange: v => {
-            MC.settings.sortPathwaysBy = v;
-            updateRender.rebuildGeometry();
-        }
-    });
-
-
-    const operationsFolder = settingsGUI.addFolder('operations');
+    // Operations folder
+    const opsBody = _mcFolder(guiRoot, 'operations');
     MC.ui.booleans = { booleans: false };
-    MC.ui.booleansCtrl = null; // NEW: keep a reference; used on load to refresh the UI
-    const controls = [];  // only operand rows go here
+    MC.ui.booleansCtrl = null;
+    const operandCtrls = [];
 
-    MC.ui.booleansCtrl = operationsFolder
-        .add(MC.ui.booleans, 'booleans')
-        .name('boolean')
-        .onChange(enabled => {
-            updateOperandsEnabled(enabled);
-            try { updateRender.rebuildGeometry(); }
-            finally {
-                if (typeof MC.functions.ensureSceneGraphMatchesBooleanMode === 'function') {
-                    MC.functions.ensureSceneGraphMatchesBooleanMode();
-                }
-            }
-        });
-
-
-
-    // Operand A
-    MC.ui.ctrlA = addJQueryUISelectToController({
-        folder: operationsFolder,
-        label: 'operand A',
-        options: [["none", "none"]],
-        initialValue: 'none',
-        onChange: onA
-    });
-    controls.push(MC.ui.ctrlA);
-
-
-    // Operand B
-    MC.ui.ctrlB = addJQueryUISelectToController({
-        folder: operationsFolder,
-        label: 'operand B',
-        options: [["none", "none"]],
-        initialValue: 'none',
-        onChange: onB
-    });
-    controls.push(MC.ui.ctrlB);
-
-    MC.ui.booleanOperator = addJQueryUISelectToController({
-        folder: operationsFolder,
-        label: 'operator',
-        options: [
-            ['union A ∪ B', 'A∪B'],
-            ['intersection A ∩ B', 'A∩B'],
-            ['difference A \∖ B', 'A∧¬B'],
-            ['difference B \∖ A', 'B∧¬A'],
-            ['sym. diff. A △ B', 'A△B']
-
-        ],
-        initialValue: '',
-        onChange: v => {
-            updateRender.rebuildGeometry();
-
-            // If boolean mode is active, refresh the tree to reflect the new result
-            if (MC.ui.booleans && (typeof MC.ui.booleans.booleans === 'boolean') && MC.ui.booleans.booleans) {
-                ensureSceneGraphMatchesBooleanMode();
+    // Boolean toggle
+    const boolRow = document.createElement('div');
+    boolRow.className = 'mc-ctrl-row';
+    const boolLbl = document.createElement('span');
+    boolLbl.className = 'mc-ctrl-label';
+    boolLbl.textContent = 'boolean';
+    const boolChk = document.createElement('input');
+    boolChk.type = 'checkbox';
+    boolChk.className = 'mc-ctrl-checkbox';
+    boolChk.checked = false;
+    boolChk.addEventListener('change', () => {
+        MC.ui.booleans.booleans = boolChk.checked;
+        updateOperandsEnabled(boolChk.checked);
+        try { updateRender.rebuildGeometry(); }
+        finally {
+            if (typeof MC.functions.ensureSceneGraphMatchesBooleanMode === 'function') {
+                MC.functions.ensureSceneGraphMatchesBooleanMode();
             }
         }
-
     });
+    boolRow.append(boolLbl, boolChk);
+    opsBody.appendChild(boolRow);
+    MC.ui.booleansCtrl = {
+        updateDisplay() { boolChk.checked = !!MC.ui.booleans.booleans; }
+    };
 
-    controls.push(MC.ui.booleanOperator);
+    // Operand A
+    MC.ui.ctrlA = _mcDropdown(opsBody, 'operand A', [['none', 'none']], 'none', onA);
+    MC.ui.operand_A = MC.ui.ctrlA.selectEl;
+    operandCtrls.push(MC.ui.ctrlA);
 
+    // Operand B
+    MC.ui.ctrlB = _mcDropdown(opsBody, 'operand B', [['none', 'none']], 'none', onB);
+    MC.ui.operand_B = MC.ui.ctrlB.selectEl;
+    operandCtrls.push(MC.ui.ctrlB);
+
+    // Operator
+    MC.ui.booleanOperator = _mcDropdown(opsBody, 'operator', [
+        ['union A ∪ B', 'A∪B'], ['intersection A ∩ B', 'A∩B'],
+        ['difference A ∖ B', 'A∧¬B'], ['difference B ∖ A', 'B∧¬A'],
+        ['sym. diff. A △ B', 'A△B']
+    ], '', v => {
+        updateRender.rebuildGeometry();
+        if (MC.ui.booleans?.booleans && typeof MC.functions.ensureSceneGraphMatchesBooleanMode === 'function') {
+            MC.functions.ensureSceneGraphMatchesBooleanMode();
+        }
+    });
+    operandCtrls.push(MC.ui.booleanOperator);
 
     // Shared enabler
-    MC.ui.updateOperandsEnabled = function (enabled) {
-        for (const { rowEl, selectEl, labelEl } of controls) {
-            selectEl.parentElement.classList.toggle('ui-state-disabled', !enabled);
+    function updateOperandsEnabled(enabled) {
+        for (const { rowEl, selectEl } of operandCtrls) {
+            rowEl.classList.toggle('mc-ctrl-disabled', !enabled);
             selectEl.disabled = !enabled;
         }
     }
+    MC.ui.updateOperandsEnabled = updateOperandsEnabled;
+    updateOperandsEnabled(false);
 
-    // Initialize on page load
-    updateOperandsEnabled(booleans.booleans);
+    // Mount into settings panel
+    panel.appendChild(guiRoot);
 
-
-
-
-    const panel = document.getElementById('settingsPanel');
-    const guiEl = settingsGUI.domElement;
-
-    const { width, height } = guiEl.getBoundingClientRect();
-    //panel.style.width = `${width}px`;
-    panel.style.height = height + "px";
-
-    const initialHeight = height;
-
-
-    panel.appendChild(settingsGUI.domElement);
-
-
-
-
-    makeResizable(panel);
-
-
-    settingsGUI.onOpenClose(changedGUI => {
-
-    });
-
-
-
-
-
+    // Resizable left handle
+    const leftHandle = panel.querySelector('.resizer.left');
+    if (leftHandle) {
+        let startX, startW;
+        leftHandle.addEventListener('mousedown', e => {
+            e.preventDefault();
+            startX = e.clientX;
+            startW = panel.getBoundingClientRect().width;
+            const onMove = e2 => {
+                const newW = startW + (startX - e2.clientX);
+                if (newW >= parseFloat(getComputedStyle(panel).minWidth)) {
+                    panel.style.width = `${newW}px`;
+                }
+            };
+            const onUp = () => {
+                document.removeEventListener('mousemove', onMove);
+                document.removeEventListener('mouseup', onUp);
+            };
+            document.addEventListener('mousemove', onMove);
+            document.addEventListener('mouseup', onUp);
+        });
+    }
 }
+
+
+
+/* ── old lil-gui settings code removed ──
+    (block deleted — contained nested comments that broke block-comment syntax)
+── end old lil-gui settings code ── */
 
 function onMouseMove(event) {
 

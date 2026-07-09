@@ -6,6 +6,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, user-scalable=no, minimum-scale=1.0, maximum-scale=1.0">
     <link type="text/css" rel="stylesheet" href="css/MGS.2.css">
+    <link type="text/css" rel="stylesheet" href="src/ui/styles/main.css">
     <style>
 
     </style>
@@ -71,7 +72,6 @@
         import { ImprovedNoise } from 'three/addons/math/ImprovedNoise.js';
         import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 
-        import { GUI } from 'three/addons/libs/lil-gui.module.min.js';
         import WebGL from 'three/addons/capabilities/WebGL.js';
 
         import { Line2 } from 'three/addons/lines/Line2.js';
@@ -79,12 +79,7 @@
         import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
         import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
         import { setupScenes } from './libs/MGS.2.geometry.js';
-        import { createFileGUI } from './libs/MGS.2.GUI.js';
-        import { createGUI } from './libs/MGS.2.GUI.js';
-        import { createExamplesGUI } from './libs/MGS.2.GUI.js';
-        import { createWindowsGUI } from './libs/MGS.2.GUI.js';
-        import { createSettingsGUI } from './libs/MGS.2.GUI.js';
-        import { initUI } from './libs/MGS.2.GUI.js';
+        import { createFileGUI, createMenuBar, createSettingsGUI, initUI } from './libs/MGS.2.GUI.js';
 
         import { renderCube } from './libs/MGS.2.geometry.js';
 
@@ -110,23 +105,14 @@
             initUI();
 
             window.addEventListener('MC_UI:ready', () => {
-                setupScenes();    // or whatever kicks off createGrid/updateGridOpacity
+                setupScenes();
             });
 
-
-            createFileGUI();
-
-            createGUI();
-
-            createExamplesGUI();
-
-            createWindowsGUI();
-
-            createSettingsGUI();
+            createFileGUI();      // file I/O handlers (hidden inputs)
+            createMenuBar();      // PRISM MenuBar (File, Create, Examples, Windows)
+            createSettingsGUI();  // settings panel (sliders, dropdowns, operations)
 
             renderCube();
-
-            //downloadKeggData();
 
         }
         /**

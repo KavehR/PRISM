@@ -598,7 +598,8 @@ export class UI {
 
 
     initSceneGraphDialog() {
-        this.initMenu();
+        // Menu bar now created by PRISM MenuBar in GUI.js createMenuBar()
+        // this.initMenu();
         this.$dialog = $("#sceneGraphDialog");
         if (this.$dialog.length === 0) {
             console.error("Dialog element with ID #dialog not found.");
@@ -1465,7 +1466,7 @@ export class UI {
         this.$undockIndicator.hide();
 
         let edge = null;
-        const menuHeight = $('#menu').outerHeight();
+        const menuHeight = (document.querySelector('.prism-menubar')?.offsetHeight || 28);
 
         if (left <= tolerance) {
             edge = 'left';
@@ -1510,7 +1511,7 @@ export class UI {
             };
             this.previousPosition = this.$dialog.parent().offset();
 
-            const menuHeight = $('#menu').outerHeight();
+            const menuHeight = (document.querySelector('.prism-menubar')?.offsetHeight || 28);
 
             if (this.dockEdge === 'left') {
                 left = 0;
@@ -1611,7 +1612,7 @@ export class UI {
         let canvasLeft = 0;
         let canvasTop = 0;
 
-        const menuHeight = $('#menu').outerHeight();
+        const menuHeight = (document.querySelector('.prism-menubar')?.offsetHeight || 28);
 
         if (this.isMinimized) {
 
