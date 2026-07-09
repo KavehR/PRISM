@@ -20,21 +20,46 @@ export let depthWrite = false;
 
 
 
-// jqueryui defaults
-$.extend($.ui.dialog.prototype.options, {
-    create: function () {
-        var $this = $(this);
-
-        // focus first button and bind enter to it
-        $this.parent().find('.ui-dialog-buttonpane button:first').focus();
-        $this.keypress(function (e) {
-            if (e.keyCode == $.ui.keyCode.ENTER) {
-                $this.parent().find('.ui-dialog-buttonpane button:first').click();
-                return false;
-            }
-        });
+// Vanilla modal dialog (replaces jQuery UI dialog for simple prompts)
+function _mcModal(title, contentEl, buttons, width = 350) {
+    const overlay = document.createElement('div');
+    Object.assign(overlay.style, {
+        position: 'fixed', inset: '0', background: 'rgba(0,0,0,.5)',
+        zIndex: '10000', display: 'flex', alignItems: 'center', justifyContent: 'center'
+    });
+    const dlg = document.createElement('div');
+    Object.assign(dlg.style, {
+        background: '#2a2a2a', color: '#eee', borderRadius: '6px',
+        minWidth: width + 'px', maxWidth: '90vw',
+        boxShadow: '0 8px 32px rgba(0,0,0,.5)'
+    });
+    const hdr = document.createElement('div');
+    Object.assign(hdr.style, { padding: '10px 16px', fontWeight: 'bold', borderBottom: '1px solid #444' });
+    hdr.textContent = title;
+    dlg.appendChild(hdr);
+    const body = document.createElement('div');
+    body.style.padding = '16px';
+    body.appendChild(contentEl);
+    dlg.appendChild(body);
+    const bar = document.createElement('div');
+    Object.assign(bar.style, { padding: '10px 16px', textAlign: 'right', borderTop: '1px solid #444' });
+    const close = () => overlay.remove();
+    let firstBtn;
+    for (const [label, fn] of Object.entries(buttons)) {
+        const btn = document.createElement('button');
+        btn.textContent = label;
+        Object.assign(btn.style, { marginLeft: '8px', padding: '4px 16px', cursor: 'pointer' });
+        btn.addEventListener('click', () => fn(close));
+        bar.appendChild(btn);
+        if (!firstBtn) firstBtn = btn;
     }
-});
+    dlg.appendChild(bar);
+    dlg.addEventListener('keypress', e => { if (e.key === 'Enter' && firstBtn) firstBtn.click(); });
+    overlay.appendChild(dlg);
+    document.body.appendChild(overlay);
+    if (firstBtn) firstBtn.focus();
+    return close;
+}
 
 function onWindowResize() {
     const w = sceneContainer.clientWidth;
@@ -444,17 +469,12 @@ export function createFileGUI() {
                 ? { ...settingsGUIParameters }
                 : null;
 
-            // jQuery-UI selectmenus + boolean toggle
-            // Prefer the real select elements created by addJQueryUISelectToController (selectEl),
-            // and gracefully fallback to #operand_A/#operand_B if present.
+            // Select state + boolean toggle
             const jqState = {
-                // operands
                 operand_A:
-                    (MC.ui.ctrlA && MC.ui.ctrlA.selectEl && MC.ui.ctrlA.selectEl.value) ||
-                    ($("#operand_A").length ? $("#operand_A").val() : null) || null,
+                    (MC.ui.ctrlA && MC.ui.ctrlA.selectEl && MC.ui.ctrlA.selectEl.value) || null,
                 operand_B:
-                    (MC.ui.ctrlB && MC.ui.ctrlB.selectEl && MC.ui.ctrlB.selectEl.value) ||
-                    ($("#operand_B").length ? $("#operand_B").val() : null) || null,
+                    (MC.ui.ctrlB && MC.ui.ctrlB.selectEl && MC.ui.ctrlB.selectEl.value) || null,
 
                 // boolean operator (union, intersection, …)
                 operator:
@@ -807,36 +827,27 @@ export function createFileGUI() {
                         // 2. Branch on how many true data‑folders we found:
                         if (usablePrefixes.length > 1) {
                             // multiple choices → show dialog
-                            // build the selectmenu element
-                            const $select = $('<select id="folderSelect">').append(
-                                usablePrefixes.map(p => $('<option>').val(p).text(p))
-                            );
+                            const sel = document.createElement('select');
+                            sel.id = 'folderSelect';
+                            usablePrefixes.forEach(p => {
+                                const o = document.createElement('option');
+                                o.value = p; o.textContent = p;
+                                sel.appendChild(o);
+                            });
+                            const _cnt = document.createElement('div');
+                            const _msg = document.createElement('p');
+                            _msg.textContent = 'Multiple data folders detected. Please select which one to keep:';
+                            _cnt.append(_msg, sel);
 
-                            // wrap into dialog
-                            const $dialog = $('<div id="folderChoiceDialog">').append(
-                                $('<p>').text('Multiple data folders detected. Please select which one to keep:'),
-                                $select
-                            );
-
-                            // open the dialog
-                            $dialog.dialog({
-                                modal: true,
-                                title: 'Select data folder',
-                                width: 350,
-                                buttons: {
-                                    'OK': function () {
-                                        const choice = $select.val();
-                                        const filtered = importedArchive.filter(item =>
-                                            item.relativePath.startsWith(choice)
-                                        );
-                                        $(this).dialog('destroy').remove();
-                                        handleArchive(filtered);
-                                    }
+                            _mcModal('Select data folder', _cnt, {
+                                OK: (close) => {
+                                    const filtered = importedArchive.filter(item =>
+                                        item.relativePath.startsWith(sel.value)
+                                    );
+                                    close();
+                                    handleArchive(filtered);
                                 },
-                                close: function () {
-                                    $(this).dialog('destroy').remove();
-                                    handleArchive(importedArchive);
-                                }
+                                Cancel: (close) => { close(); handleArchive(importedArchive); }
                             });
 
                         } else if (usablePrefixes.length === 1) {
@@ -1376,42 +1387,21 @@ export function createGUI() {
 
     const createGUIParameters = {
         createMetagenome: () => {
-            // 1) Create & append the dialog container
-            const $dlg = $('<div>', { id: 'createMetagenomeDialog' })
-                .append(
-                    $('<form>').append(
-                        $('<label>').text('Name: '),
-                        $('<input>', { type: 'text', id: 'newName', required: true })
-                    )
-                )
-                .appendTo('body');
+            const _nameIn = document.createElement('input');
+            _nameIn.type = 'text'; _nameIn.required = true;
+            const _form = document.createElement('form');
+            const _lbl = document.createElement('label');
+            _lbl.textContent = 'Name: ';
+            _form.append(_lbl, _nameIn);
 
-            // 2) Turn it into a jQuery UI dialog
-            $dlg.dialog({
-                title: 'New Metagenome',
-                modal: true,
-                autoOpen: true,
-                buttons: {
-                    OK: function () {
-                        const sampleId = $('#newSampleId').val().trim();
-                        if (!sampleId) {
-                            alert('Please enter a name');
-                            return;
-                        }
-                        // your creation logic here:
-                        const mg = new Metagenome(sampleId);
-                        //project.addMetagenome(mg);
-
-                        $(this).dialog('close');
-                    },
-                    Cancel: function () {
-                        $(this).dialog('close');
-                    }
+            _mcModal('New Metagenome', _form, {
+                OK: (close) => {
+                    const name = _nameIn.value.trim();
+                    if (!name) { alert('Please enter a name'); return; }
+                    new Metagenome(name);
+                    close();
                 },
-                close: function () {
-                    // remove it when done
-                    $(this).dialog('destroy').remove();
-                }
+                Cancel: (close) => close()
             });
         },
         createOrganism: () => { updateRender.openTaxonomyGraph(); },
@@ -1419,48 +1409,23 @@ export function createGUI() {
         createPathway: () => { /* … */ },
         createReaction: () => {
 
-            // 1) Create & append the dialog container
-            const $dlg = $('<div>', { id: 'createReactionDialog' })
-                .append(
-                    $('<form>').append(
-                        $('<label>').text('reaction ID: '),
-                        $('<input>', { type: 'text', id: 'newReactionId', required: true })
-                    )
-                )
-                .appendTo('body');
+            const _idIn = document.createElement('input');
+            _idIn.type = 'text'; _idIn.required = true;
+            const _form2 = document.createElement('form');
+            const _lbl2 = document.createElement('label');
+            _lbl2.textContent = 'reaction ID: ';
+            _form2.append(_lbl2, _idIn);
 
-            // 2) Turn it into a jQuery UI dialog
-            $dlg.dialog({
-                title: 'New Reaction',
-                modal: true,
-                autoOpen: true,
-                buttons: {
-                    OK: function () {
-
-                        const sampleId = $('#newReactionId').val().trim();
-                        if (!sampleId) {
-                            alert('Please enter a name');
-                            return;
-                        }
-                        // your creation logic here:
-                        const re = new bioModels.Reaction(sampleId);
-
-                        MC.data.currentProject.addReaction(re);
-                        //project.addMetagenome(re);
-                        //console.log(currentProject);
-
-                        updateRender.createReactionsGeometry(re);
-
-                        $(this).dialog('close');
-                    },
-                    Cancel: function () {
-                        $(this).dialog('close');
-                    }
+            _mcModal('New Reaction', _form2, {
+                OK: (close) => {
+                    const id = _idIn.value.trim();
+                    if (!id) { alert('Please enter a name'); return; }
+                    const re = new bioModels.Reaction(id);
+                    MC.data.currentProject.addReaction(re);
+                    updateRender.createReactionsGeometry(re);
+                    close();
                 },
-                close: function () {
-                    // remove it when done
-                    $(this).dialog('destroy').remove();
-                }
+                Cancel: (close) => close()
             });
 
 
