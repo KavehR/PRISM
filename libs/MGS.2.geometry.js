@@ -4892,6 +4892,52 @@ export function updateReactionsScale() {
 
 
 
+// ── Per-cube hover highlight (glow boost + scale pulse) ─────────────────────
+const _cubeHL = {
+    mesh: null, id: -1,
+    origGlow: 0, origLen: 0, origMatrix: new THREE.Matrix4(),
+    GLOW: 2.8, LEN: 1.2, SCALE: 1.18,
+    _dummy: new THREE.Object3D()
+};
+
+function _restoreCubeHL() {
+    const h = _cubeHL;
+    if (!h.mesh || h.id < 0) return;
+    const g = h.mesh.geometry;
+    const glowAttr = g.getAttribute('instancedGlowIntensity');
+    const lenAttr  = g.getAttribute('instancedGlowLength');
+    if (glowAttr) { glowAttr.array[h.id] = h.origGlow; glowAttr.needsUpdate = true; }
+    if (lenAttr)  { lenAttr.array[h.id]  = h.origLen;  lenAttr.needsUpdate  = true; }
+    h.mesh.setMatrixAt(h.id, h.origMatrix);
+    h.mesh.instanceMatrix.needsUpdate = true;
+    h.mesh = null; h.id = -1;
+}
+
+function _applyCubeHL(mesh, instanceId) {
+    const h = _cubeHL;
+    const g = mesh.geometry;
+    const glowAttr = g.getAttribute('instancedGlowIntensity');
+    const lenAttr  = g.getAttribute('instancedGlowLength');
+    if (!glowAttr || !lenAttr) return;
+    // save originals
+    h.mesh = mesh; h.id = instanceId;
+    h.origGlow = glowAttr.array[instanceId];
+    h.origLen  = lenAttr.array[instanceId];
+    mesh.getMatrixAt(instanceId, h.origMatrix);
+    // boost glow
+    glowAttr.array[instanceId] = h.GLOW;  glowAttr.needsUpdate = true;
+    lenAttr.array[instanceId]  = h.LEN;   lenAttr.needsUpdate  = true;
+    // scale up
+    const d = h._dummy;
+    d.matrix.copy(h.origMatrix);
+    d.matrix.decompose(d.position, d.quaternion, d.scale);
+    d.scale.multiplyScalar(h.SCALE);
+    d.updateMatrix();
+    mesh.setMatrixAt(instanceId, d.matrix);
+    mesh.instanceMatrix.needsUpdate = true;
+}
+// ─────────────────────────────────────────────────────────────────────────────
+
 export function renderCube() {
     requestAnimationFrame(renderCube);
 
@@ -4987,6 +5033,12 @@ export function renderCube() {
                 };
                 hitFound = true;
 
+                // Per-cube hover glow — only change when target changes
+                if (_cubeHL.mesh !== obj || _cubeHL.id !== instanceId) {
+                    _restoreCubeHL();
+                    _applyCubeHL(obj, instanceId);
+                }
+
                 let compositeKey = null;
                 const bp = basePos ? basePos[instanceId] : null;
                 if (bp && Array.isArray(MC.data.pathwayModels) && MC.data.pathwayModels.length) {
@@ -5008,6 +5060,7 @@ export function renderCube() {
                 }
 
             } else if (obj.isLineSegments) {
+                _restoreCubeHL(); // hovering a line, not a cube
                 const segmentIndex = Math.floor((finalHit.index ?? 0) / 2);
                 const rxIds = obj.userData.rxIdList;
                 const reactionId = rxIds ? rxIds[segmentIndex] : undefined;
@@ -5047,6 +5100,7 @@ export function renderCube() {
     }
 
     if (!hitFound) {
+        _restoreCubeHL();
         MC.hover._hoveredReaction = null;
 
         if (MC.hover._lastRayUuid && typeof highlightElement === 'function') {
