@@ -5182,11 +5182,9 @@ export function clearAll() {
             el.closest(
                 [
                     '#sceneGraphTree',          // FancyTree panel
-                    '.ui-menu',                 // jQuery-UI menu container
-                    '.ui-selectmenu-menu',      // jQuery-UI selectmenu popup
-                    '.ui-selectmenu-button',    // jQuery-UI selectmenu button
-                    '.ui-dialog',               // jQuery-UI dialogs
-                    '.lil-gui'                  // lil-gui panels
+                    '.ui-menu',                 // jQuery-UI autocomplete dropdown
+                    '.ui-dialog',               // dialog panels
+                    '.prism-menubar'            // PRISM MenuBar
                 ].join(', ')
             )
         );
@@ -5204,7 +5202,7 @@ export function clearAll() {
         // 1) Ignore clicks on checkboxes (as you already did)
         if (evt.target && evt.target.type === 'checkbox') return;
 
-        // 2) Ignore clicks inside any UI control/overlay so jQuery-UI & lil-gui behave normally
+        // 2) Ignore clicks inside any UI control/overlay so FancyTree & dialogs behave normally
         if (isInUI(evt.target)) return;
 
         // 3) Only act when the click actually happened on the 3D canvas

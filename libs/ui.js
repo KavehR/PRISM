@@ -1,6 +1,7 @@
 import * as MC_UI from './MGS.2.GUI.js';
 import * as updateRender from './MGS.2.geometry.js';
 import { MC } from './MGS.2.state.js';
+import { McDialog } from './mc-dialog.js';
 
 const NODE_ICONS = {
     sceneRoot: "🧊",
@@ -75,9 +76,10 @@ function buildNodeTitle(obj) {
 
 export class UI {
     constructor(canvas, renderer, camera) {
-        this.$dialog = null;
-        this.$dockIndicator = $('<div class="dock-highlight"></div>').appendTo('body').hide();
-        this.$undockIndicator = $('<div class="undock-highlight"></div>').appendTo('body').hide();
+        this._dialog = null;    // McDialog (scene graph)
+        this._taxDialog = null; // McDialog (taxonomy)
+        this._dockIndicator = UI._createIndicator('dock-highlight');
+        this._undockIndicator = UI._createIndicator('undock-highlight');
         this.isMinimized = false;
         this.isMaximized = false;
         this.previousSize = {};
@@ -87,6 +89,14 @@ export class UI {
         this.canvas = canvas;
         this.renderer = renderer;
         this.camera = camera;
+    }
+
+    static _createIndicator(cls) {
+        const el = document.createElement('div');
+        el.className = cls;
+        el.style.display = 'none';
+        document.body.appendChild(el);
+        return el;
     }
 
 
@@ -136,49 +146,41 @@ export class UI {
         }
 
 
-        $("#TaxonomyGraphDialog").dialog({
+        const taxContentEl = document.getElementById('TaxonomyGraphDialog');
+        this._taxDialog = new McDialog(taxContentEl, {
             width: 450,
             height: 600,
-            resizable: { handles: 'n,e,s,w,ne,se,sw,nw' },
-            draggable: true,
             open: () => {
+                // Build search / siblings UI (once)
+                if (!taxContentEl.querySelector('#taxonomy-search')) {
+                    const searchContainer = document.createElement('div');
+                    searchContainer.style.cssText = 'display:flex;align-items:center;gap:1em;margin:4px 0;';
 
+                    const searchEl = document.createElement('input');
+                    searchEl.id = 'taxonomy-search';
+                    searchEl.placeholder = 'search...';
+                    searchEl.style.width = 'calc(100% - 10px)';
+                    searchContainer.appendChild(searchEl);
 
+                    const siblingsContainer = document.createElement('div');
+                    siblingsContainer.style.cssText = 'display:flex;align-items:center;gap:1em;margin:4px 0;';
 
+                    const siblingsLabel = document.createElement('label');
+                    siblingsLabel.htmlFor = 'show-siblings-checkbox';
+                    siblingsLabel.textContent = 'Show siblings';
+                    siblingsLabel.style.cssText = 'font-weight:normal;margin-left:270px;user-select:none;';
 
-                const $content = $("#TaxonomyGraphDialog");
-                // Create a container for search bar and checkbox
-                const $searchContainer = $("<div>").css({ display: 'flex', alignItems: 'center', gap: '1em', margin: '4px 0' });
-                const $showSiblingsContainer = $("<div>").css({ display: 'flex', alignItems: 'center', gap: '1em', margin: '4px 0' });
+                    const siblingsCheckbox = document.createElement('input');
+                    siblingsCheckbox.type = 'checkbox';
+                    siblingsCheckbox.id = 'show-siblings-checkbox';
+                    siblingsCheckbox.checked = true;
+                    siblingsCheckbox.style.marginLeft = '1em';
+                    siblingsLabel.appendChild(siblingsCheckbox);
 
-                // Create the search input
-                const $search = $("<input>")
-                    .attr({ id: 'taxonomy-search', placeholder: 'search...' })
-                    .css({ width: 'calc(100% - 10px)' });
-
-                // Create the checkbox and label
-                const $showSiblingsCheckbox = $("<input>")
-                    .attr({ type: 'checkbox', id: 'show-siblings-checkbox', checked: true })
-                    .css({ marginLeft: '1em' });
-
-                const $showSiblingsLabel = $("<label>")
-                    .attr('for', 'show-siblings-checkbox')
-                    .text('Show siblings')
-                    .css({ fontWeight: 'normal', marginLeft: '270px', userSelect: 'none' });
-
-                // Build the UI
-
-                $searchContainer.prepend($search);
-                $showSiblingsContainer.append($showSiblingsLabel);
-                $showSiblingsLabel.append($showSiblingsCheckbox);
-                //$searchContainer.append( + $showSiblingsLabel);
-
-                // Only add search container once
-                if ($content.find('#taxonomy-search').length === 0) {
-                    $content.prepend($searchContainer);
+                    siblingsContainer.appendChild(siblingsLabel);
+                    searchContainer.appendChild(siblingsContainer);
+                    taxContentEl.insertBefore(searchContainer, taxContentEl.firstChild);
                 }
-
-                $searchContainer.append($showSiblingsContainer);
 
 
 
@@ -455,15 +457,13 @@ export class UI {
                             }
                     }
 
-                    let showSiblings = $("#show-siblings-checkbox").is(':checked');
-                    $("#show-siblings-checkbox").on('change', function () {
+                    const _cbEl = document.getElementById('show-siblings-checkbox');
+                    let showSiblings = _cbEl ? _cbEl.checked : true;
+                    if (_cbEl) _cbEl.addEventListener('change', function () {
                         showSiblings = this.checked;
                         if (currentSpecies !== "") {
-
                             debouncedExpandToTaxid(currentSpecies);
-
                         }
-
                     });
 
 
@@ -532,8 +532,9 @@ export class UI {
                         }
                     }).fancytree("instance");
 
-                    // Autocomplete
-                    $search.autocomplete({
+                    // Autocomplete (jQuery UI plugin — needs jQuery wrapper)
+                    const _taxSearchEl = document.getElementById('taxonomy-search');
+                    $(_taxSearchEl).autocomplete({
                         minLength: 2,
                         delay: 300,
                         appendTo: "#TaxonomyGraphDialog",
@@ -558,11 +559,6 @@ export class UI {
                                 }
                             });
                         },
-                        /*focus(event, ui) {
-                            event.preventDefault();
-                            $(this).val(ui.item.value);
-                            debouncedExpandToTaxid(ui.item.taxid);
-                        },*/
                         select(event, ui) {
                             (tree.rootNode || tree.getRootNode()).visit(n => n.setActive(false));
                             debouncedExpandToTaxid(ui.item.taxid);
@@ -570,12 +566,12 @@ export class UI {
                     });
 
                     // Highlight as you type
-                    $search.on("input", debounce(e => {
+                    _taxSearchEl.addEventListener('input', debounce(e => {
                         const term = e.target.value.trim().toLowerCase();
                         const root = tree.rootNode || tree.getRootNode();
                         (root.children || []).forEach(r => {
                             r.visit(n => {
-                                n.span.classList[n.title.toLowerCase().includes(term) ? 'add' : 'remove']('fancytree-match');
+                                if (n.span) n.span.classList[n.title.toLowerCase().includes(term) ? 'add' : 'remove']('fancytree-match');
                             });
                         });
                     }, 200));
@@ -598,47 +594,36 @@ export class UI {
 
 
     initSceneGraphDialog() {
-        // Menu bar now created by PRISM MenuBar in GUI.js createMenuBar()
-        // this.initMenu();
-        this.$dialog = $("#sceneGraphDialog");
-        if (this.$dialog.length === 0) {
-            console.error("Dialog element with ID #dialog not found.");
+        const sgContentEl = document.getElementById('sceneGraphDialog');
+        if (!sgContentEl) {
+            console.error("Dialog element #sceneGraphDialog not found.");
             return;
         }
 
-        this.$dialog.dialog({
-            resizable: {
-                handles: 'n, e, s, w, ne, se, sw, nw'
-            },
-            draggable: true,
+        this._dialog = new McDialog(sgContentEl, {
+            autoOpen: false,
+            open: () => {
+                this._addTitlebarButtons();
 
-            open: (event, ui) => {
-                // Call existing onDialogOpen logic (if any)
-                this.onDialogOpen(event, ui);
-
-                const $content = $("#sceneGraphDialog");
-                // Only add the search bar once
-                if ($content.find('#scene-search').length === 0) {
-                    // Create a container and search input similar to taxonomy dialog
-                    const $searchContainer = $("<div>").css({
-                        display: 'flex', alignItems: 'center', gap: '1em', margin: '4px 0'
-                    });
-                    const $search = $("<input>")
-                        .attr({ id: 'scene-search', placeholder: 'search...' })
-                        .css({ width: 'calc(100% - 37px)' });
-                    $searchContainer.append($search);
-                    $content.prepend($searchContainer);
-                    // (No "Show siblings" checkbox needed for scene graph)
+                // Build search bar (once)
+                if (!sgContentEl.querySelector('#scene-search')) {
+                    const sc = document.createElement('div');
+                    sc.style.cssText = 'display:flex;align-items:center;gap:1em;margin:4px 0;';
+                    const inp = document.createElement('input');
+                    inp.id = 'scene-search';
+                    inp.placeholder = 'search...';
+                    inp.style.width = 'calc(100% - 37px)';
+                    sc.appendChild(inp);
+                    sgContentEl.insertBefore(sc, sgContentEl.firstChild);
                 }
 
-                // continuing inside the open: handler
-                const $search = $content.find('#scene-search');
+                const _sgSearchEl = document.getElementById('scene-search');
 
                 let previousFocusedItem = null;
                 let currentFocusedItem = null;
 
 
-                $search.autocomplete({
+                $(_sgSearchEl).autocomplete({
                     minLength: 2,
                     delay: 300,
                     appendTo: "#sceneGraphDialog",
@@ -705,7 +690,7 @@ export class UI {
                                     matches.push({
                                         label: node.title,      // what to show in autocomplete list
                                         value: node.title,      // what to put in the input if selected
-                                        nodeKey: node.key,   // store node’s key for selection action
+                                        nodeKey: node.key,   // store node's key for selection action
                                         nodeType: node.type || node.data?.type || 'unknown' // Fallback
                                     });
                                 }
@@ -738,9 +723,8 @@ export class UI {
 
 
 
-                $search.on("input", debounce(e => {
-                    const $treeEl = $("#sceneGraphTree");
-                    let tree = $treeEl.fancytree("instance");
+                _sgSearchEl.addEventListener('input', debounce(e => {
+                    const tree = $("#sceneGraphTree").fancytree("instance");
                     const term = e.target.value.trim().toLowerCase();
                     const root = tree.rootNode || tree.getRootNode();
                     (root.children || []).forEach(r => {
@@ -756,11 +740,11 @@ export class UI {
             dragStart: (event, ui) => this.onDragStart(event, ui),
             drag: (event, ui) => this.checkDock(ui),
             dragStop: (event, ui) => this.onDragStop(event, ui),
-            resizeStop: (event, ui) => this.updateCanvasSize(),
+            resizeStop: () => this.updateCanvasSize(),
             close: () => this.updateCanvasSize()
         });
 
-        $(window).on('resize', () => this.onWindowResize());
+        window.addEventListener('resize', () => this.onWindowResize());
         var CLIPBOARD = null;
 
         // Store the original FancytreeNode renderTitle method
@@ -768,47 +752,37 @@ export class UI {
 
         // Override the renderTitle prototype method
         $.ui.fancytree._FancytreeNodeClass.prototype.renderTitle = function () {
-            // 1. Call the original renderTitle method first.
             originalFancytreeRenderTitle.apply(this, arguments);
 
-            // 2. Now, after Fancytree has done its work, inject your custom button.
             const node = this;
-            const $span = $(node.span);
-            const $title = $span.find(".fancytree-title");
+            const span = node.span;
+            if (!span) return;
+            const title = span.querySelector('.fancytree-title');
+            if (!title) return;
 
-            // --- USE GLOBALLY ACCESSIBLE ICON MAP ---
             const emoji = NODE_ICONS[node.type];
-            if (emoji) { // Only prepend if emoji exists for the type
-                $title.text(`${emoji} ${node.title}`);
-            } else {
-                $title.text(node.title); // Ensure title is set even if no emoji
-            }
-            // --- END ICON MAP USAGE ---
+            title.textContent = emoji ? `${emoji} ${node.title}` : node.title;
 
-            let $customButtonContainer = $span.find(".fancytree-custom-buttons");
-            if ($customButtonContainer.length === 0) {
-                $customButtonContainer = $("<div class='fancytree-custom-buttons'></div>");
-                $title.after($customButtonContainer);
+            let btnC = span.querySelector('.fancytree-custom-buttons');
+            if (!btnC) {
+                btnC = document.createElement('div');
+                btnC.className = 'fancytree-custom-buttons';
+                title.after(btnC);
             } else {
-                $customButtonContainer.empty();
+                btnC.innerHTML = '';
             }
 
-            const $toggleBtn = $("<button class='toggle-btn'></button>");
-            $customButtonContainer.append($toggleBtn);
-
-            $toggleBtn.on("dblclick", function (event) {
-                event.stopPropagation();
-                event.preventDefault();
-                console.log("Double-click on eye button intercepted via renderTitle override.");
-            });
+            const toggleBtn = document.createElement('button');
+            toggleBtn.className = 'toggle-btn';
+            btnC.appendChild(toggleBtn);
+            toggleBtn.addEventListener('dblclick', e => { e.stopPropagation(); e.preventDefault(); });
 
             const isHidden = node.data.isHidden || false;
-            const icon = isHidden ? "❌" : "👁️";
-            $toggleBtn.html(icon);
-            $title.toggleClass("hidden-node-title", isHidden);
+            toggleBtn.innerHTML = isHidden ? '❌' : '👁️';
+            title.classList.toggle('hidden-node-title', isHidden);
         };
 
-        $(function () {
+        const _initFancyTree = () => {
             sceneGraphTree = $("#sceneGraphTree").fancytree({
                 debugLevel: 0,
                 extensions: ["dnd", "edit"],
@@ -869,41 +843,31 @@ export class UI {
 
                 renderNode: function (event, data) {
                     const node = data.node;
-                    const $span = $(node.span);
-                    let $title = $span.find(".fancytree-title");
+                    const span = node.span;
+                    if (!span) return;
+                    const title = span.querySelector('.fancytree-title');
+                    if (!title) return;
 
-                    // --- USE GLOBALLY ACCESSIBLE ICON MAP HERE TOO ---
                     const emoji = NODE_ICONS[node.type];
-                    if (emoji) {
-                        $title.text(`${emoji} ${node.title}`);
-                    } else {
-                        $title.text(node.title);
-                    }
-                    // --- END ICON MAP USAGE ---
+                    title.textContent = emoji ? `${emoji} ${node.title}` : node.title;
 
-                    let $customButtonContainer = $span.find(".fancytree-custom-buttons");
-
-                    if ($customButtonContainer.length === 0) {
-                        $customButtonContainer = $("<div class='fancytree-custom-buttons'></div>");
-                        $title.after($customButtonContainer);
+                    let btnC = span.querySelector('.fancytree-custom-buttons');
+                    if (!btnC) {
+                        btnC = document.createElement('div');
+                        btnC.className = 'fancytree-custom-buttons';
+                        title.after(btnC);
                     } else {
-                        $customButtonContainer.empty();
+                        btnC.innerHTML = '';
                     }
 
-                    let $toggleBtn = $("<button class='toggle-btn'></button>");
-                    $customButtonContainer.append($toggleBtn);
-
-                    $toggleBtn.on("dblclick", function (event) {
-                        event.stopPropagation();
-                        event.preventDefault();
-                        console.log("Double-click on eye button intercepted via renderNode.");
-                    });
+                    const toggleBtn = document.createElement('button');
+                    toggleBtn.className = 'toggle-btn';
+                    btnC.appendChild(toggleBtn);
+                    toggleBtn.addEventListener('dblclick', e => { e.stopPropagation(); e.preventDefault(); });
 
                     const isHidden = node.data.isHidden || false;
-                    const icon = isHidden ? "❌" : "👁️";
-                    $toggleBtn.html(icon);
-
-                    $title.toggleClass("hidden-node-title", isHidden);
+                    toggleBtn.innerHTML = isHidden ? '❌' : '👁️';
+                    title.classList.toggle('hidden-node-title', isHidden);
                 },
 
                 dnd: {
@@ -911,8 +875,8 @@ export class UI {
                     focusOnClick: true,
                     preventVoidMoves: true,
                     preventRecursiveMoves: true,
-                    dragStart: (node, data) => { $(node.tree.$container).addClass("fancytree-grabbing"); return true; },
-                    dragStop: (node, data) => { $(node.tree.$container).removeClass("fancytree-grabbing"); return true; },
+                    dragStart: (node) => { node.tree.$container[0].classList.add('fancytree-grabbing'); return true; },
+                    dragStop: (node) => { node.tree.$container[0].classList.remove('fancytree-grabbing'); return true; },
                     dragEnter: () => true,
                     dragDrop: (node, data) => data.otherNode.moveTo(node, data.hitMode)
                 },
@@ -1052,7 +1016,7 @@ export class UI {
 
             function moveModelElement(node, newParentNode) {
                 MC.data.currentProject.move(node.key, newParentNode.key);
-                // Fancytree’s DnD already moved the node for you
+                // Fancytree's DnD already moved the node for you
                 reparentMesh(node.key, newParentNode.key);
             }
 
@@ -1132,31 +1096,33 @@ export class UI {
                 // 2) hide/show in 3D
                 updateRender.toggleElementVisibility(node.key, node.type, isHidden);
 
-                // 3) update this node’s own look + flag
-                $(node.span).find(".fancytree-title")
-                    .toggleClass("hidden-node-title", isHidden);
-                $(node.span).find(".toggle-btn").html(icon);
+                // 3) update this node's own look + flag
+                if (node.span) {
+                    node.span.querySelector('.fancytree-title')?.classList.toggle('hidden-node-title', isHidden);
+                    const tb = node.span.querySelector('.toggle-btn');
+                    if (tb) tb.innerHTML = icon;
+                }
                 node.data.isHidden = isHidden;
-
-                //console.log("the node", node);
 
                 // 4) propagate to its children
                 node.visit(childNode => {
-                    $(childNode.span).find(".fancytree-title")
-                        .toggleClass("hidden-node-title", isHidden);
-                    $(childNode.span).find(".toggle-btn").html(icon);
+                    if (childNode.span) {
+                        childNode.span.querySelector('.fancytree-title')?.classList.toggle('hidden-node-title', isHidden);
+                        const tb = childNode.span.querySelector('.toggle-btn');
+                        if (tb) tb.innerHTML = icon;
+                    }
                     childNode.data.isHidden = isHidden;
                 });
 
-                // ─────────────────────────────────────────────────────────
-                // 5) **NEW**: propagate to *all* other nodes in the tree
+                // 5) propagate to all other nodes sharing the same key
                 const tree = $("#sceneGraphTree").fancytree("getTree");
                 tree.visit(otherNode => {
-                    // skip the one we already did, but match on .name
                     if (otherNode !== node && otherNode.key === node.key) {
-                        $(otherNode.span).find(".fancytree-title")
-                            .toggleClass("hidden-node-title", isHidden);
-                        $(otherNode.span).find(".toggle-btn").html(icon);
+                        if (otherNode.span) {
+                            otherNode.span.querySelector('.fancytree-title')?.classList.toggle('hidden-node-title', isHidden);
+                            const tb = otherNode.span.querySelector('.toggle-btn');
+                            if (tb) tb.innerHTML = icon;
+                        }
                         otherNode.data.isHidden = isHidden;
                     }
                 });
@@ -1254,176 +1220,62 @@ export class UI {
                     $("#sceneGraphTree").trigger("nodeCommand", { cmd: ui.cmd, node });
                 }
             });
-        });
+        };
+        // Run FancyTree init (DOM should be ready since modules are deferred)
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', _initFancyTree);
+        } else {
+            _initFancyTree();
+        }
 
 
 
+        this._dialog.widget.style.zIndex = '9500';
+        this._dialog.open();
         this.updateCanvasSize();
     }
 
 
-    initMenu() {
-        const $menu = $('<ul id="menu"></ul>').prependTo('body');
-
-        $menu.append(`
-    <li>
-        <a href="#">File</a>
-        <ul>
-            <li><a href="#">New</a></li>
-            <li><a href="#">Open</a></li>
-            <li><a href="#">Save</a></li>
-        </ul>
-    </li>
-    <li>
-        <a href="#">Edit</a>
-        <ul>
-            <li><a href="#">Undo</a></li>
-            <li><a href="#">Redo</a></li>
-            <li><a href="#">Cut</a></li>
-            <li><a href="#">Copy</a></li>
-            <li><a href="#">Paste</a></li>
-        </ul>
-    </li>
-`);
-
-        // Initialize the menu widget
-        $menu.menu({
-            position: { my: "left top", at: "left bottom" }
-        });
-
-        // **Unbind the default hover event handlers**
-        $menu.off('mouseenter mouseleave');
-        $menu.find('li').off('mouseenter mouseleave');
-
-        // Add click event handlers to top-level menu items
-        $menu.find('> li > a').on('click', function (e) {
-            e.preventDefault();
-            e.stopPropagation();
-
-            const $submenu = $(this).next('ul');
-
-            if ($submenu.is(':visible')) {
-                $submenu.hide();
-                $(this).removeClass('active');
-            } else {
-                $menu.find('ul:visible').hide();
-                $menu.find('> li > a.active').removeClass('active');
-                $submenu.show();
-                $(this).addClass('active');
-            }
-        });
-
-        // Close submenus when clicking outside the menu
-        $(document).on('click', function (e) {
-            if (!$(e.target).closest('#menu').length) {
-                $menu.find('ul:visible').hide();
-                $menu.find('> li > a.active').removeClass('active');
-            }
-        });
-
-        // Prevent clicks inside the menu from closing submenus
-        $menu.on('click', function (e) {
-            e.stopPropagation();
-        });
-
-        // Handle submenu item clicks
-        $menu.find('li ul li a').on('click', function (e) {
-            e.preventDefault();
-            e.stopPropagation();
-
-            // Close all submenus
-            $menu.find('ul:visible').hide();
-            $menu.find('> li > a.active').removeClass('active');
-
-            // Handle the submenu item action here
-            const selectedOption = $(this).text();
-            console.log('Selected option:', selectedOption);
-        });
-    }
-
-
-
-    onDialogOpen(event, ui) {
-        const $dialogWidget = this.$dialog.dialog("widget");
-        const $titlebar = $dialogWidget.find(".ui-dialog-titlebar");
-
-        // 1) Ensure a single button pane exists
-        let $buttonPane = $titlebar.find(".ui-dialog-titlebar-buttonpane");
-        if ($buttonPane.length === 0) {
-            $buttonPane = $('<div class="ui-dialog-titlebar-buttonpane"></div>').appendTo($titlebar);
+    _addTitlebarButtons() {
+        const tb = this._dialog.titlebar;
+        let pane = tb.querySelector('.ui-dialog-titlebar-buttonpane');
+        if (!pane) {
+            pane = document.createElement('div');
+            pane.className = 'ui-dialog-titlebar-buttonpane';
+            tb.appendChild(pane);
         } else {
-            // Clear previous buttons so we don’t accumulate duplicates between opens
-            $buttonPane.empty();
+            pane.innerHTML = '';
         }
-
-        // 2) Locate or (re)create the Close button
-        //    It may be either directly under the titlebar (default jQuery UI),
-        //    or inside our button pane from a previous open.
-        let $closeButton = $titlebar.find("> .ui-dialog-titlebar-close");
-        if ($closeButton.length === 0) {
-            $closeButton = $buttonPane.find("> .ui-dialog-titlebar-close");
-        }
-        if ($closeButton.length === 0) {
-            // Recreate a standard jQuery UI close button if it no longer exists
-            $closeButton = $('<button type="button"></button>')
-                .addClass("ui-button ui-corner-all ui-widget ui-dialog-titlebar-close ui-button-icon-only")
-                .attr({ role: "button", title: "Close" })
-                .append('<span class="ui-button-icon ui-icon ui-icon-closethick"></span>')
-                .append('<span class="ui-button-icon-space"></span>')
-                .on("click", () => this.$dialog.dialog("close"));
-        } else {
-            // Make sure it closes the dialog once (avoid stacked handlers)
-            $closeButton.off("click").on("click", () => this.$dialog.dialog("close"));
-        }
-
-        // 3) Create Minimize and Maximize buttons fresh each open (no duplicate handlers)
-        const $minButton = $('<button type="button"></button>')
-            .addClass("ui-button ui-corner-all ui-widget ui-button-icon-only ui-dialog-titlebar-close")
-            .attr({ role: "button", title: "Minimize" })
-            .append('<span class="ui-button-icon ui-icon ui-icon-minusthick"></span>')
-            .append('<span class="ui-button-icon-space"></span>')
-            .on("click", () => this.minimizeDialog());
-
-        const $maxButton = $('<button type="button"></button>')
-            .addClass("ui-button ui-corner-all ui-widget ui-button-icon-only ui-dialog-titlebar-close")
-            .attr({ role: "button", title: "Maximize" })
-            .append('<span class="ui-button-icon ui-icon ui-icon-extlink"></span>')
-            .append('<span class="ui-button-icon-space"></span>')
-            .on("click", () => this.maximizeDialog());
-
-        // 4) Assemble the pane in your preferred order
-        $buttonPane
-            .append($minButton)
-            .append($maxButton)
-            .append($closeButton);
-
-        // 5) Keep your styling consistent
-        $buttonPane.find(".ui-button").css({
-            margin: "0 .1em",
-            position: "relative",
-            float: "none"
-        });
+        const mkBtn = (title, iconCls, handler) => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'ui-button ui-corner-all ui-widget ui-button-icon-only ui-dialog-titlebar-close';
+            btn.setAttribute('role', 'button');
+            btn.title = title;
+            btn.innerHTML = `<span class="ui-button-icon ui-icon ${iconCls}"></span><span class="ui-button-icon-space"></span>`;
+            btn.style.cssText = 'margin:0 .1em;position:relative;float:none;';
+            btn.addEventListener('click', handler);
+            return btn;
+        };
+        pane.appendChild(mkBtn('Minimize', 'ui-icon-minusthick', () => this.minimizeDialog()));
+        pane.appendChild(mkBtn('Maximize', 'ui-icon-extlink', () => this.maximizeDialog()));
+        pane.appendChild(mkBtn('Close', 'ui-icon-closethick', () => this._dialog.close()));
     }
-
 
     onDragStart(event, ui) {
-        const $dialogWidget = this.$dialog.dialog("widget");
-        $dialogWidget.draggable("option", "containment", false);
-        $dialogWidget.removeClass('docked');
-        $dialogWidget.css({
+        const w = this._dialog.widget;
+        w.classList.remove('docked');
+        Object.assign(w.style, {
             left: ui.position.left + 'px',
             top: ui.position.top + 'px',
             position: 'absolute',
-            width: "auto",
-            height: "auto",
-            /*minWidth:"300px"*/
+            width: 'auto',
+            height: 'auto'
         });
-
-        this.$dockIndicator.hide();
-        this.$undockIndicator.hide();
+        this._dockIndicator.style.display = 'none';
+        this._undockIndicator.style.display = 'none';
         this.isDocked = false;
         this.dockEdge = null;
-
         this.updateCanvasSize();
     }
 
@@ -1434,214 +1286,167 @@ export class UI {
 
     onWindowResize() {
         if (this.isMaximized) {
-            this.$dialog.dialog('option', 'width', $(window).width());
-            this.$dialog.dialog('option', 'height', $(window).height());
-            this.$dialog.dialog('option', 'position', {
-                my: 'left top',
-                at: 'left top',
-                of: window
-            });
+            this._dialog.setWidth(window.innerWidth);
+            this._dialog.setHeight(window.innerHeight);
+            this._dialog.setPosition(0, 0);
         }
-
-
-        $("#sceneGraphTree").css({
-            /*
-            width: this.$dialog.dialog.size.width + "px",
-            height: this.$dialog.dialog.size.height + "px"*/
-        });
-
         this.updateCanvasSize();
     }
 
     checkDock(ui) {
         const tolerance = 50;
-        const winWidth = $(window).width();
-        const winHeight = $(window).height();
+        const winW = window.innerWidth;
+        const winH = window.innerHeight;
         const left = ui.offset.left;
         const top = ui.offset.top;
-        const right = left + this.$dialog.parent().outerWidth();
-        const bottom = top + this.$dialog.parent().outerHeight();
+        const right = left + this._dialog.outerWidth();
+        const bottom = top + this._dialog.outerHeight();
 
-        this.$dockIndicator.hide();
-        this.$undockIndicator.hide();
+        this._dockIndicator.style.display = 'none';
+        this._undockIndicator.style.display = 'none';
 
         let edge = null;
-        const menuHeight = (document.querySelector('.prism-menubar')?.offsetHeight || 28);
+        const menuH = document.querySelector('.prism-menubar')?.offsetHeight || 28;
+        const ind = this._dockIndicator;
 
         if (left <= tolerance) {
             edge = 'left';
-            this.$dockIndicator.css({ left: 0, top: 0, width: winWidth / 12, height: winHeight }).show();
-        } else if (right >= winWidth - tolerance) {
+            Object.assign(ind.style, { left: '0', top: '0', width: (winW / 12) + 'px', height: winH + 'px', display: '' });
+        } else if (right >= winW - tolerance) {
             edge = 'right';
-            const dockWidth = winWidth / 12;
-            this.$dockIndicator.css({ left: winWidth - dockWidth, top: 0, width: dockWidth, height: winHeight }).show();
-
-        } else if (top <= tolerance + menuHeight) {
+            const dw = winW / 12;
+            Object.assign(ind.style, { left: (winW - dw) + 'px', top: '0', width: dw + 'px', height: winH + 'px', display: '' });
+        } else if (top <= tolerance + menuH) {
             edge = 'top';
-            this.$dockIndicator.css({ left: 0, top: menuHeight, width: winWidth, height: winHeight / 6 }).show();
-        } else if (bottom >= winHeight - tolerance) {
+            Object.assign(ind.style, { left: '0', top: menuH + 'px', width: winW + 'px', height: (winH / 6) + 'px', display: '' });
+        } else if (bottom >= winH - tolerance) {
             edge = 'bottom';
-            this.$dockIndicator.css({ left: 0, top: winHeight * 3 / 4, width: winWidth, height: winHeight / 6 }).show();
-        } else if (left >= winWidth * 0.25 && right <= winWidth * 0.75 && top >= winHeight * 0.25 && bottom <= winHeight * 0.75) {
+            Object.assign(ind.style, { left: '0', top: (winH * 3 / 4) + 'px', width: winW + 'px', height: (winH / 6) + 'px', display: '' });
+        } else if (left >= winW * 0.25 && right <= winW * 0.75 && top >= winH * 0.25 && bottom <= winH * 0.75) {
             edge = 'center';
-            this.$undockIndicator.show();
+            this._undockIndicator.style.display = '';
         }
 
-        this.$dialog.data('dockEdge', edge);
+        this._dialog.data('dockEdge', edge);
     }
 
     applyDock(ui) {
-        this.dockEdge = this.$dialog.data('dockEdge');
-        this.$dockIndicator.hide();
-        this.$undockIndicator.hide();
-        const $dialogWidget = this.$dialog.dialog("widget");
+        this.dockEdge = this._dialog.data('dockEdge');
+        this._dockIndicator.style.display = 'none';
+        this._undockIndicator.style.display = 'none';
+        const w = this._dialog.widget;
 
         if (this.dockEdge === 'center' || !this.dockEdge) {
             this.isDocked = false;
-            $dialogWidget.removeClass('docked');
+            w.classList.remove('docked');
             this.dockEdge = null;
         } else {
-            const winWidth = $(window).width();
-            const winHeight = $(window).height();
-            let dialogWidth, dialogHeight, left, top;
+            const winW = window.innerWidth;
+            const winH = window.innerHeight;
+            let dw, dh, left, top;
 
-            this.previousSize = {
-                width: this.$dialog.dialog('option', 'width'),
-                height: this.$dialog.dialog('option', 'height')
-            };
-            this.previousPosition = this.$dialog.parent().offset();
+            this.previousSize = { width: this._dialog.getWidth(), height: this._dialog.getHeight() };
+            this.previousPosition = this._dialog.getOffset();
 
-            const menuHeight = (document.querySelector('.prism-menubar')?.offsetHeight || 28);
+            const menuH = document.querySelector('.prism-menubar')?.offsetHeight || 28;
 
             if (this.dockEdge === 'left') {
-                left = 0;
-                top = menuHeight;
-                dialogWidth = winWidth / 12;
-                dialogHeight = winHeight - menuHeight;
+                left = 0; top = menuH; dw = winW / 12; dh = winH - menuH;
             } else if (this.dockEdge === 'right') {
-                dialogWidth = winWidth / 12;
-                dialogHeight = winHeight - menuHeight;
-                left = winWidth - dialogWidth;
-                top = menuHeight;
+                dw = winW / 12; dh = winH - menuH; left = winW - dw; top = menuH;
             } else if (this.dockEdge === 'top') {
-                left = 0;
-                top = menuHeight;
-                dialogWidth = winWidth;
-                dialogHeight = winHeight / 4;
+                left = 0; top = menuH; dw = winW; dh = winH / 4;
             } else if (this.dockEdge === 'bottom') {
-                left = 0;
-                top = winHeight * 3 / 4;
-                dialogWidth = winWidth;
-                dialogHeight = winHeight / 4;
+                left = 0; top = winH * 3 / 4; dw = winW; dh = winH / 4;
             }
 
-            this.$dialog.dialog('option', 'width', dialogWidth);
-            this.$dialog.dialog('option', 'height', dialogHeight);
-            this.$dialog.dialog('option', 'position', {
-                my: 'left top',
-                at: `left+${left} top+${top}`,
-                of: window,
-                collision: 'none'
-            });
+            this._dialog.setWidth(dw);
+            this._dialog.setHeight(dh);
+            this._dialog.setPosition(left, top);
             this.isDocked = true;
-            $dialogWidget.addClass('docked');
+            w.classList.add('docked');
         }
     }
 
     minimizeDialog() {
-        const $dialogWidget = this.$dialog.dialog("widget");
-        const $titlebar = $dialogWidget.find('.ui-dialog-titlebar');
+        const w = this._dialog.widget;
+        const titlebar = this._dialog.titlebar;
         if (this.isMinimized) {
-            this.$dialog.find('.ui-dialog-content').show();
-            this.$dialog.dialog('option', 'height', this.previousSize.height);
-            $dialogWidget.removeClass('minimized');
+            this._dialog.contentArea.style.display = '';
+            this._dialog.setHeight(this.previousSize.height);
+            w.classList.remove('minimized');
             this.isMinimized = false;
         } else {
             if (!this.isMaximized) {
-                this.previousSize.height = this.$dialog.dialog('option', 'height');
-                this.previousPosition = this.$dialog.parent().position();
+                this.previousSize.height = this._dialog.getHeight();
+                this.previousPosition = this._dialog.getPosition();
             }
-            this.$dialog.find('.ui-dialog-content').hide();
-            const titlebarHeight = $titlebar.outerHeight();
-            this.$dialog.dialog('option', 'height', titlebarHeight);
-            $dialogWidget.addClass('minimized');
+            this._dialog.contentArea.style.display = 'none';
+            this._dialog.setHeight(titlebar.offsetHeight);
+            w.classList.add('minimized');
             this.isMinimized = true;
         }
         this.updateCanvasSize();
     }
 
     maximizeDialog() {
-        const $dialogWidget = this.$dialog.dialog("widget");
+        const w = this._dialog.widget;
         if (this.isMaximized) {
-            this.$dialog.dialog('option', 'width', this.previousSize.width);
-            this.$dialog.dialog('option', 'height', this.previousSize.height);
-            this.$dialog.dialog('option', 'position', {
-                my: 'left top',
-                at: `left+${this.previousPosition.left} top+${this.previousPosition.top}`,
-                of: window
-            });
+            this._dialog.setWidth(this.previousSize.width);
+            this._dialog.setHeight(this.previousSize.height);
+            this._dialog.setPosition(this.previousPosition.left, this.previousPosition.top);
             this.isMaximized = false;
-            $dialogWidget.removeClass('maximized');
+            w.classList.remove('maximized');
         } else {
             if (!this.isMinimized) {
-                this.previousSize.width = this.$dialog.dialog('option', 'width');
-                this.previousSize.height = this.$dialog.dialog('option', 'height');
-                this.previousPosition = this.$dialog.parent().offset();
+                this.previousSize.width = this._dialog.getWidth();
+                this.previousSize.height = this._dialog.getHeight();
+                this.previousPosition = this._dialog.getOffset();
             }
-            this.$dialog.dialog('option', 'width', $(window).width());
-            this.$dialog.dialog('option', 'height', $(window).height());
-            this.$dialog.dialog('option', 'position', {
-                my: 'left top',
-                at: 'left top',
-                of: window
-            });
+            this._dialog.setWidth(window.innerWidth);
+            this._dialog.setHeight(window.innerHeight);
+            this._dialog.setPosition(0, 0);
             this.isMaximized = true;
-            $dialogWidget.addClass('maximized');
+            w.classList.add('maximized');
         }
         this.updateCanvasSize();
     }
 
     updateCanvasSize() {
-        const winWidth = $(window).width();
-        const winHeight = $(window).height();
-        const dialogWidth = this.$dialog.parent().outerWidth();
-        const dialogHeight = this.$dialog.parent().outerHeight();
+        const winW = window.innerWidth;
+        const winH = window.innerHeight;
+        const dlgW = this._dialog ? this._dialog.outerWidth() : 0;
+        const dlgH = this._dialog ? this._dialog.outerHeight() : 0;
 
-        let canvasWidth = winWidth;
-        let canvasHeight = winHeight;
+        let canvasWidth = winW;
+        let canvasHeight = winH;
         let canvasLeft = 0;
         let canvasTop = 0;
 
-        const menuHeight = (document.querySelector('.prism-menubar')?.offsetHeight || 28);
+        const menuH = document.querySelector('.prism-menubar')?.offsetHeight || 28;
 
         if (this.isMinimized) {
-
-            canvasWidth = winWidth;
+            canvasWidth = winW;
             canvasLeft = 0;
-            canvasTop = menuHeight;
-
-        }
-        else if (this.isDocked) {
+            canvasTop = menuH;
+        } else if (this.isDocked) {
             if (this.dockEdge === 'left') {
-
-                canvasWidth = winWidth - dialogWidth;
-                canvasLeft = dialogWidth;
-                canvasTop = menuHeight;
-
+                canvasWidth = winW - dlgW;
+                canvasLeft = dlgW;
+                canvasTop = menuH;
             } else if (this.dockEdge === 'right') {
-
-                canvasWidth = winWidth - dialogWidth;
+                canvasWidth = winW - dlgW;
                 canvasLeft = 0;
-                canvasTop = menuHeight;
+                canvasTop = menuH;
             } else if (this.dockEdge === 'top') {
-                canvasHeight = winHeight - dialogHeight - menuHeight;
-                canvasTop = dialogHeight + menuHeight;
+                canvasHeight = winH - dlgH - menuH;
+                canvasTop = dlgH + menuH;
             } else if (this.dockEdge === 'bottom') {
-                canvasHeight = winHeight - dialogHeight;
+                canvasHeight = winH - dlgH;
                 canvasTop = 0;
             }
         } else {
-            canvasTop = menuHeight;
+            canvasTop = menuH;
         }
 
         this.canvas.style.width = `${canvasWidth}px`;

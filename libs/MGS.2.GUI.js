@@ -1705,17 +1705,13 @@ async function _loadExampleFromURL(url, label) {
 // Window action handlers (menu UI created in createMenuBar)
 const _windowActions = {
     sceneGraph() {
-        const $dialog = $("#sceneGraphDialog");
-        if ($dialog.length === 0) return;
-        if ($dialog.dialog('instance') && !$dialog.dialog('isOpen')) {
-            $dialog.dialog('open');
-        }
+        const dlg = MC.ui.ui._dialog;
+        if (dlg && !dlg.isOpen()) dlg.open();
     },
     taxonomyGraph() {
-        const $dialog = $("#TaxonomyGraphDialog");
-        if ($dialog.length === 0) return;
-        if ($dialog.dialog('instance')) {
-            if (!$dialog.dialog('isOpen')) $dialog.dialog('open');
+        const dlg = MC.ui.ui._taxDialog;
+        if (dlg) {
+            if (!dlg.isOpen()) dlg.open();
         } else {
             MC.ui.ui.initTaxonomyGraphDialog();
         }
