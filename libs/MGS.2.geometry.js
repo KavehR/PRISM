@@ -507,7 +507,7 @@ export function setupScenes() {
             // When leaving, ensure the new hovered element (relatedTarget) isn't still inside a label
             const toEl = e.relatedTarget && (e.relatedTarget.closest ? e.relatedTarget.closest(LABEL_HOVER_SELECTOR) : null);
             if (!toEl) {
-                setTimeout("MC.settings.raycast = true;", 1000);
+                setTimeout(() => { MC.settings.raycast = true; }, 1000);
             }
         }, true);
     })();
