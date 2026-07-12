@@ -1,0 +1,196 @@
+/**
+ * McInteraction — Centralized hover/breathe/tooltip/dim system for Metacube.
+ *
+ * Any InstancedMesh-based scene (pathway cubes, KEGG nodes, future visualizations)
+ * registers its containers here and gets uniform hover feedback.
+ *
+ * Usage:
+ *   import { mcInteraction } from './mc-interaction.js';
+ *   mcInteraction.registerScene('pathways', { cubes: meshGroup, lines: lineGroup });
+ *   // In render loop:
+ *   mcInteraction.tick(performance.now() / 1000);
+ */
+import * as THREE from 'three';
+
+class McInteraction {
+    constructor() {
+        // Registered scenes: { cubes: Group, lines: Group, idField: string }
+        this._scenes = new Map();
+
+        // Breathe state
+        this._targets = [];   // [{ mesh, id, origMatrix: Matrix4 }]
+        this._dimmed = false;
+        this.AMPLITUDE = 0.17;
+        this.FREQ = 4.0;
+
+        // Reusable objects (zero-alloc per frame)
+        this._dummy = new THREE.Object3D();
+        this._pos = new THREE.Vector3();
+        this._quat = new THREE.Quaternion();
+        this._scl = new THREE.Vector3();
+
+        // Tooltip DOM
+        this._tooltipEl = null;
+        this._tooltipKey = null;
+        this._lastMouseEvt = null;
+        this._initTooltip();
+        this._initPointerTracking();
+    }
+
+    // ── Scene registration ────────────────────────────────────────────────
+    registerScene(name, { cubes, lines, idField = 'rxIdList' }) {
+        this._scenes.set(name, { cubes, lines, idField });
+    }
+
+    unregisterScene(name) {
+        this._scenes.delete(name);
+    }
+
+    // ── Breathe: set / clear / tick ───────────────────────────────────────
+    setBreatheTargets(targets) {
+        // targets: [{ mesh, id }]
+        this.clearBreathe();
+        for (let i = 0; i < targets.length; i++) {
+            const t = targets[i];
+            const mat = new THREE.Matrix4();
+            t.mesh.getMatrixAt(t.id, mat);
+            this._targets.push({ mesh: t.mesh, id: t.id, origMatrix: mat });
+        }
+        if (this._targets.length) {
+            this._setDim(true, this._targets);
+            this._dimmed = true;
+        }
+    }
+
+    clearBreathe() {
+        for (let i = 0; i < this._targets.length; i++) {
+            const t = this._targets[i];
+            t.mesh.setMatrixAt(t.id, t.origMatrix);
+            t.mesh.instanceMatrix.needsUpdate = true;
+        }
+        this._targets.length = 0;
+        if (this._dimmed) {
+            this._setDim(false);
+            this._dimmed = false;
+        }
+    }
+
+    tick(timeSec) {
+        if (!this._targets.length) return;
+        const s = 1.0 + this.AMPLITUDE * Math.sin(timeSec * this.FREQ * Math.PI * 2);
+        for (let i = 0; i < this._targets.length; i++) {
+            const t = this._targets[i];
+            t.origMatrix.decompose(this._pos, this._quat, this._scl);
+            this._dummy.position.copy(this._pos);
+            this._dummy.quaternion.copy(this._quat);
+            this._dummy.scale.set(this._scl.x * s, this._scl.y * s, this._scl.z * s);
+            this._dummy.updateMatrix();
+            t.mesh.setMatrixAt(t.id, this._dummy.matrix);
+            t.mesh.instanceMatrix.needsUpdate = true;
+        }
+    }
+
+    get hasTargets() { return this._targets.length > 0; }
+
+    // ── Find cubes by data ID across all registered scenes ────────────────
+    findCubesByDataId(dataId) {
+        const results = [];
+        for (const [, scene] of this._scenes) {
+            if (!scene.cubes || !scene.cubes.children) continue;
+            for (let c = 0; c < scene.cubes.children.length; c++) {
+                const mesh = scene.cubes.children[c];
+                if (!mesh.isInstancedMesh) continue;
+                const ids = mesh.userData[scene.idField] || mesh.userData.rxIdList || mesh.userData.reactionIds;
+                if (!ids) continue;
+                for (let i = 0; i < ids.length; i++) {
+                    if (ids[i] === dataId) results.push({ mesh, id: i });
+                }
+            }
+        }
+        return results;
+    }
+
+    // ── Tooltip ───────────────────────────────────────────────────────────
+    showTooltip(primaryText, secondaryText, mouseEvt) {
+        const key = `${primaryText}|${secondaryText}`;
+        if (key !== this._tooltipKey) {
+            this._tooltipKey = key;
+            this._tooltipEl.innerHTML = `<b>${primaryText}</b>`
+                + (secondaryText ? `<br><span style="color:#8af">${secondaryText}</span>` : '');
+        }
+        const evt = mouseEvt || this._lastMouseEvt;
+        this._tooltipEl.style.left = (evt?.clientX ?? 0) + 14 + 'px';
+        this._tooltipEl.style.top = (evt?.clientY ?? 0) + 14 + 'px';
+        this._tooltipEl.style.display = '';
+    }
+
+    hideTooltip() {
+        this._tooltipEl.style.display = 'none';
+        this._tooltipKey = null;
+    }
+
+    // ── Dim non-hovered elements ──────────────────────────────────────────
+    _setDim(dim, hoveredTargets) {
+        const hoveredSet = new Set();
+        if (hoveredTargets) {
+            for (let i = 0; i < hoveredTargets.length; i++) {
+                hoveredSet.add(`${hoveredTargets[i].mesh.uuid}:${hoveredTargets[i].id}`);
+            }
+        }
+
+        for (const [, scene] of this._scenes) {
+            // Dim cubes
+            if (scene.cubes && scene.cubes.children) {
+                for (let c = 0; c < scene.cubes.children.length; c++) {
+                    const mesh = scene.cubes.children[c];
+                    if (!mesh.isInstancedMesh) continue;
+                    const attr = mesh.geometry.getAttribute('instancedOpacity');
+                    if (!attr) continue;
+                    for (let i = 0; i < attr.count; i++) {
+                        if (dim && hoveredSet.has(`${mesh.uuid}:${i}`)) {
+                            attr.array[i] = 1.0;
+                        } else {
+                            attr.array[i] = dim ? 0.5 : 1.0;
+                        }
+                    }
+                    attr.needsUpdate = true;
+                }
+            }
+            // Dim lines
+            if (scene.lines && scene.lines.children) {
+                for (let c = 0; c < scene.lines.children.length; c++) {
+                    const line = scene.lines.children[c];
+                    if (line.material) line.material.opacity = dim ? 0.035 : 0.07;
+                }
+            }
+        }
+    }
+
+    // ── Private: tooltip DOM ──────────────────────────────────────────────
+    _initTooltip() {
+        const el = this._tooltipEl = document.createElement('div');
+        el.id = 'mc-hover-tooltip';
+        Object.assign(el.style, {
+            position: 'fixed', display: 'none', pointerEvents: 'none',
+            background: 'rgba(0,0,20,0.92)', color: '#ddf', borderRadius: '4px',
+            padding: '6px 10px', fontSize: '12px', lineHeight: '1.4',
+            fontFamily: 'monospace', zIndex: '10000', maxWidth: '300px',
+            border: '1px solid rgba(100,120,255,0.3)', whiteSpace: 'nowrap'
+        });
+        document.body.appendChild(el);
+    }
+
+    // ── Private: mouse tracking ───────────────────────────────────────────
+    _initPointerTracking() {
+        document.addEventListener('mousemove', e => { this._lastMouseEvt = e; }, { passive: true });
+        document.addEventListener('pointerleave', e => {
+            if (e.target && (e.target.tagName === 'CANVAS' || e.target.id === 'sceneContainer')) {
+                this.clearBreathe();
+                this.hideTooltip();
+            }
+        }, true);
+    }
+}
+
+// Singleton — both existing pathway scene and KEGG scene register here
+export const mcInteraction = new McInteraction();

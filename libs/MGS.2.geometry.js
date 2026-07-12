@@ -39,6 +39,7 @@ import * as bioModels from './MGS.2.js';
 import * as MC_UI from './MGS.2.GUI.js';
 import * as UI from './ui.js';
 import { MC } from './MGS.2.state.js';
+import { mcInteraction } from './mc-interaction.js';
 
 export let mainScene, labelsScene, pathwaysScene;
 export let renderer, labelRenderer, camera, orbitControls, raycaster, mouse;
@@ -4833,164 +4834,42 @@ export function updateReactionsScale() {
 
 
 
-// ── Per-cube hover breathe (scale oscillation, no glow change) ──────────────
-const _breathe = {
-    targets: [],          // [{ mesh, id, origMatrix: Matrix4 }]
-    AMPLITUDE: 0.17,      // ±17% scale (40% bigger than original 12%)
-    FREQ: 4.0,            // oscillations per second
-    _dummy: new THREE.Object3D(),
-    _mat: new THREE.Matrix4(),
-    _pos: new THREE.Vector3(),
-    _quat: new THREE.Quaternion(),
-    _scl: new THREE.Vector3(),
-    _dimmed: false        // whether non-hovered cubes are dimmed
-};
+// ── Hover interaction: delegate to shared mcInteraction singleton ────────────
+// Register the pathway scene once containers are ready (deferred)
+let _sceneRegistered = false;
+function _ensureSceneRegistered() {
+    if (_sceneRegistered) return;
+    if (MC.scene.allReactionsInstancesMeshes) {
+        mcInteraction.registerScene('pathways', {
+            cubes: MC.scene.allReactionsInstancesMeshes,
+            lines: MC.scene.allReactionsLines || null,
+            idField: 'rxIdList'
+        });
+        _sceneRegistered = true;
+    }
+}
 
+// Thin wrappers so render loop call sites stay unchanged
 function _clearBreathe() {
-    const b = _breathe;
-    for (let i = 0; i < b.targets.length; i++) {
-        const t = b.targets[i];
-        t.mesh.setMatrixAt(t.id, t.origMatrix);
-        t.mesh.instanceMatrix.needsUpdate = true;
-    }
-    b.targets.length = 0;
-    // Restore opacity on all cubes + lines
-    if (b._dimmed) {
-        _setSceneDim(false);
-        b._dimmed = false;
-    }
+    mcInteraction.clearBreathe();
+    MC.hover._hoveredReaction = null;
 }
-
-function _setBreatheTargets(targets) {
-    // targets: [{ mesh, id }]
-    _clearBreathe();
-    const b = _breathe;
-    for (let i = 0; i < targets.length; i++) {
-        const t = targets[i];
-        const mat = new THREE.Matrix4();
-        t.mesh.getMatrixAt(t.id, mat);
-        b.targets.push({ mesh: t.mesh, id: t.id, origMatrix: mat });
-    }
-    // Dim non-hovered cubes and lines
-    if (b.targets.length) {
-        _setSceneDim(true, b.targets);
-        b._dimmed = true;
-    }
-}
-
-// Dim/restore all reaction cubes + lines except the hovered targets
-function _setSceneDim(dim, hoveredTargets) {
-    const container = MC.scene.allReactionsInstancesMeshes;
-    if (!container || !container.children) return;
-    const hoveredSet = new Set();
-    if (hoveredTargets) {
-        for (let i = 0; i < hoveredTargets.length; i++) {
-            hoveredSet.add(`${hoveredTargets[i].mesh.uuid}:${hoveredTargets[i].id}`);
-        }
-    }
-    // Dim/restore cubes
-    for (let c = 0; c < container.children.length; c++) {
-        const mesh = container.children[c];
-        if (!mesh.isInstancedMesh) continue;
-        const attr = mesh.geometry.getAttribute('instancedOpacity');
-        if (!attr) continue;
-        const count = attr.count;
-        for (let i = 0; i < count; i++) {
-            if (dim && hoveredSet.has(`${mesh.uuid}:${i}`)) {
-                attr.array[i] = 1.0; // keep hovered at full opacity
-            } else {
-                attr.array[i] = dim ? 0.5 : 1.0;
-            }
-        }
-        attr.needsUpdate = true;
-    }
-    // Dim/restore lines
-    const linesContainer = MC.scene.allReactionsLines;
-    if (linesContainer && linesContainer.children) {
-        for (let c = 0; c < linesContainer.children.length; c++) {
-            const line = linesContainer.children[c];
-            if (line.material) line.material.opacity = dim ? 0.035 : 0.07;
-        }
-    }
-}
-
+function _setBreatheTargets(targets) { mcInteraction.setBreatheTargets(targets); }
 function _tickBreathe(time) {
-    const b = _breathe;
-    if (!b.targets.length) return;
-    const s = 1.0 + b.AMPLITUDE * Math.sin(time * b.FREQ * Math.PI * 2);
-    for (let i = 0; i < b.targets.length; i++) {
-        const t = b.targets[i];
-        t.origMatrix.decompose(b._pos, b._quat, b._scl);
-        b._dummy.position.copy(b._pos);
-        b._dummy.quaternion.copy(b._quat);
-        b._dummy.scale.set(b._scl.x * s, b._scl.y * s, b._scl.z * s);
-        b._dummy.updateMatrix();
-        t.mesh.setMatrixAt(t.id, b._dummy.matrix);
-        t.mesh.instanceMatrix.needsUpdate = true;
-    }
+    _ensureSceneRegistered();
+    mcInteraction.tick(time);
 }
+function _findCubesByReaction(reactionId) { return mcInteraction.findCubesByDataId(reactionId); }
 
-// Find all cube instances matching a reactionId across all InstancedMeshes
-function _findCubesByReaction(reactionId) {
-    const results = [];
-    const container = MC.scene.allReactionsInstancesMeshes;
-    if (!container || !container.children) return results;
-    for (let c = 0; c < container.children.length; c++) {
-        const mesh = container.children[c];
-        if (!mesh.isInstancedMesh) continue;
-        const rxIds = mesh.userData.rxIdList || mesh.userData.reactionIds;
-        if (!rxIds) continue;
-        for (let i = 0; i < rxIds.length; i++) {
-            if (rxIds[i] === reactionId) results.push({ mesh, id: i });
-        }
-    }
-    return results;
-}
-// ─────────────────────────────────────────────────────────────────────────────
-
-// ── Hover tooltip ───────────────────────────────────────────────────────────
-const _tooltip = (() => {
-    const el = document.createElement('div');
-    el.id = 'mc-hover-tooltip';
-    Object.assign(el.style, {
-        position: 'fixed', display: 'none', pointerEvents: 'none',
-        background: 'rgba(0,0,20,0.92)', color: '#ddf', borderRadius: '4px',
-        padding: '6px 10px', fontSize: '12px', lineHeight: '1.4',
-        fontFamily: 'monospace', zIndex: '10000', maxWidth: '300px',
-        border: '1px solid rgba(100,120,255,0.3)', whiteSpace: 'nowrap'
-    });
-    document.body.appendChild(el);
-    let _lastKey = null;
-    return {
-        show(reactionId, pathwayName, sampleKey, mouseEvt) {
-            const key = `${reactionId}|${pathwayName}`;
-            if (key !== _lastKey) {
-                _lastKey = key;
-                el.innerHTML = `<b>${reactionId}</b>` + (pathwayName ? `<br><span style="color:#8af">${pathwayName}</span>` : '');
-            }
-            el.style.left = (mouseEvt?.clientX ?? 0) + 14 + 'px';
-            el.style.top = (mouseEvt?.clientY ?? 0) + 14 + 'px';
-            el.style.display = '';
-        },
-        hide() { el.style.display = 'none'; _lastKey = null; }
-    };
-})();
-
-// Track last mouse event for tooltip positioning
-let _lastMouseEvt = null;
+// Tooltip wrappers
+const _tooltip = {
+    show(reactionId, pathwayName, sampleKey, mouseEvt) {
+        mcInteraction.showTooltip(reactionId || '?', pathwayName || '', mouseEvt);
+    },
+    hide() { mcInteraction.hideTooltip(); }
+};
+let _lastMouseEvt = null; // kept for tooltip positioning in renderCube
 document.addEventListener('mousemove', e => { _lastMouseEvt = e; }, { passive: true });
-
-// Clear breathe + tooltip when pointer leaves the canvas
-document.addEventListener('pointerleave', (e) => {
-    if (e.target && (e.target.tagName === 'CANVAS' || e.target.id === 'sceneContainer')) {
-        _clearBreathe();
-        _tooltip.hide();
-        MC.hover._hoveredReaction = null;
-        if (MC.hover._lastRayUuid) {
-            MC.hover._lastRayUuid = null;
-        }
-    }
-}, true);
 // ─────────────────────────────────────────────────────────────────────────────
 
 export function renderCube() {
