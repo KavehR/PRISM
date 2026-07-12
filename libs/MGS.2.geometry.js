@@ -4836,13 +4836,14 @@ export function updateReactionsScale() {
 // ── Per-cube hover breathe (scale oscillation, no glow change) ──────────────
 const _breathe = {
     targets: [],          // [{ mesh, id, origMatrix: Matrix4 }]
-    AMPLITUDE: 0.12,      // ±12% scale
+    AMPLITUDE: 0.17,      // ±17% scale (40% bigger than original 12%)
     FREQ: 4.0,            // oscillations per second
     _dummy: new THREE.Object3D(),
     _mat: new THREE.Matrix4(),
     _pos: new THREE.Vector3(),
     _quat: new THREE.Quaternion(),
-    _scl: new THREE.Vector3()
+    _scl: new THREE.Vector3(),
+    _dimmed: false        // whether non-hovered cubes are dimmed
 };
 
 function _clearBreathe() {
@@ -4853,6 +4854,11 @@ function _clearBreathe() {
         t.mesh.instanceMatrix.needsUpdate = true;
     }
     b.targets.length = 0;
+    // Restore opacity on all cubes + lines
+    if (b._dimmed) {
+        _setSceneDim(false);
+        b._dimmed = false;
+    }
 }
 
 function _setBreatheTargets(targets) {
@@ -4864,6 +4870,47 @@ function _setBreatheTargets(targets) {
         const mat = new THREE.Matrix4();
         t.mesh.getMatrixAt(t.id, mat);
         b.targets.push({ mesh: t.mesh, id: t.id, origMatrix: mat });
+    }
+    // Dim non-hovered cubes and lines
+    if (b.targets.length) {
+        _setSceneDim(true, b.targets);
+        b._dimmed = true;
+    }
+}
+
+// Dim/restore all reaction cubes + lines except the hovered targets
+function _setSceneDim(dim, hoveredTargets) {
+    const container = MC.scene.allReactionsInstancesMeshes;
+    if (!container || !container.children) return;
+    const hoveredSet = new Set();
+    if (hoveredTargets) {
+        for (let i = 0; i < hoveredTargets.length; i++) {
+            hoveredSet.add(`${hoveredTargets[i].mesh.uuid}:${hoveredTargets[i].id}`);
+        }
+    }
+    // Dim/restore cubes
+    for (let c = 0; c < container.children.length; c++) {
+        const mesh = container.children[c];
+        if (!mesh.isInstancedMesh) continue;
+        const attr = mesh.geometry.getAttribute('instancedOpacity');
+        if (!attr) continue;
+        const count = attr.count;
+        for (let i = 0; i < count; i++) {
+            if (dim && hoveredSet.has(`${mesh.uuid}:${i}`)) {
+                attr.array[i] = 1.0; // keep hovered at full opacity
+            } else {
+                attr.array[i] = dim ? 0.5 : 1.0;
+            }
+        }
+        attr.needsUpdate = true;
+    }
+    // Dim/restore lines
+    const linesContainer = MC.scene.allReactionsLines;
+    if (linesContainer && linesContainer.children) {
+        for (let c = 0; c < linesContainer.children.length; c++) {
+            const line = linesContainer.children[c];
+            if (line.material) line.material.opacity = dim ? 0.035 : 0.07;
+        }
     }
 }
 
@@ -4919,8 +4966,7 @@ const _tooltip = (() => {
             const key = `${reactionId}|${pathwayName}`;
             if (key !== _lastKey) {
                 _lastKey = key;
-                el.innerHTML = `<b>${reactionId}</b><br><span style="color:#8af">${pathwayName}</span>`
-                    + (sampleKey ? `<br><span style="color:#aaa">${sampleKey}</span>` : '');
+                el.innerHTML = `<b>${reactionId}</b>` + (pathwayName ? `<br><span style="color:#8af">${pathwayName}</span>` : '');
             }
             el.style.left = (mouseEvt?.clientX ?? 0) + 14 + 'px';
             el.style.top = (mouseEvt?.clientY ?? 0) + 14 + 'px';
@@ -4933,6 +4979,18 @@ const _tooltip = (() => {
 // Track last mouse event for tooltip positioning
 let _lastMouseEvt = null;
 document.addEventListener('mousemove', e => { _lastMouseEvt = e; }, { passive: true });
+
+// Clear breathe + tooltip when pointer leaves the canvas
+document.addEventListener('pointerleave', (e) => {
+    if (e.target && (e.target.tagName === 'CANVAS' || e.target.id === 'sceneContainer')) {
+        _clearBreathe();
+        _tooltip.hide();
+        MC.hover._hoveredReaction = null;
+        if (MC.hover._lastRayUuid) {
+            MC.hover._lastRayUuid = null;
+        }
+    }
+}, true);
 // ─────────────────────────────────────────────────────────────────────────────
 
 export function renderCube() {
