@@ -4131,9 +4131,8 @@ export function selectElement(uuid, type, isHighlight = null, isSelect) {
                     }
 
                     if (remaining === 0) {
-                        // === MODIFIED: Clear exclusions for this pathway's reactions ===
+                        // Clear exclusions for this pathway's reactions
                         if (MC.selection._selectionExclusions && typeof MC.selection._selectionExclusions.forEach === 'function') {
-                            // Build the set of reactionIDs that belong to this pathway
                             const pathwayReactionIDs = new Set();
                             const pathwayName = MC.data.pathwayModels?.find(m => m.id === pathwayUUID)?.name;
                             if (pathwayName && MC.data.pathwayToReactionsMap && MC.data.pathwayToReactionsMap[pathwayName]) {
@@ -4141,16 +4140,12 @@ export function selectElement(uuid, type, isHighlight = null, isSelect) {
                                     pathwayReactionIDs.add(rid);
                                 }
                             }
-
-                            // Collect entries to remove to avoid mutating the Set during iteration
                             const toDelete = [];
                             MC.selection._selectionExclusions.forEach((val) => {
                                 if (typeof val === 'string') {
                                     if (val.includes('|')) {
-                                        // Fully-qualified stored value: `${pathway}|${sample}|${rx}`
                                         if (val.startsWith(pathwayUUID + '|')) toDelete.push(val);
                                     } else {
-                                        // Bare reactionID stored; remove if it belongs to this pathway
                                         if (pathwayReactionIDs.has(val)) toDelete.push(val);
                                     }
                                 }
@@ -4158,8 +4153,12 @@ export function selectElement(uuid, type, isHighlight = null, isSelect) {
                             toDelete.forEach(v => MC.selection._selectionExclusions.delete(v));
                         }
 
-                        // Unselect the parent pathway and stop here to avoid double accordion animations
-                        selectElement(pathwayUUID, "pathway", false, false);
+                        // Also remove pathway from selection if it was there
+                        if (MC.selection._removeSelection) MC.selection._removeSelection('pathway', pathwayUUID, null);
+
+                        // Close accordion directly (don't route through selectElement
+                        // which short-circuits if pathway wasn't explicitly selected)
+                        animateAccordion(pathwayUUID, false, 500, false, null);
                         return;
                     }
                 }
@@ -4834,49 +4833,71 @@ export function updateReactionsScale() {
 
 
 
-// ── Per-cube hover highlight (glow boost + scale pulse) ─────────────────────
-const _cubeHL = {
-    mesh: null, id: -1,
-    origGlow: 0, origLen: 0, origMatrix: new THREE.Matrix4(),
-    GLOW: 2.8, LEN: 1.2, SCALE: 1.18,
-    _dummy: new THREE.Object3D()
+// ── Per-cube hover breathe (scale oscillation, no glow change) ──────────────
+const _breathe = {
+    targets: [],          // [{ mesh, id, origMatrix: Matrix4 }]
+    AMPLITUDE: 0.12,      // ±12% scale
+    FREQ: 4.0,            // oscillations per second
+    _dummy: new THREE.Object3D(),
+    _mat: new THREE.Matrix4(),
+    _pos: new THREE.Vector3(),
+    _quat: new THREE.Quaternion(),
+    _scl: new THREE.Vector3()
 };
 
-function _restoreCubeHL() {
-    const h = _cubeHL;
-    if (!h.mesh || h.id < 0) return;
-    const g = h.mesh.geometry;
-    const glowAttr = g.getAttribute('instancedGlowIntensity');
-    const lenAttr  = g.getAttribute('instancedGlowLength');
-    if (glowAttr) { glowAttr.array[h.id] = h.origGlow; glowAttr.needsUpdate = true; }
-    if (lenAttr)  { lenAttr.array[h.id]  = h.origLen;  lenAttr.needsUpdate  = true; }
-    h.mesh.setMatrixAt(h.id, h.origMatrix);
-    h.mesh.instanceMatrix.needsUpdate = true;
-    h.mesh = null; h.id = -1;
+function _clearBreathe() {
+    const b = _breathe;
+    for (let i = 0; i < b.targets.length; i++) {
+        const t = b.targets[i];
+        t.mesh.setMatrixAt(t.id, t.origMatrix);
+        t.mesh.instanceMatrix.needsUpdate = true;
+    }
+    b.targets.length = 0;
 }
 
-function _applyCubeHL(mesh, instanceId) {
-    const h = _cubeHL;
-    const g = mesh.geometry;
-    const glowAttr = g.getAttribute('instancedGlowIntensity');
-    const lenAttr  = g.getAttribute('instancedGlowLength');
-    if (!glowAttr || !lenAttr) return;
-    // save originals
-    h.mesh = mesh; h.id = instanceId;
-    h.origGlow = glowAttr.array[instanceId];
-    h.origLen  = lenAttr.array[instanceId];
-    mesh.getMatrixAt(instanceId, h.origMatrix);
-    // boost glow
-    glowAttr.array[instanceId] = h.GLOW;  glowAttr.needsUpdate = true;
-    lenAttr.array[instanceId]  = h.LEN;   lenAttr.needsUpdate  = true;
-    // scale up
-    const d = h._dummy;
-    d.matrix.copy(h.origMatrix);
-    d.matrix.decompose(d.position, d.quaternion, d.scale);
-    d.scale.multiplyScalar(h.SCALE);
-    d.updateMatrix();
-    mesh.setMatrixAt(instanceId, d.matrix);
-    mesh.instanceMatrix.needsUpdate = true;
+function _setBreatheTargets(targets) {
+    // targets: [{ mesh, id }]
+    _clearBreathe();
+    const b = _breathe;
+    for (let i = 0; i < targets.length; i++) {
+        const t = targets[i];
+        const mat = new THREE.Matrix4();
+        t.mesh.getMatrixAt(t.id, mat);
+        b.targets.push({ mesh: t.mesh, id: t.id, origMatrix: mat });
+    }
+}
+
+function _tickBreathe(time) {
+    const b = _breathe;
+    if (!b.targets.length) return;
+    const s = 1.0 + b.AMPLITUDE * Math.sin(time * b.FREQ * Math.PI * 2);
+    for (let i = 0; i < b.targets.length; i++) {
+        const t = b.targets[i];
+        t.origMatrix.decompose(b._pos, b._quat, b._scl);
+        b._dummy.position.copy(b._pos);
+        b._dummy.quaternion.copy(b._quat);
+        b._dummy.scale.set(b._scl.x * s, b._scl.y * s, b._scl.z * s);
+        b._dummy.updateMatrix();
+        t.mesh.setMatrixAt(t.id, b._dummy.matrix);
+        t.mesh.instanceMatrix.needsUpdate = true;
+    }
+}
+
+// Find all cube instances matching a reactionId across all InstancedMeshes
+function _findCubesByReaction(reactionId) {
+    const results = [];
+    const container = MC.scene.allReactionsInstancesMeshes;
+    if (!container || !container.children) return results;
+    for (let c = 0; c < container.children.length; c++) {
+        const mesh = container.children[c];
+        if (!mesh.isInstancedMesh) continue;
+        const rxIds = mesh.userData.rxIdList || mesh.userData.reactionIds;
+        if (!rxIds) continue;
+        for (let i = 0; i < rxIds.length; i++) {
+            if (rxIds[i] === reactionId) results.push({ mesh, id: i });
+        }
+    }
+    return results;
 }
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -4916,6 +4937,9 @@ document.addEventListener('mousemove', e => { _lastMouseEvt = e; }, { passive: t
 
 export function renderCube() {
     requestAnimationFrame(renderCube);
+
+    // Breathe animation (per-frame scale oscillation on hovered cubes)
+    _tickBreathe(performance.now() / 1000);
 
     // Always use the currently active camera if you sometimes swap it
     const _cam = (window.activeCamera && window.activeCamera.isCamera) ? window.activeCamera : camera;
@@ -5009,10 +5033,9 @@ export function renderCube() {
                 };
                 hitFound = true;
 
-                // Per-cube hover glow — only change when target changes
-                if (_cubeHL.mesh !== obj || _cubeHL.id !== instanceId) {
-                    _restoreCubeHL();
-                    _applyCubeHL(obj, instanceId);
+                // Breathe the hovered cube — only change target when it changes
+                if (!_breathe.targets.length || _breathe.targets[0].mesh !== obj || _breathe.targets[0].id !== instanceId) {
+                    _setBreatheTargets([{ mesh: obj, id: instanceId }]);
                 }
 
                 let compositeKey = null;
@@ -5036,12 +5059,17 @@ export function renderCube() {
                 }
 
             } else if (obj.isLineSegments) {
-                _restoreCubeHL(); // hovering a line, not a cube
                 const segmentIndex = Math.floor((finalHit.index ?? 0) / 2);
                 const rxIds = obj.userData.rxIdList;
                 const reactionId = rxIds ? rxIds[segmentIndex] : undefined;
 
                 if (reactionId) {
+                    // Breathe ALL cubes sharing this reaction across all samples
+                    const allCubes = _findCubesByReaction(reactionId);
+                    if (allCubes.length && (!_breathe.targets.length || _breathe.targets[0].id !== allCubes[0].id || _breathe.targets.length !== allCubes.length)) {
+                        _setBreatheTargets(allCubes);
+                    }
+
                     MC.hover._hoveredReaction = {
                         reactionId,
                         segmentIndex,
@@ -5095,7 +5123,7 @@ export function renderCube() {
 
     if (!hitFound) {
         _tooltip.hide();
-        _restoreCubeHL();
+        _clearBreathe();
         MC.hover._hoveredReaction = null;
 
         if (MC.hover._lastRayUuid && typeof highlightElement === 'function') {
