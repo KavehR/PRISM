@@ -69,62 +69,18 @@ function _isPathwayOpenBySelection(pathwayUUID) {
 function _closePreviousHoverIfAny() {
     const h = MC.hover._hoverCtx;
     if (!h || !h.pathwayUUID) return;
-
-    // If selection requires this pathway to remain open, re-assert "open" instead of closing it.
-    let shouldStayOpen = false;
-    try {
-        shouldStayOpen = _isPathwayOpenBySelection(h.pathwayUUID);
-
-        // Extra guard: if the hovered item was a reaction AND that reaction is selected, keep open.
-        if (!shouldStayOpen && h.type === 'reaction' && h.reactionId) {
-            try {
-                if (typeof MC.selection._isReactionSelected === 'function') {
-                    shouldStayOpen = !!MC.selection._isReactionSelected(h.pathwayUUID, h.reactionId);
-                }
-            } catch (e) {
-                // ignore
-            }
-        }
-    } catch (e) {
-        console.warn('[hover] selection check failed:', e);
-    }
-
-    try {
-        // Re-assert the correct visual state for that pathway:
-        // - if selected (or has selected reactions) => isOpening = true
-        // - otherwise => close hover-only visuals (isOpening = false)
-        animateAccordion(
-            h.pathwayUUID,
-            /* isOpening */ !!shouldStayOpen,
-            /* duration  */ 0,
-            /* isSelect  */ false,
-            /* hoveredReactionId */ null
-        );
-    } catch (e) {
-        console.warn('[hover] Failed to reconcile previous hover:', e);
-    }
-
-    // Clear hover state
+    // Clear hover state only — no accordion on hover
     MC.hover._hoverCtx.type = null;
     MC.hover._hoverCtx.pathwayUUID = null;
     MC.hover._hoverCtx.reactionId = null;
 }
 
 
-// Open hover visuals for a new hovered item (records the hover context first).
+// Record hover context (no accordion — accordion only on select).
 function _openNewHover(type, pathwayUUID, reactionId) {
-    // Record hover state BEFORE applying visuals so subsequent calls can close it.
     MC.hover._hoverCtx.type = type || null;
     MC.hover._hoverCtx.pathwayUUID = pathwayUUID || null;
     MC.hover._hoverCtx.reactionId = reactionId || null;
-
-    try {
-        // We "open" hover on that pathway.
-        // Passing hoveredReactionId lets your animateAccordion keep/open the proper rings/labels.
-        animateAccordion(pathwayUUID, /*isOpening*/ true, /*duration*/ 0, /*isSelect*/ false, /*hoveredReactionId*/ reactionId || null);
-    } catch (e) {
-        console.warn('[hover] Failed to open new hover:', e);
-    }
 }
 
 
@@ -4030,22 +3986,8 @@ export function highlightElement(uuid, type, isHighlight) {
 
 
 
-        if (type === "pathway") {
-            // When a pathway is hovered, pass null for the reaction ID
-            animateAccordion(uuid, isHighlight, 500, null, null);
-        }
-        // NEW LOGIC for handling reaction hovers
-        if (type === "reaction") {
-            // The reaction's uuid is a composite key: `${pathway_model.id}|${sampleKey}|${rx}`
-            const parts = uuid.split('|');
-            if (parts.length === 3) {
-                const pathwayUUID = parts[0];
-                const reactionID = parts[2];
-
-                // Trigger the animation for the parent pathway, but also pass the specific reaction ID
-                animateAccordion(pathwayUUID, isHighlight, 500, null, reactionID);
-            }
-        }
+        // Accordion disabled on hover — only fires on select (click).
+        // Hover provides visual glow + tooltip only.
     }
 
     finally { if (window.__PROF && window.__PROF.mark) window.__PROF.mark('highlightElement', performance.now() - __prof_t0_h); }
@@ -4938,6 +4880,40 @@ function _applyCubeHL(mesh, instanceId) {
 }
 // ─────────────────────────────────────────────────────────────────────────────
 
+// ── Hover tooltip ───────────────────────────────────────────────────────────
+const _tooltip = (() => {
+    const el = document.createElement('div');
+    el.id = 'mc-hover-tooltip';
+    Object.assign(el.style, {
+        position: 'fixed', display: 'none', pointerEvents: 'none',
+        background: 'rgba(0,0,20,0.92)', color: '#ddf', borderRadius: '4px',
+        padding: '6px 10px', fontSize: '12px', lineHeight: '1.4',
+        fontFamily: 'monospace', zIndex: '10000', maxWidth: '300px',
+        border: '1px solid rgba(100,120,255,0.3)', whiteSpace: 'nowrap'
+    });
+    document.body.appendChild(el);
+    let _lastKey = null;
+    return {
+        show(reactionId, pathwayName, sampleKey, mouseEvt) {
+            const key = `${reactionId}|${pathwayName}`;
+            if (key !== _lastKey) {
+                _lastKey = key;
+                el.innerHTML = `<b>${reactionId}</b><br><span style="color:#8af">${pathwayName}</span>`
+                    + (sampleKey ? `<br><span style="color:#aaa">${sampleKey}</span>` : '');
+            }
+            el.style.left = (mouseEvt?.clientX ?? 0) + 14 + 'px';
+            el.style.top = (mouseEvt?.clientY ?? 0) + 14 + 'px';
+            el.style.display = '';
+        },
+        hide() { el.style.display = 'none'; _lastKey = null; }
+    };
+})();
+
+// Track last mouse event for tooltip positioning
+let _lastMouseEvt = null;
+document.addEventListener('mousemove', e => { _lastMouseEvt = e; }, { passive: true });
+// ─────────────────────────────────────────────────────────────────────────────
+
 export function renderCube() {
     requestAnimationFrame(renderCube);
 
@@ -5099,7 +5075,26 @@ export function renderCube() {
         }
     }
 
+    // Tooltip: show on hit, hide on miss
+    if (hitFound && MC.hover._hoveredReaction) {
+        const hr = MC.hover._hoveredReaction;
+        let pName = '';
+        if (hr.basePosition && Array.isArray(MC.data.pathwayModels)) {
+            const pIdx = Math.round(hr.basePosition.y);
+            const pm = MC.data.pathwayModels[pIdx];
+            if (pm) pName = pm.name;
+        } else if (MC.hover._lastRayUuid) {
+            const pts = MC.hover._lastRayUuid.split('|');
+            if (pts.length >= 1) {
+                const pm = MC.data.pathwayModels?.find(m => m.id === pts[0]);
+                if (pm) pName = pm.name;
+            }
+        }
+        _tooltip.show(hr.reactionId || '?', pName, hr.sampleKey, _lastMouseEvt);
+    }
+
     if (!hitFound) {
+        _tooltip.hide();
         _restoreCubeHL();
         MC.hover._hoveredReaction = null;
 
