@@ -29,6 +29,7 @@ const ALLOWED_HOSTS = [
     'my.cmems-du.eu',
     'nrt.cmems-du.eu',
     'earthquake.usgs.gov',
+    'rest.kegg.jp',
 ];
 
 const TIMEOUT_SECONDS    = 60;

@@ -160,7 +160,13 @@ class McInteraction {
             if (scene.lines && scene.lines.children) {
                 for (let c = 0; c < scene.lines.children.length; c++) {
                     const line = scene.lines.children[c];
-                    if (line.material) line.material.opacity = dim ? 0.035 : 0.07;
+                    if (line.material) {
+                        if (line.material._origOpacity === undefined)
+                            line.material._origOpacity = line.material.opacity;
+                        line.material.opacity = dim
+                            ? line.material._origOpacity * 0.5
+                            : line.material._origOpacity;
+                    }
                 }
             }
         }

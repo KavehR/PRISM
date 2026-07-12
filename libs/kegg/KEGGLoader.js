@@ -1,14 +1,20 @@
 /**
  * KEGGLoader — Fetches and parses KEGG metabolic pathway data into a graph.
  *
- * Usage:
- *   const loader = new KEGGLoader('map01100');
- *   const graph = await loader.load(); // { nodes, edges, subPathways, meta }
+ * Single fetch: /get/{mapId}/conf contains the complete graph topology:
+ *   - filled_circ → compound nodes (x, y, id, name)
+ *   - line         → reaction edges (coordinate path, reaction IDs, enzyme names)
+ *   - rect         → sub-pathway regions (bounding box, pathway ID, name)
  *
- * Caches in localStorage to avoid repeated API calls.
+ * Z-axis assignment: compounds inside a rect inherit that sub-pathway's Z layer.
+ *
+ * Usage:
+ *   const graph = await new KEGGLoader('map01100').load();
+ *   // { nodes, edges, subPathways, meta }
  */
 
-const KEGG_REST = 'https://rest.kegg.jp';
+// Route through local CORS proxy to avoid browser CORS blocks
+const KEGG_REST = '/prism/api/cors-proxy.php/rest.kegg.jp';
 const CACHE_PREFIX = 'kegg_cache_';
 const CACHE_TTL = 7 * 24 * 60 * 60 * 1000; // 7 days
 
@@ -19,37 +25,27 @@ export class KEGGLoader {
     }
 
     async load() {
-        // Try cache first
         const cached = this._readCache();
-        if (cached) {
-            this._graph = cached;
-            return cached;
-        }
+        if (cached) { this._graph = cached; return cached; }
 
-        // Fetch all data in parallel where possible
-        const [confText, reactionIds, compoundSubPaths] = await Promise.all([
-            this._fetch(`/get/${this.mapId}/conf`),
-            this._fetchReactionIds(),
-            this._fetchCompoundSubPathways()
-        ]);
+        const confText = await this._fetch(`/get/${this.mapId}/conf`);
+        if (!confText) return null;
 
-        // 1. Parse compound nodes from conf file
-        const nodes = this._parseConf(confText);
+        // Parse everything from the single conf file
+        const nodes = this._parseNodes(confText);
+        const rects = this._parseRects(confText);
+        const edges = this._parseEdges(confText, nodes);
+        this._assignZ(nodes, rects);
 
-        // 2. Fetch reaction equations (batched)
-        const edges = await this._fetchReactionEquations(reactionIds, nodes);
-
-        // 3. Assign Z-axis from sub-pathway membership
-        this._assignZFromSubPathways(nodes, compoundSubPaths);
-
-        // 4. Build final graph
         this._graph = {
             mapId: this.mapId,
-            nodes,       // Map<compoundId, { id, name, x, y, z, subPathways: string[] }>
-            edges,       // [{ reactionId, substrates: string[], products: string[], enzyme }]
+            nodes,        // Map<compoundId, { id, name, x, y, z, subPathway }>
+            edges,        // [{ reactionId, from, to, name }]
+            subPathways: rects, // [{ id, name, x1, y1, x2, y2 }]
             meta: {
                 nodeCount: nodes.size,
                 edgeCount: edges.length,
+                rectCount: rects.length,
                 fetchedAt: Date.now()
             }
         };
@@ -60,161 +56,103 @@ export class KEGGLoader {
 
     get graph() { return this._graph; }
 
-    // ── Conf file parser ──────────────────────────────────────────────────
-    _parseConf(text) {
+    // ── Compound nodes (filled_circ) ──────────────────────────────────────
+    _parseNodes(text) {
         const nodes = new Map();
-        if (!text) return nodes;
-
-        // Format: filled_circ (X,Y) R /dbget-bin/www_bget?ID ID (Name)
         const re = /filled_circ\s+\((\d+),(\d+)\)\s+\d+\s+\S+\s+(C\d{5}|G\d{5})\s*(?:\((.+?)\))?/g;
         let m;
         while ((m = re.exec(text)) !== null) {
             const id = m[3];
-            const name = m[4] || id;
-            const x = parseInt(m[1], 10);
-            const y = parseInt(m[2], 10);
             if (!nodes.has(id)) {
-                nodes.set(id, { id, name, x, y, z: 0, subPathways: [] });
+                nodes.set(id, {
+                    id, name: m[4] || id,
+                    x: parseInt(m[1], 10),
+                    y: parseInt(m[2], 10),
+                    z: 0, subPathway: null
+                });
             }
         }
         return nodes;
     }
 
-    // ── Fetch reaction IDs for this map ───────────────────────────────────
-    async _fetchReactionIds() {
-        const text = await this._fetch(`/link/reaction/${this.mapId}`);
-        if (!text) return [];
-        const ids = [];
-        for (const line of text.split('\n')) {
-            const parts = line.split('\t');
-            if (parts.length >= 2 && parts[1].startsWith('rn:')) {
-                ids.push(parts[1].replace('rn:', ''));
-            }
+    // ── Sub-pathway regions (rect) ────────────────────────────────────────
+    _parseRects(text) {
+        const rects = [];
+        const re = /rect\s+\((\d+),(\d+)\)\s+\((\d+),(\d+)\)\s+\S+\s+(map\d{5}):\s*(.+)/g;
+        let m;
+        while ((m = re.exec(text)) !== null) {
+            rects.push({
+                id: m[5], name: m[6].trim(),
+                x1: parseInt(m[1], 10), y1: parseInt(m[2], 10),
+                x2: parseInt(m[3], 10), y2: parseInt(m[4], 10)
+            });
         }
-        return ids;
+        return rects;
     }
 
-    // ── Fetch reaction equations in batches ────────────────────────────────
-    async _fetchReactionEquations(reactionIds, nodes) {
+    // ── Reaction edges (line) ─────────────────────────────────────────────
+    _parseEdges(text, nodes) {
         const edges = [];
-        const BATCH = 10; // KEGG allows multi-get with + separator
+        // Build spatial index for fast nearest-node lookup
+        const nodeArr = [...nodes.values()];
 
-        for (let i = 0; i < reactionIds.length; i += BATCH) {
-            const batch = reactionIds.slice(i, i + BATCH);
-            const text = await this._fetch(`/get/${batch.join('+')}`);
-            if (!text) continue;
+        for (const raw of text.split('\n')) {
+            if (!raw.startsWith('line ')) continue;
 
-            // Parse multi-entry response
-            const entries = text.split('///');
-            for (const entry of entries) {
-                const edge = this._parseReactionEntry(entry.trim(), nodes);
-                if (edge) edges.push(edge);
-            }
+            // Extract coordinate list: line (x1,y1,x2,y2,...) thickness URL label
+            const coordMatch = raw.match(/^line\s+\(([^)]+)\)/);
+            if (!coordMatch) continue;
+            const coords = coordMatch[1].split(',').map(Number);
+            if (coords.length < 4) continue;
 
-            // Polite delay between batches
-            if (i + BATCH < reactionIds.length) {
-                await new Promise(r => setTimeout(r, 100));
-            }
+            // First and last (x,y) pair
+            const x0 = coords[0], y0 = coords[1];
+            const x1 = coords[coords.length - 2], y1 = coords[coords.length - 1];
+
+            // Find nearest compound to each endpoint
+            const from = _nearest(nodeArr, x0, y0, 30);
+            const to = _nearest(nodeArr, x1, y1, 30);
+            if (!from || !to || from.id === to.id) continue;
+
+            // Extract reaction ID(s) from URL
+            const urlMatch = raw.match(/www_bget\?([^\s]+)/);
+            const label = urlMatch ? urlMatch[1] : '';
+            const rxMatch = label.match(/R\d{5}/);
+            const reactionId = rxMatch ? rxMatch[0] : null;
+
+            // Extract enzyme/name from the label portion after the tab
+            const parts = raw.split('\t');
+            const name = parts.length >= 3 ? parts[2].trim() : reactionId;
+
+            edges.push({ reactionId, from: from.id, to: to.id, name });
         }
         return edges;
     }
 
-    _parseReactionEntry(text, nodes) {
-        if (!text) return null;
+    // ── Z-axis from nearest sub-pathway rect ────────────────────────────
+    _assignZ(nodes, rects) {
+        if (!rects.length) return;
+        rects.sort((a, b) => a.id.localeCompare(b.id));
 
-        let reactionId = null, equation = null, enzyme = null, name = null;
-        for (const line of text.split('\n')) {
-            if (line.startsWith('ENTRY')) {
-                const m = line.match(/ENTRY\s+(R\d{5})/);
-                if (m) reactionId = m[1];
-            } else if (line.startsWith('NAME')) {
-                name = line.replace('NAME', '').trim();
-            } else if (line.startsWith('EQUATION')) {
-                equation = line.replace('EQUATION', '').trim();
-            } else if (line.startsWith('ENZYME')) {
-                enzyme = line.replace('ENZYME', '').trim();
+        // Precompute rect centers
+        const centers = rects.map(r => ({
+            cx: (r.x1 + r.x2) / 2, cy: (r.y1 + r.y2) / 2
+        }));
+
+        for (const [, node] of nodes) {
+            let bestI = 0, bestD = Infinity;
+            for (let i = 0; i < centers.length; i++) {
+                const dx = node.x - centers[i].cx;
+                const dy = node.y - centers[i].cy;
+                const d = dx * dx + dy * dy;
+                if (d < bestD) { bestD = d; bestI = i; }
             }
-        }
-
-        if (!reactionId || !equation) return null;
-
-        // Parse equation: "C01083 + C00001 <=> 2 C00031"
-        const [lhs, rhs] = equation.split('<=>').map(s => s?.trim());
-        if (!lhs || !rhs) return null;
-
-        const parseCompounds = (side) => {
-            const compounds = [];
-            const re = /(C\d{5})/g;
-            let m;
-            while ((m = re.exec(side)) !== null) {
-                if (nodes.has(m[1])) compounds.push(m[1]);
-            }
-            return compounds;
-        };
-
-        const substrates = parseCompounds(lhs);
-        const products = parseCompounds(rhs);
-
-        // Only include edges where at least one substrate AND one product exist in our node set
-        if (!substrates.length || !products.length) return null;
-
-        return { reactionId, name, substrates, products, enzyme };
-    }
-
-    // ── Sub-pathway membership (for Z-axis assignment) ────────────────────
-    async _fetchCompoundSubPathways() {
-        // Get all pathways this map's compounds belong to (excluding the overview map itself)
-        // We use the link/pathway endpoint for the specific compounds
-        const text = await this._fetch(`/link/pathway/compound`);
-        if (!text) return new Map();
-
-        // Build compound → sub-pathways map
-        const map = new Map(); // compoundId → Set<pathwayId>
-        for (const line of text.split('\n')) {
-            const parts = line.split('\t');
-            if (parts.length < 2) continue;
-            const cpd = parts[0].replace('cpd:', '');
-            const path = parts[1].replace('path:', '');
-            // Skip the overview maps themselves
-            if (path === this.mapId || path === 'map01100' || path === 'map01110' || path === 'map01120') continue;
-            if (!cpd.startsWith('C')) continue;
-
-            if (!map.has(cpd)) map.set(cpd, new Set());
-            map.get(cpd).add(path);
-        }
-        return map;
-    }
-
-    // ── Z-axis assignment based on sub-pathway clustering ─────────────────
-    _assignZFromSubPathways(nodes, compoundSubPaths) {
-        // Collect all unique sub-pathways referenced by our nodes
-        const subPathSet = new Set();
-        for (const [cpdId, paths] of compoundSubPaths) {
-            if (nodes.has(cpdId)) {
-                for (const p of paths) subPathSet.add(p);
-            }
-        }
-
-        // Assign Z index per sub-pathway (sorted for determinism)
-        const subPathList = [...subPathSet].sort();
-        const zStep = 100; // spacing between Z layers
-        const pathToZ = new Map();
-        for (let i = 0; i < subPathList.length; i++) {
-            pathToZ.set(subPathList[i], i * zStep);
-        }
-
-        // Assign Z to each node based on its PRIMARY sub-pathway (first one found)
-        for (const [cpdId, node] of nodes) {
-            const paths = compoundSubPaths.get(cpdId);
-            if (paths && paths.size > 0) {
-                const primaryPath = [...paths].sort()[0];
-                node.z = pathToZ.get(primaryPath) || 0;
-                node.subPathways = [...paths];
-            }
+            node.z = bestI;
+            node.subPathway = rects[bestI].id;
         }
     }
 
-    // ── Fetch helper with error handling ──────────────────────────────────
+    // ── Fetch ─────────────────────────────────────────────────────────────
     async _fetch(endpoint) {
         try {
             const resp = await fetch(`${KEGG_REST}${endpoint}`);
@@ -238,40 +176,39 @@ export class KEGGLoader {
                 localStorage.removeItem(this._cacheKey());
                 return null;
             }
-            // Restore Map from serialized form
             data.nodes = new Map(data._nodeEntries);
             delete data._nodeEntries;
+            if (!data.nodes.size) {
+                localStorage.removeItem(this._cacheKey());
+                return null;
+            }
             return data;
         } catch { return null; }
     }
 
     _writeCache(graph) {
+        if (!graph.nodes.size) return;
         try {
-            const serializable = {
+            localStorage.setItem(this._cacheKey(), JSON.stringify({
                 ...graph,
                 _nodeEntries: [...graph.nodes.entries()],
                 nodes: undefined
-            };
-            localStorage.setItem(this._cacheKey(), JSON.stringify(serializable));
+            }));
         } catch (e) {
             console.warn('[KEGGLoader] cache write failed:', e.message);
         }
     }
+}
 
-    // ── Utility: get adjacency list ───────────────────────────────────────
-    getAdjacency() {
-        if (!this._graph) return new Map();
-        const adj = new Map(); // compoundId → Set<compoundId>
-        for (const edge of this._graph.edges) {
-            for (const s of edge.substrates) {
-                if (!adj.has(s)) adj.set(s, new Set());
-                for (const p of edge.products) adj.get(s).add(p);
-            }
-            for (const p of edge.products) {
-                if (!adj.has(p)) adj.set(p, new Set());
-                for (const s of edge.substrates) adj.get(p).add(s);
-            }
-        }
-        return adj;
+// ── Helpers ────────────────────────────────────────────────────────────────────
+
+function _nearest(nodes, x, y, maxDist) {
+    let best = null, bestD = maxDist * maxDist;
+    for (let i = 0; i < nodes.length; i++) {
+        const n = nodes[i];
+        const dx = n.x - x, dy = n.y - y;
+        const d = dx * dx + dy * dy;
+        if (d < bestD) { bestD = d; best = n; }
     }
+    return best;
 }

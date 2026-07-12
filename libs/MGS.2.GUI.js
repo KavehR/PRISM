@@ -4,6 +4,8 @@ import * as updateRender from './MGS.2.geometry.js';
 import * as bioModels from './MGS.2.js';
 import * as UI from './ui.js';
 import { MC } from './MGS.2.state.js';
+import { KEGGLoader } from './kegg/KEGGLoader.js';
+import { KEGGRenderer } from './kegg/KEGGRenderer.js';
 //----------------------------------------------------------------------------------------- GUI functions
 export let fileGUIParameters, settingsGUIParameters;
 let settingsGUI;
@@ -1416,7 +1418,8 @@ function onB(val) {
 // ────────────────────────────────────────────────────────────────────────────────
 // Example loader (menu UI created in createMenuBar)
 const MC_EXAMPLES = [
-    { label: 'Korean vs Western diet', url: 'https://prism.ciesm.org/metacube/data/LastKoreanWestern.mgp' }
+    { label: 'Korean vs Western diet', url: 'https://prism.ciesm.org/metacube/data/LastKoreanWestern.mgp' },
+    { label: 'KEGG Metabolic Map', type: 'kegg', mapId: 'map01100' }
 ];
 
 async function _loadExampleFromURL(url, label) {
@@ -1702,6 +1705,44 @@ async function _loadExampleFromURL(url, label) {
             }
 }
 
+async function _loadKEGGExample(mapId, label) {
+    try {
+        console.info('[Examples] Loading KEGG:', label);
+
+        const loader = new KEGGLoader(mapId);
+        const graph = await loader.load();
+
+        if (!graph || !graph.nodes.size) {
+            console.warn('[KEGGExample] No data loaded');
+            return;
+        }
+
+        console.info(`[KEGGExample] ${graph.nodes.size} compounds, ${graph.edges.length} reactions`);
+
+        // Dispose previous KEGG scene
+        if (MC.scene.keggRenderer) MC.scene.keggRenderer.dispose();
+
+        const keggRenderer = new KEGGRenderer();
+        MC.scene.keggRenderer = keggRenderer;
+
+        const center = keggRenderer.build(graph, updateRender.mainScene);
+        MC.scene.keggCubes = keggRenderer.cubesGroup;
+        MC.scene.keggPipes = keggRenderer.pipesGroup;
+
+        // Frame camera on the KEGG scene
+        if (center) {
+            updateRender.orbitControls.target.copy(center);
+            updateRender.camera.position.set(
+                center.x - 80, center.y + 60, center.z + 80);
+            updateRender.orbitControls.update();
+        }
+
+        console.info('[KEGGExample] Scene built successfully');
+    } catch (err) {
+        console.error('[KEGGExample] Load failed:', err);
+    }
+}
+
 // Window action handlers (menu UI created in createMenuBar)
 const _windowActions = {
     sceneGraph() {
@@ -1752,9 +1793,8 @@ const MC_MENUS = {
         label: 'Examples',
         items: MC_EXAMPLES.map((ex, i) => ({
             id: `mc-example-${i}`,
-            label: ex.label,
             action: 'mc:example:load',
-            url: ex.url
+            ...ex
         }))
     },
     windows: {
@@ -1787,8 +1827,12 @@ export function createMenuBar() {
     };
 
     menuBar.on('action', ({ action, item }) => {
-        if (action === 'mc:example:load' && item?.url) {
-            _loadExampleFromURL(item.url, item.label);
+        if (action === 'mc:example:load') {
+            if (item?.type === 'kegg') {
+                _loadKEGGExample(item.mapId, item.label);
+            } else if (item?.url) {
+                _loadExampleFromURL(item.url, item.label);
+            }
             return;
         }
         const handler = actionMap[action];

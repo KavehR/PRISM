@@ -4900,6 +4900,8 @@ export function renderCube() {
     if (MC.scene.reactionsGroup && MC.scene.reactionsGroup.children) {
         targets.push(...MC.scene.reactionsGroup.children);
     }
+    // KEGG scene (cubes only — pipes use LineSegments2 which has different raycast)
+    if (MC.scene.keggCubes?.children) targets.push(...MC.scene.keggCubes.children);
     // Fallback: traverse the main scene for InstancedMesh that carry our metadata
     if (window.scene && targets.length === 0) {
         window.scene.traverse(obj => {
@@ -4971,7 +4973,7 @@ export function renderCube() {
                 hitFound = true;
 
                 // Breathe the hovered cube — only change target when it changes
-                if (!_breathe.targets.length || _breathe.targets[0].mesh !== obj || _breathe.targets[0].id !== instanceId) {
+                if (!mcInteraction._targets.length || mcInteraction._targets[0].mesh !== obj || mcInteraction._targets[0].id !== instanceId) {
                     _setBreatheTargets([{ mesh: obj, id: instanceId }]);
                 }
 
@@ -5002,8 +5004,20 @@ export function renderCube() {
 
                 if (reactionId) {
                     // Breathe ALL cubes sharing this reaction across all samples
-                    const allCubes = _findCubesByReaction(reactionId);
-                    if (allCubes.length && (!_breathe.targets.length || _breathe.targets[0].id !== allCubes[0].id || _breathe.targets.length !== allCubes.length)) {
+                    let allCubes;
+                    if (obj.userData.keggEdges) {
+                        // KEGG pipe: look up connected compound cubes
+                        allCubes = [];
+                        const edge = obj.userData.keggEdges[reactionId];
+                        if (edge) {
+                            for (const cId of edge.substrates.concat(edge.products)) {
+                                allCubes.push(...mcInteraction.findCubesByDataId(cId));
+                            }
+                        }
+                    } else {
+                        allCubes = _findCubesByReaction(reactionId);
+                    }
+                    if (allCubes.length && (!mcInteraction._targets.length || mcInteraction._targets[0].id !== allCubes[0].id || mcInteraction._targets.length !== allCubes.length)) {
                         _setBreatheTargets(allCubes);
                     }
 
@@ -5043,19 +5057,25 @@ export function renderCube() {
     // Tooltip: show on hit, hide on miss
     if (hitFound && MC.hover._hoveredReaction) {
         const hr = MC.hover._hoveredReaction;
-        let pName = '';
-        if (hr.basePosition && Array.isArray(MC.data.pathwayModels)) {
-            const pIdx = Math.round(hr.basePosition.y);
-            const pm = MC.data.pathwayModels[pIdx];
-            if (pm) pName = pm.name;
-        } else if (MC.hover._lastRayUuid) {
-            const pts = MC.hover._lastRayUuid.split('|');
-            if (pts.length >= 1) {
-                const pm = MC.data.pathwayModels?.find(m => m.id === pts[0]);
+        if (hr.mesh?.userData?.isKegg) {
+            // KEGG tooltip: compound or reaction name from stored lookup
+            const kn = hr.mesh.userData.keggNames;
+            _tooltip.show(hr.reactionId || '?', kn?.[hr.reactionId] || '', null, _lastMouseEvt);
+        } else {
+            let pName = '';
+            if (hr.basePosition && Array.isArray(MC.data.pathwayModels)) {
+                const pIdx = Math.round(hr.basePosition.y);
+                const pm = MC.data.pathwayModels[pIdx];
                 if (pm) pName = pm.name;
+            } else if (MC.hover._lastRayUuid) {
+                const pts = MC.hover._lastRayUuid.split('|');
+                if (pts.length >= 1) {
+                    const pm = MC.data.pathwayModels?.find(m => m.id === pts[0]);
+                    if (pm) pName = pm.name;
+                }
             }
+            _tooltip.show(hr.reactionId || '?', pName, hr.sampleKey, _lastMouseEvt);
         }
-        _tooltip.show(hr.reactionId || '?', pName, hr.sampleKey, _lastMouseEvt);
     }
 
     if (!hitFound) {
