@@ -2,14 +2,12 @@
  * KEGGRenderer — Renders a KEGG metabolic pathway graph as a 3D scene.
  *
  * Layout:
- *   KEGG 2D X → visual X (horizontal)
- *   KEGG 2D Y → visual Z (depth)
- *   Sub-pathway index → visual Y (vertical layers)
+ *   KEGG 2D X → visual X,  KEGG 2D Y → visual Z,
+ *   sub-pathway index → visual Y (vertical layers)
  *
- * Features:
- *   - Manhattan-routed pipes (no diagonals — X, Y, or Z only)
- *   - Per-sub-pathway coloring matching KEGG palette
- *   - Circular sub-pathway detection → ring marker at group location
+ * Pipes: Manhattan-routed with smooth Bezier-filleted corners.
+ * Cycles: detected from graph topology; rendered as rounded shapes
+ *         passing through their actual nodes.
  */
 import * as THREE from 'three';
 import { mcInteraction } from '../mc-interaction.js';
@@ -34,7 +32,7 @@ export class KEGGRenderer {
     constructor() {
         this.cubesGroup = null;
         this.pipesGroup = null;
-        this.ringsGroup = null;
+        this.cyclesGroup = null;
     }
 
     build(graph, scene) {
@@ -51,14 +49,14 @@ export class KEGGRenderer {
         const nodeArr = [...nodes.values()];
         const count = nodeArr.length;
 
-        // ── Phase 1: scene positions ───────────────────────────────────
+        // ── Scene positions ────────────────────────────────────────────
         const posMap = new Map();
         for (const n of nodeArr) {
             const [px, py, pz] = _norm(n, bounds, S);
             posMap.set(n.id, { sx: py, sy: pz, sz: px });
         }
 
-        // ── Phase 2: compound cubes ────────────────────────────────────
+        // ── Compound cubes ─────────────────────────────────────────────
         this.cubesGroup = new THREE.Group();
         this.cubesGroup.name = 'kegg-cubes';
 
@@ -73,8 +71,7 @@ export class KEGGRenderer {
         im.frustumCulled = false;
         im.renderOrder = 2;
         im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-        im.instanceColor = new THREE.InstancedBufferAttribute(
-            new Float32Array(count * 3), 3);
+        im.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(count * 3), 3);
         im.geometry.setAttribute('instancedOpacity',
             new THREE.InstancedBufferAttribute(new Float32Array(count).fill(1.0), 1));
 
@@ -106,7 +103,7 @@ export class KEGGRenderer {
         this.cubesGroup.add(im);
         scene.add(this.cubesGroup);
 
-        // ── Phase 3: Manhattan-routed pipes (plain LineSegments) ───────
+        // ── Manhattan pipes with smooth corners ────────────────────────
         this.pipesGroup = new THREE.Group();
         this.pipesGroup.name = 'kegg-pipes';
 
@@ -123,43 +120,28 @@ export class KEGGRenderer {
             fc.setHex(rectCol[fN?.subPathway] || 0xB0C4DE);
             tc.setHex(rectCol[tN?.subPathway] || 0xB0C4DE);
 
-            // Manhattan route: Z (KEGG X) → X (KEGG Y) → Y (vertical)
-            const ax = fp.sx, ay = fp.sy, az = fp.sz;
-            const bx = tp.sx, by = tp.sy, bz = tp.sz;
+            const pts = _manhattanSmooth(fp, tp);
+            if (pts.length < 2) continue;
 
-            const legs = [];
-            if (Math.abs(az - bz) > 0.01)
-                legs.push(ax, ay, az, ax, ay, bz);
-            if (Math.abs(ax - bx) > 0.01)
-                legs.push(ax, ay, bz, bx, ay, bz);
-            if (Math.abs(ay - by) > 0.01)
-                legs.push(bx, ay, bz, bx, by, bz);
-
-            if (!legs.length) continue;
-
-            const nSegs = legs.length / 6;
-            for (let li = 0; li < nSegs; li++) {
-                const off = li * 6;
-                verts.push(legs[off], legs[off+1], legs[off+2],
-                           legs[off+3], legs[off+4], legs[off+5]);
-                const t = nSegs === 1 ? 0.5 : li / (nSegs - 1);
+            for (let j = 0; j < pts.length - 1; j++) {
+                const a = pts[j], b = pts[j + 1];
+                verts.push(a.x, a.y, a.z, b.x, b.y, b.z);
+                const t = pts.length <= 2 ? 0.5 : j / (pts.length - 2);
                 mc.copy(fc).lerp(tc, t);
                 vertColors.push(mc.r, mc.g, mc.b, mc.r, mc.g, mc.b);
             }
             edgeCount++;
         }
 
-        console.info(`[KEGGRenderer] ${count} cubes, ${edgeCount} edges, ${verts.length / 6} pipe segments`);
+        console.info(`[KEGGRenderer] ${count} cubes, ${edgeCount} edges, ${verts.length / 6} segments`);
 
         if (verts.length) {
             const g = new THREE.BufferGeometry();
             g.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
             g.setAttribute('color', new THREE.Float32BufferAttribute(vertColors, 3));
             const pipeMat = new THREE.LineBasicMaterial({
-                vertexColors: true,
-                transparent: true,
-                opacity: 0.5,
-                depthWrite: false
+                vertexColors: true, transparent: true,
+                opacity: 0.5, depthWrite: false
             });
             const lines = new THREE.LineSegments(g, pipeMat);
             lines.userData.isKegg = true;
@@ -167,13 +149,42 @@ export class KEGGRenderer {
         }
         scene.add(this.pipesGroup);
 
-        // ── Phase 4: detect circular sub-pathways → ring markers ──────
-        this.ringsGroup = new THREE.Group();
-        this.ringsGroup.name = 'kegg-rings';
-        _buildRings(nodeArr, posMap, rectCol, bounds, S, this.ringsGroup);
-        scene.add(this.ringsGroup);
+        // ── Graph-based cycle detection + rendering ────────────────────
+        this.cyclesGroup = new THREE.Group();
+        this.cyclesGroup.name = 'kegg-cycles';
 
-        // ── Register with mcInteraction ────────────────────────────────
+        const cycles = _findCycles(edges, 12);
+        console.info(`[KEGGRenderer] ${cycles.length} graph cycles found`);
+
+        // Filter: keep only cycles whose nodes are spatially compact
+        const validCycles = cycles.filter(cyc => {
+            if (cyc.length < 3) return false;
+            // Check spatial compactness: max pairwise distance
+            let maxD = 0;
+            for (let i = 0; i < cyc.length; i++) {
+                const ni = nodes.get(cyc[i]);
+                if (!ni) return false;
+                for (let j = i + 1; j < cyc.length; j++) {
+                    const nj = nodes.get(cyc[j]);
+                    if (!nj) return false;
+                    const d = Math.sqrt((ni.x - nj.x) ** 2 + (ni.y - nj.y) ** 2);
+                    if (d > maxD) maxD = d;
+                }
+            }
+            return maxD < 400; // KEGG pixels — compact cluster
+        });
+
+        console.info(`[KEGGRenderer] ${validCycles.length} spatially compact cycles`);
+
+        for (const cyc of validCycles) {
+            const cycPos = cyc.map(id => posMap.get(id)).filter(Boolean);
+            if (cycPos.length < 3) continue;
+            const hex = rectCol[nodes.get(cyc[0])?.subPathway] || 0xB0C4DE;
+            _buildCycleShape(cycPos, hex, this.cyclesGroup);
+        }
+
+        scene.add(this.cyclesGroup);
+
         mcInteraction.registerScene('kegg', {
             cubes: this.cubesGroup,
             lines: this.pipesGroup,
@@ -186,7 +197,7 @@ export class KEGGRenderer {
 
     dispose() {
         mcInteraction.unregisterScene('kegg');
-        for (const grp of [this.cubesGroup, this.pipesGroup, this.ringsGroup]) {
+        for (const grp of [this.cubesGroup, this.pipesGroup, this.cyclesGroup]) {
             if (!grp) continue;
             grp.parent?.remove(grp);
             grp.traverse(o => {
@@ -197,84 +208,161 @@ export class KEGGRenderer {
         }
         this.cubesGroup = null;
         this.pipesGroup = null;
-        this.ringsGroup = null;
+        this.cyclesGroup = null;
     }
 }
 
-// ── Ring markers for circular sub-pathways ─────────────────────────────────
-function _buildRings(nodeArr, posMap, rectCol, bounds, S, group) {
-    // Group nodes by sub-pathway
-    const spGroups = new Map();
-    for (const n of nodeArr) {
-        if (!n.subPathway) continue;
-        if (!spGroups.has(n.subPathway)) spGroups.set(n.subPathway, []);
-        spGroups.get(n.subPathway).push(n);
+// ── Manhattan routing with smooth Bezier corners ───────────────────────────
+function _manhattanSmooth(fp, tp) {
+    const R = 0.8; // fillet radius
+    const ax = fp.sx, ay = fp.sy, az = fp.sz;
+    const bx = tp.sx, by = tp.sy, bz = tp.sz;
+
+    const dz = Math.abs(az - bz), dx = Math.abs(ax - bx), dy = Math.abs(ay - by);
+
+    // Build corner sequence: up to 2 corners between 3 legs
+    // Route order: Z (KEGG X) → X (KEGG Y) → Y (vertical)
+    const corners = [];
+    const A = new THREE.Vector3(ax, ay, az);
+    const B = new THREE.Vector3(bx, by, bz);
+
+    if (dz > 0.01 && dx > 0.01 && dy > 0.01) {
+        // 3 legs, 2 corners
+        corners.push(
+            { pt: new THREE.Vector3(ax, ay, bz), from: 'z', to: 'x' },
+            { pt: new THREE.Vector3(bx, ay, bz), from: 'x', to: 'y' }
+        );
+    } else if (dz > 0.01 && dx > 0.01) {
+        // 2 legs (Z then X), 1 corner
+        corners.push({ pt: new THREE.Vector3(ax, ay, bz), from: 'z', to: 'x' });
+    } else if (dz > 0.01 && dy > 0.01) {
+        // 2 legs (Z then Y), 1 corner
+        corners.push({ pt: new THREE.Vector3(ax, ay, bz), from: 'z', to: 'y' });
+    } else if (dx > 0.01 && dy > 0.01) {
+        // 2 legs (X then Y), 1 corner
+        corners.push({ pt: new THREE.Vector3(bx, ay, bz), from: 'x', to: 'y' });
+    } else {
+        // Single leg — straight line
+        return [A, B];
     }
 
-    for (const [spId, members] of spGroups) {
-        if (members.length < 6) continue;
+    // Build point sequence with Bezier fillets at corners
+    const pts = [A.clone()];
 
-        // Centroid in KEGG 2D
-        let cx = 0, cy = 0;
-        for (const n of members) { cx += n.x; cy += n.y; }
-        cx /= members.length;
-        cy /= members.length;
+    let prev = A;
+    for (let ci = 0; ci < corners.length; ci++) {
+        const c = corners[ci];
+        const next = ci < corners.length - 1 ? corners[ci + 1].pt : B;
 
-        // Distance distribution from centroid
-        const dists = members.map(n =>
-            Math.sqrt((n.x - cx) ** 2 + (n.y - cy) ** 2));
-        const mean = dists.reduce((s, d) => s + d, 0) / dists.length;
-        if (mean < 30) continue;
+        // Distance from prev to corner and corner to next
+        const d1 = prev.distanceTo(c.pt);
+        const d2 = c.pt.distanceTo(next);
+        const r = Math.min(R, d1 * 0.4, d2 * 0.4); // clamp fillet
 
-        const variance = dists.reduce((s, d) => s + (d - mean) ** 2, 0) / dists.length;
-        const cv = Math.sqrt(variance) / mean;
-        if (cv >= 0.36) continue;
+        if (r < 0.05) {
+            // Too short for fillet, sharp corner
+            pts.push(c.pt.clone());
+        } else {
+            // Approach point (r before corner along incoming leg)
+            const approach = c.pt.clone().sub(prev).normalize().multiplyScalar(-r).add(c.pt);
+            // Depart point (r after corner along outgoing leg)
+            const depart = next.clone().sub(c.pt).normalize().multiplyScalar(r).add(c.pt);
 
-        // Circular group detected — draw a ring at group center + Y layer
-        console.info(`[KEGG] Ring for ${spId} (${members.length} nodes, CV=${cv.toFixed(2)})`);
-
-        // Ring radius in scene units
-        const rangeX = (bounds.x1 - bounds.x0) || 1;
-        const R = (mean / rangeX) * S * 0.55;
-
-        // Group center in scene coords
-        const ref = posMap.get(members[0].id);
-        const centerY = ref.sy; // all same sub-pathway → same Y
-        const centerSZ = ((cx - bounds.x0) / rangeX) * S;
-        const rangeY = (bounds.y1 - bounds.y0) || 1;
-        const centerSX = ((cy - bounds.y0) / rangeY) * S;
-
-        // Build ring as a circular THREE.Line in the horizontal plane (XZ)
-        const ringPts = [];
-        const SEGS = 48;
-        for (let i = 0; i <= SEGS; i++) {
-            const a = (i / SEGS) * Math.PI * 2;
-            // Ring in scene coords: scene X = depth, scene Z = horizontal
-            // XZ plane at Y = centerY
-            ringPts.push(new THREE.Vector3(
-                centerSX + R * Math.sin(a),
-                centerY,
-                centerSZ + R * Math.cos(a)
-            ));
+            pts.push(approach);
+            // Quadratic Bezier through corner control point
+            const curve = new THREE.QuadraticBezierCurve3(approach, c.pt.clone(), depart);
+            const arcPts = curve.getPoints(4);
+            for (let k = 1; k < arcPts.length; k++) pts.push(arcPts[k]);
         }
 
-        const ringGeo = new THREE.BufferGeometry().setFromPoints(ringPts);
-        const hex = rectCol[spId] || 0xB0C4DE;
-        const ringMat = new THREE.LineBasicMaterial({
-            color: hex,
-            transparent: true,
-            opacity: 0.7,
-            depthWrite: false,
-            linewidth: 1
-        });
-        const ring = new THREE.Line(ringGeo, ringMat);
-        ring.renderOrder = 3;
-        group.add(ring);
+        prev = c.pt;
+    }
+
+    pts.push(B.clone());
+    return pts;
+}
+
+// ── Graph cycle detection (DFS, deduplicated) ──────────────────────────────
+function _findCycles(edges, maxLen) {
+    const adj = new Map();
+    for (const e of edges) {
+        if (!adj.has(e.from)) adj.set(e.from, new Set());
+        if (!adj.has(e.to)) adj.set(e.to, new Set());
+        adj.get(e.from).add(e.to);
+        adj.get(e.to).add(e.from);
+    }
+
+    const nodeList = [...adj.keys()];
+    const idx = new Map();
+    nodeList.forEach((n, i) => idx.set(n, i));
+
+    const result = [];
+    const seen = new Set();
+
+    for (const start of nodeList) {
+        if ((adj.get(start)?.size || 0) < 2) continue;
+        if (result.length >= 30) break;
+        _dfs(start, start, [start], new Set([start]), adj, idx, maxLen, seen, result);
+    }
+
+    return result;
+}
+
+function _dfs(start, cur, path, vis, adj, idx, maxLen, seen, result) {
+    if (path.length > maxLen || result.length >= 30) return;
+    for (const nxt of adj.get(cur)) {
+        if (nxt === start && path.length >= 3) {
+            const key = [...path].sort().join(',');
+            if (!seen.has(key)) { seen.add(key); result.push([...path]); }
+            continue;
+        }
+        if (vis.has(nxt) || idx.get(nxt) < idx.get(start)) continue;
+        vis.add(nxt);
+        path.push(nxt);
+        _dfs(start, nxt, path, vis, adj, idx, maxLen, seen, result);
+        path.pop();
+        vis.delete(nxt);
     }
 }
 
-// ── Helpers ────────────────────────────────────────────────────────────────────
+// ── Cycle shape rendering ──────────────────────────────────────────────────
+function _buildCycleShape(positions, hex, group) {
+    const N = positions.length;
+    const pts = [];
 
+    if (N <= 2) {
+        // Circle through 1-2 nodes
+        let cx = 0, cy = 0, cz = 0;
+        for (const p of positions) { cx += p.sx; cy += p.sy; cz += p.sz; }
+        cx /= N; cy /= N; cz /= N;
+        const R = N === 1 ? 1.5 : positions[0].sx !== undefined
+            ? Math.sqrt((positions[0].sx - cx) ** 2 + (positions[0].sz - cz) ** 2) * 1.2
+            : 1.5;
+        for (let i = 0; i <= 48; i++) {
+            const a = (i / 48) * Math.PI * 2;
+            pts.push(new THREE.Vector3(cx + R * Math.cos(a), cy, cz + R * Math.sin(a)));
+        }
+    } else {
+        // 3+ nodes: closed CatmullRomCurve3 through all node positions
+        const curvePts = positions.map(p => new THREE.Vector3(p.sx, p.sy, p.sz));
+        const curve = new THREE.CatmullRomCurve3(curvePts, true, 'centripetal', 0.5);
+        const segs = Math.max(N * 8, 32);
+        const sampled = curve.getPoints(segs);
+        pts.push(...sampled);
+    }
+
+    if (!pts.length) return;
+
+    const lineGeo = new THREE.BufferGeometry().setFromPoints(pts);
+    const lineMat = new THREE.LineBasicMaterial({
+        color: hex, transparent: true, opacity: 0.7, depthWrite: false
+    });
+    const line = new THREE.Line(lineGeo, lineMat);
+    line.renderOrder = 3;
+    group.add(line);
+}
+
+// ── Helpers ────────────────────────────────────────────────────────────────
 function _bounds(nodes) {
     let x0 = Infinity, x1 = -Infinity,
         y0 = Infinity, y1 = -Infinity,
