@@ -119,6 +119,7 @@ export class KEGGRenderer {
 
         const verts = [];
         const vertColors = [];
+        const segCats = []; // category per segment (for hover highlighting)
         let edgeCount = 0;
         const fc = new THREE.Color(), tc = new THREE.Color(), mc = new THREE.Color();
 
@@ -129,6 +130,9 @@ export class KEGGRenderer {
             const fN = nodes.get(e.from), tN = nodes.get(e.to);
             fc.setHex(_colorOf(fN));
             tc.setHex(_colorOf(tN));
+            // Segment belongs to category if both endpoints share it
+            const fCat = fN?.category, tCat = tN?.category;
+            const eCat = (fCat && fCat === tCat) ? fCat : (fCat || tCat || null);
 
             const pts = _manhattanSmooth(fp, tp);
             if (pts.length < 2) continue;
@@ -139,6 +143,7 @@ export class KEGGRenderer {
                 const t = pts.length <= 2 ? 0.5 : j / (pts.length - 2);
                 mc.copy(fc).lerp(tc, t);
                 vertColors.push(mc.r, mc.g, mc.b, mc.r, mc.g, mc.b);
+                segCats.push(eCat);
             }
             edgeCount++;
         }
@@ -146,15 +151,18 @@ export class KEGGRenderer {
         console.info(`[KEGGRenderer] ${count} cubes, ${edgeCount} edges, ${verts.length / 6} segments`);
 
         if (verts.length) {
+            const colorArr = new Float32Array(vertColors);
             const g = new THREE.BufferGeometry();
             g.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
-            g.setAttribute('color', new THREE.Float32BufferAttribute(vertColors, 3));
+            g.setAttribute('color', new THREE.BufferAttribute(colorArr, 3));
             const pipeMat = new THREE.LineBasicMaterial({
                 vertexColors: true, transparent: true,
                 opacity: 0.5, depthWrite: false
             });
             const lines = new THREE.LineSegments(g, pipeMat);
             lines.userData.isKegg = true;
+            lines.userData.segCategories = segCats;
+            lines.userData._origColors = new Float32Array(colorArr);
             this.pipesGroup.add(lines);
         }
         scene.add(this.pipesGroup);

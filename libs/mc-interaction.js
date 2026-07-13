@@ -21,8 +21,8 @@ class McInteraction {
         this._targets = [];   // [{ mesh, id, origMatrix: Matrix4 }]
         this._dimmed = false;
         this._highlightCategory = null; // KEGG category to keep visible
-        this.AMPLITUDE = 0.34;
-        this.FREQ = 4.0;
+        this.AMPLITUDE = 0.5;
+        this.FREQ = 2.0;
 
         // Reusable objects (zero-alloc per frame)
         this._dummy = new THREE.Object3D();
@@ -170,11 +170,38 @@ class McInteraction {
             if (scene.lines && scene.lines.children) {
                 for (let c = 0; c < scene.lines.children.length; c++) {
                     const line = scene.lines.children[c];
-                    if (line.material) {
-                        if (line.material._origOpacity === undefined)
-                            line.material._origOpacity = line.material.opacity;
+                    if (!line.material) continue;
+                    if (line.material._origOpacity === undefined)
+                        line.material._origOpacity = line.material.opacity;
+
+                    const segCats = line.userData?.segCategories;
+                    const origCol = line.userData?._origColors;
+                    const colAttr = line.geometry?.getAttribute('color');
+
+                    if (dim && this._highlightCategory && segCats && origCol && colAttr) {
+                        // Per-segment category dim: bright for matching, dark for others
+                        const arr = colAttr.array;
+                        for (let s = 0; s < segCats.length; s++) {
+                            const match = segCats[s] === this._highlightCategory;
+                            const mul = match ? 1.0 : 0.08;
+                            const off = s * 6; // 2 verts × 3 floats
+                            arr[off]   = origCol[off]   * mul;
+                            arr[off+1] = origCol[off+1] * mul;
+                            arr[off+2] = origCol[off+2] * mul;
+                            arr[off+3] = origCol[off+3] * mul;
+                            arr[off+4] = origCol[off+4] * mul;
+                            arr[off+5] = origCol[off+5] * mul;
+                        }
+                        colAttr.needsUpdate = true;
+                        line.material.opacity = line.material._origOpacity;
+                    } else if (!dim && origCol && colAttr) {
+                        // Restore original colors
+                        colAttr.array.set(origCol);
+                        colAttr.needsUpdate = true;
+                        line.material.opacity = line.material._origOpacity;
+                    } else {
                         line.material.opacity = dim
-                            ? line.material._origOpacity * (this._highlightCategory ? 0.35 : 0.1)
+                            ? line.material._origOpacity * 0.1
                             : line.material._origOpacity;
                     }
                 }
