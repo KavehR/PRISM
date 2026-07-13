@@ -56,6 +56,9 @@ export class KEGGRenderer {
             posMap.set(n.id, { sx: py, sy: pz, sz: px });
         }
 
+        // ── Optimize layout: pull connected nodes closer ───────────────
+        _springLayout(nodeArr, edges, posMap);
+
         // ── Compound cubes ─────────────────────────────────────────────
         this.cubesGroup = new THREE.Group();
         this.cubesGroup.name = 'kegg-cubes';
@@ -381,6 +384,75 @@ function _norm(node, b, s) {
         ((node.y - b.y0) / ((b.y1 - b.y0) || 1)) * s,
         ((node.z - b.z0) / ((b.z1 - b.z0) || 1)) * s * 0.6
     ];
+}
+
+// ── Edge-spring layout: pull connected nodes closer ────────────────────────
+function _springLayout(nodeArr, edges, posMap) {
+    const N = nodeArr.length;
+    if (!N) return;
+
+    // Pack positions into flat arrays for fast iteration
+    const px = new Float32Array(N), py = new Float32Array(N), pz = new Float32Array(N);
+    const ox = new Float32Array(N), oy = new Float32Array(N), oz = new Float32Array(N);
+    const idIdx = new Map();
+
+    for (let i = 0; i < N; i++) {
+        const p = posMap.get(nodeArr[i].id);
+        px[i] = ox[i] = p.sx;
+        py[i] = oy[i] = p.sy;
+        pz[i] = oz[i] = p.sz;
+        idIdx.set(nodeArr[i].id, i);
+    }
+
+    // Build edge index pairs
+    const edgeIdx = [];
+    for (const e of edges) {
+        const a = idIdx.get(e.from), b = idIdx.get(e.to);
+        if (a !== undefined && b !== undefined) edgeIdx.push(a, b);
+    }
+    const nEdges = edgeIdx.length / 2;
+
+    const TARGET = 2.0;   // ideal edge length
+    const ATTRACT = 0.02;  // spring stiffness
+    const RESTORE = 0.006; // pull back toward original KEGG position
+    const DAMPING = 0.85;
+    const ITERS = 80;
+
+    const vx = new Float32Array(N), vy = new Float32Array(N), vz = new Float32Array(N);
+
+    for (let iter = 0; iter < ITERS; iter++) {
+        // Edge attraction
+        for (let e = 0; e < nEdges; e++) {
+            const i = edgeIdx[e * 2], j = edgeIdx[e * 2 + 1];
+            const dx = px[j] - px[i], dy = py[j] - py[i], dz = pz[j] - pz[i];
+            const dist = Math.sqrt(dx * dx + dy * dy + dz * dz) + 0.001;
+            if (dist <= TARGET) continue;
+            const f = ATTRACT * (dist - TARGET) / dist;
+            vx[i] += f * dx; vy[i] += f * dy; vz[i] += f * dz;
+            vx[j] -= f * dx; vy[j] -= f * dy; vz[j] -= f * dz;
+        }
+
+        // Restoration toward original KEGG positions
+        for (let i = 0; i < N; i++) {
+            vx[i] -= RESTORE * (px[i] - ox[i]);
+            vy[i] -= RESTORE * (py[i] - oy[i]);
+            vz[i] -= RESTORE * (pz[i] - oz[i]);
+        }
+
+        // Integrate + damp
+        for (let i = 0; i < N; i++) {
+            vx[i] *= DAMPING; vy[i] *= DAMPING; vz[i] *= DAMPING;
+            px[i] += vx[i]; py[i] += vy[i]; pz[i] += vz[i];
+        }
+    }
+
+    // Write back to posMap
+    for (let i = 0; i < N; i++) {
+        const p = posMap.get(nodeArr[i].id);
+        p.sx = px[i]; p.sy = py[i]; p.sz = pz[i];
+    }
+
+    console.info(`[KEGGRenderer] Spring layout: ${ITERS} iterations, ${nEdges} edges`);
 }
 
 function _patchOpacity(shader) {

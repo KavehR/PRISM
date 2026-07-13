@@ -150,7 +150,7 @@ class McInteraction {
                         if (dim && hoveredSet.has(`${mesh.uuid}:${i}`)) {
                             attr.array[i] = 1.0;
                         } else {
-                            attr.array[i] = dim ? 0.5 : 1.0;
+                            attr.array[i] = dim ? 0.08 : 1.0;
                         }
                     }
                     attr.needsUpdate = true;
@@ -164,7 +164,7 @@ class McInteraction {
                         if (line.material._origOpacity === undefined)
                             line.material._origOpacity = line.material.opacity;
                         line.material.opacity = dim
-                            ? line.material._origOpacity * 0.5
+                            ? line.material._origOpacity * 0.1
                             : line.material._origOpacity;
                     }
                 }
