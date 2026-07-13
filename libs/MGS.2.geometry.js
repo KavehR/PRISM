@@ -5082,6 +5082,20 @@ export function renderCube() {
         }
     }
 
+    // Ghost envelope: if breathing but raycast missed the contracting cube,
+    // check if pointer is still within the max-pulse bounding sphere
+    if (!hitFound && mcInteraction._targets.length) {
+        const t = mcInteraction._targets[0];
+        const wp = new THREE.Vector3().setFromMatrixPosition(t.origMatrix);
+        t.mesh.updateWorldMatrix(true, false);
+        wp.applyMatrix4(t.mesh.matrixWorld);
+        const ws = new THREE.Vector3().setFromMatrixScale(t.origMatrix);
+        const maxR = Math.max(ws.x, ws.y, ws.z) * 0.5 * (1 + mcInteraction.AMPLITUDE) * 1.3;
+        const cp = new THREE.Vector3();
+        raycaster.ray.closestPointToPoint(wp, cp);
+        if (cp.distanceTo(wp) <= maxR) hitFound = true;
+    }
+
     if (!hitFound) {
         _tooltip.hide();
         _clearBreathe();
