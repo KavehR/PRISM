@@ -1710,6 +1710,73 @@ async function _loadExampleFromURL(url, label) {
             }
 }
 
+function _buildKEGGTree(graph, label) {
+    const tree = $("#sceneGraphTree").fancytree("getTree");
+    const mcNode = tree?.getNodeByKey("mcproject");
+    if (!mcNode) return;
+
+    // Remove previous KEGG subtree if reloading
+    const prev = tree.getNodeByKey('kegg-root');
+    if (prev) prev.remove();
+
+    // Group compounds: category → pathway → compounds[]
+    const catMap = new Map();
+    for (const [id, node] of graph.nodes) {
+        const cat = node.category || 'Uncategorized';
+        const pw = node.subPathway || 'unknown';
+        if (!catMap.has(cat)) catMap.set(cat, new Map());
+        const pwMap = catMap.get(cat);
+        if (!pwMap.has(pw)) pwMap.set(pw, []);
+        pwMap.get(pw).push(node);
+    }
+
+    // Pathway name lookup
+    const pwNames = {};
+    if (graph.subPathways) {
+        for (const r of graph.subPathways) pwNames[r.id] = r.name;
+    }
+
+    // Build hierarchy
+    const catChildren = [];
+    for (const [catName, pwMap] of [...catMap].sort((a, b) => a[0].localeCompare(b[0]))) {
+        const pwChildren = [];
+        for (const [pwId, compounds] of [...pwMap].sort((a, b) => a[0].localeCompare(b[0]))) {
+            const name = pwNames[pwId] || pwId;
+            pwChildren.push({
+                title: `${name} (${compounds.length})`,
+                key: `kegg-pw:${pwId}`,
+                folder: true, expanded: false,
+                type: 'kegg-pathway', icon: false,
+                children: compounds
+                    .sort((a, b) => a.id.localeCompare(b.id))
+                    .map(c => ({
+                        title: `${c.id} ${c.name}`,
+                        key: c.id,
+                        folder: false,
+                        type: 'kegg-compound', icon: false
+                    }))
+            });
+        }
+        catChildren.push({
+            title: `${catName} (${pwChildren.length})`,
+            key: `kegg-cat:${catName}`,
+            folder: true, expanded: false,
+            type: 'kegg-category', icon: false,
+            children: pwChildren
+        });
+    }
+
+    mcNode.addChildren([{
+        title: `KEGG ${label}`,
+        key: 'kegg-root',
+        folder: true, expanded: true,
+        type: 'kegg-map', icon: false,
+        children: catChildren
+    }]);
+
+    console.info(`[KEGGTree] ${catChildren.length} categories, ${graph.nodes.size} compounds`);
+}
+
 async function _loadKEGGExample(mapId, label) {
     try {
         console.info('[Examples] Loading KEGG:', label);
@@ -1744,6 +1811,9 @@ async function _loadKEGGExample(mapId, label) {
                 center.x - 80, center.y + 60, center.z + 80);
             updateRender.orbitControls.update();
         }
+
+        // ── Populate Outliner: Category → Pathway → Compound ──────
+        _buildKEGGTree(graph, label);
 
         console.info('[KEGGExample] Scene built successfully');
     } catch (err) {

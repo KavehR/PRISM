@@ -4196,6 +4196,42 @@ export function selectElement(uuid, type, isHighlight = null, isSelect) {
             }
         }
 
+        // ── KEGG compound / pathway / category selection ─────────────────
+        if (type === 'kegg-compound') {
+            const cubes = mcInteraction.findCubesByDataId(uuid);
+            if (cubes.length) {
+                const mesh = cubes[0].mesh;
+                const cat = mesh.userData.keggCategories?.[uuid] || null;
+                if (isSelect) {
+                    _setBreatheTargets(cubes, cat);
+                } else {
+                    _clearBreathe();
+                }
+            }
+        }
+
+        if (type === 'kegg-category') {
+            const catName = uuid.replace('kegg-cat:', '');
+            // Highlight all cubes in this category
+            if (MC.scene.keggCubes?.children) {
+                const targets = [];
+                for (const mesh of MC.scene.keggCubes.children) {
+                    if (!mesh.isInstancedMesh) continue;
+                    const cats = mesh.userData.keggCategories;
+                    const cIds = mesh.userData.compoundIds;
+                    if (!cats || !cIds) continue;
+                    for (let i = 0; i < cIds.length; i++) {
+                        if (cats[cIds[i]] === catName) targets.push({ mesh, id: i });
+                    }
+                }
+                if (isSelect && targets.length) {
+                    _setBreatheTargets(targets.slice(0, 1), catName); // breathe first, highlight all
+                } else {
+                    _clearBreathe();
+                }
+            }
+        }
+
     } finally {
         if (window.__PROF && window.__PROF.mark) window.__PROF.mark('selectElement', performance.now() - __prof_t0_s);
     }

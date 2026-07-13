@@ -12,7 +12,11 @@ const NODE_ICONS = {
     reaction: "⚗️",
     enzyme: "⚙️",
     gene: "🧬",
-    sample: "🧪"
+    sample: "🧪",
+    'kegg-map': "🧬",
+    'kegg-category': "🗂️",
+    'kegg-pathway': "🛤️",
+    'kegg-compound': "⬡",
 };
 
 export const LEVEL_TO_TYPE = [
