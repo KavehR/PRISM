@@ -20,7 +20,7 @@ class McInteraction {
         // Breathe state
         this._targets = [];   // [{ mesh, id, origMatrix: Matrix4 }]
         this._dimmed = false;
-        this.AMPLITUDE = 0.17;
+        this.AMPLITUDE = 0.34;
         this.FREQ = 4.0;
 
         // Reusable objects (zero-alloc per frame)
