@@ -21,6 +21,7 @@ class McInteraction {
         this._targets = [];   // [{ mesh, id, origMatrix: Matrix4 }]
         this._dimmed = false;
         this._highlightCategory = null; // KEGG category to keep visible
+        this._highlightIds = null;      // Set<keggId> for cross-view highlight
         this.AMPLITUDE = 0.5;
         this.FREQ = 2.0;
 
@@ -48,10 +49,13 @@ class McInteraction {
     }
 
     // ── Breathe: set / clear / tick ───────────────────────────────────────
-    setBreatheTargets(targets, highlightCategory = null) {
-        // targets: [{ mesh, id }], highlightCategory: KEGG category to keep visible
+    setBreatheTargets(targets, highlightCategory = null, highlightIds = null) {
+        // targets: [{ mesh, id }]
+        // highlightCategory: KEGG category name to keep visible
+        // highlightIds: Set<keggId> for cross-view entity highlighting
         this.clearBreathe();
         this._highlightCategory = highlightCategory;
+        this._highlightIds = highlightIds;
         for (let i = 0; i < targets.length; i++) {
             const t = targets[i];
             const mat = new THREE.Matrix4();
@@ -72,6 +76,7 @@ class McInteraction {
         }
         this._targets.length = 0;
         this._highlightCategory = null;
+        this._highlightIds = null;
         if (this._dimmed) {
             this._setDim(false);
             this._dimmed = false;
@@ -113,6 +118,36 @@ class McInteraction {
         return results;
     }
 
+    // ── Cross-view entity selection ────────────────────────────────────────
+    selectEntity(keggId, registry) {
+        if (!registry) return;
+
+        // Primary: cubes for this entity
+        const primary = this.findCubesByDataId(keggId);
+
+        // Collect all related IDs from the entity graph
+        const related = new Set();
+        related.add(keggId);
+        const entity = registry.get(keggId);
+        if (entity) {
+            for (const relId of entity.allRelated) {
+                related.add(relId);
+                // Also find cubes for related entities (cross-view)
+            }
+        }
+
+        const cat = entity?.metadata?.category || null;
+        this.setBreatheTargets(
+            primary.length ? [primary[0]] : [],
+            cat,
+            related
+        );
+    }
+
+    deselectEntity() {
+        this.clearBreathe();
+    }
+
     // ── Tooltip ───────────────────────────────────────────────────────────
     showTooltip(primaryText, secondaryText, mouseEvt) {
         const key = `${primaryText}|${secondaryText}`;
@@ -152,9 +187,16 @@ class McInteraction {
                     const cats = (dim && this._highlightCategory)
                         ? mesh.userData.keggCategories : null;
                     const cIds = cats ? mesh.userData.compoundIds : null;
+                    // Cross-view: get the ID array for this mesh (works for any scene)
+                    const idArr = (dim && this._highlightIds)
+                        ? (mesh.userData[scene.idField] || mesh.userData.rxIdList || mesh.userData.compoundIds)
+                        : null;
                     for (let i = 0; i < attr.count; i++) {
                         if (dim && hoveredSet.has(`${mesh.uuid}:${i}`)) {
                             attr.array[i] = 1.0; // hovered — pulsing
+                        } else if (idArr && this._highlightIds.has(idArr[i])) {
+                            // Cross-view: related entity = full opacity
+                            attr.array[i] = 1.0;
                         } else if (cats && cIds) {
                             // KEGG: same category = full, others dim
                             attr.array[i] = (cats[cIds[i]] === this._highlightCategory)

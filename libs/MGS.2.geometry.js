@@ -4196,39 +4196,54 @@ export function selectElement(uuid, type, isHighlight = null, isSelect) {
             }
         }
 
-        // ── KEGG compound / pathway / category selection ─────────────────
-        if (type === 'kegg-compound') {
-            const cubes = mcInteraction.findCubesByDataId(uuid);
-            if (cubes.length) {
-                const mesh = cubes[0].mesh;
-                const cat = mesh.userData.keggCategories?.[uuid] || null;
-                if (isSelect) {
-                    _setBreatheTargets(cubes, cat);
-                } else {
-                    _clearBreathe();
-                }
+        // ── KEGG cross-view entity selection ────────────────────────────
+        if (type === 'kegg-compound' || type === 'kegg-pathway') {
+            const entityId = uuid.replace('kegg-pw:', '');
+            if (isSelect) {
+                mcInteraction.selectEntity(entityId, MC.entityRegistry);
+            } else {
+                mcInteraction.deselectEntity();
             }
         }
 
         if (type === 'kegg-category') {
             const catName = uuid.replace('kegg-cat:', '');
-            // Highlight all cubes in this category
-            if (MC.scene.keggCubes?.children) {
-                const targets = [];
-                for (const mesh of MC.scene.keggCubes.children) {
-                    if (!mesh.isInstancedMesh) continue;
-                    const cats = mesh.userData.keggCategories;
-                    const cIds = mesh.userData.compoundIds;
-                    if (!cats || !cIds) continue;
-                    for (let i = 0; i < cIds.length; i++) {
-                        if (cats[cIds[i]] === catName) targets.push({ mesh, id: i });
+            if (isSelect) {
+                // Collect all compound IDs in this category
+                const related = new Set();
+                if (MC.entityRegistry) {
+                    for (const e of MC.entityRegistry.ofCategory(catName)) {
+                        related.add(e.keggId);
+                        for (const relId of e.allRelated) related.add(relId);
                     }
                 }
-                if (isSelect && targets.length) {
-                    _setBreatheTargets(targets.slice(0, 1), catName); // breathe first, highlight all
-                } else {
-                    _clearBreathe();
+                // Breathe first compound, highlight all in category
+                const firstCube = MC.scene.keggCubes?.children?.[0];
+                if (firstCube?.isInstancedMesh) {
+                    const cIds = firstCube.userData.compoundIds;
+                    const cats = firstCube.userData.keggCategories;
+                    let target = null;
+                    if (cIds && cats) {
+                        for (let i = 0; i < cIds.length; i++) {
+                            if (cats[cIds[i]] === catName) {
+                                target = { mesh: firstCube, id: i };
+                                break;
+                            }
+                        }
+                    }
+                    _setBreatheTargets(target ? [target] : [], catName, related);
                 }
+            } else {
+                _clearBreathe();
+            }
+        }
+
+        // Cross-view for pathway reactions: also highlight related KEGG compounds
+        if (type === 'reaction' && isSelect && MC.entityRegistry) {
+            const parts = uuid.split('|');
+            const rxId = parts.length >= 3 ? parts[2] : uuid;
+            if (MC.entityRegistry.has(rxId)) {
+                mcInteraction.selectEntity(rxId, MC.entityRegistry);
             }
         }
 
