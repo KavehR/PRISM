@@ -181,7 +181,8 @@ class McInteraction {
             background: 'rgba(0,0,20,0.92)', color: '#ddf', borderRadius: '4px',
             padding: '6px 10px', fontSize: '12px', lineHeight: '1.4',
             fontFamily: 'monospace', zIndex: '10000', maxWidth: '300px',
-            border: '1px solid rgba(100,120,255,0.3)', whiteSpace: 'nowrap'
+            border: '1px solid rgba(100,120,255,0.3)',
+            whiteSpace: 'normal', wordBreak: 'break-word'
         });
         document.body.appendChild(el);
     }
