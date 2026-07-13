@@ -152,40 +152,9 @@ export class KEGGRenderer {
         }
         scene.add(this.pipesGroup);
 
-        // ── Graph-based cycle detection + rendering ────────────────────
+        // ── Cycle rendering disabled — detection needs refinement ──────
         this.cyclesGroup = new THREE.Group();
         this.cyclesGroup.name = 'kegg-cycles';
-
-        const cycles = _findCycles(edges, 12);
-        console.info(`[KEGGRenderer] ${cycles.length} graph cycles found`);
-
-        // Filter: keep only cycles whose nodes are spatially compact
-        const validCycles = cycles.filter(cyc => {
-            if (cyc.length < 3) return false;
-            // Check spatial compactness: max pairwise distance
-            let maxD = 0;
-            for (let i = 0; i < cyc.length; i++) {
-                const ni = nodes.get(cyc[i]);
-                if (!ni) return false;
-                for (let j = i + 1; j < cyc.length; j++) {
-                    const nj = nodes.get(cyc[j]);
-                    if (!nj) return false;
-                    const d = Math.sqrt((ni.x - nj.x) ** 2 + (ni.y - nj.y) ** 2);
-                    if (d > maxD) maxD = d;
-                }
-            }
-            return maxD < 400; // KEGG pixels — compact cluster
-        });
-
-        console.info(`[KEGGRenderer] ${validCycles.length} spatially compact cycles`);
-
-        for (const cyc of validCycles) {
-            const cycPos = cyc.map(id => posMap.get(id)).filter(Boolean);
-            if (cycPos.length < 3) continue;
-            const hex = rectCol[nodes.get(cyc[0])?.subPathway] || 0xB0C4DE;
-            _buildCycleShape(cycPos, hex, this.cyclesGroup);
-        }
-
         scene.add(this.cyclesGroup);
 
         mcInteraction.registerScene('kegg', {

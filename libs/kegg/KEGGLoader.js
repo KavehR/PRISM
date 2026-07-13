@@ -59,7 +59,7 @@ export class KEGGLoader {
     // ── Compound nodes (filled_circ) ──────────────────────────────────────
     _parseNodes(text) {
         const nodes = new Map();
-        const re = /filled_circ\s+\((\d+),(\d+)\)\s+\d+\s+\S+\s+(C\d{5}|G\d{5})\s*(?:\((.+?)\))?/g;
+        const re = /filled_circ\s+\((\d+),(\d+)\)\s+\d+\s+\S+\s+(C\d{5}|G\d{5})\s*(?:\((.+)\))?/g;
         let m;
         while ((m = re.exec(text)) !== null) {
             const id = m[3];
