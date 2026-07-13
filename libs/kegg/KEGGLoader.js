@@ -28,24 +28,35 @@ export class KEGGLoader {
         const cached = this._readCache();
         if (cached) { this._graph = cached; return cached; }
 
-        const confText = await this._fetch(`/get/${this.mapId}/conf`);
+        // Two fetches: conf file (graph) + BRITE hierarchy (categories)
+        const [confText, briteText] = await Promise.all([
+            this._fetch(`/get/${this.mapId}/conf`),
+            this._fetch('/get/br:br08901')
+        ]);
         if (!confText) return null;
 
-        // Parse everything from the single conf file
         const nodes = this._parseNodes(confText);
         const rects = this._parseRects(confText);
         const edges = this._parseEdges(confText, nodes);
+        const categories = this._parseBrite(briteText); // mapId → category name
         this._assignZ(nodes, rects);
+
+        // Attach category to each node via its sub-pathway
+        for (const [, node] of nodes) {
+            node.category = categories.get(node.subPathway) || null;
+        }
 
         this._graph = {
             mapId: this.mapId,
-            nodes,        // Map<compoundId, { id, name, x, y, z, subPathway }>
-            edges,        // [{ reactionId, from, to, name }]
-            subPathways: rects, // [{ id, name, x1, y1, x2, y2 }]
+            nodes,
+            edges,
+            subPathways: rects,
+            categories,   // Map<pathwayId, categoryName>
             meta: {
                 nodeCount: nodes.size,
                 edgeCount: edges.length,
                 rectCount: rects.length,
+                categoryCount: categories.size,
                 fetchedAt: Date.now()
             }
         };
@@ -152,6 +163,22 @@ export class KEGGLoader {
         }
     }
 
+    // ── BRITE hierarchy → pathway category mapping ──────────────────────
+    _parseBrite(text) {
+        const map = new Map(); // mapXXXXX → category name
+        if (!text) return map;
+        let category = null;
+        for (const line of text.split('\n')) {
+            if (line.startsWith('B  ')) {
+                category = line.substring(3).trim();
+            } else if (line.startsWith('C    ') && category) {
+                const m = line.match(/C\s+(\d{5})/);
+                if (m) map.set('map' + m[1], category);
+            }
+        }
+        return map;
+    }
+
     // ── Fetch ─────────────────────────────────────────────────────────────
     async _fetch(endpoint) {
         try {
@@ -178,6 +205,8 @@ export class KEGGLoader {
             }
             data.nodes = new Map(data._nodeEntries);
             delete data._nodeEntries;
+            data.categories = new Map(data._catEntries || []);
+            delete data._catEntries;
             if (!data.nodes.size) {
                 localStorage.removeItem(this._cacheKey());
                 return null;
@@ -192,7 +221,9 @@ export class KEGGLoader {
             localStorage.setItem(this._cacheKey(), JSON.stringify({
                 ...graph,
                 _nodeEntries: [...graph.nodes.entries()],
-                nodes: undefined
+                nodes: undefined,
+                _catEntries: [...(graph.categories || new Map()).entries()],
+                categories: undefined
             }));
         } catch (e) {
             console.warn('[KEGGLoader] cache write failed:', e.message);

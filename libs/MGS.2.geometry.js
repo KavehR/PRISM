@@ -5058,9 +5058,13 @@ export function renderCube() {
     if (hitFound && MC.hover._hoveredReaction) {
         const hr = MC.hover._hoveredReaction;
         if (hr.mesh?.userData?.isKegg) {
-            // KEGG tooltip: compound or reaction name from stored lookup
+            // KEGG tooltip: compound ID + name + metabolic category
             const kn = hr.mesh.userData.keggNames;
-            _tooltip.show(hr.reactionId || '?', kn?.[hr.reactionId] || '', null, _lastMouseEvt);
+            const kc = hr.mesh.userData.keggCategories;
+            const name = kn?.[hr.reactionId] || '';
+            const cat = kc?.[hr.reactionId] || '';
+            const label = name + (cat ? `\n${cat}` : '');
+            _tooltip.show(hr.reactionId || '?', label, null, _lastMouseEvt);
         } else {
             let pName = '';
             if (hr.basePosition && Array.isArray(MC.data.pathwayModels)) {

@@ -12,21 +12,23 @@
 import * as THREE from 'three';
 import { mcInteraction } from '../mc-interaction.js';
 
-// ── KEGG sub-pathway colors ────────────────────────────────────────────────
-const KEGG_CAT = {
-    '001': 0xE8A0BF, '002': 0x7EC8E3, '003': 0xFFD580,
-    '004': 0xC5E1A5, '005': 0xB39DDB, '006': 0xF48FB1,
-    '007': 0xFFCC80, '008': 0x80CBC4, '009': 0xA5D6A7,
-    '010': 0xFFF59D, '011': 0xEF9A9A, '012': 0x90CAF9,
-    '013': 0x80DEEA, '014': 0xCE93D8, '015': 0xFFAB91,
+// ── Official KEGG metabolic category colors (from BRITE br08901) ───────────
+const CATEGORY_COLORS = {
+    'Carbohydrate metabolism':                      0x6C8EBF, // blue
+    'Energy metabolism':                            0x82B366, // green
+    'Lipid metabolism':                             0xD6B656, // amber
+    'Nucleotide metabolism':                        0x9673A6, // purple
+    'Amino acid metabolism':                        0xD97B6C, // salmon
+    'Metabolism of other amino acids':              0xE6977E, // coral
+    'Glycan biosynthesis and metabolism':            0xD4A76A, // tan
+    'Metabolism of cofactors and vitamins':          0x5FB5B0, // teal
+    'Metabolism of terpenoids and polyketides':      0xC87FAD, // rose
+    'Biosynthesis of other secondary metabolites':   0xE8A848, // orange
+    'Xenobiotics biodegradation and metabolism':     0x8C9AA0, // slate
+    'Chemical structure transformation maps':        0x7DA4C4, // steel blue
+    'Global and overview maps':                     0x888888, // gray
 };
-function _keggHex(mapId) {
-    if (!mapId) return 0xB0C4DE;
-    const n = mapId.replace('map', '');
-    return KEGG_CAT[n.substring(0, 3)]
-        || KEGG_CAT['0' + n.substring(0, 2)]
-        || 0xB0C4DE;
-}
+const DEFAULT_COLOR = 0xB0C4DE;
 
 export class KEGGRenderer {
     constructor() {
@@ -37,14 +39,17 @@ export class KEGGRenderer {
 
     build(graph, scene) {
         this.dispose();
-        const { nodes, edges, subPathways } = graph;
+        const { nodes, edges, categories } = graph;
         if (!nodes.size) return null;
 
         const bounds = _bounds(nodes);
         const S = 100;
 
-        const rectCol = {};
-        if (subPathways) for (const r of subPathways) rectCol[r.id] = _keggHex(r.id);
+        // Build node color lookup: node.category → hex
+        const _colorOf = (node) => {
+            const cat = node?.category;
+            return (cat && CATEGORY_COLORS[cat]) || DEFAULT_COLOR;
+        };
 
         const nodeArr = [...nodes.values()];
         const count = nodeArr.length;
@@ -90,7 +95,7 @@ export class KEGGRenderer {
             dummy.position.set(p.sx, p.sy, p.sz);
             dummy.updateMatrix();
             im.setMatrixAt(i, dummy.matrix);
-            col.setHex(rectCol[n.subPathway] || 0xB0C4DE);
+            col.setHex(_colorOf(n));
             im.setColorAt(i, col);
             rxIdList[i] = n.id;
             basePos[i] = { x: p.sx, y: p.sy, z: p.sz };
@@ -101,7 +106,9 @@ export class KEGGRenderer {
         im.instanceColor.needsUpdate = true;
         Object.assign(im.userData, {
             rxIdList, compoundIds: rxIdList,
-            basePositions: basePos, isKegg: true, keggNames: names
+            basePositions: basePos, isKegg: true, keggNames: names,
+            keggCategories: Object.fromEntries(
+                nodeArr.map(n => [n.id, n.category || '']))
         });
         this.cubesGroup.add(im);
         scene.add(this.cubesGroup);
@@ -120,8 +127,8 @@ export class KEGGRenderer {
             if (!fp || !tp) continue;
 
             const fN = nodes.get(e.from), tN = nodes.get(e.to);
-            fc.setHex(rectCol[fN?.subPathway] || 0xB0C4DE);
-            tc.setHex(rectCol[tN?.subPathway] || 0xB0C4DE);
+            fc.setHex(_colorOf(fN));
+            tc.setHex(_colorOf(tN));
 
             const pts = _manhattanSmooth(fp, tp);
             if (pts.length < 2) continue;
