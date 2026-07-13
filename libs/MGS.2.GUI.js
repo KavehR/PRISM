@@ -7,6 +7,8 @@ import { MC } from './MGS.2.state.js';
 import { KEGGLoader } from './kegg/KEGGLoader.js';
 import { KEGGRenderer } from './kegg/KEGGRenderer.js';
 import { entityRegistry } from './mc-entity-registry.js';
+import { projectManager } from '../src/project/ProjectManager.js';
+import { Dataset, DataSpec } from '../src/project/Dataset.js';
 MC.entityRegistry = entityRegistry; // expose on MC for cross-module access
 //----------------------------------------------------------------------------------------- GUI functions
 export let fileGUIParameters, settingsGUIParameters;
@@ -1710,14 +1712,16 @@ async function _loadExampleFromURL(url, label) {
             }
 }
 
-function _buildKEGGTree(graph, label) {
-    const tree = $("#sceneGraphTree").fancytree("getTree");
-    const mcNode = tree?.getNodeByKey("mcproject");
-    if (!mcNode) return;
-
-    // Remove previous KEGG subtree if reloading
-    const prev = tree.getNodeByKey('kegg-root');
-    if (prev) prev.remove();
+/**
+ * Register KEGG data as a PRISM Dataset via ProjectManager.
+ * OutlinerPanel picks it up automatically via DATASET_ADDED event.
+ */
+function _registerKEGGDataset(graph, label) {
+    // Remove previous KEGG dataset if reloading
+    if (MC.data._keggDatasetId) {
+        projectManager.removeDataset(MC.data._keggDatasetId);
+        MC.data._keggDatasetId = null;
+    }
 
     // Group compounds: category → pathway → compounds[]
     const catMap = new Map();
@@ -1736,45 +1740,39 @@ function _buildKEGGTree(graph, label) {
         for (const r of graph.subPathways) pwNames[r.id] = r.name;
     }
 
-    // Build hierarchy
-    const catChildren = [];
+    // Build hierarchy for OutlinerPanel._buildKEGGChildren()
+    const hierarchy = [];
     for (const [catName, pwMap] of [...catMap].sort((a, b) => a[0].localeCompare(b[0]))) {
-        const pwChildren = [];
+        const pathways = [];
         for (const [pwId, compounds] of [...pwMap].sort((a, b) => a[0].localeCompare(b[0]))) {
-            const name = pwNames[pwId] || pwId;
-            pwChildren.push({
-                title: `${name} (${compounds.length})`,
-                key: `kegg-pw:${pwId}`,
-                folder: true, expanded: false,
-                type: 'kegg-pathway', icon: false,
-                children: compounds
+            pathways.push({
+                id: pwId,
+                name: pwNames[pwId] || pwId,
+                visible: true,
+                compounds: compounds
                     .sort((a, b) => a.id.localeCompare(b.id))
-                    .map(c => ({
-                        title: `${c.id} ${c.name}`,
-                        key: c.id,
-                        folder: false,
-                        type: 'kegg-compound', icon: false
-                    }))
+                    .map(c => ({ id: c.id, name: c.name })),
             });
         }
-        catChildren.push({
-            title: `${catName} (${pwChildren.length})`,
-            key: `kegg-cat:${catName}`,
-            folder: true, expanded: false,
-            type: 'kegg-category', icon: false,
-            children: pwChildren
+        hierarchy.push({
+            id: catName,
+            name: catName,
+            visible: true,
+            pathways,
         });
     }
 
-    mcNode.addChildren([{
-        title: `KEGG ${label}`,
-        key: 'kegg-root',
-        folder: true, expanded: true,
-        type: 'kegg-map', icon: false,
-        children: catChildren
-    }]);
+    const dataset = new Dataset({
+        name: label,
+        dataSpec: DataSpec.KEGG_NETWORK,
+        dataMetadata: { group: 'KEGG Metabolic Network' },
+    });
+    dataset.keggMetadata = { hierarchy };
 
-    console.info(`[KEGGTree] ${catChildren.length} categories, ${graph.nodes.size} compounds`);
+    projectManager.addDataset(dataset);
+    MC.data._keggDatasetId = dataset.id;
+
+    console.info(`[KEGGDataset] ${hierarchy.length} categories, ${graph.nodes.size} compounds registered`);
 }
 
 async function _loadKEGGExample(mapId, label) {
@@ -1812,8 +1810,8 @@ async function _loadKEGGExample(mapId, label) {
             updateRender.orbitControls.update();
         }
 
-        // ── Populate Outliner: Category → Pathway → Compound ──────
-        _buildKEGGTree(graph, label);
+        // ── Register KEGG data as PRISM Dataset (OutlinerPanel auto-refreshes) ──
+        _registerKEGGDataset(graph, label);
 
         console.info('[KEGGExample] Scene built successfully');
     } catch (err) {
@@ -1879,6 +1877,7 @@ const MC_MENUS = {
         id: 'windows',
         label: 'Windows',
         items: [
+            { id: 'mc-outliner', label: 'Outliner', action: 'mc:window:outliner' },
             { id: 'mc-taxonomy', label: 'Taxonomy Graph', action: 'mc:window:taxonomy' },
             { id: 'mc-scene', label: 'Scene Graph', action: 'mc:window:scene-graph' },
         ]
@@ -1900,6 +1899,7 @@ export function createMenuBar() {
         'mc:create:metagenome': () => _createActions.metagenome(),
         'mc:create:organism':   () => _createActions.organism(),
         'mc:create:reaction':   () => _createActions.reaction(),
+        'mc:window:outliner':    () => window.APP?.outlinerPanel?.toggle(),
         'mc:window:taxonomy':    () => _windowActions.taxonomyGraph(),
         'mc:window:scene-graph': () => _windowActions.sceneGraph(),
     };

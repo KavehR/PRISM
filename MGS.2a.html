@@ -15,7 +15,8 @@
         {
             "imports": {
                 "three": "./libs/three.js-master/build/three.module.min.js",
-                "three/addons/": "./libs/three.js-master/examples/jsm/"
+                "three/addons/": "./libs/three.js-master/examples/jsm/",
+                "fflate": "./node_modules/fflate/esm/browser.js"
             }
         }
         </script>
@@ -38,6 +39,7 @@
 
     <script src="libs/fancytree-master/src/jquery.fancytree.js"></script>
     <script src="libs/fancytree-master/src/jquery.fancytree.dnd.js"></script>
+    <script src="libs/fancytree-master/src/jquery.fancytree.dnd5.js"></script>
     <script src="libs/fancytree-master/src/jquery.fancytree.edit.js"></script>
     <script src="libs/fancytree-master/src/jquery.fancytree.themeroller.js" type="text/javascript"></script>
     <script src="libs/fancytree-master/dist/modules/jquery.fancytree.filter.js" type="text/javascript"></script>
@@ -83,8 +85,19 @@
 
         import { renderCube } from './libs/MGS.2.geometry.js';
 
+        // ── PRISM OutlinerPanel integration ──────────────────────────────
+        import { OutlinerPanel } from './src/ui/panels/OutlinerPanel.js';
+        import { projectManager } from './src/project/ProjectManager.js';
+        import { eventBus } from './src/utils/EventBus.js';
 
-
+        // APP shim: OutlinerPanel has 4 optional APP.* refs (volumeRenderer,
+        // trackingRenderer, setTSActivePeriod) — none fire for KEGG data.
+        window.APP = window.APP || {
+            projectManager,
+            controlPanel: null,
+            trackingRenderer: null,
+            volumeRenderer: { unregisterDataset() {} },
+        };
 
         if (WebGL.isWebGL2Available() === false) { document.body.appendChild(WebGL.getWebGL2ErrorMessage()); }
 
@@ -103,6 +116,11 @@
         function init() {
 
             initUI();
+
+            // ── PRISM OutlinerPanel ──────────────────────────────────────
+            const outlinerPanel = new OutlinerPanel(document.body);
+            outlinerPanel.show();
+            window.APP.outlinerPanel = outlinerPanel;
 
             window.addEventListener('MC_UI:ready', () => {
                 setupScenes();

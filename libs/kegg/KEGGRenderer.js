@@ -11,6 +11,8 @@
  */
 import * as THREE from 'three';
 import { mcInteraction } from '../mc-interaction.js';
+import { MC } from '../MGS.2.state.js';
+import { projectManager } from '../../src/project/ProjectManager.js';
 
 // ── Official KEGG metabolic category colors (from BRITE br08901) ───────────
 const CATEGORY_COLORS = {
@@ -180,6 +182,119 @@ export class KEGGRenderer {
 
         const box = new THREE.Box3().setFromObject(this.cubesGroup);
         return box.getCenter(new THREE.Vector3());
+    }
+
+    /**
+     * Show/hide all compounds belonging to a KEGG category.
+     * @param {string} categoryName - BRITE category label
+     * @param {boolean} visible
+     */
+    setCategoryVisible(categoryName, visible) {
+        const im = this.cubesGroup?.children?.[0];
+        if (!im?.isInstancedMesh) return;
+        const cats = im.userData.keggCategories;
+        const ids = im.userData.compoundIds;
+        const opacityAttr = im.geometry.getAttribute('instancedOpacity');
+        if (!cats || !ids || !opacityAttr) return;
+
+        for (let i = 0; i < ids.length; i++) {
+            if (cats[ids[i]] === categoryName) {
+                opacityAttr.array[i] = visible ? 1.0 : 0.0;
+            }
+        }
+        opacityAttr.needsUpdate = true;
+
+        this._updatePipeVisibility();
+    }
+
+    /**
+     * Show/hide all compounds belonging to a specific sub-pathway.
+     * @param {string} pathwayId - sub-pathway identifier
+     * @param {boolean} visible
+     */
+    setPathwayVisible(pathwayId, visible) {
+        const im = this.cubesGroup?.children?.[0];
+        if (!im?.isInstancedMesh) return;
+        const nodeArr = im.userData.compoundIds;
+        const opacityAttr = im.geometry.getAttribute('instancedOpacity');
+        if (!nodeArr || !opacityAttr) return;
+
+        // Look up pathway membership from the graph stored in MC
+        const keggDatasetId = MC.data._keggDatasetId;
+        if (!keggDatasetId) return;
+        const ds = projectManager.getDataset(keggDatasetId);
+        if (!ds?.keggMetadata?.hierarchy) return;
+
+        // Collect compound IDs in this pathway
+        const compIds = new Set();
+        for (const cat of ds.keggMetadata.hierarchy) {
+            for (const pw of cat.pathways) {
+                if (pw.id === pathwayId) {
+                    for (const c of pw.compounds) compIds.add(c.id);
+                }
+            }
+        }
+
+        for (let i = 0; i < nodeArr.length; i++) {
+            if (compIds.has(nodeArr[i])) {
+                opacityAttr.array[i] = visible ? 1.0 : 0.0;
+            }
+        }
+        opacityAttr.needsUpdate = true;
+
+        this._updatePipeVisibility();
+    }
+
+    /**
+     * Update pipe segment alpha based on endpoint compound opacity.
+     * @private
+     */
+    _updatePipeVisibility() {
+        const im = this.cubesGroup?.children?.[0];
+        const pipes = this.pipesGroup?.children?.[0];
+        if (!im?.isInstancedMesh || !pipes) return;
+
+        const opacityAttr = im.geometry.getAttribute('instancedOpacity');
+        const ids = im.userData.compoundIds;
+        if (!opacityAttr || !ids) return;
+
+        // Build id → opacity lookup
+        const opMap = {};
+        for (let i = 0; i < ids.length; i++) {
+            opMap[ids[i]] = opacityAttr.array[i];
+        }
+
+        // Fade pipe segments whose both endpoints are hidden
+        const colorAttr = pipes.geometry.getAttribute('color');
+        const orig = pipes.userData._origColors;
+        if (!colorAttr || !orig) return;
+
+        const segCats = pipes.userData.segCategories;
+        for (let s = 0; s < segCats.length; s++) {
+            const base = s * 6; // 2 verts × 3 components
+            // Keep original colors but modulate alpha via color fade-to-black
+            const catVisible = segCats[s] ? !this._isCategoryHidden(segCats[s]) : true;
+            const factor = catVisible ? 1.0 : 0.05;
+            for (let k = 0; k < 6; k++) {
+                colorAttr.array[base + k] = orig[base + k] * factor;
+            }
+        }
+        colorAttr.needsUpdate = true;
+    }
+
+    /** @private */
+    _isCategoryHidden(categoryName) {
+        const im = this.cubesGroup?.children?.[0];
+        if (!im?.isInstancedMesh) return false;
+        const cats = im.userData.keggCategories;
+        const ids = im.userData.compoundIds;
+        const opacityAttr = im.geometry.getAttribute('instancedOpacity');
+        if (!cats || !ids || !opacityAttr) return false;
+
+        for (let i = 0; i < ids.length; i++) {
+            if (cats[ids[i]] === categoryName && opacityAttr.array[i] > 0) return false;
+        }
+        return true;
     }
 
     dispose() {

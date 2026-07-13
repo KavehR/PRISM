@@ -40,6 +40,7 @@ import * as MC_UI from './MGS.2.GUI.js';
 import * as UI from './ui.js';
 import { MC } from './MGS.2.state.js';
 import { mcInteraction } from './mc-interaction.js';
+import { eventBus } from '../src/utils/EventBus.js';
 
 export let mainScene, labelsScene, pathwaysScene;
 export let renderer, labelRenderer, camera, orbitControls, raycaster, mouse;
@@ -658,6 +659,49 @@ export function setupScenes() {
 
     // --- END NEW ---
 
+    // ── KEGG OutlinerPanel event wiring ──────────────────────────────
+    // Visibility toggle: hide/show entire KEGG categories or pathways
+    eventBus.on('kegg:visibility:changed', ({ categoryId, pathwayId, visible }) => {
+        const kr = MC.scene.keggRenderer;
+        if (!kr) return;
+        if (pathwayId) {
+            kr.setPathwayVisible(pathwayId, visible);
+        } else if (categoryId) {
+            kr.setCategoryVisible(categoryId, visible);
+        }
+    });
+
+    // Node selection: cross-view highlighting from OutlinerPanel
+    eventBus.on('kegg:node:selected', ({ keggId, keggType }) => {
+        if (keggType === 'compound' || keggType === 'pathway') {
+            mcInteraction.selectEntity(keggId, MC.entityRegistry);
+        } else if (keggType === 'category') {
+            // Highlight all compounds in this category
+            const related = new Set();
+            if (MC.entityRegistry) {
+                for (const e of MC.entityRegistry.ofCategory(keggId)) {
+                    related.add(e.keggId);
+                    for (const relId of e.allRelated) related.add(relId);
+                }
+            }
+            const firstCube = MC.scene.keggCubes?.children?.[0];
+            if (firstCube?.isInstancedMesh) {
+                const cIds = firstCube.userData.compoundIds;
+                const cats = firstCube.userData.keggCategories;
+                let target = null;
+                if (cIds && cats) {
+                    for (let i = 0; i < cIds.length; i++) {
+                        if (cats[cIds[i]] === keggId) {
+                            target = { mesh: firstCube, id: i };
+                            break;
+                        }
+                    }
+                }
+                mcInteraction.setBreatheTargets(
+                    target ? [target] : [], keggId, related);
+            }
+        }
+    });
 
 }
 

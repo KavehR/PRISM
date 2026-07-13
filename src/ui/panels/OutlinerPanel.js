@@ -475,6 +475,31 @@ export class OutlinerPanel {
                 color: #888;
             }
 
+            #outliner-tree .dataspec-kegg-network::before {
+                content: '\\2B21';
+                color: #80cbc4;
+            }
+
+            #outliner-tree .dataspec-kegg-category::before {
+                content: '\\1F5C2';
+                color: #80cbc4;
+            }
+
+            #outliner-tree .dataspec-kegg-pathway::before {
+                content: '\\1F6E4';
+                color: #b0bec5;
+            }
+
+            #outliner-tree .dataspec-kegg-compound::before {
+                content: '\\2B22';
+                color: #a5d6a7;
+            }
+
+            #outliner-tree .dataspec-group-kegg::before {
+                content: '\\1F9EC';
+                color: #80cbc4;
+            }
+
             /* RDS badge — small antenna icon after the tree icon */
             .outliner-rds-badge {
                 display: inline-block;
@@ -650,6 +675,14 @@ export class OutlinerPanel {
                     return 'dataspec-s111-period';
                 } else if (node.data.isS111Layer) {
                     return 'dataspec-s111-layer';
+                } else if (node.data.dataSpec === DataSpec.KEGG_NETWORK) {
+                    return 'dataspec-kegg-network';
+                } else if (node.data.isKEGGCategory) {
+                    return 'dataspec-kegg-category';
+                } else if (node.data.isKEGGPathway) {
+                    return 'dataspec-kegg-pathway';
+                } else if (node.data.isKEGGCompound) {
+                    return 'dataspec-kegg-compound';
                 } else if (node.data.dataSpec === DataSpec.TS_WATER_COLUMN) {
                     return 'dataspec-ts';
                 } else if (node.data.isTSPeriod) {
@@ -670,7 +703,16 @@ export class OutlinerPanel {
             activate: (event, data) => {
                 const node = data.node;
                 const d = node.data;
-                if (d.isTSPeriod && d.periodIdx != null) {
+                if (d.isKEGGCategory || d.isKEGGPathway || d.isKEGGCompound) {
+                    // KEGG node clicked — emit selection event for cross-view highlighting
+                    eventBus.emit('kegg:node:selected', {
+                        datasetId: d.datasetId,
+                        keggId: d.keggId,
+                        keggType: d.isKEGGCategory ? 'category'
+                            : d.isKEGGPathway ? 'pathway' : 'compound',
+                        name: node.title,
+                    });
+                } else if (d.isTSPeriod && d.periodIdx != null) {
                     // TS period clicked — switch active period (pass datasetId for multi-station)
                     if (window.APP?.setTSActivePeriod) {
                         window.APP.setTSActivePeriod(d.datasetId, d.periodIdx);
@@ -688,7 +730,10 @@ export class OutlinerPanel {
                     !d.isS111Tier &&
                     !d.isS111Period &&
                     !d.isS111Layer &&
-                    !d.isTSPeriod
+                    !d.isTSPeriod &&
+                    !d.isKEGGCategory &&
+                    !d.isKEGGPathway &&
+                    !d.isKEGGCompound
                 ) {
                     self._onDatasetSelected(d.datasetId);
                 }
@@ -779,6 +824,22 @@ export class OutlinerPanel {
                     );
                 } else if (d.isTSPeriod) {
                     // TS period — clickable only, no toggle buttons
+                } else if (d.isKEGGCategory) {
+                    const vis = d.visible !== false;
+                    $title.after(
+                        makeEye(vis, 'Toggle category', () =>
+                            self._toggleKEGGCategoryVisibility(d.datasetId, d.keggId)
+                        )
+                    );
+                } else if (d.isKEGGPathway) {
+                    const vis = d.visible !== false;
+                    $title.after(
+                        makeEye(vis, 'Toggle pathway', () =>
+                            self._toggleKEGGPathwayVisibility(d.datasetId, d.categoryId, d.keggId)
+                        )
+                    );
+                } else if (d.isKEGGCompound) {
+                    // Compound leaves — selectable only, no visibility toggle
                 } else if (d.datasetId) {
                     // Dataset-level node (root folder): trash + eye
                     const dataset = projectManager.getDataset(d.datasetId);
@@ -1112,6 +1173,25 @@ export class OutlinerPanel {
                 };
             }
 
+            // Special handling for KEGG Network — category/pathway/compound hierarchy
+            if (dataset.dataSpec === DataSpec.KEGG_NETWORK && dataset.keggMetadata?.hierarchy) {
+                const keggChildren = this._buildKEGGChildren(dataset);
+                return {
+                    title: dataset.name,
+                    key: dataset.id,
+                    active: dataset.id === activeId,
+                    expanded: true,
+                    folder: true,
+                    data: {
+                        datasetId: dataset.id,
+                        dataSpec: dataset.dataSpec,
+                        visible: dataset.visualization.visible,
+                    },
+                    children: keggChildren,
+                    _group: dataset.dataMetadata?.group || null,
+                };
+            }
+
             return {
                 title: dataset.name,
                 key: dataset.id,
@@ -1146,6 +1226,7 @@ export class OutlinerPanel {
             'CIESM Malo Rio': 'globe',
             'USGS Earthquake Hazards': 'globe',
             'Remote Streams': 'stream',
+            'KEGG Metabolic Network': 'kegg',
         };
         const grouped = [];
         const groupMap = {};
@@ -1556,6 +1637,125 @@ export class OutlinerPanel {
         }
 
         return periodNodes;
+    }
+
+    /**
+     * Build KEGG hierarchy children: Category → Pathway → Compound
+     * @param {Object} dataset - KEGG Network dataset with keggMetadata.hierarchy
+     * @returns {Array} Category tree nodes
+     * @private
+     */
+    _buildKEGGChildren(dataset) {
+        const hierarchy = dataset.keggMetadata.hierarchy;
+        const catNodes = [];
+
+        for (const cat of hierarchy) {
+            const pwNodes = [];
+            for (const pw of cat.pathways) {
+                const compNodes = pw.compounds.map(c => ({
+                    title: `${c.id} ${c.name}`,
+                    key: `${dataset.id}_kegg_${c.id}`,
+                    data: {
+                        datasetId: dataset.id,
+                        isKEGGCompound: true,
+                        keggId: c.id,
+                    },
+                }));
+                pwNodes.push({
+                    title: `${pw.name} (${pw.compounds.length})`,
+                    key: `${dataset.id}_kegg_pw_${pw.id}`,
+                    expanded: false,
+                    folder: true,
+                    data: {
+                        datasetId: dataset.id,
+                        isKEGGPathway: true,
+                        keggId: pw.id,
+                        categoryId: cat.id,
+                        visible: pw.visible !== false,
+                    },
+                    children: compNodes,
+                });
+            }
+            catNodes.push({
+                title: `${cat.name} (${cat.pathways.length})`,
+                key: `${dataset.id}_kegg_cat_${cat.id}`,
+                expanded: false,
+                folder: true,
+                data: {
+                    datasetId: dataset.id,
+                    isKEGGCategory: true,
+                    keggId: cat.id,
+                    visible: cat.visible !== false,
+                },
+                children: pwNodes,
+            });
+        }
+
+        return catNodes;
+    }
+
+    /**
+     * Toggle visibility for a KEGG category (all pathways & compounds within)
+     * @param {string} datasetId
+     * @param {string} categoryId
+     * @private
+     */
+    _toggleKEGGCategoryVisibility(datasetId, categoryId) {
+        const dataset = projectManager.getDataset(datasetId);
+        if (!dataset?.keggMetadata?.hierarchy) return;
+
+        const cat = dataset.keggMetadata.hierarchy.find(c => c.id === categoryId);
+        if (!cat) return;
+
+        const newVisible = cat.visible === false;
+        cat.visible = newVisible;
+        for (const pw of cat.pathways) pw.visible = newVisible;
+
+        eventBus.emit('kegg:visibility:changed', {
+            datasetId, categoryId, visible: newVisible,
+        });
+
+        // Update tree nodes
+        const catNode = this.fancytree?.getNodeByKey(`${datasetId}_kegg_cat_${categoryId}`);
+        if (catNode) {
+            catNode.data.visible = newVisible;
+            catNode.visit(child => { child.data.visible = newVisible; });
+            catNode.render(true);
+            catNode.visit(child => child.render(true));
+        }
+    }
+
+    /**
+     * Toggle visibility for a KEGG pathway
+     * @param {string} datasetId
+     * @param {string} categoryId
+     * @param {string} pathwayId
+     * @private
+     */
+    _toggleKEGGPathwayVisibility(datasetId, categoryId, pathwayId) {
+        const dataset = projectManager.getDataset(datasetId);
+        if (!dataset?.keggMetadata?.hierarchy) return;
+
+        const cat = dataset.keggMetadata.hierarchy.find(c => c.id === categoryId);
+        if (!cat) return;
+        const pw = cat.pathways.find(p => p.id === pathwayId);
+        if (!pw) return;
+
+        const newVisible = pw.visible === false;
+        pw.visible = newVisible;
+
+        eventBus.emit('kegg:visibility:changed', {
+            datasetId, categoryId, pathwayId, visible: newVisible,
+        });
+
+        const pwNode = this.fancytree?.getNodeByKey(`${datasetId}_kegg_pw_${pathwayId}`);
+        if (pwNode) {
+            pwNode.data.visible = newVisible;
+            pwNode.render(true);
+            // Update parent category eye
+            const catNode = this.fancytree?.getNodeByKey(`${datasetId}_kegg_cat_${categoryId}`);
+            if (catNode) catNode.render(true);
+        }
     }
 
     /**
