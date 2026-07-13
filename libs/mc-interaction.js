@@ -20,6 +20,7 @@ class McInteraction {
         // Breathe state
         this._targets = [];   // [{ mesh, id, origMatrix: Matrix4 }]
         this._dimmed = false;
+        this._highlightCategory = null; // KEGG category to keep visible
         this.AMPLITUDE = 0.34;
         this.FREQ = 4.0;
 
@@ -47,9 +48,10 @@ class McInteraction {
     }
 
     // ── Breathe: set / clear / tick ───────────────────────────────────────
-    setBreatheTargets(targets) {
-        // targets: [{ mesh, id }]
+    setBreatheTargets(targets, highlightCategory = null) {
+        // targets: [{ mesh, id }], highlightCategory: KEGG category to keep visible
         this.clearBreathe();
+        this._highlightCategory = highlightCategory;
         for (let i = 0; i < targets.length; i++) {
             const t = targets[i];
             const mat = new THREE.Matrix4();
@@ -69,6 +71,7 @@ class McInteraction {
             t.mesh.instanceMatrix.needsUpdate = true;
         }
         this._targets.length = 0;
+        this._highlightCategory = null;
         if (this._dimmed) {
             this._setDim(false);
             this._dimmed = false;
@@ -146,9 +149,16 @@ class McInteraction {
                     if (!mesh.isInstancedMesh) continue;
                     const attr = mesh.geometry.getAttribute('instancedOpacity');
                     if (!attr) continue;
+                    const cats = (dim && this._highlightCategory)
+                        ? mesh.userData.keggCategories : null;
+                    const cIds = cats ? mesh.userData.compoundIds : null;
                     for (let i = 0; i < attr.count; i++) {
                         if (dim && hoveredSet.has(`${mesh.uuid}:${i}`)) {
-                            attr.array[i] = 1.0;
+                            attr.array[i] = 1.0; // hovered — pulsing
+                        } else if (cats && cIds) {
+                            // KEGG: same category = full, others dim
+                            attr.array[i] = (cats[cIds[i]] === this._highlightCategory)
+                                ? 1.0 : 0.08;
                         } else {
                             attr.array[i] = dim ? 0.08 : 1.0;
                         }
@@ -164,7 +174,7 @@ class McInteraction {
                         if (line.material._origOpacity === undefined)
                             line.material._origOpacity = line.material.opacity;
                         line.material.opacity = dim
-                            ? line.material._origOpacity * 0.1
+                            ? line.material._origOpacity * (this._highlightCategory ? 0.35 : 0.1)
                             : line.material._origOpacity;
                     }
                 }

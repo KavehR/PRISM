@@ -4854,7 +4854,7 @@ function _clearBreathe() {
     mcInteraction.clearBreathe();
     MC.hover._hoveredReaction = null;
 }
-function _setBreatheTargets(targets) { mcInteraction.setBreatheTargets(targets); }
+function _setBreatheTargets(targets, category) { mcInteraction.setBreatheTargets(targets, category); }
 function _tickBreathe(time) {
     _ensureSceneRegistered();
     mcInteraction.tick(time);
@@ -4974,7 +4974,11 @@ export function renderCube() {
 
                 // Breathe the hovered cube — only change target when it changes
                 if (!mcInteraction._targets.length || mcInteraction._targets[0].mesh !== obj || mcInteraction._targets[0].id !== instanceId) {
-                    _setBreatheTargets([{ mesh: obj, id: instanceId }]);
+                    // KEGG: pass metabolic category so same-category cubes stay visible
+                    const keggCat = obj.userData.isKegg
+                        ? obj.userData.keggCategories?.[rxIds[instanceId]] || null
+                        : null;
+                    _setBreatheTargets([{ mesh: obj, id: instanceId }], keggCat);
                 }
 
                 let compositeKey = null;
