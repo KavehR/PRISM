@@ -6,6 +6,8 @@ import * as UI from './ui.js';
 import { MC } from './MGS.2.state.js';
 import { KEGGLoader } from './kegg/KEGGLoader.js';
 import { KEGGRenderer } from './kegg/KEGGRenderer.js';
+import { entityRegistry } from './mc-entity-registry.js';
+MC.entityRegistry = entityRegistry; // expose on MC for cross-module access
 //----------------------------------------------------------------------------------------- GUI functions
 export let fileGUIParameters, settingsGUIParameters;
 let settingsGUI;
@@ -1454,6 +1456,9 @@ async function _loadExampleFromURL(url, label) {
                 const envelope = JSON.parse(jsonEntry.content);
                 MC.data.currentProject = bioModels.MCProject.fromJSON(envelope.project);
 
+                // Populate entity registry from project data
+                entityRegistry.populateFromProject(MC.data.currentProject);
+
                 // Rebuild FancyTree UI
                 const tree = $("#sceneGraphTree").fancytree("getTree");
                 const root = tree.getRootNode();
@@ -1718,6 +1723,9 @@ async function _loadKEGGExample(mapId, label) {
         }
 
         console.info(`[KEGGExample] ${graph.nodes.size} compounds, ${graph.edges.length} reactions`);
+
+        // Populate entity registry
+        entityRegistry.populateFromKEGG(graph);
 
         // Dispose previous KEGG scene
         if (MC.scene.keggRenderer) MC.scene.keggRenderer.dispose();
