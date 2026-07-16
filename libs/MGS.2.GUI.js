@@ -828,6 +828,7 @@ export function createFileGUI() {
                             }
 
                             updateRender.buildGeometry();
+                            _registerMetaDAGDataset(name || 'MetaDAG Import');
                         }
 
                         // 2. Branch on how many true data‑folders we found:
@@ -1181,6 +1182,9 @@ export function createFileGUI() {
 
                 updateRender.buildGeometry();
                 updateRender.rebuildGeometry();
+
+                // Register MetaDAG data as PRISM Dataset
+                _registerMetaDAGDataset(MC.data.currentProject?.title || 'MetaDAG Project');
 
                 // Restore persisted selection state (if present)
                 if (typeof envelope !== 'undefined' && Array.isArray(envelope.selection)) {
@@ -1619,6 +1623,9 @@ async function _loadExampleFromURL(url, label) {
 
                 updateRender.buildGeometry();
 
+                // Register MetaDAG data as PRISM Dataset
+                _registerMetaDAGDataset(MC.data.currentProject?.title || label);
+
                 // Restore persisted selection state (if present)
                 if (typeof envelope !== 'undefined' && Array.isArray(envelope.selection)) {
                     // Reset existing selection data structures
@@ -1716,6 +1723,43 @@ async function _loadExampleFromURL(url, label) {
  * Register KEGG data as a PRISM Dataset via ProjectManager.
  * OutlinerPanel picks it up automatically via DATASET_ADDED event.
  */
+/**
+ * Register MetaDAG project data as a PRISM Dataset (METAGENOME DataSpec).
+ * Exposes mcSettings + mcUpdateRender on APP so the bridge can reach them.
+ */
+function _registerMetaDAGDataset(projectTitle) {
+    // Remove previous MetaDAG dataset if reloading
+    if (MC.data._metadagDatasetId) {
+        projectManager.removeDataset(MC.data._metadagDatasetId);
+        MC.data._metadagDatasetId = null;
+    }
+
+    const dataset = new Dataset({
+        name: projectTitle || 'MetaDAG Project',
+        dataSpec: DataSpec.METAGENOME,
+        dataMetadata: { group: 'Metacube' },
+    });
+
+    projectManager.addDataset(dataset);
+    MC.data._metadagDatasetId = dataset.id;
+
+    // Expose settings + MC state + update functions for the PRISM bridge
+    if (window.APP) {
+        window.APP.mcSettings = settingsGUIParameters;
+        window.APP.mcState = MC;
+        window.APP.mcUpdateRender = {
+            updateReactionsOpacity: updateRender.updateReactionsOpacity,
+            updateLinksOpacity: updateRender.updateLinksOpacity,
+            updatePathwaysOpacity: updateRender.updatePathwaysOpacity,
+            updateGridOpacity: updateRender.updateGridOpacity,
+            updateReactionsScale: updateRender.updateReactionsScale,
+            rebuildGeometry: updateRender.rebuildGeometry,
+        };
+    }
+
+    console.info(`[MetaDAG] Registered dataset: ${projectTitle}`);
+}
+
 function _registerKEGGDataset(graph, label) {
     // Remove previous KEGG dataset if reloading
     if (MC.data._keggDatasetId) {
@@ -1797,6 +1841,7 @@ async function _loadKEGGExample(mapId, label) {
 
         const keggRenderer = new KEGGRenderer();
         MC.scene.keggRenderer = keggRenderer;
+        if (window.APP) window.APP.keggRenderer = keggRenderer;
 
         const center = keggRenderer.build(graph, updateRender.mainScene);
         MC.scene.keggCubes = keggRenderer.cubesGroup;
@@ -1924,7 +1969,6 @@ export function createMenuBar() {
 export function createSettingsGUI() {
 
     settingsGUIParameters = {
-
         display_all_reactions_labels: true,
         common_reaction: true,
         reactions_opacity: 1.0,
@@ -1938,43 +1982,23 @@ export function createSettingsGUI() {
 
     MC.ui._settingsCtrls = MC.ui._settingsCtrls || {};
 
+    // Expose settings + MC state for the PRISM bridge
+    if (window.APP) {
+        window.APP.mcSettings = settingsGUIParameters;
+        window.APP.mcState = MC;
+        window.APP.mcUpdateRender = {
+            updateReactionsOpacity: updateRender.updateReactionsOpacity,
+            updateLinksOpacity: updateRender.updateLinksOpacity,
+            updatePathwaysOpacity: updateRender.updatePathwaysOpacity,
+            updateGridOpacity: updateRender.updateGridOpacity,
+            updateReactionsScale: updateRender.updateReactionsScale,
+            rebuildGeometry: updateRender.rebuildGeometry,
+        };
+    }
 
     window.dispatchEvent(new Event('MC_UI:ready'));
 
-    const panel = document.getElementById("settingsPanel");
-
-    // ── Vanilla slider builder ──────────────────────────────────────────────
-    function _mcSlider(container, label, key, min, max, step, onChange) {
-        const row = document.createElement('div');
-        row.className = 'mc-ctrl-row';
-        const lbl = document.createElement('span');
-        lbl.className = 'mc-ctrl-label';
-        lbl.textContent = label;
-        const inp = document.createElement('input');
-        inp.type = 'range'; inp.min = min; inp.max = max; inp.step = step;
-        inp.value = settingsGUIParameters[key];
-        inp.className = 'mc-ctrl-slider';
-        const valSpan = document.createElement('span');
-        valSpan.className = 'mc-ctrl-value';
-        valSpan.textContent = Number(inp.value).toFixed(2);
-        inp.addEventListener('input', () => {
-            const v = parseFloat(inp.value);
-            settingsGUIParameters[key] = v;
-            valSpan.textContent = v.toFixed(2);
-            onChange(v);
-        });
-        row.append(lbl, inp, valSpan);
-        container.appendChild(row);
-        MC.ui._settingsCtrls[key] = {
-            updateDisplay() {
-                inp.value = settingsGUIParameters[key];
-                valSpan.textContent = Number(inp.value).toFixed(2);
-            }
-        };
-        return row;
-    }
-
-    // ── Vanilla dropdown builder ────────────────────────────────────────────
+    // ── Vanilla dropdown builder (kept for operations section) ──────────────
     function _mcDropdown(container, label, options, initialValue, onChange) {
         const row = document.createElement('div');
         row.className = 'mc-ctrl-row';
@@ -1995,49 +2019,24 @@ export function createSettingsGUI() {
         return { rowEl: row, selectEl: sel, labelEl: lbl };
     }
 
-    // ── Vanilla folder builder ──────────────────────────────────────────────
-    function _mcFolder(container, title) {
-        const folder = document.createElement('div');
-        folder.className = 'mc-folder';
-        const hdr = document.createElement('div');
-        hdr.className = 'mc-folder-header';
-        hdr.textContent = title;
-        const body = document.createElement('div');
-        body.className = 'mc-folder-body';
-        hdr.addEventListener('click', () => folder.classList.toggle('mc-folder-closed'));
-        folder.append(hdr, body);
-        container.appendChild(folder);
-        return body;
-    }
+    // ── Operations section (boolean ops — stays here until Phase D) ─────────
+    const panel = document.getElementById("settingsPanel");
+    if (!panel) { return; }
 
-    // ── Build the settings panel ────────────────────────────────────────────
     const guiRoot = document.createElement('div');
     guiRoot.id = 'settingsGUI';
     guiRoot.className = 'mc-settings-panel';
 
-    _mcSlider(guiRoot, 'all reactions opacity', 'reactions_opacity', 0, 1, 0.01, updateRender.updateReactionsOpacity);
-    _mcSlider(guiRoot, 'all links opacity', 'links_opacity', 0, 1, 0.01, updateRender.updateLinksOpacity);
-    _mcSlider(guiRoot, 'all pathways opacity', 'pathways_opacity', 0, 1, 0.01, updateRender.updatePathwaysOpacity);
-    _mcSlider(guiRoot, 'grid opacity', 'grid_opacity', 0, 1, 0.01, updateRender.updateGridOpacity);
-    _mcSlider(guiRoot, 'reactions X scale', 'reactions_X_scale', 0.01, 20, 0.01, updateRender.updateReactionsScale);
-    _mcSlider(guiRoot, 'reactions Y scale', 'reactions_Y_scale', 0.01, 20, 0.01, updateRender.updateReactionsScale);
-    _mcSlider(guiRoot, 'reactions Z scale', 'reactions_Z_scale', 0.01, 20, 0.01, updateRender.updateReactionsScale);
+    // Operations header
+    const opsHdr = document.createElement('div');
+    opsHdr.className = 'mc-folder-header';
+    opsHdr.textContent = 'Boolean Operations';
+    opsHdr.style.cssText = 'cursor:pointer; padding:6px 10px; background:rgba(30,30,50,0.6); border-bottom:1px solid #333355; color:#4fc3f7; font-size:13px;';
+    const opsBody = document.createElement('div');
+    opsBody.className = 'mc-folder-body';
+    opsHdr.addEventListener('click', () => opsBody.style.display = opsBody.style.display === 'none' ? '' : 'none');
+    guiRoot.append(opsHdr, opsBody);
 
-    // Sort folder
-    const sortBody = _mcFolder(guiRoot, 'sort');
-    _mcDropdown(sortBody, 'reactions by', [
-        ['reaction name', 'reaction'], ['pathway name', 'pathway'],
-        ['reactions occurrences', 'occurrence'], ['primary pathway', 'primaryPathway'],
-        ['median pathway', 'medianPathway']
-    ], 'reaction', v => { MC.settings.sortReactionsBy = v; updateRender.rebuildGeometry(); });
-    _mcDropdown(sortBody, 'pathways by', [
-        ['reaction name', 'reaction'], ['pathway name', 'pathway'],
-        ['reactions occurrences', 'occurrence'], ['top enzyme', 'topEnzyme'],
-        ['median reaction', 'medianReaction']
-    ], 'pathway', v => { MC.settings.sortPathwaysBy = v; updateRender.rebuildGeometry(); });
-
-    // Operations folder
-    const opsBody = _mcFolder(guiRoot, 'operations');
     MC.ui.booleans = { booleans: false };
     MC.ui.booleansCtrl = null;
     const operandCtrls = [];
@@ -2101,31 +2100,7 @@ export function createSettingsGUI() {
     MC.ui.updateOperandsEnabled = updateOperandsEnabled;
     updateOperandsEnabled(false);
 
-    // Mount into settings panel
     panel.appendChild(guiRoot);
-
-    // Resizable left handle
-    const leftHandle = panel.querySelector('.resizer.left');
-    if (leftHandle) {
-        let startX, startW;
-        leftHandle.addEventListener('mousedown', e => {
-            e.preventDefault();
-            startX = e.clientX;
-            startW = panel.getBoundingClientRect().width;
-            const onMove = e2 => {
-                const newW = startW + (startX - e2.clientX);
-                if (newW >= parseFloat(getComputedStyle(panel).minWidth)) {
-                    panel.style.width = `${newW}px`;
-                }
-            };
-            const onUp = () => {
-                document.removeEventListener('mousemove', onMove);
-                document.removeEventListener('mouseup', onUp);
-            };
-            document.addEventListener('mousemove', onMove);
-            document.addEventListener('mouseup', onUp);
-        });
-    }
 }
 
 

@@ -85,9 +85,12 @@
 
         import { renderCube } from './libs/MGS.2.geometry.js';
 
-        // ── PRISM OutlinerPanel integration ──────────────────────────────
+        // ── PRISM UI integration ──────────────────────────────────────────
         import { OutlinerPanel } from './src/ui/panels/OutlinerPanel.js';
-        import { projectManager } from './src/project/ProjectManager.js';
+        import { ControlPanel } from './src/ui/components/ControlPanel.js';
+        import { ControlFactory } from './src/ui/components/ControlFactory.js';
+        import { createBridgeForDataset } from './src/ui/bridges/ControlBridges.js';
+        import { projectManager, ProjectEvents } from './src/project/ProjectManager.js';
         import { eventBus } from './src/utils/EventBus.js';
 
         // APP shim: OutlinerPanel has 4 optional APP.* refs (volumeRenderer,
@@ -95,6 +98,8 @@
         window.APP = window.APP || {
             projectManager,
             controlPanel: null,
+            controlFactory: null,
+            keggRenderer: null,
             trackingRenderer: null,
             volumeRenderer: { unregisterDataset() {} },
         };
@@ -121,6 +126,26 @@
             const outlinerPanel = new OutlinerPanel(document.body);
             outlinerPanel.show();
             window.APP.outlinerPanel = outlinerPanel;
+
+            // ── PRISM ControlPanel (schema-driven per-dataset controls) ──
+            const controlPanel = new ControlPanel({
+                title: 'Visualization Controls',
+                width: 280,
+                position: 'right'
+            });
+            controlPanel.mount(document.body);
+            window.APP.controlPanel = controlPanel;
+            window.APP.controlFactory = new ControlFactory(controlPanel);
+
+            // Rebuild controls when active dataset changes
+            eventBus.on(ProjectEvents.ACTIVE_DATASET_CHANGED, ({ datasetId }) => {
+                const dataset = projectManager.getDataset(datasetId);
+                if (!dataset || !window.APP.controlFactory) return;
+                const bridge = createBridgeForDataset(window.APP, dataset);
+                window.APP.controlFactory.clearSchemaFolders();
+                const schema = dataset.getControlSchema();
+                window.APP.controlFactory.buildFromSchema(schema, dataset, bridge);
+            });
 
             window.addEventListener('MC_UI:ready', () => {
                 setupScenes();

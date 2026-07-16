@@ -31,6 +31,7 @@ export const DataSpec = {
     OVERLAY_2D: '2D Overlay', // Generic 2D overlay (future)
     GEO_TECTONIC: 'Geo-Tectonic', // Vector geoscience features (shapefile-based)
     KEGG_NETWORK: 'KEGG Network', // KEGG metabolic network (Metacube)
+    METAGENOME: 'Metagenome', // MetaDAG pathway/reaction view (Metacube)
 };
 
 /**
@@ -1279,6 +1280,149 @@ export class Dataset {
                         options: {},
                         lockable: false,
                         default: meta.layerColor || '#888888',
+                    },
+                ];
+
+            case DataSpec.METAGENOME:
+                return [
+                    {
+                        id: 'reactions_opacity',
+                        label: 'Reactions Opacity',
+                        type: 'slider',
+                        group: 'Rendering',
+                        valueKey: 'visualization.reactionsOpacity',
+                        options: { min: 0, max: 1, step: 0.01, unit: '%' },
+                        lockable: false,
+                        default: 1.0,
+                    },
+                    {
+                        id: 'links_opacity',
+                        label: 'Links Opacity',
+                        type: 'slider',
+                        group: 'Rendering',
+                        valueKey: 'visualization.linksOpacity',
+                        options: { min: 0, max: 1, step: 0.01, unit: '%' },
+                        lockable: false,
+                        default: 0.07,
+                    },
+                    {
+                        id: 'pathways_opacity',
+                        label: 'Pathways Opacity',
+                        type: 'slider',
+                        group: 'Rendering',
+                        valueKey: 'visualization.pathwaysOpacity',
+                        options: { min: 0, max: 1, step: 0.01, unit: '%' },
+                        lockable: false,
+                        default: 1.0,
+                    },
+                    {
+                        id: 'grid_opacity',
+                        label: 'Grid Opacity',
+                        type: 'slider',
+                        group: 'Rendering',
+                        valueKey: 'visualization.gridOpacity',
+                        options: { min: 0, max: 1, step: 0.01, unit: '%' },
+                        lockable: false,
+                        default: 0.08,
+                    },
+                    {
+                        id: 'labels',
+                        label: 'Labels',
+                        type: 'checkbox',
+                        group: 'Rendering',
+                        valueKey: 'visualization.labels',
+                        lockable: false,
+                        default: true,
+                    },
+                    {
+                        id: 'scale_x',
+                        label: 'Scale X',
+                        type: 'slider',
+                        group: 'Layout',
+                        valueKey: 'visualization.scaleX',
+                        options: { min: 0.01, max: 20, step: 0.01 },
+                        lockable: false,
+                        default: 1.0,
+                    },
+                    {
+                        id: 'scale_y',
+                        label: 'Scale Y',
+                        type: 'slider',
+                        group: 'Layout',
+                        valueKey: 'visualization.scaleY',
+                        options: { min: 0.01, max: 20, step: 0.01 },
+                        lockable: false,
+                        default: 1.0,
+                    },
+                    {
+                        id: 'scale_z',
+                        label: 'Scale Z',
+                        type: 'slider',
+                        group: 'Layout',
+                        valueKey: 'visualization.scaleZ',
+                        options: { min: 0.01, max: 20, step: 0.01 },
+                        lockable: false,
+                        default: 1.0,
+                    },
+                    {
+                        id: 'sort_reactions',
+                        label: 'Sort Reactions By',
+                        type: 'dropdown',
+                        group: 'Sort',
+                        valueKey: 'visualization.sortReactions',
+                        options: {
+                            choices: [
+                                { value: 'reaction', label: 'Reaction Name' },
+                                { value: 'pathway', label: 'Pathway Name' },
+                                { value: 'occurrence', label: 'Occurrences' },
+                                { value: 'primaryPathway', label: 'Primary Pathway' },
+                                { value: 'medianPathway', label: 'Median Pathway' },
+                            ],
+                        },
+                        lockable: false,
+                        default: 'reaction',
+                    },
+                    {
+                        id: 'sort_pathways',
+                        label: 'Sort Pathways By',
+                        type: 'dropdown',
+                        group: 'Sort',
+                        valueKey: 'visualization.sortPathways',
+                        options: {
+                            choices: [
+                                { value: 'reaction', label: 'Reaction Name' },
+                                { value: 'pathway', label: 'Pathway Name' },
+                                { value: 'occurrence', label: 'Occurrences' },
+                                { value: 'topEnzyme', label: 'Top Enzyme' },
+                                { value: 'medianReaction', label: 'Median Reaction' },
+                            ],
+                        },
+                        lockable: false,
+                        default: 'pathway',
+                    },
+                ];
+
+            case DataSpec.KEGG_NETWORK:
+                return [
+                    {
+                        id: 'compound_opacity',
+                        label: 'Compound Opacity',
+                        type: 'slider',
+                        group: 'Rendering',
+                        valueKey: 'visualization.opacity',
+                        options: { min: 0, max: 1, step: 0.01, unit: '%' },
+                        lockable: false,
+                        default: 1.0,
+                    },
+                    {
+                        id: 'pipe_opacity',
+                        label: 'Pipe Opacity',
+                        type: 'slider',
+                        group: 'Rendering',
+                        valueKey: 'visualization.pipeOpacity',
+                        options: { min: 0, max: 1, step: 0.01, unit: '%' },
+                        lockable: false,
+                        default: 0.5,
                     },
                 ];
 

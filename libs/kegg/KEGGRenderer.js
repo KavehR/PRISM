@@ -297,6 +297,44 @@ export class KEGGRenderer {
         return true;
     }
 
+    /**
+     * Set opacity of all compound cubes (respects per-category visibility).
+     * @param {number} v - 0..1
+     */
+    setCompoundOpacity(v) {
+        const im = this.cubesGroup?.children?.[0];
+        if (!im?.isInstancedMesh) return;
+        const opacityAttr = im.geometry.getAttribute('instancedOpacity');
+        if (!opacityAttr) return;
+        // Store base opacity so category toggles can use it
+        this._compoundOpacity = v;
+        for (let i = 0; i < opacityAttr.array.length; i++) {
+            // Only set visible compounds (hidden ones stay 0)
+            if (opacityAttr.array[i] > 0) opacityAttr.array[i] = v;
+        }
+        opacityAttr.needsUpdate = true;
+    }
+
+    /** @returns {number} Current compound opacity (default 1.0) */
+    getCompoundOpacity() {
+        return this._compoundOpacity ?? 1.0;
+    }
+
+    /**
+     * Set opacity of all pipe connections.
+     * @param {number} v - 0..1
+     */
+    setPipeOpacity(v) {
+        const pipes = this.pipesGroup?.children?.[0];
+        if (pipes?.material) pipes.material.opacity = v;
+        this._pipeOpacity = v;
+    }
+
+    /** @returns {number} Current pipe opacity (default 0.5) */
+    getPipeOpacity() {
+        return this._pipeOpacity ?? 0.5;
+    }
+
     dispose() {
         mcInteraction.unregisterScene('kegg');
         for (const grp of [this.cubesGroup, this.pipesGroup, this.cyclesGroup]) {
