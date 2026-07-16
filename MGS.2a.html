@@ -89,6 +89,8 @@
         import { OutlinerPanel } from './src/ui/panels/OutlinerPanel.js';
         import { ControlPanel } from './src/ui/components/ControlPanel.js';
         import { ControlFactory } from './src/ui/components/ControlFactory.js';
+        import { DockManager } from './src/ui/DockManager.js';
+        import { applyDockableBehavior } from './src/ui/mixins/DockablePanelMixin.js';
         import { createBridgeForDataset } from './src/ui/bridges/ControlBridges.js';
         import { projectManager, ProjectEvents } from './src/project/ProjectManager.js';
         import { eventBus } from './src/utils/EventBus.js';
@@ -136,6 +138,18 @@
             controlPanel.mount(document.body);
             window.APP.controlPanel = controlPanel;
             window.APP.controlFactory = new ControlFactory(controlPanel);
+
+            // ── DockManager (drag/resize/dock for panels) ──
+            const dockManager = new DockManager('sceneContainer', () => {});
+            window.APP.dockManager = dockManager;
+            dockManager.registerPanel(outlinerPanel);
+            applyDockableBehavior(outlinerPanel, dockManager);
+            dockManager.registerPanel(controlPanel);
+            applyDockableBehavior(controlPanel, dockManager);
+
+            // Default dock layout: outliner left, controls right
+            dockManager.dockPanel(outlinerPanel, 'left');
+            dockManager.dockPanel(controlPanel, 'right');
 
             // Rebuild controls when active dataset changes
             eventBus.on(ProjectEvents.ACTIVE_DATASET_CHANGED, ({ datasetId }) => {
