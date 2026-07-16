@@ -2051,15 +2051,12 @@ export function createSettingsGUI() {
         return { rowEl: row, selectEl: sel, labelEl: lbl };
     }
 
-    // ── Operations section (boolean ops — stays here until Phase D) ─────────
-    const panel = document.getElementById("settingsPanel");
-    if (!panel) { return; }
-
+    // ── Boolean Operations section (mounts into PRISM ControlPanel) ────────
     const guiRoot = document.createElement('div');
     guiRoot.id = 'settingsGUI';
     guiRoot.className = 'mc-settings-panel';
 
-    // Operations header
+    // Operations folder styled like PRISM panel folders
     const opsHdr = document.createElement('div');
     opsHdr.className = 'mc-folder-header';
     opsHdr.textContent = 'Boolean Operations';
@@ -2132,7 +2129,16 @@ export function createSettingsGUI() {
     MC.ui.updateOperandsEnabled = updateOperandsEnabled;
     updateOperandsEnabled(false);
 
-    panel.appendChild(guiRoot);
+    // Store for ControlPanel mounting (Phase D: no longer uses #settingsPanel)
+    MC.ui._booleanOpsElement = guiRoot;
+
+    // Mount into ControlPanel if available, otherwise fall back to settingsPanel
+    if (window.APP?.controlPanel?.datasetContentElement) {
+        window.APP.controlPanel.datasetContentElement.appendChild(guiRoot);
+    } else {
+        const panel = document.getElementById("settingsPanel");
+        if (panel) panel.appendChild(guiRoot);
+    }
 }
 
 

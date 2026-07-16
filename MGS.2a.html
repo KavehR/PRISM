@@ -57,11 +57,8 @@
         </div>
     </div>
 
-    <div id="settingsPanel">
-        <!-- lil-gui will go here -->
-        <div class="resizer left"></div>
-        <div class="resizer bottom"></div>
-    </div>
+    <!-- settingsPanel kept as hidden fallback; boolean ops now mount in ControlPanel -->
+    <div id="settingsPanel" style="display:none"></div>
 
 
 
@@ -159,6 +156,12 @@
                 window.APP.controlFactory.clearSchemaFolders();
                 const schema = dataset.getControlSchema();
                 window.APP.controlFactory.buildFromSchema(schema, dataset, bridge);
+
+                // Re-mount boolean ops into ControlPanel for METAGENOME
+                const boolOps = window.APP.mcState?.ui?._booleanOpsElement;
+                if (boolOps && dataset.dataSpec === 'Metagenome') {
+                    controlPanel.datasetContentElement.appendChild(boolOps);
+                }
             });
 
             // Wire MetaDAG Outliner events to 3D scene
