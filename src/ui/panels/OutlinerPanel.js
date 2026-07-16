@@ -500,6 +500,36 @@ export class OutlinerPanel {
                 color: #80cbc4;
             }
 
+            #outliner-tree .dataspec-metagenome::before {
+                content: '\\1F30C';
+                color: #ce93d8;
+            }
+
+            #outliner-tree .dataspec-metadag-sample::before {
+                content: '\\1F9EA';
+                color: #a5d6a7;
+            }
+
+            #outliner-tree .dataspec-metadag-pathway::before {
+                content: '\\1F6E4';
+                color: #90caf9;
+            }
+
+            #outliner-tree .dataspec-metadag-reaction::before {
+                content: '\\2697';
+                color: #ffcc80;
+            }
+
+            #outliner-tree .dataspec-metadag-item::before {
+                content: '\\2022';
+                color: #b0bec5;
+            }
+
+            #outliner-tree .dataspec-group-metacube::before {
+                content: '\\1F9EC';
+                color: #ce93d8;
+            }
+
             /* RDS badge — small antenna icon after the tree icon */
             .outliner-rds-badge {
                 display: inline-block;
@@ -675,6 +705,16 @@ export class OutlinerPanel {
                     return 'dataspec-s111-period';
                 } else if (node.data.isS111Layer) {
                     return 'dataspec-s111-layer';
+                } else if (node.data.dataSpec === DataSpec.METAGENOME) {
+                    return 'dataspec-metagenome';
+                } else if (node.data.isMetaDAGSample) {
+                    return 'dataspec-metadag-sample';
+                } else if (node.data.isMetaDAGPathway) {
+                    return 'dataspec-metadag-pathway';
+                } else if (node.data.isMetaDAGReaction) {
+                    return 'dataspec-metadag-reaction';
+                } else if (node.data.isMetaDAGItem) {
+                    return 'dataspec-metadag-item';
                 } else if (node.data.dataSpec === DataSpec.KEGG_NETWORK) {
                     return 'dataspec-kegg-network';
                 } else if (node.data.isKEGGCategory) {
@@ -703,7 +743,15 @@ export class OutlinerPanel {
             activate: (event, data) => {
                 const node = data.node;
                 const d = node.data;
-                if (d.isKEGGCategory || d.isKEGGPathway || d.isKEGGCompound) {
+                if (d.isMetaDAGSample || d.isMetaDAGPathway || d.isMetaDAGReaction || d.isMetaDAGItem) {
+                    // MetaDAG node clicked — emit selection event
+                    eventBus.emit('metadag:node:selected', {
+                        datasetId: d.datasetId,
+                        nodeKey: d.metadagKey,
+                        nodeType: d.metadagType,
+                        name: node.title,
+                    });
+                } else if (d.isKEGGCategory || d.isKEGGPathway || d.isKEGGCompound) {
                     // KEGG node clicked — emit selection event for cross-view highlighting
                     eventBus.emit('kegg:node:selected', {
                         datasetId: d.datasetId,
@@ -733,7 +781,11 @@ export class OutlinerPanel {
                     !d.isTSPeriod &&
                     !d.isKEGGCategory &&
                     !d.isKEGGPathway &&
-                    !d.isKEGGCompound
+                    !d.isKEGGCompound &&
+                    !d.isMetaDAGSample &&
+                    !d.isMetaDAGPathway &&
+                    !d.isMetaDAGReaction &&
+                    !d.isMetaDAGItem
                 ) {
                     self._onDatasetSelected(d.datasetId);
                 }
@@ -824,6 +876,13 @@ export class OutlinerPanel {
                     );
                 } else if (d.isTSPeriod) {
                     // TS period — clickable only, no toggle buttons
+                } else if (d.isMetaDAGSample || d.isMetaDAGPathway) {
+                    const vis = d.visible !== false;
+                    $title.after(
+                        makeEye(vis, `Toggle ${d.metadagType}`, () =>
+                            self._toggleMetaDAGVisibility(d.datasetId, d.metadagKey, d.metadagType, node)
+                        )
+                    );
                 } else if (d.isKEGGCategory) {
                     const vis = d.visible !== false;
                     $title.after(
@@ -1173,6 +1232,25 @@ export class OutlinerPanel {
                 };
             }
 
+            // Special handling for MetaDAG — sample/pathway/reaction hierarchy
+            if (dataset.dataSpec === DataSpec.METAGENOME && dataset.metadagMetadata?.hierarchy) {
+                const mdChildren = this._buildMetaDAGChildren(dataset);
+                return {
+                    title: dataset.name,
+                    key: dataset.id,
+                    active: dataset.id === activeId,
+                    expanded: true,
+                    folder: true,
+                    data: {
+                        datasetId: dataset.id,
+                        dataSpec: dataset.dataSpec,
+                        visible: dataset.visualization.visible,
+                    },
+                    children: mdChildren,
+                    _group: dataset.dataMetadata?.group || null,
+                };
+            }
+
             // Special handling for KEGG Network — category/pathway/compound hierarchy
             if (dataset.dataSpec === DataSpec.KEGG_NETWORK && dataset.keggMetadata?.hierarchy) {
                 const keggChildren = this._buildKEGGChildren(dataset);
@@ -1227,6 +1305,7 @@ export class OutlinerPanel {
             'USGS Earthquake Hazards': 'globe',
             'Remote Streams': 'stream',
             'KEGG Metabolic Network': 'kegg',
+            'Metacube': 'metacube',
         };
         const grouped = [];
         const groupMap = {};
@@ -1756,6 +1835,63 @@ export class OutlinerPanel {
             const catNode = this.fancytree?.getNodeByKey(`${datasetId}_kegg_cat_${categoryId}`);
             if (catNode) catNode.render(true);
         }
+    }
+
+    /**
+     * Build tree children for a MetaDAG project dataset.
+     * @param {Object} dataset
+     * @returns {Array} FancyTree node array
+     * @private
+     */
+    _buildMetaDAGChildren(dataset) {
+        const hierarchy = dataset.metadagMetadata.hierarchy;
+        const TYPE_FLAGS = {
+            sample:   'isMetaDAGSample',
+            pathway:  'isMetaDAGPathway',
+            reaction: 'isMetaDAGReaction',
+        };
+
+        const buildNodes = (items, dsId) => {
+            return items.map(item => {
+                const flag = TYPE_FLAGS[item.type] || 'isMetaDAGItem';
+                const hasChildren = item.children && item.children.length > 0;
+                const childCount = hasChildren ? ` (${item.children.length})` : '';
+                return {
+                    title: `${item.name}${childCount}`,
+                    key: `${dsId}_md_${item.id}`,
+                    expanded: false,
+                    folder: hasChildren,
+                    data: {
+                        datasetId: dsId,
+                        [flag]: true,
+                        metadagKey: item.id,
+                        metadagType: item.type,
+                        visible: item.visible !== false,
+                    },
+                    children: hasChildren ? buildNodes(item.children, dsId) : undefined,
+                };
+            });
+        };
+
+        return buildNodes(hierarchy, dataset.id);
+    }
+
+    /**
+     * Toggle visibility for a MetaDAG tree node (sample or pathway).
+     * Cascades to children and emits event for 3D renderer.
+     * @private
+     */
+    _toggleMetaDAGVisibility(datasetId, nodeKey, nodeType, treeNode) {
+        const newVisible = treeNode.data.visible === false;
+        treeNode.data.visible = newVisible;
+        // Cascade to children
+        treeNode.visit(child => { child.data.visible = newVisible; });
+        treeNode.render(true);
+        treeNode.visit(child => child.render(true));
+
+        eventBus.emit('metadag:visibility:changed', {
+            datasetId, nodeKey, nodeType, visible: newVisible,
+        });
     }
 
     /**

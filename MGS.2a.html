@@ -83,7 +83,7 @@
         import { setupScenes } from './libs/MGS.2.geometry.js';
         import { createFileGUI, createMenuBar, createSettingsGUI, initUI } from './libs/MGS.2.GUI.js';
 
-        import { renderCube } from './libs/MGS.2.geometry.js';
+        import { renderCube, selectElement, toggleElementVisibility } from './libs/MGS.2.geometry.js';
 
         // ── PRISM UI integration ──────────────────────────────────────────
         import { OutlinerPanel } from './src/ui/panels/OutlinerPanel.js';
@@ -145,6 +145,14 @@
                 window.APP.controlFactory.clearSchemaFolders();
                 const schema = dataset.getControlSchema();
                 window.APP.controlFactory.buildFromSchema(schema, dataset, bridge);
+            });
+
+            // Wire MetaDAG Outliner events to 3D scene
+            eventBus.on('metadag:node:selected', ({ nodeKey, nodeType }) => {
+                selectElement(nodeKey, nodeType, null, true);
+            });
+            eventBus.on('metadag:visibility:changed', ({ nodeKey, nodeType, visible }) => {
+                toggleElementVisibility(nodeKey, nodeType, !visible);
             });
 
             window.addEventListener('MC_UI:ready', () => {

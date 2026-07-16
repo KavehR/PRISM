@@ -1723,6 +1723,18 @@ async function _loadExampleFromURL(url, label) {
  * Register KEGG data as a PRISM Dataset via ProjectManager.
  * OutlinerPanel picks it up automatically via DATASET_ADDED event.
  */
+/** Recursively build MetaDAG hierarchy for OutlinerPanel. */
+function _buildMetaDAGSubtree(children) {
+    if (!children || !children.length) return [];
+    return children.map(c => ({
+        id: c.key || c.id || c.name,
+        name: c.name || c.title || c.id || '',
+        type: c.type || 'item',
+        visible: true,
+        children: _buildMetaDAGSubtree(c.children),
+    }));
+}
+
 /**
  * Register MetaDAG project data as a PRISM Dataset (METAGENOME DataSpec).
  * Exposes mcSettings + mcUpdateRender on APP so the bridge can reach them.
@@ -1734,11 +1746,31 @@ function _registerMetaDAGDataset(projectTitle) {
         MC.data._metadagDatasetId = null;
     }
 
+    // Build hierarchy from MC.data.currentProject for OutlinerPanel
+    const hierarchy = [];
+    const proj = MC.data.currentProject;
+    if (proj && proj.children) {
+        for (const parent of proj.children) {
+            if (!parent.children) continue;
+            for (const child of parent.children) {
+                const sampleNode = {
+                    id: child.key || child.id || `${parent.key || parent.id}|${child.name}`,
+                    name: child.name || child.title || 'Sample',
+                    type: child.type || 'sample',
+                    visible: true,
+                    children: _buildMetaDAGSubtree(child.children),
+                };
+                hierarchy.push(sampleNode);
+            }
+        }
+    }
+
     const dataset = new Dataset({
         name: projectTitle || 'MetaDAG Project',
         dataSpec: DataSpec.METAGENOME,
         dataMetadata: { group: 'Metacube' },
     });
+    dataset.metadagMetadata = { hierarchy };
 
     projectManager.addDataset(dataset);
     MC.data._metadagDatasetId = dataset.id;
