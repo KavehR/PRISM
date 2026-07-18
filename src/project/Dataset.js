@@ -1287,7 +1287,7 @@ export class Dataset {
                 return [
                     {
                         id: 'reactions_opacity',
-                        label: 'Reactions Opacity',
+                        label: 'Reactions opacity',
                         type: 'slider',
                         group: 'Rendering',
                         valueKey: 'visualization.reactionsOpacity',
@@ -1297,7 +1297,7 @@ export class Dataset {
                     },
                     {
                         id: 'links_opacity',
-                        label: 'Links Opacity',
+                        label: 'Links opacity',
                         type: 'slider',
                         group: 'Rendering',
                         valueKey: 'visualization.linksOpacity',
@@ -1307,7 +1307,7 @@ export class Dataset {
                     },
                     {
                         id: 'pathways_opacity',
-                        label: 'Pathways Opacity',
+                        label: 'Pathways opacity',
                         type: 'slider',
                         group: 'Rendering',
                         valueKey: 'visualization.pathwaysOpacity',
@@ -1317,7 +1317,7 @@ export class Dataset {
                     },
                     {
                         id: 'grid_opacity',
-                        label: 'Grid Opacity',
+                        label: 'Grid opacity',
                         type: 'slider',
                         group: 'Rendering',
                         valueKey: 'visualization.gridOpacity',
@@ -1366,9 +1366,10 @@ export class Dataset {
                     },
                     {
                         id: 'sort_reactions',
-                        label: 'Sort Reactions By',
+                        label: 'Sort reactions by',
                         type: 'dropdown',
                         group: 'Sort',
+                        panel: 'analysis',
                         valueKey: 'visualization.sortReactions',
                         options: {
                             choices: [
@@ -1384,9 +1385,10 @@ export class Dataset {
                     },
                     {
                         id: 'sort_pathways',
-                        label: 'Sort Pathways By',
+                        label: 'Sort pathways by',
                         type: 'dropdown',
                         group: 'Sort',
+                        panel: 'analysis',
                         valueKey: 'visualization.sortPathways',
                         options: {
                             choices: [
@@ -1406,7 +1408,7 @@ export class Dataset {
                 return [
                     {
                         id: 'compound_opacity',
-                        label: 'Compound Opacity',
+                        label: 'Node opacity',
                         type: 'slider',
                         group: 'Rendering',
                         valueKey: 'visualization.opacity',
@@ -1416,13 +1418,53 @@ export class Dataset {
                     },
                     {
                         id: 'pipe_opacity',
-                        label: 'Pipe Opacity',
+                        label: 'Link opacity',
                         type: 'slider',
                         group: 'Rendering',
                         valueKey: 'visualization.pipeOpacity',
                         options: { min: 0, max: 1, step: 0.01, unit: '%' },
                         lockable: false,
                         default: 0.5,
+                    },
+                    {
+                        id: 'grid_opacity',
+                        label: 'Grid opacity',
+                        type: 'slider',
+                        group: 'Rendering',
+                        valueKey: 'visualization.gridOpacity',
+                        options: { min: 0, max: 1, step: 0.01, unit: '%' },
+                        lockable: false,
+                        default: 0.08,
+                    },
+                    {
+                        id: 'scale_x',
+                        label: 'Scale X',
+                        type: 'slider',
+                        group: 'Layout',
+                        valueKey: 'visualization.scaleX',
+                        options: { min: 0.01, max: 20, step: 0.01 },
+                        lockable: false,
+                        default: 1.0,
+                    },
+                    {
+                        id: 'scale_y',
+                        label: 'Scale Y',
+                        type: 'slider',
+                        group: 'Layout',
+                        valueKey: 'visualization.scaleY',
+                        options: { min: 0.01, max: 20, step: 0.01 },
+                        lockable: false,
+                        default: 1.0,
+                    },
+                    {
+                        id: 'scale_z',
+                        label: 'Scale Z',
+                        type: 'slider',
+                        group: 'Layout',
+                        valueKey: 'visualization.scaleZ',
+                        options: { min: 0.01, max: 20, step: 0.01 },
+                        lockable: false,
+                        default: 1.0,
                     },
                 ];
 

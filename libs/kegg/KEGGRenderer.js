@@ -335,6 +335,39 @@ export class KEGGRenderer {
         return this._pipeOpacity ?? 0.5;
     }
 
+    /**
+     * Set grid opacity (shared MC.scene.gridGroup).
+     * @param {number} v - 0..1
+     */
+    setGridOpacity(v) {
+        const gridGroup = MC?.scene?.gridGroup;
+        if (gridGroup) {
+            for (let i = 0; i < gridGroup.children.length; i++) {
+                gridGroup.children[i].material.opacity = v;
+            }
+        }
+        this._gridOpacity = v;
+    }
+
+    /** @returns {number} Current grid opacity (default 0.08) */
+    getGridOpacity() { return this._gridOpacity ?? 0.08; }
+
+    /**
+     * Set scale of the KEGG cubes and pipes groups.
+     * @param {number} x
+     * @param {number} y
+     * @param {number} z
+     */
+    setScale(x, y, z) {
+        if (this.cubesGroup) this.cubesGroup.scale.set(x, y, z);
+        if (this.pipesGroup) this.pipesGroup.scale.set(x, y, z);
+        if (this.cyclesGroup) this.cyclesGroup.scale.set(x, y, z);
+        this._scale = { x, y, z };
+    }
+
+    /** @returns {{ x: number, y: number, z: number }} */
+    getScale() { return this._scale ?? { x: 1, y: 1, z: 1 }; }
+
     dispose() {
         mcInteraction.unregisterScene('kegg');
         for (const grp of [this.cubesGroup, this.pipesGroup, this.cyclesGroup]) {

@@ -1955,8 +1955,8 @@ const MC_MENUS = {
         label: 'Windows',
         items: [
             { id: 'mc-outliner', label: 'Outliner', action: 'mc:window:outliner' },
-            { id: 'mc-taxonomy', label: 'Taxonomy Graph', action: 'mc:window:taxonomy' },
-            { id: 'mc-scene', label: 'Scene Graph', action: 'mc:window:scene-graph' },
+            { id: 'mc-controls', label: 'Visualization controls', action: 'mc:window:controls' },
+            { id: 'mc-analysis', label: 'Data analysis', action: 'mc:window:analysis' },
         ]
     }
 };
@@ -1977,8 +1977,8 @@ export function createMenuBar() {
         'mc:create:organism':   () => _createActions.organism(),
         'mc:create:reaction':   () => _createActions.reaction(),
         'mc:window:outliner':    () => window.APP?.outlinerPanel?.toggle(),
-        'mc:window:taxonomy':    () => _windowActions.taxonomyGraph(),
-        'mc:window:scene-graph': () => _windowActions.sceneGraph(),
+        'mc:window:controls':    () => window.APP?.controlPanel?.toggle(),
+        'mc:window:analysis':    () => window.APP?.analysisPanel?.toggle(),
     };
 
     menuBar.on('action', ({ action, item }) => {
@@ -2059,7 +2059,7 @@ export function createSettingsGUI() {
     // Operations folder styled like PRISM panel folders
     const opsHdr = document.createElement('div');
     opsHdr.className = 'mc-folder-header';
-    opsHdr.textContent = 'Boolean Operations';
+    opsHdr.textContent = 'Boolean operations';
     opsHdr.style.cssText = 'cursor:pointer; padding:6px 10px; background:rgba(30,30,50,0.6); border-bottom:1px solid #333355; color:#4fc3f7; font-size:13px;';
     const opsBody = document.createElement('div');
     opsBody.className = 'mc-folder-body';

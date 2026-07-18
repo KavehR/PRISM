@@ -628,6 +628,24 @@ export function createKEGGBridge(app, datasetId) {
                 case 'pipe_opacity':
                     kr.setPipeOpacity(value);
                     break;
+                case 'grid_opacity':
+                    kr.setGridOpacity(value);
+                    break;
+                case 'scale_x': {
+                    const s = kr.getScale();
+                    kr.setScale(value, s.y, s.z);
+                    break;
+                }
+                case 'scale_y': {
+                    const s = kr.getScale();
+                    kr.setScale(s.x, value, s.z);
+                    break;
+                }
+                case 'scale_z': {
+                    const s = kr.getScale();
+                    kr.setScale(s.x, s.y, value);
+                    break;
+                }
             }
         },
         getInitialValue(controlId) {
@@ -636,6 +654,10 @@ export function createKEGGBridge(app, datasetId) {
             switch (controlId) {
                 case 'compound_opacity': return kr.getCompoundOpacity();
                 case 'pipe_opacity':     return kr.getPipeOpacity();
+                case 'grid_opacity':     return kr.getGridOpacity();
+                case 'scale_x':          return kr.getScale().x;
+                case 'scale_y':          return kr.getScale().y;
+                case 'scale_z':          return kr.getScale().z;
                 default: return undefined;
             }
         },

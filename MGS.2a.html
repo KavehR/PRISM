@@ -47,17 +47,13 @@
 </head>
 
 <body>
-    <div id="sceneGraphDialog" title="outliner">
-        <div id="sceneGraphTree">
-        </div>
+    <!-- jQuery FancyTree dialogs replaced by PRISM OutlinerPanel -->
+    <div id="sceneGraphDialog" title="outliner" style="display:none">
+        <div id="sceneGraphTree"></div>
     </div>
-
-    <div id="TaxonomyGraphDialog" title="select taxon">
-        <div id="TaxonomyGraphTree">
-        </div>
+    <div id="TaxonomyGraphDialog" title="select taxon" style="display:none">
+        <div id="TaxonomyGraphTree"></div>
     </div>
-
-    <!-- settingsPanel kept as hidden fallback; boolean ops now mount in ControlPanel -->
     <div id="settingsPanel" style="display:none"></div>
 
 
@@ -136,6 +132,17 @@
             window.APP.controlPanel = controlPanel;
             window.APP.controlFactory = new ControlFactory(controlPanel);
 
+            // ── Data Analysis Panel (sort + boolean operations) ──
+            const analysisPanel = new ControlPanel({
+                title: 'Data analysis',
+                width: 280,
+                position: 'right'
+            });
+            analysisPanel.panelId = 'analysis-panel';
+            analysisPanel.mount(document.body);
+            analysisPanel.hide();
+            window.APP.analysisPanel = analysisPanel;
+
             // ── DockManager (drag/resize/dock for panels) ──
             const dockManager = new DockManager('sceneContainer', () => {});
             window.APP.dockManager = dockManager;
@@ -143,6 +150,8 @@
             applyDockableBehavior(outlinerPanel, dockManager);
             dockManager.registerPanel(controlPanel);
             applyDockableBehavior(controlPanel, dockManager);
+            dockManager.registerPanel(analysisPanel);
+            applyDockableBehavior(analysisPanel, dockManager);
 
             // Default dock layout: outliner left, controls right
             dockManager.dockPanel(outlinerPanel, 'left');
@@ -157,10 +166,18 @@
                 const schema = dataset.getControlSchema();
                 window.APP.controlFactory.buildFromSchema(schema, dataset, bridge);
 
-                // Re-mount boolean ops into ControlPanel for METAGENOME
+                // Build analysis controls (sort) + mount boolean ops for METAGENOME
+                const analysisEntries = schema.filter(e => e.panel === 'analysis');
+                // Clear previous analysis content
+                analysisPanel.datasetContentElement.innerHTML = '';
+                if (analysisEntries.length > 0) {
+                    const folder = analysisPanel.addFolder('Sort', true);
+                    window.APP.controlFactory.buildIntoFolder(analysisEntries, dataset, bridge, folder);
+                }
                 const boolOps = window.APP.mcState?.ui?._booleanOpsElement;
                 if (boolOps && dataset.dataSpec === 'Metagenome') {
-                    controlPanel.datasetContentElement.appendChild(boolOps);
+                    analysisPanel.datasetContentElement.appendChild(boolOps);
+                    analysisPanel.show();
                 }
             });
 

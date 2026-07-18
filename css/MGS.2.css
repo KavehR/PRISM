@@ -27,7 +27,7 @@
 {
     font-family: 'mainFont' !important;
     /*font-size: 0.95em !important;*/
-    text-transform: uppercase !important;
+    text-transform: none !important;
     color: #bbf;
 }
 
@@ -579,7 +579,7 @@ body
     background: rgba(50,50,100,.3);
     cursor: pointer;
     user-select: none;
-    text-transform: uppercase;
+    text-transform: none;
     letter-spacing: .5px;
 }
 .mc-folder-header::before {
