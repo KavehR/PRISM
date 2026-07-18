@@ -2149,7 +2149,10 @@ export function createSettingsGUI() {
 
 function onMouseMove(event) {
 
-    event.preventDefault();
+    // Don't preventDefault on UI controls — it kills native slider drag
+    if (!(event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement)) {
+        event.preventDefault();
+    }
 
     const rect = updateRender.renderer.domElement.getBoundingClientRect();
 
@@ -2164,7 +2167,9 @@ function onMouseMove(event) {
 
 function onMouseUp(event) {
 
-    event.preventDefault();
+    if (!(event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement)) {
+        event.preventDefault();
+    }
 
     updateRender.mouse.x = (event.clientX / window.innerWidth) * 2 - 1;
     updateRender.mouse.y = - (event.clientY / window.innerHeight) * 2 + 1;
