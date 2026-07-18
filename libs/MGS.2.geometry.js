@@ -4301,44 +4301,39 @@ export function selectElement(uuid, type, isHighlight = null, isSelect) {
 
 
 // ─────────────────────────────────────────────────────────────
-// REPLACE the whole updateReactionsOpacity() function with this
+// updateReactionsOpacity — material opacity + glow attributes
 // ─────────────────────────────────────────────────────────────
 export function updateReactionsOpacity() {
     const v = MC_UI.settingsGUIParameters.reactions_opacity;
 
-    // 1) Materials: keep existing opacity behavior
+    // 1) Materials: update opacity on prototype + all clones
     reactionMaterial.opacity = v;
     const matClones = MC.scene.reactionMaterialClones || [];
     for (let i = 0; i < matClones.length; i++) {
         matClones[i].opacity = v;
     }
 
-    // 2) Geometries: set per-instance glow length attribute
+    // 2) Glow per-instance attributes
     const geoClones = MC.scene.reactionGeometryClones || [];
     for (let i = 0; i < geoClones.length; i++) {
         const g = geoClones[i];
         if (!g) continue;
 
-        // robustly fetch the attribute
-        const attr = (g.getAttribute && g.getAttribute('instancedGlowLength'))
-            || (g.attributes && g.attributes.instancedGlowLength)
-            || null;
-        if (!attr || !attr.array) continue;
+        const glowLen = g.getAttribute?.('instancedGlowLength')
+            || g.attributes?.instancedGlowLength || null;
+        const glowInt = g.getAttribute?.('instancedGlowIntensity')
+            || g.attributes?.instancedGlowIntensity || null;
 
-        const attr2 = (g.getAttribute && g.getAttribute('instancedGlowIntensity'))
-            || (g.attributes && g.attributes.instancedGlowLength)
-            || null;
-        if (!attr2 || !attr2.array) continue;
-
-        // fill every component with the same value (handles any itemSize)
-        const arr = attr.array;
-        const arr2 = attr2.array;
-        for (let k = 0; k < arr.length; k++) {
-            arr[k] = v * 2.5;
-            arr2[k] = v * 0.7;
+        if (glowLen?.array) {
+            const a = glowLen.array;
+            for (let k = 0; k < a.length; k++) a[k] = v * 2.5;
+            glowLen.needsUpdate = true;
         }
-        attr.needsUpdate = true;
-        attr2.needsUpdate = true;
+        if (glowInt?.array) {
+            const a = glowInt.array;
+            for (let k = 0; k < a.length; k++) a[k] = v * 0.7;
+            glowInt.needsUpdate = true;
+        }
     }
 }
 
