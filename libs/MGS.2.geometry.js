@@ -3602,25 +3602,27 @@ function __animateAccordionCore(uuid, isOpening, duration = 500, isSelect, hover
                         secondaryPathwayIndices.forEach(i => { if (!globalPrimary.has(i)) globalSecondary.add(i); });
                     }
 
-                    // Apply additive visibility: primary(0.5) > secondary(0.1) > background(0.01)
+                    // Apply additive visibility, scaled by the Pathways opacity slider
+                    const pwOpacity = MC_UI.settingsGUIParameters.pathways_opacity;
                     for (let i = 0; i < mesh.count; i++) {
                         if (globalPrimary.has(i)) {
-                            attr.setX(i, 0.5);
+                            attr.setX(i, 0.5 * pwOpacity);
                         } else if (globalSecondary.has(i)) {
-                            attr.setX(i, 0.1);
+                            attr.setX(i, 0.1 * pwOpacity);
                         } else {
-                            attr.setX(i, 0.01);
+                            attr.setX(i, 0.01 * pwOpacity);
                         }
                     }
                 } else {
-                    // No persisted selection — original behavior
+                    // No persisted selection — original behavior, scaled by slider
+                    const pwOpacity = MC_UI.settingsGUIParameters.pathways_opacity;
                     for (let i = 0; i < mesh.count; i++) {
                         if (effectiveOpen) {
-                            if (i === primaryIdx) attr.setX(i, 0.5);
-                            else if (isSecondarySet.has(i)) attr.setX(i, 0.1);
-                            else attr.setX(i, 0.01);
+                            if (i === primaryIdx) attr.setX(i, 0.5 * pwOpacity);
+                            else if (isSecondarySet.has(i)) attr.setX(i, 0.1 * pwOpacity);
+                            else attr.setX(i, 0.01 * pwOpacity);
                         } else {
-                            attr.setX(i, 0.1);
+                            attr.setX(i, 0.1 * pwOpacity);
                         }
                     }
                 }
@@ -3710,15 +3712,16 @@ function __animateAccordionCore(uuid, isOpening, duration = 500, isSelect, hover
                     const set = pulsingReactionsByMesh.get(obj);
                     const shouldPulse = !!(set && set.has(i));
 
-                    // Opacity priority: selected OR highlighted = 1.0, else depends on mode
+                    // Opacity priority: selected OR highlighted = full, else depends on mode.
+                    // Scale by the user's Reactions opacity slider so the slider
+                    // always controls the global brightness floor.
+                    const rxOpacity = MC_UI.settingsGUIParameters.reactions_opacity;
                     if (isSelected || isOverallHighlighted) {
-                        opacityAttr.setX(i, 1.0);
+                        opacityAttr.setX(i, rxOpacity);
                     } else if (hasAnySelection) {
-                        // When selections exist, dim all unselected reactions
-                        opacityAttr.setX(i, 0.001);
+                        opacityAttr.setX(i, 0.001 * rxOpacity);
                     } else {
-                        // Default: dim when opening accordion, full when closed
-                        opacityAttr.setX(i, effectiveOpen ? 0.001 : 1.0);
+                        opacityAttr.setX(i, effectiveOpen ? 0.001 * rxOpacity : rxOpacity);
                     }
 
                     const originalPathwayIndex = Math.round(p.y);
