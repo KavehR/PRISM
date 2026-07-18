@@ -168,23 +168,16 @@
 
                 // Build analysis controls (sort) + mount boolean ops for METAGENOME
                 const analysisEntries = schema.filter(e => e.panel === 'analysis');
-                // Clear previous analysis content (datasetContentElement holds folders + boolOps)
+                // Clear previous analysis content
                 analysisPanel.datasetContentElement.innerHTML = '';
-                let hasAnalysisContent = false;
                 if (analysisEntries.length > 0) {
-                    const folder = analysisPanel.addDatasetFolder('Sort', true);
+                    const folder = analysisPanel.addFolder('Sort', true);
                     window.APP.controlFactory.buildIntoFolder(analysisEntries, dataset, bridge, folder);
-                    hasAnalysisContent = true;
                 }
                 const boolOps = window.APP.mcState?.ui?._booleanOpsElement;
                 if (boolOps && dataset.dataSpec === 'Metagenome') {
                     analysisPanel.datasetContentElement.appendChild(boolOps);
-                    hasAnalysisContent = true;
-                }
-                if (hasAnalysisContent) {
                     analysisPanel.show();
-                } else {
-                    analysisPanel.hide();
                 }
             });
 

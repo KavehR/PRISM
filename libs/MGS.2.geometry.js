@@ -432,7 +432,6 @@ export function setupScenes() {
     labelRenderer.setSize(window.innerWidth, window.innerHeight);
     labelRenderer.domElement.style.position = 'absolute';
     labelRenderer.domElement.style.top = '0px';
-    labelRenderer.domElement.style.pointerEvents = 'none';
     document.body.appendChild(labelRenderer.domElement);
 
 
@@ -484,8 +483,10 @@ export function setupScenes() {
     // Primary: WebGL canvas
     renderer.domElement.addEventListener('pointermove', (e) => _updateMouseFromEvent(e, renderer.domElement), { passive: true });
 
-    // Also listen on CSS2D overlay (pointer-events:none on parent, but labels have auto)
+    // Also listen on CSS2D overlay if present (often sits above canvas)
     if (labelRenderer && labelRenderer.domElement) {
+        // Ensure CSS does NOT block events unless you need DOM interactivity there:
+        // labelRenderer.domElement.style.pointerEvents = 'none'; // ← uncomment if you do NOT click labels
         labelRenderer.domElement.addEventListener('pointermove', (e) => _updateMouseFromEvent(e, labelRenderer.domElement), { passive: true });
     }
 
@@ -508,10 +509,10 @@ export function setupScenes() {
 
 
 
-    orbitControls = new OrbitControls(camera, renderer.domElement);
+    orbitControls = new OrbitControls(camera, labelRenderer.domElement);
 
-    orbitControls.object.position.set(50, 120, 200);
-    orbitControls.target = new THREE.Vector3(50, 0, 50);
+    orbitControls.object.position.set(-100, 100, 150);
+    orbitControls.target = new THREE.Vector3(50, 30, 50);
 
     orbitControls.addEventListener('start', () => {
 

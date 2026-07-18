@@ -1774,7 +1774,6 @@ function _registerMetaDAGDataset(projectTitle) {
 
     projectManager.addDataset(dataset);
     MC.data._metadagDatasetId = dataset.id;
-    projectManager.setActiveDataset(dataset.id);
 
     // Expose settings + MC state + update functions for the PRISM bridge
     if (window.APP) {
@@ -1848,7 +1847,6 @@ function _registerKEGGDataset(graph, label) {
 
     projectManager.addDataset(dataset);
     MC.data._keggDatasetId = dataset.id;
-    projectManager.setActiveDataset(dataset.id);
 
     console.info(`[KEGGDataset] ${hierarchy.length} categories, ${graph.nodes.size} compounds registered`);
 }
@@ -2134,9 +2132,9 @@ export function createSettingsGUI() {
     // Store for ControlPanel mounting (Phase D: no longer uses #settingsPanel)
     MC.ui._booleanOpsElement = guiRoot;
 
-    // Mount into analysis panel if available, otherwise fall back to settingsPanel
-    if (window.APP?.analysisPanel?.datasetContentElement) {
-        window.APP.analysisPanel.datasetContentElement.appendChild(guiRoot);
+    // Mount into ControlPanel if available, otherwise fall back to settingsPanel
+    if (window.APP?.controlPanel?.datasetContentElement) {
+        window.APP.controlPanel.datasetContentElement.appendChild(guiRoot);
     } else {
         const panel = document.getElementById("settingsPanel");
         if (panel) panel.appendChild(guiRoot);
