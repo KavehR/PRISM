@@ -2149,10 +2149,8 @@ export function createSettingsGUI() {
 
 function onMouseMove(event) {
 
-    // Don't preventDefault on UI controls — it kills native slider drag
-    if (!(event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement)) {
-        event.preventDefault();
-    }
+    // No preventDefault here — it kills native slider drag even when
+    // event.target is the document (during pointer-captured slider drags).
 
     const rect = updateRender.renderer.domElement.getBoundingClientRect();
 
@@ -2167,9 +2165,7 @@ function onMouseMove(event) {
 
 function onMouseUp(event) {
 
-    if (!(event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement)) {
-        event.preventDefault();
-    }
+    // No preventDefault — it runs in capture phase and can break UI controls.
 
     updateRender.mouse.x = (event.clientX / window.innerWidth) * 2 - 1;
     updateRender.mouse.y = - (event.clientY / window.innerHeight) * 2 + 1;
