@@ -432,6 +432,7 @@ export function setupScenes() {
     labelRenderer.setSize(window.innerWidth, window.innerHeight);
     labelRenderer.domElement.style.position = 'absolute';
     labelRenderer.domElement.style.top = '0px';
+    labelRenderer.domElement.style.pointerEvents = 'none';
     document.body.appendChild(labelRenderer.domElement);
 
 
@@ -483,12 +484,8 @@ export function setupScenes() {
     // Primary: WebGL canvas
     renderer.domElement.addEventListener('pointermove', (e) => _updateMouseFromEvent(e, renderer.domElement), { passive: true });
 
-    // Also listen on CSS2D overlay if present (often sits above canvas)
-    if (labelRenderer && labelRenderer.domElement) {
-        // Ensure CSS does NOT block events unless you need DOM interactivity there:
-        // labelRenderer.domElement.style.pointerEvents = 'none'; // ← uncomment if you do NOT click labels
-        labelRenderer.domElement.addEventListener('pointermove', (e) => _updateMouseFromEvent(e, labelRenderer.domElement), { passive: true });
-    }
+    // CSS2D overlay has pointer-events:none — labels re-enable via CSS.
+    // No need to listen on the overlay; canvas + window listeners suffice.
 
     // Safety net: window-level (helps if something else overlays the canvas)
     window.addEventListener('pointermove', (e) => {
@@ -499,20 +496,21 @@ export function setupScenes() {
 
 
 
-    camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 1, 10000);
-
-    camera.position.set(-360, 168, 240);
+    camera = new THREE.PerspectiveCamera(60, sceneContainer.clientWidth / sceneContainer.clientHeight, 1, 10000);
 
     camera.near = 0.5;
     camera.far = 10000;
     camera.updateProjectionMatrix();
 
+    // Set camera position before creating OrbitControls so its internal
+    // state starts from the correct position.
+    camera.position.set(50, 120, 200);
 
+    orbitControls = new OrbitControls(camera, renderer.domElement);
 
-    orbitControls = new OrbitControls(camera, labelRenderer.domElement);
-
-    orbitControls.object.position.set(-100, 100, 150);
-    orbitControls.target = new THREE.Vector3(50, 30, 50);
+    // Center camera on grid (0-100 in X and Z, swapped by swapXZMatrix)
+    orbitControls.target.set(50, 0, 50);
+    orbitControls.update();
 
     orbitControls.addEventListener('start', () => {
 

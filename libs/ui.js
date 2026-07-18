@@ -1235,7 +1235,8 @@ export class UI {
 
 
         this._dialog.widget.style.zIndex = '9500';
-        this._dialog.open();
+        // FancyTree dialog replaced by PRISM OutlinerPanel — don't open
+        // this._dialog.open();
         this.updateCanvasSize();
     }
 

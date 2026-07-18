@@ -5,7 +5,7 @@
     <title>MetaGenomic Sampler 0.1b</title>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, user-scalable=no, minimum-scale=1.0, maximum-scale=1.0">
-    <link type="text/css" rel="stylesheet" href="css/MGS.2.css">
+    <link type="text/css" rel="stylesheet" href="css/MGS.2.css?v=2">
     <link type="text/css" rel="stylesheet" href="src/ui/styles/main.css">
     <style>
 
@@ -29,7 +29,7 @@
     <script type="module" src="libs/MGS.2.GUI.js"></script>
     <script type="module" src="libs/MGS.2.geometry.js"></script>
 
-    <link type="text/css" rel="stylesheet" href="css/main.css">
+    <link type="text/css" rel="stylesheet" href="css/main.css?v=2">
 
 
     <link href="libs/fancytree-master/dist/skin-xp/ui.fancytree.css" rel="stylesheet" type="text/css">
@@ -76,7 +76,7 @@
         import { setupScenes } from './libs/MGS.2.geometry.js';
         import { createFileGUI, createMenuBar, createSettingsGUI, initUI } from './libs/MGS.2.GUI.js';
 
-        import { renderCube, selectElement, toggleElementVisibility } from './libs/MGS.2.geometry.js';
+        import { renderCube, selectElement, toggleElementVisibility, renderer, camera, labelRenderer } from './libs/MGS.2.geometry.js';
 
         // ── PRISM UI integration ──────────────────────────────────────────
         import { OutlinerPanel } from './src/ui/panels/OutlinerPanel.js';
@@ -144,7 +144,18 @@
             window.APP.analysisPanel = analysisPanel;
 
             // ── DockManager (drag/resize/dock for panels) ──
-            const dockManager = new DockManager('sceneContainer', () => {});
+            const dockManager = new DockManager('sceneContainer', () => {
+                // Resize renderer when dock layout changes
+                const sc = document.getElementById('sceneContainer');
+                if (renderer && camera && sc) {
+                    const w = sc.clientWidth;
+                    const h = sc.clientHeight;
+                    renderer.setSize(w, h);
+                    camera.aspect = w / h;
+                    camera.updateProjectionMatrix();
+                    if (labelRenderer) labelRenderer.setSize(w, h);
+                }
+            });
             window.APP.dockManager = dockManager;
             dockManager.registerPanel(outlinerPanel);
             applyDockableBehavior(outlinerPanel, dockManager);
@@ -166,18 +177,16 @@
                 const schema = dataset.getControlSchema();
                 window.APP.controlFactory.buildFromSchema(schema, dataset, bridge);
 
-                // Build analysis controls (sort) + mount boolean ops for METAGENOME
+                // Build analysis controls (sort + boolean ops) into the
+                // Visualization Controls panel so everything is in one place.
                 const analysisEntries = schema.filter(e => e.panel === 'analysis');
-                // Clear previous analysis content
-                analysisPanel.datasetContentElement.innerHTML = '';
                 if (analysisEntries.length > 0) {
-                    const folder = analysisPanel.addFolder('Sort', true);
+                    const folder = controlPanel.addDatasetFolder('Sort', true);
                     window.APP.controlFactory.buildIntoFolder(analysisEntries, dataset, bridge, folder);
                 }
                 const boolOps = window.APP.mcState?.ui?._booleanOpsElement;
                 if (boolOps && dataset.dataSpec === 'Metagenome') {
-                    analysisPanel.datasetContentElement.appendChild(boolOps);
-                    analysisPanel.show();
+                    controlPanel.datasetContentElement.appendChild(boolOps);
                 }
             });
 

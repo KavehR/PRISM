@@ -1426,7 +1426,7 @@ function onB(val) {
 // ────────────────────────────────────────────────────────────────────────────────
 // Example loader (menu UI created in createMenuBar)
 const MC_EXAMPLES = [
-    { label: 'Korean vs Western diet', url: 'https://prism.ciesm.org/metacube/data/LastKoreanWestern.mgp' },
+    { label: 'Korean vs Western diet', url: '/prism/Giuseppe/LastKoreanWestern.mgp' },
     { label: 'KEGG Metabolic Map', type: 'kegg', mapId: 'map01100' }
 ];
 
@@ -2132,10 +2132,10 @@ export function createSettingsGUI() {
     // Store for ControlPanel mounting (Phase D: no longer uses #settingsPanel)
     MC.ui._booleanOpsElement = guiRoot;
 
-    // Mount into ControlPanel if available, otherwise fall back to settingsPanel
-    if (window.APP?.controlPanel?.datasetContentElement) {
-        window.APP.controlPanel.datasetContentElement.appendChild(guiRoot);
-    } else {
+    // Boolean ops stay detached until ACTIVE_DATASET_CHANGED mounts them
+    // into the analysis panel for METAGENOME datasets.
+    // Fall back to settingsPanel only if no PRISM panels exist.
+    if (!window.APP?.analysisPanel) {
         const panel = document.getElementById("settingsPanel");
         if (panel) panel.appendChild(guiRoot);
     }
