@@ -4960,7 +4960,30 @@ function _clearBreathe() {
     mcInteraction.clearBreathe();
     MC.hover._hoveredReaction = null;
 }
-function _setBreatheTargets(targets, category) { mcInteraction.setBreatheTargets(targets, category); }
+function _setBreatheTargets(targets, category, highlightIds) {
+    mcInteraction.setBreatheTargets(targets, category, highlightIds || null);
+}
+
+/** Gather cross-view highlight IDs from EntityRegistry for a given entity ID */
+function _crossViewIds(entityId) {
+    const registry = MC.entityRegistry;
+    if (!registry) return null;
+
+    // Try exact match first, then strip EC suffix for MetaDAG reactions ("R00014(1.2.4.1)" → "R00014")
+    let entity = registry.get(entityId);
+    let cleanId = entityId;
+    if (!entity && entityId) {
+        const m = entityId.match(/^(R\d{5})/);
+        if (m) { cleanId = m[1]; entity = registry.get(cleanId); }
+    }
+    if (!entity) return null;
+
+    const ids = new Set();
+    ids.add(entityId);   // original ID (for MetaDAG mesh matching)
+    ids.add(cleanId);    // clean ID (for KEGG mesh matching)
+    for (const relId of entity.allRelated) ids.add(relId);
+    return ids;
+}
 function _tickBreathe(time) {
     _ensureSceneRegistered();
     mcInteraction.tick(time);
@@ -5083,7 +5106,10 @@ export function renderCube() {
                     const keggCat = obj.userData.isKegg
                         ? obj.userData.keggCategories?.[rxIds[instanceId]] || null
                         : null;
-                    _setBreatheTargets([{ mesh: obj, id: instanceId }], keggCat);
+                    // Cross-view: gather related IDs from EntityRegistry
+                    const entityId = rxIds[instanceId];
+                    const related = _crossViewIds(entityId);
+                    _setBreatheTargets([{ mesh: obj, id: instanceId }], keggCat, related);
                 }
 
                 let compositeKey = null;
@@ -5127,7 +5153,8 @@ export function renderCube() {
                         allCubes = _findCubesByReaction(reactionId);
                     }
                     if (allCubes.length && (!mcInteraction._targets.length || mcInteraction._targets[0].id !== allCubes[0].id || mcInteraction._targets.length !== allCubes.length)) {
-                        _setBreatheTargets(allCubes);
+                        const related = _crossViewIds(reactionId);
+                        _setBreatheTargets(allCubes, null, related);
                     }
 
                     MC.hover._hoveredReaction = {

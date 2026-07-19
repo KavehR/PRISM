@@ -196,7 +196,7 @@ class McInteraction {
                     for (let i = 0; i < attr.count; i++) {
                         if (dim && hoveredSet.has(`${mesh.uuid}:${i}`)) {
                             attr.array[i] = base; // hovered — pulsing
-                        } else if (idArr && this._highlightIds.has(idArr[i])) {
+                        } else if (idArr && this._matchHighlight(idArr[i])) {
                             attr.array[i] = base;
                         } else if (cats && cIds) {
                             attr.array[i] = (cats[cIds[i]] === this._highlightCategory)
@@ -249,6 +249,18 @@ class McInteraction {
                 }
             }
         }
+    }
+
+    /**
+     * Check if an entity ID matches the highlight set.
+     * Handles MetaDAG reaction IDs with EC suffix: "R00014(1.2.4.1)" matches "R00014".
+     */
+    _matchHighlight(id) {
+        if (!this._highlightIds || !id) return false;
+        if (this._highlightIds.has(id)) return true;
+        // Strip EC suffix for R-number prefix matching
+        const m = id.match(/^(R\d{5})/);
+        return m ? this._highlightIds.has(m[1]) : false;
     }
 
     // ── Private: tooltip DOM ──────────────────────────────────────────────

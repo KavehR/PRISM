@@ -1943,6 +1943,8 @@ async function _ensureKeggPanel() {
 }
 
 /** Per-frame KEGG raycast — hover highlight within the KEGG panel */
+let _keggLastHoverId = null;
+
 function _tickKeggRaycast(panel) {
     if (!MC.scene.keggCubes?.children?.length) return;
     if (!panel._mouse) return;
@@ -1954,12 +1956,36 @@ function _tickKeggRaycast(panel) {
         const h = hits[0];
         if (h.object?.isInstancedMesh && h.instanceId >= 0) {
             const ids = h.object.userData.compoundIds;
-            if (ids?.[h.instanceId]) {
-                const keggCat = h.object.userData.keggCategories?.[ids[h.instanceId]] || null;
+            const compoundId = ids?.[h.instanceId];
+            if (compoundId && compoundId !== _keggLastHoverId) {
+                _keggLastHoverId = compoundId;
+                const keggCat = h.object.userData.keggCategories?.[compoundId] || null;
+
+                // Cross-view: gather all related entity IDs from EntityRegistry
+                let related = null;
+                const entity = entityRegistry.get(compoundId);
+                if (entity) {
+                    related = new Set();
+                    related.add(compoundId);
+                    for (const relId of entity.allRelated) related.add(relId);
+                }
+
                 mcInteraction.setBreatheTargets(
-                    [{ mesh: h.object, id: h.instanceId }], keggCat);
+                    [{ mesh: h.object, id: h.instanceId }], keggCat, related);
+
+                // Tooltip: show compound name + category
+                const name = h.object.userData.keggNames?.[compoundId] || compoundId;
+                mcInteraction.showTooltip(compoundId, name);
             }
+            return; // hit found
         }
+    }
+
+    // No hit — clear hover
+    if (_keggLastHoverId) {
+        _keggLastHoverId = null;
+        mcInteraction.clearBreathe();
+        mcInteraction.hideTooltip();
     }
 }
 
