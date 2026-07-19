@@ -61,6 +61,9 @@ export class RenderPanel {
         this.minHeight = 200;
 
         this._resizeObserver = null;
+
+        /** True when the mouse cursor is over this panel's canvas area */
+        this.mouseOver = false;
     }
 
     // ── Lifecycle ─────────────────────────────────────────────────────────────
@@ -203,6 +206,10 @@ export class RenderPanel {
         // Resize observer
         this._resizeObserver = new ResizeObserver(() => this._handleResize());
         this._resizeObserver.observe(content);
+
+        // Mouse-over tracking (gates raycasting to the active panel)
+        content.addEventListener('mouseenter', () => { this.mouseOver = true; });
+        content.addEventListener('mouseleave', () => { this.mouseOver = false; });
     }
 
     // ── Three.js init ─────────────────────────────────────────────────────────

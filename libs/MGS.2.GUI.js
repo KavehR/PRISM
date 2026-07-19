@@ -1948,6 +1948,8 @@ let _keggLastHoverId = null;
 function _tickKeggRaycast(panel) {
     if (!MC.scene.keggCubes?.children?.length) return;
     if (!panel._mouse) return;
+    // Only raycast when mouse is over THIS panel — prevents fighting with MetaDAG loop
+    if (!panel.mouseOver) return;
 
     const targets = [...MC.scene.keggCubes.children];
     const hits = panel.raycast(targets);

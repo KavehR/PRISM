@@ -5007,14 +5007,12 @@ export function renderCube() {
     // Breathe animation (per-frame scale oscillation on hovered cubes)
     _tickBreathe(performance.now() / 1000);
 
+    // Only raycast when mouse is over the MetaDAG panel — prevents fighting with KEGG panel loop
+    const _doRaycast = !metadagPanel || metadagPanel.mouseOver;
+
     // Always use the currently active camera if you sometimes swap it
     const _cam = (window.activeCamera && window.activeCamera.isCamera) ? window.activeCamera : camera;
-    raycaster.setFromCamera(mouse, _cam);
-
-    // Optional: ensure layers match (comment out if you use layers non-default)
-    // raycaster.layers.mask = _cam.layers.mask;
-
-
+    if (_doRaycast) raycaster.setFromCamera(mouse, _cam);
 
     // 1) Build a robust target list (don’t assume a single container name)
     const targets = [];
@@ -5043,7 +5041,7 @@ export function renderCube() {
 
 
 
-    if (targets.length && MC.settings.raycast) {
+    if (_doRaycast && targets.length && MC.settings.raycast) {
         const hits = raycaster.intersectObjects(targets, true);
 
         // Two-pass approach: first look for non-line hits, then fall back to lines
@@ -5220,7 +5218,7 @@ export function renderCube() {
 
     // Ghost envelope: if breathing but raycast missed the contracting cube,
     // check if pointer is still within the max-pulse bounding sphere
-    if (!hitFound && mcInteraction._targets.length) {
+    if (_doRaycast && !hitFound && mcInteraction._targets.length) {
         const t = mcInteraction._targets[0];
         const wp = new THREE.Vector3().setFromMatrixPosition(t.origMatrix);
         t.mesh.updateWorldMatrix(true, false);
@@ -5232,7 +5230,7 @@ export function renderCube() {
         if (cp.distanceTo(wp) <= maxR) hitFound = true;
     }
 
-    if (!hitFound) {
+    if (!hitFound && _doRaycast) {
         _tooltip.hide();
         _clearBreathe();
         MC.hover._hoveredReaction = null;
