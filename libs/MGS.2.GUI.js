@@ -1427,7 +1427,20 @@ function onB(val) {
 // Example loader (menu UI created in createMenuBar)
 const MC_EXAMPLES = [
     { label: 'Korean vs Western diet', url: '/prism/Giuseppe/LastKoreanWestern.mgp' },
-    { label: 'KEGG Metabolic Map', type: 'kegg', mapId: 'map01100' }
+    { type: 'separator' },
+    { label: 'KEGG Reference Maps', hasSubmenu: true, items: [
+        { label: 'Metabolic pathways',                      type: 'kegg', mapId: 'map01100', action: 'mc:example:load' },
+        { label: 'Biosynthesis of secondary metabolites',   type: 'kegg', mapId: 'map01110', action: 'mc:example:load' },
+        { label: 'Microbial metabolism in diverse env.',    type: 'kegg', mapId: 'map01120', action: 'mc:example:load' },
+        { label: 'Carbon metabolism',                       type: 'kegg', mapId: 'map01200', action: 'mc:example:load' },
+        { label: '2-Oxocarboxylic acid metabolism',         type: 'kegg', mapId: 'map01210', action: 'mc:example:load' },
+        { label: 'Fatty acid metabolism',                   type: 'kegg', mapId: 'map01212', action: 'mc:example:load' },
+        { label: 'Degradation of aromatic compounds',       type: 'kegg', mapId: 'map01220', action: 'mc:example:load' },
+        { label: 'Biosynthesis of amino acids',             type: 'kegg', mapId: 'map01230', action: 'mc:example:load' },
+        { label: 'Nucleotide metabolism',                   type: 'kegg', mapId: 'map01232', action: 'mc:example:load' },
+        { label: 'Biosynthesis of cofactors',               type: 'kegg', mapId: 'map01240', action: 'mc:example:load' },
+        { label: 'Biosynthesis of nucleotide sugars',       type: 'kegg', mapId: 'map01250', action: 'mc:example:load' },
+    ]},
 ];
 
 async function _loadExampleFromURL(url, label) {
