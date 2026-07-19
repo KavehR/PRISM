@@ -63,34 +63,45 @@ export class ReactomeLoader {
         const nodes = new Map();
         const edges = [];
 
-        // Build event lookup and find top-level sub-pathways
-        const eventMap = new Map();
-        for (const ev of events) {
-            eventMap.set(ev.stId, ev);
-        }
+        // Filter to dict entries only (API sometimes returns bare ints)
+        const validEvents = events.filter(e => e && typeof e === 'object' && e.stId);
 
-        // Each event's eventOf[0] is its parent pathway
-        // Use displayName as node label, parent pathway as category
-        const parentMap = new Map(); // stId → parent displayName
+        // Separate pathways (containers) from reactions (leaves)
+        const pathways = validEvents.filter(e => e.className === 'Pathway');
+        const reactions = validEvents.filter(e => e.className !== 'Pathway');
 
-        for (const ev of events) {
-            // Find the immediate parent in this pathway
-            let parentName = null;
+        // Top-level sub-pathways = those whose eventOf references the root
+        const topLevel = new Set();
+        for (const ev of validEvents) {
             if (ev.eventOf) {
                 for (const p of ev.eventOf) {
-                    if (p.stId === this.pathwayId) {
-                        parentName = ev.displayName; // top-level child
-                        break;
-                    }
-                    if (eventMap.has(p.stId)) {
-                        parentName = p.displayName;
-                        break;
-                    }
+                    if (p.stId === this.pathwayId) { topLevel.add(ev.stId); break; }
                 }
             }
+        }
 
-            // Assign category from the nearest ancestor that's a direct child of root
-            const cat = this._findTopCategory(ev, eventMap) || parentName || 'Other';
+        // Assign category = top-level pathway name (from eventOf or first word match)
+        const topNames = new Map();
+        for (const pw of pathways) {
+            if (topLevel.has(pw.stId)) topNames.set(pw.stId, pw.displayName);
+        }
+
+        // Register all events as nodes
+        for (const ev of validEvents) {
+            // Assign category: direct top-level child → own name, else → best prefix match
+            let cat = 'Other';
+            if (topLevel.has(ev.stId)) {
+                cat = ev.displayName;
+            } else {
+                // Find the top-level pathway whose name is a prefix of this event's name
+                for (const [, name] of topNames) {
+                    if (ev.displayName && ev.displayName.startsWith(name.split(' ')[0])) {
+                        cat = name; break;
+                    }
+                }
+                // Fallback: use className
+                if (cat === 'Other') cat = ev.className || 'Other';
+            }
 
             nodes.set(ev.stId, {
                 id: ev.stId,
@@ -100,30 +111,32 @@ export class ReactomeLoader {
             });
         }
 
-        // Create edges: connect each event to its closest ancestor in the event list
-        for (const ev of events) {
-            if (!ev.eventOf) continue;
-            for (const p of ev.eventOf) {
-                if (eventMap.has(p.stId) && p.stId !== ev.stId) {
-                    edges.push({ from: p.stId, to: ev.stId, reactionId: null, name: '' });
-                    break; // only connect to nearest ancestor
+        // Build edges: Pathway → contained Reactions (sequential adjacency)
+        // The containedEvents list is in DFS order: Pathway, its Reactions, next Pathway...
+        // Strategy: track the current Pathway; link each subsequent Reaction to it.
+        let currentPw = null;
+        for (const ev of validEvents) {
+            if (ev.className === 'Pathway') {
+                // Connect sub-pathways to their parent if eventOf is available
+                if (currentPw && ev.eventOf) {
+                    for (const p of ev.eventOf) {
+                        if (nodes.has(p.stId)) {
+                            edges.push({ from: p.stId, to: ev.stId, reactionId: null, name: '' });
+                            break;
+                        }
+                    }
                 }
+                currentPw = ev.stId;
+            } else if (currentPw) {
+                // Reaction follows current Pathway → connect
+                edges.push({ from: currentPw, to: ev.stId, reactionId: null, name: '' });
             }
         }
 
-        // Also connect events within the same category that aren't yet linked
-        // (ensures isolated leaf nodes have at least one edge)
-        const catGroups2 = new Map();
-        for (const [id, node] of nodes) catGroups2.has(node.category) ? catGroups2.get(node.category).push(id) : catGroups2.set(node.category, [id]);
-        const linked = new Set(edges.flatMap(e => [e.from, e.to]));
-        for (const [, group] of catGroups2) {
-            const unlinked = group.filter(id => !linked.has(id));
-            if (unlinked.length > 0 && group.length > unlinked.length) {
-                const anchor = group.find(id => linked.has(id)) || group[0];
-                for (const id of unlinked) {
-                    edges.push({ from: anchor, to: id, reactionId: null, name: '' });
-                }
-            }
+        // Connect top-level pathways to each other (chain)
+        const topArr = [...topLevel];
+        for (let i = 0; i < topArr.length - 1; i++) {
+            edges.push({ from: topArr[i], to: topArr[i + 1], reactionId: null, name: '' });
         }
 
         // Assign spatial positions: category → z layer, sequential within category
