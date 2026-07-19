@@ -1972,12 +1972,36 @@ function _tickKeggRaycast(panel) {
                     for (const relId of entity.allRelated) related.add(relId);
                 }
 
-                mcInteraction.setBreatheTargets(
-                    [{ mesh: h.object, id: h.instanceId }], keggCat, related);
+                // Build breathe targets: hovered KEGG cube + related cubes in other panels
+                const breatheTargets = [{ mesh: h.object, id: h.instanceId }];
+                if (related) {
+                    for (const relId of related) {
+                        if (relId === compoundId) continue;
+                        const crossCubes = mcInteraction.findCubesByDataId(relId);
+                        for (const c of crossCubes) {
+                            if (c.mesh !== h.object) breatheTargets.push(c);
+                        }
+                    }
+                }
+
+                mcInteraction.setBreatheTargets(breatheTargets, keggCat, related);
 
                 // Tooltip: show compound name + category
                 const name = h.object.userData.keggNames?.[compoundId] || compoundId;
                 mcInteraction.showTooltip(compoundId, name);
+
+                // Cross-tooltip: show in MetaDAG panel what's being highlighted
+                const mdPanel = MC.scene.metadagPanel;
+                if (mdPanel && breatheTargets.length > 1) {
+                    const crossCount = breatheTargets.length - 1;
+                    mcInteraction.showCrossTooltip(
+                        `${compoundId} → ${crossCount} reaction${crossCount > 1 ? 's' : ''}`,
+                        name,
+                        mdPanel._contentEl
+                    );
+                } else {
+                    mcInteraction.hideCrossTooltip();
+                }
             }
             return; // hit found
         }
@@ -1987,6 +2011,7 @@ function _tickKeggRaycast(panel) {
     if (_keggLastHoverId) {
         _keggLastHoverId = null;
         mcInteraction.clearBreathe();
+        mcInteraction.hideCrossTooltip();
         mcInteraction.hideTooltip();
     }
 }

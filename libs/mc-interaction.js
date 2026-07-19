@@ -81,6 +81,7 @@ class McInteraction {
             this._setDim(false);
             this._dimmed = false;
         }
+        this.hideCrossTooltip();
     }
 
     tick(timeSec) {
@@ -263,7 +264,54 @@ class McInteraction {
         return m ? this._highlightIds.has(m[1]) : false;
     }
 
-    // ── Private: tooltip DOM ──────────────────────────────────────────────
+    // ── Cross-panel tooltip ──────────────────────────────────────────────
+    /**
+     * Show a "mirror" tooltip in another panel indicating cross-view highlights.
+     * @param {string} primaryText
+     * @param {string} secondaryText
+     * @param {HTMLElement} panelContentEl - the other panel's _contentEl to position relative to
+     * @param {THREE.Vector3} [worldPos] - optional 3D position to project
+     * @param {THREE.Camera} [cam] - camera of the other panel
+     */
+    showCrossTooltip(primaryText, secondaryText, panelContentEl, worldPos, cam) {
+        if (!this._crossTooltipEl) this._initCrossTooltip();
+        this._crossTooltipEl.innerHTML =
+            `<b style="color:#8cf">⇄ ${primaryText}</b>`
+            + (secondaryText ? `<br><span style="color:#8af">${secondaryText}</span>` : '');
+        // Position at center-top of the other panel if no 3D projection
+        const rect = panelContentEl.getBoundingClientRect();
+        let x = rect.left + rect.width / 2;
+        let y = rect.top + 30;
+        if (worldPos && cam) {
+            const ndc = worldPos.clone().project(cam);
+            x = rect.left + (ndc.x * 0.5 + 0.5) * rect.width;
+            y = rect.top + (-ndc.y * 0.5 + 0.5) * rect.height;
+        }
+        this._crossTooltipEl.style.left = x + 'px';
+        this._crossTooltipEl.style.top = y + 'px';
+        this._crossTooltipEl.style.display = '';
+    }
+
+    hideCrossTooltip() {
+        if (this._crossTooltipEl) this._crossTooltipEl.style.display = 'none';
+    }
+
+    _initCrossTooltip() {
+        const el = this._crossTooltipEl = document.createElement('div');
+        el.id = 'mc-cross-tooltip';
+        Object.assign(el.style, {
+            position: 'fixed', display: 'none', pointerEvents: 'none',
+            background: 'rgba(0,0,30,0.92)', color: '#adf', borderRadius: '4px',
+            padding: '6px 10px', fontSize: '12px', lineHeight: '1.4',
+            fontFamily: 'monospace', zIndex: '10001', maxWidth: '260px',
+            border: '1px solid rgba(80,160,255,0.5)',
+            whiteSpace: 'normal', wordBreak: 'break-word',
+            transform: 'translate(-50%, 0)'
+        });
+        document.body.appendChild(el);
+    }
+
+    // ── Primary tooltip DOM ───────────────────────────────────────────────
     _initTooltip() {
         const el = this._tooltipEl = document.createElement('div');
         el.id = 'mc-hover-tooltip';

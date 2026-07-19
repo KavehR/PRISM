@@ -4964,25 +4964,37 @@ function _setBreatheTargets(targets, category, highlightIds) {
     mcInteraction.setBreatheTargets(targets, category, highlightIds || null);
 }
 
-/** Gather cross-view highlight IDs from EntityRegistry for a given entity ID */
+/** Gather cross-view highlight IDs from EntityRegistry for a given entity ID.
+ *  Merges related IDs from both the raw entity (MetaDAG with EC suffix)
+ *  and the clean entity (KEGG without suffix) so cross-view works in both directions.
+ */
 function _crossViewIds(entityId) {
     const registry = MC.entityRegistry;
-    if (!registry) return null;
-
-    // Try exact match first, then strip EC suffix for MetaDAG reactions ("R00014(1.2.4.1)" → "R00014")
-    let entity = registry.get(entityId);
-    let cleanId = entityId;
-    if (!entity && entityId) {
-        const m = entityId.match(/^(R\d{5})/);
-        if (m) { cleanId = m[1]; entity = registry.get(cleanId); }
-    }
-    if (!entity) return null;
+    if (!registry || !entityId) return null;
 
     const ids = new Set();
-    ids.add(entityId);   // original ID (for MetaDAG mesh matching)
-    ids.add(cleanId);    // clean ID (for KEGG mesh matching)
-    for (const relId of entity.allRelated) ids.add(relId);
-    return ids;
+    ids.add(entityId);
+
+    // 1) Exact match (works for KEGG compound IDs like C00024,
+    //    or MetaDAG reactions like R00289(2.7.7.64))
+    const rawEntity = registry.get(entityId);
+    if (rawEntity) {
+        for (const relId of rawEntity.allRelated) ids.add(relId);
+    }
+
+    // 2) Also try clean R-number (strip EC suffix) — the KEGG graph
+    //    registers reactions under clean IDs with compound relationships
+    const m = entityId.match(/^(R\d{5})/);
+    if (m && m[1] !== entityId) {
+        const cleanId = m[1];
+        ids.add(cleanId);
+        const cleanEntity = registry.get(cleanId);
+        if (cleanEntity) {
+            for (const relId of cleanEntity.allRelated) ids.add(relId);
+        }
+    }
+
+    return ids.size > 1 ? ids : null;
 }
 function _tickBreathe(time) {
     _ensureSceneRegistered();
@@ -5104,10 +5116,37 @@ export function renderCube() {
                     const keggCat = obj.userData.isKegg
                         ? obj.userData.keggCategories?.[rxIds[instanceId]] || null
                         : null;
-                    // Cross-view: gather related IDs from EntityRegistry
+                    // Cross-view: gather related IDs + find related cubes in other panels
                     const entityId = rxIds[instanceId];
                     const related = _crossViewIds(entityId);
-                    _setBreatheTargets([{ mesh: obj, id: instanceId }], keggCat, related);
+                    const targets = [{ mesh: obj, id: instanceId }];
+                    // Add related cubes from other scenes (KEGG compounds for a MetaDAG reaction)
+                    if (related) {
+                        for (const relId of related) {
+                            if (relId === entityId) continue;
+                            const crossCubes = mcInteraction.findCubesByDataId(relId);
+                            for (const c of crossCubes) {
+                                if (c.mesh !== obj) targets.push(c);
+                            }
+                        }
+                    }
+                    _setBreatheTargets(targets, keggCat, related);
+
+                    // Cross-tooltip: show in the KEGG panel what's being highlighted
+                    const keggPanel = MC.scene.keggPanel;
+                    if (keggPanel && related && targets.length > 1) {
+                        const crossCount = targets.length - 1;
+                        const cleanM = entityId.match(/^(R\d{5})/);
+                        const cleanRx = cleanM ? cleanM[1] : entityId;
+                        const rxDesc = MC.data.reactionsDescription?.[cleanRx] || '';
+                        mcInteraction.showCrossTooltip(
+                            `${cleanRx} → ${crossCount} compound${crossCount > 1 ? 's' : ''}`,
+                            rxDesc,
+                            keggPanel._contentEl
+                        );
+                    } else {
+                        mcInteraction.hideCrossTooltip();
+                    }
                 }
 
                 let compositeKey = null;
@@ -5233,6 +5272,7 @@ export function renderCube() {
     if (!hitFound && _doRaycast) {
         _tooltip.hide();
         _clearBreathe();
+        mcInteraction.hideCrossTooltip();
         MC.hover._hoveredReaction = null;
 
         if (MC.hover._lastRayUuid && typeof highlightElement === 'function') {
