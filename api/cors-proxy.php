@@ -30,6 +30,7 @@ const ALLOWED_HOSTS = [
     'nrt.cmems-du.eu',
     'earthquake.usgs.gov',
     'rest.kegg.jp',
+    'string-db.org',
 ];
 
 const TIMEOUT_SECONDS    = 60;

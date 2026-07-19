@@ -7,6 +7,9 @@ import * as UI from './ui.js';
 import { MC } from './MGS.2.state.js';
 import { KEGGLoader } from './kegg/KEGGLoader.js';
 import { KEGGRenderer } from './kegg/KEGGRenderer.js';
+import { NetworkRenderer } from './kegg/NetworkRenderer.js';
+import { StringLoader, STRING_COLORS } from './kegg/StringLoader.js';
+import { ReactomeLoader, REACTOME_COLORS } from './kegg/ReactomeLoader.js';
 import { entityRegistry } from './mc-entity-registry.js';
 import { projectManager } from '../src/project/ProjectManager.js';
 import { Dataset, DataSpec } from '../src/project/Dataset.js';
@@ -1442,6 +1445,21 @@ const MC_EXAMPLES = [
         { label: 'Biosynthesis of cofactors',               type: 'kegg', mapId: 'map01240', action: 'mc:example:load' },
         { label: 'Biosynthesis of nucleotide sugars',       type: 'kegg', mapId: 'map01250', action: 'mc:example:load' },
     ]},
+    { label: 'Reactome Pathways', hasSubmenu: true, items: [
+        { label: 'Metabolism',                type: 'reactome', pathwayId: 'R-HSA-1430728', action: 'mc:example:load' },
+        { label: 'Signal Transduction',       type: 'reactome', pathwayId: 'R-HSA-162582',  action: 'mc:example:load' },
+        { label: 'Immune System',             type: 'reactome', pathwayId: 'R-HSA-168256',  action: 'mc:example:load' },
+        { label: 'Cell Cycle',                type: 'reactome', pathwayId: 'R-HSA-1640170', action: 'mc:example:load' },
+        { label: 'Gene Expression',           type: 'reactome', pathwayId: 'R-HSA-74160',   action: 'mc:example:load' },
+        { label: 'DNA Repair',                type: 'reactome', pathwayId: 'R-HSA-73894',   action: 'mc:example:load' },
+        { label: 'Programmed Cell Death',     type: 'reactome', pathwayId: 'R-HSA-5357801', action: 'mc:example:load' },
+    ]},
+    { label: 'STRING Networks', hasSubmenu: true, items: [
+        { label: 'TP53 DNA Damage Response',  type: 'string', proteins: ['TP53','BRCA1','BRCA2','ATM','ATR','CHEK1','CHEK2'], action: 'mc:example:load' },
+        { label: 'EGFR Signaling Cascade',    type: 'string', proteins: ['EGFR','ERBB2','KRAS','BRAF','MAP2K1','MAPK1','PIK3CA','AKT1'], action: 'mc:example:load' },
+        { label: 'Cell Cycle Regulators',     type: 'string', proteins: ['MYC','MAX','CDK4','CDK6','CCND1','RB1','E2F1','CDKN2A'], action: 'mc:example:load' },
+        { label: 'Wnt Signaling Pathway',     type: 'string', proteins: ['WNT1','FZD1','CTNNB1','APC','AXIN1','GSK3B','TCF7','LEF1'], action: 'mc:example:load' },
+    ]},
 ];
 
 async function _loadExampleFromURL(url, label) {
@@ -1835,15 +1853,15 @@ function _registerKEGGDataset(graph, label) {
 
     // Build hierarchy for OutlinerPanel._buildKEGGChildren()
     const hierarchy = [];
-    for (const [catName, pwMap] of [...catMap].sort((a, b) => a[0].localeCompare(b[0]))) {
+    for (const [catName, pwMap] of [...catMap].sort((a, b) => (a[0] || '').localeCompare(b[0] || ''))) {
         const pathways = [];
-        for (const [pwId, compounds] of [...pwMap].sort((a, b) => a[0].localeCompare(b[0]))) {
+        for (const [pwId, compounds] of [...pwMap].sort((a, b) => (a[0] || '').localeCompare(b[0] || ''))) {
             pathways.push({
                 id: pwId,
                 name: pwNames[pwId] || pwId,
                 visible: true,
                 compounds: compounds
-                    .sort((a, b) => a.id.localeCompare(b.id))
+                    .sort((a, b) => (a.id || '').localeCompare(b.id || ''))
                     .map(c => ({ id: c.id, name: c.name })),
             });
         }
@@ -1913,6 +1931,58 @@ async function _loadKEGGExample(mapId, label) {
         console.info('[KEGGExample] Scene built successfully');
     } catch (err) {
         console.error('[KEGGExample] Load failed:', err);
+    }
+}
+
+// ── Generic network loader (Reactome, STRING, future sources) ────────────────
+async function _loadNetworkExample(source, params, label) {
+    try {
+        console.info(`[Network] Loading ${source}: ${label}`);
+
+        let loader, categoryColors;
+        if (source === 'reactome') {
+            loader = new ReactomeLoader(params);
+            categoryColors = REACTOME_COLORS;
+        } else if (source === 'string') {
+            loader = new StringLoader(params);
+            categoryColors = STRING_COLORS;
+        } else {
+            console.warn(`[Network] Unknown source: ${source}`);
+            return;
+        }
+
+        const graph = await loader.load();
+        if (!graph || !graph.nodes.size) {
+            console.warn(`[Network] No data loaded for ${label}`);
+            return;
+        }
+
+        console.info(`[Network] ${graph.nodes.size} nodes, ${graph.edges.length} edges`);
+
+        // Dispose previous network scene
+        if (MC.scene.keggRenderer) MC.scene.keggRenderer.dispose();
+
+        const renderer = new NetworkRenderer(categoryColors);
+        MC.scene.keggRenderer = renderer;
+        if (window.APP) window.APP.keggRenderer = renderer;
+
+        const center = renderer.build(graph, updateRender.mainScene);
+        MC.scene.keggCubes = renderer.cubesGroup;
+        MC.scene.keggPipes = renderer.pipesGroup;
+
+        if (center) {
+            updateRender.orbitControls.target.copy(center);
+            updateRender.camera.position.set(
+                center.x - 80, center.y + 60, center.z + 80);
+            updateRender.orbitControls.update();
+        }
+
+        _registerKEGGDataset(graph, label);
+        _computeOverlay();
+
+        console.info(`[Network] ${source} scene built successfully`);
+    } catch (err) {
+        console.error(`[Network] ${source} load failed:`, err);
     }
 }
 
@@ -2064,6 +2134,10 @@ export function createMenuBar() {
         if (action === 'mc:example:load') {
             if (item?.type === 'kegg') {
                 _loadKEGGExample(item.mapId, item.label);
+            } else if (item?.type === 'reactome') {
+                _loadNetworkExample('reactome', item.pathwayId, item.label);
+            } else if (item?.type === 'string') {
+                _loadNetworkExample('string', item.proteins, item.label);
             } else if (item?.url) {
                 _loadExampleFromURL(item.url, item.label);
             }
