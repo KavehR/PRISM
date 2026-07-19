@@ -323,6 +323,8 @@ export class KEGGRenderer {
         const opacityAttr = im.geometry.getAttribute('instancedOpacity');
         if (!opacityAttr) return;
         this._compoundOpacity = v;
+        // Store on mesh so mc-interaction can read the base opacity
+        im.userData._baseOpacity = v;
         const hidden = this._hiddenInstances;
         for (let i = 0; i < opacityAttr.array.length; i++) {
             // Skip instances hidden by category/pathway toggles

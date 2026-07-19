@@ -4316,6 +4316,14 @@ export function updateReactionsOpacity() {
         matClones[i].opacity = v;
     }
 
+    // Store on each InstancedMesh so mc-interaction reads base opacity
+    const meshGroup = MC.scene.allReactionsInstancesMeshes;
+    if (meshGroup) {
+        meshGroup.traverse(obj => {
+            if (obj.isInstancedMesh) obj.userData._baseOpacity = v;
+        });
+    }
+
     // 2) Glow per-instance attributes
     const geoClones = MC.scene.reactionGeometryClones || [];
     for (let i = 0; i < geoClones.length; i++) {

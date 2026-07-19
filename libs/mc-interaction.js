@@ -191,18 +191,18 @@ class McInteraction {
                     const idArr = (dim && this._highlightIds)
                         ? (mesh.userData[scene.idField] || mesh.userData.rxIdList || mesh.userData.compoundIds)
                         : null;
+                    // Respect the user's opacity slider as the ceiling
+                    const base = mesh.userData._baseOpacity ?? 1.0;
                     for (let i = 0; i < attr.count; i++) {
                         if (dim && hoveredSet.has(`${mesh.uuid}:${i}`)) {
-                            attr.array[i] = 1.0; // hovered — pulsing
+                            attr.array[i] = base; // hovered — pulsing
                         } else if (idArr && this._highlightIds.has(idArr[i])) {
-                            // Cross-view: related entity = full opacity
-                            attr.array[i] = 1.0;
+                            attr.array[i] = base;
                         } else if (cats && cIds) {
-                            // KEGG: same category = full, others dim
                             attr.array[i] = (cats[cIds[i]] === this._highlightCategory)
-                                ? 1.0 : 0.08;
+                                ? base : 0.08 * base;
                         } else {
-                            attr.array[i] = dim ? 0.08 : 1.0;
+                            attr.array[i] = dim ? 0.08 * base : base;
                         }
                     }
                     attr.needsUpdate = true;
