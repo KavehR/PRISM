@@ -387,6 +387,87 @@ export class KEGGRenderer {
     /** @returns {{ x: number, y: number, z: number }} */
     getScale() { return this._scale ?? { x: 1, y: 1, z: 1 }; }
 
+    // ── Sample overlay (Metabolic Footprint) ─────────────────────────────
+
+    /**
+     * Highlight compounds matched by MetaDAG samples, dim unmatched.
+     * @param {Array<{name:string, compoundIds:Set<string>, color:THREE.Color}>} samples
+     * @param {number} [dimOpacity=0.08]
+     */
+    setOverlay(samples, dimOpacity = 0.08) {
+        const im = this.cubesGroup?.children?.[0];
+        if (!im?.isInstancedMesh) return;
+        const ids = im.userData.compoundIds;
+        const opacityAttr = im.geometry.getAttribute('instancedOpacity');
+        if (!ids || !opacityAttr) return;
+
+        // Save original colors on first overlay
+        if (!this._overlayBaseColors) {
+            this._overlayBaseColors = new Float32Array(im.instanceColor.array);
+        }
+
+        // Build compound → sample indices
+        const compSamples = new Map();
+        for (let s = 0; s < samples.length; s++) {
+            for (const cid of samples[s].compoundIds) {
+                if (!compSamples.has(cid)) compSamples.set(cid, []);
+                compSamples.get(cid).push(s);
+            }
+        }
+
+        const col = new THREE.Color();
+        const hidden = this._hiddenInstances;
+        let matched = 0;
+
+        for (let i = 0; i < ids.length; i++) {
+            if (hidden?.has(i)) continue;
+            const hits = compSamples.get(ids[i]);
+            if (hits && hits.length > 0) {
+                matched++;
+                if (hits.length === 1) {
+                    col.copy(samples[hits[0]].color);
+                } else {
+                    // Blend sample colors
+                    col.setRGB(0, 0, 0);
+                    for (const s of hits) col.add(samples[s].color);
+                    col.multiplyScalar(1 / hits.length);
+                }
+                im.setColorAt(i, col);
+                opacityAttr.array[i] = 1.0;
+            } else {
+                opacityAttr.array[i] = dimOpacity;
+            }
+        }
+
+        im.instanceColor.needsUpdate = true;
+        opacityAttr.needsUpdate = true;
+        this._overlayActive = true;
+        console.info(`[KEGGRenderer] Overlay: ${matched}/${ids.length} compounds matched`);
+    }
+
+    /** Remove sample overlay, restore original category colors. */
+    clearOverlay() {
+        if (!this._overlayActive) return;
+        const im = this.cubesGroup?.children?.[0];
+        if (!im?.isInstancedMesh || !this._overlayBaseColors) return;
+
+        im.instanceColor.array.set(this._overlayBaseColors);
+        im.instanceColor.needsUpdate = true;
+
+        const opacityAttr = im.geometry.getAttribute('instancedOpacity');
+        const base = this._compoundOpacity ?? 1.0;
+        const hidden = this._hiddenInstances;
+        for (let i = 0; i < opacityAttr.array.length; i++) {
+            opacityAttr.array[i] = (hidden?.has(i)) ? 0.0 : base;
+        }
+        opacityAttr.needsUpdate = true;
+        this._overlayActive = false;
+        this._overlayBaseColors = null;
+    }
+
+    /** @returns {boolean} Whether a sample overlay is currently active */
+    get overlayActive() { return !!this._overlayActive; }
+
     dispose() {
         mcInteraction.unregisterScene('kegg');
         for (const grp of [this.cubesGroup, this.pipesGroup, this.cyclesGroup]) {

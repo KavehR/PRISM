@@ -1,3 +1,4 @@
+import * as THREE from 'three';
 import { MenuBar } from '../src/ui/components/MenuBar.js';
 
 import * as updateRender from './MGS.2.geometry.js';
@@ -1803,6 +1804,9 @@ function _registerMetaDAGDataset(projectTitle) {
     }
 
     console.info(`[MetaDAG] Registered dataset: ${projectTitle}`);
+
+    // Auto-overlay if a KEGG map is already loaded
+    _computeOverlay();
 }
 
 function _registerKEGGDataset(graph, label) {
@@ -1903,9 +1907,74 @@ async function _loadKEGGExample(mapId, label) {
         // ── Register KEGG data as PRISM Dataset (OutlinerPanel auto-refreshes) ──
         _registerKEGGDataset(graph, label);
 
+        // Auto-overlay if a MetaDAG project is already loaded
+        _computeOverlay();
+
         console.info('[KEGGExample] Scene built successfully');
     } catch (err) {
         console.error('[KEGGExample] Load failed:', err);
+    }
+}
+
+// ── Sample Overlay — cross-reference MetaDAG ↔ KEGG ─────────────────────────
+const OVERLAY_PALETTE = [
+    0x4488FF,  // blue
+    0xFF8844,  // orange
+    0x44CC88,  // green
+    0xCC44AA,  // magenta
+    0xCCCC44,  // yellow
+    0x44CCCC,  // cyan
+];
+
+function _computeOverlay() {
+    const keggRenderer = MC.scene.keggRenderer;
+    const project = MC.data.currentProject;
+    if (!keggRenderer || !project?.children?.length) return;
+
+    // Extract per-sample reaction sets
+    const sampleOverlays = [];
+    const col = new THREE.Color();
+
+    for (let s = 0; s < project.children.length; s++) {
+        const child = project.children[s];
+        const data = child.children?.[0]?.data;
+        if (!Array.isArray(data)) continue;
+
+        // Collect reaction IDs from this sample (strip EC suffix: "R00014(1.2.4.1)" → "R00014")
+        const reactions = new Set();
+        for (const row of data) {
+            const raw = row[2]; // [pathway, enzyme, reaction, ...]
+            if (!raw || typeof raw !== 'string') continue;
+            const m = raw.match(/^(R\d{5})/);
+            if (m) reactions.add(m[1]);
+        }
+
+        // Cross-reference: reaction → KEGG compounds (substrates + products)
+        const compoundIds = new Set();
+        for (const rxId of reactions) {
+            const entity = entityRegistry.get(rxId);
+            if (!entity) continue;
+            for (const cid of entity.getRel('has_substrate')) compoundIds.add(cid);
+            for (const cid of entity.getRel('has_product'))   compoundIds.add(cid);
+        }
+
+        if (compoundIds.size > 0) {
+            const name = child.children?.[0]?.name || child.title || `Sample ${s + 1}`;
+            col.setHex(OVERLAY_PALETTE[s % OVERLAY_PALETTE.length]);
+            sampleOverlays.push({ name, compoundIds, color: col.clone() });
+        }
+    }
+
+    if (sampleOverlays.length === 0) {
+        keggRenderer.clearOverlay();
+        return;
+    }
+
+    keggRenderer.setOverlay(sampleOverlays);
+
+    // Log per-sample stats
+    for (const s of sampleOverlays) {
+        console.info(`[Overlay] ${s.name}: ${s.compoundIds.size} compounds matched`);
     }
 }
 
