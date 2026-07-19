@@ -197,9 +197,17 @@ export class KEGGRenderer {
         const opacityAttr = im.geometry.getAttribute('instancedOpacity');
         if (!cats || !ids || !opacityAttr) return;
 
+        if (!this._hiddenInstances) this._hiddenInstances = new Set();
+        const baseOpacity = this._compoundOpacity ?? 1.0;
         for (let i = 0; i < ids.length; i++) {
             if (cats[ids[i]] === categoryName) {
-                opacityAttr.array[i] = visible ? 1.0 : 0.0;
+                if (visible) {
+                    this._hiddenInstances.delete(i);
+                    opacityAttr.array[i] = baseOpacity;
+                } else {
+                    this._hiddenInstances.add(i);
+                    opacityAttr.array[i] = 0.0;
+                }
             }
         }
         opacityAttr.needsUpdate = true;
@@ -235,9 +243,17 @@ export class KEGGRenderer {
             }
         }
 
+        if (!this._hiddenInstances) this._hiddenInstances = new Set();
+        const baseOpacity = this._compoundOpacity ?? 1.0;
         for (let i = 0; i < nodeArr.length; i++) {
             if (compIds.has(nodeArr[i])) {
-                opacityAttr.array[i] = visible ? 1.0 : 0.0;
+                if (visible) {
+                    this._hiddenInstances.delete(i);
+                    opacityAttr.array[i] = baseOpacity;
+                } else {
+                    this._hiddenInstances.add(i);
+                    opacityAttr.array[i] = 0.0;
+                }
             }
         }
         opacityAttr.needsUpdate = true;
@@ -288,11 +304,11 @@ export class KEGGRenderer {
         if (!im?.isInstancedMesh) return false;
         const cats = im.userData.keggCategories;
         const ids = im.userData.compoundIds;
-        const opacityAttr = im.geometry.getAttribute('instancedOpacity');
-        if (!cats || !ids || !opacityAttr) return false;
+        if (!cats || !ids) return false;
 
+        const hidden = this._hiddenInstances;
         for (let i = 0; i < ids.length; i++) {
-            if (cats[ids[i]] === categoryName && opacityAttr.array[i] > 0) return false;
+            if (cats[ids[i]] === categoryName && !(hidden && hidden.has(i))) return false;
         }
         return true;
     }
@@ -306,11 +322,12 @@ export class KEGGRenderer {
         if (!im?.isInstancedMesh) return;
         const opacityAttr = im.geometry.getAttribute('instancedOpacity');
         if (!opacityAttr) return;
-        // Store base opacity so category toggles can use it
         this._compoundOpacity = v;
+        const hidden = this._hiddenInstances;
         for (let i = 0; i < opacityAttr.array.length; i++) {
-            // Only set visible compounds (hidden ones stay 0)
-            if (opacityAttr.array[i] > 0) opacityAttr.array[i] = v;
+            // Skip instances hidden by category/pathway toggles
+            if (hidden && hidden.has(i)) continue;
+            opacityAttr.array[i] = v;
         }
         opacityAttr.needsUpdate = true;
     }
