@@ -1918,13 +1918,14 @@ async function _loadKEGGExample(mapId, label) {
 
 // ── Sample Overlay — cross-reference MetaDAG ↔ KEGG ─────────────────────────
 const OVERLAY_PALETTE = [
-    0x4488FF,  // blue
-    0xFF8844,  // orange
+    0x4488FF,  // blue  — sample A exclusive
+    0xFF8844,  // orange — sample B exclusive
     0x44CC88,  // green
     0xCC44AA,  // magenta
     0xCCCC44,  // yellow
     0x44CCCC,  // cyan
 ];
+const OVERLAY_SHARED = 0xEEEEEE; // bright white — compounds in 2+ samples
 
 function _computeOverlay() {
     const keggRenderer = MC.scene.keggRenderer;
@@ -1970,12 +1971,8 @@ function _computeOverlay() {
         return;
     }
 
-    keggRenderer.setOverlay(sampleOverlays);
-
-    // Log per-sample stats
-    for (const s of sampleOverlays) {
-        console.info(`[Overlay] ${s.name}: ${s.compoundIds.size} compounds matched`);
-    }
+    const sharedColor = new THREE.Color(OVERLAY_SHARED);
+    keggRenderer.setOverlay(sampleOverlays, sharedColor);
 }
 
 // Window action handlers (menu UI created in createMenuBar)

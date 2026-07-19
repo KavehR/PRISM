@@ -391,10 +391,12 @@ export class KEGGRenderer {
 
     /**
      * Highlight compounds matched by MetaDAG samples, dim unmatched.
+     * Shared compounds (matched by 2+ samples) get a distinct color.
      * @param {Array<{name:string, compoundIds:Set<string>, color:THREE.Color}>} samples
+     * @param {THREE.Color} sharedColor - Color for compounds in 2+ samples
      * @param {number} [dimOpacity=0.08]
      */
-    setOverlay(samples, dimOpacity = 0.08) {
+    setOverlay(samples, sharedColor, dimOpacity = 0.08) {
         const im = this.cubesGroup?.children?.[0];
         if (!im?.isInstancedMesh) return;
         const ids = im.userData.compoundIds;
@@ -417,20 +419,19 @@ export class KEGGRenderer {
 
         const col = new THREE.Color();
         const hidden = this._hiddenInstances;
-        let matched = 0;
+        let exclusive = new Array(samples.length).fill(0);
+        let shared = 0;
 
         for (let i = 0; i < ids.length; i++) {
             if (hidden?.has(i)) continue;
             const hits = compSamples.get(ids[i]);
             if (hits && hits.length > 0) {
-                matched++;
                 if (hits.length === 1) {
                     col.copy(samples[hits[0]].color);
+                    exclusive[hits[0]]++;
                 } else {
-                    // Blend sample colors
-                    col.setRGB(0, 0, 0);
-                    for (const s of hits) col.add(samples[s].color);
-                    col.multiplyScalar(1 / hits.length);
+                    col.copy(sharedColor);
+                    shared++;
                 }
                 im.setColorAt(i, col);
                 opacityAttr.array[i] = 1.0;
@@ -442,7 +443,10 @@ export class KEGGRenderer {
         im.instanceColor.needsUpdate = true;
         opacityAttr.needsUpdate = true;
         this._overlayActive = true;
-        console.info(`[KEGGRenderer] Overlay: ${matched}/${ids.length} compounds matched`);
+        this._overlayStats = { exclusive, shared, total: ids.length };
+
+        const excStr = samples.map((s, i) => `${s.name}-only: ${exclusive[i]}`).join(', ');
+        console.info(`[KEGGRenderer] Overlay: ${excStr}, shared: ${shared}, unmatched: ${ids.length - shared - exclusive.reduce((a, b) => a + b, 0)}`);
     }
 
     /** Remove sample overlay, restore original category colors. */
