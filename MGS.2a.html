@@ -73,8 +73,8 @@
         import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
         import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
         import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-        import { setupScenes } from './libs/MGS.2.geometry.js';
-        import { createFileGUI, createMenuBar, createSettingsGUI, initUI } from './libs/MGS.2.GUI.js';
+        import { setupScenes, metadagPanel } from './libs/MGS.2.geometry.js';
+        import { createFileGUI, createMenuBar, createSettingsGUI, initUI, getKeggPanel } from './libs/MGS.2.GUI.js';
 
         import { renderCube, selectElement, toggleElementVisibility, renderer, camera, labelRenderer } from './libs/MGS.2.geometry.js';
 
@@ -145,16 +145,7 @@
 
             // ── DockManager (drag/resize/dock for panels) ──
             const dockManager = new DockManager('sceneContainer', () => {
-                // Resize renderer when dock layout changes
-                const sc = document.getElementById('sceneContainer');
-                if (renderer && camera && sc) {
-                    const w = sc.clientWidth;
-                    const h = sc.clientHeight;
-                    renderer.setSize(w, h);
-                    camera.aspect = w / h;
-                    camera.updateProjectionMatrix();
-                    if (labelRenderer) labelRenderer.setSize(w, h);
-                }
+                // Panels handle their own resize via ResizeObserver — no global resize needed
             });
             window.APP.dockManager = dockManager;
             dockManager.registerPanel(outlinerPanel);
@@ -200,6 +191,15 @@
 
             window.addEventListener('MC_UI:ready', () => {
                 setupScenes();
+
+                // Wire MetaDAG panel with DockManager
+                import('./libs/MGS.2.geometry.js').then(geomMod => {
+                    const mdPanel = geomMod.metadagPanel;
+                    if (mdPanel) {
+                        dockManager.registerPanel(mdPanel);
+                        applyDockableBehavior(mdPanel, dockManager);
+                    }
+                });
             });
 
             createFileGUI();      // file I/O handlers (hidden inputs)

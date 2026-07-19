@@ -11,6 +11,8 @@ import { NetworkRenderer } from './kegg/NetworkRenderer.js';
 import { StringLoader, STRING_COLORS } from './kegg/StringLoader.js';
 import { ReactomeLoader, REACTOME_COLORS } from './kegg/ReactomeLoader.js';
 import { entityRegistry } from './mc-entity-registry.js';
+import { mcInteraction } from './mc-interaction.js';
+import { RenderPanel, RenderPanelManager } from './mc-render-panel.js';
 import { projectManager } from '../src/project/ProjectManager.js';
 import { Dataset, DataSpec } from '../src/project/Dataset.js';
 MC.entityRegistry = entityRegistry; // expose on MC for cross-module access
@@ -72,11 +74,17 @@ function _mcModal(title, contentEl, buttons, width = 350) {
 }
 
 function onWindowResize() {
-    const w = sceneContainer.clientWidth;
-    const h = sceneContainer.clientHeight;
-    updateRender.camera.aspect = w / h;
-    updateRender.camera.updateProjectionMatrix();
-    updateRender.renderer.setSize(w, h);
+    // MetaDAG panel handles its own resize via ResizeObserver
+    // This is a legacy fallback for the settings panel resize behavior
+    if (updateRender.metadagPanel?._contentEl) {
+        const w = updateRender.metadagPanel._contentEl.clientWidth;
+        const h = updateRender.metadagPanel._contentEl.clientHeight;
+        if (w > 0 && h > 0) {
+            updateRender.camera.aspect = w / h;
+            updateRender.camera.updateProjectionMatrix();
+            updateRender.renderer.setSize(w, h);
+        }
+    }
 }
 
 
@@ -1886,6 +1894,78 @@ function _registerKEGGDataset(graph, label) {
     console.info(`[KEGGDataset] ${hierarchy.length} categories, ${graph.nodes.size} compounds registered`);
 }
 
+// ── KEGG/SON RenderPanel — lazy-created, reused across loads ──────────────────
+let _keggPanel = null;
+
+async function _ensureKeggPanel() {
+    if (_keggPanel && !_keggPanel._disposed) {
+        // Clear previous scene objects but keep the panel
+        while (_keggPanel.scene.children.length) {
+            _keggPanel.scene.remove(_keggPanel.scene.children[0]);
+        }
+        return _keggPanel;
+    }
+    _keggPanel = new RenderPanel({
+        id: 'kegg-network',
+        title: 'SON — Network View',
+        width: 600,
+        height: 450,
+        labels: false,
+        clearColor: 0x1a1a2e
+    });
+    _keggPanel.mount(document.body);
+    RenderPanelManager.register(_keggPanel);
+    MC.scene.keggPanel = _keggPanel;
+    if (window.APP) window.APP.keggPanel = _keggPanel;
+
+    // Position panel to the right of center
+    const vw = window.innerWidth;
+    _keggPanel.panelElement.style.left = `${Math.max(60, vw / 2 + 20)}px`;
+    _keggPanel.panelElement.style.top = '60px';
+
+    // Wire with DockManager if available
+    if (window.APP?.dockManager) {
+        const { applyDockableBehavior } = await import('../src/ui/mixins/DockablePanelMixin.js');
+        window.APP.dockManager.registerPanel(_keggPanel);
+        applyDockableBehavior(_keggPanel, window.APP.dockManager);
+    }
+
+    // KEGG panel has its own raycasting for hover interaction
+    const _origRender = _keggPanel.render.bind(_keggPanel);
+    _keggPanel.render = function () {
+        _origRender();
+        _tickKeggRaycast(this);
+    };
+    // Initialize raycaster eagerly
+    _keggPanel.raycaster; // triggers lazy init
+
+    return _keggPanel;
+}
+
+/** Per-frame KEGG raycast — hover highlight within the KEGG panel */
+function _tickKeggRaycast(panel) {
+    if (!MC.scene.keggCubes?.children?.length) return;
+    if (!panel._mouse) return;
+
+    const targets = [...MC.scene.keggCubes.children];
+    const hits = panel.raycast(targets);
+
+    if (hits.length) {
+        const h = hits[0];
+        if (h.object?.isInstancedMesh && h.instanceId >= 0) {
+            const ids = h.object.userData.compoundIds;
+            if (ids?.[h.instanceId]) {
+                const keggCat = h.object.userData.keggCategories?.[ids[h.instanceId]] || null;
+                mcInteraction.setBreatheTargets(
+                    [{ mesh: h.object, id: h.instanceId }], keggCat);
+            }
+        }
+    }
+}
+
+/** @returns {RenderPanel|null} The KEGG panel if it exists */
+export function getKeggPanel() { return _keggPanel; }
+
 async function _loadKEGGExample(mapId, label) {
     try {
         console.info('[Examples] Loading KEGG:', label);
@@ -1906,20 +1986,23 @@ async function _loadKEGGExample(mapId, label) {
         // Dispose previous KEGG scene
         if (MC.scene.keggRenderer) MC.scene.keggRenderer.dispose();
 
+        // Create/reuse KEGG RenderPanel
+        const keggPanel = await _ensureKeggPanel();
+
         const keggRenderer = new KEGGRenderer();
         MC.scene.keggRenderer = keggRenderer;
         if (window.APP) window.APP.keggRenderer = keggRenderer;
 
-        const center = keggRenderer.build(graph, updateRender.mainScene);
+        const center = keggRenderer.build(graph, keggPanel.scene);
         MC.scene.keggCubes = keggRenderer.cubesGroup;
         MC.scene.keggPipes = keggRenderer.pipesGroup;
 
-        // Frame camera on the KEGG scene
+        // Frame camera on the KEGG scene (inside KEGG panel)
         if (center) {
-            updateRender.orbitControls.target.copy(center);
-            updateRender.camera.position.set(
+            keggPanel.orbitControls.target.copy(center);
+            keggPanel.camera.position.set(
                 center.x - 80, center.y + 60, center.z + 80);
-            updateRender.orbitControls.update();
+            keggPanel.orbitControls.update();
         }
 
         // ── Register KEGG data as PRISM Dataset (OutlinerPanel auto-refreshes) ──
@@ -1962,19 +2045,22 @@ async function _loadNetworkExample(source, params, label) {
         // Dispose previous network scene
         if (MC.scene.keggRenderer) MC.scene.keggRenderer.dispose();
 
-        const renderer = new NetworkRenderer(categoryColors);
-        MC.scene.keggRenderer = renderer;
-        if (window.APP) window.APP.keggRenderer = renderer;
+        // Create/reuse KEGG RenderPanel
+        const keggPanel = await _ensureKeggPanel();
 
-        const center = renderer.build(graph, updateRender.mainScene);
-        MC.scene.keggCubes = renderer.cubesGroup;
-        MC.scene.keggPipes = renderer.pipesGroup;
+        const netRenderer = new NetworkRenderer(categoryColors);
+        MC.scene.keggRenderer = netRenderer;
+        if (window.APP) window.APP.keggRenderer = netRenderer;
+
+        const center = netRenderer.build(graph, keggPanel.scene);
+        MC.scene.keggCubes = netRenderer.cubesGroup;
+        MC.scene.keggPipes = netRenderer.pipesGroup;
 
         if (center) {
-            updateRender.orbitControls.target.copy(center);
-            updateRender.camera.position.set(
+            keggPanel.orbitControls.target.copy(center);
+            keggPanel.camera.position.set(
                 center.x - 80, center.y + 60, center.z + 80);
-            updateRender.orbitControls.update();
+            keggPanel.orbitControls.update();
         }
 
         _registerKEGGDataset(graph, label);

@@ -41,9 +41,11 @@ import * as UI from './ui.js';
 import { MC } from './MGS.2.state.js';
 import { mcInteraction } from './mc-interaction.js';
 import { eventBus } from '../src/utils/EventBus.js';
+import { RenderPanel, RenderPanelManager } from './mc-render-panel.js';
 
 export let mainScene, labelsScene, pathwaysScene;
 export let renderer, labelRenderer, camera, orbitControls, raycaster, mouse;
+export let metadagPanel = null;
 
 export const gridRes = 100;
 
@@ -407,33 +409,41 @@ export function openTaxonomyGraph() {
 
 export function setupScenes() {
 
-    renderer = new THREE.WebGLRenderer(); //console.info("WebGLRenderer created");
-    renderer.setPixelRatio(window.devicePixelRatio); //console.info("renderer / device window pixel ratio synced");
-    renderer.setSize(window.innerWidth, window.innerHeight); //console.info("renderer to window size set");
+    // ── MetaDAG RenderPanel — wraps renderer in a dockable panel ──
+    metadagPanel = new RenderPanel({
+        id: 'metadag',
+        title: 'MetaDAG — Pathway View',
+        width: 600,
+        height: 450,
+        labels: true,
+        clearColor: 0x000000
+    });
+    metadagPanel.mount(document.body);
 
-    const sceneContainer = document.getElementById("sceneContainer");
+    // Position panel to the left
+    metadagPanel.panelElement.style.left = '60px';
+    metadagPanel.panelElement.style.top = '60px';
 
+    // Use the panel's renderer/camera/controls as the module-level exports
+    renderer = metadagPanel.renderer;
+    camera = metadagPanel.camera;
+    orbitControls = metadagPanel.orbitControls;
+    labelRenderer = metadagPanel.labelRenderer;
+
+    // Override panel's default render — MetaDAG has custom multi-scene rendering
+    metadagPanel.render = function () {
+        if (!this._visible || this._disposed || !renderer) return;
+        // Render is driven by renderCube() which handles raycasting + scenes
+    };
+
+    // Register with manager (for resize/lifecycle only — render driven by renderCube)
+    RenderPanelManager.register(metadagPanel);
+    MC.scene.metadagPanel = metadagPanel;
+    if (window.APP) window.APP.metadagPanel = metadagPanel;
+
+    const sceneContainer = metadagPanel._contentEl;
 
     pathwayMaterial.opacity = MC_UI.settingsGUIParameters.pathways_opacity;
-    // Create a canvas and get its WebGL2 rendering context
-
-
-    // 4b) Append Three.js canvas into that
-    sceneContainer.appendChild(renderer.domElement);
-
-    // 4c) Size it to fit the container
-    renderer.setSize(
-        sceneContainer.clientWidth,
-        sceneContainer.clientHeight
-    );
-
-
-    labelRenderer = new CSS2DRenderer();
-    labelRenderer.setSize(window.innerWidth, window.innerHeight);
-    labelRenderer.domElement.style.position = 'absolute';
-    labelRenderer.domElement.style.top = '0px';
-    labelRenderer.domElement.style.pointerEvents = 'none';
-    document.body.appendChild(labelRenderer.domElement);
 
 
 
@@ -496,29 +506,15 @@ export function setupScenes() {
 
 
 
-    camera = new THREE.PerspectiveCamera(60, sceneContainer.clientWidth / sceneContainer.clientHeight, 1, 10000);
-
+    // Camera and controls are owned by the RenderPanel — configure them
     camera.near = 0.5;
     camera.far = 10000;
-    camera.updateProjectionMatrix();
-
-    // Set camera position before creating OrbitControls so its internal
-    // state starts from the correct position.
     camera.position.set(50, 120, 200);
-
-    orbitControls = new OrbitControls(camera, renderer.domElement);
+    camera.updateProjectionMatrix();
 
     // Center camera on grid (0-100 in X and Z, swapped by swapXZMatrix)
     orbitControls.target.set(50, 0, 50);
     orbitControls.update();
-
-    orbitControls.addEventListener('start', () => {
-
-
-    });
-    orbitControls.addEventListener('end', () => {
-
-    });
 
     const swapXZMatrix = new THREE.Matrix4();
     swapXZMatrix.set(
@@ -877,17 +873,28 @@ export function rebuildGeometry() {
 
 // Add this function to handle window resize
 function onWindowResize() {
-    camera.aspect = window.innerWidth / window.innerHeight;
-    camera.updateProjectionMatrix();
-    renderer.setSize(window.innerWidth, window.innerHeight);
-    labelRenderer.setSize(window.innerWidth, window.innerHeight);
+    // Panel handles its own resize via ResizeObserver — this is a fallback
+    if (metadagPanel && metadagPanel._contentEl) {
+        const w = metadagPanel._contentEl.clientWidth;
+        const h = metadagPanel._contentEl.clientHeight;
+        if (w > 0 && h > 0) {
+            camera.aspect = w / h;
+            camera.updateProjectionMatrix();
+            renderer.setSize(w, h);
+            if (labelRenderer) labelRenderer.setSize(w, h);
+        }
+    }
 
     // Update composer and bloom pass sizes
     if (composer) {
-        composer.setSize(window.innerWidth, window.innerHeight);
+        const w = renderer.domElement.width;
+        const h = renderer.domElement.height;
+        composer.setSize(w, h);
     }
     if (bloomPass) {
-        bloomPass.setSize(window.innerWidth, window.innerHeight);
+        const w = renderer.domElement.width;
+        const h = renderer.domElement.height;
+        bloomPass.setSize(w, h);
     }
 }
 
@@ -4999,8 +5006,7 @@ export function renderCube() {
     if (MC.scene.reactionsGroup && MC.scene.reactionsGroup.children) {
         targets.push(...MC.scene.reactionsGroup.children);
     }
-    // KEGG scene (cubes only — pipes use LineSegments2 which has different raycast)
-    if (MC.scene.keggCubes?.children) targets.push(...MC.scene.keggCubes.children);
+    // KEGG cubes are now in the KEGG RenderPanel — raycasted there independently
     // Fallback: traverse the main scene for InstancedMesh that carry our metadata
     if (window.scene && targets.length === 0) {
         window.scene.traverse(obj => {
