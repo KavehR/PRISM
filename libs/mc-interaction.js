@@ -203,9 +203,15 @@ class McInteraction {
         this._pos.setFromMatrixPosition(t.origMatrix);
         t.mesh.updateWorldMatrix(true, false);
         this._pos.applyMatrix4(t.mesh.matrixWorld);
-        // World scale → half-extent (BoxGeometry is ±0.5, so scale * 0.5)
+        // Geometry half-extent × instance scale × mesh world scale
+        if (!t.mesh.geometry.boundingBox) t.mesh.geometry.computeBoundingBox();
+        const bb = t.mesh.geometry.boundingBox;
+        const geoHalf = Math.max(bb.max.x - bb.min.x, bb.max.y - bb.min.y, bb.max.z - bb.min.z) * 0.5;
         this._scl.setFromMatrixScale(t.origMatrix);
-        const maxWorldR = Math.max(this._scl.x, this._scl.y, this._scl.z) * 0.5;
+        const instMax = Math.max(this._scl.x, this._scl.y, this._scl.z);
+        this._scl.setFromMatrixScale(t.mesh.matrixWorld);
+        const meshMax = Math.max(this._scl.x, this._scl.y, this._scl.z);
+        const maxWorldR = geoHalf * instMax * meshMax;
         // Project center to NDC
         const cx3 = this._pos.clone().project(camera);
         if (cx3.z <= 0 || cx3.z >= 1) return null; // behind camera
@@ -216,8 +222,8 @@ class McInteraction {
         const pxPerWorld = (1 / (dist * Math.tan(fovRad / 2))) * (canvasH / 2);
         const cubeR = maxWorldR * pxPerWorld;                      // visual rect (base cube)
         const hitR = maxWorldR * (1 + this.AMPLITUDE) * pxPerWorld; // hit-test (max pulse)
-        const lockR = Math.max(hitR, 20); // min 20px for hit-test
-        const vizR = Math.max(cubeR, 12); // min 12px for visual
+        const lockR = Math.max(hitR, 14); // min 14px for hit-test
+        const vizR = Math.max(cubeR + 3, 10); // +3px padding, min 10px
         // Convert to canvas pixels
         const cx = (cx3.x * 0.5 + 0.5) * canvasW;
         const cy = (-cx3.y * 0.5 + 0.5) * canvasH;
