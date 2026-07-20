@@ -5130,6 +5130,31 @@ export function renderCube() {
     }
 
     let hitFound = false;
+    let _hoverLocked = false;
+
+    // ── Hover lock zone: maintain hover when mouse is near the pulsing target ──
+    if (!_orbitBlock && !_orbitCooldown && !mcInteraction.isLocked
+        && mcInteraction._targets.length && _doRaycast && metadagPanel) {
+        const _cw = metadagPanel._contentEl.clientWidth;
+        const _ch = metadagPanel._contentEl.clientHeight;
+        const hlz = mcInteraction.checkHoverLockZone(_cam, mouse, _cw, _ch, (m) => {
+            let p = m.parent;
+            while (p) {
+                if (p === MC.scene.allReactionsInstancesMeshes || p === MC.scene.allReactionsLines) return true;
+                p = p.parent;
+            }
+            return false;
+        });
+        if (hlz?.inside) {
+            _hoverLocked = true;
+            hitFound = true;
+            metadagPanel.showHoverLock(hlz.cx, hlz.cy, hlz.size);
+        } else if (hlz) {
+            metadagPanel.hideHoverLock();
+        }
+    } else if (metadagPanel) {
+        metadagPanel.hideHoverLock();
+    }
 
     // Orbit cooldown: detect miss to clear cooldown, suppress hover processing
     if (_orbitCooldown && _doRaycast && !_orbitBlock && targets.length) {
@@ -5137,7 +5162,7 @@ export function renderCube() {
         if (!chk.length) metadagPanel.clearOrbitCooldown();
     }
 
-    if (_doRaycast && !_orbitBlock && !_orbitCooldown && targets.length && MC.settings.raycast) {
+    if (_doRaycast && !_orbitBlock && !_orbitCooldown && !_hoverLocked && targets.length && MC.settings.raycast) {
         const hits = raycaster.intersectObjects(targets, true);
 
         // Two-pass approach: first look for non-line hits, then fall back to lines
@@ -5344,19 +5369,7 @@ export function renderCube() {
         }
     }
 
-    // Ghost envelope: if breathing but raycast missed the contracting cube,
-    // check if pointer is still within the max-pulse bounding sphere
-    if (_doRaycast && !_orbitBlock && !_orbitCooldown && !hitFound && mcInteraction._targets.length) {
-        const t = mcInteraction._targets[0];
-        const wp = new THREE.Vector3().setFromMatrixPosition(t.origMatrix);
-        t.mesh.updateWorldMatrix(true, false);
-        wp.applyMatrix4(t.mesh.matrixWorld);
-        const ws = new THREE.Vector3().setFromMatrixScale(t.origMatrix);
-        const maxR = Math.max(ws.x, ws.y, ws.z) * 0.5 * (1 + mcInteraction.AMPLITUDE) * 1.3;
-        const cp = new THREE.Vector3();
-        raycaster.ray.closestPointToPoint(wp, cp);
-        if (cp.distanceTo(wp) <= maxR) hitFound = true;
-    }
+    // Ghost envelope replaced by screen-space hover lock zone (above raycast section)
 
     if (!hitFound && _doRaycast && !_orbitBlock && !_orbitCooldown && !mcInteraction.isLocked) {
         _tooltip.hide();

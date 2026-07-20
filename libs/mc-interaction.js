@@ -179,6 +179,54 @@ class McInteraction {
 
     get isLocked() { return this._crossViewLocked; }
 
+    // ── Hover lock zone (screen-space anti-flicker) ──────────────────────
+    /**
+     * Check if the mouse is within a screen-space lock zone around the first
+     * breathe target. Returns { inside, cx, cy, size } or null.
+     * @param {THREE.Camera} camera
+     * @param {THREE.Vector2} mouseNDC - mouse in NDC [-1,1]
+     * @param {number} canvasW - canvas width in pixels
+     * @param {number} canvasH - canvas height in pixels
+     * @param {Function} [meshFilter] - optional (mesh) => bool to restrict to a specific scene
+     */
+    checkHoverLockZone(camera, mouseNDC, canvasW, canvasH, meshFilter) {
+        if (!this._targets.length || !camera || !mouseNDC) return null;
+        // Find first target passing the filter
+        let t = null;
+        for (let i = 0; i < this._targets.length; i++) {
+            if (!meshFilter || meshFilter(this._targets[i].mesh)) {
+                t = this._targets[i]; break;
+            }
+        }
+        if (!t) return null;
+        // World position of the hovered instance
+        this._pos.setFromMatrixPosition(t.origMatrix);
+        t.mesh.updateWorldMatrix(true, false);
+        this._pos.applyMatrix4(t.mesh.matrixWorld);
+        // World scale → max pulse radius
+        this._scl.setFromMatrixScale(t.origMatrix);
+        const maxWorldR = Math.max(this._scl.x, this._scl.y, this._scl.z) * (1 + this.AMPLITUDE);
+        // Project center to NDC
+        const cx3 = this._pos.clone().project(camera);
+        if (cx3.z <= 0 || cx3.z >= 1) return null; // behind camera
+        // Screen-space radius via perspective formula
+        const dist = this._pos.distanceTo(camera.position);
+        if (dist < 0.01) return null;
+        const fovRad = camera.fov * Math.PI / 180;
+        const screenR = (maxWorldR / (dist * Math.tan(fovRad / 2))) * (canvasH / 2);
+        const lockR = Math.max(screenR, 20); // min 20px
+        // Convert to canvas pixels
+        const cx = (cx3.x * 0.5 + 0.5) * canvasW;
+        const cy = (-cx3.y * 0.5 + 0.5) * canvasH;
+        const mx = (mouseNDC.x * 0.5 + 0.5) * canvasW;
+        const my = (-mouseNDC.y * 0.5 + 0.5) * canvasH;
+        const dx = mx - cx, dy = my - cy;
+        return {
+            inside: dx * dx + dy * dy <= lockR * lockR,
+            cx, cy, size: lockR * 2
+        };
+    }
+
     // ── Tooltip ───────────────────────────────────────────────────────────
     showTooltip(primaryText, secondaryText, mouseEvt) {
         const key = `${primaryText}|${secondaryText}`;

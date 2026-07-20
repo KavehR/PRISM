@@ -1993,6 +1993,19 @@ function _tickKeggRaycast(panel) {
         return;
     }
 
+    // Hover lock zone: maintain hover when mouse is near the pulsing target
+    if (mcInteraction._targets.length && panel._mouse) {
+        const _cw = panel._contentEl.clientWidth;
+        const _ch = panel._contentEl.clientHeight;
+        const hlz = mcInteraction.checkHoverLockZone(panel.camera, panel._mouse, _cw, _ch,
+            (m) => { let p = m.parent; while (p) { if (p === MC.scene.keggCubes) return true; p = p.parent; } return false; });
+        if (hlz?.inside) {
+            panel.showHoverLock(hlz.cx, hlz.cy, hlz.size);
+            return; // skip raycast, maintain hover
+        }
+        panel.hideHoverLock();
+    }
+
     const targets = [...MC.scene.keggCubes.children];
     const hits = panel.raycast(targets);
 
@@ -2071,6 +2084,7 @@ function _tickKeggRaycast(panel) {
         mcInteraction.clearBreathe();
         mcInteraction.hideCrossTooltip();
         mcInteraction.hideTooltip();
+        panel.hideHoverLock();
     }
 }
 
