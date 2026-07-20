@@ -22,14 +22,13 @@ class McInteraction {
         this._dimmed = false;
         this._highlightCategory = null; // KEGG category to keep visible
         this._highlightIds = null;      // Set<keggId> for cross-view highlight
-        this.AMPLITUDE = 0.5;
         this.FREQ = 2.0;
 
         // Reusable objects (zero-alloc per frame)
-        this._dummy = new THREE.Object3D();
         this._pos = new THREE.Vector3();
-        this._quat = new THREE.Quaternion();
         this._scl = new THREE.Vector3();
+        this._pulseColor = new THREE.Color();
+        this._highlightColor = new THREE.Color(1.0, 0.9, 0.5); // warm gold
 
         // Tooltip DOM
         this._tooltipEl = null;
@@ -49,19 +48,17 @@ class McInteraction {
         this._scenes.delete(name);
     }
 
-    // ── Breathe: set / clear / tick ───────────────────────────────────────
+    // ── Breathe: set / clear / tick (color pulse — no geometry change) ────
     setBreatheTargets(targets, highlightCategory = null, highlightIds = null) {
         // targets: [{ mesh, id }]
-        // highlightCategory: KEGG category name to keep visible
-        // highlightIds: Set<keggId> for cross-view entity highlighting
         this.clearBreathe();
         this._highlightCategory = highlightCategory;
         this._highlightIds = highlightIds;
         for (let i = 0; i < targets.length; i++) {
             const t = targets[i];
-            const mat = new THREE.Matrix4();
-            t.mesh.getMatrixAt(t.id, mat);
-            this._targets.push({ mesh: t.mesh, id: t.id, origMatrix: mat });
+            const origColor = new THREE.Color();
+            t.mesh.getColorAt(t.id, origColor);
+            this._targets.push({ mesh: t.mesh, id: t.id, origColor });
         }
         if (this._targets.length) {
             this._setDim(true, this._targets);
@@ -72,8 +69,8 @@ class McInteraction {
     clearBreathe() {
         for (let i = 0; i < this._targets.length; i++) {
             const t = this._targets[i];
-            t.mesh.setMatrixAt(t.id, t.origMatrix);
-            t.mesh.instanceMatrix.needsUpdate = true;
+            t.mesh.setColorAt(t.id, t.origColor);
+            t.mesh.instanceColor.needsUpdate = true;
         }
         this._targets.length = 0;
         this._highlightCategory = null;
@@ -87,16 +84,12 @@ class McInteraction {
 
     tick(timeSec) {
         if (!this._targets.length) return;
-        const s = 1.0 + this.AMPLITUDE * Math.sin(timeSec * this.FREQ * Math.PI * 2);
+        const s = 0.5 + 0.5 * Math.sin(timeSec * this.FREQ * Math.PI * 2); // 0..1
         for (let i = 0; i < this._targets.length; i++) {
             const t = this._targets[i];
-            t.origMatrix.decompose(this._pos, this._quat, this._scl);
-            this._dummy.position.copy(this._pos);
-            this._dummy.quaternion.copy(this._quat);
-            this._dummy.scale.set(this._scl.x * s, this._scl.y * s, this._scl.z * s);
-            this._dummy.updateMatrix();
-            t.mesh.setMatrixAt(t.id, this._dummy.matrix);
-            t.mesh.instanceMatrix.needsUpdate = true;
+            this._pulseColor.copy(t.origColor).lerp(this._highlightColor, s * 0.6);
+            t.mesh.setColorAt(t.id, this._pulseColor);
+            t.mesh.instanceColor.needsUpdate = true;
         }
     }
 
@@ -178,63 +171,6 @@ class McInteraction {
     }
 
     get isLocked() { return this._crossViewLocked; }
-
-    // ── Hover lock zone (screen-space anti-flicker) ──────────────────────
-    /**
-     * Check if the mouse is within a screen-space lock zone around the first
-     * breathe target. Returns { inside, cx, cy, size } or null.
-     * @param {THREE.Camera} camera
-     * @param {THREE.Vector2} mouseNDC - mouse in NDC [-1,1]
-     * @param {number} canvasW - canvas width in pixels
-     * @param {number} canvasH - canvas height in pixels
-     * @param {Function} [meshFilter] - optional (mesh) => bool to restrict to a specific scene
-     */
-    checkHoverLockZone(camera, mouseNDC, canvasW, canvasH, meshFilter) {
-        if (!this._targets.length || !camera || !mouseNDC) return null;
-        // Find first target passing the filter
-        let t = null;
-        for (let i = 0; i < this._targets.length; i++) {
-            if (!meshFilter || meshFilter(this._targets[i].mesh)) {
-                t = this._targets[i]; break;
-            }
-        }
-        if (!t) return null;
-        // World position of the hovered instance
-        this._pos.setFromMatrixPosition(t.origMatrix);
-        t.mesh.updateWorldMatrix(true, false);
-        this._pos.applyMatrix4(t.mesh.matrixWorld);
-        // Geometry half-extent × instance scale × mesh world scale
-        if (!t.mesh.geometry.boundingBox) t.mesh.geometry.computeBoundingBox();
-        const bb = t.mesh.geometry.boundingBox;
-        const geoHalf = Math.max(bb.max.x - bb.min.x, bb.max.y - bb.min.y, bb.max.z - bb.min.z) * 0.5;
-        this._scl.setFromMatrixScale(t.origMatrix);
-        const instMax = Math.max(this._scl.x, this._scl.y, this._scl.z);
-        this._scl.setFromMatrixScale(t.mesh.matrixWorld);
-        const meshMax = Math.max(this._scl.x, this._scl.y, this._scl.z);
-        const maxWorldR = geoHalf * instMax * meshMax;
-        // Project center to NDC
-        const cx3 = this._pos.clone().project(camera);
-        if (cx3.z <= 0 || cx3.z >= 1) return null; // behind camera
-        // Screen-space radius via perspective formula
-        const dist = this._pos.distanceTo(camera.position);
-        if (dist < 0.01) return null;
-        const fovRad = camera.fov * Math.PI / 180;
-        const pxPerWorld = (1 / (dist * Math.tan(fovRad / 2))) * (canvasH / 2);
-        const cubeR = maxWorldR * pxPerWorld;                      // visual rect (base cube)
-        const hitR = maxWorldR * (1 + this.AMPLITUDE) * pxPerWorld; // hit-test (max pulse)
-        const lockR = Math.max(hitR, 14); // min 14px for hit-test
-        const vizR = Math.max(cubeR + 3, 10); // +3px padding, min 10px
-        // Convert to canvas pixels
-        const cx = (cx3.x * 0.5 + 0.5) * canvasW;
-        const cy = (-cx3.y * 0.5 + 0.5) * canvasH;
-        const mx = (mouseNDC.x * 0.5 + 0.5) * canvasW;
-        const my = (-mouseNDC.y * 0.5 + 0.5) * canvasH;
-        const dx = mx - cx, dy = my - cy;
-        return {
-            inside: dx * dx + dy * dy <= lockR * lockR,
-            cx, cy, size: vizR * 2  // visual rect matches rendered cube
-        };
-    }
 
     // ── Tooltip ───────────────────────────────────────────────────────────
     showTooltip(primaryText, secondaryText, mouseEvt) {

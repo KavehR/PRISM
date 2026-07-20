@@ -143,33 +143,6 @@ export class RenderPanel {
     get canRaycast() { return !this._orbiting && !this._orbitCooldown; }
     clearOrbitCooldown() { this._orbitCooldown = false; }
 
-    // ── Hover lock zone (screen-space anti-flicker) ──────────────────────────
-
-    showHoverLock(x, y, size) {
-        if (!this._hoverLockEl) {
-            this._hoverLockEl = document.createElement('div');
-            Object.assign(this._hoverLockEl.style, {
-                position: 'absolute', pointerEvents: 'none',
-                border: '1px solid rgba(255,50,50,0.5)',
-                background: 'none',
-                borderRadius: '4px', zIndex: '50',
-                boxSizing: 'border-box', display: 'none'
-            });
-            this._contentEl.appendChild(this._hoverLockEl);
-        }
-        const el = this._hoverLockEl;
-        const half = size / 2;
-        el.style.left = (x - half) + 'px';
-        el.style.top = (y - half) + 'px';
-        el.style.width = size + 'px';
-        el.style.height = size + 'px';
-        el.style.display = '';
-    }
-
-    hideHoverLock() {
-        if (this._hoverLockEl) this._hoverLockEl.style.display = 'none';
-    }
-
     // ── Rendering ─────────────────────────────────────────────────────────────
 
     /** Called every frame by RenderPanelManager */
