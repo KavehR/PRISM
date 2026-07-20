@@ -203,9 +203,9 @@ class McInteraction {
         this._pos.setFromMatrixPosition(t.origMatrix);
         t.mesh.updateWorldMatrix(true, false);
         this._pos.applyMatrix4(t.mesh.matrixWorld);
-        // World scale → max pulse radius
+        // World scale → base cube radius (visual rect matches rendered size)
         this._scl.setFromMatrixScale(t.origMatrix);
-        const maxWorldR = Math.max(this._scl.x, this._scl.y, this._scl.z) * (1 + this.AMPLITUDE);
+        const maxWorldR = Math.max(this._scl.x, this._scl.y, this._scl.z);
         // Project center to NDC
         const cx3 = this._pos.clone().project(camera);
         if (cx3.z <= 0 || cx3.z >= 1) return null; // behind camera
@@ -213,8 +213,11 @@ class McInteraction {
         const dist = this._pos.distanceTo(camera.position);
         if (dist < 0.01) return null;
         const fovRad = camera.fov * Math.PI / 180;
-        const screenR = (maxWorldR / (dist * Math.tan(fovRad / 2))) * (canvasH / 2);
-        const lockR = Math.max(screenR, 20); // min 20px
+        const pxPerWorld = (1 / (dist * Math.tan(fovRad / 2))) * (canvasH / 2);
+        const cubeR = maxWorldR * pxPerWorld;                      // visual rect (base cube)
+        const hitR = maxWorldR * (1 + this.AMPLITUDE) * pxPerWorld; // hit-test (max pulse)
+        const lockR = Math.max(hitR, 20); // min 20px for hit-test
+        const vizR = Math.max(cubeR, 12); // min 12px for visual
         // Convert to canvas pixels
         const cx = (cx3.x * 0.5 + 0.5) * canvasW;
         const cy = (-cx3.y * 0.5 + 0.5) * canvasH;
@@ -223,7 +226,7 @@ class McInteraction {
         const dx = mx - cx, dy = my - cy;
         return {
             inside: dx * dx + dy * dy <= lockR * lockR,
-            cx, cy, size: lockR * 2
+            cx, cy, size: vizR * 2  // visual rect matches rendered cube
         };
     }
 

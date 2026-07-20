@@ -150,9 +150,9 @@ export class RenderPanel {
             this._hoverLockEl = document.createElement('div');
             Object.assign(this._hoverLockEl.style, {
                 position: 'absolute', pointerEvents: 'none',
-                border: '2px solid rgba(255,50,50,0.5)',
-                background: 'rgba(255,50,50,0.04)',
-                borderRadius: '6px', zIndex: '50',
+                border: '1px solid rgba(255,50,50,0.5)',
+                background: 'none',
+                borderRadius: '4px', zIndex: '50',
                 boxSizing: 'border-box', display: 'none'
             });
             this._contentEl.appendChild(this._hoverLockEl);
