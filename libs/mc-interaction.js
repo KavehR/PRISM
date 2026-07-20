@@ -208,6 +208,7 @@ class McInteraction {
         }
 
         for (const [, scene] of this._scenes) {
+            let _sceneParticipates = false;
             // Dim cubes
             if (scene.cubes && scene.cubes.children) {
                 for (let c = 0; c < scene.cubes.children.length; c++) {
@@ -224,6 +225,29 @@ class McInteraction {
                         : null;
                     // Respect the user's opacity slider as the ceiling
                     const base = mesh.userData._baseOpacity ?? 1.0;
+
+                    // Pre-check: skip dim for meshes with zero relationship to hover
+                    if (dim) {
+                        let _related = false;
+                        if (hoveredTargets) {
+                            for (let t = 0; t < hoveredTargets.length; t++) {
+                                if (hoveredTargets[t].mesh === mesh) { _related = true; break; }
+                            }
+                        }
+                        if (!_related && idArr) {
+                            for (let i = 0; i < idArr.length; i++) {
+                                if (this._matchHighlight(idArr[i])) { _related = true; break; }
+                            }
+                        }
+                        if (!_related && cats && cIds) {
+                            for (let i = 0; i < cIds.length; i++) {
+                                if (cats[cIds[i]] === this._highlightCategory) { _related = true; break; }
+                            }
+                        }
+                        if (!_related) continue; // no dim for unrelated meshes
+                        _sceneParticipates = true;
+                    }
+
                     for (let i = 0; i < attr.count; i++) {
                         if (dim && hoveredSet.has(`${mesh.uuid}:${i}`)) {
                             attr.array[i] = base; // hovered — pulsing
@@ -239,11 +263,12 @@ class McInteraction {
                     attr.needsUpdate = true;
                 }
             }
-            // Dim lines
+            // Dim lines — only in scenes that have participating cubes
             if (scene.lines && scene.lines.children) {
                 for (let c = 0; c < scene.lines.children.length; c++) {
                     const line = scene.lines.children[c];
                     if (!line.material) continue;
+                    if (dim && !_sceneParticipates) continue; // skip lines in unrelated scenes
                     if (line.material._origOpacity === undefined)
                         line.material._origOpacity = line.material.opacity;
 

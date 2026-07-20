@@ -449,6 +449,12 @@ export function setupScenes() {
         MC.hover._hoveredReaction = null;
         MC.hover._lastRayUuid = null;
     };
+    // Clear LMB hold suppression on orbit end — orbit drag is not an accidental hold
+    metadagPanel.onOrbitEnd = () => {
+        MC.animation._suppressSelectUntil = 0;
+        MC.animation._lmbDown = false;
+        MC.animation._lmbDownAt = 0;
+    };
 
     const sceneContainer = metadagPanel._contentEl;
 
@@ -4303,10 +4309,24 @@ export function selectElement(uuid, type, isHighlight = null, isSelect) {
         if (type === 'reaction' && isSelect && MC.entityRegistry) {
             const parts = uuid.split('|');
             const rxId = parts.length >= 3 ? parts[2] : uuid;
-            if (MC.entityRegistry.has(rxId)) {
-                mcInteraction.selectEntity(rxId, MC.entityRegistry);
-                // Lock cross-view: KEGG highlights stay, KEGG raycasting off
-                mcInteraction.lockCrossView();
+            // Use _crossViewIds (handles R-number variants + _rev suffix)
+            const cvIds = _crossViewIds(rxId);
+            if (cvIds) {
+                const keggCat = _keggCategoryForEntity(rxId);
+                const expanded = _pathwayCompoundIds(cvIds);
+                const lockTargets = [];
+                const seen = new Set();
+                for (const relId of cvIds) {
+                    const cubes = mcInteraction.findCubesByDataId(relId);
+                    for (const c of cubes) {
+                        const k = `${c.mesh.uuid}:${c.id}`;
+                        if (!seen.has(k)) { seen.add(k); lockTargets.push(c); }
+                    }
+                }
+                if (lockTargets.length) {
+                    _setBreatheTargets(lockTargets, keggCat, expanded);
+                    mcInteraction.lockCrossView();
+                }
             }
         }
         // Unlock cross-view when reaction or pathway is deselected
