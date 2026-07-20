@@ -203,9 +203,9 @@ class McInteraction {
         this._pos.setFromMatrixPosition(t.origMatrix);
         t.mesh.updateWorldMatrix(true, false);
         this._pos.applyMatrix4(t.mesh.matrixWorld);
-        // World scale → base cube radius (visual rect matches rendered size)
+        // World scale → half-extent (BoxGeometry is ±0.5, so scale * 0.5)
         this._scl.setFromMatrixScale(t.origMatrix);
-        const maxWorldR = Math.max(this._scl.x, this._scl.y, this._scl.z);
+        const maxWorldR = Math.max(this._scl.x, this._scl.y, this._scl.z) * 0.5;
         // Project center to NDC
         const cx3 = this._pos.clone().project(camera);
         if (cx3.z <= 0 || cx3.z >= 1) return null; // behind camera
