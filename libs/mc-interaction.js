@@ -35,6 +35,7 @@ class McInteraction {
         this._tooltipEl = null;
         this._tooltipKey = null;
         this._lastMouseEvt = null;
+        this._crossViewLocked = false;
         this._initTooltip();
         this._initPointerTracking();
     }
@@ -104,6 +105,8 @@ class McInteraction {
     // ── Find cubes by data ID across all registered scenes ────────────────
     findCubesByDataId(dataId) {
         const results = [];
+        // R-number prefix matching: clean R00289 should find MetaDAG's R00289(2.7.7.64)
+        const isRnum = /^R\d{5}$/.test(dataId);
         for (const [, scene] of this._scenes) {
             if (!scene.cubes || !scene.cubes.children) continue;
             for (let c = 0; c < scene.cubes.children.length; c++) {
@@ -112,7 +115,11 @@ class McInteraction {
                 const ids = mesh.userData[scene.idField] || mesh.userData.rxIdList || mesh.userData.reactionIds;
                 if (!ids) continue;
                 for (let i = 0; i < ids.length; i++) {
-                    if (ids[i] === dataId) results.push({ mesh, id: i });
+                    if (ids[i] === dataId) {
+                        results.push({ mesh, id: i });
+                    } else if (isRnum && ids[i]?.startsWith(dataId + '(')) {
+                        results.push({ mesh, id: i });
+                    }
                 }
             }
         }
@@ -148,6 +155,29 @@ class McInteraction {
     deselectEntity() {
         this.clearBreathe();
     }
+
+    // ── Cross-view lock ──────────────────────────────────────────────────
+    /** Lock cross-view highlights (tooltips become copiable, target panel raycasting off) */
+    lockCrossView() {
+        this._crossViewLocked = true;
+        if (this._crossTooltipEl) {
+            this._crossTooltipEl.style.pointerEvents = 'auto';
+            this._crossTooltipEl.style.userSelect = 'text';
+            this._crossTooltipEl.style.cursor = 'text';
+        }
+    }
+
+    /** Unlock cross-view and clear highlights */
+    unlockCrossView() {
+        this._crossViewLocked = false;
+        if (this._crossTooltipEl) {
+            this._crossTooltipEl.style.pointerEvents = 'none';
+            this._crossTooltipEl.style.userSelect = '';
+            this._crossTooltipEl.style.cursor = '';
+        }
+    }
+
+    get isLocked() { return this._crossViewLocked; }
 
     // ── Tooltip ───────────────────────────────────────────────────────────
     showTooltip(primaryText, secondaryText, mouseEvt) {

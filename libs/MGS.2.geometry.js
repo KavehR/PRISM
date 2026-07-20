@@ -441,6 +441,15 @@ export function setupScenes() {
     MC.scene.metadagPanel = metadagPanel;
     if (window.APP) window.APP.metadagPanel = metadagPanel;
 
+    // Orbit suppression: clear hover state when orbit starts
+    metadagPanel.onOrbitStart = () => {
+        _clearBreathe();
+        _tooltip.hide();
+        mcInteraction.hideCrossTooltip();
+        MC.hover._hoveredReaction = null;
+        MC.hover._lastRayUuid = null;
+    };
+
     const sceneContainer = metadagPanel._contentEl;
 
     pathwayMaterial.opacity = MC_UI.settingsGUIParameters.pathways_opacity;
@@ -4296,7 +4305,13 @@ export function selectElement(uuid, type, isHighlight = null, isSelect) {
             const rxId = parts.length >= 3 ? parts[2] : uuid;
             if (MC.entityRegistry.has(rxId)) {
                 mcInteraction.selectEntity(rxId, MC.entityRegistry);
+                // Lock cross-view: KEGG highlights stay, KEGG raycasting off
+                mcInteraction.lockCrossView();
             }
+        }
+        // Unlock cross-view when reaction or pathway is deselected
+        if ((type === 'reaction' || type === 'pathway') && isSelect === false && mcInteraction.isLocked) {
+            mcInteraction.unlockCrossView();
         }
 
     } finally {
@@ -4996,6 +5011,49 @@ function _crossViewIds(entityId) {
 
     return ids.size > 1 ? ids : null;
 }
+
+/** Expand a set of entity IDs to include all compounds in the same KEGG pathways */
+function _pathwayCompoundIds(directIds) {
+    if (!directIds || !MC.entityRegistry) return directIds;
+    const expanded = new Set(directIds);
+    for (const id of directIds) {
+        const entity = MC.entityRegistry.get(id);
+        if (!entity) continue;
+        const pathways = entity.getRel('in_pathway');
+        for (const pwId of pathways) {
+            expanded.add(pwId);
+            const pw = MC.entityRegistry.get(pwId);
+            if (pw) for (const mid of pw.getRel('contains')) expanded.add(mid);
+        }
+    }
+    return expanded;
+}
+
+/** Find KEGG category name for an entity via its related compounds */
+function _keggCategoryForEntity(entityId) {
+    const reg = MC.entityRegistry;
+    if (!reg) return null;
+    const e = reg.get(entityId);
+    if (e?.metadata?.category) return e.metadata.category;
+    if (e) {
+        for (const relId of e.allRelated) {
+            const rel = reg.get(relId);
+            if (rel?.metadata?.category) return rel.metadata.category;
+        }
+    }
+    const m = entityId.match(/^(R\d{5})/);
+    if (m && m[1] !== entityId) {
+        const clean = reg.get(m[1]);
+        if (clean) {
+            for (const relId of clean.allRelated) {
+                const rel = reg.get(relId);
+                if (rel?.metadata?.category) return rel.metadata.category;
+            }
+        }
+    }
+    return null;
+}
+
 function _tickBreathe(time) {
     _ensureSceneRegistered();
     mcInteraction.tick(time);
@@ -5021,10 +5079,12 @@ export function renderCube() {
 
     // Only raycast when mouse is over the MetaDAG panel — prevents fighting with KEGG panel loop
     const _doRaycast = !metadagPanel || metadagPanel.mouseOver;
+    const _orbitBlock = metadagPanel?._orbiting ?? false;
+    const _orbitCooldown = metadagPanel?._orbitCooldown ?? false;
 
     // Always use the currently active camera if you sometimes swap it
     const _cam = (window.activeCamera && window.activeCamera.isCamera) ? window.activeCamera : camera;
-    if (_doRaycast) raycaster.setFromCamera(mouse, _cam);
+    if (_doRaycast && !_orbitBlock) raycaster.setFromCamera(mouse, _cam);
 
     // 1) Build a robust target list (don’t assume a single container name)
     const targets = [];
@@ -5051,9 +5111,13 @@ export function renderCube() {
 
     let hitFound = false;
 
+    // Orbit cooldown: detect miss to clear cooldown, suppress hover processing
+    if (_orbitCooldown && _doRaycast && !_orbitBlock && targets.length) {
+        const chk = raycaster.intersectObjects(targets, true);
+        if (!chk.length) metadagPanel.clearOrbitCooldown();
+    }
 
-
-    if (_doRaycast && targets.length && MC.settings.raycast) {
+    if (_doRaycast && !_orbitBlock && !_orbitCooldown && targets.length && MC.settings.raycast) {
         const hits = raycaster.intersectObjects(targets, true);
 
         // Two-pass approach: first look for non-line hits, then fall back to lines
@@ -5111,16 +5175,17 @@ export function renderCube() {
                 hitFound = true;
 
                 // Breathe the hovered cube — only change target when it changes
-                if (!mcInteraction._targets.length || mcInteraction._targets[0].mesh !== obj || mcInteraction._targets[0].id !== instanceId) {
-                    // KEGG: pass metabolic category so same-category cubes stay visible
-                    const keggCat = obj.userData.isKegg
-                        ? obj.userData.keggCategories?.[rxIds[instanceId]] || null
-                        : null;
-                    // Cross-view: gather related IDs + find related cubes in other panels
+                // Skip breathe updates when cross-view is locked (preserves frozen highlights)
+                if (!mcInteraction.isLocked && (!mcInteraction._targets.length || mcInteraction._targets[0].mesh !== obj || mcInteraction._targets[0].id !== instanceId)) {
+                    // Metabolic category: KEGG cubes have it in userData, MetaDAG derives from EntityRegistry
                     const entityId = rxIds[instanceId];
+                    const keggCat = obj.userData.isKegg
+                        ? obj.userData.keggCategories?.[entityId] || null
+                        : _keggCategoryForEntity(entityId);
+                    // Cross-view: gather related IDs + find related cubes in other panels
                     const related = _crossViewIds(entityId);
                     const targets = [{ mesh: obj, id: instanceId }];
-                    // Add related cubes from other scenes (KEGG compounds for a MetaDAG reaction)
+                    // Add directly related cubes from other scenes (pulse targets)
                     if (related) {
                         for (const relId of related) {
                             if (relId === entityId) continue;
@@ -5130,7 +5195,9 @@ export function renderCube() {
                             }
                         }
                     }
-                    _setBreatheTargets(targets, keggCat, related);
+                    // Expand highlight set with pathway members (visible but not pulsing)
+                    const expanded = _pathwayCompoundIds(related);
+                    _setBreatheTargets(targets, keggCat, expanded);
 
                     // Cross-tooltip: show in the KEGG panel what's being highlighted
                     const keggPanel = MC.scene.keggPanel;
@@ -5139,9 +5206,10 @@ export function renderCube() {
                         const cleanM = entityId.match(/^(R\d{5})/);
                         const cleanRx = cleanM ? cleanM[1] : entityId;
                         const rxDesc = MC.data.reactionsDescription?.[cleanRx] || '';
+                        const catLabel = keggCat ? `\n${keggCat}` : '';
                         mcInteraction.showCrossTooltip(
                             `${cleanRx} → ${crossCount} compound${crossCount > 1 ? 's' : ''}`,
-                            rxDesc,
+                            (rxDesc || '') + catLabel,
                             keggPanel._contentEl
                         );
                     } else {
@@ -5189,9 +5257,10 @@ export function renderCube() {
                     } else {
                         allCubes = _findCubesByReaction(reactionId);
                     }
-                    if (allCubes.length && (!mcInteraction._targets.length || mcInteraction._targets[0].id !== allCubes[0].id || mcInteraction._targets.length !== allCubes.length)) {
+                    if (!mcInteraction.isLocked && allCubes.length && (!mcInteraction._targets.length || mcInteraction._targets[0].id !== allCubes[0].id || mcInteraction._targets.length !== allCubes.length)) {
                         const related = _crossViewIds(reactionId);
-                        _setBreatheTargets(allCubes, null, related);
+                        const expanded = _pathwayCompoundIds(related);
+                        _setBreatheTargets(allCubes, null, expanded);
                     }
 
                     MC.hover._hoveredReaction = {
@@ -5257,7 +5326,7 @@ export function renderCube() {
 
     // Ghost envelope: if breathing but raycast missed the contracting cube,
     // check if pointer is still within the max-pulse bounding sphere
-    if (_doRaycast && !hitFound && mcInteraction._targets.length) {
+    if (_doRaycast && !_orbitBlock && !_orbitCooldown && !hitFound && mcInteraction._targets.length) {
         const t = mcInteraction._targets[0];
         const wp = new THREE.Vector3().setFromMatrixPosition(t.origMatrix);
         t.mesh.updateWorldMatrix(true, false);
@@ -5269,7 +5338,7 @@ export function renderCube() {
         if (cp.distanceTo(wp) <= maxR) hitFound = true;
     }
 
-    if (!hitFound && _doRaycast) {
+    if (!hitFound && _doRaycast && !_orbitBlock && !_orbitCooldown && !mcInteraction.isLocked) {
         _tooltip.hide();
         _clearBreathe();
         mcInteraction.hideCrossTooltip();
@@ -5442,7 +5511,11 @@ export function clearAll() {
         const tree = $("#sceneGraphTree").fancytree("getTree");
         if (!tree) return;
 
-        if (MC.hover._lastRayUuid == null) return;
+        if (MC.hover._lastRayUuid == null) {
+            // Click on empty space: unlock cross-view if active
+            if (mcInteraction.isLocked) mcInteraction.unlockCrossView();
+            return;
+        }
 
         // ═══ FIX: Find the EXACT node using the full composite key ═══
         const exactNode = tree.getNodeByKey(MC.hover._lastRayUuid);

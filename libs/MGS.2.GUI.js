@@ -1894,6 +1894,24 @@ function _registerKEGGDataset(graph, label) {
     console.info(`[KEGGDataset] ${hierarchy.length} categories, ${graph.nodes.size} compounds registered`);
 }
 
+// ── KEGG panel click-to-lock handler ──────────────────────────────────────────
+
+/** Click in KEGG panel: toggle cross-view lock on the hovered compound/reaction */
+function _onKeggPanelClick() {
+    if (!_keggLastHoverId) return;
+    if (mcInteraction.isLocked) {
+        // Already locked — unlock (deselect)
+        mcInteraction.unlockCrossView();
+        _keggLastHoverId = null;
+        mcInteraction.clearBreathe();
+        mcInteraction.hideCrossTooltip();
+        mcInteraction.hideTooltip();
+        return;
+    }
+    // Lock: freeze current highlights, enable tooltip text selection
+    mcInteraction.lockCrossView();
+}
+
 // ── KEGG/SON RenderPanel — lazy-created, reused across loads ──────────────────
 let _keggPanel = null;
 
@@ -1930,6 +1948,19 @@ async function _ensureKeggPanel() {
         applyDockableBehavior(_keggPanel, window.APP.dockManager);
     }
 
+    // Orbit suppression: clear hover state when orbit starts
+    _keggPanel.onOrbitStart = () => {
+        if (_keggLastHoverId) {
+            _keggLastHoverId = null;
+            mcInteraction.clearBreathe();
+            mcInteraction.hideCrossTooltip();
+            mcInteraction.hideTooltip();
+        }
+    };
+
+    // KEGG panel click: toggle cross-view lock
+    _keggPanel.canvas.addEventListener('click', _onKeggPanelClick, { passive: true });
+
     // KEGG panel has its own raycasting for hover interaction
     const _origRender = _keggPanel.render.bind(_keggPanel);
     _keggPanel.render = function () {
@@ -1950,6 +1981,17 @@ function _tickKeggRaycast(panel) {
     if (!panel._mouse) return;
     // Only raycast when mouse is over THIS panel — prevents fighting with MetaDAG loop
     if (!panel.mouseOver) return;
+    // Skip during orbit drag
+    if (panel._orbiting) return;
+    // Skip if cross-view locked (user clicked in MetaDAG, highlights are frozen)
+    if (mcInteraction.isLocked) return;
+    // Orbit cooldown: check for miss to clear, suppress hover processing
+    if (panel._orbitCooldown) {
+        const targets = [...MC.scene.keggCubes.children];
+        const hits = panel.raycast(targets);
+        if (!hits.length) panel.clearOrbitCooldown();
+        return;
+    }
 
     const targets = [...MC.scene.keggCubes.children];
     const hits = panel.raycast(targets);
@@ -1984,7 +2026,21 @@ function _tickKeggRaycast(panel) {
                     }
                 }
 
-                mcInteraction.setBreatheTargets(breatheTargets, keggCat, related);
+                // Expand highlight set with pathway members (visible but not pulsing)
+                let expanded = related;
+                if (related && entityRegistry) {
+                    expanded = new Set(related);
+                    for (const id of related) {
+                        const ent = entityRegistry.get(id);
+                        if (!ent) continue;
+                        for (const pwId of ent.getRel('in_pathway')) {
+                            expanded.add(pwId);
+                            const pw = entityRegistry.get(pwId);
+                            if (pw) for (const mid of pw.getRel('contains')) expanded.add(mid);
+                        }
+                    }
+                }
+                mcInteraction.setBreatheTargets(breatheTargets, keggCat, expanded);
 
                 // Tooltip: show compound name + category
                 const name = h.object.userData.keggNames?.[compoundId] || compoundId;
@@ -1994,9 +2050,11 @@ function _tickKeggRaycast(panel) {
                 const mdPanel = MC.scene.metadagPanel;
                 if (mdPanel && breatheTargets.length > 1) {
                     const crossCount = breatheTargets.length - 1;
+                    const catName = entity?.metadata?.category || '';
+                    const secondLine = [name, catName].filter(Boolean).join(' · ');
                     mcInteraction.showCrossTooltip(
                         `${compoundId} → ${crossCount} reaction${crossCount > 1 ? 's' : ''}`,
-                        name,
+                        secondLine,
                         mdPanel._contentEl
                     );
                 } else {
@@ -2007,8 +2065,8 @@ function _tickKeggRaycast(panel) {
         }
     }
 
-    // No hit — clear hover
-    if (_keggLastHoverId) {
+    // No hit — clear hover (unless cross-view is locked)
+    if (_keggLastHoverId && !mcInteraction.isLocked) {
         _keggLastHoverId = null;
         mcInteraction.clearBreathe();
         mcInteraction.hideCrossTooltip();
