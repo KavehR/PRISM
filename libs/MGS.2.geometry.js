@@ -2631,17 +2631,21 @@ function _updateLeaderSidesForCamera() {
 }
 
 /**
- * Per-frame: push pathway label leaders wider so no label overlaps another.
- * Reaction labels are immovable obstacles; pathway labels adjust outward.
+ * Per-frame: spread pathway labels diagonally so nothing overlaps.
+ * Reaction labels are immovable obstacles. Pathway labels shift vertically
+ * and their leaders rotate to form diagonal connectors. Labels are clamped
+ * to the canvas bounds.
  */
 function _resolveOverlappingLabels() {
     const leaders = MC.labels._pathwayLeaders;
     const labels = MC.labels._pathwayLabels;
     if (!leaders?.size || !labels?.size) return;
 
-    const margin = 4, gapPx = 6;
+    const margin = 4, gapPx = 6, baseLen = 50;
+    const canvasRect = metadagPanel?._contentEl?.getBoundingClientRect();
+    if (!canvasRect) return;
 
-    // 1. Collect reaction label rects as immovable obstacles
+    // 1. Collect reaction labels as immovable obstacles
     const obstacles = [];
     if (MC.labels._reactionLabels) {
         for (const [, rl] of MC.labels._reactionLabels) {
@@ -2650,44 +2654,84 @@ function _resolveOverlappingLabels() {
         }
     }
 
-    // 2. Collect visible pathway labels sorted by screen Y
+    // 2. Collect visible pathway labels
     const items = [];
-    for (const [idx, label] of labels) {
+    for (const [, label] of labels) {
         if (!label.visible || !label.element) continue;
-        const leader = leaders.get(idx);
+        const leader = leaders.get(label.userData?.originalIndex);
         if (!leader?.visible || !leader?.element) continue;
         items.push({ label, leader });
     }
     if (!items.length) return;
+
+    // 3. Reset to horizontal baseline
+    for (const { label, leader } of items) {
+        label.element.style.marginTop = '0px';
+        leader.element.style.transform = '';
+        leader.element.style.transformOrigin = '';
+        leader.element.style.width = baseLen + 'px';
+        const side = leader.userData?.side || 'right';
+        label.element.style.marginLeft =
+            (side === 'right' ? (baseLen + gapPx) : (-baseLen - gapPx)) + 'px';
+    }
+
+    // Sort by screen Y (top to bottom)
     items.sort((a, b) =>
         a.label.element.getBoundingClientRect().top -
         b.label.element.getBoundingClientRect().top);
 
-    // 3. Greedy: extend leader width to clear obstacles + earlier pathway labels
+    // 4. Greedy placement — shift labels vertically to avoid overlaps
     const placed = [...obstacles];
     for (const { label, leader } of items) {
         const side = leader.userData?.side || 'right';
-        let w = parseFloat(leader.element.style.width) || 50;
+        let dy = 0;
         let rect = label.element.getBoundingClientRect();
 
-        for (let tries = 0; tries < 4; tries++) {
-            let maxPush = 0;
+        for (let tries = 0; tries < 8; tries++) {
+            let worst = null;
             for (const pr of placed) {
                 if (rect.bottom + margin <= pr.top || rect.top >= pr.bottom + margin) continue;
                 if (rect.right + margin <= pr.left || rect.left >= pr.right + margin) continue;
-                const push = side === 'right'
-                    ? pr.right + margin - rect.left
-                    : rect.right - (pr.left - margin);
-                if (push > maxPush) maxPush = push;
+                if (!worst || pr.bottom > worst.bottom) worst = pr;
             }
-            if (maxPush <= 0) break;
-            w += maxPush;
-            if (w > 400) break;
-            leader.element.style.width = w + 'px';
-            label.element.style.marginLeft =
-                (side === 'right' ? (w + gapPx) : (-w - gapPx)) + 'px';
+            if (!worst) break;
+            // Push below the overlapping rect
+            dy += worst.bottom + margin - rect.top + 1;
+            label.element.style.marginTop = dy + 'px';
             rect = label.element.getBoundingClientRect();
         }
+
+        // Clamp: if label exceeds canvas bottom, flip to above
+        if (rect.bottom > canvasRect.bottom - 6) {
+            dy = -(rect.height + margin + 4);
+            label.element.style.marginTop = dy + 'px';
+            rect = label.element.getBoundingClientRect();
+            // If still overlapping after flip, try upward stacking
+            for (let tries = 0; tries < 4; tries++) {
+                let worst = null;
+                for (const pr of placed) {
+                    if (rect.bottom + margin <= pr.top || rect.top >= pr.bottom + margin) continue;
+                    if (rect.right + margin <= pr.left || rect.left >= pr.right + margin) continue;
+                    if (!worst || pr.top < worst.top) worst = pr;
+                }
+                if (!worst) break;
+                dy -= rect.bottom + margin - worst.top + 1;
+                label.element.style.marginTop = dy + 'px';
+                rect = label.element.getBoundingClientRect();
+            }
+        }
+
+        // 5. Rotate leader to form diagonal connector
+        if (Math.abs(dy) > 2) {
+            const lineLen = Math.sqrt(baseLen * baseLen + dy * dy);
+            const angleDeg = side === 'right'
+                ? Math.atan2(dy, baseLen) * (180 / Math.PI)
+                : Math.atan2(-dy, baseLen) * (180 / Math.PI);
+            leader.element.style.width = lineLen + 'px';
+            leader.element.style.transformOrigin = side === 'right' ? '0% 50%' : '100% 50%';
+            leader.element.style.transform = `rotate(${angleDeg}deg)`;
+        }
+
         placed.push(rect);
     }
 }
