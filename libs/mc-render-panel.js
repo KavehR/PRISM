@@ -65,9 +65,8 @@ export class RenderPanel {
         /** True when the mouse cursor is over this panel's canvas area */
         this.mouseOver = false;
 
-        /** Orbit suppression — gates raycasting during orbit drag */
+        /** Orbit suppression — gates raycasting during active drag */
         this._orbiting = false;
-        this._orbitCooldown = false;
         this.onOrbitStart = null;
         this.onOrbitEnd = null;
     }
@@ -138,10 +137,6 @@ export class RenderPanel {
     }
 
     // ── Orbit suppression ─────────────────────────────────────────────────────
-
-    /** False during orbit drag or cooldown (waiting for cursor to leave geometry) */
-    get canRaycast() { return !this._orbiting && !this._orbitCooldown; }
-    clearOrbitCooldown() { this._orbitCooldown = false; }
 
     // ── Rendering ─────────────────────────────────────────────────────────────
 
@@ -254,12 +249,10 @@ export class RenderPanel {
         // Orbit events — suppress raycasting during orbit drag
         this.orbitControls.addEventListener('start', () => {
             this._orbiting = true;
-            this._orbitCooldown = false;
             if (this.onOrbitStart) this.onOrbitStart(this);
         });
         this.orbitControls.addEventListener('end', () => {
             this._orbiting = false;
-            this._orbitCooldown = true;
             if (this.onOrbitEnd) this.onOrbitEnd(this);
         });
 

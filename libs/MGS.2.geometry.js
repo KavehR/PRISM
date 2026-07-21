@@ -5100,7 +5100,6 @@ export function renderCube() {
     // Only raycast when mouse is over the MetaDAG panel — prevents fighting with KEGG panel loop
     const _doRaycast = !metadagPanel || metadagPanel.mouseOver;
     const _orbitBlock = metadagPanel?._orbiting ?? false;
-    const _orbitCooldown = metadagPanel?._orbitCooldown ?? false;
 
     // Always use the currently active camera if you sometimes swap it
     const _cam = (window.activeCamera && window.activeCamera.isCamera) ? window.activeCamera : camera;
@@ -5131,13 +5130,7 @@ export function renderCube() {
 
     let hitFound = false;
 
-    // Orbit cooldown: detect miss to clear cooldown, suppress hover processing
-    if (_orbitCooldown && _doRaycast && !_orbitBlock && targets.length) {
-        const chk = raycaster.intersectObjects(targets, true);
-        if (!chk.length) metadagPanel.clearOrbitCooldown();
-    }
-
-    if (_doRaycast && !_orbitBlock && !_orbitCooldown && targets.length && MC.settings.raycast) {
+    if (_doRaycast && !_orbitBlock && targets.length && MC.settings.raycast) {
         const hits = raycaster.intersectObjects(targets, true);
 
         // Two-pass approach: first look for non-line hits, then fall back to lines
@@ -5346,7 +5339,7 @@ export function renderCube() {
 
     // Ghost envelope replaced by screen-space hover lock zone (above raycast section)
 
-    if (!hitFound && _doRaycast && !_orbitBlock && !_orbitCooldown && !mcInteraction.isLocked) {
+    if (!hitFound && _doRaycast && !_orbitBlock && !mcInteraction.isLocked) {
         _tooltip.hide();
         _clearBreathe();
         mcInteraction.hideCrossTooltip();

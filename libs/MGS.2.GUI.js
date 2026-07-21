@@ -1985,13 +1985,6 @@ function _tickKeggRaycast(panel) {
     if (panel._orbiting) return;
     // Skip if cross-view locked (user clicked in MetaDAG, highlights are frozen)
     if (mcInteraction.isLocked) return;
-    // Orbit cooldown: check for miss to clear, suppress hover processing
-    if (panel._orbitCooldown) {
-        const targets = [...MC.scene.keggCubes.children];
-        const hits = panel.raycast(targets);
-        if (!hits.length) panel.clearOrbitCooldown();
-        return;
-    }
 
     const targets = [...MC.scene.keggCubes.children];
     const hits = panel.raycast(targets);
