@@ -92,7 +92,7 @@ function _openNewHover(type, pathwayUUID, reactionId) {
 
 export const reactionGeometry = new THREE.BoxGeometry(1.0, 1.0, 1.0);
 export const linkGeometry = new THREE.BoxGeometry(1.0, 1.0, 1.0);
-export const pathwayGeometry = new THREE.PlaneGeometry(101, 101, 1, 1);
+export let pathwayGeometry = new THREE.PlaneGeometry(101, 101, 1, 1);
 export const reactionMaterial = new THREE.MeshBasicMaterial({ vertexColors: false, transparent: true, opacity: 0.15, side: THREE.DoubleSide, transparent: true, depthWrite: depthWrite, wireframe: false });
 export const pathwayMaterial = new THREE.MeshBasicMaterial({ wireframe: false, color: 0xaaaaff, opacity: 0.1, side: THREE.DoubleSide, transparent: true, depthWrite: false });
 
@@ -720,7 +720,10 @@ export function initPostProcessing() {
 }
 
 
-export function createGrid(dimensions, gridMin, gridMax, gridLines, gridColor, gridOpacity) {
+export function createGrid(dimensions, gridMin, gridMax, gridLinesX, gridColor, gridOpacity, gridLinesZ) {
+
+    // If gridLinesZ not provided, use gridLinesX for both (backward compat)
+    if (gridLinesZ == null) gridLinesZ = gridLinesX;
 
     const linesGroup = new THREE.Group();
 
@@ -730,13 +733,13 @@ export function createGrid(dimensions, gridMin, gridMax, gridLines, gridColor, g
 
         if (dimensions[i] === "X") {
 
-            for (var j = 0; j <= gridLines; j++) {
+            for (var j = 0; j <= gridLinesX; j++) {
 
                 var lineMaterial = new THREE.LineBasicMaterial({ color: gridColor[i], opacity: MC_UI.settingsGUIParameters.grid_opacity, transparent: true, depthWrite: depthWrite });
                 const points = [];
 
                 points.push(new THREE.Vector3(j, 0.0, 0));
-                points.push(new THREE.Vector3(j, 0.0, gridLines));
+                points.push(new THREE.Vector3(j, 0.0, gridLinesZ));
 
                 const lineGeometry = new THREE.BufferGeometry().setFromPoints(points);
                 const line = new THREE.Line(lineGeometry, lineMaterial);
@@ -770,7 +773,7 @@ export function createGrid(dimensions, gridMin, gridMax, gridLines, gridColor, g
                 gridLabelDiv2.style.userSelect = "none";
 
                 const gridLabel2 = new CSS2DObject(gridLabelDiv2);
-                gridLabel2.position.set(j, -1, 102);
+                gridLabel2.position.set(j, -1, gridLinesZ + 1);
                 gridLabel2.center.set(0, 1);
                 gridLabel2.visible = false;
 
@@ -784,13 +787,13 @@ export function createGrid(dimensions, gridMin, gridMax, gridLines, gridColor, g
 
         if (dimensions[i] === "Z") {
 
-            for (var j = 0; j <= gridLines; j++) {
+            for (var j = 0; j <= gridLinesZ; j++) {
                 var lineMaterial = new THREE.LineBasicMaterial({ color: gridColor[i], opacity: MC_UI.settingsGUIParameters.grid_opacity, transparent: true });
 
                 const points = [];
 
                 points.push(new THREE.Vector3(0, 0.0, j));
-                points.push(new THREE.Vector3(gridLines, 0.0, j));
+                points.push(new THREE.Vector3(gridLinesX, 0.0, j));
 
                 const lineGeometry = new THREE.BufferGeometry().setFromPoints(points);
                 const line = new THREE.Line(lineGeometry, lineMaterial);
@@ -823,7 +826,7 @@ export function createGrid(dimensions, gridMin, gridMax, gridLines, gridColor, g
                 gridLabelDiv2.style.userSelect = "none";
 
                 const gridLabel2 = new CSS2DObject(gridLabelDiv2);
-                gridLabel2.position.set(102, -1, j);
+                gridLabel2.position.set(gridLinesX + 1, -1, j);
                 gridLabel2.center.set(0, 1);
                 gridLabel2.visible = false;
 
@@ -848,8 +851,84 @@ export function createGrid(dimensions, gridMin, gridMax, gridLines, gridColor, g
 }
 
 
+/**
+ * Count unique reactions, trim grid Z to actual rows, auto-stretch Z to make the cube cubic.
+ * W (X resolution) stays 101. H = ceil(N / 101). autoScaleZ = 101 / H.
+ */
+function _autoLayoutCube() {
+    const rxSet = new Set();
+    if (MC.data.currentProject?.children) {
+        MC.data.currentProject.children.forEach(child => {
+            child.children[0].data.forEach(([pw, , rx]) => {
+                if (!pw.startsWith("unknown")) rxSet.add(rx);
+            });
+        });
+    }
+    const N = rxSet.size || 1;
+    const W = 101;
+    const H = Math.max(1, Math.ceil(N / W));
+    MC.data.gridH = H;
+    MC.data.autoScaleZ = W / H;
+
+    // Recreate pathway geometry to match actual Z extent
+    pathwayGeometry.dispose();
+    pathwayGeometry = new THREE.PlaneGeometry(W, H, 1, 1);
+    MC.settings._pathwayPlaneBaseWidth = null; // clear cache
+
+    _rebuildGrid(W, H);
+}
+
+function _rebuildGrid(gridW, gridH) {
+    // Remove old grid group
+    if (MC.scene.gridGroup) {
+        mainScene.remove(MC.scene.gridGroup);
+        MC.scene.gridGroup.traverse(obj => {
+            if (obj.geometry) obj.geometry.dispose();
+            if (obj.material) obj.material.dispose();
+        });
+        MC.scene.gridGroup = null;
+    }
+    // Remove old CSS2D grid labels from labelsScene
+    if (labelsScene) {
+        const toRemove = [];
+        labelsScene.traverse(obj => {
+            if (obj.isCSS2DObject && obj.element) {
+                const id = obj.element.id || '';
+                if (id.startsWith('X1_') || id.startsWith('X2_') ||
+                    id.startsWith('Z1_') || id.startsWith('Z2_')) {
+                    toRemove.push(obj);
+                }
+            }
+        });
+        toRemove.forEach(obj => {
+            labelsScene.remove(obj);
+            if (obj.element?.parentNode) obj.element.parentNode.removeChild(obj.element);
+        });
+    }
+    // Create new grid sized to actual data extent
+    const gridColor = [0xffffff, 0xffffff, 0xffffff];
+    const gridDimensions = ["X", "Z"];
+    const gridMin = [new THREE.Vector3(-10, 0, 0), new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 0, -10)];
+    const gridMax = [new THREE.Vector3(10, 0, 0), new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 0, 10)];
+    MC.scene.gridGroup = createGrid(gridDimensions, gridMin, gridMax, gridW, gridColor, 1.0, gridH);
+    mainScene.add(MC.scene.gridGroup);
+
+    // Apply current scale to new grid
+    if (MC.settings.currentScaleX != null) {
+        MC.scene.gridGroup.scale.set(MC.settings.currentScaleX, 1, MC.settings.currentScaleZ || 1);
+    }
+
+    // Re-center camera on visual center (gridH scaled by autoScaleZ)
+    if (orbitControls) {
+        const autoZ = MC.data.autoScaleZ || 1;
+        orbitControls.target.set(gridW / 2, 0, (gridH / 2) * autoZ);
+        orbitControls.update();
+    }
+}
+
 export function buildGeometry() {
     samplesReady = false;
+    _autoLayoutCube();
     updatePathways();
     updateReactions();
 
@@ -871,6 +950,7 @@ export function rebuildGeometry() {
     clearGroup(MC.scene.allReactionsLines);
 
     samplesReady = false;
+    _autoLayoutCube();
     updatePathways();
     updateReactions();
 
@@ -1112,7 +1192,7 @@ export function updatePathways() {
 
         const xScale = MC_UI.settingsGUIParameters.reactions_X_scale || 1;
         const yScale = MC_UI.settingsGUIParameters.reactions_Y_scale || 1;
-        const zScale = MC_UI.settingsGUIParameters.reactions_Z_scale || 1;
+        const zScale = (MC_UI.settingsGUIParameters.reactions_Z_scale || 1) * (MC.data.autoScaleZ || 1);
         const gridCellSize = (typeof MC.settings.gridCellSize === 'number' ? MC.settings.gridCellSize : 0.01);
         const hasExtent = Number.isFinite(minX) && Number.isFinite(maxX) && Number.isFinite(minZ) && Number.isFinite(maxZ);
 
@@ -1183,7 +1263,7 @@ export function updateReactions() {
 
     const zScale = Number.isFinite(MC.settings.currentScaleZ)
         ? MC.settings.currentScaleZ
-        : (parseFloat(MC_UI.settingsGUIParameters.reactions_Z_scale) || 1);
+        : (parseFloat(MC_UI.settingsGUIParameters.reactions_Z_scale) || 1) * (MC.data.autoScaleZ || 1);
 
 
     // ──────────────────────────────────────────────────────────────────────────
@@ -1749,7 +1829,7 @@ export function toggleElementVisibility(uuid, type, isHidden) {
         const t = MC.scene.pathwaysTransforms[index];
         const xScale = parseFloat(MC_UI.settingsGUIParameters.reactions_X_scale) || 1;
         const yScale = parseFloat(MC_UI.settingsGUIParameters.reactions_Y_scale) || 1;
-        const zScale = parseFloat(MC_UI.settingsGUIParameters.reactions_Z_scale) || 1;
+        const zScale = (parseFloat(MC_UI.settingsGUIParameters.reactions_Z_scale) || 1) * (MC.data.autoScaleZ || 1);
 
         if (isHidden) {
             // Hide by setting scale to zero, but maintain correct position
@@ -2914,7 +2994,7 @@ function _attachReactionPulseOBR(instanceMesh, epoch, indicesSet) {
 
         const xScale = parseFloat(MC_UI.settingsGUIParameters.reactions_X_scale) || 1;
         const yScale = parseFloat(MC_UI.settingsGUIParameters.reactions_Y_scale) || 1;
-        const zScale = parseFloat(MC_UI.settingsGUIParameters.reactions_Z_scale) || 1;
+        const zScale = (parseFloat(MC_UI.settingsGUIParameters.reactions_Z_scale) || 1) * (MC.data.autoScaleZ || 1);
         const basePositions = this.userData.basePositions; // you already fill this elsewhere
         if (!basePositions || !this.userData._pulseIndices || !MC.scene.pathwaysTransforms) return;
 
@@ -2956,7 +3036,7 @@ function _detachReactionPulseOBR(instanceMesh) {
     // Reset pulsed instances to scale=1 at current positions (no visual snap)
     const xScale = parseFloat(MC_UI.settingsGUIParameters.reactions_X_scale) || 1;
     const yScale = parseFloat(MC_UI.settingsGUIParameters.reactions_Y_scale) || 1;
-    const zScale = parseFloat(MC_UI.settingsGUIParameters.reactions_Z_scale) || 1;
+    const zScale = (parseFloat(MC_UI.settingsGUIParameters.reactions_Z_scale) || 1) * (MC.data.autoScaleZ || 1);
     const basePositions = instanceMesh.userData.basePositions;
     const transforms = MC.scene.pathwaysTransforms;
     if (!basePositions || !indicesSet || !transforms) return;
@@ -3079,7 +3159,7 @@ function enableBloomForHighlightedObjects(highlightedRxSet, secondaryPathwayIndi
                         for (const rx of highlightedRxSet) {
                             const xz = MC.data.allReactionsXZ[rx];
                             if (xz) {
-                                const rxKey = `${xz[0]}|${xz[1] * parseFloat(MC_UI.settingsGUIParameters.reactions_Z_scale) || 1}`;
+                                const rxKey = `${xz[0]}|${xz[1] * (parseFloat(MC_UI.settingsGUIParameters.reactions_Z_scale) || 1) * (MC.data.autoScaleZ || 1)}`;
                                 if (key === rxKey) {
                                     hasHighlightedSegment = true;
                                     break;
@@ -3370,7 +3450,7 @@ function __animateAccordionCore(uuid, isOpening, duration = 500, isSelect, hover
 
         const xScale = parseFloat(MC_UI.settingsGUIParameters.reactions_X_scale) || 1;
         const yScale = parseFloat(MC_UI.settingsGUIParameters.reactions_Y_scale) || 1;
-        const zScale = parseFloat(MC_UI.settingsGUIParameters.reactions_Z_scale) || 1;
+        const zScale = (parseFloat(MC_UI.settingsGUIParameters.reactions_Z_scale) || 1) * (MC.data.autoScaleZ || 1);
 
         // Keep lines group scaling consistent with updateReactionsScale()
         if (MC.scene.allReactionsLines) {
@@ -4663,10 +4743,11 @@ export function updateReactionsScale() {
 
     if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return;
 
-    // Persist current scale values
+    // Persist current scale values — autoScaleZ makes the cube look cubic
+    const autoZ = MC.data.autoScaleZ || 1;
     MC.settings.currentScaleX = x;
     MC.settings.currentScaleY = y;
-    MC.settings.currentScaleZ = z;
+    MC.settings.currentScaleZ = z * autoZ;
 
     // Always rescale the grid if it exists (safe even very early)
     if (MC.scene.gridGroup) {
