@@ -92,7 +92,7 @@ function _openNewHover(type, pathwayUUID, reactionId) {
 
 export const reactionGeometry = new THREE.BoxGeometry(1.0, 1.0, 1.0);
 export const linkGeometry = new THREE.BoxGeometry(1.0, 1.0, 1.0);
-export let pathwayGeometry = new THREE.PlaneGeometry(101, 101, 1, 1);
+export const pathwayGeometry = new THREE.PlaneGeometry(101, 101, 1, 1);
 export const reactionMaterial = new THREE.MeshBasicMaterial({ vertexColors: false, transparent: true, opacity: 0.15, side: THREE.DoubleSide, transparent: true, depthWrite: depthWrite, wireframe: false });
 export const pathwayMaterial = new THREE.MeshBasicMaterial({ wireframe: false, color: 0xaaaaff, opacity: 0.1, side: THREE.DoubleSide, transparent: true, depthWrite: false });
 
@@ -720,10 +720,7 @@ export function initPostProcessing() {
 }
 
 
-export function createGrid(dimensions, gridMin, gridMax, gridLinesX, gridColor, gridOpacity, gridLinesZ) {
-
-    // If gridLinesZ not provided, use gridLinesX for both (backward compat)
-    if (gridLinesZ == null) gridLinesZ = gridLinesX;
+export function createGrid(dimensions, gridMin, gridMax, gridLines, gridColor, gridOpacity) {
 
     const linesGroup = new THREE.Group();
 
@@ -733,13 +730,13 @@ export function createGrid(dimensions, gridMin, gridMax, gridLinesX, gridColor, 
 
         if (dimensions[i] === "X") {
 
-            for (var j = 0; j <= gridLinesX; j++) {
+            for (var j = 0; j <= gridLines; j++) {
 
                 var lineMaterial = new THREE.LineBasicMaterial({ color: gridColor[i], opacity: MC_UI.settingsGUIParameters.grid_opacity, transparent: true, depthWrite: depthWrite });
                 const points = [];
 
                 points.push(new THREE.Vector3(j, 0.0, 0));
-                points.push(new THREE.Vector3(j, 0.0, gridLinesZ));
+                points.push(new THREE.Vector3(j, 0.0, gridLines));
 
                 const lineGeometry = new THREE.BufferGeometry().setFromPoints(points);
                 const line = new THREE.Line(lineGeometry, lineMaterial);
@@ -773,7 +770,7 @@ export function createGrid(dimensions, gridMin, gridMax, gridLinesX, gridColor, 
                 gridLabelDiv2.style.userSelect = "none";
 
                 const gridLabel2 = new CSS2DObject(gridLabelDiv2);
-                gridLabel2.position.set(j, -1, gridLinesZ + 1);
+                gridLabel2.position.set(j, -1, 102);
                 gridLabel2.center.set(0, 1);
                 gridLabel2.visible = false;
 
@@ -787,13 +784,13 @@ export function createGrid(dimensions, gridMin, gridMax, gridLinesX, gridColor, 
 
         if (dimensions[i] === "Z") {
 
-            for (var j = 0; j <= gridLinesZ; j++) {
+            for (var j = 0; j <= gridLines; j++) {
                 var lineMaterial = new THREE.LineBasicMaterial({ color: gridColor[i], opacity: MC_UI.settingsGUIParameters.grid_opacity, transparent: true });
 
                 const points = [];
 
                 points.push(new THREE.Vector3(0, 0.0, j));
-                points.push(new THREE.Vector3(gridLinesX, 0.0, j));
+                points.push(new THREE.Vector3(gridLines, 0.0, j));
 
                 const lineGeometry = new THREE.BufferGeometry().setFromPoints(points);
                 const line = new THREE.Line(lineGeometry, lineMaterial);
@@ -826,7 +823,7 @@ export function createGrid(dimensions, gridMin, gridMax, gridLinesX, gridColor, 
                 gridLabelDiv2.style.userSelect = "none";
 
                 const gridLabel2 = new CSS2DObject(gridLabelDiv2);
-                gridLabel2.position.set(gridLinesX + 1, -1, j);
+                gridLabel2.position.set(102, -1, j);
                 gridLabel2.center.set(0, 1);
                 gridLabel2.visible = false;
 
@@ -851,86 +848,8 @@ export function createGrid(dimensions, gridMin, gridMax, gridLinesX, gridColor, 
 }
 
 
-/**
- * Count unique reactions and compute cubic grid dimensions (W×H).
- * Must run BEFORE updatePathways() so pathwayGeometry is correctly sized.
- */
-function _computeGridDimensions() {
-    const rxSet = new Set();
-    if (MC.data.currentProject?.children) {
-        MC.data.currentProject.children.forEach(child => {
-            child.children[0].data.forEach(([pw, , rx]) => {
-                if (!pw.startsWith("unknown")) rxSet.add(rx);
-            });
-        });
-    }
-    const N = rxSet.size || 1;
-    const W = Math.max(1, Math.ceil(Math.sqrt(N)));
-    const H = Math.ceil(N / W);
-    MC.data.gridW = W;
-    MC.data.gridH = H;
-
-    // Recreate pathway geometry to match grid
-    pathwayGeometry.dispose();
-    pathwayGeometry = new THREE.PlaneGeometry(W, H, 1, 1);
-    MC.settings._pathwayPlaneBaseWidth = null; // clear cache
-    MC.settings._pathwayPlaneBaseDepth = null;
-
-    // Rebuild the visual grid
-    _rebuildGrid(W, H);
-}
-
-/**
- * Tear down old grid lines + labels and create new ones sized to gridW × gridH.
- */
-function _rebuildGrid(gridW, gridH) {
-    // Remove old grid group
-    if (MC.scene.gridGroup) {
-        mainScene.remove(MC.scene.gridGroup);
-        MC.scene.gridGroup.traverse(obj => {
-            if (obj.geometry) obj.geometry.dispose();
-            if (obj.material) obj.material.dispose();
-        });
-        MC.scene.gridGroup = null;
-    }
-
-    // Remove old grid labels from labelsScene
-    if (labelsScene) {
-        const toRemove = [];
-        labelsScene.traverse(obj => {
-            if (obj.isCSS2DObject && obj.element) {
-                const id = obj.element.id || '';
-                if (id.startsWith('X1_') || id.startsWith('X2_') ||
-                    id.startsWith('Z1_') || id.startsWith('Z2_')) {
-                    toRemove.push(obj);
-                }
-            }
-        });
-        toRemove.forEach(obj => {
-            labelsScene.remove(obj);
-            if (obj.element?.parentNode) obj.element.parentNode.removeChild(obj.element);
-        });
-    }
-
-    // Create new grid
-    const gridColor = [0xffffff, 0xffffff, 0xffffff];
-    const gridDimensions = ["X", "Z"];
-    const gridMin = [new THREE.Vector3(-10, 0, 0), new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 0, -10)];
-    const gridMax = [new THREE.Vector3(10, 0, 0), new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 0, 10)];
-
-    MC.scene.gridGroup = createGrid(gridDimensions, gridMin, gridMax, gridW, gridColor, 1.0, gridH);
-    mainScene.add(MC.scene.gridGroup);
-
-    // Center camera on new grid
-    if (orbitControls) {
-        orbitControls.target.set(gridW / 2, 0, gridH / 2);
-        orbitControls.update();
-    }
-}
-
 export function buildGeometry() {
     samplesReady = false;
-    _computeGridDimensions();
     updatePathways();
     updateReactions();
 
@@ -952,7 +871,6 @@ export function rebuildGeometry() {
     clearGroup(MC.scene.allReactionsLines);
 
     samplesReady = false;
-    _computeGridDimensions();
     updatePathways();
     updateReactions();
 
@@ -1198,8 +1116,8 @@ export function updatePathways() {
         const gridCellSize = (typeof MC.settings.gridCellSize === 'number' ? MC.settings.gridCellSize : 0.01);
         const hasExtent = Number.isFinite(minX) && Number.isFinite(maxX) && Number.isFinite(minZ) && Number.isFinite(maxZ);
 
-        const midX = hasExtent ? (minX + maxX) * 0.5 : ((MC.data.gridW || 101) - 1) * 0.5;
-        const midZ = hasExtent ? (minZ + maxZ) * 0.5 : ((MC.data.gridH || 101) - 1) * 0.5;
+        const midX = hasExtent ? (minX + maxX) * 0.5 : (gridRes * 0.5);
+        const midZ = hasExtent ? (minZ + maxZ) * 0.5 : (gridRes * 0.5);
         const scaleX = hasExtent ? Math.max((maxX - minX) * gridCellSize, 0.0001) : 1;
         const scaleZ = hasExtent ? Math.max((maxZ - minZ) * gridCellSize, 0.0001) : 1;
 
@@ -1368,8 +1286,8 @@ export function updateReactions() {
         uniqueRx.sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
     }
 
-    // 2) Build the grid lookup — dynamic W from _computeGridDimensions()
-    const W = MC.data.gridW || Math.max(1, Math.ceil(Math.sqrt(uniqueRx.length)));
+    // 2) Build the grid lookup (UNCHANGED)
+    const W = 101;
     MC.data.allReactionsXZ = {};
     uniqueRx.forEach((rx, i) => {
         MC.data.allReactionsXZ[rx] = [i % W, Math.floor(i / W)];
@@ -2369,24 +2287,9 @@ function getPathwayPlaneBaseWidth() {
             return MC.settings._pathwayPlaneBaseWidth;
         }
     }
-    // Fallback to dynamic grid or legacy 101
-    MC.settings._pathwayPlaneBaseWidth = MC.data.gridW || 101;
+    // Fallback to previous assumption
+    MC.settings._pathwayPlaneBaseWidth = 101;
     return MC.settings._pathwayPlaneBaseWidth;
-}
-
-function getPathwayPlaneBaseDepth() {
-    if (MC.settings._pathwayPlaneBaseDepth != null) return MC.settings._pathwayPlaneBaseDepth;
-    const geo = MC.scene.allPathwaysMesh?.geometry;
-    if (geo) {
-        if (!geo.boundingBox) geo.computeBoundingBox();
-        const bb = geo.boundingBox;
-        if (bb) {
-            MC.settings._pathwayPlaneBaseDepth = (bb.max.y - bb.min.y); // geometry-space depth
-            return MC.settings._pathwayPlaneBaseDepth;
-        }
-    }
-    MC.settings._pathwayPlaneBaseDepth = MC.data.gridH || 101;
-    return MC.settings._pathwayPlaneBaseDepth;
 }
 
 
@@ -2901,7 +2804,7 @@ function updatePathwayLabelPositions(activeLabels, pathwaysTransforms, animatedY
         if (!t) continue;
 
         // Calculate base position (left side) using *current* scale on both center and half-width
-        const baseX = (t.pos.x * xScale) - ((getPathwayPlaneBaseWidth() * t.scale.x * xScale) / 2) - LABEL_OFFSET;
+        const baseX = (t.pos.x * xScale) - ((101 * t.scale.x * xScale) / 2) - LABEL_OFFSET;
         const baseY = animatedYs[idx] * yScale;  // keep Y consistent with accordion & scale
         const baseZ = t.pos.z * zScale;
 
@@ -3641,8 +3544,8 @@ function __animateAccordionCore(uuid, isOpening, duration = 500, isSelect, hover
                 const t = MC.scene.pathwaysTransforms[idx];
                 if (!t) return;
 
-                const baseWidth = (getPathwayPlaneBaseWidth() * t.scale.x * xScale) + 10;
-                const baseDepth = (getPathwayPlaneBaseDepth() * t.scale.y * zScale) + 10;
+                const baseWidth = (101 * t.scale.x * xScale) + 10;
+                const baseDepth = (101 * t.scale.y * zScale) + 10;
 
                 h.visible = true;
                 h.userData.targetIdx = idx;
@@ -3706,8 +3609,8 @@ function __animateAccordionCore(uuid, isOpening, duration = 500, isSelect, hover
                 const t = MC.scene.pathwaysTransforms[idx];
                 if (!t) return;
 
-                const baseWidth = (getPathwayPlaneBaseWidth() * t.scale.x * xScale) + 10;
-                const baseDepth = (getPathwayPlaneBaseDepth() * t.scale.y * zScale) + 10;
+                const baseWidth = (101 * t.scale.x * xScale) + 10;
+                const baseDepth = (101 * t.scale.y * zScale) + 10;
 
                 secondaryHighlight.visible = true;
 
@@ -3796,8 +3699,8 @@ function __animateAccordionCore(uuid, isOpening, duration = 500, isSelect, hover
                         if (!h.userData.pulsing) {
                             const t = MC.scene.pathwaysTransforms[h.userData.targetIdx];
                             if (t) {
-                                const baseWidth = (getPathwayPlaneBaseWidth() * t.scale.x * xScale) + 10;
-                                const baseDepth = (getPathwayPlaneBaseDepth() * t.scale.y * zScale) + 10;
+                                const baseWidth = (101 * t.scale.x * xScale) + 10;
+                                const baseDepth = (101 * t.scale.y * zScale) + 10;
                                 startHighlightPulse(h, baseWidth, baseDepth, false);
                             }
                         }
@@ -4831,8 +4734,8 @@ export function updateReactionsScale() {
             highlight.position.copy(centerPos);
 
             // Update the base width/depth for the highlight based on current scale
-            const baseWidth = (getPathwayPlaneBaseWidth() * t.scale.x * MC.settings.currentScaleX) + 10;
-            const baseDepth = (getPathwayPlaneBaseDepth() * t.scale.y * MC.settings.currentScaleZ) + 10;
+            const baseWidth = (101 * t.scale.x * MC.settings.currentScaleX) + 10;
+            const baseDepth = (101 * t.scale.y * MC.settings.currentScaleZ) + 10;
 
             // Update userData for pulse calculations
             highlight.userData.baseWidth = baseWidth;
@@ -4868,8 +4771,8 @@ export function updateReactionsScale() {
             highlight.position.copy(centerPos);
 
             // Update the base width/depth for the highlight based on current scale
-            const baseWidth = (getPathwayPlaneBaseWidth() * t.scale.x * MC.settings.currentScaleX) + 10;
-            const baseDepth = (getPathwayPlaneBaseDepth() * t.scale.y * MC.settings.currentScaleZ) + 10;
+            const baseWidth = (101 * t.scale.x * MC.settings.currentScaleX) + 10;
+            const baseDepth = (101 * t.scale.y * MC.settings.currentScaleZ) + 10;
 
             // Update userData for pulse calculations
             highlight.userData.baseWidth = baseWidth;
@@ -4897,7 +4800,7 @@ export function updateReactionsScale() {
             const currentY = t.pos.y;
 
             // Calculate base position (left side of the pathway plane) with current scale
-            const baseX = (t.pos.x * MC.settings.currentScaleX) - ((getPathwayPlaneBaseWidth() * t.scale.x * MC.settings.currentScaleX) / 2) - LABEL_OFFSET;
+            const baseX = (t.pos.x * MC.settings.currentScaleX) - ((101 * t.scale.x * MC.settings.currentScaleX) / 2) - LABEL_OFFSET;
             const baseY = currentY * MC.settings.currentScaleY;
             const baseZ = t.pos.z * MC.settings.currentScaleZ;
 
