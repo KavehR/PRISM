@@ -125,17 +125,22 @@ export class KEGGLoader {
             const to = _nearest(nodeArr, x1, y1, 30);
             if (!from || !to || from.id === to.id) continue;
 
-            // Extract reaction ID(s) from URL
+            // Extract ALL reaction IDs from URL (edges can carry multiple R-numbers)
             const urlMatch = raw.match(/www_bget\?([^\s]+)/);
             const label = urlMatch ? urlMatch[1] : '';
-            const rxMatch = label.match(/R\d{5}/);
-            const reactionId = rxMatch ? rxMatch[0] : null;
+            const rxMatches = [...label.matchAll(/R\d{5}/g)].map(m => m[0]);
 
             // Extract enzyme/name from the label portion after the tab
             const parts = raw.split('\t');
-            const name = parts.length >= 3 ? parts[2].trim() : reactionId;
+            const name = parts.length >= 3 ? parts[2].trim() : (rxMatches[0] || null);
 
-            edges.push({ reactionId, from: from.id, to: to.id, name });
+            if (rxMatches.length > 0) {
+                for (const rid of rxMatches) {
+                    edges.push({ reactionId: rid, from: from.id, to: to.id, name });
+                }
+            } else {
+                edges.push({ reactionId: null, from: from.id, to: to.id, name });
+            }
         }
         return edges;
     }

@@ -186,7 +186,6 @@ async function loadReactionsFromServer() {
 
 MC.data.reactionsDescription = await loadReactionsFromServer();
 
-
 // Update the setupPostProcessing function
 export function setupPostProcessing() {
     // Create effect composer

@@ -222,10 +222,33 @@ class EntityRegistry {
                 if (reaction) {
                     this.register(reaction, EntityType.REACTION, reaction);
                     if (pathway) this.link(reaction, pathway, 'in_pathway');
+                    // Also register clean R-number alias so cross-view links
+                    // attach when a KEGG map is loaded (either order)
+                    const m = reaction.match(/^(R\d{5})/);
+                    if (m && m[1] !== reaction) {
+                        this.register(m[1], EntityType.REACTION, m[1]);
+                    }
                 }
             }
         }
         console.info('[EntityRegistry] populated from project:', this.stats());
+    }
+
+    /**
+     * Pre-populate from the static KEGG reaction catalog (kegg_reactions.json).
+     * Registers all ~12K R-numbers so cross-view lookups succeed regardless
+     * of which KEGG map is currently loaded. Compound links attach later
+     * when populateFromKEGG runs (register() merges into existing entities).
+     * @param {Object} catalog - { "R00001": "description", ... }
+     */
+    populateFromReactionCatalog(catalog) {
+        if (!catalog) return;
+        let count = 0;
+        for (const [rId, desc] of Object.entries(catalog)) {
+            this.register(rId, EntityType.REACTION, desc);
+            count++;
+        }
+        console.info(`[EntityRegistry] pre-populated ${count} reactions from catalog`);
     }
 }
 

@@ -16,6 +16,12 @@ import { RenderPanel, RenderPanelManager } from './mc-render-panel.js';
 import { projectManager } from '../src/project/ProjectManager.js';
 import { Dataset, DataSpec } from '../src/project/Dataset.js';
 MC.entityRegistry = entityRegistry; // expose on MC for cross-module access
+
+// Pre-populate EntityRegistry with all ~12K KEGG reactions so cross-view
+// lookups succeed regardless of which KEGG map is loaded
+if (MC.data.reactionsDescription) {
+    entityRegistry.populateFromReactionCatalog(MC.data.reactionsDescription);
+}
 //----------------------------------------------------------------------------------------- GUI functions
 export let fileGUIParameters, settingsGUIParameters;
 let settingsGUI;
