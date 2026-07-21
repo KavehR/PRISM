@@ -5493,7 +5493,15 @@ export function clearAll() {
         return document.querySelector('canvas');
     }
 
+    let _clickDownAt = 0;
+    document.body.addEventListener('mousedown', (e) => {
+        if (e.button === 0) _clickDownAt = performance.now();
+    }, true);
+
     document.body.addEventListener('click', function (evt) {
+        // Only fire on quick clicks (< 50ms hold) — ignore drags/orbits
+        if (performance.now() - _clickDownAt > 50) return;
+
         // 1) Ignore clicks on checkboxes (as you already did)
         if (evt.target && evt.target.type === 'checkbox') return;
 
