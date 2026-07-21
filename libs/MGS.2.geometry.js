@@ -436,6 +436,18 @@ export function setupScenes() {
         // Render is driven by renderCube() which handles raycasting + scenes
     };
 
+    // Override resize to also update EffectComposer + BloomPass resolution
+    const _origHandleResize = metadagPanel._handleResize.bind(metadagPanel);
+    metadagPanel._handleResize = function () {
+        _origHandleResize();
+        const w = this.renderer?.domElement?.width;
+        const h = this.renderer?.domElement?.height;
+        if (w > 0 && h > 0) {
+            if (composer) composer.setSize(w, h);
+            if (bloomPass) bloomPass.setSize(w, h);
+        }
+    };
+
     // Register with manager (for resize/lifecycle only — render driven by renderCube)
     RenderPanelManager.register(metadagPanel);
     MC.scene.metadagPanel = metadagPanel;
