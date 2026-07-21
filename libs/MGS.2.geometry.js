@@ -5267,21 +5267,31 @@ function _crossViewIds(entityId) {
     }
 
     // 2) Also try clean R-number (strip EC suffix) — the KEGG graph
-    //    registers reactions under clean IDs with compound relationships
+    //    registers reactions under clean IDs with compound relationships.
+    //    Only use if the clean entity has compound links (substrate_of/product_of),
+    //    not just a catalog stub — otherwise the expanded highlight set floods
+    //    the dim logic and kills the pulse contrast.
     const m = entityId.match(/^(R\d{5})/);
     if (m && m[1] !== entityId) {
         const cleanId = m[1];
-        ids.add(cleanId);
         const cleanEntity = registry.get(cleanId);
         if (cleanEntity) {
-            for (const relId of cleanEntity.allRelated) ids.add(relId);
+            const subs = cleanEntity.getRel('substrate_of');
+            const prods = cleanEntity.getRel('product_of');
+            if (subs.size > 0 || prods.size > 0) {
+                ids.add(cleanId);
+                for (const relId of cleanEntity.allRelated) ids.add(relId);
+            }
         }
     }
 
     return ids.size > 1 ? ids : null;
 }
 
-/** Expand a set of entity IDs to include all compounds in the same KEGG pathways */
+/** Expand a set of entity IDs to include all compounds in the same KEGG pathways.
+ *  Only expands through pathways whose members include compound IDs (C-prefixed),
+ *  NOT MetaDAG pathways that only contain reaction IDs — expanding those floods
+ *  the highlight set and kills dim/pulse contrast. */
 function _pathwayCompoundIds(directIds) {
     if (!directIds || !MC.entityRegistry) return directIds;
     const expanded = new Set(directIds);
@@ -5290,9 +5300,17 @@ function _pathwayCompoundIds(directIds) {
         if (!entity) continue;
         const pathways = entity.getRel('in_pathway');
         for (const pwId of pathways) {
-            expanded.add(pwId);
             const pw = MC.entityRegistry.get(pwId);
-            if (pw) for (const mid of pw.getRel('contains')) expanded.add(mid);
+            if (!pw) continue;
+            const members = pw.getRel('contains');
+            // Only expand KEGG-style pathways (members include C-prefixed compounds)
+            let hasCompounds = false;
+            for (const mid of members) {
+                if (mid.startsWith('C')) { hasCompounds = true; break; }
+            }
+            if (!hasCompounds) continue;
+            expanded.add(pwId);
+            for (const mid of members) expanded.add(mid);
         }
     }
     return expanded;
