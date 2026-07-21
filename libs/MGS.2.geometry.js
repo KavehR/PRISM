@@ -3625,7 +3625,7 @@ function __animateAccordionCore(uuid, isOpening, duration = 500, isSelect, hover
                 if (!t) return;
 
                 const baseWidth = (101 * t.scale.x * xScale) + 10;
-                const baseDepth = (101 * t.scale.y * zScale) + 10;
+                const baseDepth = ((MC.data.gridH || 101) * t.scale.y * zScale) + 10;
 
                 h.visible = true;
                 h.userData.targetIdx = idx;
@@ -3690,7 +3690,7 @@ function __animateAccordionCore(uuid, isOpening, duration = 500, isSelect, hover
                 if (!t) return;
 
                 const baseWidth = (101 * t.scale.x * xScale) + 10;
-                const baseDepth = (101 * t.scale.y * zScale) + 10;
+                const baseDepth = ((MC.data.gridH || 101) * t.scale.y * zScale) + 10;
 
                 secondaryHighlight.visible = true;
 
@@ -3780,7 +3780,7 @@ function __animateAccordionCore(uuid, isOpening, duration = 500, isSelect, hover
                             const t = MC.scene.pathwaysTransforms[h.userData.targetIdx];
                             if (t) {
                                 const baseWidth = (101 * t.scale.x * xScale) + 10;
-                                const baseDepth = (101 * t.scale.y * zScale) + 10;
+                                const baseDepth = ((MC.data.gridH || 101) * t.scale.y * zScale) + 10;
                                 startHighlightPulse(h, baseWidth, baseDepth, false);
                             }
                         }
@@ -4816,7 +4816,7 @@ export function updateReactionsScale() {
 
             // Update the base width/depth for the highlight based on current scale
             const baseWidth = (101 * t.scale.x * MC.settings.currentScaleX) + 10;
-            const baseDepth = (101 * t.scale.y * MC.settings.currentScaleZ) + 10;
+            const baseDepth = ((MC.data.gridH || 101) * t.scale.y * MC.settings.currentScaleZ) + 10;
 
             // Update userData for pulse calculations
             highlight.userData.baseWidth = baseWidth;
@@ -4853,7 +4853,7 @@ export function updateReactionsScale() {
 
             // Update the base width/depth for the highlight based on current scale
             const baseWidth = (101 * t.scale.x * MC.settings.currentScaleX) + 10;
-            const baseDepth = (101 * t.scale.y * MC.settings.currentScaleZ) + 10;
+            const baseDepth = ((MC.data.gridH || 101) * t.scale.y * MC.settings.currentScaleZ) + 10;
 
             // Update userData for pulse calculations
             highlight.userData.baseWidth = baseWidth;
