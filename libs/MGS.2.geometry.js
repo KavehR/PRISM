@@ -441,13 +441,12 @@ export function setupScenes() {
     MC.scene.metadagPanel = metadagPanel;
     if (window.APP) window.APP.metadagPanel = metadagPanel;
 
-    // Orbit suppression: clear hover state when orbit starts
+    // Orbit suppression: hide visuals during drag but preserve hover IDs for click
     metadagPanel.onOrbitStart = () => {
         _clearBreathe();
         _tooltip.hide();
         mcInteraction.hideCrossTooltip();
-        MC.hover._hoveredReaction = null;
-        MC.hover._lastRayUuid = null;
+        // Keep _lastRayUuid and _hoveredReaction — click handler needs them
     };
     // Clear LMB hold suppression on orbit end — orbit drag is not an accidental hold
     metadagPanel.onOrbitEnd = () => {
