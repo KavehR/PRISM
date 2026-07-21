@@ -2578,6 +2578,55 @@ function updatePathwayLeaderPositions(activeLeaders, pathwaysTransforms, animate
     }
 }
 
+/**
+ * Per-frame: flip visible pathway leaders to the camera-facing edge of their
+ * pathway plane. Ensures labels never overlap their own plane during orbit.
+ */
+const _lsfc_camLocal = new THREE.Vector3();
+function _updateLeaderSidesForCamera() {
+    const leaders = MC.labels._pathwayLeaders;
+    const labels = MC.labels._pathwayLabels;
+    if (!leaders?.size || !camera) return;
+    const transforms = MC.scene.pathwaysTransforms;
+    if (!transforms?.length) return;
+
+    const xScale = MC.settings.currentScaleX || 1;
+    const yScale = MC.settings.currentScaleY || 1;
+    const zScale = MC.settings.currentScaleZ || 1;
+    const baseW = getPathwayPlaneBaseWidth();
+    let anyChanged = false;
+
+    for (const [idx, leader] of leaders.entries()) {
+        if (!leader.visible) continue;
+        const t = transforms[idx];
+        if (!t) continue;
+
+        const cx = t.pos.x * xScale;
+        // Camera X relative to pathway center → choose the facing edge
+        const camX = camera.position.x;
+        const wantSide = (camX >= cx) ? 'right' : 'left';
+
+        if (leader.userData.side === wantSide) continue;
+
+        // Flip side
+        leader.userData.side = wantSide;
+        leader.center.set(wantSide === 'right' ? 0 : 1, 0.5);
+
+        const halfW = (baseW * t.scale.x * xScale) / 2;
+        const xEdge = (wantSide === 'right') ? (cx + halfW) : (cx - halfW);
+        const y = leader.position.y; // keep current animated Y
+        const z = t.pos.z * zScale;
+        leader.position.set(xEdge, y, z);
+
+        anyChanged = true;
+    }
+
+    // Re-snap labels to the new leader ends
+    if (anyChanged && labels?.size) {
+        attachLabelsToLeaderEnds(labels, leaders, 6);
+    }
+}
+
 /////////////////////////////////////////////////////
 
 function getOrCreatePathwayLabel(pathwayIndex, pathwayName) {
@@ -5383,6 +5432,9 @@ export function renderCube() {
 
 
     orbitControls.update();
+
+    // Per-frame: flip pathway leaders to the camera-facing edge
+    _updateLeaderSidesForCamera();
 
     // Use composer for all rendering (including pathways)
     if (composer) {
