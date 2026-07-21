@@ -2106,7 +2106,7 @@ function updateReactionLabelPositions(highlightedRxSet, animatedYs, xScale, zSca
 
         // Compute the SAME hue you use for cubes/lines (previously: const hue = x * 3)
         const hue = x * (3 / xScale);                  // keep identical to your cube/line logic
-        const labelColor = `hsl(${hue}, 100%, 50%)`;
+        const labelColor = `hsl(${hue}, 80%, 70%)`;    // pastelized for readability on dark bg
 
         // Create/update the label with the computed color
         const label = getOrCreateReactionLabel(reactionId, reactionId, labelColor);
