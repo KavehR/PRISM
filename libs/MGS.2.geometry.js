@@ -2625,6 +2625,71 @@ function _updateLeaderSidesForCamera() {
     if (anyChanged && labels?.size) {
         attachLabelsToLeaderEnds(labels, leaders, 6);
     }
+
+    // Resolve overlaps between ALL visible labels (pathway + reaction)
+    _resolveOverlappingLabels();
+}
+
+/**
+ * Per-frame: push pathway label leaders wider so no label overlaps another.
+ * Reaction labels are immovable obstacles; pathway labels adjust outward.
+ */
+function _resolveOverlappingLabels() {
+    const leaders = MC.labels._pathwayLeaders;
+    const labels = MC.labels._pathwayLabels;
+    if (!leaders?.size || !labels?.size) return;
+
+    const margin = 4, gapPx = 6;
+
+    // 1. Collect reaction label rects as immovable obstacles
+    const obstacles = [];
+    if (MC.labels._reactionLabels) {
+        for (const [, rl] of MC.labels._reactionLabels) {
+            if (!rl.visible || !rl.element) continue;
+            obstacles.push(rl.element.getBoundingClientRect());
+        }
+    }
+
+    // 2. Collect visible pathway labels sorted by screen Y
+    const items = [];
+    for (const [idx, label] of labels) {
+        if (!label.visible || !label.element) continue;
+        const leader = leaders.get(idx);
+        if (!leader?.visible || !leader?.element) continue;
+        items.push({ label, leader });
+    }
+    if (!items.length) return;
+    items.sort((a, b) =>
+        a.label.element.getBoundingClientRect().top -
+        b.label.element.getBoundingClientRect().top);
+
+    // 3. Greedy: extend leader width to clear obstacles + earlier pathway labels
+    const placed = [...obstacles];
+    for (const { label, leader } of items) {
+        const side = leader.userData?.side || 'right';
+        let w = parseFloat(leader.element.style.width) || 50;
+        let rect = label.element.getBoundingClientRect();
+
+        for (let tries = 0; tries < 4; tries++) {
+            let maxPush = 0;
+            for (const pr of placed) {
+                if (rect.bottom + margin <= pr.top || rect.top >= pr.bottom + margin) continue;
+                if (rect.right + margin <= pr.left || rect.left >= pr.right + margin) continue;
+                const push = side === 'right'
+                    ? pr.right + margin - rect.left
+                    : rect.right - (pr.left - margin);
+                if (push > maxPush) maxPush = push;
+            }
+            if (maxPush <= 0) break;
+            w += maxPush;
+            if (w > 400) break;
+            leader.element.style.width = w + 'px';
+            label.element.style.marginLeft =
+                (side === 'right' ? (w + gapPx) : (-w - gapPx)) + 'px';
+            rect = label.element.getBoundingClientRect();
+        }
+        placed.push(rect);
+    }
 }
 
 /////////////////////////////////////////////////////
