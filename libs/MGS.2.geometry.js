@@ -5240,6 +5240,17 @@ function _ensureSceneRegistered() {
 }
 
 // Thin wrappers so render loop call sites stay unchanged
+// ── MegaGraph neighborhood trigger (debounced from MetaDAG hover) ────────────
+let _neighborhoodTimer = null;
+function _triggerNeighborhood(cleanRNumber) {
+    clearTimeout(_neighborhoodTimer);
+    _neighborhoodTimer = setTimeout(() => {
+        if (MC._renderMegaGraphNeighborhood) {
+            MC._renderMegaGraphNeighborhood(cleanRNumber);
+        }
+    }, 300);
+}
+
 function _clearBreathe() {
     mcInteraction.clearBreathe();
     MC.hover._hoveredReaction = null;
@@ -5494,6 +5505,12 @@ export function renderCube() {
                         );
                     } else {
                         mcInteraction.hideCrossTooltip();
+                    }
+
+                    // MegaGraph: render focused neighborhood in SON panel
+                    if (MC.megaGraph) {
+                        const rxM = entityId.match(/^(R\d{5})/);
+                        if (rxM) _triggerNeighborhood(rxM[1]);
                     }
                 }
 

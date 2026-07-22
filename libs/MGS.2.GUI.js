@@ -10,6 +10,8 @@ import { KEGGRenderer } from './kegg/KEGGRenderer.js';
 import { NetworkRenderer } from './kegg/NetworkRenderer.js';
 import { StringLoader, STRING_COLORS } from './kegg/StringLoader.js';
 import { ReactomeLoader, REACTOME_COLORS } from './kegg/ReactomeLoader.js';
+import { MegaGraph } from './kegg/MegaGraph.js';
+import { MegaGraphBuilder } from './kegg/MegaGraphBuilder.js';
 import { entityRegistry } from './mc-entity-registry.js';
 import { mcInteraction } from './mc-interaction.js';
 import { RenderPanel, RenderPanelManager } from './mc-render-panel.js';
@@ -22,6 +24,18 @@ MC.entityRegistry = entityRegistry; // expose on MC for cross-module access
 if (MC.data.reactionsDescription) {
     entityRegistry.populateFromReactionCatalog(MC.data.reactionsDescription);
 }
+
+// Load pre-built mega-graph at startup (silently fail if not found)
+(async () => {
+    try {
+        const mg = new MegaGraph();
+        await mg.loadFromURL('/prism/data/kegg_mega_graph.json');
+        MC.megaGraph = mg;
+        console.info(`[MegaGraph] Loaded: ${mg.reactionCount} reactions, ${mg.compoundCount} compounds`);
+    } catch {
+        MC.megaGraph = null;
+    }
+})();
 //----------------------------------------------------------------------------------------- GUI functions
 export let fileGUIParameters, settingsGUIParameters;
 let settingsGUI;
@@ -1918,6 +1932,37 @@ function _onKeggPanelClick() {
     mcInteraction.lockCrossView();
 }
 
+// ── Progress gauge — reusable RDS-adapter-shaped overlay ─────────────────────
+function _createProgressGauge(container) {
+    const wrap = document.createElement('div');
+    Object.assign(wrap.style, {
+        position: 'absolute', bottom: '8px', left: '8px', right: '8px',
+        background: 'rgba(0,0,0,0.75)', borderRadius: '4px', padding: '8px 10px',
+        zIndex: '100', pointerEvents: 'none'
+    });
+    const label = document.createElement('div');
+    Object.assign(label.style, { color: '#bbb', fontSize: '11px', marginBottom: '4px' });
+    const track = document.createElement('div');
+    Object.assign(track.style, {
+        height: '3px', background: '#333', borderRadius: '2px', overflow: 'hidden'
+    });
+    const fill = document.createElement('div');
+    Object.assign(fill.style, {
+        height: '100%', background: '#4488ff', width: '0%', borderRadius: '2px',
+        transition: 'width 0.15s linear'
+    });
+    track.appendChild(fill);
+    wrap.append(label, track);
+    container.appendChild(wrap);
+    return {
+        set(text, fraction) {
+            label.textContent = text;
+            fill.style.width = `${Math.min(100, fraction * 100).toFixed(1)}%`;
+        },
+        remove() { wrap.remove(); }
+    };
+}
+
 // ── KEGG/SON RenderPanel — lazy-created, reused across loads ──────────────────
 let _keggPanel = null;
 
@@ -2077,11 +2122,18 @@ function _tickKeggRaycast(panel) {
 export function getKeggPanel() { return _keggPanel; }
 
 async function _loadKEGGExample(mapId, label) {
+    let gauge = null;
     try {
         console.info('[Examples] Loading KEGG:', label);
 
+        // Create/reuse panel first so gauge is visible during fetch
+        const keggPanel = await _ensureKeggPanel();
+        gauge = _createProgressGauge(keggPanel._contentEl);
+        gauge.set(`Loading ${label}...`, 0);
+
         const loader = new KEGGLoader(mapId);
         const graph = await loader.load();
+        gauge.remove(); gauge = null;
 
         if (!graph || !graph.nodes.size) {
             console.warn('[KEGGExample] No data loaded');
@@ -2095,9 +2147,6 @@ async function _loadKEGGExample(mapId, label) {
 
         // Dispose previous KEGG scene
         if (MC.scene.keggRenderer) MC.scene.keggRenderer.dispose();
-
-        // Create/reuse KEGG RenderPanel
-        const keggPanel = await _ensureKeggPanel();
 
         const keggRenderer = new KEGGRenderer();
         MC.scene.keggRenderer = keggRenderer;
@@ -2124,6 +2173,8 @@ async function _loadKEGGExample(mapId, label) {
         console.info('[KEGGExample] Scene built successfully');
     } catch (err) {
         console.error('[KEGGExample] Load failed:', err);
+    } finally {
+        gauge?.remove();
     }
 }
 
@@ -2181,6 +2232,133 @@ async function _loadNetworkExample(source, params, label) {
         console.error(`[Network] ${source} load failed:`, err);
     }
 }
+
+// ── MegaGraph — build / save / load / neighborhood render ────────────────────
+
+let _megaGraphBuilder = null;
+
+async function _buildMegaGraph() {
+    if (_megaGraphBuilder?.building) return;
+    const panel = await _ensureKeggPanel();
+    const gauge = _createProgressGauge(panel._contentEl);
+    gauge.set('Starting Mega-Graph build...', 0);
+
+    _megaGraphBuilder = new MegaGraphBuilder();
+    _megaGraphBuilder.onProgress = (done, total, mapId) => {
+        gauge.set(`Fetching ${mapId} (${done}/${total})`, done / total);
+    };
+
+    try {
+        const mg = await _megaGraphBuilder.build();
+        MC.megaGraph = mg;
+        gauge.set(`Done: ${mg.reactionCount} reactions, ${mg.compoundCount} compounds`, 1);
+        setTimeout(() => gauge.remove(), 3000);
+    } catch (e) {
+        gauge.set(`Build failed: ${e.message}`, 0);
+        setTimeout(() => gauge.remove(), 5000);
+        console.error('[MegaGraph] Build failed:', e);
+    } finally {
+        _megaGraphBuilder = null;
+    }
+}
+
+function _saveMegaGraph() {
+    if (!MC.megaGraph?.loaded) {
+        console.warn('[MegaGraph] No mega-graph loaded to save');
+        return;
+    }
+    MC.megaGraph.saveToFile();
+}
+
+function _loadMegaGraphFromFile() {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = '.json';
+    input.addEventListener('change', async () => {
+        const file = input.files?.[0];
+        if (!file) return;
+        try {
+            const text = await file.text();
+            const data = JSON.parse(text);
+            const mg = new MegaGraph();
+            mg.loadFromObject(data);
+            MC.megaGraph = mg;
+            console.info(`[MegaGraph] Loaded from file: ${mg.reactionCount} reactions, ${mg.compoundCount} compounds`);
+        } catch (e) {
+            console.error('[MegaGraph] Load failed:', e);
+        }
+    });
+    input.click();
+}
+
+// ── MegaGraph neighborhood rendering (triggered from MetaDAG hover) ──────────
+
+let _lastNeighborhoodRx = null;
+
+MC._renderMegaGraphNeighborhood = async function(cleanRNumber) {
+    if (cleanRNumber === _lastNeighborhoodRx) return;
+    _lastNeighborhoodRx = cleanRNumber;
+
+    const mg = MC.megaGraph;
+    if (!mg?.hasReaction(cleanRNumber)) return;
+
+    const sub = mg.getNeighborhood(cleanRNumber, 2);
+    if (!sub) return;
+
+    const keggPanel = await _ensureKeggPanel();
+
+    // Dispose previous
+    if (MC.scene.keggRenderer) MC.scene.keggRenderer.dispose();
+
+    // Convert neighborhood to graph format for NetworkRenderer
+    const nodes = new Map();
+    let i = 0;
+    const total = sub.compounds.size + sub.reactions.size;
+    // Place center reaction at origin, rest in a circle
+    for (const [id, data] of sub.reactions) {
+        const isCenter = id === cleanRNumber;
+        const angle = (i / total) * Math.PI * 2;
+        const r = isCenter ? 0 : 60;
+        nodes.set(id, {
+            id, name: data.name || id,
+            x: Math.cos(angle) * r, y: Math.sin(angle) * r, z: 0,
+            category: 'Reaction'
+        });
+        i++;
+    }
+    for (const [id, data] of sub.compounds) {
+        const angle = (i / total) * Math.PI * 2;
+        nodes.set(id, {
+            id, name: data.name || id,
+            x: Math.cos(angle) * 100, y: Math.sin(angle) * 100, z: 0
+        });
+        i++;
+    }
+
+    const graph = { nodes, edges: sub.edges, mapId: 'mega-neighborhood' };
+
+    const netRenderer = new NetworkRenderer();
+    MC.scene.keggRenderer = netRenderer;
+    if (window.APP) window.APP.keggRenderer = netRenderer;
+
+    const center = netRenderer.build(graph, keggPanel.scene);
+    MC.scene.keggCubes = netRenderer.cubesGroup;
+    MC.scene.keggPipes = netRenderer.pipesGroup;
+
+    if (center) {
+        keggPanel.orbitControls.target.copy(center);
+        keggPanel.camera.position.set(
+            center.x - 40, center.y + 30, center.z + 40);
+        keggPanel.orbitControls.update();
+    }
+
+    // Update panel title
+    const titleSpan = keggPanel.headerElement?.querySelector('span');
+    if (titleSpan) {
+        const desc = MC.data.reactionsDescription?.[cleanRNumber] || '';
+        titleSpan.textContent = `Neighborhood: ${cleanRNumber}${desc ? ' — ' + desc : ''}`;
+    }
+};
 
 // ── Sample Overlay — cross-reference MetaDAG ↔ KEGG ─────────────────────────
 const OVERLAY_PALETTE = [
@@ -2302,6 +2480,10 @@ const MC_MENUS = {
             { id: 'mc-outliner', label: 'Outliner', action: 'mc:window:outliner' },
             { id: 'mc-controls', label: 'Visualization controls', action: 'mc:window:controls' },
             { id: 'mc-analysis', label: 'Data analysis', action: 'mc:window:analysis' },
+            { type: 'separator' },
+            { id: 'mc-megagraph-update', label: 'Update Mega-Graph...', action: 'mc:megagraph:update' },
+            { id: 'mc-megagraph-save', label: 'Save Mega-Graph', action: 'mc:megagraph:save' },
+            { id: 'mc-megagraph-load', label: 'Load Mega-Graph...', action: 'mc:megagraph:load' },
         ]
     }
 };
@@ -2324,6 +2506,9 @@ export function createMenuBar() {
         'mc:window:outliner':    () => window.APP?.outlinerPanel?.toggle(),
         'mc:window:controls':    () => window.APP?.controlPanel?.toggle(),
         'mc:window:analysis':    () => window.APP?.analysisPanel?.toggle(),
+        'mc:megagraph:update':   () => _buildMegaGraph(),
+        'mc:megagraph:save':     () => _saveMegaGraph(),
+        'mc:megagraph:load':     () => _loadMegaGraphFromFile(),
     };
 
     menuBar.on('action', ({ action, item }) => {
