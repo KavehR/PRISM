@@ -114,19 +114,82 @@ export class MegaGraphBuilder {
 
     // ── Internal ──────────────────────────────────────────────────────────
 
-    /** Fetch a single KEGG pathway conf and parse it (reuses KEGGLoader's parser).
-     *  Uses localStorage cache via KEGGLoader for already-fetched maps. */
+    /** Fetch a single KEGG pathway conf and parse it.
+     *  Uses KEGGLoader for the base graph, then supplements with
+     *  rect-based reaction edges (individual pathway maps use rects
+     *  for enzyme boxes instead of lines for reaction edges). */
     async _fetchAndParse(mapId) {
         try {
             const loader = new KEGGLoader(mapId);
             const graph = await loader.load();
             if (!graph || !graph.nodes.size) return null;
+
+            // Supplement: extract reactions from rect entries
+            // (KEGGLoader only parses line entries for edges)
+            const confKey = `kegg_cache_${mapId}`;
+            const cached = localStorage.getItem(confKey);
+            if (cached) {
+                try {
+                    const raw = JSON.parse(cached);
+                    // KEGGLoader stores the raw conf in _nodeEntries etc. but not the text.
+                    // Re-fetch to get raw text for rect parsing.
+                } catch { /* ignore */ }
+            }
+            // Re-fetch conf text for rect parsing (cheap: usually cached by browser)
+            const resp = await fetch(`/prism/api/cors-proxy.php/rest.kegg.jp/get/${mapId}/conf`);
+            if (resp.ok) {
+                const text = await resp.text();
+                _extractRectEdges(text, graph);
+            }
+
             return graph;
         } catch (e) {
             console.warn(`[MegaGraphBuilder] ${mapId} failed:`, e.message);
             return null;
         }
     }
+}
+
+/** Extract reaction edges from rect entries in individual pathway maps.
+ *  Rects contain enzyme/reaction boxes with R-numbers in the URL.
+ *  Finds 2 nearest compound nodes to each rect center. */
+function _extractRectEdges(text, graph) {
+    const nodeArr = [...graph.nodes.values()];
+    if (!nodeArr.length) return;
+
+    for (const raw of text.split('\n')) {
+        if (!raw.startsWith('rect ')) continue;
+        const rxMatches = [...raw.matchAll(/R\d{5}/g)].map(m => m[0]);
+        if (!rxMatches.length) continue;
+
+        const rectMatch = raw.match(/^rect\s+\((\d+),(\d+)\)\s+\((\d+),(\d+)\)/);
+        if (!rectMatch) continue;
+        const cx = (+rectMatch[1] + +rectMatch[3]) / 2;
+        const cy = (+rectMatch[2] + +rectMatch[4]) / 2;
+
+        const n1 = _nearestNode(nodeArr, cx, cy, 200);
+        if (!n1) continue;
+        const filtered = nodeArr.filter(n => n.id !== n1.id);
+        const n2 = _nearestNode(filtered, cx, cy, 200);
+        if (!n2) continue;
+
+        const parts = raw.split('\t');
+        const name = parts.length >= 3 ? parts[2].trim() : (rxMatches[0] || null);
+
+        for (const rid of rxMatches) {
+            graph.edges.push({ reactionId: rid, from: n1.id, to: n2.id, name });
+        }
+    }
+}
+
+function _nearestNode(nodes, x, y, maxDist) {
+    let best = null, bestD = maxDist * maxDist;
+    for (const n of nodes) {
+        const dx = n.x - x, dy = n.y - y;
+        const d = dx * dx + dy * dy;
+        if (d < bestD) { bestD = d; best = n; }
+    }
+    return best;
 }
 
 function _sleep(ms) {
