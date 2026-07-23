@@ -135,13 +135,13 @@ export class MegaGraph {
                 }
             }
 
-            // From compounds → reactions (only on intermediate hops, not the last)
+            // From compounds → reactions via reverse index (O(degree) per compound)
             if (hop < hops - 1) {
                 for (const cId of visitedC) {
-                    // Find all reactions that use this compound
-                    for (const [rId, rx] of Object.entries(this.reactions)) {
-                        if (visitedR.has(rId)) continue;
-                        if (rx.substrates.includes(cId) || rx.products.includes(cId)) {
+                    const linked = this._cToR?.[cId];
+                    if (!linked) continue;
+                    for (const rId of linked) {
+                        if (!visitedR.has(rId)) {
                             visitedR.add(rId);
                             nextFrontier.push(rId);
                         }
@@ -241,5 +241,21 @@ export class MegaGraph {
         this.compounds = data.compounds || {};
         this.reactions = data.reactions || {};
         this._loaded = true;
+        this._buildReverseIndex();
+    }
+
+    /** Build compound→reactions reverse index for O(degree) neighborhood lookups. */
+    _buildReverseIndex() {
+        const cToR = this._cToR = {};
+        if (!this.reactions) return;
+        for (const [rId, rx] of Object.entries(this.reactions)) {
+            for (const cId of rx.substrates) {
+                (cToR[cId] || (cToR[cId] = [])).push(rId);
+            }
+            for (const cId of rx.products) {
+                if (!cToR[cId]) cToR[cId] = [rId];
+                else if (!cToR[cId].includes(rId)) cToR[cId].push(rId);
+            }
+        }
     }
 }

@@ -2298,25 +2298,10 @@ function _loadMegaGraphFromFile() {
 // ── MegaGraph neighborhood rendering (triggered from MetaDAG hover) ──────────
 
 let _lastNeighborhoodRx = null;
+const _neighborhoodCache = new Map(); // rNumber → positioned graph
 
-MC._renderMegaGraphNeighborhood = async function(cleanRNumber) {
-    if (cleanRNumber === _lastNeighborhoodRx) return;
-    _lastNeighborhoodRx = cleanRNumber;
-
-    const mg = MC.megaGraph;
-    if (!mg?.hasReaction(cleanRNumber)) return;
-
-    const sub = mg.getNeighborhood(cleanRNumber, 2);
-    if (!sub) return;
-
-    const keggPanel = await _ensureKeggPanel();
-
-    // Dispose previous
-    if (MC.scene.keggRenderer) MC.scene.keggRenderer.dispose();
-
-    // ── Build stratified 3D layout (same visual language as KEGG overview map) ──
-
-    // Collect all nodes and derive their metabolic category from mega-graph pathways
+/** Build category-stratified node layout from a MegaGraph neighborhood. */
+function _buildStratifiedLayout(sub, mg) {
     const entries = [];
     for (const [id, data] of sub.reactions) {
         entries.push({ id, name: data.name || id, category: mg.getCategoryFor(id) });
@@ -2325,7 +2310,6 @@ MC._renderMegaGraphNeighborhood = async function(cleanRNumber) {
         entries.push({ id, name: data.name || id, category: mg.getCategoryFor(id) });
     }
 
-    // Group by category for vertical stratification
     const catGroups = new Map();
     for (const e of entries) {
         const cat = e.category || 'Uncategorized';
@@ -2333,17 +2317,13 @@ MC._renderMegaGraphNeighborhood = async function(cleanRNumber) {
         catGroups.get(cat).push(e);
     }
 
-    // Assign positions: z = category index (becomes scene Y via _norm),
-    // x/y = spread within stratum (becomes scene Z/X via _norm)
     const nodes = new Map();
     const catList = [...catGroups.keys()];
     const CAT_SPACING = 40;
-
     for (let ci = 0; ci < catList.length; ci++) {
         const group = catGroups.get(catList[ci]);
         const z = ci * CAT_SPACING;
         const r = Math.max(20, group.length * 4);
-
         for (let ni = 0; ni < group.length; ni++) {
             const e = group[ni];
             const angle = (ni / group.length) * Math.PI * 2;
@@ -2356,15 +2336,34 @@ MC._renderMegaGraphNeighborhood = async function(cleanRNumber) {
             });
         }
     }
+    return { nodes, edges: sub.edges, mapId: 'mega-neighborhood' };
+}
 
-    const graph = { nodes, edges: sub.edges, mapId: 'mega-neighborhood' };
+MC._renderMegaGraphNeighborhood = async function(cleanRNumber) {
+    if (cleanRNumber === _lastNeighborhoodRx) return;
+    _lastNeighborhoodRx = cleanRNumber;
 
-    // KEGGRenderer carries official KEGG metabolic category colors
+    const mg = MC.megaGraph;
+    if (!mg?.hasReaction(cleanRNumber)) return;
+
+    // Lazy cache: compute once, reuse on re-hover
+    let graph = _neighborhoodCache.get(cleanRNumber);
+    if (!graph) {
+        const sub = mg.getNeighborhood(cleanRNumber, 2);
+        if (!sub) return;
+        graph = _buildStratifiedLayout(sub, mg);
+        _neighborhoodCache.set(cleanRNumber, graph);
+    }
+
+    const keggPanel = await _ensureKeggPanel();
+    if (MC.scene.keggRenderer) MC.scene.keggRenderer.dispose();
+
     const netRenderer = new KEGGRenderer();
     MC.scene.keggRenderer = netRenderer;
     if (window.APP) window.APP.keggRenderer = netRenderer;
 
-    const center = netRenderer.build(graph, keggPanel.scene);
+    // skipLayout: stratified circular positions are already meaningful
+    const center = netRenderer.build(graph, keggPanel.scene, { skipLayout: true });
     MC.scene.keggCubes = netRenderer.cubesGroup;
     MC.scene.keggPipes = netRenderer.pipesGroup;
 
@@ -2378,7 +2377,6 @@ MC._renderMegaGraphNeighborhood = async function(cleanRNumber) {
         keggPanel.orbitControls.update();
     }
 
-    // Update panel title
     const titleSpan = keggPanel.headerElement?.querySelector('span');
     if (titleSpan) {
         const desc = MC.data.reactionsDescription?.[cleanRNumber] || '';

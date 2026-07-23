@@ -29,7 +29,7 @@ export class NetworkRenderer {
         this.cyclesGroup = null;
     }
 
-    build(graph, scene) {
+    build(graph, scene, { skipLayout = false } = {}) {
         this.dispose();
         const { nodes, edges } = graph;
         if (!nodes.size) return null;
@@ -54,7 +54,9 @@ export class NetworkRenderer {
             posMap.set(n.id, { sx: py, sy: pz, sz: px });
         }
 
-        _springLayout(nodeArr, edges, posMap, this.constructor.name);
+        if (!skipLayout) {
+            _springLayout(nodeArr, edges, posMap, this.constructor.name);
+        }
 
         // ── Node cubes ──────────────────────────────────────────────────
         this.cubesGroup = new THREE.Group();

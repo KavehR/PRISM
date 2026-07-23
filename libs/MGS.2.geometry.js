@@ -5248,7 +5248,7 @@ function _triggerNeighborhood(cleanRNumber) {
         if (MC._renderMegaGraphNeighborhood) {
             MC._renderMegaGraphNeighborhood(cleanRNumber);
         }
-    }, 300);
+    }, 80);
 }
 
 function _clearBreathe() {
