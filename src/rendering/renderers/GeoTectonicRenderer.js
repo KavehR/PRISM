@@ -742,6 +742,9 @@ export class GeoTectonicRenderer {
         const sz = this._meshScale.z / latRange;
         this.groupPlanar.scale.set(sx, 1, sz);
         this.groupPlanar.position.set(-(vp.lonMin + lonRange / 2) * sx, 0, (vp.latMax - latRange / 2) * sz);
+        // Force matrixWorld recalc so raycasting uses the new transform
+        // immediately, not after the next renderer.render() frame.
+        this.groupPlanar.updateMatrixWorld(true);
     }
 
     /**

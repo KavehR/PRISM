@@ -2871,22 +2871,10 @@
         // Corner labels + coastline/DEM scale are cheap (transform only).
         // IHO + TS position updates are debounced to avoid 60×/sec overhead.
         let _ihoSyncTimer = null;
-        const _gtrScaleVec = new THREE.Vector3();
         viewportManager.onViewportChanged = () => {
             updateCornerLabels();
-            updateCoastlines();
+            updateCoastlines(); // also syncs GeoTectonic via LayerSync
             updateDEMTrackingPosition();
-            // Sync GeoTectonic features to new viewport bounds
-            if (geoTectonicRenderer._viewport) {
-                const { scaleX, scaleZ, lonRange, latRange } = viewportManager.getSubRectDims();
-                const center = viewportManager.getStableGeoCenter();
-                _gtrScaleVec.set(scaleX, 1, scaleZ);
-                geoTectonicRenderer.setViewport(
-                    center.lon - lonRange / 2, center.lon + lonRange / 2,
-                    center.lat - latRange / 2, center.lat + latRange / 2,
-                    _gtrScaleVec,
-                );
-            }
             // Debounce heavier IHO/TS position updates (don't need 60fps)
             clearTimeout(_ihoSyncTimer);
             _ihoSyncTimer = setTimeout(() => {
