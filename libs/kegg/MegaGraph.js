@@ -17,6 +17,7 @@ export class MegaGraph {
     constructor() {
         this.compounds = null; // { cId: { name, pathways } }
         this.reactions = null; // { rId: { name, substrates, products, pathways } }
+        this.pathwayCategories = null; // { mapId: categoryName } from BRITE br08901
         this.version = 0;
         this.builtAt = 0;
         this.mapCount = 0;
@@ -187,6 +188,48 @@ export class MegaGraph {
      */
     hasReaction(rNumber) {
         return this._loaded && !!this.reactions[rNumber];
+    }
+
+    /**
+     * Fetch BRITE hierarchy (br08901) and build mapId → category mapping.
+     * Enables getCategoryFor() lookups for stratified neighborhood rendering.
+     */
+    async loadBriteCategories() {
+        try {
+            const resp = await fetch('/prism/api/cors-proxy.php/rest.kegg.jp/get/br:br08901');
+            if (!resp.ok) return;
+            const text = await resp.text();
+            this.pathwayCategories = {};
+            let category = null;
+            for (const line of text.split('\n')) {
+                if (line.startsWith('B  ')) {
+                    category = line.substring(3).trim();
+                } else if (line.startsWith('C    ') && category) {
+                    const m = line.match(/C\s+(\d{5})/);
+                    if (m) this.pathwayCategories['map' + m[1]] = category;
+                }
+            }
+        } catch (e) {
+            console.warn('[MegaGraph] BRITE fetch failed:', e.message);
+        }
+    }
+
+    /**
+     * Get the metabolic category for a compound or reaction ID.
+     * Looks up the entity's pathway memberships, returns the first
+     * pathway's category from BRITE.
+     * @param {string} id - C-number or R-number
+     * @returns {string|null}
+     */
+    getCategoryFor(id) {
+        if (!this.pathwayCategories) return null;
+        const entry = this.compounds?.[id] || this.reactions?.[id];
+        if (!entry?.pathways?.length) return null;
+        for (const mapId of entry.pathways) {
+            const cat = this.pathwayCategories[mapId];
+            if (cat) return cat;
+        }
+        return null;
     }
 
     // ── Internal ──────────────────────────────────────────────────────────

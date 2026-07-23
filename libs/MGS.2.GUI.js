@@ -30,8 +30,10 @@ if (MC.data.reactionsDescription) {
     try {
         const mg = new MegaGraph();
         await mg.loadFromURL('/prism/data/kegg_mega_graph.json');
+        await mg.loadBriteCategories();
         MC.megaGraph = mg;
-        console.info(`[MegaGraph] Loaded: ${mg.reactionCount} reactions, ${mg.compoundCount} compounds`);
+        console.info(`[MegaGraph] Loaded: ${mg.reactionCount} reactions, ${mg.compoundCount} compounds` +
+            (mg.pathwayCategories ? `, ${Object.keys(mg.pathwayCategories).length} pathway→category mappings` : ''));
     } catch {
         MC.megaGraph = null;
     }
@@ -2250,6 +2252,7 @@ async function _buildMegaGraph() {
 
     try {
         const mg = await _megaGraphBuilder.build();
+        await mg.loadBriteCategories();
         MC.megaGraph = mg;
         gauge.set(`Done: ${mg.reactionCount} reactions, ${mg.compoundCount} compounds`, 1);
         setTimeout(() => gauge.remove(), 3000);
@@ -2282,6 +2285,7 @@ function _loadMegaGraphFromFile() {
             const data = JSON.parse(text);
             const mg = new MegaGraph();
             mg.loadFromObject(data);
+            await mg.loadBriteCategories();
             MC.megaGraph = mg;
             console.info(`[MegaGraph] Loaded from file: ${mg.reactionCount} reactions, ${mg.compoundCount} compounds`);
         } catch (e) {
@@ -2310,40 +2314,62 @@ MC._renderMegaGraphNeighborhood = async function(cleanRNumber) {
     // Dispose previous
     if (MC.scene.keggRenderer) MC.scene.keggRenderer.dispose();
 
-    // Convert neighborhood to graph format for NetworkRenderer
-    const nodes = new Map();
-    let i = 0;
-    const total = sub.compounds.size + sub.reactions.size;
-    // Place center reaction at origin, rest in a circle
+    // ── Build stratified 3D layout (same visual language as KEGG overview map) ──
+
+    // Collect all nodes and derive their metabolic category from mega-graph pathways
+    const entries = [];
     for (const [id, data] of sub.reactions) {
-        const isCenter = id === cleanRNumber;
-        const angle = (i / total) * Math.PI * 2;
-        const r = isCenter ? 0 : 60;
-        nodes.set(id, {
-            id, name: data.name || id,
-            x: Math.cos(angle) * r, y: Math.sin(angle) * r, z: 0,
-            category: 'Reaction'
-        });
-        i++;
+        entries.push({ id, name: data.name || id, category: mg.getCategoryFor(id) });
     }
     for (const [id, data] of sub.compounds) {
-        const angle = (i / total) * Math.PI * 2;
-        nodes.set(id, {
-            id, name: data.name || id,
-            x: Math.cos(angle) * 100, y: Math.sin(angle) * 100, z: 0
-        });
-        i++;
+        entries.push({ id, name: data.name || id, category: mg.getCategoryFor(id) });
+    }
+
+    // Group by category for vertical stratification
+    const catGroups = new Map();
+    for (const e of entries) {
+        const cat = e.category || 'Uncategorized';
+        if (!catGroups.has(cat)) catGroups.set(cat, []);
+        catGroups.get(cat).push(e);
+    }
+
+    // Assign positions: z = category index (becomes scene Y via _norm),
+    // x/y = spread within stratum (becomes scene Z/X via _norm)
+    const nodes = new Map();
+    const catList = [...catGroups.keys()];
+    const CAT_SPACING = 40;
+
+    for (let ci = 0; ci < catList.length; ci++) {
+        const group = catGroups.get(catList[ci]);
+        const z = ci * CAT_SPACING;
+        const r = Math.max(20, group.length * 4);
+
+        for (let ni = 0; ni < group.length; ni++) {
+            const e = group[ni];
+            const angle = (ni / group.length) * Math.PI * 2;
+            nodes.set(e.id, {
+                id: e.id, name: e.name,
+                x: Math.cos(angle) * r,
+                y: Math.sin(angle) * r,
+                z,
+                category: e.category || 'Uncategorized'
+            });
+        }
     }
 
     const graph = { nodes, edges: sub.edges, mapId: 'mega-neighborhood' };
 
-    const netRenderer = new NetworkRenderer();
+    // KEGGRenderer carries official KEGG metabolic category colors
+    const netRenderer = new KEGGRenderer();
     MC.scene.keggRenderer = netRenderer;
     if (window.APP) window.APP.keggRenderer = netRenderer;
 
     const center = netRenderer.build(graph, keggPanel.scene);
     MC.scene.keggCubes = netRenderer.cubesGroup;
     MC.scene.keggPipes = netRenderer.pipesGroup;
+
+    // Center reaction: 3× scale pulse + rainbow color cycle
+    _setupCenterPulse(netRenderer, cleanRNumber);
 
     if (center) {
         keggPanel.orbitControls.target.copy(center);
@@ -2359,6 +2385,51 @@ MC._renderMegaGraphNeighborhood = async function(cleanRNumber) {
         titleSpan.textContent = `Neighborhood: ${cleanRNumber}${desc ? ' — ' + desc : ''}`;
     }
 };
+
+// ── Center reaction pulse (3× scale + rainbow) ──────────────────────────────
+
+let _centerPulse = null;             // { mesh, idx, pos }
+const _cpDummy = new THREE.Object3D();
+const _cpColor = new THREE.Color();
+
+function _setupCenterPulse(renderer, centerId) {
+    _centerPulse = null;
+    const im = renderer.cubesGroup?.children?.[0];
+    if (!im?.isInstancedMesh) return;
+    const ids = im.userData.compoundIds || im.userData.rxIdList;
+    if (!ids) return;
+    const idx = ids.indexOf(centerId);
+    if (idx < 0) return;
+
+    // Read the instance's position from its matrix
+    const m = new THREE.Matrix4();
+    im.getMatrixAt(idx, m);
+    const pos = new THREE.Vector3();
+    pos.setFromMatrixPosition(m);
+
+    _centerPulse = { mesh: im, idx, pos };
+
+    RenderPanelManager.setTickCallback(_tickCenterPulse);
+}
+
+function _tickCenterPulse(timeSec) {
+    if (!_centerPulse) return;
+    const { mesh, idx, pos } = _centerPulse;
+    if (!mesh.parent) { _centerPulse = null; return; } // disposed
+
+    // Scale: oscillate 1×→3× at ~0.8 Hz
+    const s = 2 + Math.sin(timeSec * Math.PI * 1.6);
+    _cpDummy.position.copy(pos);
+    _cpDummy.scale.setScalar(s);
+    _cpDummy.updateMatrix();
+    mesh.setMatrixAt(idx, _cpDummy.matrix);
+    mesh.instanceMatrix.needsUpdate = true;
+
+    // Rainbow: full hue cycle every 2 seconds
+    _cpColor.setHSL((timeSec * 0.5) % 1.0, 1.0, 0.55);
+    mesh.setColorAt(idx, _cpColor);
+    mesh.instanceColor.needsUpdate = true;
+}
 
 // ── Sample Overlay — cross-reference MetaDAG ↔ KEGG ─────────────────────────
 const OVERLAY_PALETTE = [
