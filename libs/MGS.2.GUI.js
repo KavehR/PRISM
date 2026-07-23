@@ -2370,12 +2370,8 @@ MC._renderMegaGraphNeighborhood = async function(cleanRNumber) {
     // Center reaction: 3× scale pulse + rainbow color cycle
     _setupCenterPulse(netRenderer, cleanRNumber);
 
-    if (center) {
-        keggPanel.orbitControls.target.copy(center);
-        keggPanel.camera.position.set(
-            center.x - 40, center.y + 30, center.z + 40);
-        keggPanel.orbitControls.update();
-    }
+    // Auto-frame: fit entire cycle in viewport (free zoom resumes after)
+    _frameCycleInView(netRenderer, keggPanel);
 
     const titleSpan = keggPanel.headerElement?.querySelector('span');
     if (titleSpan) {
@@ -2427,6 +2423,30 @@ function _tickCenterPulse(timeSec) {
     _cpColor.setHSL((timeSec * 0.5) % 1.0, 1.0, 0.55);
     mesh.setColorAt(idx, _cpColor);
     mesh.instanceColor.needsUpdate = true;
+}
+
+/** Fit camera to show all cubes + pipes of a cycle, then leave user free. */
+function _frameCycleInView(renderer, panel) {
+    const box = new THREE.Box3();
+    if (renderer.cubesGroup) box.expandByObject(renderer.cubesGroup);
+    if (renderer.pipesGroup?.children?.length) box.expandByObject(renderer.pipesGroup);
+    if (box.isEmpty()) return;
+
+    const sphere = new THREE.Sphere();
+    box.getBoundingSphere(sphere);
+
+    const fovRad = panel.camera.fov * Math.PI / 180;
+    const aspect = panel.camera.aspect;
+    // Use the tighter axis so the sphere fits both horizontally and vertically
+    const fovH = 2 * Math.atan(Math.tan(fovRad / 2) * aspect);
+    const halfFov = Math.min(fovRad, fovH) / 2;
+    const dist = (sphere.radius / Math.sin(halfFov)) * 1.15; // 15% margin
+
+    // Approach from a 3/4 angle (diagonal above-left)
+    const dir = new THREE.Vector3(-1, 0.6, 1).normalize();
+    panel.camera.position.copy(sphere.center).addScaledVector(dir, dist);
+    panel.orbitControls.target.copy(sphere.center);
+    panel.orbitControls.update();
 }
 
 // ── Sample Overlay — cross-reference MetaDAG ↔ KEGG ─────────────────────────
