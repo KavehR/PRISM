@@ -2362,8 +2362,7 @@ MC._renderMegaGraphNeighborhood = async function(cleanRNumber) {
     MC.scene.keggRenderer = netRenderer;
     if (window.APP) window.APP.keggRenderer = netRenderer;
 
-    // skipLayout: stratified circular positions are already meaningful
-    const center = netRenderer.build(graph, keggPanel.scene, { skipLayout: true });
+    const center = netRenderer.build(graph, keggPanel.scene);
     MC.scene.keggCubes = netRenderer.cubesGroup;
     MC.scene.keggPipes = netRenderer.pipesGroup;
 
