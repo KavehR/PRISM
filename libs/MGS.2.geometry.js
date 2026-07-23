@@ -419,10 +419,6 @@ export function setupScenes() {
     });
     metadagPanel.mount(document.body);
 
-    // Position panel to the left
-    metadagPanel.panelElement.style.left = '60px';
-    metadagPanel.panelElement.style.top = '60px';
-
     // Use the panel's renderer/camera/controls as the module-level exports
     renderer = metadagPanel.renderer;
     camera = metadagPanel.camera;
@@ -449,6 +445,7 @@ export function setupScenes() {
 
     // Register with manager (for resize/lifecycle only — render driven by renderCube)
     RenderPanelManager.register(metadagPanel);
+    RenderPanelManager.tile();
     MC.scene.metadagPanel = metadagPanel;
     if (window.APP) window.APP.metadagPanel = metadagPanel;
 

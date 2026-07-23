@@ -1986,13 +1986,9 @@ async function _ensureKeggPanel() {
     });
     _keggPanel.mount(document.body);
     RenderPanelManager.register(_keggPanel);
+    RenderPanelManager.tile();
     MC.scene.keggPanel = _keggPanel;
     if (window.APP) window.APP.keggPanel = _keggPanel;
-
-    // Position panel to the right of center
-    const vw = window.innerWidth;
-    _keggPanel.panelElement.style.left = `${Math.max(60, vw / 2 + 20)}px`;
-    _keggPanel.panelElement.style.top = '60px';
 
     // Wire with DockManager if available
     if (window.APP?.dockManager) {

@@ -312,6 +312,42 @@ class _RenderPanelManager {
         this._onTick = fn;
     }
 
+    /**
+     * Tile all visible panels side-by-side with no overlap.
+     * Panels fill the viewport below the menu bar (28px).
+     * Call after registering a new panel or on window resize.
+     */
+    tile() {
+        const panels = [];
+        for (const p of this._panels.values()) {
+            if (!p._disposed && p._visible !== false && p.panelElement) panels.push(p);
+        }
+        if (!panels.length) return;
+
+        const MENU_H = 28;
+        const GAP = 2;
+        const vw = window.innerWidth;
+        const vh = window.innerHeight - MENU_H;
+        const n = panels.length;
+        const pw = Math.floor((vw - GAP * (n - 1)) / n);
+
+        for (let i = 0; i < n; i++) {
+            const el = panels[i].panelElement;
+            el.style.left = `${i * (pw + GAP)}px`;
+            el.style.top = `${MENU_H}px`;
+            el.style.width = `${pw}px`;
+            el.style.height = `${vh}px`;
+            el.style.borderRadius = '0';
+            el.style.boxShadow = 'none';
+            panels[i]._handleResize();
+        }
+
+        if (!this._resizeWired) {
+            this._resizeWired = true;
+            window.addEventListener('resize', () => this.tile());
+        }
+    }
+
     _start() {
         this._running = true;
         const loop = () => {
