@@ -75,6 +75,7 @@
         import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
         import { setupScenes, metadagPanel } from './libs/MGS.2.geometry.js';
         import { createFileGUI, createMenuBar, createSettingsGUI, initUI, getKeggPanel } from './libs/MGS.2.GUI.js';
+        import { RenderPanelManager } from './libs/mc-render-panel.js';
 
         import { renderCube, selectElement, toggleElementVisibility, renderer, camera, labelRenderer } from './libs/MGS.2.geometry.js';
 
@@ -145,7 +146,8 @@
 
             // ── DockManager (drag/resize/dock for panels) ──
             const dockManager = new DockManager('sceneContainer', () => {
-                // Panels handle their own resize via ResizeObserver — no global resize needed
+                // Re-tile render panels when docked UI panels change
+                RenderPanelManager.tile();
             });
             window.APP.dockManager = dockManager;
             dockManager.registerPanel(outlinerPanel);

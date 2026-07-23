@@ -314,7 +314,8 @@ class _RenderPanelManager {
 
     /**
      * Tile all visible panels side-by-side with no overlap.
-     * Panels fill the viewport below the menu bar (28px).
+     * Respects docked UI panels (Outliner left, Controls right) by
+     * reading the sceneContainer insets set by DockManager.
      * Call after registering a new panel or on window resize.
      */
     tile() {
@@ -324,19 +325,29 @@ class _RenderPanelManager {
         }
         if (!panels.length) return;
 
+        // Read insets from DockManager's sceneContainer (if present)
+        const sc = document.getElementById('sceneContainer');
         const MENU_H = 28;
+        let left = 0, right = 0, top = MENU_H, bottom = 0;
+        if (sc) {
+            left = parseInt(sc.style.left, 10) || 0;
+            right = parseInt(sc.style.right, 10) || 0;
+            top = parseInt(sc.style.top, 10) || MENU_H;
+            bottom = parseInt(sc.style.bottom, 10) || 0;
+        }
+
         const GAP = 2;
-        const vw = window.innerWidth;
-        const vh = window.innerHeight - MENU_H;
+        const availW = window.innerWidth - left - right;
+        const availH = window.innerHeight - top - bottom;
         const n = panels.length;
-        const pw = Math.floor((vw - GAP * (n - 1)) / n);
+        const pw = Math.floor((availW - GAP * (n - 1)) / n);
 
         for (let i = 0; i < n; i++) {
             const el = panels[i].panelElement;
-            el.style.left = `${i * (pw + GAP)}px`;
-            el.style.top = `${MENU_H}px`;
+            el.style.left = `${left + i * (pw + GAP)}px`;
+            el.style.top = `${top}px`;
             el.style.width = `${pw}px`;
-            el.style.height = `${vh}px`;
+            el.style.height = `${availH}px`;
             el.style.borderRadius = '0';
             el.style.boxShadow = 'none';
             panels[i]._handleResize();
