@@ -138,9 +138,19 @@
         /* Corner labels for coordinates */
         .corner-label {
             color: #fff;
-            font-size: 11px;
+            font-size: 7px;
             font-family: monospace;
             background: rgba(0, 0, 0, 0.7);
+            padding: 3px 6px;
+            border-radius: 3px;
+            white-space: nowrap;
+            pointer-events: none;
+        }
+        .center-label {
+            color: #4fc3f7;
+            font-size: 7px;
+            font-family: monospace;
+            background: rgba(0, 0, 0, 0.75);
             padding: 3px 6px;
             border-radius: 3px;
             white-space: nowrap;
@@ -200,6 +210,7 @@
         <span class="status-item">Zoom: <span class="status-value" id="zoom-value">--</span></span>
         <span class="status-item">Data Res: <span class="status-value" id="datares-value">--</span></span>
         <span class="status-item">Tess: <span class="status-value" id="tess-value">--</span></span>
+        <span class="status-item">Position: <span class="status-value" id="status-position">--</span></span>
         <span id="status-geo" style="display:none;margin-left:auto;margin-right:8px;">Lat: <span class="status-value" id="status-lat">--</span> <span style="color:#444;">|</span> Lon: <span class="status-value" id="status-lon">--</span> <span style="color:#444;">|</span> Depth: <span class="status-value" id="status-depth">--</span></span>
     </div>
 
@@ -2899,6 +2910,11 @@
             if (bounds && APP.lassoTool) {
                 APP.lassoTool.setGeoBounds(bounds);
             }
+            // Status bar center position
+            if (bounds && cornerLabels.centerVisible) {
+                const el = document.getElementById('status-position');
+                if (el) el.textContent = `${cornerLabels._fmtLon(bounds.centerLon)}, ${cornerLabels._fmtLat(bounds.centerLat)}`;
+            }
         }
 
         // ====================================================================
@@ -4290,6 +4306,17 @@
             });
             viewFolder.addToggle('Camera Inertia', false, (value) => {
                 APP.controls.enableDamping = !!value;
+            });
+            viewFolder.addToggle('Data viewport center', true, (value) => {
+                cornerLabels.centerVisible = value;
+                cornerLabels.update();
+                if (!value) document.getElementById('status-position').textContent = '--';
+                APP.requestRender(2);
+            });
+            viewFolder.addToggle('Data viewport corners', true, (value) => {
+                cornerLabels.cornersVisible = value;
+                cornerLabels.update();
+                APP.requestRender(2);
             });
 
             // Projection folder

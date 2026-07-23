@@ -7,6 +7,7 @@
  * @license MIT
  */
 
+import * as THREE from 'three';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 
 export class CornerLabels {
@@ -17,6 +18,14 @@ export class CornerLabels {
     constructor(APP, viewportManager) {
         this.APP = APP;
         this.vm = viewportManager;
+        this.cornersVisible = true;
+        this.centerVisible = true;
+        this._centerLine = null;
+        this._centerLabel = null;
+        this._cornerLines = [];
+        this._lastCenterLon = null;
+        this._lastCenterLat = null;
+        this._leaderMat = new THREE.LineBasicMaterial({ color: 0xffffff, opacity: 0.2, transparent: true, depthTest: false, depthWrite: false });
     }
 
     /**
@@ -37,7 +46,43 @@ export class CornerLabels {
             APP.scene.add(label);
         });
 
+        this._createCenter();
         this.update();
+    }
+
+    _createCenter() {
+        const APP = this.APP;
+        // Remove old
+        if (this._centerLine) APP.scene.remove(this._centerLine);
+        if (this._centerLabel) APP.scene.remove(this._centerLabel);
+        this._cornerLines.forEach(l => APP.scene.remove(l));
+        this._cornerLines = [];
+
+        // Shared leader material (very transparent)
+        const mat = this._leaderMat;
+
+        // Corner leaders (4 vertical segments)
+        for (let i = 0; i < 4; i++) {
+            const geo = new THREE.BufferGeometry();
+            geo.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 0, 1, 0], 3));
+            const line = new THREE.Line(geo, mat);
+            line.renderOrder = 9998;
+            this._cornerLines.push(line);
+            APP.scene.add(line);
+        }
+
+        // Center leader
+        const cGeo = new THREE.BufferGeometry();
+        cGeo.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 0, 1, 0], 3));
+        this._centerLine = new THREE.Line(cGeo, mat);
+        this._centerLine.renderOrder = 9998;
+        APP.scene.add(this._centerLine);
+
+        // Center label
+        const div = document.createElement('div');
+        div.className = 'center-label';
+        this._centerLabel = new CSS2DObject(div);
+        APP.scene.add(this._centerLabel);
     }
 
     /**
@@ -48,12 +93,19 @@ export class CornerLabels {
         const APP = this.APP;
         if (APP.cornerLabels.length === 0) return;
 
-        // Hide in spherical mode
-        if (APP.volumeRenderer && APP.volumeRenderer.projection === 'spherical') {
-            APP.cornerLabels.forEach((l) => (l.visible = false));
-            return;
-        }
-        APP.cornerLabels.forEach((l) => (l.visible = true));
+        const isSpherical = APP.volumeRenderer && APP.volumeRenderer.projection === 'spherical';
+
+        // Hide corners + their leaders in spherical mode or when toggled off
+        const showCorners = !isSpherical && this.cornersVisible;
+        APP.cornerLabels.forEach((l) => (l.visible = showCorners));
+        this._cornerLines.forEach((l) => (l.visible = showCorners));
+
+        // Hide center in spherical mode or when toggled off
+        const showCenter = !isSpherical && this.centerVisible;
+        if (this._centerLine) this._centerLine.visible = showCenter;
+        if (this._centerLabel) this._centerLabel.visible = showCenter;
+
+        if (isSpherical) return;
 
         // Viewport geographic bounds
         const viewportLonMin = this.vm.xToLon(this.vm.sourceRegion.offsetX);
@@ -74,49 +126,58 @@ export class CornerLabels {
         // Mesh scaling — sub-rect (aspect-preserved fit in grid)
         const { scaleX, scaleZ } = this.vm.getSubRectDims();
 
-        // Follow the active mesh's top Y (world-space). Since Operation
-        // Sea Level Datum (S8), the mesh is centered at a non-zero Y
-        // position (midAlt * WORLD_Y_PER_METER) so the top is at
-        // position.y + scale.z/2 (scale.z is the altitude-range in world
-        // units). For UU-P07, top ≈ 0 (sea level); for NCOM ≈ 0 (sea
-        // level again — both are bounded by sea level on top).
+        // Follow the active mesh's top Y (world-space).
         const mesh = APP.volumeRenderer?.meshPlanar;
         const meshZ = mesh?.scale?.z;
         const meshPosY = mesh?.position?.y ?? 0;
         const topY = (typeof meshZ === 'number' ? meshZ : APP.VOLUME_SCALE.y) / 2 + meshPosY;
 
-        APP.cornerLabels.forEach((label) => {
-            const c = label.userData.corner;
-            let lon, lat, x, z;
-            if (c === 'TL') {
-                lon = displayedLonMin;
-                lat = displayedLatMax;
-                x = -scaleX / 2;
-                z = -scaleZ / 2;
-            } else if (c === 'TR') {
-                lon = displayedLonMax;
-                lat = displayedLatMax;
-                x = scaleX / 2;
-                z = -scaleZ / 2;
-            } else if (c === 'BL') {
-                lon = displayedLonMin;
-                lat = displayedLatMin;
-                x = -scaleX / 2;
-                z = scaleZ / 2;
-            } else {
-                lon = displayedLonMax;
-                lat = displayedLatMin;
-                x = scaleX / 2;
-                z = scaleZ / 2;
-            }
+        // Corner labels + leaders
+        const segH = Math.max(0.02, topY * 0.15);
+        if (this.cornersVisible) {
+            const corners = [
+                { c: 'TL', lon: displayedLonMin, lat: displayedLatMax, x: -scaleX / 2, z: -scaleZ / 2 },
+                { c: 'TR', lon: displayedLonMax, lat: displayedLatMax, x:  scaleX / 2, z: -scaleZ / 2 },
+                { c: 'BL', lon: displayedLonMin, lat: displayedLatMin, x: -scaleX / 2, z:  scaleZ / 2 },
+                { c: 'BR', lon: displayedLonMax, lat: displayedLatMin, x:  scaleX / 2, z:  scaleZ / 2 },
+            ];
+            APP.cornerLabels.forEach((label, i) => {
+                const { lon, lat, x, z } = corners[i];
+                label.position.set(x, topY + segH, z);
+                label.element.textContent = `${this._fmtLat(lat)}, ${this._fmtLon(lon)}`;
+                // Leader line from surface to label
+                if (this._cornerLines[i]) {
+                    const arr = this._cornerLines[i].geometry.attributes.position.array;
+                    arr[0] = x; arr[1] = topY;        arr[2] = z;
+                    arr[3] = x; arr[4] = topY + segH;  arr[5] = z;
+                    this._cornerLines[i].geometry.attributes.position.needsUpdate = true;
+                }
+            });
+        }
 
-            label.position.set(x, topY, z);
-            const lonStr = lon >= 0 ? `${lon.toFixed(2)}\u00B0E` : `${Math.abs(lon).toFixed(2)}\u00B0W`;
-            const latStr = lat >= 0 ? `${lat.toFixed(2)}\u00B0N` : `${Math.abs(lat).toFixed(2)}\u00B0S`;
-            label.element.textContent = `${latStr}, ${lonStr}`;
-        });
+        // Center marker
+        const centerLon = (displayedLonMin + displayedLonMax) / 2;
+        const centerLat = (displayedLatMin + displayedLatMax) / 2;
+        this._lastCenterLon = centerLon;
+        this._lastCenterLat = centerLat;
 
-        // Return displayed bounds for app-specific use (e.g., LassoTool)
-        return { displayedLonMin, displayedLonMax, displayedLatMin, displayedLatMax };
+        if (this.centerVisible && this._centerLine) {
+            const posArr = this._centerLine.geometry.attributes.position.array;
+            posArr[0] = 0; posArr[1] = topY;       posArr[2] = 0;
+            posArr[3] = 0; posArr[4] = topY + segH; posArr[5] = 0;
+            this._centerLine.geometry.attributes.position.needsUpdate = true;
+            this._centerLabel.position.set(0, topY + segH, 0);
+            this._centerLabel.element.textContent = `${this._fmtLat(centerLat)}, ${this._fmtLon(centerLon)}`;
+        }
+
+        return { displayedLonMin, displayedLonMax, displayedLatMin, displayedLatMax,
+                 centerLon, centerLat };
+    }
+
+    _fmtLon(v) {
+        return v >= 0 ? `${v.toFixed(2)}\u00B0E` : `${Math.abs(v).toFixed(2)}\u00B0W`;
+    }
+    _fmtLat(v) {
+        return v >= 0 ? `${v.toFixed(2)}\u00B0N` : `${Math.abs(v).toFixed(2)}\u00B0S`;
     }
 }
