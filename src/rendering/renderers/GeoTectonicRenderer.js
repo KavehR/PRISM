@@ -1698,6 +1698,12 @@ export class GeoTectonicRenderer {
         this._seismicityMaterials = [];
         this._seismicityPointCounts = [];
         this._quakeCatalog = [];
+        // Reset viewport so the next setViewport triggers a full rebuild
+        this._viewport = null;
+        // Reset group transforms to identity
+        this.groupPlanar.scale.set(1, 1, 1);
+        this.groupPlanar.position.set(0, 0, 0);
+        this.groupPlanar.updateMatrixWorld(true);
     }
 }
 
