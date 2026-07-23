@@ -518,37 +518,38 @@ export class ViewportManager {
      * arrives (1-2 frames later, imperceptible during zoom).
      */
     recreateTexture() {
-        if (!this.worldData || !this.APP.volumeRenderer) return;
-
-        // Skip the expensive extraction + GPU upload when no volume is
-        // visible. The 4.2MB copy + 16MB texture upload was consuming
-        // the entire 16.67ms frame budget even when UU-P07 was hidden.
-        // Mark texture stale so it rebuilds when a volume becomes visible.
-        //
-        // Also skip when the ACTIVE dataset is regional (has viewportGeo):
-        // regional volumes have pre-loaded textures that must NOT be
-        // overwritten with worldData. createPlanarTexture routes through
-        // setVolumeTexture → setDatasetTexture(_activeDatasetId), so it
-        // would destroy the MEDSEA slot's texture with sat_world data.
-        if (!this._isActiveSlotRegional() && this._anyVolumeVisible()) {
-            const res = this.getTextureResolution();
-            // Skip worker when resolution override is active — the
-            // subsampled main-thread extraction is fast (fewer elements)
-            // and avoids having to modify the worker protocol.
-            if (this._viewportWorker && !this.hasResolutionOverride()) {
-                this._requestWorkerExtract();
-            } else {
-                // Invalidate any in-flight worker result so it can't
-                // overwrite this main-thread texture with full-res data.
-                this._pendingExtractDims = null;
-                const viewportData = this.extractViewportData();
-                if (viewportData) {
-                    this.APP.volumeRenderer.createPlanarTexture(viewportData, res.x, res.y, res.z);
+        // Volume texture extraction — only when worldData + renderer exist
+        if (this.worldData && this.APP.volumeRenderer) {
+            // Skip the expensive extraction + GPU upload when no volume is
+            // visible. The 4.2MB copy + 16MB texture upload was consuming
+            // the entire 16.67ms frame budget even when UU-P07 was hidden.
+            // Mark texture stale so it rebuilds when a volume becomes visible.
+            //
+            // Also skip when the ACTIVE dataset is regional (has viewportGeo):
+            // regional volumes have pre-loaded textures that must NOT be
+            // overwritten with worldData. createPlanarTexture routes through
+            // setVolumeTexture → setDatasetTexture(_activeDatasetId), so it
+            // would destroy the MEDSEA slot's texture with sat_world data.
+            if (!this._isActiveSlotRegional() && this._anyVolumeVisible()) {
+                const res = this.getTextureResolution();
+                // Skip worker when resolution override is active — the
+                // subsampled main-thread extraction is fast (fewer elements)
+                // and avoids having to modify the worker protocol.
+                if (this._viewportWorker && !this.hasResolutionOverride()) {
+                    this._requestWorkerExtract();
+                } else {
+                    // Invalidate any in-flight worker result so it can't
+                    // overwrite this main-thread texture with full-res data.
+                    this._pendingExtractDims = null;
+                    const viewportData = this.extractViewportData();
+                    if (viewportData) {
+                        this.APP.volumeRenderer.createPlanarTexture(viewportData, res.x, res.y, res.z);
+                    }
                 }
+                this._volumeTextureStale = false;
+            } else {
+                this._volumeTextureStale = true;
             }
-            this._volumeTextureStale = false;
-        } else {
-            this._volumeTextureStale = true;
         }
 
         // Scale volume mesh and sync dependent layers (always needed —
