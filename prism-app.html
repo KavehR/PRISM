@@ -59,6 +59,59 @@
             overflow: hidden;
             isolation: isolate; /* R2: keep CSS2D corner labels behind loading overlay/splash */
         }
+        /* Navigation overlay — bottom-right of 3D view */
+        #nav-overlay {
+            position: absolute;
+            bottom: 12px;
+            right: 12px;
+            display: flex;
+            align-items: end;
+            gap: 8px;
+            z-index: 50;
+            pointer-events: none;
+        }
+        #nav-overlay .nav-group {
+            display: grid;
+            pointer-events: auto;
+        }
+        #nav-overlay .nav-dpad {
+            grid-template-columns: 28px 28px 28px;
+            grid-template-rows: 28px 28px;
+            gap: 2px;
+        }
+        #nav-overlay .nav-zoom {
+            grid-template-columns: 28px;
+            grid-template-rows: 28px 28px;
+            gap: 2px;
+        }
+        #nav-overlay button {
+            width: 28px;
+            height: 28px;
+            border: 1px solid rgba(255,255,255,0.2);
+            border-radius: 4px;
+            background: rgba(20,20,35,0.55);
+            color: rgba(255,255,255,0.7);
+            font-size: 13px;
+            line-height: 1;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 0;
+            user-select: none;
+            -webkit-user-select: none;
+            touch-action: none;
+        }
+        #nav-overlay button:hover {
+            background: rgba(40,40,70,0.75);
+            color: #fff;
+            border-color: rgba(255,255,255,0.4);
+        }
+        #nav-overlay button:active, #nav-overlay button.active {
+            background: rgba(79,195,247,0.3);
+            border-color: #4fc3f7;
+            color: #fff;
+        }
         #status-bar {
             position: fixed;
             bottom: 0;
@@ -125,7 +178,20 @@
         box-shadow: 0 4px 12px rgba(0,0,0,0.5);
     "></div>
 
-    <div id="canvas-container"></div>
+    <div id="canvas-container">
+        <div id="nav-overlay">
+            <div class="nav-group nav-dpad">
+                <div></div><button data-key="ArrowUp" title="Pan up (Arrow Up)">&#9650;</button><div></div>
+                <button data-key="ArrowLeft" title="Pan left (Arrow Left)">&#9664;</button>
+                <button data-key="ArrowDown" title="Pan down (Arrow Down)">&#9660;</button>
+                <button data-key="ArrowRight" title="Pan right (Arrow Right)">&#9654;</button>
+            </div>
+            <div class="nav-group nav-zoom">
+                <button data-key="+" title="Zoom in (+)">&#x2b;</button>
+                <button data-key="-" title="Zoom out (-)">&#x2212;</button>
+            </div>
+        </div>
+    </div>
 
     <div id="status-bar">
         <span class="status-item">FPS: <span class="status-value" id="fps-value">--</span></span>
@@ -2737,6 +2803,18 @@
         const viewportManager = new ViewportManager(APP);
         APP.viewportManager = viewportManager;
         viewportManager.initViewportWorker();
+
+        // Wire nav-overlay buttons to viewportManager.keys (same flags as keyboard)
+        document.querySelectorAll('#nav-overlay button[data-key]').forEach(btn => {
+            const key = btn.dataset.key;
+            const start = () => { viewportManager.keys[key] = true; btn.classList.add('active'); };
+            const stop  = () => { viewportManager.keys[key] = false; btn.classList.remove('active'); };
+            btn.addEventListener('pointerdown', e => { e.preventDefault(); start(); });
+            btn.addEventListener('pointerup', stop);
+            btn.addEventListener('pointerleave', stop);
+            btn.addEventListener('pointercancel', stop);
+        });
+
         const clippingManager = new ClippingManager(APP, viewportManager);
         APP.clippingManager = clippingManager;
         const gradientManager = new GradientManager(APP);
@@ -7401,6 +7479,7 @@
         function startRenderLoop() {
             APP.running = true;
             APP.lastFpsUpdate = performance.now();
+            _lastActivityTime = performance.now(); // ensure first frames render
             animate();
             log.info('Render loop started');
         }
