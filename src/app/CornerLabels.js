@@ -132,8 +132,10 @@ export class CornerLabels {
         const meshPosY = mesh?.position?.y ?? 0;
         const topY = (typeof meshZ === 'number' ? meshZ : APP.VOLUME_SCALE.y) / 2 + meshPosY;
 
-        // Corner labels + leaders
-        const segH = Math.max(0.02, topY * 0.15);
+        // Leader tip: small offset above topY so labels float clear
+        const labelY = topY + Math.max(0.02, topY * 0.15);
+
+        // Corner labels + leaders (from Y=0 up to label)
         if (this.cornersVisible) {
             const corners = [
                 { c: 'TL', lon: displayedLonMin, lat: displayedLatMax, x: -scaleX / 2, z: -scaleZ / 2 },
@@ -143,19 +145,18 @@ export class CornerLabels {
             ];
             APP.cornerLabels.forEach((label, i) => {
                 const { lon, lat, x, z } = corners[i];
-                label.position.set(x, topY + segH, z);
+                label.position.set(x, labelY, z);
                 label.element.textContent = `${this._fmtLat(lat)}, ${this._fmtLon(lon)}`;
-                // Leader line from surface to label
                 if (this._cornerLines[i]) {
                     const arr = this._cornerLines[i].geometry.attributes.position.array;
-                    arr[0] = x; arr[1] = topY;        arr[2] = z;
-                    arr[3] = x; arr[4] = topY + segH;  arr[5] = z;
+                    arr[0] = x; arr[1] = 0;      arr[2] = z;
+                    arr[3] = x; arr[4] = labelY;  arr[5] = z;
                     this._cornerLines[i].geometry.attributes.position.needsUpdate = true;
                 }
             });
         }
 
-        // Center marker
+        // Center marker (from Y=0 up to label)
         const centerLon = (displayedLonMin + displayedLonMax) / 2;
         const centerLat = (displayedLatMin + displayedLatMax) / 2;
         this._lastCenterLon = centerLon;
@@ -163,10 +164,10 @@ export class CornerLabels {
 
         if (this.centerVisible && this._centerLine) {
             const posArr = this._centerLine.geometry.attributes.position.array;
-            posArr[0] = 0; posArr[1] = topY;       posArr[2] = 0;
-            posArr[3] = 0; posArr[4] = topY + segH; posArr[5] = 0;
+            posArr[0] = 0; posArr[1] = 0;      posArr[2] = 0;
+            posArr[3] = 0; posArr[4] = labelY;  posArr[5] = 0;
             this._centerLine.geometry.attributes.position.needsUpdate = true;
-            this._centerLabel.position.set(0, topY + segH, 0);
+            this._centerLabel.position.set(0, labelY, 0);
             this._centerLabel.element.textContent = `${this._fmtLat(centerLat)}, ${this._fmtLon(centerLon)}`;
         }
 
