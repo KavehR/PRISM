@@ -1001,6 +1001,10 @@ export class GeoTectonicRenderer {
         // Points (earthquakes, volcanoes) are picked by onScreenPick's
         // precise screen-space test — exclude them from raycaster targets
         // to avoid false positives from the distance-scaled threshold.
+        // Force matrix update — render loop may be idle (FPS=0) so
+        // matrixWorld on line meshes could be stale.
+        const group = this._projection === 'planar' ? this.groupPlanar : this.groupSpherical;
+        group.updateMatrixWorld(true);
         const targets = [];
         const pfx = this._projection === 'planar' ? 'mesh' : 'sphere';
         for (const layer of this.layers.values()) {
