@@ -26,6 +26,7 @@ export function createGeoTectonicTooltipProvider(app, renderer) {
     let lastHit = null;
     const PICK_PAD = 3; // extra CSS pixels around the rendered dot
     const PICK_MIN = 6; // minimum pick radius in CSS pixels
+    const LINE_SCREEN_MAX = 20; // max CSS-pixel distance for line hits
 
     return {
         id: 'geotectonic',
@@ -120,6 +121,20 @@ export function createGeoTectonicTooltipProvider(app, renderer) {
 
         onHit(hit, event) {
             if (!renderer.isPointInViewport(hit.point)) return null;
+            // Screen-space distance guard: geometry lives in lon/lat local
+            // space where the group transform makes the 3D threshold
+            // (degrees) much coarser than screen pixels. Project the
+            // hit point (closest point ON the line segment) to screen
+            // and reject if it is far from the cursor.
+            const cam = app.camera;
+            const rect = app.renderer.domElement.getBoundingClientRect();
+            _v3.copy(hit.point).project(cam);
+            const sx = (1 + _v3.x) * rect.width / 2;
+            const sy = (1 - _v3.y) * rect.height / 2;
+            const mouseX = event.clientX - rect.left;
+            const mouseY = event.clientY - rect.top;
+            if ((sx - mouseX) ** 2 + (sy - mouseY) ** 2 > LINE_SCREEN_MAX ** 2) return null;
+
             const resolved = renderer.resolveHit(hit);
             if (!resolved) return null;
             lastHit = resolved;
