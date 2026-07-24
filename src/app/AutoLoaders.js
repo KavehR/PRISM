@@ -337,7 +337,7 @@ export class AutoLoaders {
             ];
 
             const volumeDataset = new Dataset({
-                name: 'Prof. Wim Spakman - UU-P07',
+                name: 'UU-P07 - Mantle Temperature',
                 dataSpec: DataSpec.VOLUMETRIC_3D,
                 dataSource: {
                     type: 'file',
@@ -354,7 +354,7 @@ export class AutoLoaders {
                     valueRange: { min: -400, max: 400 },
                     unit: 'K',
                     description:
-                        'Mantle temperature anomalies derived from P-wave seismic tomography (Utrecht University). Temperature conversion provides more intuitive visualization of thermal structure than raw velocity perturbations.',
+                        'Prof. Wim Spakman — Mantle temperature anomalies derived from P-wave seismic tomography model UU-P07 (Utrecht University). Temperature conversion provides more intuitive visualization of thermal structure than raw velocity perturbations.',
                     group: 'CIESM C1',
                 },
                 visualization: {
