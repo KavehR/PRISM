@@ -1809,8 +1809,8 @@
                     `data/examples/${encodeURIComponent(key)}.prism`, `${key}.prism`
                 );
 
-                // Default selection: GEBCO_2024 if no dataset is active yet
-                if (!projectManager.activeDatasetId && projectManager.gebcoDatasetId) {
+                // Default selection: GEBCO_2024
+                if (projectManager.gebcoDatasetId && !_exampleKey) {
                     projectManager.setActiveDataset(projectManager.gebcoDatasetId);
                 }
 
