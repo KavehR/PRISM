@@ -1809,6 +1809,11 @@
                     `data/examples/${encodeURIComponent(key)}.prism`, `${key}.prism`
                 );
 
+                // Default selection: GEBCO_2024 if no dataset is active yet
+                if (!projectManager.activeDatasetId && projectManager.gebcoDatasetId) {
+                    projectManager.setActiveDataset(projectManager.gebcoDatasetId);
+                }
+
                 splash.setProgress(100, 'Ready!');
                 await sleep(300);
                 await splash.hide();
