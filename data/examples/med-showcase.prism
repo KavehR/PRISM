@@ -23,7 +23,7 @@
     { "step": "viewport.setGeo", "lat": { "min": 8.7, "max": 68.0 }, "lon": { "min": -13.2, "max": 46.2 } },
 
     { "step": "dataset.setVisibility", "name": "Coastlines", "visible": false },
-    { "step": "dataset.setVisibility", "name": "UU-P07 - Mantle Temperature", "visible": false },
+    { "step": "dataset.setVisibility", "name": "UU-P07 - Mantle Temperature Anomalies", "visible": false },
     { "step": "dataset.setVisibility", "name": "Yelkouan Tracking", "visible": false },
     { "step": "dataset.setVisibility", "name": "MEDSEA Daily Temperature (2024-2025)", "visible": false },
     { "step": "dataset.setVisibility", "name": "MEDSEA Daily Salinity (2024-2025)", "visible": false },

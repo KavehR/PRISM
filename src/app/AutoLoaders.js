@@ -337,7 +337,7 @@ export class AutoLoaders {
             ];
 
             const volumeDataset = new Dataset({
-                name: 'UU-P07 - Mantle Temperature',
+                name: 'UU-P07 - Mantle Temperature Anomalies',
                 dataSpec: DataSpec.VOLUMETRIC_3D,
                 dataSource: {
                     type: 'file',
