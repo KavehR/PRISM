@@ -1,7 +1,7 @@
 {
   "name": "prism",
-  "version": "1.0.0-alpha",
-  "description": "Platform for Real-time Interactive Scientific Multi-dimensional visualization",
+  "version": "1.0.0",
+  "description": "Platform for Real-Time Interactive Multidisciplinary Scientific Visualization",
   "main": "src/core/PrismApp.js",
   "type": "module",
   "scripts": {

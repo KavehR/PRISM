@@ -134,7 +134,12 @@ export class SpinoffGenerator {
             html += `    <div id="about-modal">
         <div class="about-content">
             <h2>${title}</h2>
-            <p>${this._escape(credits) || 'Generated with CIESM PRISM'}</p>
+            <p>${this._escape(credits) || 'PRISM v1.0.0 — Platform for Real-Time Interactive Multidisciplinary Scientific Visualization'}</p>
+            <p style="font-size: 11px; color: #999; margin-top: 8px;">
+                Developed by Kaveh Rassoulzadegan for CIESM, and dedicated to the memory of his father,<br>
+                Professor of Microbiology Fereidoun Rassoulzadegan (1944\u20132026).
+            </p>
+            <p style="font-size: 11px; color: #888; margin-top: 4px;">\u00A9 2026 CIESM. All rights reserved.</p>
             <p style="font-size: 11px; color: #666; margin-top: 15px;">
                 Powered by <a href="https://github.com/ciesm/prism" style="color: #4fc3f7;">PRISM</a>
             </p>
