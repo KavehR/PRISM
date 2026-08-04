@@ -316,16 +316,19 @@ function _addAsset(entries, datasetId, suffix, float32Array) {
 export function reconcileVizState(projectManager, savedDatasets) {
     if (!savedDatasets?.length) return;
 
-    // Build name→saved lookup (recipes create new IDs, so match by name)
+    // Build name→saved and id→saved lookups (recipes create new IDs, so match by name).
+    // Also build dataSpec→saved for fallback when names change across versions.
     const byName = new Map();
     const byId = new Map();
+    const bySpec = new Map();
     for (const sd of savedDatasets) {
         if (sd.name) byName.set(sd.name, sd);
         if (sd.id) byId.set(sd.id, sd);
+        if (sd.dataSpec && !bySpec.has(sd.dataSpec)) bySpec.set(sd.dataSpec, sd);
     }
 
     for (const ds of projectManager.getAllDatasets()) {
-        const saved = byId.get(ds.id) || byName.get(ds.name);
+        const saved = byId.get(ds.id) || byName.get(ds.name) || bySpec.get(ds.dataSpec);
         if (!saved) continue;
 
         // Visualization overrides (opacity, renderMode, threshold, etc.)
