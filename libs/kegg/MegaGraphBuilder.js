@@ -136,7 +136,7 @@ export class MegaGraphBuilder {
                 } catch { /* ignore */ }
             }
             // Re-fetch conf text for rect parsing (cheap: usually cached by browser)
-            const resp = await fetch(`/prism/api/cors-proxy.php/rest.kegg.jp/get/${mapId}/conf`);
+            const resp = await fetch(`api/cors-proxy.php/rest.kegg.jp/get/${mapId}/conf`);
             if (resp.ok) {
                 const text = await resp.text();
                 _extractRectEdges(text, graph);

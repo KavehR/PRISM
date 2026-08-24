@@ -14,7 +14,7 @@
  */
 
 // Route through local CORS proxy to avoid browser CORS blocks
-const KEGG_REST = '/prism/api/cors-proxy.php/rest.kegg.jp';
+const KEGG_REST = 'api/cors-proxy.php/rest.kegg.jp';
 const CACHE_PREFIX = 'kegg_cache_';
 const CACHE_TTL = 7 * 24 * 60 * 60 * 1000; // 7 days
 

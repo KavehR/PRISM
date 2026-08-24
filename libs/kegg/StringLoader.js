@@ -7,7 +7,7 @@
  * Output: normalized graph compatible with NetworkRenderer.
  */
 
-const STRING_API = '/prism/api/cors-proxy.php/string-db.org/api/json';
+const STRING_API = 'api/cors-proxy.php/string-db.org/api/json';
 
 // Functional category colors (STRING evidence channels)
 const STRING_COLORS = {
