@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { MenuBar } from '../src/ui/components/MenuBar.js';
 
 import * as updateRender from './MGS.2.geometry.js';
@@ -998,6 +999,7 @@ export function createFileGUI() {
         const reader = new FileReader();
         reader.onload = async function (e) {
             try {
+                _resetVennState();
                 let __savedBoolean = null;
                 const arrayBuffer = e.target.result;
                 const zip = await JSZip.loadAsync(arrayBuffer);
@@ -1320,6 +1322,7 @@ export function createFileGUI() {
 
 
     newMCProject.addEventListener('click', async () => {
+        _resetVennState();
         MC.data.currentProject.reset();
         updateRender.clearAll();
         const tree = $("#sceneGraphTree").fancytree("getTree");
@@ -1461,6 +1464,7 @@ function onB(val) {
 // Example loader (menu UI created in createMenuBar)
 const MC_EXAMPLES = [
     { label: 'Korean vs Western diet', url: '/prism/Giuseppe/LastKoreanWestern.mgp' },
+    { label: 'Legionella \u2014 5-Strain Venn Analysis', type: 'legionella-venn', action: 'mc:example:load' },
     { type: 'separator' },
     { label: 'KEGG Reference Maps', hasSubmenu: true, items: [
         { label: 'Metabolic pathways',                      type: 'kegg', mapId: 'map01100', action: 'mc:example:load' },
@@ -1493,6 +1497,7 @@ const MC_EXAMPLES = [
 ];
 
 async function _loadExampleFromURL(url, label) {
+            _resetVennState();
             let __savedBoolean = null;
             try {
                 console.info("[Examples] Loading example:", label);
@@ -2120,6 +2125,7 @@ function _tickKeggRaycast(panel) {
 export function getKeggPanel() { return _keggPanel; }
 
 async function _loadKEGGExample(mapId, label) {
+    _resetVennState();
     let gauge = null;
     try {
         console.info('[Examples] Loading KEGG:', label);
@@ -2140,11 +2146,19 @@ async function _loadKEGGExample(mapId, label) {
 
         console.info(`[KEGGExample] ${graph.nodes.size} compounds, ${graph.edges.length} reactions`);
 
+        // Save for restore-on-hover-miss
+        _fullKeggLabel = label;
+
         // Populate entity registry
         entityRegistry.populateFromKEGG(graph);
 
-        // Dispose previous KEGG scene
+        // Dispose previous renderers (full-map + any stale neighborhood)
+        if (_fullMapRenderer && _fullMapRenderer !== MC.scene.keggRenderer) {
+            _fullMapRenderer.dispose();
+        }
+        if (_neighborhoodRenderer) { _neighborhoodRenderer.dispose(); _neighborhoodRenderer = null; }
         if (MC.scene.keggRenderer) MC.scene.keggRenderer.dispose();
+        _fullMapRenderer = null;
 
         const keggRenderer = new KEGGRenderer();
         MC.scene.keggRenderer = keggRenderer;
@@ -2154,6 +2168,9 @@ async function _loadKEGGExample(mapId, label) {
         MC.scene.keggCubes = keggRenderer.cubesGroup;
         MC.scene.keggPipes = keggRenderer.pipesGroup;
 
+        // Cache renderer + camera for instant restore after neighborhood hover
+        _fullMapRenderer = keggRenderer;
+
         // Frame camera on the KEGG scene (inside KEGG panel)
         if (center) {
             keggPanel.orbitControls.target.copy(center);
@@ -2161,6 +2178,10 @@ async function _loadKEGGExample(mapId, label) {
                 center.x - 80, center.y + 60, center.z + 80);
             keggPanel.orbitControls.update();
         }
+        _fullMapCameraState = {
+            position: keggPanel.camera.position.clone(),
+            target: keggPanel.orbitControls.target.clone()
+        };
 
         // ── Register KEGG data as PRISM Dataset (OutlinerPanel auto-refreshes) ──
         _registerKEGGDataset(graph, label);
@@ -2294,6 +2315,10 @@ function _loadMegaGraphFromFile() {
 // ── MegaGraph neighborhood rendering (triggered from MetaDAG hover) ──────────
 
 let _lastNeighborhoodRx = null;
+let _fullKeggLabel = '';
+let _fullMapRenderer = null;      // cached KEGGRenderer with live GPU objects
+let _fullMapCameraState = null;   // { position, target }
+let _neighborhoodRenderer = null; // current neighborhood (disposable)
 const _neighborhoodCache = new Map(); // rNumber → positioned graph
 
 /** Build category-stratified node layout from a MegaGraph neighborhood. */
@@ -2335,12 +2360,16 @@ function _buildStratifiedLayout(sub, mg) {
     return { nodes, edges: sub.edges, mapId: 'mega-neighborhood' };
 }
 
-MC._renderMegaGraphNeighborhood = async function(cleanRNumber) {
-    if (cleanRNumber === _lastNeighborhoodRx) return;
+MC._renderMegaGraphNeighborhood = function(cleanRNumber) {
+    console.log('[NBR] _renderMegaGraphNeighborhood', cleanRNumber,
+        'last=', _lastNeighborhoodRx, 'fullMap=', !!_fullMapRenderer);
+    if (cleanRNumber === _lastNeighborhoodRx) { console.log('[NBR]   → skip (same rx)'); return; }
     _lastNeighborhoodRx = cleanRNumber;
 
     const mg = MC.megaGraph;
-    if (!mg?.hasReaction(cleanRNumber)) return;
+    if (!mg?.hasReaction(cleanRNumber)) { console.log('[NBR]   → skip (no reaction in megaGraph)'); return; }
+    if (!_keggPanel || _keggPanel._disposed) { console.log('[NBR]   → skip (keggPanel missing/disposed)'); return; }
+    const keggPanel = _keggPanel;
 
     // Lazy cache: compute once, reuse on re-hover
     let graph = _neighborhoodCache.get(cleanRNumber);
@@ -2351,10 +2380,19 @@ MC._renderMegaGraphNeighborhood = async function(cleanRNumber) {
         _neighborhoodCache.set(cleanRNumber, graph);
     }
 
-    const keggPanel = await _ensureKeggPanel();
-    if (MC.scene.keggRenderer) MC.scene.keggRenderer.dispose();
+    // Detach full-map objects from scene (keep alive for instant restore)
+    if (_fullMapRenderer) {
+        const s = keggPanel.scene;
+        if (_fullMapRenderer.cubesGroup?.parent === s) s.remove(_fullMapRenderer.cubesGroup);
+        if (_fullMapRenderer.pipesGroup?.parent === s) s.remove(_fullMapRenderer.pipesGroup);
+        if (_fullMapRenderer.cyclesGroup?.parent === s) s.remove(_fullMapRenderer.cyclesGroup);
+    }
+
+    // Dispose previous neighborhood renderer (cheap — small subgraphs)
+    if (_neighborhoodRenderer) { _neighborhoodRenderer.dispose(); _neighborhoodRenderer = null; }
 
     const netRenderer = new KEGGRenderer();
+    _neighborhoodRenderer = netRenderer;
     MC.scene.keggRenderer = netRenderer;
     if (window.APP) window.APP.keggRenderer = netRenderer;
 
@@ -2444,6 +2482,63 @@ function _frameCycleInView(renderer, panel) {
     panel.orbitControls.update();
 }
 
+// ── Restore full KEGG network (triggered from MetaDAG hover-miss) ────────────
+
+MC._restoreFullKeggNetwork = function() {
+    console.log('[NBR] _restoreFullKeggNetwork called.',
+        'lastRx=', _lastNeighborhoodRx,
+        'fullMap=', !!_fullMapRenderer,
+        'panel=', !!_keggPanel, 'disposed=', _keggPanel?._disposed);
+    if (!_lastNeighborhoodRx) { console.log('[NBR]   → early-return: no _lastNeighborhoodRx'); return; }
+    if (!_fullMapRenderer || !_keggPanel || _keggPanel._disposed) { console.log('[NBR]   → early-return: missing renderer/panel'); return; }
+    console.log('[NBR]   → proceeding with restore');
+    _lastNeighborhoodRx = null;
+    _centerPulse = null;
+
+    // Dispose neighborhood renderer (small — cheap)
+    if (_neighborhoodRenderer) { _neighborhoodRenderer.dispose(); _neighborhoodRenderer = null; }
+
+    // Clear any leftover scene children
+    const scene = _keggPanel.scene;
+    while (scene.children.length) scene.remove(scene.children[0]);
+
+    // Re-parent cached full-map objects (instant — no rebuild)
+    scene.add(_fullMapRenderer.cubesGroup);
+    scene.add(_fullMapRenderer.pipesGroup);
+    if (_fullMapRenderer.cyclesGroup) scene.add(_fullMapRenderer.cyclesGroup);
+
+    MC.scene.keggRenderer = _fullMapRenderer;
+    if (window.APP) window.APP.keggRenderer = _fullMapRenderer;
+    MC.scene.keggCubes = _fullMapRenderer.cubesGroup;
+    MC.scene.keggPipes = _fullMapRenderer.pipesGroup;
+
+    // Re-register with hover system (neighborhood build overwrites it)
+    mcInteraction.registerScene('kegg', {
+        cubes: _fullMapRenderer.cubesGroup,
+        lines: _fullMapRenderer.pipesGroup,
+        idField: 'compoundIds'
+    });
+
+    // Restore camera
+    if (_fullMapCameraState) {
+        _keggPanel.orbitControls.target.copy(_fullMapCameraState.target);
+        _keggPanel.camera.position.copy(_fullMapCameraState.position);
+        _keggPanel.orbitControls.update();
+    }
+
+    // Restore panel title
+    const titleSpan = _keggPanel.headerElement?.querySelector('span');
+    if (titleSpan) titleSpan.textContent = `SON — ${_fullKeggLabel}`;
+
+    // Force GPU buffer re-upload + immediate render so canvas updates this frame
+    const im = _fullMapRenderer.cubesGroup?.children?.[0];
+    if (im?.isInstancedMesh) {
+        im.instanceMatrix.needsUpdate = true;
+        if (im.instanceColor) im.instanceColor.needsUpdate = true;
+    }
+    _keggPanel.render();
+};
+
 // ── Sample Overlay — cross-reference MetaDAG ↔ KEGG ─────────────────────────
 const OVERLAY_PALETTE = [
     0x4488FF,  // blue  — sample A exclusive
@@ -2501,6 +2596,748 @@ function _computeOverlay() {
 
     const sharedColor = new THREE.Color(OVERLAY_SHARED);
     keggRenderer.setOverlay(sampleOverlays, sharedColor);
+}
+
+// ============================================================================
+// VENN / N-SAMPLE OVERLAP ENGINE
+// ============================================================================
+
+const VENN_LAYER_COLORS = [
+    0xff4444, // 1/N — unique (red)
+    0xff8844, // 2/N (orange)
+    0xffcc44, // 3/N (yellow)
+    0x44cc88, // 4/N (green)
+    0x4488ff, // 5/N — core (blue)
+    0xaa44ff, // 6+ (purple)
+    0x44cccc, // 7+ (cyan)
+    0xff44aa, // 8+ (magenta)
+];
+
+/** Single authoritative predicate: Venn analysis is active */
+function _isVennActive() {
+    return MC.ui.venn.enabled === true && MC.ui.venn._membership !== null;
+}
+
+/**
+ * Compute Venn membership from MC.data.currentProject.
+ * Returns null if fewer than 2 samples selected.
+ *
+ * @returns {{ byDegree: Map<k, Set<string>>, bySignature: Map<string, {reactions: Set<string>, samples: string[]}>,
+ *             sampleNames: Map<string, string>, N: number, allReactions: Set<string>,
+ *             nonEmptySignatures: Array<{sig: string, k: number, samples: string[], reactions: Set<string>}> }}
+ */
+function _computeVennMembership() {
+    const project = MC.data.currentProject;
+    if (!project?.children?.length) { MC.ui.venn._membership = null; return null; }
+
+    const venn = MC.ui.venn;
+    const selected = venn.selectedSamples;
+    if (!selected || selected.length < 2) { venn._membership = null; return null; }
+
+    const selectedSet = new Set(selected);
+
+    // Per-sample reaction sets (unique by R-number)
+    const sampleReactions = new Map(); // sampleId → Set<reactionId>
+    const sampleNames = new Map();     // sampleId → display name
+
+    for (const child of project.children) {
+        const sampleId = child.id || child.key;
+        if (!selectedSet.has(sampleId)) continue;
+
+        const data = child.children?.[0]?.data;
+        if (!Array.isArray(data)) continue;
+
+        const rxSet = new Set();
+        for (const row of data) {
+            const rxRaw = row[2];
+            if (!rxRaw || typeof rxRaw !== 'string') continue;
+            const m = rxRaw.match(/^(R\d{5})/);
+            if (m) rxSet.add(m[1]);
+        }
+        sampleReactions.set(sampleId, rxSet);
+        sampleNames.set(sampleId, child.children?.[0]?.name || child.title || sampleId);
+    }
+
+    const N = sampleReactions.size;
+    if (N < 2) { MC.ui.venn._membership = null; return null; }
+
+    // Collect all reactions across selected samples
+    const allReactions = new Set();
+    for (const rxSet of sampleReactions.values()) {
+        for (const rx of rxSet) allReactions.add(rx);
+    }
+
+    // Compute membership signature for each reaction
+    // Signature = sorted list of sample IDs that contain this reaction
+    const reactionSignatures = new Map(); // reactionId → sorted sampleId[]
+    const sampleIds = [...sampleReactions.keys()];
+
+    for (const rx of allReactions) {
+        const memberOf = [];
+        for (const sid of sampleIds) {
+            if (sampleReactions.get(sid).has(rx)) memberOf.push(sid);
+        }
+        reactionSignatures.set(rx, memberOf);
+    }
+
+    // Group by degree (k) and exact signature
+    const byDegree = new Map();    // k → Set<reactionId>
+    const bySignature = new Map(); // sigString → { reactions: Set, samples: string[] }
+
+    for (const [rx, members] of reactionSignatures) {
+        const k = members.length;
+        if (!byDegree.has(k)) byDegree.set(k, new Set());
+        byDegree.get(k).add(rx);
+
+        const sigStr = members.join('+');
+        if (!bySignature.has(sigStr)) {
+            bySignature.set(sigStr, { reactions: new Set(), samples: members });
+        }
+        bySignature.get(sigStr).reactions.add(rx);
+    }
+
+    // Build non-empty signatures sorted by degree desc, then alphabetically
+    const nonEmptySignatures = [];
+    for (const [sig, data] of bySignature) {
+        nonEmptySignatures.push({
+            sig,
+            k: data.samples.length,
+            samples: data.samples,
+            reactions: data.reactions,
+        });
+    }
+    nonEmptySignatures.sort((a, b) => b.k - a.k || a.sig.localeCompare(b.sig));
+
+    const result = { byDegree, bySignature, sampleNames, N, allReactions, nonEmptySignatures, sampleReactions };
+    MC.ui.venn._membership = result;
+    return result;
+}
+
+/**
+ * Get filtered rows for the current Venn selection.
+ * Called by the geometry builder when Venn mode is active.
+ * Returns { rows: Array<[pathway, ec, reactionId]>, filteredReactions: Set<string> } or null.
+ */
+function _getVennFilteredRows() {
+    const venn = MC.ui.venn;
+    if (!venn.enabled) return null;
+
+    const mem = venn._membership || _computeVennMembership();
+    if (!mem) return null;
+
+    const { byDegree, bySignature, N } = mem;
+    let targetReactions = new Set();
+
+    switch (venn.mode) {
+        case 'core':
+            targetReactions = byDegree.get(N) || new Set();
+            break;
+        case 'unique':
+            targetReactions = byDegree.get(1) || new Set();
+            break;
+        case 'exactK': {
+            const k = Math.min(Math.max(1, venn.k), N);
+            targetReactions = byDegree.get(k) || new Set();
+            break;
+        }
+        case 'atLeastK': {
+            const k = Math.min(Math.max(1, venn.k), N);
+            for (let i = k; i <= N; i++) {
+                const set = byDegree.get(i);
+                if (set) for (const rx of set) targetReactions.add(rx);
+            }
+            break;
+        }
+        case 'exact': {
+            const sigData = bySignature.get(venn.exactCombo);
+            if (sigData) targetReactions = sigData.reactions;
+            break;
+        }
+        default:
+            targetReactions = mem.allReactions;
+    }
+
+    if (targetReactions.size === 0) return { rows: [], filteredReactions: targetReactions };
+
+    // Collect matching rows from ALL samples (showing pathway context)
+    const project = MC.data.currentProject;
+    const rows = [];
+    const selectedSet = new Set(venn.selectedSamples);
+    const seenPair = new Set();
+
+    for (const child of project.children) {
+        const sampleId = child.id || child.key;
+        if (!selectedSet.has(sampleId)) continue;
+
+        const data = child.children?.[0]?.data;
+        if (!Array.isArray(data)) continue;
+
+        for (const row of data) {
+            const rxRaw = row[2];
+            if (!rxRaw) continue;
+            const m = rxRaw.match(/^(R\d{5})/);
+            if (!m || !targetReactions.has(m[1])) continue;
+            // Dedup by pathway+reaction
+            const key = `${row[0]}|${m[1]}`;
+            if (!seenPair.has(key)) {
+                seenPair.add(key);
+                rows.push(row);
+            }
+        }
+    }
+
+    return { rows, filteredReactions: targetReactions };
+}
+
+MC.functions.getVennFilteredRows = _getVennFilteredRows;
+MC.functions.computeVennMembership = _computeVennMembership;
+
+// ── Venn derived layout — single owner of all Venn spatial state ─────────
+
+/**
+ * _revertVennLayout() — sole authority for removing all Venn-derived visuals.
+ * Clears: bounding volumes, per-instance vennPositions, _derivedXZ, line state.
+ * After calling, a canonical rebuildGeometry() restores the normal layout.
+ */
+function _revertVennLayout() {
+    const venn = MC.ui.venn;
+    // Remove bounding volume meshes
+    for (const mesh of venn._boundingVolumes) {
+        mesh.parent?.remove(mesh);
+        mesh.geometry?.dispose();
+        mesh.material?.dispose();
+    }
+    venn._boundingVolumes = [];
+    // Clear derived position lookups
+    venn._derivedXZ = null;
+    // Clear per-instance derived positions
+    if (MC.scene.allReactionsInstancesMeshes) {
+        MC.scene.allReactionsInstancesMeshes.traverse(obj => {
+            if (obj.isInstancedMesh) delete obj.userData.vennPositions;
+        });
+    }
+}
+
+/**
+ * _applyVennLayout() — repositions reaction instances into concentric shells
+ * using Chebyshev-radius ordering from a shared center.
+ *
+ * Algorithm:
+ *  1. Generate a pool of integer (X,Z) cells ordered by Chebyshev distance
+ *     from a center point (spiral outward).
+ *  2. Group reactions by degree (N first → 1 last).
+ *  3. Assign cells to each degree group in order. Degree-N gets the innermost
+ *     cells, degree-1 gets the outermost.
+ *  4. Within a degree, reactions keep canonical sort order for determinism.
+ *
+ * Result: no degree-(k-1) reaction is more central than any degree-k reaction.
+ * Cumulative >=k bounding volumes are honest nested containers.
+ *
+ * Canonical MC.data.allReactionsXZ is never mutated.
+ */
+function _applyVennLayout() {
+    if (!_isVennActive()) return;
+    _revertVennLayout(); // clean before applying
+
+    const venn = MC.ui.venn;
+    const mem = venn._membership;
+    const { byDegree, N } = mem;
+
+    const xScale = MC.settings.currentScaleX || 1;
+    const yScale = MC.settings.currentScaleY || 1;
+    const zScale = MC.settings.currentScaleZ || 1;
+
+    const scene = updateRender.mainScene;
+    if (!scene) return;
+
+    // 1. Build reaction → degree map
+    const rxDegreeMap = new Map();
+    for (const [k, rxSet] of byDegree) {
+        for (const rx of rxSet) rxDegreeMap.set(rx, k);
+    }
+
+    // 2. Sort reactions into degree groups from FULL membership (not filtered
+    //    by currently built instances) so positions are filter-invariant.
+    const canonIdx = new Map();
+    (MC.data.uniqueReactions || []).forEach((rx, i) => canonIdx.set(rx, i));
+
+    const degreeGroups = []; // [{k, reactions:[rxId,...]}] sorted N→1
+    for (let k = N; k >= 1; k--) {
+        const rxSet = byDegree.get(k);
+        if (!rxSet || rxSet.size === 0) continue;
+        const sorted = [...rxSet];
+        sorted.sort((a, b) => (canonIdx.get(a) || 0) - (canonIdx.get(b) || 0));
+        degreeGroups.push({ k, reactions: sorted });
+    }
+
+    if (degreeGroups.length === 0) return;
+
+    // 3. Assign Chebyshev cells with strictly disjoint radial bands per degree.
+    //    maxR(degree k) < minR(degree k-1) for every consecutive non-empty pair.
+    //    Within a partial ring, members are distributed evenly around the perimeter.
+    const cx = 50, cz = 50;
+    const derivedXZ = new Map();
+    let nextStartR = 0;
+
+    for (const group of degreeGroups) {
+        let assigned = 0;
+        let r = nextStartR;
+
+        while (assigned < group.reactions.length) {
+            // Build perimeter cells for Chebyshev ring r
+            const ring = [];
+            if (r === 0) {
+                ring.push({ x: cx, z: cz });
+            } else {
+                for (let x = cx - r; x <= cx + r; x++) ring.push({ x, z: cz - r });
+                for (let z = cz - r + 1; z <= cz + r; z++) ring.push({ x: cx + r, z });
+                for (let x = cx + r - 1; x >= cx - r; x--) ring.push({ x, z: cz + r });
+                for (let z = cz + r - 1; z >= cz - r + 1; z--) ring.push({ x: cx - r, z });
+            }
+
+            const remaining = group.reactions.length - assigned;
+            const take = Math.min(remaining, ring.length);
+
+            if (take < ring.length) {
+                // Partial ring: distribute evenly around perimeter
+                for (let i = 0; i < take; i++) {
+                    const ci = Math.floor(i * ring.length / take);
+                    derivedXZ.set(group.reactions[assigned + i], [ring[ci].x, ring[ci].z]);
+                }
+            } else {
+                // Full ring: use all cells in order
+                for (let i = 0; i < take; i++) {
+                    derivedXZ.set(group.reactions[assigned + i], [ring[i].x, ring[i].z]);
+                }
+            }
+
+            assigned += take;
+            r++;
+        }
+        // Next degree starts at the ring after this degree's last used ring
+        nextStartR = r;
+    }
+    venn._derivedXZ = derivedXZ;
+
+    // 6. Remap instance matrices — preserve Y (pathway), replace X/Z
+    const obj3d = new THREE.Object3D();
+    MC.scene.allReactionsInstancesMeshes.traverse(im => {
+        if (!im.isInstancedMesh || !im.userData?.rxIdList) return;
+
+        const rxIdList = im.userData.rxIdList;
+        const basePositions = im.userData.basePositions;
+        if (!basePositions) return;
+        const vennPositions = [];
+
+        for (let i = 0; i < im.count; i++) {
+            const rx = rxIdList[i];
+            const newXZ = derivedXZ.get(rx);
+            if (newXZ) {
+                const [nx, nz] = newXZ;
+                const baseY = basePositions[i].y;
+                vennPositions.push(new THREE.Vector3(nx, baseY, nz));
+
+                obj3d.position.set(nx * xScale, baseY * yScale, nz * zScale);
+                obj3d.quaternion.set(0, 0, 0, 1);
+                obj3d.scale.set(1, 1, 1);
+                obj3d.updateMatrix();
+                im.setMatrixAt(i, obj3d.matrix);
+            } else {
+                vennPositions.push(basePositions[i].clone());
+            }
+        }
+
+        im.userData.vennPositions = vennPositions;
+        im.instanceMatrix.needsUpdate = true;
+    });
+
+    // 7. Reposition connector lines to match derived X/Z
+    for (const linesObj of (MC.scene.allReactionsLines?.children || [])) {
+        if (!linesObj.isLine) continue;
+        const posAttr = linesObj.geometry?.getAttribute('position');
+        const lineRxIds = linesObj.userData?.rxIdList;
+        if (!posAttr || !lineRxIds) continue;
+
+        const positions = posAttr.array;
+        for (let seg = 0; seg < lineRxIds.length; seg++) {
+            const rx = lineRxIds[seg];
+            const newXZ = derivedXZ.get(rx);
+            if (!newXZ) continue;
+            const [nx, nz] = newXZ;
+            const vi = seg * 6;
+            positions[vi + 0] = nx;
+            positions[vi + 2] = nz;
+            positions[vi + 3] = nx;
+            positions[vi + 5] = nz;
+        }
+        posAttr.needsUpdate = true;
+    }
+
+    // 8. Create cumulative >=k bounding volumes
+    _buildVennVolumes();
+}
+
+/**
+ * Build cumulative >=k bounding volumes from derived positions.
+ * Callable standalone (from scale hook) or from _applyVennLayout.
+ */
+function _buildVennVolumes() {
+    // Remove existing volumes (but not other derived state)
+    const venn = MC.ui.venn;
+    for (const mesh of venn._boundingVolumes) {
+        mesh.parent?.remove(mesh);
+        mesh.geometry?.dispose();
+        mesh.material?.dispose();
+    }
+    venn._boundingVolumes = [];
+
+    if (!_isVennActive()) return;
+
+    const mem = venn._membership;
+    const { byDegree, N } = mem;
+    const derivedXZ = venn._derivedXZ;
+    if (!derivedXZ) return;
+
+    const xScale = MC.settings.currentScaleX || 1;
+    const yScale = MC.settings.currentScaleY || 1;
+    const zScale = MC.settings.currentScaleZ || 1;
+
+    const scene = updateRender.mainScene;
+    if (!scene) return;
+
+    // Build reaction → degree map
+    const rxDegreeMap = new Map();
+    for (const [k, rxSet] of byDegree) {
+        for (const rx of rxSet) rxDegreeMap.set(rx, k);
+    }
+
+    // Full Y range from pathways
+    let globalMinY = Infinity, globalMaxY = -Infinity;
+    const pwPos = MC.data.pathwaysPositions;
+    if (pwPos) {
+        for (const pw of Object.values(pwPos)) {
+            const sy = pw * yScale;
+            if (sy < globalMinY) globalMinY = sy;
+            if (sy > globalMaxY) globalMaxY = sy;
+        }
+    }
+    if (globalMinY > globalMaxY) { globalMinY = 0; globalMaxY = 10; }
+
+    // Cumulative >=k volumes: k=N is smallest (innermost), k=1 largest
+    for (let k = N; k >= 1; k--) {
+        let minX = Infinity, maxX = -Infinity;
+        let minZ = Infinity, maxZ = -Infinity;
+        let anyFound = false;
+
+        for (const [rx, deg] of rxDegreeMap) {
+            if (deg < k) continue;
+            if (!derivedXZ.has(rx)) continue;
+            const [nx, nz] = derivedXZ.get(rx);
+            const sx = nx * xScale;
+            const sz = nz * zScale;
+            if (sx < minX) minX = sx;
+            if (sx > maxX) maxX = sx;
+            if (sz < minZ) minZ = sz;
+            if (sz > maxZ) maxZ = sz;
+            anyFound = true;
+        }
+
+        if (!anyFound) continue;
+
+        const pad = 1.0;
+        const sizeX = Math.max(2, (maxX - minX) + pad * 2);
+        const sizeY = Math.max(2, (globalMaxY - globalMinY) + pad * 2);
+        const sizeZ = Math.max(2, (maxZ - minZ) + pad * 2);
+        const cx = (minX + maxX) / 2;
+        const cy = (globalMinY + globalMaxY) / 2;
+        const cz = (minZ + maxZ) / 2;
+
+        const color = VENN_LAYER_COLORS[Math.min(N - k, VENN_LAYER_COLORS.length - 1)];
+        const opacity = 0.06 + (k / N) * 0.10;
+        const radius = Math.max(0.1, Math.min(sizeX, sizeY, sizeZ) * 0.08);
+        const geom = new RoundedBoxGeometry(sizeX, sizeY, sizeZ, 2, radius);
+        const mat = new THREE.MeshBasicMaterial({
+            color, transparent: true, opacity, depthWrite: false, side: THREE.DoubleSide,
+        });
+        const mesh = new THREE.Mesh(geom, mat);
+        mesh.position.set(cx, cy, cz);
+        mesh.renderOrder = -10 + k;
+        scene.add(mesh);
+        venn._boundingVolumes.push(mesh);
+    }
+}
+
+MC.functions.applyVennLayout = _applyVennLayout;
+MC.functions._rebuildVennVolumes = _buildVennVolumes;
+
+// ── Venn lifecycle reset ─────────────────────────────────────────────────────
+function _resetVennState() {
+    MC.ui.venn.enabled = false;
+    MC.ui.venn._membership = null;
+    MC.ui.venn._derivedXZ = null;
+    MC.ui.venn.selectedSamples = [];
+    MC.ui.venn.mode = 'core';
+    MC.ui.venn.k = 1;
+    MC.ui.venn.exactCombo = null;
+    _revertVennLayout();
+    if (MC.ui.vennCtrl) MC.ui.vennCtrl.updateDisplay();
+    MC.ui.__wasVennTreeOnce = false;
+}
+
+// ── Legionella example loader ───────────────────────────────────────────────
+
+async function _loadLegionellaVenn(label) {
+    try {
+        console.info('[Examples] Loading Legionella Venn:', label);
+        _resetVennState();
+
+        const resp = await fetch('/prism/data/metacube/legionella_venn.json');
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const vennData = await resp.json();
+
+        // Build MCProject with 5 samples
+        const project = new bioModels.MCProject('Legionella pneumophila');
+        for (const strain of vennData.strains) {
+            const metagenome = new bioModels.Metagenome(strain.name);
+            metagenome.key = metagenome.id; // A7: geometry uses parent.key
+            const sample = new bioModels.Sample(strain.name, strain.sourceFile);
+            sample.name = strain.name;
+            sample.data = strain.rows;
+            metagenome.children.push(sample);
+            project.children.push(metagenome);
+        }
+
+        MC.data.currentProject = project;
+        entityRegistry.populateFromProject(project);
+
+        // Rebuild FancyTree UI
+        const tree = $('#sceneGraphTree').fancytree('getTree');
+        const root = tree.getRootNode();
+        root.removeChildren();
+        tree.reload([{
+            title: `scene graph [${project.title}]`,
+            key: 'mcproject',
+            folder: true, expanded: true, children: [],
+            type: 'sceneRoot', icon: false,
+        }]);
+
+        // Populate operand dropdowns
+        const datasetsOptions = [];
+        project.children.forEach(child => {
+            datasetsOptions.push([child.id, child.children[0].name]);
+        });
+        let optionsMarkup = '';
+        datasetsOptions.forEach(o => {
+            optionsMarkup += `<option value="${o[0]}">${o[1]}</option>`;
+        });
+        MC.ui.operand_A.innerHTML = optionsMarkup;
+        MC.ui.operand_B.innerHTML = optionsMarkup;
+
+        // Default A/B operands
+        const allValues = Array.from(MC.ui.operand_A.options).map(o => o.value);
+        onA(allValues[0] || '');
+        onB(allValues[1] || allValues[0] || '');
+
+        // Add samples to tree
+        const mcNode = tree.getNodeByKey('mcproject');
+        project.children.forEach(parent => {
+            parent.children.forEach(child => {
+                const sample = new bioModels.Sample(child.name, '');
+                sample.title = `${child.name} (${sample.type})`;
+                sample.key = child.key || `${parent.key}|${child.name}`;
+                mcNode.addChildren([sample]);
+            });
+        });
+
+        updateRender.buildGeometry();
+        _registerMetaDAGDataset(project.title);
+
+        // Pre-populate Venn sample checkboxes (Venn NOT auto-enabled)
+        MC.ui.venn.selectedSamples = project.children.map(c => c.id || c.key);
+        if (typeof MC.functions._refreshVennSampleCheckboxes === 'function') {
+            MC.functions._refreshVennSampleCheckboxes();
+        }
+
+        console.info('[Examples] Legionella Venn loaded:', vennData.strains.length, 'strains');
+
+    } catch (err) {
+        console.error('[Examples] Legionella Venn error:', err);
+        alert('Failed to load Legionella Venn example. See console.');
+    }
+}
+
+// ── Venn tree mode (parallels enterBooleanTreeMode / exitBooleanTreeMode) ───
+
+function enterVennTreeMode() {
+    MC.ui.__wasVennTreeOnce = true;
+    const tree = $('#sceneGraphTree').fancytree('getTree');
+    if (!tree) return;
+
+    const root = tree.getRootNode();
+    root.removeChildren();
+    tree.reload([{
+        title: `scene graph [${MC.data.currentProject?.title || 'project'}]`,
+        key: 'mcproject',
+        folder: true, expanded: true, children: [],
+        type: 'sceneRoot', icon: false,
+    }]);
+
+    const mem = MC.ui.venn._membership;
+    if (!mem) return;
+
+    const mcNode = tree.getNodeByKey('mcproject');
+    if (!mcNode) return;
+
+    const venn = MC.ui.venn;
+    const vennResult = _getVennFilteredRows();
+    if (!vennResult) return;
+
+    // Group filtered rows by pathway
+    const grouped = new Map();
+    for (const row of vennResult.rows) {
+        const pw = row[0];
+        const rx = row[2]?.match?.(/^(R\d{5})/)?.[1] || row[2];
+        if (!grouped.has(pw)) grouped.set(pw, new Set());
+        grouped.get(pw).add(rx);
+    }
+
+    // Mode label
+    let modeLabel = venn.mode;
+    if (venn.mode === 'core') modeLabel = `Core (${mem.N}/${mem.N})`;
+    else if (venn.mode === 'unique') modeLabel = 'Unique (1/N)';
+    else if (venn.mode === 'exactK') modeLabel = `Exactly ${venn.k}/${mem.N}`;
+    else if (venn.mode === 'atLeastK') modeLabel = `At least ${venn.k}/${mem.N}`;
+    else if (venn.mode === 'exact') modeLabel = `Exact: ${venn.exactCombo}`;
+
+    const sampleNode = mcNode.addNode({
+        title: `Venn: ${modeLabel} (${vennResult.filteredReactions.size} reactions)`,
+        key: 'sample|VENN',
+        folder: true, expanded: true, type: 'sample', children: [], icon: false,
+    });
+    sampleNode.data = { isVennResult: true };
+
+    // Pathway IDs for selectElement compatibility
+    const idByName = {};
+    if (Array.isArray(MC.data.pathwayModels)) {
+        for (const m of MC.data.pathwayModels) {
+            if (m?.name && m?.id) idByName[m.name] = m.id;
+        }
+    }
+
+    grouped.forEach((rxSet, pathwayName) => {
+        const pathwayUUID = idByName[pathwayName] || pathwayName;
+        const pwNode = sampleNode.addNode({
+            title: `${pathwayName} (pathway)`,
+            key: pathwayUUID,
+            folder: true, expanded: true, type: 'pathway', icon: false,
+        });
+        rxSet.forEach(rxId => {
+            const reactionUuid = `${pathwayUUID}|VENN|${rxId}`;
+            pwNode.addNode({
+                title: rxId,
+                key: reactionUuid,
+                folder: false, expanded: false, type: 'reaction', icon: false,
+            });
+        });
+    });
+
+    mcNode.setExpanded(true);
+    sampleNode.setExpanded(true);
+}
+
+function exitVennTreeMode() {
+    // Derived-visual cleanup is owned by the caller (_resetVennState or
+    // Venn-OFF handler) via _revertVennLayout(). This function only
+    // restores the FancyTree and rebuilds canonical geometry.
+    const tree = $('#sceneGraphTree').fancytree('getTree');
+    if (!tree) return;
+
+    tree.reload([{
+        title: `scene graph [${MC.data.currentProject?.title || 'project'}]`,
+        key: 'mcproject',
+        folder: true, expanded: true, children: [],
+        type: 'sceneRoot', icon: false,
+    }]);
+
+    const mcNode = tree.getNodeByKey('mcproject');
+    if (!mcNode) return;
+
+    if (MC.data.currentProject?.children) {
+        MC.data.currentProject.children.forEach(parent => {
+            if (!parent.children) return;
+            parent.children.forEach(child => {
+                mcNode.addChildren([{
+                    title: `${child.name || child.title} (sample)`,
+                    key: child.key || `${parent.key}|${child.name}`,
+                    folder: true, expanded: false, type: 'sample', children: [], icon: false,
+                }]);
+            });
+        });
+    }
+
+    mcNode.setExpanded(true);
+    // Canonical rebuild restores normal geometry after _revertVennLayout cleared derived state
+    updateRender.rebuildGeometry();
+}
+
+/**
+ * Main Venn refresh: normalization → membership → geometry → layout → UI sync.
+ * Correct sequence per A1/A2/A3 requirements.
+ */
+function _refreshVennUI() {
+    if (!MC.ui.venn.enabled) return;
+
+    const venn = MC.ui.venn;
+
+    // --- Pre-membership normalization ---
+    // Deduplicate selectedSamples
+    venn.selectedSamples = [...new Set(venn.selectedSamples)];
+    const N = venn.selectedSamples.length;
+
+    // Clamp k to valid N-based bounds
+    if (venn.k > N) venn.k = Math.max(1, N);
+    if (venn.k < 1) venn.k = 1;
+
+    // Insufficient selection: clear and return
+    if (N < 2) {
+        venn._membership = null;
+        _revertVennLayout();
+        if (MC.ui.__wasVennTreeOnce) exitVennTreeMode();
+        if (typeof MC.functions._refreshVennComboDropdown === 'function') {
+            MC.functions._refreshVennComboDropdown();
+        }
+        return;
+    }
+
+    // --- Compute NEW membership ---
+    _computeVennMembership();
+
+    // --- Post-membership normalization ---
+    const mem = venn._membership;
+    if (!mem) return;
+
+    // Normalize mode/exactCombo against NEW membership
+    if (venn.mode === 'exact') {
+        if (!venn.exactCombo || !mem.bySignature.has(venn.exactCombo)) {
+            // Fall back to first available signature
+            const first = mem.nonEmptySignatures[0];
+            venn.exactCombo = first ? first.sig : null;
+        }
+    }
+
+    // Re-clamp k against actual N (membership may have fewer valid samples)
+    if (venn.k > mem.N) venn.k = mem.N;
+
+    // --- Rebuild and layout ---
+    // rebuildGeometry() invokes MC.functions.applyVennLayout via its hook
+    // when Venn is active, so no explicit _applyVennLayout() call needed.
+    updateRender.rebuildGeometry();
+    enterVennTreeMode();
+
+    // --- Sync controls ---
+    if (typeof MC.functions._refreshVennComboDropdown === 'function') {
+        MC.functions._refreshVennComboDropdown();
+    }
 }
 
 // Window action handlers (menu UI created in createMenuBar)
@@ -2597,7 +3434,9 @@ export function createMenuBar() {
 
     menuBar.on('action', ({ action, item }) => {
         if (action === 'mc:example:load') {
-            if (item?.type === 'kegg') {
+            if (item?.type === 'legionella-venn') {
+                _loadLegionellaVenn(item.label);
+            } else if (item?.type === 'kegg') {
                 _loadKEGGExample(item.mapId, item.label);
             } else if (item?.type === 'reactome') {
                 _loadNetworkExample('reactome', item.pathwayId, item.label);
@@ -2700,6 +3539,11 @@ export function createSettingsGUI() {
     boolChk.checked = false;
     boolChk.addEventListener('change', () => {
         MC.ui.booleans.booleans = boolChk.checked;
+        // Mutual exclusivity: disable Venn when Boolean enabled
+        if (boolChk.checked && MC.ui.venn.enabled) {
+            _resetVennState();
+            _setVennControlsEnabled(false);
+        }
         updateOperandsEnabled(boolChk.checked);
         try { updateRender.rebuildGeometry(); }
         finally {
@@ -2746,6 +3590,246 @@ export function createSettingsGUI() {
     }
     MC.ui.updateOperandsEnabled = updateOperandsEnabled;
     updateOperandsEnabled(false);
+
+    // ── Venn / Multi-sample section (inside Boolean Operations body) ────
+    const vennSep = document.createElement('div');
+    vennSep.style.cssText = 'border-top:1px solid #333355; margin:6px 0 4px;';
+    opsBody.appendChild(vennSep);
+
+    const vennLabel = document.createElement('div');
+    vennLabel.style.cssText = 'color:#4fc3f7; font-size:12px; padding:2px 10px 4px; font-weight:600;';
+    vennLabel.textContent = 'Venn / Multi-sample';
+    opsBody.appendChild(vennLabel);
+
+    // Venn enable toggle
+    const vennEnRow = document.createElement('div');
+    vennEnRow.className = 'mc-ctrl-row';
+    const vennEnLbl = document.createElement('span');
+    vennEnLbl.className = 'mc-ctrl-label';
+    vennEnLbl.textContent = 'venn analysis';
+    const vennEnChk = document.createElement('input');
+    vennEnChk.type = 'checkbox';
+    vennEnChk.className = 'mc-ctrl-checkbox';
+    vennEnChk.checked = false;
+    vennEnChk.addEventListener('change', () => {
+        MC.ui.venn.enabled = vennEnChk.checked;
+        // Mutual exclusivity: disable Boolean when Venn enabled
+        if (vennEnChk.checked && MC.ui.booleans?.booleans) {
+            MC.ui.booleans.booleans = false;
+            updateOperandsEnabled(false);
+            if (MC.ui.booleansCtrl) MC.ui.booleansCtrl.updateDisplay();
+            if (MC.ui.__wasBooleanTreeOnce) {
+                MC.ui.__wasBooleanTreeOnce = false;
+                exitBooleanTreeMode();
+            }
+        }
+        _setVennControlsEnabled(vennEnChk.checked);
+        if (vennEnChk.checked) {
+            _refreshVennUI();
+        } else {
+            _revertVennLayout();
+            if (MC.ui.__wasVennTreeOnce) exitVennTreeMode();
+        }
+    });
+    vennEnRow.append(vennEnLbl, vennEnChk);
+    opsBody.appendChild(vennEnRow);
+    MC.ui.vennCtrl = {
+        updateDisplay() { vennEnChk.checked = !!MC.ui.venn.enabled; }
+    };
+
+    // Sample checkboxes container
+    const sampleBoxLabel = document.createElement('div');
+    sampleBoxLabel.className = 'mc-ctrl-row';
+    sampleBoxLabel.style.cssText = 'color:#889; font-size:11px; padding:4px 10px;';
+    sampleBoxLabel.textContent = 'Samples:';
+    opsBody.appendChild(sampleBoxLabel);
+
+    const sampleContainer = document.createElement('div');
+    sampleContainer.id = 'venn-sample-checkboxes';
+    sampleContainer.style.cssText = 'padding:2px 10px; max-height:120px; overflow-y:auto;';
+    opsBody.appendChild(sampleContainer);
+
+    // Analysis mode
+    const vennModeSel = _mcDropdown(opsBody, 'mode', [
+        ['Core (all selected)', 'core'],
+        ['Unique (1 only)', 'unique'],
+        ['Shared by exactly k', 'exactK'],
+        ['Shared by at least k', 'atLeastK'],
+        ['Exact combination', 'exact'],
+    ], 'core', v => {
+        MC.ui.venn.mode = v;
+        _updateVennKVisibility();
+        if (MC.ui.venn.enabled) _refreshVennUI();
+    });
+
+    // k slider row
+    const kRow = document.createElement('div');
+    kRow.className = 'mc-ctrl-row';
+    kRow.id = 'venn-k-row';
+    const kLbl = document.createElement('span');
+    kLbl.className = 'mc-ctrl-label';
+    kLbl.textContent = 'k';
+    const kSlider = document.createElement('input');
+    kSlider.type = 'range';
+    kSlider.min = '1'; kSlider.max = '5'; kSlider.value = '5';
+    kSlider.style.cssText = 'flex:1; cursor:pointer;';
+    const kVal = document.createElement('span');
+    kVal.style.cssText = 'color:#ccc; font-size:12px; min-width:20px; text-align:right;';
+    kVal.textContent = '5';
+    kSlider.addEventListener('input', () => {
+        MC.ui.venn.k = parseInt(kSlider.value, 10);
+        kVal.textContent = kSlider.value;
+        if (MC.ui.venn.enabled) _refreshVennUI();
+    });
+    kRow.append(kLbl, kSlider, kVal);
+    opsBody.appendChild(kRow);
+
+    // Exact combination dropdown
+    const comboRow = document.createElement('div');
+    comboRow.className = 'mc-ctrl-row';
+    comboRow.id = 'venn-combo-row';
+    const comboLbl = document.createElement('span');
+    comboLbl.className = 'mc-ctrl-label';
+    comboLbl.textContent = 'combination';
+    const comboSel = document.createElement('select');
+    comboSel.className = 'mc-ctrl-select';
+    comboSel.id = 'venn-combo-select';
+    comboSel.addEventListener('change', () => {
+        MC.ui.venn.exactCombo = comboSel.value;
+        if (MC.ui.venn.enabled) _refreshVennUI();
+    });
+    comboRow.append(comboLbl, comboSel);
+    opsBody.appendChild(comboRow);
+
+    // Display mode
+    _mcDropdown(opsBody, 'display', [
+        ['Isolate', 'isolate'],
+        ['Highlight context', 'highlight'],
+    ], 'isolate', v => {
+        MC.ui.venn.displayMode = v;
+        if (MC.ui.venn.enabled) _refreshVennUI();
+    });
+
+    // Stats label
+    const statsEl = document.createElement('div');
+    statsEl.id = 'venn-stats';
+    statsEl.style.cssText = 'color:#889; font-size:11px; padding:4px 10px;';
+    opsBody.appendChild(statsEl);
+
+    // Venn controls: enable/disable helpers
+    const vennCtrls = [vennModeSel, { rowEl: kRow, selectEl: kSlider }, { rowEl: comboRow, selectEl: comboSel }];
+    function _setVennControlsEnabled(enabled) {
+        for (const c of vennCtrls) {
+            c.rowEl.classList.toggle('mc-ctrl-disabled', !enabled);
+            if (c.selectEl) c.selectEl.disabled = !enabled;
+        }
+        sampleContainer.style.opacity = enabled ? '1' : '0.4';
+        sampleContainer.style.pointerEvents = enabled ? 'auto' : 'none';
+    }
+    _setVennControlsEnabled(false);
+
+    function _updateVennKVisibility() {
+        const mode = MC.ui.venn.mode;
+        kRow.style.display = (mode === 'exactK' || mode === 'atLeastK') ? '' : 'none';
+        comboRow.style.display = mode === 'exact' ? '' : 'none';
+    }
+    _updateVennKVisibility();
+
+    // ── Venn helpers (closures over DOM created above) ─────────────────
+    MC.functions._refreshVennSampleCheckboxes = _refreshVennSampleCheckboxes;
+    MC.functions._refreshVennComboDropdown = _refreshVennComboDropdown;
+
+    function _refreshVennSampleCheckboxes() {
+        sampleContainer.innerHTML = '';
+        const project = MC.data.currentProject;
+        if (!project?.children?.length) return;
+
+        const selected = new Set(MC.ui.venn.selectedSamples);
+
+        for (const child of project.children) {
+            const sampleId = child.id || child.key;
+            const name = child.children?.[0]?.name || child.title || sampleId;
+
+            const row = document.createElement('div');
+            row.style.cssText = 'display:flex; align-items:center; gap:6px; padding:2px 0;';
+
+            const cb = document.createElement('input');
+            cb.type = 'checkbox';
+            cb.checked = selected.has(sampleId);
+            cb.style.cssText = 'cursor:pointer; margin:0;';
+            cb.addEventListener('change', () => {
+                if (cb.checked) {
+                    if (!MC.ui.venn.selectedSamples.includes(sampleId)) {
+                        MC.ui.venn.selectedSamples.push(sampleId);
+                    }
+                } else {
+                    MC.ui.venn.selectedSamples = MC.ui.venn.selectedSamples.filter(s => s !== sampleId);
+                }
+                // Update k slider max
+                const N = MC.ui.venn.selectedSamples.length;
+                kSlider.max = String(Math.max(1, N));
+                if (MC.ui.venn.k > N) { MC.ui.venn.k = Math.max(1, N); kSlider.value = String(MC.ui.venn.k); kVal.textContent = String(MC.ui.venn.k); }
+                // _refreshVennUI handles N < 2 safely (A3)
+                if (MC.ui.venn.enabled) _refreshVennUI();
+            });
+
+            const lbl = document.createElement('span');
+            lbl.style.cssText = 'color:#ccc; font-size:12px;';
+            lbl.textContent = name;
+
+            row.append(cb, lbl);
+            sampleContainer.appendChild(row);
+        }
+
+        // Update k slider max
+        const N = MC.ui.venn.selectedSamples.length;
+        kSlider.max = String(Math.max(1, N));
+        kVal.textContent = kSlider.value;
+    }
+
+    function _refreshVennComboDropdown() {
+        comboSel.innerHTML = '';
+        const mem = MC.ui.venn._membership;
+        if (!mem) {
+            statsEl.textContent = MC.ui.venn.enabled ? 'Select at least 2 samples' : '';
+            return;
+        }
+
+        const { nonEmptySignatures, sampleNames } = mem;
+        for (const entry of nonEmptySignatures) {
+            if (entry.reactions.size === 0) continue;
+            const names = entry.samples.map(s => sampleNames.get(s) || s).join(' + ');
+            const opt = document.createElement('option');
+            opt.value = entry.sig;
+            opt.textContent = `${names} (${entry.k}/${mem.N}, ${entry.reactions.size} rx)`;
+            comboSel.appendChild(opt);
+        }
+
+        // A2: Re-sync selected option with exactCombo state
+        const venn = MC.ui.venn;
+        if (comboSel.options.length > 0) {
+            const validValues = [...comboSel.options].map(o => o.value);
+            if (venn.exactCombo && validValues.includes(venn.exactCombo)) {
+                comboSel.value = venn.exactCombo;
+            } else {
+                venn.exactCombo = comboSel.options[0].value;
+                comboSel.value = venn.exactCombo;
+            }
+        }
+
+        // Update stats
+        const stats = [];
+        for (let k = mem.N; k >= 1; k--) {
+            const set = mem.byDegree.get(k);
+            if (set?.size) stats.push(`${k}/${mem.N}: ${set.size}`);
+        }
+        statsEl.textContent = stats.join(' | ');
+
+        // Sync k slider display
+        kSlider.max = String(Math.max(1, mem.N));
+        kSlider.value = String(venn.k);
+        kVal.textContent = String(venn.k);
+    }
 
     // Store for ControlPanel mounting (Phase D: no longer uses #settingsPanel)
     MC.ui._booleanOpsElement = guiRoot;
