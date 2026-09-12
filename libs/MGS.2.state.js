@@ -59,6 +59,20 @@ export const MC = {
         operand_B:             null,
         updateOperandsEnabled: null,   // function, assigned by GUI.js
         __wasBooleanTreeOnce:  false,
+
+        // Venn / N-sample overlap analysis (mutually exclusive with booleans)
+        venn: {
+            enabled: false,
+            mode: 'core',             // 'core','unique','exactK','atLeastK','exact'
+            k: 5,
+            selectedSamples: [],      // sample group IDs currently checked
+            displayMode: 'isolate',   // 'isolate' or 'highlight'
+            exactCombo: null,         // signature string for exact-combination mode
+            _membership: null,        // cached membership result
+            _boundingVolumes: [],     // THREE.Mesh[] for transparent cuboids
+        },
+        vennCtrl: null,
+        __wasVennTreeOnce: false,
     },
 
     // ── Selection state & helpers ──────────────────────────────────
@@ -164,6 +178,11 @@ export const MC = {
         ensureSceneGraphMatchesBooleanMode: null,
         __buildSceneGraphSourceNormal:      null,
         __buildSceneGraphSourceBoolean:     null,
+        getVennFilteredRows:                null,   // returns { rows, layerColors } for geometry builder
+        computeVennMembership:              null,   // recomputes membership from current project
+        applyVennLayout:                    null,   // full derived spatial layout (called after rebuildGeometry when Venn active)
+        _refreshVennSampleCheckboxes:       null,   // UI refresh
+        _refreshVennComboDropdown:          null,   // UI refresh
     },
 };
 

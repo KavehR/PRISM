@@ -2808,8 +2808,12 @@ function _revertVennLayout() {
         mesh.material?.dispose();
     }
     venn._boundingVolumes = [];
-    // Clear derived position lookups
+    // Clear derived position lookups and spatial metadata
     venn._derivedXZ = null;
+    venn._bandBounds = null;
+    venn._vennPitch = null;
+    venn._vennCenter = null;
+    venn._maxOuterR = null;
     // Clear per-instance derived positions
     if (MC.scene.allReactionsInstancesMeshes) {
         MC.scene.allReactionsInstancesMeshes.traverse(obj => {
@@ -2850,18 +2854,17 @@ function _applyVennLayout() {
     const scene = updateRender.mainScene;
     if (!scene) return;
 
-    // 1. Build reaction → degree map
+    // ── 1. Build reaction → degree map ─────────────────────────
     const rxDegreeMap = new Map();
     for (const [k, rxSet] of byDegree) {
         for (const rx of rxSet) rxDegreeMap.set(rx, k);
     }
 
-    // 2. Sort reactions into degree groups from FULL membership (not filtered
-    //    by currently built instances) so positions are filter-invariant.
+    // ── 2. Sort into degree groups (N→1), full membership ──────
     const canonIdx = new Map();
     (MC.data.uniqueReactions || []).forEach((rx, i) => canonIdx.set(rx, i));
 
-    const degreeGroups = []; // [{k, reactions:[rxId,...]}] sorted N→1
+    const degreeGroups = [];
     for (let k = N; k >= 1; k--) {
         const rxSet = byDegree.get(k);
         if (!rxSet || rxSet.size === 0) continue;
@@ -2869,61 +2872,94 @@ function _applyVennLayout() {
         sorted.sort((a, b) => (canonIdx.get(a) || 0) - (canonIdx.get(b) || 0));
         degreeGroups.push({ k, reactions: sorted });
     }
-
     if (degreeGroups.length === 0) return;
 
-    // 3. Assign Chebyshev cells with strictly disjoint radial bands per degree.
-    //    maxR(degree k) < minR(degree k-1) for every consecutive non-empty pair.
-    //    Within a partial ring, members are distributed evenly around the perimeter.
-    const cx = 50, cz = 50;
-    const derivedXZ = new Map();
+    // ── 3. Assign Chebyshev cells as (dx,dz) offsets from (0,0) ──
+    //    Track band boundaries for concentric volume construction.
+    //    Algorithm unchanged from A.1.3; centre shifted to origin.
+    const derivedOffsets = new Map();
+    const bandBounds = new Map();
     let nextStartR = 0;
 
     for (const group of degreeGroups) {
+        const startR = nextStartR;
         let assigned = 0;
-        let r = nextStartR;
+        let r = startR;
 
         while (assigned < group.reactions.length) {
-            // Build perimeter cells for Chebyshev ring r
             const ring = [];
             if (r === 0) {
-                ring.push({ x: cx, z: cz });
+                ring.push({ x: 0, z: 0 });
             } else {
-                for (let x = cx - r; x <= cx + r; x++) ring.push({ x, z: cz - r });
-                for (let z = cz - r + 1; z <= cz + r; z++) ring.push({ x: cx + r, z });
-                for (let x = cx + r - 1; x >= cx - r; x--) ring.push({ x, z: cz + r });
-                for (let z = cz + r - 1; z >= cz - r + 1; z--) ring.push({ x: cx - r, z });
+                for (let x = -r; x <= r; x++) ring.push({ x, z: -r });
+                for (let z = -r + 1; z <= r; z++) ring.push({ x: r, z });
+                for (let x = r - 1; x >= -r; x--) ring.push({ x, z: r });
+                for (let z = r - 1; z >= -r + 1; z--) ring.push({ x: -r, z });
             }
 
             const remaining = group.reactions.length - assigned;
             const take = Math.min(remaining, ring.length);
 
             if (take < ring.length) {
-                // Partial ring: distribute evenly around perimeter
                 for (let i = 0; i < take; i++) {
                     const ci = Math.floor(i * ring.length / take);
-                    derivedXZ.set(group.reactions[assigned + i], [ring[ci].x, ring[ci].z]);
+                    derivedOffsets.set(group.reactions[assigned + i], [ring[ci].x, ring[ci].z]);
                 }
             } else {
-                // Full ring: use all cells in order
                 for (let i = 0; i < take; i++) {
-                    derivedXZ.set(group.reactions[assigned + i], [ring[i].x, ring[i].z]);
+                    derivedOffsets.set(group.reactions[assigned + i], [ring[i].x, ring[i].z]);
                 }
             }
-
             assigned += take;
             r++;
         }
-        // Next degree starts at the ring after this degree's last used ring
+        bandBounds.set(group.k, { startR, endR: r - 1 });
         nextStartR = r;
     }
-    venn._derivedXZ = derivedXZ;
 
-    // 6. Remap instance matrices — preserve Y (pathway), replace X/Z
+    // ── 4. Compute fitting pitch and convert to raw grid coords ──
+    //
+    //    Spaces (see contract §6):
+    //      Visual normalised: visX = rawX, visZ = rawZ × autoScaleZ.
+    //        Grid visual footprint ≈ W × W (square after auto-normalisation).
+    //      Raw grid (storage): rawX = visX, rawZ = visZ / autoScaleZ.
+    //      Scene: sceneX = rawX × currentScaleX, sceneZ = rawZ × currentScaleZ.
+    //
+    //    A common pitch in visual space gives isotropic X/Z BEFORE user scaling.
+    //    User anisotropy (independent X/Y/Z sliders) is preserved intentionally.
+    const W = updateRender.gridRes + 1;   // 101
+    const H = MC.data.gridH || 1;
+    const autoZ = MC.data.autoScaleZ || 1;
+    const visW = W;
+    const visH = H * autoZ;
+    const maxOuterR = Math.max(nextStartR - 1, 0);
+
+    const CONTAINER_MARGIN = 4; // visual units reserved for container padding
+    const usable = Math.min(visW, visH) - CONTAINER_MARGIN * 2;
+    const denom = 2 * maxOuterR + 1;
+    const pitch = denom > 0 ? Math.max(usable / denom, 0.5) : 1;
+
+    // Grid centre in raw coords
+    const rawCX = W / 2;
+    const rawCZ = H / 2;
+
+    // ── 5. Convert offsets → raw grid coords stored in derivedXZ ──
+    //    rawX = rawCX + dx × pitch  (pitch in visual X = raw X units)
+    //    rawZ = rawCZ + dz × pitch / autoZ  (visual→raw Z conversion)
+    const derivedXZ = new Map();
+    for (const [rx, [dx, dz]] of derivedOffsets) {
+        derivedXZ.set(rx, [rawCX + dx * pitch, rawCZ + dz * pitch / autoZ]);
+    }
+    venn._derivedXZ = derivedXZ;
+    venn._bandBounds = bandBounds;
+    venn._vennPitch = pitch;
+    venn._vennCenter = { rawX: rawCX, rawZ: rawCZ };
+    venn._maxOuterR = maxOuterR;
+
+    // ── 6. Remap instance matrices — preserve Y (pathway), replace X/Z ──
     const obj3d = new THREE.Object3D();
     MC.scene.allReactionsInstancesMeshes.traverse(im => {
         if (!im.isInstancedMesh || !im.userData?.rxIdList) return;
-
         const rxIdList = im.userData.rxIdList;
         const basePositions = im.userData.basePositions;
         if (!basePositions) return;
@@ -2936,7 +2972,6 @@ function _applyVennLayout() {
                 const [nx, nz] = newXZ;
                 const baseY = basePositions[i].y;
                 vennPositions.push(new THREE.Vector3(nx, baseY, nz));
-
                 obj3d.position.set(nx * xScale, baseY * yScale, nz * zScale);
                 obj3d.quaternion.set(0, 0, 0, 1);
                 obj3d.scale.set(1, 1, 1);
@@ -2946,18 +2981,17 @@ function _applyVennLayout() {
                 vennPositions.push(basePositions[i].clone());
             }
         }
-
         im.userData.vennPositions = vennPositions;
         im.instanceMatrix.needsUpdate = true;
     });
 
-    // 7. Reposition connector lines to match derived X/Z
+    // ── 7. Reposition connector lines to match derived X/Z ──
+    //    Lines are stored in raw coords; the group scale (currentScale*) converts.
     for (const linesObj of (MC.scene.allReactionsLines?.children || [])) {
         if (!linesObj.isLine) continue;
         const posAttr = linesObj.geometry?.getAttribute('position');
         const lineRxIds = linesObj.userData?.rxIdList;
         if (!posAttr || !lineRxIds) continue;
-
         const positions = posAttr.array;
         for (let seg = 0; seg < lineRxIds.length; seg++) {
             const rx = lineRxIds[seg];
@@ -2973,16 +3007,176 @@ function _applyVennLayout() {
         posAttr.needsUpdate = true;
     }
 
-    // 8. Create cumulative >=k bounding volumes
+    // ── 8. Update pathway planes to Venn-derived reaction footprints ──
+    //
+    //    R1 fix: build the pathway→reaction map from SELECTED SAMPLES ONLY,
+    //    not the global pathwayToReactionsMap (which includes unselected samples).
+    //    A reaction in derivedXZ proves it is in the selected spectrum; it does
+    //    NOT prove every (pathway, reaction) association comes from selected data.
+    //
+    //    Uses the full selected spectrum (all derivedXZ) regardless of the
+    //    current display filter, so planes do not shrink when only the filter changes.
+    //
+    //    R3 fix: glyph margin and minimum span are expressed in visual-normalised
+    //    units (pitch/2), then converted to raw via the actual geometry dimensions
+    //    (W for X, H for Z).  This prevents a single-reaction pathway from
+    //    receiving a 1-raw-Z-unit plate (= autoScaleZ visual units) at H ≪ W.
+    if (MC.scene.allPathwaysMesh && MC.scene.pathwaysTransforms) {
+        const pwMesh = MC.scene.allPathwaysMesh;
+        const dummy = new THREE.Object3D();
+        const names = MC.data.allPathwaysNames || [];
+
+        // ── R1: selected-spectrum pathway → reaction associations ──
+        const selectedSet = new Set(MC.ui.venn.selectedSamples);
+        const selectedPwRx = {}; // pw → Set<normalised rxId>
+        for (const child of (MC.data.currentProject?.children || [])) {
+            const sampleId = child.id || child.key;
+            if (!selectedSet.has(sampleId)) continue;
+            const data = child.children?.[0]?.data;
+            if (!Array.isArray(data)) continue;
+            for (const row of data) {
+                const pw = row[0];
+                if (!pw || pw.startsWith('unknown')) continue;
+                const rxRaw = row[2];
+                if (!rxRaw) continue;
+                const m = rxRaw.match(/^(R\d{5})/);
+                if (!m) continue;
+                const rxN = m[1];
+                if (!derivedXZ.has(rxN)) continue;
+                (selectedPwRx[pw] ||= new Set()).add(rxN);
+            }
+        }
+
+        // ── R3: glyph margin in raw units ──
+        //    Reaction glyphs are BoxGeometry(1,1,1) — half-extent 0.5 visual units.
+        //    Use 1.0 visual units per side (contains the cube + breathing room).
+        //    Fixed in visual space, NOT proportional to pitch — a single-reaction
+        //    pathway gets a small plate, not one spanning the entire grid.
+        const GLYPH_VIS = 1.0;                         // visual units per side
+        const glyphMarginX = GLYPH_VIS;                // raw X = visual X
+        const glyphMarginZ = GLYPH_VIS / autoZ;        // raw Z = visual Z / autoZ
+
+        for (let idx = 0; idx < names.length; idx++) {
+            const pw = names[idx];
+            const rxSet = selectedPwRx[pw];
+            const t = MC.scene.pathwaysTransforms[idx];
+            if (!t) continue;
+
+            if (!rxSet || rxSet.size === 0) {
+                // Pathway absent from selected spectrum — hide plane.
+                // Zero scale survives updateReactionsScale/accordion (0 × anything = 0).
+                t.scale.set(0, 0, 0);
+                dummy.position.set(0, 0, 0);
+                dummy.scale.set(0, 0, 0);
+                dummy.rotation.set(Math.PI / 2, 0, 0);
+                dummy.updateMatrix();
+                pwMesh.setMatrixAt(idx, dummy.matrix);
+                continue;
+            }
+
+            let pMinX = Infinity, pMaxX = -Infinity;
+            let pMinZ = Infinity, pMaxZ = -Infinity;
+            for (const rx of rxSet) {
+                const pos = derivedXZ.get(rx);
+                if (!pos) continue;
+                if (pos[0] < pMinX) pMinX = pos[0];
+                if (pos[0] > pMaxX) pMaxX = pos[0];
+                if (pos[1] < pMinZ) pMinZ = pos[1];
+                if (pos[1] > pMaxZ) pMaxZ = pos[1];
+            }
+
+            // Pad raw span by glyph margin (contains the unit-cube reaction glyphs)
+            const paddedSpanX = (pMaxX - pMinX) + 2 * glyphMarginX;
+            const paddedSpanZ = (pMaxZ - pMinZ) + 2 * glyphMarginZ;
+
+            const midX = (pMinX + pMaxX) / 2;
+            const midZ = (pMinZ + pMaxZ) / 2;
+            const scaleX = Math.max(paddedSpanX / W, glyphMarginX * 2 / W);
+            const scaleZ = Math.max(paddedSpanZ / H, glyphMarginZ * 2 / H);
+
+            const pathwayY = t.pos.y;
+
+            // Update cached transform (consumed by scale, accordion, labels, highlights)
+            t.pos.set(midX, pathwayY, midZ);
+            t.scale.set(scaleX, scaleZ, 1);
+
+            // Update visible instance matrix
+            dummy.position.set(midX * xScale, pathwayY * yScale, midZ * zScale);
+            dummy.rotation.set(Math.PI / 2, 0, 0);
+            dummy.scale.set(scaleX * xScale, scaleZ * zScale, 1);
+            dummy.updateMatrix();
+            pwMesh.setMatrixAt(idx, dummy.matrix);
+        }
+        pwMesh.instanceMatrix.needsUpdate = true;
+    }
+
+    // ── 8b. Refresh bounding caches after Venn remap (R2) ──
+    //    Instance matrices and line vertices have moved; Three.js cached bounds
+    //    still describe the pre-remap canonical positions.  Picking, frustum
+    //    culling and raycasting rely on these bounds.
+    {
+        // Reaction InstancedMeshes
+        if (MC.scene.allReactionsInstancesMeshes) {
+            const mat4 = new THREE.Matrix4();
+            MC.scene.allReactionsInstancesMeshes.traverse(im => {
+                if (!im.isInstancedMesh) return;
+                im.boundingBox = null;
+                im.boundingSphere = null;
+                if (!im.geometry.boundingBox) im.geometry.computeBoundingBox();
+                const box = new THREE.Box3();
+                for (let i = 0; i < im.count; i++) {
+                    im.getMatrixAt(i, mat4);
+                    const ib = im.geometry.boundingBox.clone().applyMatrix4(mat4);
+                    box.union(ib);
+                }
+                im.boundingBox = box;
+                im.boundingSphere = new THREE.Sphere();
+                box.getBoundingSphere(im.boundingSphere);
+            });
+        }
+
+        // Connector LineSegments
+        if (MC.scene.allReactionsLines) {
+            MC.scene.allReactionsLines.traverse(obj => {
+                if (!obj.isLineSegments || !obj.geometry) return;
+                obj.geometry.boundingBox = null;
+                obj.geometry.boundingSphere = null;
+                obj.geometry.computeBoundingBox();
+                obj.geometry.computeBoundingSphere();
+            });
+        }
+
+        // Pathway InstancedMesh
+        if (MC.scene.allPathwaysMesh) {
+            const pm = MC.scene.allPathwaysMesh;
+            pm.boundingBox = null;
+            pm.boundingSphere = null;
+            if (!pm.geometry.boundingBox) pm.geometry.computeBoundingBox();
+            const mat4 = new THREE.Matrix4();
+            const box = new THREE.Box3();
+            for (let i = 0; i < pm.count; i++) {
+                pm.getMatrixAt(i, mat4);
+                const ib = pm.geometry.boundingBox.clone().applyMatrix4(mat4);
+                box.union(ib);
+            }
+            pm.boundingBox = box;
+            pm.boundingSphere = new THREE.Sphere();
+            box.getBoundingSphere(pm.boundingSphere);
+        }
+    }
+
+    // ── 9. Create cumulative >=k bounding volumes ──
     _buildVennVolumes();
 }
 
 /**
- * Build cumulative >=k bounding volumes from derived positions.
+ * Build cumulative >=k bounding volumes from Chebyshev band boundaries.
+ * Volumes are concentric around the grid visual centre, sized by the
+ * outermost band radius for each cumulative >=k threshold.  Simple
+ * BoxGeometry avoids rounded corners cutting into reaction footprints.
  * Callable standalone (from scale hook) or from _applyVennLayout.
  */
 function _buildVennVolumes() {
-    // Remove existing volumes (but not other derived state)
     const venn = MC.ui.venn;
     for (const mesh of venn._boundingVolumes) {
         mesh.parent?.remove(mesh);
@@ -2992,75 +3186,72 @@ function _buildVennVolumes() {
     venn._boundingVolumes = [];
 
     if (!_isVennActive()) return;
-
     const mem = venn._membership;
-    const { byDegree, N } = mem;
-    const derivedXZ = venn._derivedXZ;
-    if (!derivedXZ) return;
+    const { N } = mem;
+    const bandBounds = venn._bandBounds;
+    const pitch = venn._vennPitch;
+    const center = venn._vennCenter;
+    if (!bandBounds || !pitch || !center) return;
 
     const xScale = MC.settings.currentScaleX || 1;
     const yScale = MC.settings.currentScaleY || 1;
     const zScale = MC.settings.currentScaleZ || 1;
+    const autoZ = MC.data.autoScaleZ || 1;
 
     const scene = updateRender.mainScene;
     if (!scene) return;
 
-    // Build reaction → degree map
-    const rxDegreeMap = new Map();
-    for (const [k, rxSet] of byDegree) {
-        for (const rx of rxSet) rxDegreeMap.set(rx, k);
-    }
+    // Grid centre in scene space
+    const sceneCX = center.rawX * xScale;
+    const sceneCZ = center.rawZ * zScale;
 
-    // Full Y range from pathways
+    // Full Y range from pathway positions
     let globalMinY = Infinity, globalMaxY = -Infinity;
     const pwPos = MC.data.pathwaysPositions;
     if (pwPos) {
-        for (const pw of Object.values(pwPos)) {
-            const sy = pw * yScale;
+        for (const py of Object.values(pwPos)) {
+            const sy = py * yScale;
             if (sy < globalMinY) globalMinY = sy;
             if (sy > globalMaxY) globalMaxY = sy;
         }
     }
     if (globalMinY > globalMaxY) { globalMinY = 0; globalMaxY = 10; }
+    const sceneCY = (globalMinY + globalMaxY) / 2;
 
-    // Cumulative >=k volumes: k=N is smallest (innermost), k=1 largest
+    // Cumulative >=k: outermost radius = max endR among degrees >= k.
+    // Scene half-extents from visual pitch converted through the axis scales.
     for (let k = N; k >= 1; k--) {
-        let minX = Infinity, maxX = -Infinity;
-        let minZ = Infinity, maxZ = -Infinity;
-        let anyFound = false;
-
-        for (const [rx, deg] of rxDegreeMap) {
-            if (deg < k) continue;
-            if (!derivedXZ.has(rx)) continue;
-            const [nx, nz] = derivedXZ.get(rx);
-            const sx = nx * xScale;
-            const sz = nz * zScale;
-            if (sx < minX) minX = sx;
-            if (sx > maxX) maxX = sx;
-            if (sz < minZ) minZ = sz;
-            if (sz > maxZ) maxZ = sz;
-            anyFound = true;
+        let maxR = -1;
+        for (const [deg, bounds] of bandBounds) {
+            if (deg >= k && bounds.endR > maxR) maxR = bounds.endR;
         }
+        if (maxR < 0) continue;
 
-        if (!anyFound) continue;
+        // Half-extent in visual space (includes cell centre → +0.5)
+        const halfVis = (maxR + 0.5) * pitch;
+        // Scene half-extents:  X = halfVis × userScaleX, Z = halfVis × userScaleZ
+        //   userScaleX = xScale (= currentScaleX)
+        //   userScaleZ = zScale / autoZ  (currentScaleZ = userZ × autoZ)
+        const halfSceneX = halfVis * xScale;
+        const halfSceneZ = (halfVis / autoZ) * zScale;
 
-        const pad = 1.0;
-        const sizeX = Math.max(2, (maxX - minX) + pad * 2);
-        const sizeY = Math.max(2, (globalMaxY - globalMinY) + pad * 2);
-        const sizeZ = Math.max(2, (maxZ - minZ) + pad * 2);
-        const cx = (minX + maxX) / 2;
-        const cy = (globalMinY + globalMaxY) / 2;
-        const cz = (minZ + maxZ) / 2;
+        // Proportional padding: half a visual pitch per axis, converted to scene
+        const padSceneX = pitch * 0.5 * xScale;
+        const padSceneZ = (pitch * 0.5 / autoZ) * zScale;
+        const padSceneY = 1.0;
+        const minDim = pitch * 0.5 * Math.min(xScale, zScale / autoZ);
+        const sizeX = Math.max(minDim, halfSceneX * 2 + padSceneX * 2);
+        const sizeY = Math.max(2, (globalMaxY - globalMinY) + padSceneY * 2);
+        const sizeZ = Math.max(minDim, halfSceneZ * 2 + padSceneZ * 2);
 
         const color = VENN_LAYER_COLORS[Math.min(N - k, VENN_LAYER_COLORS.length - 1)];
         const opacity = 0.06 + (k / N) * 0.10;
-        const radius = Math.max(0.1, Math.min(sizeX, sizeY, sizeZ) * 0.08);
-        const geom = new RoundedBoxGeometry(sizeX, sizeY, sizeZ, 2, radius);
+        const geom = new THREE.BoxGeometry(sizeX, sizeY, sizeZ);
         const mat = new THREE.MeshBasicMaterial({
             color, transparent: true, opacity, depthWrite: false, side: THREE.DoubleSide,
         });
         const mesh = new THREE.Mesh(geom, mat);
-        mesh.position.set(cx, cy, cz);
+        mesh.position.set(sceneCX, sceneCY, sceneCZ);
         mesh.renderOrder = -10 + k;
         scene.add(mesh);
         venn._boundingVolumes.push(mesh);

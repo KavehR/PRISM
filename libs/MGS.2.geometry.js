@@ -965,6 +965,13 @@ export function rebuildGeometry() {
     // Reinitialize post-processing with new geometry
     initPostProcessing();
 
+    // If Venn analysis is active, apply derived spatial layout to the freshly
+    // built geometry. This is the authoritative hook — sort-triggered,
+    // mode-change-triggered, and explicit rebuilds all pass through here.
+    if (MC.ui.venn?.enabled && MC.ui.venn._membership && typeof MC.functions.applyVennLayout === 'function') {
+        MC.functions.applyVennLayout();
+    }
+
     return new Promise((resolve, reject) => {
         setTimeout(() => {
             samplesReady = true;
@@ -1257,7 +1264,17 @@ export function updatePathways() {
     mesh.instanceMatrix.needsUpdate = true;
 }
 
-
+/**
+ * Get reaction grid position, preferring Venn-derived position when active.
+ * Canonical allReactionsXZ is never mutated.
+ */
+function _getReactionXZ(rxId) {
+    if (MC.ui.venn?.enabled && MC.ui.venn._membership && MC.ui.venn._derivedXZ) {
+        const derived = MC.ui.venn._derivedXZ.get(rxId);
+        if (derived) return derived;
+    }
+    return MC.data.allReactionsXZ[rxId];
+}
 
 export function updateReactions() {
     // Read the authoritative current scale set by updateReactionsScale()
@@ -1704,9 +1721,41 @@ gl_FragColor = vec4( finalColor, diffuseColor.a * vInstanceOpacity );
 
 
 
-    // 4) Build per-sample or boolean mode (UNCHANGED)
+    // 4) Build per-sample, boolean, or venn mode
     const isBooleanMode = !!(MC.ui.booleans && (typeof MC.ui.booleans === 'object' ? MC.ui.booleans.booleans : MC.ui.booleans));
-    if (!isBooleanMode) {
+    const isVennMode = !!(MC.ui.venn?.enabled && MC.ui.venn._membership);
+    if (isVennMode && typeof MC.functions.getVennFilteredRows === 'function') {
+        const vennResult = MC.functions.getVennFilteredRows();
+        if (vennResult && vennResult.rows.length > 0) {
+            // In highlight mode, build ALL samples but dim non-target reactions
+            if (MC.ui.venn.displayMode === 'highlight') {
+                MC.data.currentProject.children.forEach(child => {
+                    const sampleKey = child.key;
+                    const rows = child.children[0].data.filter(r => MC.data.uniqueReactions.includes(r[2]));
+                    buildGroup(sampleKey, rows);
+                });
+                // Dim non-target reactions after build
+                const targetRx = vennResult.filteredReactions;
+                if (MC.scene.allReactionsInstancesMeshes) {
+                    MC.scene.allReactionsInstancesMeshes.traverse(obj => {
+                        if (obj.isInstancedMesh && obj.geometry?.attributes?.instancedOpacity) {
+                            const opArr = obj.geometry.attributes.instancedOpacity.array;
+                            const instances = MC.scene.allReactionsInstances;
+                            // Set non-target instances to low opacity
+                            // (approximate: iterate instances map)
+                            for (let i = 0; i < opArr.length; i++) {
+                                opArr[i] = 0.08; // dimmed by default
+                            }
+                            obj.geometry.attributes.instancedOpacity.needsUpdate = true;
+                        }
+                    });
+                }
+            } else {
+                // Isolate mode: only show target reactions
+                buildGroup('VENN', vennResult.rows);
+            }
+        }
+    } else if (!isBooleanMode) {
         MC.data.currentProject.children.forEach(child => {
             const sampleKey = child.key; // Sample.id
             const rows = child.children[0].data.filter(r => MC.data.uniqueReactions.includes(r[2]));
@@ -2160,18 +2209,19 @@ function updateReactionLabelPositions(highlightedRxSet, animatedYs, xScale, zSca
     });
 
     // For each highlighted reaction, position its label
+    const _vennLblActive = !!(MC.ui.venn?.enabled && MC.ui.venn._membership);
     highlightedRxSet.forEach(reactionId => {
         // Find all instances of this reaction
         const instances = [];
         MC.scene.allReactionsInstancesMeshes.traverse(obj => {
             if (obj.isInstancedMesh && obj.userData && obj.userData.basePositions && obj.userData.rxIdList) {
-                const basePositions = obj.userData.basePositions;
+                const posSource = (_vennLblActive && obj.userData.vennPositions) ? obj.userData.vennPositions : obj.userData.basePositions;
                 const rxIdList = obj.userData.rxIdList;
 
                 for (let i = 0; i < obj.count; i++) {
                     if (rxIdList[i] === reactionId) {
                         instances.push({
-                            position: basePositions[i].clone(),
+                            position: posSource[i].clone(),
                             mesh: obj,
                             index: i
                         });
@@ -3089,7 +3139,16 @@ function pathwayIndicesForReaction(rxId) {
     const result = new Set();
     if (!rxId || !MC.data.currentProject) return result;
 
+    // When Venn is active, restrict to selected samples so carrier pathways
+    // from unselected samples are excluded.  Outside Venn: all-project (historical).
+    const vennActive = !!(MC.ui.venn?.enabled && MC.ui.venn._membership);
+    const selectedSet = vennActive ? new Set(MC.ui.venn.selectedSamples) : null;
+
     MC.data.currentProject.children.forEach(child => {
+        if (selectedSet) {
+            const sampleId = child.id || child.key;
+            if (!selectedSet.has(sampleId)) return;
+        }
         const rows = (child.children && child.children[0] && child.children[0].data) || [];
         rows.forEach(([pwName, , rx]) => {
             if (rx === rxId) {
@@ -3717,7 +3776,7 @@ function __animateAccordionCore(uuid, isOpening, duration = 500, isSelect, hover
         const highlightXZSet = new Set();
         if (effectiveOpen) {
             const addXZ = (rxId) => {
-                const xz = MC.data.allReactionsXZ[rxId];
+                const xz = _getReactionXZ(rxId);
                 if (xz) highlightXZSet.add(roundKey(xz[0] * xScale, xz[1] * zScale));
             };
             for (const rx of highlightedRxSet) addXZ(rx);
@@ -3734,20 +3793,22 @@ function __animateAccordionCore(uuid, isOpening, duration = 500, isSelect, hover
         if (reactionsGroup && !reactionsGroup.userData) reactionsGroup.userData = {};
         reactionsGroup.userData._inTween = true;
 
-        if (!freezeAtMax && effectiveOpen && hoveredReactionId && MC.data.allReactionsXZ[hoveredReactionId]) {
+        const _hovXZ = _getReactionXZ(hoveredReactionId);
+        if (!freezeAtMax && effectiveOpen && hoveredReactionId && _hovXZ) {
 
             const hoveredReactionKey = roundKey(
-                MC.data.allReactionsXZ[hoveredReactionId][0] * xScale,
-                MC.data.allReactionsXZ[hoveredReactionId][1] * zScale
+                _hovXZ[0] * xScale,
+                _hovXZ[1] * zScale
             );
             const allowedPulsePathways = new Set([primaryIdx, ...secondaryPathwayIndices]);
 
+            const _vennPulse = !!(MC.ui.venn?.enabled && MC.ui.venn._membership);
             reactionsGroup.traverse(obj => {
                 if (!(obj.isInstancedMesh && obj.userData && obj.userData.basePositions)) return;
-                const basePositions = obj.userData.basePositions;
+                const _pSrc = (_vennPulse && obj.userData.vennPositions) ? obj.userData.vennPositions : obj.userData.basePositions;
 
                 for (let i = 0; i < obj.count; i++) {
-                    const p = basePositions[i];
+                    const p = _pSrc[i];
                     const pIdx = Math.round(p.y);
                     if (!allowedPulsePathways.has(pIdx)) continue;
 
@@ -3950,9 +4011,11 @@ function __animateAccordionCore(uuid, isOpening, duration = 500, isSelect, hover
             }
 
             // Animate Reactions with continuous pulsing
+            const _vennAnim = !!(MC.ui.venn?.enabled && MC.ui.venn._membership);
             MC.scene.allReactionsInstancesMeshes.traverse(obj => {
                 if (!(obj.isInstancedMesh && obj.userData.basePositions)) return;
-                const basePositions = obj.userData.basePositions;
+                // Use derived Venn positions when active for both matching AND matrix writes
+                const posSource = (_vennAnim && obj.userData.vennPositions) ? obj.userData.vennPositions : obj.userData.basePositions;
                 const opacityAttr = obj.geometry.attributes?.instancedOpacity;
                 if (!opacityAttr) return;
 
@@ -3960,7 +4023,7 @@ function __animateAccordionCore(uuid, isOpening, duration = 500, isSelect, hover
                 const selectedRxXZ = new Set();
                 if (_selRxGlobalForUI && _selRxGlobalForUI.size) {
                     _selRxGlobalForUI.forEach(rid => {
-                        const xz = MC.data.allReactionsXZ[rid];
+                        const xz = _getReactionXZ(rid);
                         if (xz) {
                             const key = roundKey(xz[0] * xScale, xz[1] * zScale);
                             selectedRxXZ.add(key);
@@ -3971,7 +4034,7 @@ function __animateAccordionCore(uuid, isOpening, duration = 500, isSelect, hover
                 const hasAnySelection = (MC.selection._selectionIndex && MC.selection._selectionIndex.size > 0);
 
                 for (let i = 0; i < obj.count; i++) {
-                    const p = basePositions[i];
+                    const p = posSource[i];
                     const key = roundKey(p.x * xScale, p.z * zScale);
                     const isOverallHighlighted = highlightXZSet.has(key);
                     const isSelected = selectedRxXZ.has(key);
@@ -4021,7 +4084,7 @@ function __animateAccordionCore(uuid, isOpening, duration = 500, isSelect, hover
                 const selectedLineKeys = new Set();
                 if (_selRxGlobalForUI && _selRxGlobalForUI.size) {
                     _selRxGlobalForUI.forEach(rid => {
-                        const xz = MC.data.allReactionsXZ[rid];
+                        const xz = _getReactionXZ(rid);
                         if (xz) {
                             const key = roundKey(xz[0] * xScale, xz[1] * zScale);
                             selectedLineKeys.add(key);
@@ -4921,6 +4984,9 @@ export function updateReactionsScale() {
         });
     }
 
+    // Venn state flag — declared before all sections that reference it
+    const _vennActive = !!(MC.ui.venn?.enabled && MC.ui.venn._membership);
+
     // ── NEW: Update CSS2D Reaction Labels positions ──
     if (MC.labels._reactionLabels) {
         MC.labels._reactionLabels.forEach((label, reactionId) => {
@@ -4931,13 +4997,13 @@ export function updateReactionsScale() {
             if (MC.scene.allReactionsInstancesMeshes) {
                 MC.scene.allReactionsInstancesMeshes.traverse(obj => {
                     if (obj.isInstancedMesh && obj.userData && obj.userData.basePositions && obj.userData.rxIdList) {
-                        const basePositions = obj.userData.basePositions;
+                        const _lSrc = (_vennActive && obj.userData.vennPositions) ? obj.userData.vennPositions : obj.userData.basePositions;
                         const rxIdList = obj.userData.rxIdList;
 
                         for (let i = 0; i < obj.count; i++) {
                             if (rxIdList[i] === reactionId) {
                                 instances.push({
-                                    position: basePositions[i].clone()
+                                    position: _lSrc[i].clone()
                                 });
                             }
                         }
@@ -4975,10 +5041,12 @@ export function updateReactionsScale() {
             const mesh = obj;
             const base = mesh.userData.basePositions;
             if (!base) return;
+            // Use Venn-derived positions when Venn analysis is active
+            const posSource = (_vennActive && mesh.userData.vennPositions) ? mesh.userData.vennPositions : base;
 
             const dummy = new THREE.Object3D();
             for (let i = 0; i < mesh.count; i++) {
-                const p = base[i];
+                const p = posSource[i];
 
                 // FIXED: Get the current Y position from pathway transforms
                 // p.y contains the pathway index, so we need to look up the current transform
@@ -4998,6 +5066,14 @@ export function updateReactionsScale() {
             }
             mesh.instanceMatrix.needsUpdate = true;
         });
+    }
+
+    // ── Venn layout hook: rebuild bounding volumes after scale change ──
+    // (Instance positions already updated from vennPositions above;
+    //  volumes need rebuilding because they use scaled coordinates)
+    if (_vennActive && typeof MC.functions.applyVennLayout === 'function') {
+        // Only rebuild volumes, not the full layout — positions are current
+        if (MC.functions._rebuildVennVolumes) MC.functions._rebuildVennVolumes();
     }
 
     // ── NEW: If labels are currently attached to leaders, reattach them with updated positions ──
