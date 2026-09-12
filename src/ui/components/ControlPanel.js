@@ -774,7 +774,11 @@ export class ControlFolder {
             input.focus();
             input.select();
 
+            let editDone = false;
+
             const applyEdit = () => {
+                if (editDone) return;
+                editDone = true;
                 let v;
                 if (displayParser) {
                     v = displayParser(input.value);
@@ -795,6 +799,7 @@ export class ControlFolder {
             input.addEventListener('keydown', (e) => {
                 if (e.key === 'Enter') applyEdit();
                 if (e.key === 'Escape') {
+                    editDone = true;
                     valueDisplay.style.display = '';
                     if (input.parentNode) input.parentNode.removeChild(input);
                 }
