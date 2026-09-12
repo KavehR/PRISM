@@ -1,0 +1,212 @@
+# MetaCube — Model, Identity and Representation Contract
+
+**Document version:** 1.1 — 2026-09-11
+**Intended canonical location:** `docs/metacube-model-contract.md`
+**Status:** recorded design intent; implementation conformance not established.
+**Product and scientific authority:** Kaveh.
+**History:** 2026-09-11 — Canonical language normalized to English; semantics unchanged.
+**Repository language convention:** Newly authored canonical technical documentation, architecture/contracts, agent instructions, new code comments, commit messages, and new public/internal API names use English. This convention does NOT authorize opportunistic renaming of existing APIs, symbols, UI strings, scientific source material, datasets, or historical files. Scientific source material, proper names, external labels, and user-facing content may retain their original language where appropriate.
+
+> MetaCube owns identity. Three.js owns its rendering objects. The Outliner owns its view nodes. Adapters and registries establish their correspondences.
+
+## 1. Scope and authority
+
+This document records the decisions from the discussions of September 8–9, 2026. It distinguishes **target intent**, **dated observations on the code**, and **decisions still open**. The terms "must" and "must not" define the target; they do not claim the code already complies.
+
+It is neither a complete specification of the MGS/MGP schemas, nor a finalized API, nor an authorization to refactor or commit. A bounded task remains bounded: discovering a violation does not authorize fixing it without agreement. If it conflicts with the authorized task, surface the conflict before expanding scope.
+
+The current code is the reference for existing behavior, **not automatically for architectural intent**. Historical observations never replace reading the latest sources.
+
+## 2. Product intent: an entity addressable from all its views
+
+Kaveh wants to reach the same entity as naturally from the 3D scene as from the Outliner, in the spirit of Maya's Outliner and his Virtools/CKEntity experience. These references express a navigation experience, not an obligation to reproduce their internal architecture.
+
+The objective is a **unified logical identity**, not a JavaScript instance shared across all libraries:
+
+```text
+                    Persistent MetaCube Entity
+                               |
+                    Contextual Occurrence(s)
+                               |
+               +---------------+---------------+
+               |                               |
+        View Adapter                    Rendering Adapter
+        Outliner Node(s)                3D Object(s) / Instance(s)
+```
+
+A view may represent the entity directly or an occurrence. FancyTree and Three.js are sibling projections: geometry must not depend on the presence of a UI node to define scientific data.
+
+Do not impose a hybrid object inheriting from multiple libraries, nor an individual `Object3D` per reaction to artificially achieve 1:1 mapping. Instancing and existing functionality must be preserved.
+
+Design facets include Metagenome/Sample, Organism/Taxon, Metabolism/Metabolic Group, Pathway, Reaction, Enzyme, Gene, and related concepts, linked by typed relations and admitting doublet/triplet/higher-order projections. This is a design intent; no class or schema migration is authorized by this declaration alone.
+
+## 3. Identity contract
+
+**Uniqueness and stability are two different properties.** A key that is new and unique on each reconstruction does not preserve the identity of what it represents.
+
+| Level | Meaning | Target rule |
+|---|---|---|
+| MetaCube identity | Logical entity of the application | Stable for the same entity; preserved across save and reload. |
+| External scientific reference | Identifier in an external source, e.g. KEGG and its R-ID | Distinct from display name and internal identity; source and provenance explicit. |
+| Occurrence identity | Contextualized presence of an entity, notably in a sample/pathway | Distinguishes occurrences; does not depend on sort order or GPU index. |
+| View key | Node representing an entity or an occurrence | Derived from the target and, if needed, the view context; does not create a new domain entity. |
+| Rendering identifier | Three.js object or slot in an instance batch | Runtime reference; its preservation is not a condition of domain persistence. |
+
+A reconstruction of geometry, the tree, or the interface does not create new domain identities. Deserializing the same entity must preserve its ID. Deliberate creation of a copy and re-import of an asset require a distinct policy, still to be decided.
+
+In MetaCube, **do not reassign Three.js `uuid`s to synchronize views**, nor use them as persistent domain identity. Leave them under the responsibility of the renderer. This rule does not prohibit their presence in diagnostics or existing technical representations; it does not authorize removing fields from legacy files.
+
+The names `id`, `entityId`, or `occurrenceId` are concepts here, not new mandatory properties to add everywhere. Likewise, `key = id` may suffice for a simple projection, but is not a universal solution for multiple occurrences.
+
+## 4. Entity, occurrence, and bidirectional navigation
+
+A reaction may be represented in multiple pathways and samples. Its common scientific identity must not erase its contexts, evidence, or occurrences.
+
+The intended experience must allow resolving, in both directions:
+
+```text
+MetaCube identity  -> entity / occurrence -> view node(s) and 3D representation(s)
+3D selection       -> runtime binding     -> occurrence / entity -> view node(s)
+Tree selection     -> logical target      -> 3D representation(s)
+```
+
+The scope "entire entity" and the scope "specific occurrence" must be distinguished. This does not yet decide the gestures for selection, hiding, or deletion, and does not change their current behaviors.
+
+For instancing, the binding must account for **the rendering object and the instance index in its current state**, then resolve to the logical identity. An index alone is not a persistent identity. Bindings must be reconstructed or invalidated when batches are recreated, reordered, or destroyed, without leaving stale references.
+
+An entity may have zero, one, or multiple representations. Removing or reconstructing a representation does not mean removing the entity.
+
+Registries/adapters must ensure these correspondences, without becoming a second divergent copy of the model. Examine existing mechanisms first, notably `mc-entity-registry.js`, `mc-interaction.js`, and the PRISM/Outliner integrations. **This document does not certify their current capabilities and does not mandate a new competing registry.**
+
+**Accordion** is a semantic behavior spanning representations: expanding the relevant relational neighborhood of the selection. Animation and motion are specific to each representation. In the current Pathway→Reaction/Venn usage, only pathways relevant to the selected reactions must gain emphasis/opacity; unrelated pathways remain attenuated.
+
+## 5. Domain model, MGS and MGP
+
+### Separation of concerns
+
+The domain model defines the scientific data, their relations, and their identities. The view adapter produces the properties required by FancyTree or the Outliner. The renderer owns its objects, matrices, buffers, and resources.
+
+Presentation fields such as `folder`, `expanded`, or a tree-specific key must not dictate the target scientific schema. Their current presence does not, however, justify immediate removal. Interface state may be stored separately in the project document.
+
+### RawData panel integration (approved decision, 2026-09-11)
+
+MetaCube must use PRISM's existing `src/ui/panels/RawDataPanel.js` as its Raw Data Panel. MetaCube must not fork, clone, copy, or independently reimplement that panel. A thin MetaCube data adapter/provider is permitted when required. Shared table/filter/sort/export functionality should remain owned by PRISM. Scientific table granularity and scope choices that are not already dictated by the existing PRISM panel contract remain explicit decisions and must not be chosen silently.
+
+This records architectural intent; it does not itself constitute the RawData implementation.
+
+### Two file roles, not yet two definitive schemas
+
+| Format | Established intent | Role analogy |
+|---|---|---|
+| `.mgs` — MetaGenomic Sample | A portable scientific sample: identity, data, and useful metadata/provenance. | Individually importable asset. |
+| `.mgp` — MetaGenomic Project | MetaCube working document: contained or referenced samples, organization, and agreed project/visualization state. | Scene document or workspace, in the spirit of `.ma` / `.mb`. |
+
+These analogies specify neither encoding nor container format. They do not settle the domain distinction between `Metagenome` and `Sample`, nor embedding versus referencing of assets.
+
+An MGS must not be a dump of the FancyTree tree or rendering objects. An MGP may preserve selection, filters, and settings via logical references, without making their restoration depend on former runtime objects.
+
+### Serialization and loading
+
+The target is an explicit, versioned schema per format, with deliberate legacy compatibility. Local file and URL must feed the same interpretation pipeline; save branches must produce the same schema, regardless of browser.
+
+Deserialization must preserve IDs, relations, and useful data. **Rehydrated classes or validated data objects remain an open choice**: do not impose recursive class reconstruction if no contract requires it, but do not claim to restore prototypes when that is not done.
+
+Flattening a wrapper, modifying a tree depth, or changing an entity's ID requires an explicit migration and round-trip tests. Originals, scientific fields, and uninterpreted metadata must not be silently lost.
+
+## 6. Spatial contract
+
+Distinguish canonical coordinates, derived layout, automatic normalization, user settings, scene transforms, and camera projection. Each producer/consumer must specify its input and output coordinate frame, its origin, and its scale.
+
+A compound factor is permitted if its meaning is explicit and applied exactly once. The pitfall to avoid is treating an **automatic layout normalization** as a simple user setting interchangeable between layouts.
+
+Reactions, their lines, pathway planes, labels, highlights, volumes, and picking operations must use compatible conversions. Multiple views or derived caches are possible, but the ownership of each transformation's computation must be explicit.
+
+For the current Venn: preserve canonical coordinates; compute derived positions from the full distribution of selected samples; do not recenter or recompact when only the filter changes. Occurrences of a reaction share X/Z while retaining their pathway Y. Non-empty degree bands remain disjoint and the cumulative `>=k` containers share a consistent center.
+
+The Venn must integrate into the MetaCube space, not form an independent island.
+
+**Approved decision (2026-09-09, Kaveh) — Venn sizing and pathway planes:**
+The Venn spectrum is centered on the existing grid and inscribed within its visual footprint, with a common X/Z pitch in the normalized metric (pre-user). Pathway planes are kept at their Y levels, with an X/Z footprint derived from the reactions of the full selected spectrum; their size does not recompact when only the filter changes. The cumulative `>=k` containers are concentric, derived from Chebyshev band radii, not from the asymmetric extrema of occupied cells. Exiting the Venn restores the canonical representation. **Implementation accepted for the browser/visual scope tested on 2026-09-10; this is not exhaustive certification. See §9.**
+
+### Multiple representations
+
+MetaCube intentionally supports multiple scientific representations on the same entities and relations. A future selector (dropdown or equivalent) may browse them; this is a product intent, not a UI implementation order.
+
+**Current cumulative representation (Venn sharing-degree)** — The nested cumulative `>=k` representation is retained. Its Matryoshka/nested structure is scientifically meaningful and not a defect.
+
+**Future representation — membership signature ("Venn flower")** — Spatialize the identity of sample memberships and intersections (exact signatures), not just the degree. Exact inclusion/exclusion is a hard semantic constraint; symmetry, compactness, and metabolic proximity are secondary preferences. Do not rewrite the membership. This is a recorded design intent, not an implemented fact.
+
+**Axis meaning per representation** — Axis meaning is specific to each representation, not fixed globally. The historical MetaDAG and the current cumulative Venn may retain Y=pathway. Future representations may reassign Y when documented. No implementation change follows from this declaration alone.
+
+**Documentation contract per representation** — Any representation must document at minimum: projected dimensions/entities; meaning of X/Y/Z; whether distance is semantic or not; meaning of colors; meaning of area/volume or explicit absence thereof; entity-vs-occurrence duplication; aggregation policy; interaction semantics; limitations and approximations.
+
+## 7. Observed legacy — not a model to reproduce
+
+Observations limited to the sources attached on **2026-09-09**, identified in the appendix. This table is neither an exhaustive audit nor an attribution of responsibility to an author.
+
+| Observation | Reference in the snapshot | Consequence for future work |
+|---|---|---|
+| `id`, `key`, `name`, `title`, and view attributes vary across classes; loaders fill in certain fields. | `MGS.2.js`, constructors; `MGS.2.GUI.js`, `_loadLegionellaVenn()`, lines 3089–3109. | Define the contract before standardizing properties. |
+| Data reading relies notably on `child.children[0].data`. | `MGS.2.geometry.js`, `_autoLayoutCube()` and `updatePathways()`. | Do not elevate this implicit depth into a target domain API. |
+| MGP save flattens some wrappers; MGS save branches serialize different shapes. | `MGS.2.GUI.js`, `buildProjectPayload()`, lines 491–506; handler `saveMGSFileButton`, lines 611–678. | Test the actually produced formats before any migration. |
+| `fromJSON()` methods copy properties without reconstructing descendants as class instances. | `MGS.2.js`, lines 92–100 and 135–141. | Explicitly choose the deserialization contract. |
+| `updatePathways()` and `buildGroup()` write pathway transforms. | `MGS.2.geometry.js`, these two functions. | Identify a computation owner and preserve existing consumers. |
+| The Venn is raw-centered on `(50,50)` while the canonical normalization depends on the number of Z rows. | `MGS.2.GUI.js`, `_applyVennLayout()`; `MGS.2.geometry.js`, `_autoLayoutCube()` and `updateReactionsScale()`. | Fix the coordinate-frame alignment, not the scientific model. |
+
+## 8. Open decisions
+
+To be decided with Kaveh before the corresponding migrations:
+
+- **Metagenome / Sample:** two persistent concepts with a real domain relationship, or a historical wrapper to simplify? Neither merge nor 1:N hierarchy imposed here.
+- **Identities and occurrences:** scope of IDs, representation of external references, construction of occurrence keys, collisions, and behavior on re-import or duplication.
+- **Persistence:** precise schemas, classes versus data objects, embedded or referenced assets, preserved visualization state, and migration strategy.
+- **Views and space:** exact scope of entity/occurrence selection, organization of existing adapters. *(The role and dimensions of pathway planes in the Venn is decided above in §6.)*
+- **Metabolic grouping/category:** a promising cross-cutting facet. Possible future uses: organize reactions of the historical MetaDAG; structure within cumulative degree bands; structure within valid regions of the flower. The exact classification level, multi-group policy, and provenance remain open.
+- **Highlight Context:** remains an open redesign topic. The current hazy/cluttered appearance is not the target look-and-feel. Prioritize semantic hierarchy and simplification before adding effects. This contract alone does not authorize implementing or disabling Highlight Context.
+
+Do not turn a hypothesis proposed by an agent into an established product decision.
+
+## 9. Migration discipline and acceptance criteria
+
+**Acceptance A.1.4 (2026-09-10, Kaveh):** the A.1.4 spatial/browser closeout is accepted for the tested scope (disjoint Chebyshev radial bands, Venn sizing, pathway planes). It does not constitute an exhaustive certification of all interactions or future modes. The inline-slider fix of the shared ControlPanel was visually verified during the post-fix manual smoke test.
+
+**Agreed sequence (updated 2026-09-11):** complete the A.1.4 closeout; perform the bounded MetaCube integration of PRISM's existing RawDataPanel; create the MetaCube hangar checkpoint; then defer further MetaCube biomodel, serialization, loader, and transformation work until a later MetaCube phase while priority moves to the major PRISM platform cleanup, unless Kaveh explicitly reprioritizes.
+
+**Acceptance: RawData integration (2026-09-11, Kaveh):** MetaCube's shared PRISM RawDataPanel integration was accepted for the tested scope. Legionella occurrence-level extraction (11,872 rows) and CSV/XLS/XLSX exports were validated, including SheetJS read-back of XLS/XLSX. Collector run `008_metacube-hangar-baseline` provides the final visual/runtime Hangar baseline.
+
+Before each modification, re-read the latest sources and the affected callers/consumers; verify Git state and preserve an exact external backup. One writing agent per phase. A hash change is flagged and explained: it is not an order to restore a previous version.
+
+For corrections proposed to Kaveh, provide precisely located replacement sections, never `+/-` patches. Declare new symbols, indicate what they replace, and the required adaptations. Do not leave an active old implementation alongside the new one.
+
+Relevant validations must cover identity after reconstruction and file round-trip, 3D/tree navigation of occurrences, reconstruction of instancing correspondences, and data preservation. For the Venn, also cover grid anchoring, filter/scale changes, and return to normal layout. **A syntactic or mathematical pass does not constitute visual acceptance.**
+
+The Venn repair does not authorize MGS/MGP migration, class refactoring, rewriting scientific membership, or Boolean A/B operations. RawData, Highlight Context, KO→R/pathway policy, Collector, dependencies, and plugin architecture remain out of this phase unless explicitly authorized.
+
+## 10. Continuity between agents
+
+This file, once integrated and versioned, is the canonical reference for this intent. Instructions actually used by agents must contain a **pointer**, not a copy of the contract. Their host file must be re-read before editing; no name or automatic loading mechanism is assumed.
+
+Suggested pointer text:
+
+> Before modifying MetaCube's model, identities, persistence, or view/rendering integration, read `docs/metacube-model-contract.md`. It distinguishes target intent, legacy, and open decisions. Its discrepancies with the code do not constitute an authorization to refactor; respect the approved scope.
+
+Update this document when Kaveh settles an open decision. Do not create a competing constitution in another handoff. A conversational archive or a transfer copy is not the maintained version.
+
+## Appendix — Dated references and Venn example
+
+The observations above come from the three attached files, not from direct access to the Windows checkout. The indicated lines are valid for these hashes; they do not necessarily describe a later version.
+
+```text
+libs/MGS.2.js
+954526cc53c4254b147a06d56ece1c831b557f2bdc9ba9d050109bb7efc10178
+
+libs/MGS.2.GUI.js
+f2f572a260ad89111af6ea73417d236a5b6e44467be3dee3cd2e0a2ed3a94e05
+
+libs/MGS.2.geometry.js
+ee5c1cf8b2112ec225416f95dc4a4fd0acc2d99246675ebd3ae7f674113bb7c0
+```
+
+**Analytical example of the A.1.3 spatial incompatibility, not a GPU measurement:** for 935 reactions counted by the canonical layout, `W = 101`, `H = ceil(935 / 101) = 10`, and `autoScaleZ = 10.1`. With a user Z setting of 1, `currentScaleZ` equals 10.1. The raw Venn center `cz = 50` is therefore converted to 505, while the midpoint Z of the raw grid, `H / 2 = 5`, becomes 50.5. This computation concerns the Z conversion before scene transforms; it illustrates why center and metric must be defined explicitly.
+
+References: `MGS.2.geometry.js`, lines 865–885 and 4801–4812; `MGS.2.GUI.js`, lines 2852–2878 and 2928–2944. This example does not fix any future radius, any correction constant, and does not constitute a complete rendering validation.
