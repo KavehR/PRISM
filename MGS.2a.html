@@ -16,7 +16,8 @@
             "imports": {
                 "three": "./libs/three.js-master/build/three.module.min.js",
                 "three/addons/": "./libs/three.js-master/examples/jsm/",
-                "fflate": "./node_modules/fflate/esm/browser.js"
+                "fflate": "./node_modules/fflate/esm/browser.js",
+                "xlsx": "./node_modules/xlsx/xlsx.mjs"
             }
         }
         </script>
@@ -88,6 +89,7 @@
         import { createBridgeForDataset } from './src/ui/bridges/ControlBridges.js';
         import { projectManager, ProjectEvents } from './src/project/ProjectManager.js';
         import { eventBus } from './src/utils/EventBus.js';
+        import { RawDataPanel } from './src/ui/panels/RawDataPanel.js';
 
         // APP shim: OutlinerPanel has 4 optional APP.* refs (volumeRenderer,
         // trackingRenderer, setTSActivePeriod) — none fire for KEGG data.
@@ -156,6 +158,12 @@
             applyDockableBehavior(controlPanel, dockManager);
             dockManager.registerPanel(analysisPanel);
             applyDockableBehavior(analysisPanel, dockManager);
+
+            // ── Raw Data Panel (shared PRISM implementation) ──
+            const rawDataPanel = new RawDataPanel(document.body, { APP: window.APP });
+            window.APP.rawDataPanel = rawDataPanel;
+            dockManager.registerPanel(rawDataPanel);
+            applyDockableBehavior(rawDataPanel, dockManager);
 
             // Default dock layout: outliner left, controls right
             dockManager.dockPanel(outlinerPanel, 'left');

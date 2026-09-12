@@ -281,6 +281,53 @@ function _extractS111Data(APP) {
     return { columns, rows, threshold: null };
 }
 
+function _extractMetaCubeData(APP) {
+    const mc = APP.mcState;
+    const proj = mc?.data?.currentProject;
+    if (!proj?.children?.length) return null;
+
+    const rxDesc = mc.data.reactionsDescription || {};
+
+    const columns = [
+        { key: 'sample',      label: 'Sample' },
+        { key: 'pathway',     label: 'Pathway' },
+        { key: 'reaction',    label: 'Reaction' },
+        { key: 'ec',          label: 'EC' },
+        { key: 'description', label: 'Description' },
+    ];
+
+    const rows = [];
+    let id = 0;
+
+    for (const metagenome of proj.children) {
+        if (!metagenome?.children?.length) continue;
+        for (const sample of metagenome.children) {
+            const sampleName = sample.name || sample.title
+                || metagenome.title || metagenome.name || 'Unknown';
+            const data = sample.data;
+            if (!Array.isArray(data)) continue;
+            for (const row of data) {
+                const pathwayName = row[0] || '';
+                const ec          = row[1] || '';
+                const reactionId  = row[2] || '';
+                const cleanId = reactionId.match?.(/^(R\d{5})/)?.[1] || reactionId.slice(0, 6);
+                const desc = rxDesc[cleanId] || '';
+                rows.push({
+                    id: id++,
+                    sample:      sampleName,
+                    pathway:     pathwayName,
+                    reaction:    reactionId,
+                    ec:          ec,
+                    description: desc,
+                });
+            }
+        }
+    }
+
+    if (!rows.length) return null;
+    return { columns, rows, threshold: null };
+}
+
 /**
  * Extract data from the currently active dataset.
  * Returns { columns, rows, threshold } or null.
@@ -300,6 +347,7 @@ function extractDataForDataset(APP) {
         case DataSpec.GEO_TECTONIC:    return _extractGeoTectonicData(APP);
         case DataSpec.TRACKING_DATA:   return _extractTrackingData(APP);
         case DataSpec.S111_CURRENT:    return _extractS111Data(APP);
+        case DataSpec.METAGENOME:      return _extractMetaCubeData(APP);
         default: return null;
     }
 }
