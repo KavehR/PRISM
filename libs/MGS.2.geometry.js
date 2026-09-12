@@ -5315,13 +5315,28 @@ function _ensureSceneRegistered() {
 // Thin wrappers so render loop call sites stay unchanged
 // ── MegaGraph neighborhood trigger (debounced from MetaDAG hover) ────────────
 let _neighborhoodTimer = null;
+let _wasOverMetaDAG = false;
+let _cancelPending = false;       // guards _cancelNeighborhood from per-frame reset
 function _triggerNeighborhood(cleanRNumber) {
+    console.log('[NBR] _triggerNeighborhood', cleanRNumber);
+    _cancelPending = false;       // new trigger supersedes pending cancel
     clearTimeout(_neighborhoodTimer);
     _neighborhoodTimer = setTimeout(() => {
         if (MC._renderMegaGraphNeighborhood) {
             MC._renderMegaGraphNeighborhood(cleanRNumber);
         }
     }, 80);
+}
+function _cancelNeighborhood() {
+    if (_cancelPending) return;   // timer already running — don't reset every frame
+    console.log('[NBR] _cancelNeighborhood (starting 200ms timer)');
+    _cancelPending = true;
+    clearTimeout(_neighborhoodTimer);
+    _neighborhoodTimer = setTimeout(() => {
+        _cancelPending = false;
+        console.log('[NBR] _cancelNeighborhood timer fired → calling restore');
+        if (MC._restoreFullKeggNetwork) MC._restoreFullKeggNetwork();
+    }, 200);
 }
 
 function _clearBreathe() {
@@ -5451,6 +5466,19 @@ export function renderCube() {
     // Only raycast when mouse is over the MetaDAG panel — prevents fighting with KEGG panel loop
     const _doRaycast = !metadagPanel || metadagPanel.mouseOver;
     const _orbitBlock = metadagPanel?._orbiting ?? false;
+
+    // Mouse left MetaDAG panel → restore full KEGG network immediately
+    if (!_doRaycast && _wasOverMetaDAG) {
+        console.log('[NBR] mouse-leave transition fired (_doRaycast=false, was=true)');
+        _cancelPending = false;
+        clearTimeout(_neighborhoodTimer);
+        if (MC._restoreFullKeggNetwork) {
+            MC._restoreFullKeggNetwork();
+        } else {
+            console.warn('[NBR] MC._restoreFullKeggNetwork not defined!');
+        }
+    }
+    _wasOverMetaDAG = _doRaycast;
 
     // Always use the currently active camera if you sometimes swap it
     const _cam = (window.activeCamera && window.activeCamera.isCamera) ? window.activeCamera : camera;
@@ -5701,6 +5729,7 @@ export function renderCube() {
         _clearBreathe();
         mcInteraction.hideCrossTooltip();
         MC.hover._hoveredReaction = null;
+        _cancelNeighborhood();
 
         if (MC.hover._lastRayUuid && typeof highlightElement === 'function') {
             const prev = MC.hover._lastRayUuid;
