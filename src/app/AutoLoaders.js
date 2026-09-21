@@ -416,6 +416,16 @@ export class AutoLoaders {
             name: 'MEDSEA Monthly Temperature',
             stateKey: '_medsea',
             setViewport: true,
+            marineHeatwave: {
+                applicable: true,
+                eligible: true,
+                ready: false,
+                variable: 'thetao',
+                units: 'degC',
+                source: 'MEDSEA_MULTIYEAR_PHY_006_004',
+                temporalResolution: 'P1M-m',
+                reason: 'Monthly temporal resolution: daily persistence (>=5 consecutive days) cannot be inferred from monthly means. Seasonal climatological baseline absent.',
+            },
         });
     }
 
@@ -426,6 +436,16 @@ export class AutoLoaders {
             name: 'MEDSEA Daily Temperature (2024-2025)',
             stateKey: '_medseaDaily',
             setViewport: !this.APP._medseaDatasetId,
+            marineHeatwave: {
+                applicable: true,
+                eligible: true,
+                ready: false,
+                variable: 'thetao',
+                units: 'degC',
+                source: 'MEDSEA_MULTIYEAR_PHY_006_004',
+                temporalResolution: 'P1D-m',
+                reason: 'Absent aligned seasonal baseline and local temperature series. Metadata subProduct incorrectly remains P1M-m (provenance inconsistency). Rendering cache uses normalized fill-to-0/valid-to-[.02,1]/flipsY â€” not a local observational series.',
+            },
         });
     }
 
@@ -436,6 +456,7 @@ export class AutoLoaders {
             name: 'MEDSEA Daily Salinity (2024-2025)',
             stateKey: '_medseaDailySal',
             setViewport: !this.APP._medseaDatasetId && !this.APP._medseaDailyDatasetId,
+            marineHeatwave: { applicable: false, reason: 'Salinity (so) â€” not a temperature variable' },
         });
     }
 
@@ -447,6 +468,7 @@ export class AutoLoaders {
             stateKey: '_medseaDailyCur',
             setViewport:
                 !this.APP._medseaDatasetId && !this.APP._medseaDailyDatasetId && !this.APP._medseaDailySalDatasetId,
+            marineHeatwave: { applicable: false, reason: 'Ocean currents (speed) â€” not a temperature variable' },
         });
     }
 
@@ -490,6 +512,7 @@ export class AutoLoaders {
                     description: `CMEMS ${meta.product} ${meta.variableLong || meta.variable || ''} (${first} to ${last})`,
                     group: 'CIESM C2',
                     supportsTimeline: true,
+                    marineHeatwave: cfg.marineHeatwave || null,
                 },
                 visualization: {
                     visible: true,

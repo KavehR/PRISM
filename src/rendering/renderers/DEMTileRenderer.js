@@ -211,7 +211,8 @@ export class DEMTileRenderer extends BaseRenderer {
         this._tileAtlas = null;
         this._cpuMaterial = null; // Reference to CPU-path material (for fallback)
         this._lodBuffer = null; // Reusable buffer for LOD upsampling (avoids alloc per tile)
-        this._failedTiles = new Set(); // Cache keys that returned 404 — never re-fetch
+        this._failedTiles = new Set(); // Cache keys confirmed absent (404/410) — never re-fetch at this zoom
+        this._tileRetryCount = new Map(); // key → count for transient failures (bounded retry)
 
         log.info('DEMTileRenderer created');
     }
@@ -3001,7 +3002,7 @@ export class DEMTileRenderer extends BaseRenderer {
      */
     setZoom(level) {
         const newZoom = Math.max(0, Math.min(this.maxZoom, level));
-        if (newZoom !== this.zoom) this._failedTiles.clear(); // new zoom = new tile set
+        if (newZoom !== this.zoom) { this._failedTiles.clear(); this._tileRetryCount.clear(); }
         this.zoom = newZoom;
         this.renderTiles();
     }
@@ -3651,18 +3652,31 @@ export class DEMTileRenderer extends BaseRenderer {
 
                 if (myVersion !== this._renderVersion) return;
 
+                const tileErrors = decompressedTiles._errors || {};
                 for (const tileInfo of tilesToFetch) {
                     const buffer = decompressedTiles[tileInfo.key];
                     if (buffer && buffer.byteLength === this.tileSize * this.tileSize * 4) {
                         const floatData = new Float32Array(buffer);
                         this.tileCache.set(tileInfo.key, { floatData });
+                        this._tileRetryCount.delete(tileInfo.key); // success clears retry
                         const layer = this._tileAtlas.upload(tileInfo.key, floatData);
                         if (layer >= 0 && tileInfo.flatIdx < 256) {
                             layerMap[tileInfo.flatIdx] = layer;
                         }
                     } else {
-                        // No data returned (404 or wrong size) — mark as permanently failed
-                        this._failedTiles.add(tileInfo.key);
+                        // Classify failure: confirmed absence vs transient.
+                        const reason = tileErrors[tileInfo.key];
+                        if (reason === 'http-404' || reason === 'http-410') {
+                            // Confirmed absent — never retry at this zoom
+                            this._failedTiles.add(tileInfo.key);
+                        } else if (reason) {
+                            // Transient failure (503, 500, decode) — bounded retry
+                            const count = (this._tileRetryCount.get(tileInfo.key) || 0) + 1;
+                            this._tileRetryCount.set(tileInfo.key, count);
+                            if (count >= 2) {
+                                this._failedTiles.add(tileInfo.key);
+                            }
+                        }
                     }
                 }
             } catch (error) {
@@ -3826,7 +3840,7 @@ export class DEMTileRenderer extends BaseRenderer {
             try {
                 const resp = await fetch(tile.url, { signal });
                 if (!resp.ok) {
-                    fallback.push({ ...tile, url: tile.url.replace(/\.bin$/, '.lz4') });
+                    fallback.push({ ...tile, url: tile.url.replace(/\.bin$/, '.lz4'), _binStatus: resp.status });
                     return;
                 }
                 const buf = await resp.arrayBuffer();
@@ -3835,7 +3849,7 @@ export class DEMTileRenderer extends BaseRenderer {
                 }
             } catch (err) {
                 if (err.name === 'AbortError') throw err;
-                fallback.push({ ...tile, url: tile.url.replace(/\.bin$/, '.lz4') });
+                fallback.push({ ...tile, url: tile.url.replace(/\.bin$/, '.lz4'), _binStatus: 0 });
             }
         };
 
@@ -3849,10 +3863,39 @@ export class DEMTileRenderer extends BaseRenderer {
         };
         await Promise.all(Array.from({ length: Math.min(CONCURRENCY, tiles.length) }, worker));
 
-        // Decompress any tiles that only exist as .lz4
+        // Decompress any tiles that only exist as .lz4.
+        // try/catch: a fallback rejection must not discard raw successes.
         if (fallback.length > 0 && this.workerPool) {
-            const lz4Results = await this._fetchTilesDistributed(fallback);
-            Object.assign(results, lz4Results);
+            try {
+                const lz4Results = await this._fetchTilesDistributed(fallback);
+                // Merge successful tile data
+                for (const key of Object.keys(lz4Results)) {
+                    if (key === '_errors') continue;
+                    results[key] = lz4Results[key];
+                }
+                // C3: preserve transient .bin error when .lz4 is permanently absent
+                const lz4Errors = lz4Results._errors;
+                if (lz4Errors) {
+                    if (!results._errors) results._errors = {};
+                    for (const fb of fallback) {
+                        const lz4Err = lz4Errors[fb.key];
+                        if (!lz4Err) continue;
+                        if ((lz4Err === 'http-404' || lz4Err === 'http-410') &&
+                            fb._binStatus && fb._binStatus !== 404 && fb._binStatus !== 410) {
+                            results._errors[fb.key] = 'http-' + fb._binStatus;
+                        } else {
+                            results._errors[fb.key] = lz4Err;
+                        }
+                    }
+                }
+            } catch (err) {
+                log.warn('LZ4 fallback failed, preserving raw successes:', err.message);
+                // C4: keyed failure accounting for all fallback tiles
+                if (!results._errors) results._errors = {};
+                for (const fb of fallback) {
+                    results._errors[fb.key] = 'worker-rejected';
+                }
+            }
         }
         return results;
     }
@@ -3868,7 +3911,9 @@ export class DEMTileRenderer extends BaseRenderer {
         // Single tile or single worker — no split needed
         if (tiles.length <= 1 || poolSize <= 1) {
             const result = await this.workerPool.post({ batch: tiles });
-            return result.decompressedTiles;
+            const out = result.decompressedTiles;
+            if (result.errors) out._errors = result.errors;
+            return out;
         }
 
         // Round-robin distribute tiles across sub-batches
@@ -3877,13 +3922,20 @@ export class DEMTileRenderer extends BaseRenderer {
             subBatches[i % subBatches.length].push(tiles[i]);
         }
 
-        const results = await Promise.all(subBatches.map((sb) => this.workerPool.post({ batch: sb })));
+        // allSettled: one worker failure does not discard successful siblings
+        const outcomes = await Promise.allSettled(subBatches.map((sb) => this.workerPool.post({ batch: sb })));
 
-        // Merge decompressed tiles from all workers
         const merged = {};
-        for (const result of results) {
-            Object.assign(merged, result.decompressedTiles);
+        const mergedErrors = {};
+        for (const outcome of outcomes) {
+            if (outcome.status === 'fulfilled') {
+                Object.assign(merged, outcome.value.decompressedTiles);
+                if (outcome.value.errors) Object.assign(mergedErrors, outcome.value.errors);
+            } else {
+                log.warn('Worker batch rejected:', outcome.reason?.message);
+            }
         }
+        if (Object.keys(mergedErrors).length > 0) merged._errors = mergedErrors;
         return merged;
     }
 
@@ -3956,12 +4008,25 @@ export class DEMTileRenderer extends BaseRenderer {
         const seen = new Set();
         const tiles = [];
 
-        // Helper: add a tile at a given zoom if it exists and isn't cached
+        // Cache valid-tile bounds per zoom level (avoid recomputing per tile)
+        const boundsForZoom = {};
+        const getValidBounds = (z) => {
+            if (!(z in boundsForZoom)) {
+                boundsForZoom[z] = calculateValidTileBounds(this.metadata, z, this.maxZoom, this.tileSize);
+            }
+            return boundsForZoom[z];
+        };
+
+        // Helper: add a tile at a given zoom if it exists in the data domain
         const addTile = (z, tx, ty) => {
             if (z < 0 || z > this.maxZoom) return;
+            const b = getValidBounds(z);
+            if (!b.dataExists) return;
             const nz = Math.pow(2, z);
             const wrappedX = this._mod(tx, nz);
             const wrappedY = this._mod(ty, nz);
+            if (wrappedX < b.validTxMin || wrappedX > b.validTxMax) return;
+            if (wrappedY < b.validTyMin || wrappedY > b.validTyMax) return;
             const key = `${folder}/${z}/${wrappedX}/${wrappedY}`;
             if (seen.has(key) || this.tileCache.has(key)) return;
             seen.add(key);
@@ -4041,8 +4106,15 @@ export class DEMTileRenderer extends BaseRenderer {
             if (rawTiles.length) fetches.push(this._fetchTilesRaw(rawTiles));
             if (lz4Tiles.length && this.workerPool) fetches.push(this._fetchTilesDistributed(lz4Tiles));
 
-            Promise.all(fetches)
-                .then((results) => cacheTiles(Object.assign({}, ...results)))
+            // allSettled: one format's failure must not discard the other's successes.
+            Promise.allSettled(fetches)
+                .then((outcomes) => {
+                    const merged = {};
+                    for (const o of outcomes) {
+                        if (o.status === 'fulfilled') Object.assign(merged, o.value);
+                    }
+                    cacheTiles(merged);
+                })
                 .catch((err) => log.warn('Prefetch error:', err));
         });
     }

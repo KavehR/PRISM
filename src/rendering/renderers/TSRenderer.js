@@ -481,6 +481,17 @@ export class TSRenderer {
                     country: meta.country || defaultCountry || 'Unknown',
                     ribbonStation: !!meta.ribbonStation,
                     description: `${meta.station.location}, ${meta.numDepths} depths, ${meta.temperature.unit}`,
+                    marineHeatwave: meta.ribbonStation
+                        ? { applicable: false, reason: 'Synthetic/CMEMS ribbon projection â€” not local observations' }
+                        : {
+                              applicable: true,
+                              eligible: true,
+                              ready: false,
+                              variable: 'temperature',
+                              units: meta.temperature?.unit || '\u00b0C',
+                              source: 'CIESM Tropical Signals',
+                              reason: 'No documented daily sample preparation or aligned seasonal climatological baseline. TS binary uses global normalization (normMin + norm * (normMax - normMin)); descriptive P90 is not a validated seasonal climatology.',
+                          },
                 },
                 visualization: { visible: false },
                 tsMetadata: {

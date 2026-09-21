@@ -210,6 +210,10 @@ export function createVolumeBridge(app, datasetId) {
                     app.thresholdToMaterial = value;
                     if (app.volumeRenderer) app.volumeRenderer.setThresholdToMaterial(value);
                     if (typeof app.updateTemperatureLabels === 'function') app.updateTemperatureLabels();
+                    {
+                        const v = _vis();
+                        if (v) v.thresholdToMaterial = value;
+                    }
                     break;
                 case 'opacity':
                     if (app.volumeRenderer) {
@@ -262,6 +266,10 @@ export function createVolumeBridge(app, datasetId) {
                     return mat?.uniforms?.rangeMin?.value;
                 case 'threshold_max':
                     return mat?.uniforms?.rangeMax?.value;
+                case 'threshold_to_material': {
+                    const v = _vis();
+                    return v?.thresholdToMaterial;
+                }
                 case 'opacity':
                     return mat?.uniforms?.opacity?.value;
                 case 'lighting':

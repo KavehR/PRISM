@@ -21,13 +21,14 @@ import { ControlPanelEvents, ControlFolder } from '../components/ControlPanel.js
 import { DataSpec } from '../../project/Dataset.js';
 import { projectManager, ProjectEvents } from '../../project/ProjectManager.js';
 import { createBridgeForDataset } from '../bridges/ControlBridges.js';
+import { ControlFactory } from '../components/ControlFactory.js';
 
 // R4: dataset types that support the Sting Ray-Probe (volumetric 3D textures only).
 // DEM is deferred per Boss — probe fallback code retained but UI hidden.
 const PROBE_SUPPORTED_SPECS = new Set([DataSpec.VOLUMETRIC_3D, DataSpec.TS_WATER_COLUMN]);
 
-// R4: dataset types that support Marine Heat Waves detection (TS only).
-const MHW_SUPPORTED_SPECS = new Set([DataSpec.TS_WATER_COLUMN]);
+// MHW eligibility: determined by source-specific marineHeatwave metadata on datasets,
+// not by DataSpec type alone. See DataAnalysisPanel._resolveMHWEligibility().
 
 // Volume constants (mirrored from VolumeRenderer.js to avoid cross-module import)
 const EARTH_RADIUS_KM = 6371.0;
@@ -152,6 +153,13 @@ export class DataAnalysisPanel {
         // R4: unsub handles for EventBus listeners — cleared in dispose().
         this._unsubs = [];
 
+        // Threshold section: generation counter revokes stale onChange handlers,
+        // _thresholdWidgets tracks exact references for identity-aware cleanup.
+        this._thresholdGeneration = 0;
+        this._thresholdWidgets = new Map();
+        this._thresholdFolder = null;
+        this._disposed = false;
+
         this._createElement(container);
 
         // R7: redraw the probe graph when the volume threshold changes so the
@@ -170,19 +178,29 @@ export class DataAnalysisPanel {
             })
         );
 
-        // R4: re-evaluate folder visibility when active dataset or group changes.
-        // R5: also rebuild the Threshold subfolder against the new active dataset.
+        // R5: selection change immediately revokes old threshold bridge
+        // authorization and defers reconstruction until the router's
+        // clearSchemaFolders has run synchronously.
         const onActiveChange = () => {
+            this._thresholdGeneration++;
+            this._teardownThresholdFolder();
             this._applySectionVisibility();
-            // Defer threshold rebuild so prism-app.html's clearSchemaFolders runs first.
-            queueMicrotask(() => this._rebuildThresholdControls());
+            const gen = this._thresholdGeneration;
+            queueMicrotask(() => {
+                if (this._disposed || gen !== this._thresholdGeneration) return;
+                this._rebuildThresholdControls();
+            });
         };
         this._unsubs.push(eventBus.on(ProjectEvents.ACTIVE_DATASET_CHANGED, onActiveChange));
         this._unsubs.push(eventBus.on(ProjectEvents.ACTIVE_GROUP_CHANGED, onActiveChange));
 
         // Initial apply — in case a dataset is already active at construction.
         this._applySectionVisibility();
-        queueMicrotask(() => this._rebuildThresholdControls());
+        const initGen = this._thresholdGeneration;
+        queueMicrotask(() => {
+            if (this._disposed || initGen !== this._thresholdGeneration) return;
+            this._rebuildThresholdControls();
+        });
     }
 
     /* ================================================================
@@ -2117,12 +2135,127 @@ export class DataAnalysisPanel {
         }
 
         let probe = false;
-        let mhw = false;
         for (const s of specs) {
             if (PROBE_SUPPORTED_SPECS.has(s)) probe = true;
-            if (MHW_SUPPORTED_SPECS.has(s)) mhw = true;
         }
+
+        // MHW folder visibility: driven by source-specific marineHeatwave metadata
+        const eligibility = this._resolveMHWEligibility();
+        const mhw = eligibility.applicable;
+
         return { probe, mhw };
+    }
+
+    /**
+     * Resolve MHW eligibility for the currently selected dataset.
+     * Checks source-specific marineHeatwave metadata (variable, units, source
+     * provenance) rather than generic DataSpec type.
+     *
+     * Three states: not-applicable, eligible-but-missing-required-inputs, ready.
+     * In this slice NO source has validated ready inputs.
+     *
+     * @returns {{applicable:boolean, eligible:boolean, ready:boolean, reason:string,
+     *            datasetId:string|null, stationEntry:object|null,
+     *            variable:string, units:string, source:string}}
+     */
+    _resolveMHWEligibility() {
+        const pm = projectManager;
+        if (!pm) return { applicable: false, reason: 'No project manager' };
+
+        // Group mode: inspect children for marine-temperature presence
+        if (pm.activeGroupId && Array.isArray(pm.activeGroupChildren) && pm.activeGroupChildren.length > 1) {
+            let hasMarineTemp = false;
+            for (const childId of pm.activeGroupChildren) {
+                const cds = pm.getDataset(childId);
+                if (!cds) continue;
+                const mhw = cds.dataMetadata?.marineHeatwave;
+                if (mhw?.applicable && (mhw.variable === 'temperature' || mhw.variable === 'thetao')) {
+                    hasMarineTemp = true;
+                    break;
+                }
+            }
+            if (!hasMarineTemp) {
+                return { applicable: false, reason: 'No marine temperature child in group' };
+            }
+            return {
+                applicable: true,
+                eligible: false,
+                ready: false,
+                reason: 'Select a single marine temperature layer. Group pools different stations, losing local ownership.',
+                datasetId: null,
+                stationEntry: null,
+            };
+        }
+
+        // Resolve the selected dataset ID at every call â€” never cache
+        const dsId = pm.activeDatasetId || (pm.activeGroupChildren?.length === 1 ? pm.activeGroupChildren[0] : null);
+        if (!dsId) return { applicable: false, reason: 'No dataset selected' };
+
+        const ds = pm.getDataset(dsId);
+        if (!ds) return { applicable: false, reason: 'Dataset not found' };
+
+        const mhwMeta = ds.dataMetadata?.marineHeatwave;
+
+        // Legacy TS_WATER_COLUMN without marineHeatwave metadata
+        if (!mhwMeta) {
+            if (ds.dataSpec === DataSpec.TS_WATER_COLUMN) {
+                const st = this.APP.tsRenderer?.stations[dsId] || null;
+                return {
+                    applicable: true,
+                    eligible: true,
+                    ready: false,
+                    reason: 'No marine heatwave readiness metadata on legacy TS source. Computation BLOCKED.',
+                    datasetId: dsId,
+                    stationEntry: st,
+                };
+            }
+            return { applicable: false, reason: 'Not a marine temperature source' };
+        }
+
+        if (!mhwMeta.applicable) {
+            return { applicable: false, reason: mhwMeta.reason || 'Not applicable' };
+        }
+
+        // TS station: require ts-station adapter + temperature variable
+        if (ds.dataSource?.type === 'ts-station') {
+            const st = this.APP.tsRenderer?.stations[dsId] || null;
+            return {
+                applicable: true,
+                eligible: true,
+                ready: false, // Always false -- no validated baseline/observation path
+                reason: mhwMeta.reason || 'No documented daily preparation and aligned seasonal baseline.',
+                datasetId: dsId,
+                stationEntry: st,
+                variable: mhwMeta.variable || 'temperature',
+                units: mhwMeta.units,
+                source: mhwMeta.source,
+            };
+        }
+
+        // MEDSEA: require medsea-converted adapter + thetao + degC
+        if (ds.dataSource?.type === 'tiled-binary' && ds.dataSource?.format === 'medsea-converted') {
+            if (mhwMeta.variable !== 'thetao' || mhwMeta.units !== 'degC') {
+                return { applicable: false, reason: 'Variable ' + mhwMeta.variable + '/' + mhwMeta.units + ' is not marine temperature' };
+            }
+            const temporal = mhwMeta.temporalResolution || 'unknown';
+            const reason = temporal === 'P1M-m'
+                ? 'Monthly: daily persistence cannot be inferred. Seasonal baseline absent.'
+                : 'Absent local spatial/depth physical series and aligned seasonal mean/P90. Provenance inconsistency.';
+            return {
+                applicable: true,
+                eligible: true,
+                ready: false, // Always false -- no validated inputs
+                reason,
+                datasetId: dsId,
+                stationEntry: null,
+                variable: mhwMeta.variable,
+                units: mhwMeta.units,
+                source: mhwMeta.source,
+            };
+        }
+
+        // All other source types: not applicable
+        return { applicable: false, reason: 'Source type not recognized as marine temperature' };
     }
 
     /**
@@ -2133,7 +2266,9 @@ export class DataAnalysisPanel {
     _applySectionVisibility() {
         if (!this._probeFolder || !this._mhwFolder) return;
         const { probe, mhw } = this._computeSectionVisibility();
-        const threshold = this._hasThresholdControls();
+        // Show threshold container only when a folder has actually been built;
+        // prevents empty container from appearing before deferred construction.
+        const threshold = this._thresholdFolder !== null;
 
         this._probeFolder.folder.style.display = probe ? '' : 'none';
         this._mhwFolder.folder.style.display = mhw ? '' : 'none';
@@ -2154,35 +2289,20 @@ export class DataAnalysisPanel {
      * ================================================================ */
 
     /**
-     * @returns {boolean} true if the active dataset (or any group child) exposes
-     *                    schema entries routed to the analysis panel.
-     */
-    _hasThresholdControls() {
-        const datasets = this._collectActiveDatasets();
-        return datasets.some((ds) => {
-            const schema = ds._inferredSchema || ds.getControlSchema?.() || [];
-            return schema.some((e) => e.panel === 'analysis');
-        });
-    }
-
-    /**
      * Build (or rebuild) the Threshold subfolder against the currently-active
      * dataset's schema entries that are routed to this panel. The subfolder
      * uses native ControlFolder widgets so VALUE_CHANGE events still drive the
      * volume bridge and the R7 probe-graph clamping listener.
      */
     _rebuildThresholdControls() {
-        if (!this._thresholdContainer) return;
+        if (this._disposed || !this._thresholdContainer) return;
 
-        // Tear down previous folder + remove its registered widgets from the
-        // central ControlPanel registry so the next rebuild starts clean.
         this._teardownThresholdFolder();
 
         const datasets = this._collectActiveDatasets();
-        // For now only single-dataset Volume gets thresholds; group merge would
-        // need its own bridge and is out of LENS scope.
         const ds = datasets.length === 1 ? datasets[0] : null;
-        if (!ds || !this.APP?.controlPanel || !this.APP?.controlFactory) {
+        const cp = this.APP?.controlPanel;
+        if (!ds || !cp) {
             this._applySectionVisibility();
             return;
         }
@@ -2194,14 +2314,40 @@ export class DataAnalysisPanel {
             return;
         }
 
-        const folder = new ControlFolder(this.APP.controlPanel, 'Threshold', true);
+        const folder = new ControlFolder(cp, 'Threshold', true);
         this._thresholdContainer.appendChild(folder.element);
-        const bridge = createBridgeForDataset(this.APP, ds);
-        this.APP.controlFactory.buildIntoFolder(entries, ds, bridge, folder);
         this._thresholdFolder = folder;
-        // ControlFolder.controls is unused by the existing widget builders, so
-        // track our own names to support deterministic teardown.
-        this._thresholdWidgetNames = entries.map((e) => e.label).filter(Boolean);
+
+        // Section-owned factory keeps _schemaControls isolated from the app's
+        // main ControlFactory, so clearSchemaFolders cannot destroy these
+        // widgets.  The guarded bridge revokes onChange after generation change.
+        const bridge = createBridgeForDataset(this.APP, ds);
+        const gen = this._thresholdGeneration;
+        const guardedBridge = {
+            applyValue: (id, value) => {
+                if (gen !== this._thresholdGeneration) return;
+                bridge.applyValue(id, value);
+            },
+            getInitialValue: (id) => bridge.getInitialValue?.(id),
+        };
+        const sectionFactory = new ControlFactory(cp);
+        sectionFactory.buildIntoFolder(entries, ds, guardedBridge, folder);
+
+        // Capture widget references for identity-aware teardown.
+        const widgets = new Map();
+        for (const [, info] of sectionFactory._schemaControls) {
+            const ref = cp.controls.get(info.label);
+            if (ref) widgets.set(info.label, ref);
+        }
+        this._thresholdWidgets = widgets;
+
+        // Hydrate: buildIntoFolder (unlike buildFromSchema) does not push
+        // stored visualization values into the renderer, so do it here
+        // using the real bridge (not guarded — this runs at current gen).
+        for (const entry of entries) {
+            const val = sectionFactory._readValue(ds, entry.valueKey, undefined);
+            if (val !== undefined) bridge.applyValue(entry.id, val);
+        }
 
         this._applySectionVisibility();
     }
@@ -2212,15 +2358,24 @@ export class DataAnalysisPanel {
      */
     _teardownThresholdFolder() {
         const cp = this.APP?.controlPanel;
-        if (cp && Array.isArray(this._thresholdWidgetNames)) {
-            for (const name of this._thresholdWidgetNames) {
-                cp.controls.delete(name);
-                delete cp.values[name];
+        // Identity-aware: only delete widgets this section owns; externally
+        // replaced controls and unrelated entries are preserved.
+        if (cp && this._thresholdWidgets.size > 0) {
+            for (const [name, ref] of this._thresholdWidgets) {
+                if (cp.controls.get(name) === ref) {
+                    cp.controls.delete(name);
+                    delete cp.values[name];
+                }
             }
         }
-        this._thresholdWidgetNames = [];
-        if (this._thresholdFolder?.element?.parentNode) {
-            this._thresholdFolder.element.parentNode.removeChild(this._thresholdFolder.element);
+        this._thresholdWidgets = new Map();
+        if (this._thresholdFolder) {
+            // Redirect the retired folder's panel reference so native
+            // slider/toggle handlers can no longer write panel.values.
+            this._thresholdFolder.panel = { values: {}, controls: new Map() };
+            if (this._thresholdFolder.element?.parentNode) {
+                this._thresholdFolder.element.parentNode.removeChild(this._thresholdFolder.element);
+            }
         }
         this._thresholdFolder = null;
     }
@@ -2458,18 +2613,23 @@ export class DataAnalysisPanel {
      * @returns {Array<{epoch:number, temp:number, periodIdx:number}>} epoch in seconds
      */
     _extractTimeSeries(depthIdx) {
-        // Phase 4: group mode — aggregate across all stations (cached)
-        if (this._mhwGroupStations?.length > 0) {
-            if (this._mhwSeriesCache?.has(depthIdx)) return this._mhwSeriesCache.get(depthIdx);
-            const series = this._mhwGroupStations.flatMap((st) =>
-                this._extractStationSeries(st.meta, st.periods, depthIdx)
-            );
-            series.sort((a, b) => a.epoch - b.epoch);
-            this._mhwSeriesCache.set(depthIdx, series);
-            return series;
+        // Resolve owner at call time -- no APP global aliases, no cached group pooling
+        const eligibility = this._resolveMHWEligibility();
+        if (!eligibility.applicable || !eligibility.datasetId) return [];
+
+        const dsId = eligibility.datasetId;
+        const ds = projectManager.getDataset(dsId);
+        if (!ds) return [];
+
+        // TS station: get meta/periods from registry at call time
+        if (ds.dataSource?.type === 'ts-station') {
+            const st = this.APP.tsRenderer?.stations[dsId];
+            if (!st) return [];
+            return this._extractStationSeries(st.meta, st.periods, depthIdx);
         }
 
-        return this._extractStationSeries(this.APP._tsMeta, this.APP._tsPeriods, depthIdx);
+        // MEDSEA and other sources: no TS series extraction
+        return [];
     }
 
     /** Shared helper — extract time series from one station's meta+periods */
@@ -2528,72 +2688,19 @@ export class DataAnalysisPanel {
      * @param {Array} series - Output from _extractTimeSeries; epoch values in SECONDS
      * @returns {{threshold:number, mean:number, events:Array}}
      */
-    _detectMHW(series) {
-        if (series.length < 30) return { threshold: NaN, mean: NaN, events: [], resolution: '' };
-
-        const sorted = series.map((s) => s.temp).sort((a, b) => a - b);
-        const mean = sorted.reduce((s, t) => s + t, 0) / sorted.length;
-        const threshold = sorted[Math.floor(sorted.length * 0.9)];
-
-        // Detect temporal resolution from median inter-frame interval
-        const deltas = [];
-        for (let i = 1; i < Math.min(series.length, 200); i++) {
-            const d = series[i].epoch - series[i - 1].epoch;
-            if (d > 0) deltas.push(d);
-        }
-        deltas.sort((a, b) => a - b);
-        const medianDelta = deltas.length > 0 ? deltas[Math.floor(deltas.length / 2)] : 86400;
-
-        // Classify: hourly (<2h), daily (2h-3d), monthly (>3d)
-        let resolution, minFrames, gapFrames;
-        if (medianDelta < 7200) {
-            resolution = 'hourly';
-            minFrames = Math.round((5 * 86400) / medianDelta); // 5 days worth of frames
-            gapFrames = Math.round((2 * 86400) / medianDelta); // 2 days tolerance
-        } else if (medianDelta < 259200) {
-            resolution = 'daily';
-            minFrames = 5; // 5 consecutive daily frames = 5 days
-            gapFrames = 2; // 2-day gap tolerance
-        } else {
-            resolution = 'monthly';
-            minFrames = 1; // any single month above P90 is an event
-            gapFrames = 0; // no gap tolerance at monthly scale
-        }
-
-        const MIN_DURATION = minFrames * medianDelta;
-        const GAP_TOLERANCE = gapFrames * medianDelta;
-        const events = [];
-        let cur = null;
-        let gapStart = 0; // epoch (seconds) when current below-threshold gap began
-
-        for (let i = 0; i < series.length; i++) {
-            const { epoch, temp, periodIdx } = series[i];
-            if (temp >= threshold) {
-                if (!cur || cur.periodIdx !== periodIdx) {
-                    if (cur && cur.endEpoch - cur.startEpoch >= MIN_DURATION) events.push(cur);
-                    cur = { startEpoch: epoch, endEpoch: epoch, peakTemp: temp, periodIdx };
-                } else {
-                    cur.endEpoch = epoch;
-                    cur.peakTemp = Math.max(cur.peakTemp, temp);
-                }
-                gapStart = 0;
-            } else if (cur && cur.periodIdx === periodIdx) {
-                // Below threshold — tolerate gaps ≤2 days
-                if (!gapStart) gapStart = epoch;
-                if (epoch - gapStart > GAP_TOLERANCE) {
-                    if (cur.endEpoch - cur.startEpoch >= MIN_DURATION) events.push(cur);
-                    cur = null;
-                    gapStart = 0;
-                }
-            } else {
-                if (cur && cur.endEpoch - cur.startEpoch >= MIN_DURATION) events.push(cur);
-                cur = null;
-                gapStart = 0;
-            }
-        }
-        if (cur && cur.endEpoch - cur.startEpoch >= MIN_DURATION) events.push(cur);
-
-        return { threshold, mean, events, resolution };
+    _detectMHW(/* series - unused: detection NOT_ESTABLISHED */) {
+        // MHW detection NOT_ESTABLISHED. No validated seasonal climatological
+        // baseline, aligned P90, or daily persistence algorithm available.
+        // Reference fixture calculation remains NOT_ESTABLISHED.
+        // Do not add unvalidated replacement algorithm.
+        return {
+            threshold: NaN,
+            mean: NaN,
+            events: null,
+            ready: false,
+            resolution: '',
+            reason: 'MHW detection NOT_ESTABLISHED. No validated seasonal climatological baseline or daily persistence algorithm. R4 NOT ACCEPTED, science NOT ESTABLISHED.',
+        };
     }
 
     /**
@@ -2617,17 +2724,30 @@ export class DataAnalysisPanel {
         const series = this._extractTimeSeries(depthIdx);
 
         if (series.length === 0) {
+            const eligibility = this._resolveMHWEligibility();
+            const msg = eligibility.reason || 'No temperature data available';
             ctx.fillStyle = '#555';
             ctx.font = '11px Play, monospace';
             ctx.textAlign = 'center';
-            ctx.fillText('No TS data available', w / 2, h / 2);
-            if (this._mhwStats) this._mhwStats.textContent = 'No data loaded';
+            const words = msg.split(' ');
+            let line = '', lineY = h / 2 - 10;
+            for (const word of words) {
+                const test = line ? line + ' ' + word : word;
+                if (ctx.measureText(test).width > w - 20 && line) {
+                    ctx.fillText(line, w / 2, lineY);
+                    line = word;
+                    lineY += 14;
+                } else {
+                    line = test;
+                }
+            }
+            if (line) ctx.fillText(line, w / 2, lineY);
+            if (this._mhwStats) this._mhwStats.textContent = msg;
+            this._mhwEpochMin = 0;
+            this._mhwEpochMax = 0;
+            this._updateMHWPlayheadPos();
             return;
         }
-
-        // Detect MHW (resolution-aware: adjusts thresholds for hourly/daily/monthly)
-        const mhwResult = this._detectMHW(series);
-        const { threshold, mean, events } = mhwResult;
 
         // Graph layout
         const pad = { left: 42, right: 8, top: 14, bottom: 30 };
@@ -2656,22 +2776,6 @@ export class DataAnalysisPanel {
         this._mhwEpochMin = epochMin;
         this._mhwEpochMax = epochMax;
 
-        // ── MHW highlight regions (behind curve) ──
-        if (events.length > 0) {
-            ctx.fillStyle = 'rgba(255, 60, 60, 0.15)';
-            for (const ev of events) {
-                const x1 = toX(ev.startEpoch);
-                const x2 = toX(ev.endEpoch);
-                ctx.fillRect(x1, pad.top, Math.max(x2 - x1, 2), gh);
-            }
-            ctx.fillStyle = 'rgba(255, 80, 80, 0.6)';
-            for (const ev of events) {
-                const x1 = toX(ev.startEpoch);
-                const x2 = toX(ev.endEpoch);
-                ctx.fillRect(x1, pad.top, Math.max(x2 - x1, 2), 3);
-            }
-        }
-
         // ── Grid ──
         ctx.strokeStyle = 'rgba(79,195,247,0.08)';
         ctx.setLineDash([2, 3]);
@@ -2684,40 +2788,6 @@ export class DataAnalysisPanel {
             ctx.stroke();
         }
         ctx.setLineDash([]);
-
-        // ── Mean line ──
-        if (isFinite(mean)) {
-            const yM = toY(mean);
-            ctx.strokeStyle = 'rgba(150,150,180,0.5)';
-            ctx.setLineDash([4, 4]);
-            ctx.lineWidth = 1;
-            ctx.beginPath();
-            ctx.moveTo(pad.left, yM);
-            ctx.lineTo(pad.left + gw, yM);
-            ctx.stroke();
-            ctx.setLineDash([]);
-            ctx.fillStyle = '#888';
-            ctx.font = '8px Play, monospace';
-            ctx.textAlign = 'left';
-            ctx.fillText('mean', pad.left + 2, yM - 3);
-        }
-
-        // ── P90 threshold line ──
-        if (isFinite(threshold)) {
-            const yT = toY(threshold);
-            ctx.strokeStyle = 'rgba(255,80,80,0.6)';
-            ctx.setLineDash([6, 3]);
-            ctx.lineWidth = 1;
-            ctx.beginPath();
-            ctx.moveTo(pad.left, yT);
-            ctx.lineTo(pad.left + gw, yT);
-            ctx.stroke();
-            ctx.setLineDash([]);
-            ctx.fillStyle = '#ff8a80';
-            ctx.font = '8px Play, monospace';
-            ctx.textAlign = 'left';
-            ctx.fillText(`P90 ${threshold.toFixed(1)}\u00b0C`, pad.left + 2, yT - 3);
-        }
 
         // ── Temperature curve (binned for performance) ──
         const numBins = Math.max(1, Math.ceil(gw));
@@ -2803,9 +2873,11 @@ export class DataAnalysisPanel {
             ctx.stroke();
         }
 
-        // ── Period gap markers (single-station only; group mode skips — too noisy) ──
-        if (!this._mhwGroupStations) {
-            const periods = this.APP._tsPeriods;
+        // ── Period gap markers (resolved owner, not APP globals) ──
+        const eligibility = this._resolveMHWEligibility();
+        if (eligibility.datasetId) {
+            const ownerSt = this.APP.tsRenderer?.stations[eligibility.datasetId];
+            const periods = ownerSt?.periods;
             if (periods) {
                 ctx.strokeStyle = 'rgba(255,255,255,0.1)';
                 ctx.setLineDash([2, 4]);
@@ -2825,28 +2897,13 @@ export class DataAnalysisPanel {
             }
         }
 
-        // ── Stats readout ──
+        // ── Stats readout: MHW PENDING status ──
         if (this._mhwStats) {
-            const groupStations = this._mhwGroupStations;
-            const depths = (groupStations ? groupStations[0]?.meta : this.APP._tsMeta)?.depths;
-            const depthStr = depthVal === 'avg' ? 'all depths' : `\u2212${depths?.[depthIdx] || '?'}m`;
-            const resCriteria =
-                mhwResult.resolution === 'monthly'
-                    ? '\u22651 month above P90'
-                    : mhwResult.resolution === 'daily'
-                      ? '\u22655 days above P90'
-                      : '\u22655 days above P90';
-            const evStr =
-                events.length === 0
-                    ? 'No MHW detected'
-                    : `${events.length} MHW event${events.length > 1 ? 's' : ''} (${resCriteria})`;
-            let peakStr = '';
-            if (events.length > 0) {
-                const peak = Math.max(...events.map((e) => e.peakTemp));
-                peakStr = ` | Peak: ${peak.toFixed(1)}\u00b0C`;
-            }
-            const prefix = groupStations ? `${groupStations.length} stations, ` : '';
-            this._mhwStats.textContent = `${prefix}${depthStr}: ${evStr}${peakStr}`;
+            const ownerSt = eligibility.datasetId ? this.APP.tsRenderer?.stations[eligibility.datasetId] : null;
+            const depths = ownerSt?.meta?.depths;
+            const depthStr = depthVal === 'avg' ? 'all depths' : (depths?.[depthIdx] != null ? depths[depthIdx] + ' m' : '?');
+            const reason = eligibility.reason || 'MHW detection NOT_ESTABLISHED';
+            this._mhwStats.textContent = depthStr + ' | MHW PENDING: ' + reason;
         }
 
         // Reposition playhead if active
@@ -2981,6 +3038,8 @@ export class DataAnalysisPanel {
      * ================================================================ */
 
     dispose() {
+        this._disposed = true;
+        this._thresholdGeneration++; // revoke any pending microtask rebuild
         if (this._active) this._toggleProbe();
         this.clearStings();
         if (this._resizeObserver) this._resizeObserver.disconnect();
