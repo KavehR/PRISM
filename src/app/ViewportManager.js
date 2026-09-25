@@ -12,6 +12,12 @@ import { createLogger } from '../utils/Logger.js';
 
 const log = createLogger('ViewportManager');
 
+// Exponential zoom rate constant.  At 60 fps (dt = 1/60):
+//   zoomFactor(-1, ZOOM_RATE, 1/60) ≈ 0.97   (zoom in)
+//   zoomFactor(+1, ZOOM_RATE, 1/60) ≈ 1.0309  (zoom out)
+// Exported so FlightNavigation can use the same rate.
+export const ZOOM_RATE = -Math.log(0.97) * 60;  // ≈ 1.827
+
 export class ViewportManager {
     /**
      * @param {Object} APP - The global APP state object
@@ -815,6 +821,28 @@ export class ViewportManager {
     }
 
     // ====================================================================
+    // SHARED ZOOM FACTOR
+    // ====================================================================
+
+    /**
+     * Compute a frame-rate-independent multiplicative zoom factor.
+     *
+     * Used by BOTH the main viewport per-frame zoom (via processKeyboardInput)
+     * and the bathymetric flight (via FlightNavigation).
+     *
+     *   factor < 1 → zoom in (shrink range / descend)
+     *   factor > 1 → zoom out (grow range / ascend)
+     *
+     * @param {number} direction  -1 = zoom in, +1 = zoom out
+     * @param {number} rate       exponential rate constant (per second)
+     * @param {number} dt         frame duration in seconds
+     * @returns {number} multiplicative factor to apply to the current scale
+     */
+    static zoomFactor(direction, rate, dt) {
+        return Math.exp(direction * rate * dt);
+    }
+
+    // ====================================================================
     // KEYBOARD NAVIGATION
     // ====================================================================
 
@@ -914,18 +942,20 @@ export class ViewportManager {
             needsUpdate = true;
         }
 
-        // Continuous per-frame zoom — key held fires each frame, releases on keyup.
-        // Per-frame factor 0.97 ≈ 50% zoom per second at 60 fps; symmetric inverse for zoom-out.
+        // Continuous per-frame zoom using the shared ZOOM_RATE constant.
+        // At 60 fps the per-frame factor is ≈ 0.97 (in) / 1.0309 (out),
+        // preserving the original visual zoom speed.
         // zoomViewport returns true when the integer grid changed (texture
         // needs recreation), false when only the continuous float advanced
         // (mesh scale update only — no expensive texture extraction).
+        const DT_FRAME = 1 / 60;
         let needsMeshOnly = false;
         if (this.keys['+'] || this.keys['='] || this.keys['NumpadAdd']) {
-            if (this.zoomViewport(0.97)) needsUpdate = true;
+            if (this.zoomViewport(ViewportManager.zoomFactor(-1, ZOOM_RATE, DT_FRAME))) needsUpdate = true;
             else needsMeshOnly = true;
         }
         if (this.keys['-'] || this.keys['_'] || this.keys['NumpadSubtract']) {
-            if (this.zoomViewport(1.0309)) needsUpdate = true;
+            if (this.zoomViewport(ViewportManager.zoomFactor(+1, ZOOM_RATE, DT_FRAME))) needsUpdate = true;
             else needsMeshOnly = true;
         }
 

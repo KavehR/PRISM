@@ -23,6 +23,15 @@ export class PerformanceMonitor {
             mode: options.mode || 'fps',
             width: options.width || 220,
             height: options.height || 200,
+            excludeModes: options.excludeModes || [],
+            frameLabel: options.frameLabel || 'Frame',
+            renderLabel: options.renderLabel || 'Render',
+            gpuUsageLabel: options.gpuUsageLabel || 'GPU Usage',
+            showLines: !!options.showLines,
+            showVRAM: options.showVRAM !== false,
+            showGpuFallback: options.showGpuFallback !== false,
+            potentialMode: options.potentialMode || 'legacy',
+            gpuUsageTooltip: options.gpuUsageTooltip || '',
         };
 
         // Dockable panel interface
@@ -78,6 +87,12 @@ export class PerformanceMonitor {
         this.gpuUsageHistory = new Array(60).fill(0);
         this.gpuTimerSupported = false;
 
+        // Potential FPS estimate state (estimate mode only)
+        this._epoch = 0;             // incremented on reset — rejects stale queries
+        this._potentialValid = false; // true once a valid paired sample arrives
+        this._lastValidTime = 0;     // issuing-frame timestamp of last accepted estimate
+        this._currentFramePQ = null;  // pending-query ref for cpuWork stamping
+
         // Frame counting
         this.frameCount = 0;
         this.lastFpsUpdate = performance.now();
@@ -88,9 +103,14 @@ export class PerformanceMonitor {
         this.ctx = null;
         this.statsContainer = null;
 
-        // Mode cycling
-        this.modes = ['fps', 'ms', 'potential', 'memory', 'gpu', 'all'];
-        this.currentModeIndex = this.modes.indexOf(this.options.mode);
+        // Pending setTimeout handles (cancelled on dispose)
+        this._mountTimer = 0;
+        this._resizeTimer = 0;
+
+        // Mode cycling (excludeModes removes entries from cycling and 'all' display)
+        this.modes = ['fps', 'ms', 'potential', 'memory', 'gpu', 'all']
+            .filter(m => !this.options.excludeModes.includes(m));
+        this.currentModeIndex = Math.max(0, this.modes.indexOf(this.options.mode));
 
         this._createElement();
     }
@@ -190,16 +210,17 @@ export class PerformanceMonitor {
         // Dockable panel references
         this.panelElement = this.element;
 
-        // Resize canvas on dock state changes
+        // Resize canvas on dock state changes (cancel previous to stay bounded)
         this.onDockStateChanged = () => {
-            setTimeout(() => this._resizeCanvas(), 50);
+            clearTimeout(this._resizeTimer);
+            this._resizeTimer = setTimeout(() => this._resizeCanvas(), 50);
         };
 
         this._updateDisplay();
     }
 
     _resizeCanvas() {
-        if (this.element.style.display === 'none') return;
+        if (!this.element || this.element.style.display === 'none') return;
         const rect = this.canvas.getBoundingClientRect();
         this.canvas.width = rect.width * window.devicePixelRatio;
         this.canvas.height = rect.height * window.devicePixelRatio;
@@ -229,15 +250,29 @@ export class PerformanceMonitor {
 
         if (mode === 'ms' || mode === 'all') {
             const msClass = this.frameTime <= 16.67 ? 'good' : this.frameTime <= 33 ? 'warn' : 'bad';
-            html += `<div class="prism-perf-stat"><span class="label">Frame</span><span class="value ${msClass}">${this.frameTime.toFixed(1)}ms</span></div>`;
+            html += `<div class="prism-perf-stat"><span class="label">${this.options.frameLabel}</span><span class="value ${msClass}">${this.frameTime.toFixed(1)}ms</span></div>`;
+            // Show CPU submission time in ms mode when potential mode is excluded
+            if (this.options.excludeModes.includes('potential')) {
+                const renderClass = this.renderTime <= 8 ? 'good' : this.renderTime <= 16 ? 'warn' : 'bad';
+                html += `<div class="prism-perf-stat"><span class="label">${this.options.renderLabel}</span><span class="value ${renderClass}">${this.renderTime.toFixed(2)}ms</span></div>`;
+            }
         }
 
-        if (mode === 'potential' || mode === 'all') {
-            // Potential FPS based on actual render time (ignoring VSync wait)
-            const potClass = this.potentialFps >= 120 ? 'good' : this.potentialFps >= 60 ? 'warn' : 'bad';
-            html += `<div class="prism-perf-stat"><span class="label">Potential</span><span class="value ${potClass}">${Math.round(this.potentialFps)} FPS</span></div>`;
+        if ((mode === 'potential' || mode === 'all') && !this.options.excludeModes.includes('potential')) {
+            if (this.options.potentialMode === 'estimate') {
+                const tip = '1000 / max(CPU work, GPU time) from the same issuing frame. CPU work already includes submission. Values may differ from the current CPU/GPU rows, which show the latest sample independently.';
+                if (this._potentialValid && this.potentialFps > 0 && isFinite(this.potentialFps)) {
+                    const potClass = this.potentialFps >= 120 ? 'good' : this.potentialFps >= 60 ? 'warn' : 'bad';
+                    html += `<div class="prism-perf-stat prism-perf-gpu-row"><span class="label" title="${tip}">Potential FPS (est.)</span><span class="value ${potClass}">${Math.round(this.potentialFps)}</span></div>`;
+                } else {
+                    html += `<div class="prism-perf-stat prism-perf-gpu-row"><span class="label" title="${tip}">Potential FPS (est.)</span><span class="value" style="color:#666;">N/A</span></div>`;
+                }
+            } else {
+                const potClass = this.potentialFps >= 120 ? 'good' : this.potentialFps >= 60 ? 'warn' : 'bad';
+                html += `<div class="prism-perf-stat"><span class="label">Potential</span><span class="value ${potClass}">${Math.round(this.potentialFps)} FPS</span></div>`;
+            }
             const renderClass = this.renderTime <= 8 ? 'good' : this.renderTime <= 16 ? 'warn' : 'bad';
-            html += `<div class="prism-perf-stat"><span class="label">Render</span><span class="value ${renderClass}">${this.renderTime.toFixed(2)}ms</span></div>`;
+            html += `<div class="prism-perf-stat"><span class="label">${this.options.renderLabel}</span><span class="value ${renderClass}">${this.renderTime.toFixed(2)}ms</span></div>`;
         }
 
         if (mode === 'memory' || mode === 'all') {
@@ -256,24 +291,34 @@ export class PerformanceMonitor {
             if (this.gpuTimerSupported && this.gpuTime > 0) {
                 // Actual GPU usage from timer queries
                 const gpuClass = this.gpuUsage < 50 ? 'good' : this.gpuUsage < 80 ? 'warn' : 'bad';
-                html += `<div class="prism-perf-stat"><span class="label">GPU Usage</span><span class="value ${gpuClass}">${this.gpuUsage.toFixed(1)}%</span></div>`;
+                const gpuTip = this.options.gpuUsageTooltip ? ` title="${this.options.gpuUsageTooltip}"` : '';
+                html += `<div class="prism-perf-stat"><span class="label"${gpuTip}>${this.options.gpuUsageLabel}</span><span class="value ${gpuClass}">${this.gpuUsage.toFixed(1)}%</span></div>`;
                 const gpuTimeClass = this.gpuTime <= 8 ? 'good' : this.gpuTime <= 16 ? 'warn' : 'bad';
                 html += `<div class="prism-perf-stat"><span class="label">GPU Time</span><span class="value ${gpuTimeClass}">${this.gpuTime.toFixed(2)}ms</span></div>`;
-            } else {
+            } else if (this.options.showGpuFallback) {
                 // Fallback: CPU load estimate (based on render time vs frame budget)
                 const cpuClass = this.cpuLoad < 50 ? 'good' : this.cpuLoad < 80 ? 'warn' : 'bad';
                 html += `<div class="prism-perf-stat"><span class="label">CPU Load*</span><span class="value ${cpuClass}">${this.cpuLoad.toFixed(0)}%</span></div>`;
+            } else {
+                html += `<div class="prism-perf-stat"><span class="label">GPU</span><span class="value" style="color:#666;">N/A</span></div>`;
             }
 
-            // VRAM (tracked allocations)
-            const vramClass = this.vramEstimate < 500 ? 'good' : this.vramEstimate < 1000 ? 'warn' : 'bad';
-            html += `<div class="prism-perf-stat"><span class="label">VRAM</span><span class="value ${vramClass}">${this.vramEstimate.toFixed(0)}MB</span></div>`;
+            // VRAM (tracked allocations — N/A when tracking not wired)
+            if (this.options.showVRAM) {
+                const vramClass = this.vramEstimate < 500 ? 'good' : this.vramEstimate < 1000 ? 'warn' : 'bad';
+                html += `<div class="prism-perf-stat"><span class="label">VRAM</span><span class="value ${vramClass}">${this.vramEstimate.toFixed(0)}MB</span></div>`;
+            } else {
+                html += `<div class="prism-perf-stat"><span class="label">VRAM</span><span class="value" style="color:#666;">N/A</span></div>`;
+            }
 
             // Three.js renderer stats
             if (this.threeRenderer) {
                 const info = this.threeRenderer.info;
                 html += `<div class="prism-perf-stat"><span class="label">Draw Calls</span><span class="value">${info.render.calls}</span></div>`;
                 html += `<div class="prism-perf-stat"><span class="label">Triangles</span><span class="value">${(info.render.triangles / 1000).toFixed(0)}K</span></div>`;
+                if (this.options.showLines && info.render.lines > 0) {
+                    html += `<div class="prism-perf-stat"><span class="label">Lines</span><span class="value">${(info.render.lines / 1000).toFixed(0)}K</span></div>`;
+                }
                 html += `<div class="prism-perf-stat"><span class="label">Textures</span><span class="value">${info.memory.textures}</span></div>`;
                 html += `<div class="prism-perf-stat"><span class="label">Geometries</span><span class="value">${info.memory.geometries}</span></div>`;
             }
@@ -333,11 +378,19 @@ export class PerformanceMonitor {
             fillColor = 'rgba(224, 64, 251, 0.15)';
         } else if (mode === 'gpu') {
             // Use GPU usage history if timer queries are supported, else CPU load
-            history = this.gpuTimerSupported && this.gpuTime > 0 ? this.gpuUsageHistory : this.cpuLoadHistory;
-            maxVal = 100; // 0-100%
-            targetVal = 50; // Target 50% load
-            lineColor = '#00bcd4'; // Cyan for CPU/GPU
-            fillColor = 'rgba(0, 188, 212, 0.15)';
+            if (this.gpuTimerSupported && this.gpuTime > 0) {
+                history = this.gpuUsageHistory;
+            } else if (this.options.showGpuFallback) {
+                history = this.cpuLoadHistory;
+            }
+            // When showGpuFallback is false and no GPU timer, history stays
+            // undefined and the graph is skipped (no misleading CPU curve).
+            if (history) {
+                maxVal = 100; // 0-100%
+                targetVal = 50; // Target 50% load
+                lineColor = '#00bcd4'; // Cyan for CPU/GPU
+                fillColor = 'rgba(0, 188, 212, 0.15)';
+            }
         } else {
             history = this.fpsHistory;
             maxVal = 120;
@@ -345,6 +398,10 @@ export class PerformanceMonitor {
             lineColor = '#4caf50';
             fillColor = 'rgba(76, 175, 80, 0.15)';
         }
+
+        // Skip graph when no history is available (e.g. GPU mode with
+        // timer unsupported and fallback suppressed)
+        if (!history) return;
 
         // Draw target line
         ctx.strokeStyle = 'rgba(79, 195, 247, 0.3)';
@@ -382,28 +439,35 @@ export class PerformanceMonitor {
 
     begin() {
         this.frameStart = performance.now();
+        this._currentFramePQ = null;
     }
 
     /**
-     * Mark the start of actual rendering work (call before renderer.render())
-     * This measures only GPU/CPU work time, excluding VSync wait
+     * Mark the start of CPU render submission (call before renderer.render()).
+     * Measures CPU time spent issuing draw calls.  Driver-level blocking
+     * (buffer flushes, state validation) is included.  Does not measure
+     * GPU execution, which runs asynchronously on the GPU timeline and
+     * is sampled separately via timer queries when supported.
      */
     beginRender() {
         this.renderStart = performance.now();
     }
 
     /**
-     * Mark the end of actual rendering work (call after renderer.render())
-     * This gives us the true render time without VSync blocking
+     * Mark the end of CPU render submission (call after renderer.render()).
+     * The resulting renderTime is CPU-side submission cost.  GPU uploads,
+     * buffer creation, and other GPU work outside the beginRender/endRender
+     * bracket are not captured by this measurement or by the GPU timer
+     * query (which scopes only the render call).
      */
     endRender() {
         if (this.renderStart > 0) {
             this.renderTime = performance.now() - this.renderStart;
             this.renderTimeHistory[this.historyIndex] = this.renderTime;
 
-            // Calculate potential FPS based on render time
-            // This is what FPS could be without VSync limiting
-            if (this.renderTime > 0) {
+            // Legacy: potential FPS from CPU render time alone
+            // Estimate mode computes potential in _processGpuQueries instead
+            if (this.options.potentialMode !== 'estimate' && this.renderTime > 0) {
                 this.potentialFps = 1000 / this.renderTime;
                 this.potentialFpsHistory[this.historyIndex] = this.potentialFps;
             }
@@ -449,64 +513,156 @@ export class PerformanceMonitor {
         this.gl.endQuery(this.gpuTimerExt.TIME_ELAPSED_EXT);
 
         // Add to pending queries for later result retrieval
-        this.pendingQueries.push({
+        const pq = {
             query: this.currentGpuQuery,
             timestamp: performance.now(),
-        });
+            cpuWork: 0,       // stamped by end() with actual frameTime
+            epoch: this._epoch,
+        };
+        this.pendingQueries.push(pq);
+        this._currentFramePQ = pq;
 
         this.currentGpuQuery = null;
     }
 
     /**
-     * Process pending GPU queries and update GPU time/usage metrics
-     * Called during end() to retrieve async query results
+     * Clear estimate and GPU display values.  Called on disjoint, stale
+     * expiry, invalid samples, unsupported timer, and epoch transitions.
+     * @private
+     */
+    _invalidateEstimate() {
+        this._potentialValid = false;
+        this.potentialFps = 0;
+        this.gpuTime = 0;
+        this.gpuUsage = 0;
+    }
+
+    /**
+     * Reset all sampling state for a clean transition (show, hide, mode
+     * change, surface switch).  Increments the epoch so in-flight queries
+     * from the previous session are rejected.
+     */
+    resetSampling() {
+        this._epoch++;
+        this._invalidateEstimate();
+        this._lastValidTime = 0;
+        this._currentFramePQ = null;
+        // End and recycle any active query so it cannot be re-tagged
+        // with the new epoch by a subsequent endGpuTimer call
+        if (this.currentGpuQuery && this.gl && this.gpuTimerSupported) {
+            try { this.gl.endQuery(this.gpuTimerExt.TIME_ELAPSED_EXT); } catch (_) { /* context lost */ }
+            this.gpuQueryPool.push(this.currentGpuQuery);
+            this.currentGpuQuery = null;
+        }
+        this.potentialFpsHistory.fill(0);
+        this.gpuTimeHistory.fill(0);
+        this.gpuUsageHistory.fill(0);
+        for (const pq of this.pendingQueries) this.gpuQueryPool.push(pq.query);
+        this.pendingQueries = [];
+        this.frameCount = 0;
+        this.lastFpsUpdate = performance.now();
+        // Immediate DOM refresh when visible so N/A shows without
+        // waiting for the next 100ms tick; skip when hidden.
+        if (this.element && this.element.style.display !== 'none') {
+            this._updateDisplay();
+        }
+    }
+
+    /**
+     * Process pending GPU queries and update GPU time/usage metrics.
+     * Called during end() to retrieve async query results.
+     *
+     * In estimate mode, pairs each GPU result with the CPU work (frameTime)
+     * from its issuing frame to compute:
+     *   Potential FPS (est.) = 1000 / max(cpuWork, gpuTime)
+     *
+     * This assumes ideal CPU/GPU pipeline overlap — the bottleneck is
+     * whichever stage takes longer.  Omits work outside the measured
+     * frame boundaries and future display/scheduling overhead.  CPU
+     * work and submit are wall-clock durations that include any driver
+     * stalls or descheduling within the interval.  GPU timer scopes
+     * renderer.render(); texture uploads, buffer creation, and other
+     * GPU work outside that bracket are not captured.
      * @private
      */
     _processGpuQueries() {
+        const isEstimate = this.options.potentialMode === 'estimate';
+        const now = performance.now();
+
         if (!this.gpuTimerSupported || !this.gl) {
+            if (isEstimate && this._potentialValid) this._invalidateEstimate();
             return;
         }
 
-        // Check for disjoint - if true, all pending results are invalid
+        // Disjoint — all pending results are invalid
         const disjoint = this.gl.getParameter(this.gpuTimerExt.GPU_DISJOINT_EXT);
         if (disjoint) {
-            // Return all pending queries to pool and clear
-            this.pendingQueries.forEach((pq) => {
-                this.gpuQueryPool.push(pq.query);
-            });
+            for (const pq of this.pendingQueries) this.gpuQueryPool.push(pq.query);
             this.pendingQueries = [];
+            if (isEstimate) this._invalidateEstimate();
             return;
         }
 
-        // Process pending queries
+        // Expire displayed estimate if last valid sample is >500ms old
+        if (isEstimate && this._potentialValid && now - this._lastValidTime > 500) {
+            this._invalidateEstimate();
+        }
+
         const stillPending = [];
         for (const pq of this.pendingQueries) {
-            // Check if result is available
-            const available = this.gl.getQueryParameter(pq.query, this.gl.QUERY_RESULT_AVAILABLE);
-
-            if (available) {
-                // Get the GPU time in nanoseconds
-                const gpuTimeNs = this.gl.getQueryParameter(pq.query, this.gl.QUERY_RESULT);
-
-                // Convert nanoseconds to milliseconds
-                this.gpuTime = gpuTimeNs / 1000000;
-                this.gpuTimeHistory[this.historyIndex] = this.gpuTime;
-
-                // Calculate GPU usage as percentage of frame budget (16.67ms for 60 FPS)
-                const targetFrameTime = 1000 / 60;
-                this.gpuUsage = Math.min(100, (this.gpuTime / targetFrameTime) * 100);
-                this.gpuUsageHistory[this.historyIndex] = this.gpuUsage;
-
-                // Return query to pool for reuse
+            // Age check BEFORE accepting — reject stale queries early
+            if (now - pq.timestamp >= 500) {
                 this.gpuQueryPool.push(pq.query);
-            } else {
-                // Query not ready yet, keep it pending (but drop if too old)
-                if (performance.now() - pq.timestamp < 500) {
-                    stillPending.push(pq);
-                } else {
-                    // Too old, return to pool
-                    this.gpuQueryPool.push(pq.query);
+                continue;
+            }
+
+            // Epoch mismatch — query from a previous mode/session
+            if (isEstimate && pq.epoch !== this._epoch) {
+                this.gpuQueryPool.push(pq.query);
+                continue;
+            }
+
+            const available = this.gl.getQueryParameter(pq.query, this.gl.QUERY_RESULT_AVAILABLE);
+            if (!available) {
+                stillPending.push(pq);
+                continue;
+            }
+
+            const gpuTimeNs = this.gl.getQueryParameter(pq.query, this.gl.QUERY_RESULT);
+            const gpuTimeMs = gpuTimeNs / 1000000;
+            this.gpuQueryPool.push(pq.query);
+
+            // Reject nonpositive / nonfinite GPU results
+            if (!(gpuTimeMs > 0) || !isFinite(gpuTimeMs)) {
+                if (isEstimate) this._invalidateEstimate();
+                continue;
+            }
+
+            // Accept GPU time for display (both modes)
+            this.gpuTime = gpuTimeMs;
+            this.gpuTimeHistory[this.historyIndex] = this.gpuTime;
+
+            const targetFrameTime = 1000 / 60;
+            this.gpuUsage = Math.min(100, (this.gpuTime / targetFrameTime) * 100);
+            this.gpuUsageHistory[this.historyIndex] = this.gpuUsage;
+
+            // Estimate mode: pair GPU result with issuing frame's CPU work
+            if (isEstimate) {
+                const cpu = pq.cpuWork;
+                if (!(cpu > 0) || !isFinite(cpu)) {
+                    this._invalidateEstimate();
+                    continue;
                 }
+                const bottleneck = Math.max(cpu, gpuTimeMs);
+                const estimate = 1000 / bottleneck;
+                if (!(estimate > 0) || !isFinite(estimate)) {
+                    this._invalidateEstimate();
+                    continue;
+                }
+                this.potentialFps = estimate;
+                this.potentialFpsHistory[this.historyIndex] = this.potentialFps;
+                this._potentialValid = true;
+                this._lastValidTime = pq.timestamp; // issuing frame, not retrieval
             }
         }
 
@@ -517,6 +673,12 @@ export class PerformanceMonitor {
         const now = performance.now();
         this.frameTime = now - this.frameStart;
         this.frameCount++;
+
+        // Stamp actual begin-to-end CPU work on this frame's pending query
+        if (this._currentFramePQ) {
+            this._currentFramePQ.cpuWork = this.frameTime;
+            this._currentFramePQ = null;
+        }
 
         this.frameTimeHistory[this.historyIndex] = this.frameTime;
 
@@ -556,12 +718,13 @@ export class PerformanceMonitor {
 
     mount(container) {
         container.appendChild(this.element);
-        setTimeout(() => this._resizeCanvas(), 0);
+        this._mountTimer = setTimeout(() => this._resizeCanvas(), 0);
         log.info('PerformanceMonitor mounted');
     }
 
     show() {
         this.element.style.display = 'flex';
+        if (this.options.potentialMode === 'estimate') this.resetSampling();
     }
 
     hide() {
@@ -570,6 +733,7 @@ export class PerformanceMonitor {
             this._dockManager?.undockPanel(this);
         }
         this.element.style.display = 'none';
+        if (this.options.potentialMode === 'estimate') this.resetSampling();
     }
 
     toggle() {
@@ -700,6 +864,26 @@ export class PerformanceMonitor {
     }
 
     dispose() {
+        // Cancel pending timers
+        clearTimeout(this._mountTimer);
+        clearTimeout(this._resizeTimer);
+
+        // Release GPU query objects
+        if (this.gl && this.gpuTimerSupported) {
+            if (this.currentGpuQuery) {
+                try { this.gl.endQuery(this.gpuTimerExt.TIME_ELAPSED_EXT); } catch (e) { /* context lost */ }
+                this.currentGpuQuery = null;
+            }
+            for (const q of this.gpuQueries) {
+                try { this.gl.deleteQuery(q); } catch (e) { /* context lost */ }
+            }
+            this.gpuQueries = [];
+            this.gpuQueryPool = [];
+            this.pendingQueries = [];
+        }
+        this.gl = null;
+        this.threeRenderer = null;
+
         if (this.element && this.element.parentNode) {
             this.element.parentNode.removeChild(this.element);
         }

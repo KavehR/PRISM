@@ -149,8 +149,9 @@ export class DEMTileRenderer extends BaseRenderer {
         this._pendingGlobeReload = false; // Flag for queued globe reload
 
         // Planar tessellation — independent of data resolution (planeSize).
-        // Fixed default avoids coupling segments to planeSize.
-        this._planarSegments = DEFAULT_PLANE_SIZE - 1; // 2047
+        // Constructor option avoids allocating the default 2047-segment geometry
+        // only to immediately replace it with setPlanarTessellation.
+        this._planarSegments = options.planarSegments ?? DEFAULT_PLANE_SIZE - 1;
         this._geoPhysSize = null; // actual physical dims of current PlaneGeometry
 
         // Raw data buffer
@@ -180,6 +181,13 @@ export class DEMTileRenderer extends BaseRenderer {
 
         // Track the offset at which tiles were last rendered (for smooth mesh positioning)
         this._renderedOffset = null; // null = not yet initialized
+
+        // Opt-in: snap mosaicOrigin to the vertex sampling stride
+        // (planeSize / _planarSegments) instead of the nearest integer pixel.
+        // This keeps the vertex sampling grid phase-locked across atlas
+        // commits, eliminating relief alternation from sub-grid aliasing.
+        // Default false preserves standard integer rounding for all callers.
+        this._latticeAlignedPan = false;
 
         // Track the viewport range at which tiles were last rendered (for smooth zoom)
         this._renderedViewportRange = { lon: 0, lat: 0 };
@@ -213,6 +221,8 @@ export class DEMTileRenderer extends BaseRenderer {
         this._lodBuffer = null; // Reusable buffer for LOD upsampling (avoids alloc per tile)
         this._failedTiles = new Set(); // Cache keys confirmed absent (404/410) — never re-fetch at this zoom
         this._tileRetryCount = new Map(); // key → count for transient failures (bounded retry)
+        this._inFlightFetches = new Map(); // URL → Promise<ArrayBuffer|null> — dedup concurrent fetches
+        this._lifetimeAbort = new AbortController(); // cancelled on dispose — kills physical HTTP requests
 
         log.info('DEMTileRenderer created');
     }
@@ -414,6 +424,7 @@ export class DEMTileRenderer extends BaseRenderer {
             const au = this._atlasMaterial.uniforms;
             const cu = this._cpuMaterial.uniforms;
             cu.rampTexture.value = this.gradientTexture;
+            cu.debugRampStops.value = au.debugRampStops.value;
             cu.clippingValues.value = au.clippingValues.value.slice();
             cu.contourEnabled.value = au.contourEnabled.value;
             cu.contourInterval.value = au.contourInterval.value;
@@ -456,6 +467,7 @@ export class DEMTileRenderer extends BaseRenderer {
             const au = this._atlasMaterial.uniforms;
             const cu = this._cpuMaterial.uniforms;
             cu.rampTexture.value = this.gradientTexture;
+            cu.debugRampStops.value = au.debugRampStops.value;
             const cv = au.clippingValues.value;
             cu.clippingValues.value = Array.isArray(cv) ? cv.slice() : cv;
             cu.contourEnabled.value = au.contourEnabled.value;
@@ -493,12 +505,34 @@ export class DEMTileRenderer extends BaseRenderer {
         const ps = this.planeSize;
         const z = this.zoom;
 
-        // Visible tile range (inline — avoids object allocation)
+        // Mosaic scale + alignment (needed early for snapped tile range)
+        if (this._mosaicScaleZoom !== z) {
+            this._mosaicScaleCached = (ts * (1 << z)) / this.metadata.width;
+            this._mosaicScaleZoom = z;
+        }
+        const ms = this._mosaicScaleCached;
+        const ax = Math.round(this.alignmentOffset.x * ms);
+        const ay = Math.round(this.alignmentOffset.y * ms);
+        const moX = this._snapMosaicOrigin(-ox + ax);
+        const moY = this._snapMosaicOrigin(-oy + ay);
+
+        // Visible tile range.  When lattice-aligned, derive from the snapped
+        // mosaicOrigin (shader samples mosaicOrigin..mosaicOrigin+planeSize
+        // including the UV=1 endpoint).  Otherwise keep original offset-based
+        // range to preserve ordinary PRISM behaviour.
         const numTiles = 1 << z; // 2^zoom
-        const sX = Math.floor(-ox / ts);
-        const eX = Math.floor((ps - ox - 1) / ts);
-        const sY = Math.floor(-oy / ts);
-        const eY = Math.floor((ps - oy - 1) / ts);
+        let sX, eX, sY, eY;
+        if (this._latticeAlignedPan) {
+            sX = Math.floor(moX / ts);
+            eX = Math.floor((moX + ps) / ts);
+            sY = Math.floor(moY / ts);
+            eY = Math.floor((moY + ps) / ts);
+        } else {
+            sX = Math.floor(-ox / ts);
+            eX = Math.floor((ps - ox - 1) / ts);
+            sY = Math.floor(-oy / ts);
+            eY = Math.floor((ps - oy - 1) / ts);
+        }
         const tilesX = eX - sX + 1;
         const tilesY = eY - sY + 1;
         const totalSlots = tilesX * tilesY;
@@ -593,33 +627,45 @@ export class DEMTileRenderer extends BaseRenderer {
         u.tileSize.value = ts;
         u.planeSize.value = ps;
 
-        // Mosaic origin (cached scale factor per zoom)
-        if (this._mosaicScaleZoom !== z) {
-            this._mosaicScaleCached = (ts * (1 << z)) / this.metadata.width;
-            this._mosaicScaleZoom = z;
-        }
-        const ms = this._mosaicScaleCached;
-        const ax = Math.round(this.alignmentOffset.x * ms);
-        const ay = Math.round(this.alignmentOffset.y * ms);
-        u.mosaicOrigin.value.x = Math.round(-ox) + ax;
-        u.mosaicOrigin.value.y = Math.round(-oy) + ay;
+        // Mosaic origin (snapped + aligned, computed early for tile range)
+        u.mosaicOrigin.value.x = moX;
+        u.mosaicOrigin.value.y = moY;
 
-        // Track mosaic shift since last overlay composite so the overlay
-        // UV tracks the atlas remapping during pan (prevents drift/wobble).
-        if (u.overlayPanOffset && this._overlayCompositeMosaicX != null) {
-            u.overlayPanOffset.value.x = (u.mosaicOrigin.value.x - this._overlayCompositeMosaicX) / ps;
-            // Y is negated: the DEM plane's -PI/2 X-rotation maps geometry
-            // v=0→north, but the overlay canvas has v=0→south (flipY=false).
-            u.overlayPanOffset.value.y = -(u.mosaicOrigin.value.y - this._overlayCompositeMosaicY) / ps;
+        // Track mesh geographic shift since last overlay composite so the
+        // overlay UV tracks the atlas remapping during pan.  Derives the
+        // current mesh centre from mosaicOrigin (just set above) via
+        // metadata, avoiding both stale meshGeoBounds (set after this call)
+        // and cross-zoom mosaic pixel mismatches.
+        // Y is NOT negated: overlay UV y increases northward (v=0 south),
+        // matching geographic latitude.
+        if (u.overlayPanOffset && this._overlayCompositeGeoCenter) {
+            const mosaicSize = ts * (1 << z);
+            const oY_pad = (mosaicSize - this.metadata.height * ms) / 2;
+            const cpx = (u.mosaicOrigin.value.x - ax) + ps / 2;
+            const cpy = (u.mosaicOrigin.value.y - ay) + ps / 2;
+            const meshLon = this.metadata.minX + (cpx / ms) * this.metadata.resX;
+            const meshLat = this.metadata.maxY + ((cpy - oY_pad) / ms) * this.metadata.resY;
+            const covLon = (ps / ms) * this.metadata.resX;
+            const covLat = (ps / ms) * Math.abs(this.metadata.resY);
+            if (covLon > 0 && covLat > 0) {
+                let dLon = meshLon - this._overlayCompositeGeoCenter.lon;
+                if (dLon > 180) dLon -= 360;
+                if (dLon < -180) dLon += 360;
+                u.overlayPanOffset.value.x = dLon / covLon;
+                u.overlayPanOffset.value.y = (meshLat - this._overlayCompositeGeoCenter.lat) / covLat;
+            }
         }
 
         // Force uniform re-upload (same reasoning as _renderTilesAtlas commit)
         this.planeMaterial.uniformsNeedUpdate = true;
 
-        // Record rendered state (reuse object — no allocation)
+        // Record rendered state from the committed mosaicOrigin so
+        // getOffsetDelta() returns the snapping residual for mesh displacement.
+        // _renderedOffset = alignPixels - mosaicOrigin; this identity holds for
+        // both integer rounding and lattice-aligned snapping.
         if (!this._renderedOffset) this._renderedOffset = { x: 0, y: 0 };
-        this._renderedOffset.x = ox;
-        this._renderedOffset.y = oy;
+        this._renderedOffset.x = ax - u.mosaicOrigin.value.x;
+        this._renderedOffset.y = ay - u.mosaicOrigin.value.y;
         this._renderedZoom = z;
         this._atlasFilled = filled;
         return true;
@@ -956,6 +1002,7 @@ export class DEMTileRenderer extends BaseRenderer {
                 uLightAzimuth: { value: this.settings.lightAzimuth },
                 uLightElevation: { value: this.settings.lightElevation },
                 samplingMode: { value: this.settings.samplingMode },
+                debugRampStops: { value: 0.0 }, // 0=normal, N=N-stop debug ramp with texel-center UV remap
                 // WMS overlay drape (set by setOverlayTexture / setMeshGeoBounds)
                 overlayTexture: { value: null },
                 overlayOpacity: { value: 0.0 },
@@ -1037,6 +1084,7 @@ export class DEMTileRenderer extends BaseRenderer {
                 uLightAzimuth: { value: this.settings.lightAzimuth },
                 uLightElevation: { value: this.settings.lightElevation },
                 samplingMode: { value: this.settings.samplingMode },
+                debugRampStops: { value: 0.0 },
                 // WMS overlay drape (set by setOverlayTexture / setMeshGeoBounds)
                 overlayTexture: { value: null },
                 overlayOpacity: { value: 0.0 },
@@ -1750,6 +1798,7 @@ export class DEMTileRenderer extends BaseRenderer {
             uniform float normMin;
             uniform float normMax;
             uniform int samplingMode; // 0=per-vertex 1=per-fragment
+            uniform float debugRampStops; // 0=normal, N=N-stop debug ramp (texel-center UV remap)
 
             // Shading — 0=unlit 1=lambert 2=phong 3=blinn-phong 4=anisotropic
             uniform int shadingModel;
@@ -1848,7 +1897,11 @@ export class DEMTileRenderer extends BaseRenderer {
                         color = vec4(0.0, 0.3 + (1.0 - waterDepth) * 0.4, 0.7 + (1.0 - waterDepth) * 0.3, 1.0);
                     }
                 } else {
-                    color = texture2D(rampTexture, vec2(fragElev, 0.5));
+                    float rampU = fragElev;
+                    if (debugRampStops > 0.5) {
+                        rampU = (0.5 + fragElev * (debugRampStops - 1.0)) / debugRampStops;
+                    }
+                    color = texture2D(rampTexture, vec2(rampU, 0.5));
                 }
                 // When overlay is active, suppress gradient to black so the
                 // DEM surface keeps specularity but shows only the overlay color.
@@ -2122,6 +2175,7 @@ export class DEMTileRenderer extends BaseRenderer {
             uniform float normMin;
             uniform float normMax;
             uniform int samplingMode;
+            uniform float debugRampStops;
 
             // Shading — 0=unlit 1=lambert 2=phong 3=blinn-phong 4=anisotropic
             uniform int shadingModel;
@@ -2245,7 +2299,11 @@ export class DEMTileRenderer extends BaseRenderer {
                         color = vec4(0.0, 0.3 + (1.0 - waterDepth) * 0.4, 0.7 + (1.0 - waterDepth) * 0.3, 1.0);
                     }
                 } else {
-                    color = texture(rampTexture, vec2(fragElev, 0.5));
+                    float rampU = fragElev;
+                    if (debugRampStops > 0.5) {
+                        rampU = (0.5 + fragElev * (debugRampStops - 1.0)) / debugRampStops;
+                    }
+                    color = texture(rampTexture, vec2(rampU, 0.5));
                 }
                 // When overlay is active, suppress gradient to black so the
                 // DEM surface keeps specularity but shows only the overlay color.
@@ -2438,7 +2496,8 @@ export class DEMTileRenderer extends BaseRenderer {
 
     /**
      * Set elevation exaggeration multiplier.
-     * @param {number} mult - Multiplier (1.0 = default, 0.1 = flat, 50 = extreme)
+     * @param {number} surfMult - Surface multiplier (1.0 = default, 0 = flat)
+     * @param {number} [depthMult] - Depth multiplier (defaults to surfMult)
      */
     setElevationExaggeration(surfMult, depthMult) {
         // Accept (surfMult, depthMult) or single (mult) for backward compat
@@ -2457,6 +2516,12 @@ export class DEMTileRenderer extends BaseRenderer {
             if (this._atlasMaterial) {
                 this._atlasMaterial.uniforms.rescaleYSurface.value = rySurf;
                 this._atlasMaterial.uniforms.rescaleYDepth.value = ryDepth;
+            }
+            // Keep inactive CPU material synchronized so atlas→CPU fallback
+            // preserves current factors without re-applying.
+            if (this._cpuMaterial && this._cpuMaterial !== this.planeMaterial) {
+                this._cpuMaterial.uniforms.rescaleYSurface.value = rySurf;
+                this._cpuMaterial.uniforms.rescaleYDepth.value = ryDepth;
             }
         }
         if (this._baseSphericalRescaleY !== null) {
@@ -2507,11 +2572,32 @@ export class DEMTileRenderer extends BaseRenderer {
             // Reset pan offset — the new composite matches the current mosaic
             if (mat.uniforms.overlayPanOffset) mat.uniforms.overlayPanOffset.value.set(0, 0);
         }
-        // Snapshot mosaic origin so updateAtlasView can track the delta
-        const u = this.planeMaterial?.uniforms;
-        if (u?.mosaicOrigin) {
-            this._overlayCompositeMosaicX = u.mosaicOrigin.value.x;
-            this._overlayCompositeMosaicY = u.mosaicOrigin.value.y;
+        // Snapshot the geographic centre of the mesh at composite time so
+        // updateAtlasView and _renderTilesAtlas can compute a zoom-independent
+        // pan offset.  Using geographic coordinates avoids mixing mosaic pixel
+        // values from different zoom levels during zoom transitions.
+        if (bounds) {
+            this._overlayCompositeGeoCenter = {
+                lon: (bounds.west + bounds.east) / 2,
+                lat: (bounds.south + bounds.north) / 2,
+            };
+        } else if (this.metadata) {
+            // No explicit bounds — derive the composite geographic centre
+            // from the current mosaicOrigin at the committed zoom level.
+            const mo = this.planeMaterial?.uniforms?.mosaicOrigin?.value;
+            if (mo) {
+                const zc = this._renderedZoom ?? this.zoom;
+                const msc = (this.tileSize * (1 << zc)) / this.metadata.width;
+                const axc = Math.round((this.alignmentOffset?.x || 0) * msc);
+                const ayc = Math.round((this.alignmentOffset?.y || 0) * msc);
+                const oYc = (this.tileSize * (1 << zc) - this.metadata.height * msc) / 2;
+                const cpxc = (mo.x - axc) + this.planeSize / 2;
+                const cpyc = (mo.y - ayc) + this.planeSize / 2;
+                this._overlayCompositeGeoCenter = {
+                    lon: this.metadata.minX + (cpxc / msc) * this.metadata.resX,
+                    lat: this.metadata.maxY + ((cpyc - oYc) / msc) * this.metadata.resY,
+                };
+            }
         }
     }
 
@@ -3044,9 +3130,10 @@ export class DEMTileRenderer extends BaseRenderer {
         let col = (lon - this.metadata.minX) / this.metadata.resX;
         let row = (lat - this.metadata.maxY) / this.metadata.resY;
 
-        // Wrap indices
+        // Longitude wraps (periodic); latitude clamps (finite dataset boundary).
+        // _mod wrapping on row maps ±90° to the opposite pole — wrong.
         col = this._mod(col, origW);
-        row = this._mod(row, origH);
+        row = Math.max(0, Math.min(origH - 1, row));
 
         // Convert to mosaic pixel coordinates
         const pixelX = col * scale;
@@ -3080,6 +3167,21 @@ export class DEMTileRenderer extends BaseRenderer {
             dx: this.offset.x - this._renderedOffset.x,
             dy: this.offset.y - this._renderedOffset.y,
         };
+    }
+
+    /**
+     * Snap a mosaic origin value for atlas commit.
+     * Default (_latticeAlignedPan = false): integer round (standard PRISM).
+     * Opt-in (_latticeAlignedPan = true): round to nearest vertex stride
+     * (planeSize / _planarSegments) so the sampling grid stays phase-locked
+     * across origin changes, eliminating relief alternation.
+     * @param {number} value - raw mosaic origin coordinate (negated offset + alignment)
+     * @returns {number} snapped value
+     */
+    _snapMosaicOrigin(value) {
+        if (!this._latticeAlignedPan) return Math.round(value);
+        const stride = this.planeSize / this._planarSegments;
+        return Math.round(value / stride) * stride;
     }
 
     /**
@@ -3442,15 +3544,25 @@ export class DEMTileRenderer extends BaseRenderer {
                         ? await this._fetchTilesRaw(tilesToFetch, signal)
                         : await this._fetchTilesDistributed(tilesToFetch);
 
-                // Bail out if a newer render was requested during the await
-                if (myVersion !== this._renderVersion) return;
-
+                // _fetchTilesRaw caches tiles individually; only cache here
+                // for tiles returned by _fetchTilesDistributed (zoom > RAW_TILE_MAX_ZOOM).
                 for (const tileInfo of tilesToFetch) {
+                    if (this.tileCache.has(tileInfo.key)) continue;
                     const buffer = decompressedTiles[tileInfo.key];
                     if (buffer && buffer.byteLength === this.tileSize * this.tileSize * 4) {
                         const floatData = new Float32Array(buffer);
                         this.tileCache.set(tileInfo.key, { floatData });
-                        this._copyTileToAssembled(floatData, tileInfo.localX, tileInfo.localY);
+                    }
+                }
+
+                // Bail out if a newer render was requested during the await
+                if (myVersion !== this._renderVersion) return;
+
+                // Present cached tiles for the current render
+                for (const tileInfo of tilesToFetch) {
+                    const cached = this.tileCache.get(tileInfo.key);
+                    if (cached?.floatData) {
+                        this._copyTileToAssembled(cached.floatData, tileInfo.localX, tileInfo.localY);
                     }
                 }
             } catch (error) {
@@ -3459,11 +3571,13 @@ export class DEMTileRenderer extends BaseRenderer {
             }
         }
 
-        // Schedule prefetching of border and parent tiles
+        // Schedule prefetching of border and parent tiles.
+        // Pass renderZoom (frozen at render start) — this.zoom may have
+        // changed across the await boundary during a moving zoom transition.
         const visibleRange = { startX, endX, startY, endY, numTiles };
         const prefetchTiles = [
-            ...this._prefetchBorderTiles(visibleRange, validTxMin, validTxMax, validTyMin, validTyMax, dataExists),
-            ...this._prefetchParentTiles(visibleRange, validTxMin, validTxMax, validTyMin, validTyMax, dataExists),
+            ...this._prefetchBorderTiles(visibleRange, validTxMin, validTxMax, validTyMin, validTyMax, dataExists, renderZoom),
+            ...this._prefetchParentTiles(visibleRange, validTxMin, validTxMax, validTyMin, validTyMax, dataExists, renderZoom),
         ];
         if (prefetchTiles.length > 0) {
             this._schedulePrefetch(prefetchTiles);
@@ -3529,7 +3643,12 @@ export class DEMTileRenderer extends BaseRenderer {
      * @private
      */
     async _renderTilesAtlas() {
-        if (!this.metadata || !this.workerPool || !this._tileAtlas) {
+        if (!this.metadata || !this._tileAtlas) {
+            return;
+        }
+        // workerPool is only required for high-zoom LZ4 decompression.
+        // Raw .bin fetches (zoom <= RAW_TILE_MAX_ZOOM) work without workers.
+        if (this.zoom > RAW_TILE_MAX_ZOOM && !this.workerPool) {
             return;
         }
 
@@ -3547,12 +3666,28 @@ export class DEMTileRenderer extends BaseRenderer {
             this._updateSnapshotResolution(optimalSize);
         }
 
-        const { startX, endX, startY, endY, numTiles } = calculateVisibleTileRange(
-            renderZoom,
-            renderOffset,
-            this.planeSize,
-            this.tileSize
-        );
+        // Snapped mosaicOrigin — computed after resolution update so the
+        // stride reflects any planeSize change.  Tile range must cover the
+        // committed origin, not the unsnapped renderOffset.
+        const mosaicScale = (this.tileSize * Math.pow(2, renderZoom)) / this.metadata.width;
+        const alignX = Math.round(this.alignmentOffset.x * mosaicScale);
+        const alignY = Math.round(this.alignmentOffset.y * mosaicScale);
+        const moX = this._snapMosaicOrigin(-renderOffset.x + alignX);
+        const moY = this._snapMosaicOrigin(-renderOffset.y + alignY);
+
+        let startX, endX, startY, endY, numTiles;
+        if (this._latticeAlignedPan) {
+            // Derive from snapped origin — include UV=1 endpoint
+            numTiles = Math.pow(2, renderZoom);
+            startX = Math.floor(moX / this.tileSize);
+            endX = Math.floor((moX + this.planeSize) / this.tileSize);
+            startY = Math.floor(moY / this.tileSize);
+            endY = Math.floor((moY + this.planeSize) / this.tileSize);
+        } else {
+            // Original range from unsnapped offset
+            ({ startX, endX, startY, endY, numTiles } = calculateVisibleTileRange(
+                renderZoom, renderOffset, this.planeSize, this.tileSize));
+        }
 
         const { validTxMin, validTxMax, validTyMin, validTyMax, dataExists } = calculateValidTileBounds(
             this.metadata,
@@ -3650,32 +3785,42 @@ export class DEMTileRenderer extends BaseRenderer {
                         ? await this._fetchTilesRaw(tilesToFetch, signal)
                         : await this._fetchTilesDistributed(tilesToFetch);
 
-                if (myVersion !== this._renderVersion) return;
-
+                // _fetchTilesRaw caches tiles individually on success.
+                // Only cache here for tiles returned by _fetchTilesDistributed
+                // (zoom > RAW_TILE_MAX_ZOOM) or record error status.
                 const tileErrors = decompressedTiles._errors || {};
                 for (const tileInfo of tilesToFetch) {
+                    if (this.tileCache.has(tileInfo.key)) {
+                        this._tileRetryCount.delete(tileInfo.key);
+                        continue;
+                    }
                     const buffer = decompressedTiles[tileInfo.key];
                     if (buffer && buffer.byteLength === this.tileSize * this.tileSize * 4) {
                         const floatData = new Float32Array(buffer);
                         this.tileCache.set(tileInfo.key, { floatData });
-                        this._tileRetryCount.delete(tileInfo.key); // success clears retry
-                        const layer = this._tileAtlas.upload(tileInfo.key, floatData);
-                        if (layer >= 0 && tileInfo.flatIdx < 256) {
-                            layerMap[tileInfo.flatIdx] = layer;
-                        }
+                        this._tileRetryCount.delete(tileInfo.key);
                     } else {
-                        // Classify failure: confirmed absence vs transient.
                         const reason = tileErrors[tileInfo.key];
                         if (reason === 'http-404' || reason === 'http-410') {
-                            // Confirmed absent — never retry at this zoom
                             this._failedTiles.add(tileInfo.key);
                         } else if (reason) {
-                            // Transient failure (503, 500, decode) — bounded retry
                             const count = (this._tileRetryCount.get(tileInfo.key) || 0) + 1;
                             this._tileRetryCount.set(tileInfo.key, count);
                             if (count >= 2) {
                                 this._failedTiles.add(tileInfo.key);
                             }
+                        }
+                    }
+                }
+
+                // Now present cached data for the current render generation
+                if (myVersion !== this._renderVersion) return;
+                for (const tileInfo of tilesToFetch) {
+                    const cached = this.tileCache.get(tileInfo.key);
+                    if (cached?.floatData) {
+                        const layer = this._tileAtlas.upload(tileInfo.key, cached.floatData);
+                        if (layer >= 0 && tileInfo.flatIdx < 256) {
+                            layerMap[tileInfo.flatIdx] = layer;
                         }
                     }
                 }
@@ -3718,18 +3863,28 @@ export class DEMTileRenderer extends BaseRenderer {
         u.tileSize.value = this.tileSize;
         u.planeSize.value = this.planeSize;
 
-        // Mosaic origin — MUST use renderOffset (frozen at top), not this.offset
-        // which may have drifted across the await boundary.
-        const mosaicScale = (this.tileSize * Math.pow(2, renderZoom)) / this.metadata.width;
-        const alignX = Math.round(this.alignmentOffset.x * mosaicScale);
-        const alignY = Math.round(this.alignmentOffset.y * mosaicScale);
-        u.mosaicOrigin.value.set(Math.round(-renderOffset.x) + alignX, Math.round(-renderOffset.y) + alignY);
+        // Mosaic origin — uses moX/moY frozen at render start (before await).
+        u.mosaicOrigin.value.set(moX, moY);
 
         // Keep overlay pan offset consistent after atlas commit overwrites
-        // mosaicOrigin (render-time snapshot ≠ current updateAtlasView value).
-        if (u.overlayPanOffset && this._overlayCompositeMosaicX != null) {
-            u.overlayPanOffset.value.x = (u.mosaicOrigin.value.x - this._overlayCompositeMosaicX) / this.planeSize;
-            u.overlayPanOffset.value.y = -(u.mosaicOrigin.value.y - this._overlayCompositeMosaicY) / this.planeSize;
+        // mosaicOrigin.  Derives the current mesh centre from mosaicOrigin
+        // (just set above) via metadata — same formula as updateAtlasView.
+        if (u.overlayPanOffset && this._overlayCompositeGeoCenter) {
+            const msz = this.tileSize * Math.pow(2, renderZoom);
+            const oY_pad = (msz - this.metadata.height * mosaicScale) / 2;
+            const cpx = (u.mosaicOrigin.value.x - alignX) + this.planeSize / 2;
+            const cpy = (u.mosaicOrigin.value.y - alignY) + this.planeSize / 2;
+            const meshLon = this.metadata.minX + (cpx / mosaicScale) * this.metadata.resX;
+            const meshLat = this.metadata.maxY + ((cpy - oY_pad) / mosaicScale) * this.metadata.resY;
+            const covLon = (this.planeSize / mosaicScale) * this.metadata.resX;
+            const covLat = (this.planeSize / mosaicScale) * Math.abs(this.metadata.resY);
+            if (covLon > 0 && covLat > 0) {
+                let dLon = meshLon - this._overlayCompositeGeoCenter.lon;
+                if (dLon > 180) dLon -= 360;
+                if (dLon < -180) dLon += 360;
+                u.overlayPanOffset.value.x = dLon / covLon;
+                u.overlayPanOffset.value.y = (meshLat - this._overlayCompositeGeoCenter.lat) / covLat;
+            }
         }
 
         // Sync shared uniforms (mean, stdDev, rescaleY, etc.)
@@ -3741,8 +3896,13 @@ export class DEMTileRenderer extends BaseRenderer {
         // uniform cache to skip the gl.uniform1iv() call.
         this.planeMaterial.uniformsNeedUpdate = true;
 
-        // Record rendered state — frozen offset, not the drifted this.offset
-        this._renderedOffset = { x: renderOffset.x, y: renderOffset.y };
+        // Record rendered state from the committed mosaicOrigin so
+        // getOffsetDelta() returns the snapping residual consistently with
+        // updateAtlasView.  Uses the same identity: align - mosaicOrigin.
+        this._renderedOffset = {
+            x: alignX - u.mosaicOrigin.value.x,
+            y: alignY - u.mosaicOrigin.value.y,
+        };
         this._renderedZoom = renderZoom;
         if (this._currentViewportRange) {
             this._renderedViewportRange = { ...this._currentViewportRange };
@@ -3779,11 +3939,13 @@ export class DEMTileRenderer extends BaseRenderer {
             );
         }
 
-        // Prefetch border + parent tiles
+        // Prefetch border + parent tiles.
+        // Pass renderZoom (frozen at render start) — this.zoom may have
+        // changed across the await boundary during a moving zoom transition.
         const visibleRange = { startX, endX, startY, endY, numTiles };
         const prefetchTiles = [
-            ...this._prefetchBorderTiles(visibleRange, validTxMin, validTxMax, validTyMin, validTyMax, dataExists),
-            ...this._prefetchParentTiles(visibleRange, validTxMin, validTxMax, validTyMin, validTyMax, dataExists),
+            ...this._prefetchBorderTiles(visibleRange, validTxMin, validTxMax, validTyMin, validTyMax, dataExists, renderZoom),
+            ...this._prefetchParentTiles(visibleRange, validTxMin, validTxMax, validTyMin, validTyMax, dataExists, renderZoom),
         ];
         if (prefetchTiles.length > 0) {
             this._schedulePrefetch(prefetchTiles);
@@ -3832,36 +3994,79 @@ export class DEMTileRenderer extends BaseRenderer {
         const results = {};
         const fallback = [];
         const CONCURRENCY = 6; // Chrome's per-domain connection limit
+        const inFlight = this._inFlightFetches;
+        const tileCache = this.tileCache;
 
-        // Throttled fetch: process tiles in batches to avoid
-        // net::ERR_INSUFFICIENT_RESOURCES from too many concurrent requests.
+        // In-flight dedup across all concurrent render/prefetch batches.
+        // Each URL has at most one physical HTTP request.  Results are
+        // cached in tileCache immediately on successful completion so
+        // later overlapping batches find them in cache rather than
+        // re-fetching.  No abort signal on fetches — tile data is valid
+        // regardless of which render version requested it.
         let cursor = 0;
+        let stopped = false;
         const fetchOne = async (tile) => {
-            try {
-                const resp = await fetch(tile.url, { signal });
-                if (!resp.ok) {
-                    fallback.push({ ...tile, url: tile.url.replace(/\.bin$/, '.lz4'), _binStatus: resp.status });
+            // Skip remaining tiles if disposed — don't throw, preserve
+            // results obtained so far.
+            if (stopped || this._disposed) { stopped = true; return; }
+
+            // Skip if already in tileCache (another batch cached it
+            // while we were queued)
+            if (tileCache.has(tile.key)) {
+                const cached = tileCache.get(tile.key);
+                if (cached?.floatData) {
+                    results[tile.key] = cached.floatData.buffer;
                     return;
                 }
-                const buf = await resp.arrayBuffer();
-                if (buf.byteLength === expected) {
-                    results[tile.key] = buf;
+            }
+
+            const url = tile.url;
+            try {
+                let bufferPromise = inFlight.get(url);
+                if (!bufferPromise) {
+                    const lifetimeSignal = this._lifetimeAbort?.signal;
+                    bufferPromise = fetch(url, lifetimeSignal ? { signal: lifetimeSignal } : undefined)
+                        .then(resp => {
+                            if (!resp.ok) return { _notOk: true, status: resp.status };
+                            return resp.arrayBuffer();
+                        })
+                        .finally(() => inFlight.delete(url));
+                    inFlight.set(url, bufferPromise);
+                }
+                const result = await bufferPromise;
+                if (result && result._notOk) {
+                    fallback.push({ ...tile, url: url.replace(/\.bin$/, '.lz4'), _binStatus: result.status });
+                    return;
+                }
+                if (result?.byteLength === expected) {
+                    results[tile.key] = result;
+                    // Cache immediately — other batches can find it
+                    // without re-fetching.
+                    if (!this._disposed) {
+                        tileCache.set(tile.key, { floatData: new Float32Array(result) });
+                    }
                 }
             } catch (err) {
-                if (err.name === 'AbortError') throw err;
-                fallback.push({ ...tile, url: tile.url.replace(/\.bin$/, '.lz4'), _binStatus: 0 });
+                // Network/fetch errors — queue for LZ4 fallback
+                fallback.push({ ...tile, url: url.replace(/\.bin$/, '.lz4'), _binStatus: 0 });
             }
         };
 
-        // Semaphore: N workers pull from the shared cursor
+        // Semaphore: limit TOTAL in-flight across all batches to
+        // CONCURRENCY.  Each worker waits for an in-flight slot.
+        const activeWorkers = Math.min(CONCURRENCY, tiles.length);
         const worker = async () => {
-            while (cursor < tiles.length) {
+            while (!stopped && cursor < tiles.length) {
+                // Respect renderer-wide in-flight budget
+                while (inFlight.size >= CONCURRENCY && !stopped) {
+                    await new Promise(r => setTimeout(r, 10));
+                }
                 const idx = cursor++;
                 if (idx >= tiles.length) break;
                 await fetchOne(tiles[idx]);
             }
         };
-        await Promise.all(Array.from({ length: Math.min(CONCURRENCY, tiles.length) }, worker));
+        await Promise.all(Array.from({ length: activeWorkers }, worker));
 
         // Decompress any tiles that only exist as .lz4.
         // try/catch: a fallback rejection must not discard raw successes.
@@ -3952,15 +4157,15 @@ export class DEMTileRenderer extends BaseRenderer {
      * Compute border tiles (1-tile margin) around the visible range for prefetching
      * @private
      */
-    _prefetchBorderTiles(visibleRange, validTxMin, validTxMax, validTyMin, validTyMax, dataExists) {
+    _prefetchBorderTiles(visibleRange, validTxMin, validTxMax, validTyMin, validTyMax, dataExists, renderZoom) {
         const { startX, endX, startY, endY, numTiles } = visibleRange;
         const tiles = [];
         const folder = this.options.folder || 'dem';
+        // Use frozen renderZoom — this.zoom may have changed after the await
+        const zoom = renderZoom ?? this.zoom;
 
         // Omnidirectional prefetch ring (5 tiles in all directions)
         // so panning in any direction finds tiles already cached.
-        // Profiled: 4 shows dark gaps at high zoom, 6 is clean with no
-        // performance issues. 5 is the sweet spot.
         const padW = 5;
         const padE = 5;
         const padN = 5;
@@ -3973,7 +4178,7 @@ export class DEMTileRenderer extends BaseRenderer {
 
                 const tileX = this._mod(i, numTiles);
                 const tileY = this._mod(j, numTiles);
-                const cacheKey = `${folder}/${this.zoom}/${tileX}/${tileY}`;
+                const cacheKey = `${folder}/${zoom}/${tileX}/${tileY}`;
 
                 if (this.tileCache.has(cacheKey)) continue;
 
@@ -3987,7 +4192,7 @@ export class DEMTileRenderer extends BaseRenderer {
 
                 tiles.push({
                     key: cacheKey,
-                    url: this._tileUrl(this.zoom, tileX, tileY),
+                    url: this._tileUrl(zoom, tileX, tileY),
                 });
             }
         }
@@ -4002,9 +4207,11 @@ export class DEMTileRenderer extends BaseRenderer {
      * and zoom+1 children of the center area (for zoom-in).
      * @private
      */
-    _prefetchParentTiles(visibleRange, validTxMin, validTxMax, validTyMin, validTyMax, dataExists) {
+    _prefetchParentTiles(visibleRange, validTxMin, validTxMax, validTyMin, validTyMax, dataExists, renderZoom) {
         const { startX, endX, startY, endY, numTiles } = visibleRange;
         const folder = this.options.folder || 'dem';
+        // Use frozen renderZoom — this.zoom may have changed after the await
+        const zoom = renderZoom ?? this.zoom;
         const seen = new Set();
         const tiles = [];
 
@@ -4034,40 +4241,40 @@ export class DEMTileRenderer extends BaseRenderer {
         };
 
         // zoom-1 parents (covers zoom-out by one level)
-        if (this.zoom > 0) {
+        if (zoom > 0) {
             for (let i = startX; i <= endX; i++) {
                 for (let j = startY; j <= endY; j++) {
                     const tx = this._mod(i, numTiles);
                     const ty = this._mod(j, numTiles);
-                    addTile(this.zoom - 1, Math.floor(tx / 2), Math.floor(ty / 2));
+                    addTile(zoom - 1, Math.floor(tx / 2), Math.floor(ty / 2));
                 }
             }
         }
 
         // zoom-2 grandparents (covers fast zoom-out)
-        if (this.zoom > 1) {
+        if (zoom > 1) {
             for (let i = startX; i <= endX; i++) {
                 for (let j = startY; j <= endY; j++) {
                     const tx = this._mod(i, numTiles);
                     const ty = this._mod(j, numTiles);
-                    addTile(this.zoom - 2, Math.floor(tx / 4), Math.floor(ty / 4));
+                    addTile(zoom - 2, Math.floor(tx / 4), Math.floor(ty / 4));
                 }
             }
         }
 
         // zoom+1 children of center tiles (covers zoom-in)
-        if (this.zoom < this.maxZoom) {
+        if (zoom < this.maxZoom) {
             const cx = Math.floor((startX + endX) / 2);
             const cy = Math.floor((startY + endY) / 2);
-            // Prefetch a 3×3 area of parent tiles → 6×6 children at zoom+1
+            // Prefetch a 3x3 area of parent tiles -> 6x6 children at zoom+1
             for (let i = cx - 1; i <= cx + 1; i++) {
                 for (let j = cy - 1; j <= cy + 1; j++) {
                     const tx = this._mod(i, numTiles);
                     const ty = this._mod(j, numTiles);
-                    addTile(this.zoom + 1, tx * 2, ty * 2);
-                    addTile(this.zoom + 1, tx * 2 + 1, ty * 2);
-                    addTile(this.zoom + 1, tx * 2, ty * 2 + 1);
-                    addTile(this.zoom + 1, tx * 2 + 1, ty * 2 + 1);
+                    addTile(zoom + 1, tx * 2, ty * 2);
+                    addTile(zoom + 1, tx * 2 + 1, ty * 2);
+                    addTile(zoom + 1, tx * 2, ty * 2 + 1);
+                    addTile(zoom + 1, tx * 2 + 1, ty * 2 + 1);
                 }
             }
         }
@@ -4081,20 +4288,33 @@ export class DEMTileRenderer extends BaseRenderer {
      */
     _schedulePrefetch(tilesToPrefetch) {
         if (!tilesToPrefetch.length) return;
-        // Don't compete with visible tile fetches
+        // Don't compete with visible tile fetches — check both worker pool
+        // and renderer-wide in-flight HTTP requests.
         if (this.workerPool?.getPendingCount() > 0) return;
+        if (this._inFlightFetches.size > 0) return;
 
         const schedule = typeof requestIdleCallback === 'function' ? requestIdleCallback : (fn) => setTimeout(fn, 100);
 
         schedule(() => {
+            // Re-check after idle delay — disposal or new fetches may have started.
+            if (this._disposed) return;
             if (this.workerPool?.getPendingCount() > 0) return;
+            if (this._inFlightFetches.size > 0) return;
+
+            // Skip tiles already cached (another batch may have fetched them)
+            const uncached = tilesToPrefetch.filter(
+                (t) => !this.tileCache.has(t.key)
+            );
+            if (uncached.length === 0) return;
 
             // Split by format: raw .bin vs .lz4 (prefetch can mix zoom levels)
-            const rawTiles = tilesToPrefetch.filter((t) => t.url.endsWith('.bin'));
-            const lz4Tiles = tilesToPrefetch.filter((t) => t.url.endsWith('.lz4'));
+            const rawTiles = uncached.filter((t) => t.url.endsWith('.bin'));
+            const lz4Tiles = uncached.filter((t) => t.url.endsWith('.lz4'));
 
             const cacheTiles = (decompressedTiles) => {
-                for (const tileInfo of tilesToPrefetch) {
+                if (this._disposed) return;
+                for (const tileInfo of uncached) {
+                    if (this.tileCache.has(tileInfo.key)) continue;
                     const buffer = decompressedTiles[tileInfo.key];
                     if (buffer && buffer.byteLength === this.tileSize * this.tileSize * 4) {
                         this.tileCache.set(tileInfo.key, { floatData: new Float32Array(buffer) });
@@ -4109,6 +4329,7 @@ export class DEMTileRenderer extends BaseRenderer {
             // allSettled: one format's failure must not discard the other's successes.
             Promise.allSettled(fetches)
                 .then((outcomes) => {
+                    if (this._disposed) return;
                     const merged = {};
                     for (const o of outcomes) {
                         if (o.status === 'fulfilled') Object.assign(merged, o.value);
@@ -4499,12 +4720,27 @@ export class DEMTileRenderer extends BaseRenderer {
      * Dispose of all resources
      */
     dispose() {
+        this._disposed = true;
+
         clearTimeout(this._renderTimer);
         clearTimeout(this._settleTimer);
+        clearTimeout(this._postRenderFillTimer);
 
         if (this._cacheAutoScaleTimer) {
             clearInterval(this._cacheAutoScaleTimer);
             this._cacheAutoScaleTimer = null;
+        }
+
+        // Abort view-level fetch controller
+        if (this._fetchAbort) {
+            try { this._fetchAbort.abort(); } catch {}
+            this._fetchAbort = null;
+        }
+        // Abort owned lifetime controller — cancels physical HTTP requests
+        // independently of per-view aborts.
+        if (this._lifetimeAbort) {
+            try { this._lifetimeAbort.abort(); } catch {}
+            this._lifetimeAbort = null;
         }
 
         if (this.workerPool) {
@@ -4513,6 +4749,7 @@ export class DEMTileRenderer extends BaseRenderer {
         }
 
         this.tileCache.clear();
+        this._inFlightFetches.clear();
 
         if (this.displacementTexture) {
             this.displacementTexture.dispose();

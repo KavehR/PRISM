@@ -1,0 +1,313 @@
+/* Bathymetric Free Flight — minimal layout */
+
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+html, body {
+    width: 100%; height: 100%;
+    overflow: hidden;
+    background: #060612;
+    font-family: 'Segoe UI', 'Helvetica Neue', Arial, sans-serif;
+    color: #ccc;
+}
+
+#canvas-container {
+    position: absolute;
+    inset: 0;
+}
+
+/* ── HUD ────────────────────────────────────────────────────────────── */
+
+#hud {
+    position: fixed;
+    bottom: 16px;
+    left: 16px;
+    font-size: 13px;
+    line-height: 1.6;
+    background: rgba(6, 6, 18, 0.7);
+    padding: 8px 14px;
+    border-radius: 6px;
+    pointer-events: none;
+    z-index: 10;
+    font-variant-numeric: tabular-nums;
+}
+
+#hud-speed {
+    font-size: 15px;
+    color: #8cf;
+}
+
+#speed-value {
+    font-weight: 700;
+    color: #4df;
+    min-width: 3.5em;
+    display: inline-block;
+    text-align: right;
+}
+
+#hud-position {
+    color: #aaa;
+    font-size: 12px;
+    margin-top: 2px;
+}
+
+#hud-scale {
+    color: #9a9;
+    font-size: 11px;
+    margin-top: 1px;
+}
+
+#hud-surface {
+    margin-top: 6px;
+    pointer-events: auto;
+    font-size: 11px;
+    color: #9a9;
+}
+
+#hud-surface label {
+    margin-right: 4px;
+}
+
+#surface-select {
+    background: rgba(20, 20, 40, 0.85);
+    color: #ccc;
+    border: 1px solid #555;
+    border-radius: 3px;
+    font-size: 11px;
+    padding: 1px 4px;
+    cursor: pointer;
+    outline: none;
+}
+
+#surface-select:hover,
+#surface-select:focus {
+    border-color: #8cf;
+}
+
+#hud-resolution {
+    margin-top: 4px;
+    pointer-events: auto;
+    font-size: 11px;
+    color: #9a9;
+}
+
+#hud-resolution label {
+    margin-right: 4px;
+}
+
+#resolution-select {
+    background: rgba(20, 20, 40, 0.85);
+    color: #ccc;
+    border: 1px solid #555;
+    border-radius: 3px;
+    font-size: 11px;
+    padding: 1px 4px;
+    cursor: pointer;
+    outline: none;
+}
+
+#resolution-select:hover,
+#resolution-select:focus {
+    border-color: #8cf;
+}
+
+#resolution-status {
+    margin-left: 6px;
+    color: #f88;
+    font-size: 10px;
+}
+
+/* ── Exaggeration sliders ──────────────────────────────────────────── */
+
+#hud-exag {
+    margin-top: 6px;
+    pointer-events: auto;
+    font-size: 11px;
+    color: #9a9;
+}
+
+.exag-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 3px;
+}
+
+.exag-row label {
+    flex-shrink: 0;
+    white-space: nowrap;
+}
+
+.exag-row input[type="range"] {
+    flex: 1;
+    -webkit-appearance: none;
+    appearance: none;
+    height: 2px;
+    background: #555;
+    border-radius: 1px;
+    outline: none;
+    cursor: pointer;
+}
+
+.exag-row input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 10px; height: 10px;
+    border-radius: 50%;
+    background: #4df;
+}
+
+.exag-row input[type="range"]::-moz-range-thumb {
+    width: 10px; height: 10px;
+    border-radius: 50%;
+    background: #4df;
+    border: none;
+}
+
+.exag-row input[type="number"] {
+    width: 52px;
+    background: rgba(20, 20, 40, 0.85);
+    color: #ccc;
+    border: 1px solid #555;
+    border-radius: 3px;
+    font-size: 11px;
+    padding: 1px 4px;
+    text-align: right;
+    outline: none;
+    -moz-appearance: textfield;
+}
+
+.exag-row input[type="number"]::-webkit-inner-spin-button,
+.exag-row input[type="number"]::-webkit-outer-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+}
+
+.exag-row input[type="number"]:hover,
+.exag-row input[type="number"]:focus {
+    border-color: #8cf;
+}
+
+.exag-unit {
+    color: #9a9;
+    font-size: 11px;
+    margin-left: 1px;
+}
+
+/* ── Status overlay (PAUSED etc.) ───────────────────────────────────── */
+
+#status-overlay {
+    position: fixed;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    font-size: 22px;
+    letter-spacing: 3px;
+    color: #ff8;
+    text-shadow: 0 0 12px rgba(255, 255, 128, 0.4);
+    pointer-events: none;
+    z-index: 20;
+}
+
+/* ── HUD buttons ───────────────────────────────────────────────────── */
+
+#perf-toggle {
+    position: fixed;
+    top: 12px;
+    right: 52px;
+    height: 32px;
+    padding: 0 10px;
+    border-radius: 16px;
+    border: 1px solid #555;
+    background: rgba(6, 6, 18, 0.75);
+    color: #8cf;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.3px;
+    cursor: pointer;
+    z-index: 30;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+#perf-toggle:hover {
+    background: rgba(30, 30, 60, 0.9);
+    border-color: #8cf;
+}
+
+#help-toggle {
+    position: fixed;
+    top: 12px;
+    right: 12px;
+    width: 32px; height: 32px;
+    border-radius: 50%;
+    border: 1px solid #555;
+    background: rgba(6, 6, 18, 0.75);
+    color: #8cf;
+    font-size: 16px;
+    font-weight: 700;
+    cursor: pointer;
+    z-index: 30;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+#help-toggle:hover {
+    background: rgba(30, 30, 60, 0.9);
+    border-color: #8cf;
+}
+
+/* ── Help panel ─────────────────────────────────────────────────────── */
+
+#help-panel {
+    position: fixed;
+    top: 52px;
+    right: 12px;
+    width: 340px;
+    max-height: calc(100vh - 80px);
+    overflow-y: auto;
+    background: rgba(10, 10, 24, 0.92);
+    border: 1px solid #334;
+    border-radius: 8px;
+    padding: 16px;
+    font-size: 13px;
+    z-index: 25;
+    display: none;
+}
+
+#help-panel.visible { display: block; }
+
+#help-panel h3 {
+    font-size: 14px;
+    color: #8cf;
+    margin-bottom: 10px;
+    letter-spacing: 1px;
+}
+
+#help-panel table {
+    width: 100%;
+    border-collapse: collapse;
+    margin-bottom: 12px;
+}
+
+#help-panel td {
+    padding: 3px 6px;
+    vertical-align: top;
+}
+
+#help-panel td:first-child {
+    white-space: nowrap;
+    color: #4df;
+    width: 45%;
+}
+
+#help-panel td small {
+    color: #777;
+}
+
+#help-panel .note {
+    font-size: 11px;
+    color: #888;
+    line-height: 1.5;
+    margin-top: 8px;
+}

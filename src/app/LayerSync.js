@@ -32,10 +32,12 @@ export class LayerSync {
 
         // Wire callback so ViewportManager can reset the DEM render throttle
         // on pan release (allows settle render to fire immediately).
-        viewportManager.onResetDEMThrottle = () => {
-            this._gebcoLastRender = 0;
-            this._vggLastRender = 0;
-        };
+        if (viewportManager) {
+            viewportManager.onResetDEMThrottle = () => {
+                this._gebcoLastRender = 0;
+                this._vggLastRender = 0;
+            };
+        }
     }
 
     /**
@@ -215,17 +217,9 @@ export class LayerSync {
         // via getOffsetDelta() (same mechanism that makes zoom smooth).
         // renderTiles() fires on the 500ms throttle + 150ms settle to fetch
         // missing tiles and update uniforms/texture. Zero per-frame atlas work.
-        if (centerChanged) {
-            // Atlas fast-path: remap cached tiles every frame (no fetch, no abort).
-            // The full renderTiles() still fires at 500ms to fetch missing tiles.
-            if (dem.useAtlas) dem.updateAtlasView();
-
-            const now = performance.now();
+        {
             const demKey = dem === this.APP.demRendererGEBCO ? '_gebcoLastRender' : '_vggLastRender';
-            if (!this[demKey] || now - this[demKey] >= 500) {
-                this[demKey] = now;
-                dem.renderTiles();
-            }
+            this._scheduleRender(dem, centerChanged, demKey);
         }
 
         // After a zoom change, setZoomForProjection synced _renderedOffset to
@@ -243,12 +237,10 @@ export class LayerSync {
         // Using the new zoom for scale would squish/stretch the old texture.
         // Once _renderTilesInternal settles with new tiles, _renderedZoom
         // catches up and the scale snaps to the correct value atomically.
-        const { planeSize, tileSize } = dem;
-        const scaleZoom = dem._renderedZoom ?? dem.zoom;
-        const mosaicSize = tileSize * Math.pow(2, scaleZoom);
-        const demLonCoverage = (planeSize / mosaicSize) * 360;
-        const aspectRatio = dem.metadata.width / dem.metadata.height;
-        const demLatCoverage = (planeSize / mosaicSize) * 180 * aspectRatio;
+        const cov = this._demCoverage(dem);
+        const demLonCoverage = cov.lon;
+        const demLatCoverage = cov.lat;
+        const { planeSize } = dem;
         const demScaleX = volumeScaleX * (demLonCoverage / viewportLonRange);
         const demScaleZ = volumeScaleZ * (demLatCoverage / viewportLatRange);
         // Use the geometry's actual physical size (may differ from planeSize
@@ -291,5 +283,203 @@ export class LayerSync {
         if (typeof dem.setViewportClipping === 'function') {
             dem.setViewportClipping(true, -volumeScaleX / 2, volumeScaleX / 2, -volumeScaleZ / 2, volumeScaleZ / 2);
         }
+    }
+
+    // ====================================================================
+    // SHARED DEM HELPERS
+    // ====================================================================
+
+    /**
+     * Throttled renderTiles.
+     * Used by both _syncDEM and syncStandaloneDEM.
+     * @private
+     * @param {Object} dem
+     * @param {boolean} trigger - whether to attempt render
+     * @param {string} renderTimeKey - instance property for throttle state
+     * @returns {boolean} true if renderTiles was called
+     */
+    _scheduleRender(dem, trigger, renderTimeKey) {
+        if (!trigger) return false;
+        const now = performance.now();
+        if (!this[renderTimeKey] || now - this[renderTimeKey] >= 500) {
+            this[renderTimeKey] = now;
+            dem.renderTiles();
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * Compute DEM geographic coverage at the current rendered zoom.
+     * Shared between _syncDEM and syncStandaloneDEM.
+     * @private
+     */
+    _demCoverage(dem) {
+        const ar = dem.metadata.width / dem.metadata.height;
+        const scaleZoom = dem._renderedZoom ?? dem.zoom;
+        const mosaicSize = dem.tileSize * Math.pow(2, scaleZoom);
+        return {
+            lon: (dem.planeSize / mosaicSize) * 360,
+            lat: (dem.planeSize / mosaicSize) * 180 * ar,
+            mosaicSize,
+            scaleZoom,
+            ar,
+        };
+    }
+
+    // ====================================================================
+    // STANDALONE DEM SYNC (bathymetric flight)
+    // ====================================================================
+
+    /**
+     * Sync a DEM renderer from explicit geographic state, without
+     * ViewportManager or volume dependencies.  Used by the bathymetric
+     * flight spin-off, which owns its own geographic center and view scale.
+     *
+     * Shares zoom, atlas, throttled render, and coverage computation with
+     * _syncDEM via _scheduleRender and _demCoverage helpers.  Returns
+     * coverage info so the caller can position the mesh.
+     *
+     * @param {Object} dem - DEMTileRenderer instance
+     * @param {number} centerLat - degrees
+     * @param {number} centerLon - degrees
+     * @param {number} viewLonRange - longitude degrees the flight wants to display
+     * @param {number} viewLatRange - latitude degrees the flight viewport covers
+     * @returns {{ demLonCoverage:number, demLatCoverage:number,
+     *             offsetDelta:{dx:number,dy:number},
+     *             effectiveZoom:number, zoomChanged:boolean }|null}
+     */
+    syncStandaloneDEM(dem, centerLat, centerLon, viewLonRange, viewLatRange) {
+        if (!dem?.planeMesh || !dem.metadata) return null;
+        if (dem.projection === 'spherical') return null;
+
+        // Auto-adjust zoom — same calculation as _syncDEM
+        const effectiveZoom = dem.getMaxZoomForCoverage(viewLonRange);
+        const zoomChanged = effectiveZoom !== dem.zoom;
+        if (zoomChanged) {
+            dem._lastResolutionChangeTime = 0;
+            dem.setZoomForProjection(effectiveZoom);
+        }
+
+        dem.setViewportRange(viewLonRange, viewLatRange);
+
+        // Center without auto-render (same as _syncDEM)
+        dem._skipNextRender = true;
+        dem.centerOnLatLon(centerLat, centerLon);
+
+        // Center-change detection (proportional threshold for streaming)
+        if (!this._saRenderedCenter) this._saRenderedCenter = { lat: 0, lon: 0 };
+        if (!this._saRenderedRange) this._saRenderedRange = 0;
+        const threshold = Math.max(0.001, viewLonRange * 0.001);
+        const dLon = Math.abs(centerLon - this._saRenderedCenter.lon);
+        const dLat = Math.abs(centerLat - this._saRenderedCenter.lat);
+        const rangeChanged = Math.abs(viewLonRange - this._saRenderedRange) > 0.5;
+        const centerChanged = dLon > threshold || dLat > threshold || rangeChanged;
+
+        // Only save center when renderTiles actually fires, so movement
+        // accumulates against the last rendered position until the next
+        // 500ms window.  Prevents skipping final tile requests.
+        const rendered = this._scheduleRender(
+            dem, centerChanged || zoomChanged, '_saRender');
+        if (rendered) {
+            this._saRenderedCenter = { lat: centerLat, lon: centerLon };
+            this._saRenderedRange = viewLonRange;
+        }
+
+        // After a zoom change, setZoomForProjection synced _renderedOffset
+        // to its own internal centerOnLatLon.  Our centerOnLatLon above
+        // then overwrote offset with the viewport position.  Sync
+        // _renderedOffset so getOffsetDelta() returns 0 instead of a
+        // cross-zoom delta that causes a mesh jump.  Same pattern as
+        // _syncDEM — mesh displacement replaces per-frame updateAtlasView.
+        if (zoomChanged) {
+            dem._renderedOffset = { x: dem.offset.x, y: dem.offset.y };
+        }
+
+        // Coverage computation — shared with _syncDEM via helper
+        const cov = this._demCoverage(dem);
+        const degPerPix = cov.lon / dem.planeSize;
+
+        // Presentation offset: how much the mesh must shift so the
+        // correct terrain sample appears under the fixed camera.
+        //
+        // Warm case (renderedZoom === zoom): getOffsetDelta() gives the
+        // sub-pixel residual from integer mosaicOrigin rounding — offset
+        // and _renderedOffset are in the same zoom's coordinate space.
+        //
+        // Cold-LOD (renderedZoom !== zoom): the shader still displays
+        // tiles at renderedZoom while the requested zoom differs.
+        // getOffsetDelta() mixes zoom-space pixels (offset at requested
+        // zoom vs _renderedOffset set by setZoomForProjection), so
+        // derive the mesh displacement directly from mosaicOrigin — the
+        // actual committed atlas sampling position — via metadata
+        // conversion.  This preserves integer rounding residuals and
+        // tracks the desired centre across frames without fabricating
+        // _renderedOffset.
+        const renderedZoom = dem._renderedZoom ?? dem.zoom;
+        let offsetDelta;
+
+        if (renderedZoom !== dem.zoom) {
+            const u = dem.planeMaterial.uniforms;
+            const mo = u.mosaicOrigin.value;
+            const ps = dem.planeSize;
+            const MS = cov.mosaicSize;
+            const scale = MS / dem.metadata.width;
+            const oY = (MS - dem.metadata.height * scale) / 2;
+
+            // Strip alignment offset (typically zero for standalone DEM)
+            const ax = Math.round((dem.alignmentOffset?.x || 0) * scale);
+            const ay = Math.round((dem.alignmentOffset?.y || 0) * scale);
+
+            // Mosaic pixel at the mesh centre (renderedZoom space)
+            const cpx = (mo.x - ax) + ps / 2;
+            const cpy = (mo.y - ay) + ps / 2;
+
+            // Invert centerOnLatLon: mosaic pixel → geographic
+            const col = cpx / scale;
+            const row = (cpy - oY) / scale;
+            const sourceLon = dem.metadata.minX + col * dem.metadata.resX;
+            const sourceLat = dem.metadata.maxY + row * dem.metadata.resY;
+
+            // source → desired displacement, one longitude world copy
+            let dLon = sourceLon - centerLon;
+            if (dLon > 180) dLon -= 360;
+            if (dLon < -180) dLon += 360;
+
+            offsetDelta = {
+                dx: dLon / degPerPix,
+                dy: (centerLat - sourceLat) / degPerPix,
+            };
+        } else {
+            offsetDelta = dem.getOffsetDelta
+                ? dem.getOffsetDelta() : { dx: 0, dy: 0 };
+            // Dateline normalization: centerOnLatLon jumps offset by
+            // ~mosaicWidth when longitude crosses ±180°.  Normalize to
+            // the nearest world copy (same as the cold-LOD dLon wrap).
+            const mw = cov.mosaicSize;
+            if (offsetDelta.dx > mw / 2) offsetDelta.dx -= mw;
+            if (offsetDelta.dx < -mw / 2) offsetDelta.dx += mw;
+        }
+
+        const atlasLon = centerLon + offsetDelta.dx * degPerPix;
+        const atlasLat = centerLat - offsetDelta.dy * degPerPix;
+
+        if (dem.setMeshGeoBounds) {
+            dem.setMeshGeoBounds({
+                west: atlasLon - cov.lon / 2,
+                east: atlasLon + cov.lon / 2,
+                south: atlasLat - cov.lat / 2,
+                north: atlasLat + cov.lat / 2,
+            });
+        }
+
+        return {
+            demLonCoverage: cov.lon,
+            demLatCoverage: cov.lat,
+            offsetDelta,
+            degPerPix,
+            effectiveZoom,
+            zoomChanged,
+        };
     }
 }

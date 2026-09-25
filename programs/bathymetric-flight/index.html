@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PRISM — Bathymetric Streaming Flight</title>
+    <link rel="stylesheet" href="flight.css">
+</head>
+<body>
+    <div id="canvas-container"></div>
+
+    <!-- Minimal HUD -->
+    <div id="hud">
+        <div id="hud-speed">
+            Speed: <span id="speed-value">0.0</span> km/s
+        </div>
+        <div id="hud-position">
+            <span id="position-value">—</span>
+        </div>
+        <div id="hud-scale">
+            Scale: <span id="scale-value">—</span>
+        </div>
+        <div id="hud-surface">
+            <label for="surface-select">Surface</label>
+            <select id="surface-select">
+                <option value="nasa">NASA Blue Marble</option>
+                <option value="gebco" selected>GEBCO</option>
+                <option value="wireframe">Wireframe (Debug)</option>
+            </select>
+        </div>
+        <div id="hud-resolution">
+            <label for="resolution-select">Mesh resolution</label>
+            <select id="resolution-select"
+                    title="Backing vertices before disk clipping, N−1 segments per side. Does not change geographic footprint, DEM tile detail, NASA imagery resolution, or render-target size.">
+            </select>
+            <span id="resolution-status" role="status"></span>
+        </div>
+        <div id="hud-exag">
+            <div class="exag-row">
+                <label for="topo-exag-number">Topography exaggeration</label>
+                <input type="range" id="topo-exag-slider" min="0" max="500" step="0.1" value="4"
+                       aria-label="Topography exaggeration" disabled>
+                <input type="number" id="topo-exag-number" min="0" max="500" step="0.1" value="4"
+                       disabled><span class="exag-unit">&times;</span>
+            </div>
+            <div class="exag-row">
+                <label for="bathy-exag-number">Bathymetry exaggeration</label>
+                <input type="range" id="bathy-exag-slider" min="0" max="500" step="0.1" value="4"
+                       aria-label="Bathymetry exaggeration" disabled>
+                <input type="number" id="bathy-exag-number" min="0" max="500" step="0.1" value="4"
+                       disabled><span class="exag-unit">&times;</span>
+            </div>
+        </div>
+    </div>
+
+    <div id="status-overlay" style="display:none;"></div>
+
+    <!-- HUD buttons -->
+    <button id="perf-toggle" title="Performance Monitor">Performance</button>
+    <button id="help-toggle" title="Controls reference">?</button>
+
+    <div id="help-panel">
+        <h3>Controls</h3>
+        <table>
+            <tr><td>Mouse drag</td><td>Yaw / Pitch</td></tr>
+            <tr><td>W / S <small>(Z / S AZERTY)</small></td><td>Increase / Decrease speed</td></tr>
+            <tr><td>Mouse wheel</td><td>Adjust speed</td></tr>
+            <tr><td>Arrow Left / Right</td><td>Yaw (turn) left / right</td></tr>
+            <tr><td>Q / E <small>(A / E AZERTY)</small></td><td>Roll left / right</td></tr>
+            <tr><td>A / D <small>(Q / D AZERTY)</small></td><td>Strafe left / right</td></tr>
+            <tr><td>F / + / =</td><td>Zoom in (descent)</td></tr>
+            <tr><td>R / - / NumSub</td><td>Zoom out (ascent)</td></tr>
+            <tr><td>Space</td><td>Stop all motion</td></tr>
+            <tr><td>Escape</td><td>Pause / Resume</td></tr>
+            <tr><td>Home</td><td>Reset to start</td></tr>
+        </table>
+        <p class="note">
+            Speed is maintained when W/S are released.
+            Hold W/S <small>(Z/S AZERTY)</small> to ramp speed continuously.<br>
+            Yaw rotates around world up — heading-based geographic movement.<br>
+            Pitch and roll are visual only. Zoom changes tile level and scale.<br>
+            Keyboard uses physical key positions (QWERTY and AZERTY).<br>
+            Topography / Bathymetry exaggeration: 0–500× (HUD sliders, default 4×).
+        </p>
+        <p class="note">
+            Data: GEBCO 2024 — 15 arc-second global bathymetry.<br>
+            Imagery: NASA Blue Marble (GIBS WMS).<br>
+            Terrain streams continuously as you move.
+        </p>
+    </div>
+
+    <!-- Import map (same convention as prism-app.html) -->
+    <script type="importmap">
+    {
+        "imports": {
+            "three": "/prism/libs/three.js-master/build/three.module.min.js",
+            "three/addons/": "/prism/libs/three.js-master/examples/jsm/"
+        }
+    }
+    </script>
+
+    <script type="module" src="/prism/src/spinoffs/bathymetric-flight/main.js"></script>
+</body>
+</html>

@@ -131,19 +131,47 @@ export class TileAtlas {
     /**
      * Force-initialize the GL texture for immediate use.
      * Call after the renderer is ready but before the first upload.
+     *
+     * Uses Three.js's dataReady=false path: texStorage3D allocates
+     * immutable GPU storage without texSubImage3D (which would fail
+     * with null data when no PIXEL_UNPACK_BUFFER is bound).
+     *
+     * dataReady stays false permanently — the atlas owns all data
+     * uploads via texSubImage3D.  Three.js retains ownership for
+     * context accounting and disposal but never re-uploads the
+     * (null) source data.
      * @returns {boolean}
      */
     initGL() {
         if (this._glReady) return true;
+        this.texture.source.dataReady = false;
         this.renderer.initTexture(this.texture);
+        // dataReady stays false: atlas manages tile uploads directly.
         return this._ensureGL();
     }
 
-    /** Set filtering mode. */
+    /**
+     * Set filtering mode via direct GL calls.
+     * Avoids Three.js needsUpdate which would re-initialize the texture
+     * with null data, destroying resident tile layers.
+     */
     setFilter(linear) {
-        this.texture.minFilter = linear ? THREE.LinearFilter : THREE.NearestFilter;
-        this.texture.magFilter = linear ? THREE.LinearFilter : THREE.NearestFilter;
-        this.texture.needsUpdate = true;
+        const filter = linear ? THREE.LinearFilter : THREE.NearestFilter;
+        this.texture.minFilter = filter;
+        this.texture.magFilter = filter;
+        if (this._glReady) {
+            const gl = this.renderer.getContext();
+            const props = this.renderer.properties.get(this.texture);
+            const glTex = props?.__webglTexture;
+            if (glTex) {
+                const glFilter = linear ? gl.LINEAR : gl.NEAREST;
+                gl.bindTexture(gl.TEXTURE_2D_ARRAY, glTex);
+                gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, glFilter);
+                gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, glFilter);
+                gl.bindTexture(gl.TEXTURE_2D_ARRAY, null);
+                this.renderer.state.unbindTexture();
+            }
+        }
     }
 
     /** @returns {number} */

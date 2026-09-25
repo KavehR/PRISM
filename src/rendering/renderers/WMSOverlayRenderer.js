@@ -61,6 +61,11 @@ const TILE_MAX_ZOOM = 10;
 const TILE_MIN_ZOOM = 0;
 const TILE_MAX_CACHE = 1024; // covers ~4 full zoom levels
 const TILE_CONCURRENCY = 4; // parallel GetMap fetches
+const TILE_LOAD_TIMEOUT_MS = 15000;   // per-tile Image load timeout
+const TILE_RETRY_BASE_MS = 2000;      // initial retry backoff after failure
+const TILE_RETRY_MAX_MS = 30000;      // max retry backoff
+const TILE_MAX_FAILURES = 5;          // backoff exponent cap (no permanent exclusion)
+const TRAVEL_FETCH_THROTTLE_MS = 500; // min interval between fetch rounds during continuous travel
 
 const DEFAULT_TRANSPARENT_PIXEL =
     'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkAAIAAAoAAv/lxKUAAAAASUVORK5CYII=';
@@ -125,13 +130,66 @@ function _makeSphereSegment(west, east, south, north, wSegs, hSegs, radius) {
  * null when the two don't overlap.
  * @private
  */
+/**
+ * Clip viewport bounds against layer bounds, handling dateline crossings.
+ * Returns a single clipped bbox for normal views or null when no overlap.
+ * For cross-dateline views, returns an object with `_parts` (both halves)
+ * and `_totalLonSpan` (the full continuous clipped span across both parts,
+ * for LOD zoom calculation).
+ */
 function _clipBBox(layerBBox, vpLonMin, vpLonMax, vpLatMin, vpLatMax) {
-    const west = Math.max(layerBBox.west, vpLonMin);
-    const east = Math.min(layerBBox.east, vpLonMax);
     const south = Math.max(layerBBox.south, vpLatMin);
     const north = Math.min(layerBBox.north, vpLatMax);
-    if (east <= west || north <= south) return null;
-    return { west, east, south, north };
+    if (north <= south) return null;
+
+    // Normalize lo to [-180, 180) so wrapping views stay contiguous
+    let lo = vpLonMin, hi = vpLonMax;
+    while (lo < -180) { lo += 360; hi += 360; }
+    while (lo >= 180) { lo -= 360; hi -= 360; }
+
+    // If the span exceeds 360° just return the full layer width
+    if (hi - lo >= 360) {
+        return { west: layerBBox.west, east: layerBBox.east, south, north };
+    }
+
+    // Non-wrapping: lo is in [-180,180), hi may exceed 180
+    if (hi <= 180) {
+        const west = Math.max(layerBBox.west, lo);
+        const east = Math.min(layerBBox.east, hi);
+        if (east <= west) return null;
+        return { west, east, south, north };
+    }
+
+    // Dateline crossing: view spans [lo, 180] and [-180, hi-360].
+    // Build both halves for full tile coverage.
+    const westHalfW = Math.max(layerBBox.west, lo);
+    const westHalfE = Math.min(layerBBox.east, 180);
+    const eastHalfW = Math.max(layerBBox.west, -180);
+    const eastHalfE = Math.min(layerBBox.east, hi - 360);
+
+    const westSpan = westHalfE - westHalfW;
+    const eastSpan = eastHalfE - eastHalfW;
+
+    const parts = [];
+    if (westSpan > 0) parts.push({ west: westHalfW, east: westHalfE, south, north });
+    if (eastSpan > 0) parts.push({ west: eastHalfW, east: eastHalfE, south, north });
+    if (parts.length === 0) return null;
+
+    // Total continuous span across both halves — the actual clipped
+    // longitude extent of the view, used for LOD zoom calculation so
+    // the dateline crossing does not halve the apparent view size.
+    const totalLonSpan = westSpan + eastSpan;
+
+    // Primary bbox: use the wider half for west/east (callers that
+    // only need a single bbox get the main coverage).
+    const primary = westSpan >= eastSpan ? parts[0] : parts[parts.length - 1];
+    if (parts.length === 2) {
+        return {
+            west: primary.west, east: primary.east, south, north,
+            _parts: parts, _totalLonSpan: totalLonSpan,
+        };
+    }
+    return primary;
 }
 
 /**
@@ -208,9 +266,33 @@ export class WMSOverlayRenderer {
         this._tileCache = new Map(); // key → Image
         this._tileCanvas = null; // offscreen composite canvas
         this._tileCtx = null;
-        this._tilePending = new Set(); // keys currently being fetched
+        this._tilePending = new Set(); // keys with in-flight loads
         this._tileAbort = null; // AbortController for tile batch
         this._userZoom = null; // locked zoom level (null = auto)
+
+        // Lifecycle
+        this._disposed = false;
+
+        // Failed-tile cooldown: key → { count, nextRetry (epoch ms) }
+        this._failedTiles = new Map();
+
+        // Continuous-travel opt-in: when true, refreshFromDEM schedules
+        // throttled visible-tile fetches during movement instead of
+        // deferring all work to the settle timer.  Default false preserves
+        // shared PRISM drape timing; flight sets this to true.
+        this.continuousTravel = false;
+        this._lastTravelFetchTime = 0;
+
+        // Single pump scheduling state
+        this._fetchQueue = [];
+        this._fetchQueueBounds = null;
+        this._fetchQueueZoom = null;
+        this._recoveryTimer = null;
+        // Latest demand: Set of tile keys from the most recent
+        // _fetchMissingTiles call — used for A-B-A requeue eligibility.
+        this._lastDemandKeys = null;
+        // Recovery timer target epoch for advancing-timer comparison.
+        this._recoveryTarget = null;
 
         // Viewport state driven by LayerSync (updated via setViewport()).
         this._vp = null;
@@ -380,7 +462,7 @@ export class WMSOverlayRenderer {
      *     from cache (LOD fallback) still fires instantly.
      */
     refreshFromDEM(bounds, isSettled) {
-        if (!this._datasetVisible || !this.tileMode || !this._vp) return;
+        if (!this._datasetVisible || !this.tileMode || !this._vp || this._disposed) return;
 
         if (this._refreshTimer) {
             clearTimeout(this._refreshTimer);
@@ -389,7 +471,7 @@ export class WMSOverlayRenderer {
 
         const clip = _clipBBox(this.bbox, bounds.west, bounds.east, bounds.south, bounds.north);
         if (!clip) return;
-        const lonRange = clip.east - clip.west;
+        const lonRange = clip._totalLonSpan || (clip.east - clip.west);
         if (lonRange <= 0) return;
 
         const z =
@@ -404,7 +486,10 @@ export class WMSOverlayRenderer {
                     this._tileAbort.abort();
                 } catch {}
             }
-            this._tilePending.clear();
+            // Do NOT clear _tilePending here — in-flight loads retain their
+            // pending slot until their finally block settles.  This keeps
+            // physical request count bounded at TILE_CONCURRENCY.  The abort
+            // signal causes workers to reject quickly and free their slots.
             this._tileAbort = null;
         }
         this._lastTileZoom = z;
@@ -416,12 +501,28 @@ export class WMSOverlayRenderer {
         // timer (below) flushes everything when the user stops.
         if (!zoomChanged && this._compositeTexture) {
             clearTimeout(this._driftFlushTimer);
-            this._driftFlushTimer = setTimeout(() => this._settleComposite(bounds), 200);
+            if (!this._disposed) {
+                this._driftFlushTimer = setTimeout(() => {
+                    if (!this._disposed) this._settleComposite(bounds);
+                }, 200);
+            }
+            // Opt-in continuous travel: throttled visible-tile fetch so
+            // imagery arrives during flight instead of only after stopping.
+            if (this.continuousTravel && !this._disposed) {
+                const now = Date.now();
+                if (now - this._lastTravelFetchTime >= TRAVEL_FETCH_THROTTLE_MS) {
+                    this._lastTravelFetchTime = now;
+                    const travelTiles = this._tilesForClip(z, clip);
+                    if (travelTiles.length > 0) {
+                        this._fetchMissingTiles(z, travelTiles, bounds);
+                    }
+                }
+            }
             return;
         }
 
         // ── Slow path: zoom change or first texture ───────────────
-        const tiles = this._tilesForBounds(z, clip.west, clip.east, clip.south, clip.north);
+        const tiles = this._tilesForClip(z, clip);
         if (tiles.length === 0) return;
 
         this._compositeTiles(tiles, bounds);
@@ -430,8 +531,12 @@ export class WMSOverlayRenderer {
             this._fetchMissingTiles(z, tiles, bounds);
         }
 
-        clearTimeout(this._driftFlushTimer);
-        this._driftFlushTimer = setTimeout(() => this._settleComposite(bounds), 200);
+        if (!this._disposed) {
+            clearTimeout(this._driftFlushTimer);
+            this._driftFlushTimer = setTimeout(() => {
+                if (!this._disposed) this._settleComposite(bounds);
+            }, 200);
+        }
     }
 
     /**
@@ -446,18 +551,21 @@ export class WMSOverlayRenderer {
      * @private
      */
     _settleComposite(fallbackBounds) {
-        if (!this._datasetVisible || !this.tileMode) return;
+        if (!this._datasetVisible || !this.tileMode || this._disposed) return;
         const liveBounds = (this._getDrapeGeoBounds && this._getDrapeGeoBounds()) || fallbackBounds;
         if (!liveBounds) return;
 
-        // Extend bounds by 50% margin on each side for LOD buffer.
-        // Tiles outside the viewport are covered by cached ancestors
-        // (blurry but present). The overlay UV can drift further into
-        // this buffer before clipping to gradient.
+        // Extend bounds by a bounded margin for LOD buffer. Tiles
+        // outside the viewport are covered by cached ancestors (blurry
+        // but present). The margin is capped at one tile width at the
+        // current zoom to prevent near-global tile enumeration at low
+        // zoom levels (unbounded 50% margin at z4 produced 128 tiles).
         const lonSpan = liveBounds.east - liveBounds.west;
         const latSpan = liveBounds.north - liveBounds.south;
-        const margin = lonSpan * 0.5;
-        const marginLat = latSpan * 0.5;
+        const z = this._lastTileZoom;
+        const tileDeg = 360 / (1 << (z || 0));
+        const margin = Math.min(lonSpan * 0.5, tileDeg);
+        const marginLat = Math.min(latSpan * 0.5, tileDeg);
         const extBounds = {
             west: liveBounds.west - margin,
             east: liveBounds.east + margin,
@@ -467,12 +575,20 @@ export class WMSOverlayRenderer {
 
         const extClip = _clipBBox(this.bbox, extBounds.west, extBounds.east, extBounds.south, extBounds.north);
         if (!extClip) return;
-        const z = this._lastTileZoom;
-        const tiles = this._tilesForBounds(z, extClip.west, extClip.east, extClip.south, extClip.north);
-        if (tiles.length > 0) {
-            this._compositeTiles(tiles, extBounds);
-            this._fetchMissingTiles(z, tiles, extBounds);
-        }
+        const tiles = this._tilesForClip(z, extClip);
+        if (tiles.length === 0) return;
+
+        // Flight opt-in: present at live DEM bounds so the published
+        // extent stays consistent with travel repaints.  Alternating
+        // drape/extended extents caused the shader to switch between
+        // equal-size (overlayPanOffset) and changed-size (geographic
+        // remapping) paths, producing ~0.4 grid-unit position jumps.
+        // Extended tile list is passed to both calls — canvas clips
+        // tiles outside the presentation bounds; prefetch margin is
+        // demand coverage, not presentation coverage.
+        const presentBounds = this.continuousTravel ? liveBounds : extBounds;
+        this._compositeTiles(tiles, presentBounds);
+        this._fetchMissingTiles(z, tiles, presentBounds);
     }
 
     async _refresh() {
@@ -579,26 +695,46 @@ export class WMSOverlayRenderer {
         return new Promise((resolve, reject) => {
             const img = new Image();
             img.crossOrigin = 'anonymous';
-            const onAbort = () => {
-                img.src = '';
-                const e = new Error('aborted');
-                e.name = 'AbortError';
-                reject(e);
+            let done = false;
+            // Detach all DOM handlers before clearing src to prevent
+            // recursive onerror → src='' → onerror loops.
+            const cleanup = () => {
+                img.onload = null;
+                img.onerror = null;
+                if (signal) signal.removeEventListener('abort', onAbort);
             };
+            const settle = (fn, arg) => {
+                if (done) return;
+                done = true;
+                clearTimeout(timer);
+                cleanup();
+                fn(arg);
+            };
+            const onAbort = () => {
+                // Detach handlers BEFORE clearing src so the empty-src
+                // error event does not re-enter onerror.
+                settle(reject, (() => {
+                    const e = new Error('aborted');
+                    e.name = 'AbortError';
+                    return e;
+                })());
+                img.src = '';
+            };
+            // Bounded timeout: prevents a hanging connection from
+            // permanently occupying a concurrency slot.
+            const timer = setTimeout(() => {
+                settle(reject, new Error(`WMS tile load timeout after ${TILE_LOAD_TIMEOUT_MS}ms`));
+                img.src = '';
+            }, TILE_LOAD_TIMEOUT_MS);
             if (signal) {
-                if (signal.aborted) {
-                    onAbort();
-                    return;
-                }
+                if (signal.aborted) { onAbort(); return; }
                 signal.addEventListener('abort', onAbort, { once: true });
             }
-            img.onload = () => {
-                if (signal) signal.removeEventListener('abort', onAbort);
-                resolve(img);
-            };
+            img.onload = () => settle(resolve, img);
             img.onerror = () => {
-                if (signal) signal.removeEventListener('abort', onAbort);
-                reject(new Error(`image load failed for ${url}`));
+                // Do NOT set img.src = '' here — the image already failed
+                // and resetting src would trigger another onerror recursively.
+                settle(reject, new Error(`image load failed for ${url}`));
             };
             img.src = url;
         });
@@ -781,6 +917,234 @@ export class WMSOverlayRenderer {
     }
 
     /**
+     * Enumerate tiles for a clip result, handling dateline _parts.
+     * Returns a single deduplicated tile array covering all parts.
+     * @private
+     */
+    _tilesForClip(z, clip) {
+        if (!clip._parts) {
+            return this._tilesForBounds(z, clip.west, clip.east, clip.south, clip.north);
+        }
+        // Dateline: enumerate tiles for both halves, deduplicate by x/y
+        const seen = new Set();
+        const tiles = [];
+        for (const part of clip._parts) {
+            for (const t of this._tilesForBounds(z, part.west, part.east, part.south, part.north)) {
+                const id = `${t.x}:${t.y}`;
+                if (seen.has(id)) continue;
+                seen.add(id);
+                tiles.push(t);
+            }
+        }
+        return tiles;
+    }
+
+    /** Abort all in-flight tile fetches. Pending slots are freed by
+     *  each worker's finally block after the abort signal settles. @private */
+    _abortTileFetches() {
+        if (this._tileAbort) {
+            try { this._tileAbort.abort(); } catch {}
+            this._tileAbort = null;
+        }
+    }
+
+    /**
+     * Visible-first, centre-near priority score for a tile.  Tiles
+     * overlapping the live view score lower (fetched first); margin
+     * tiles score 1e9+.  Used by _fetchMissingTiles for initial sort
+     * and by _runTileLoad's finally block for requeued A-B-A work.
+     * @private
+     */
+    _tilePriorityScore(t) {
+        const sb = (this._getDrapeGeoBounds && this._getDrapeGeoBounds()) ||
+            this._fetchQueueBounds;
+        if (!sb) return 0;
+        const centLon = (sb.west + sb.east) / 2;
+        const centLat = (sb.south + sb.north) / 2;
+        let tw = t.bbox.west, te = t.bbox.east;
+        while (te <= sb.west) { tw += 360; te += 360; }
+        while (tw >= sb.east) { tw -= 360; te -= 360; }
+        const vis = tw < sb.east && te > sb.west &&
+                    t.bbox.south < sb.north && t.bbox.north > sb.south;
+        const dx = (tw + te) / 2 - centLon;
+        const dy = (t.bbox.south + t.bbox.north) / 2 - centLat;
+        return vis ? dx * dx + dy * dy : 1e9 + dx * dx + dy * dy;
+    }
+
+    /**
+     * Single renderer-owned pump: start tile loads for available
+     * concurrency slots from the existing _fetchQueue.  Called on
+     * scheduling (from _fetchMissingTiles) and on every request
+     * settlement (from _runTileLoad's finally block).  No polling
+     * loops — released slots immediately serve current demand.
+     * @private
+     */
+    _pumpQueue() {
+        if (this._disposed) return;
+        if (!this._tileAbort || this._tileAbort.signal.aborted) {
+            this._tileAbort = new AbortController();
+        }
+        while (this._fetchQueue.length > 0 && this._tilePending.size < TILE_CONCURRENCY) {
+            const tile = this._fetchQueue.shift();
+            if (!tile) break;
+            const key = this._tileKey(tile.z, tile.x, tile.y);
+            if (this._tileCache.has(key) || this._tilePending.has(key)) continue;
+            if (tile.z !== this._lastTileZoom) continue;
+            this._tilePending.add(key);
+            this._runTileLoad(key, tile);
+        }
+    }
+
+    /**
+     * Execute a single tile load.  On settlement (success, failure or
+     * abort) the pending slot is freed and _pumpQueue is called so the
+     * next queued item starts immediately.  Aborted keys that settle
+     * without cached data are re-queued for the current zoom (A-B-A
+     * eligibility).  Fire-and-forget — callers do not await.
+     * @private
+     */
+    async _runTileLoad(key, tile) {
+        const signal = this._tileAbort?.signal;
+        try {
+            const url = this._buildGetMapUrl(tile.bbox, TILE_SIZE_PX, TILE_SIZE_PX);
+            if (!url) return;
+            const img = await this._loadImage(url, signal);
+            if (this._disposed) return;
+            if (signal?.aborted) return;
+            this._tileCache.set(key, img);
+            this._failedTiles.delete(key);
+            this._evictTileCache();
+            // Re-composite with LIVE bounds if still at this zoom.
+            if (tile.z === this._lastTileZoom) {
+                const liveBounds = (this._getDrapeGeoBounds && this._getDrapeGeoBounds()) || this._fetchQueueBounds;
+                if (liveBounds) {
+                    const liveClips = _clipBBox(this.bbox, liveBounds.west, liveBounds.east, liveBounds.south, liveBounds.north);
+                    if (liveClips) {
+                        const liveTiles = this._tilesForClip(tile.z, liveClips);
+                        this._compositeTiles(liveTiles, liveBounds);
+                    }
+                }
+            }
+        } catch (err) {
+            if (err?.name === 'AbortError') return; // handled in finally
+            // Do not resurrect failure state after disposal or on an
+            // aborted signal from a changed style/time context.
+            if (this._disposed || signal?.aborted) return;
+            const prev = this._failedTiles.get(key) || { count: 0 };
+            prev.count = Math.min(prev.count + 1, TILE_MAX_FAILURES);
+            prev.nextRetry = Date.now() + Math.min(
+                TILE_RETRY_BASE_MS * Math.pow(2, prev.count - 1),
+                TILE_RETRY_MAX_MS
+            );
+            this._failedTiles.set(key, prev);
+            if (this._failedTiles.size > TILE_MAX_CACHE) {
+                const it = this._failedTiles.keys();
+                this._failedTiles.delete(it.next().value);
+            }
+            this._scheduleRecovery();
+            log.warn(`WMS tile fetch failed (${key}, attempt ${prev.count}): ${err?.message || err}`);
+        } finally {
+            this._tilePending.delete(key);
+            // A-B-A: re-queue if this key settled without cached data,
+            // the current zoom still matches, and the latest demand from
+            // _fetchMissingTiles still requests this exact source key.
+            // This prevents stale pan-away tiles from re-entering the
+            // queue while preserving returned-to-zoom eligibility.
+            if (!this._tileCache.has(key) && tile.z === this._lastTileZoom && !this._disposed &&
+                this._lastDemandKeys?.has(key)) {
+                const fail = this._failedTiles.get(key);
+                if (!fail || Date.now() >= fail.nextRetry) {
+                    // Dedup: don't push if already queued
+                    if (!this._fetchQueue.some(q => this._tileKey(q.z, q.x, q.y) === key)) {
+                        this._fetchQueue.push(tile);
+                        // Re-sort so requeued visible work precedes margin
+                        this._fetchQueue.sort((a, b) =>
+                            this._tilePriorityScore(a) - this._tilePriorityScore(b));
+                    }
+                }
+            }
+            this._pumpQueue();
+        }
+    }
+
+    /**
+     * Schedule a recovery wakeup for the earliest cooling-down tile
+     * in the current view.  Uses live drape bounds where available;
+     * falls back to actual _vp for independent tiled WMS callers.
+     * Re-schedules itself if further tiles are still cooling.
+     * @private
+     */
+    _scheduleRecovery() {
+        if (this._disposed) return;
+
+        // Determine current regional demand to scope wakeups.
+        const rb = (this._getDrapeGeoBounds && this._getDrapeGeoBounds()) ||
+            this._drapeGeoBounds;
+        const vp = this._vp;
+        let rc;
+        if (rb) {
+            rc = _clipBBox(this.bbox, rb.west, rb.east, rb.south, rb.north);
+        } else if (vp) {
+            rc = _clipBBox(this.bbox, vp.lonMin, vp.lonMax, vp.latMin, vp.latMax);
+        }
+        const rz = this._lastTileZoom;
+        if (!rc || rz == null) return;
+
+        // Build the set of current-view tile keys so we only schedule
+        // recovery for tiles that are actually in the visible demand.
+        const demandTiles = this._tilesForClip(rz, rc);
+        const demandKeys = new Set(demandTiles.map(
+            t => this._tileKey(t.z, t.x, t.y)
+        ));
+
+        // Find earliest retry across current-demand failures only.
+        let earliest = Infinity;
+        const now = Date.now();
+        for (const [key, fail] of this._failedTiles) {
+            if (!demandKeys.has(key)) continue;
+            if (fail.nextRetry > now && fail.nextRetry < earliest) {
+                earliest = fail.nextRetry;
+            }
+        }
+        if (earliest === Infinity) return;
+
+        // Permit a newly failed tile to advance an existing later timer.
+        if (this._recoveryTimer) {
+            if (this._recoveryTarget != null && earliest >= this._recoveryTarget) return;
+            clearTimeout(this._recoveryTimer);
+            this._recoveryTimer = null;
+        }
+        this._recoveryTarget = earliest;
+
+        this._recoveryTimer = setTimeout(() => {
+            this._recoveryTimer = null;
+            this._recoveryTarget = null;
+            if (this._disposed) return;
+            // Re-derive regional demand at fire time (view may have moved).
+            const rb2 = (this._getDrapeGeoBounds && this._getDrapeGeoBounds()) ||
+                this._drapeGeoBounds;
+            const vp2 = this._vp;
+            let rc2;
+            if (rb2) {
+                rc2 = _clipBBox(this.bbox, rb2.west, rb2.east, rb2.south, rb2.north);
+            } else if (vp2) {
+                rc2 = _clipBBox(this.bbox, vp2.lonMin, vp2.lonMax, vp2.latMin, vp2.latMax);
+            }
+            if (!rc2) return;
+            const rz2 = this._lastTileZoom;
+            if (rz2 == null) return;
+            const rt = this._tilesForClip(rz2, rc2);
+            if (rt.length > 0) {
+                const bounds = rb2 || { west: vp2.lonMin, east: vp2.lonMax,
+                    south: vp2.latMin, north: vp2.latMax };
+                this._fetchMissingTiles(rz2, rt, bounds);
+            }
+            // Re-schedule if more tiles are still cooling
+            this._scheduleRecovery();
+        }, Math.max(0, earliest - now));
+    }
+
+    /**
      * Tiled refresh — mirrors GEBCO's tile streaming policy:
      *
      *   1. IMMEDIATE: re-composite from tile cache (no fetch, no flicker).
@@ -798,7 +1162,7 @@ export class WMSOverlayRenderer {
         const clip = _clipBBox(this.bbox, vp.lonMin, vp.lonMax, vp.latMin, vp.latMax);
         if (!clip) return;
 
-        const lonRange = clip.east - clip.west;
+        const lonRange = clip._totalLonSpan || (clip.east - clip.west);
         if (lonRange <= 0) return;
 
         const z =
@@ -812,12 +1176,14 @@ export class WMSOverlayRenderer {
                     this._tileAbort.abort();
                 } catch {}
             }
-            this._tilePending.clear();
+            // Do NOT clear _tilePending here — in-flight loads retain their
+            // pending slot until their finally block settles, keeping the
+            // physical request count bounded at TILE_CONCURRENCY.
             this._tileAbort = null;
         }
         this._lastTileZoom = z;
 
-        const tiles = this._tilesForBounds(z, clip.west, clip.east, clip.south, clip.north);
+        const tiles = this._tilesForClip(z, clip);
         if (tiles.length === 0) return;
 
         // Composite bounds: read LIVE from the DEM's current state
@@ -852,93 +1218,61 @@ export class WMSOverlayRenderer {
      * @private
      */
     async _fetchMissingTiles(z, tiles, compositeBounds) {
-        if (this._tileAbort) {
-            try {
-                this._tileAbort.abort();
-            } catch {}
-        }
-        this._tilePending.clear();
-        this._tileAbort = new AbortController();
+        if (this._disposed) return;
 
+        // Record latest demand bounds and source keys before any early
+        // return — pending completions on independent tiled callers
+        // need current fallback bounds and A-B-A requeue eligibility.
+        this._fetchQueueBounds = compositeBounds;
+        this._fetchQueueZoom = z;
+        this._lastDemandKeys = new Set(
+            tiles.map(t => this._tileKey(t.z, t.x, t.y))
+        );
+
+        // Reuse existing abort controller for same-zoom calls so overlapping
+        // settle/initial batches share one signal.  Only refreshFromDEM aborts
+        // on zoom change — not here.  New controller only if none active.
+        if (!this._tileAbort || this._tileAbort.signal.aborted) {
+            this._tileAbort = new AbortController();
+        }
+
+        const now = Date.now();
         const needed = tiles.filter((t) => {
             const key = this._tileKey(t.z, t.x, t.y);
-            return !this._tileCache.has(key) && !this._tilePending.has(key);
+            if (this._tileCache.has(key) || this._tilePending.has(key)) return false;
+            // Failed-tile cooldown: skip tiles still in backoff window.
+            // After backoff expires the tile is retried (no permanent exclusion);
+            // count is capped so backoff stabilises at TILE_RETRY_MAX_MS.
+            const fail = this._failedTiles.get(key);
+            if (fail && now < fail.nextRetry) return false;
+            return true;
         });
-        if (needed.length === 0) return;
-
-        const signal = this._tileAbort.signal;
-
-        const queue = needed.slice();
-        const fetchWorker = async () => {
-            while (queue.length > 0 && !signal.aborted) {
-                const tile = queue.shift();
-                const key = this._tileKey(tile.z, tile.x, tile.y);
-                if (this._tileCache.has(key)) continue;
-                this._tilePending.add(key);
-                try {
-                    const url = this._buildGetMapUrl(tile.bbox, TILE_SIZE_PX, TILE_SIZE_PX);
-                    if (!url) continue;
-                    const img = await this._loadImage(url, signal);
-                    if (signal.aborted) return;
-                    this._tileCache.set(key, img);
-                    this._evictTileCache();
-                    // Re-composite with LIVE bounds if still at this zoom.
-                    if (z === this._lastTileZoom) {
-                        const liveBounds = (this._getDrapeGeoBounds && this._getDrapeGeoBounds()) || compositeBounds;
-                        const liveClip = _clipBBox(
-                            this.bbox,
-                            liveBounds.west,
-                            liveBounds.east,
-                            liveBounds.south,
-                            liveBounds.north
-                        );
-                        if (liveClip) {
-                            const liveTiles = this._tilesForBounds(
-                                z,
-                                liveClip.west,
-                                liveClip.east,
-                                liveClip.south,
-                                liveClip.north
-                            );
-                            this._compositeTiles(liveTiles, liveBounds);
-                        }
-                    }
-                } catch (err) {
-                    if (err?.name === 'AbortError') return;
-                    log.warn(`WMS tile fetch failed (${key}): ${err?.message || err}`);
-                } finally {
-                    this._tilePending.delete(key);
-                }
-            }
-        };
-
-        const workers = [];
-        for (let i = 0; i < TILE_CONCURRENCY && i < needed.length; i++) {
-            workers.push(fetchWorker());
+        if (needed.length === 0) {
+            // All visible tiles cached or cooling down: composite from
+            // cache (pan to fully-cached area should show those tiles
+            // immediately), then cull stale prefetch/margin work.
+            this._compositeTiles(tiles, compositeBounds);
+            this._fetchQueue = [];
+            // Schedule recovery for any cooling-down tiles in the new
+            // demand — a prefetch failure followed by a pan-to-stop
+            // must still retry after backoff expires.
+            this._scheduleRecovery();
+            return;
         }
-        await Promise.all(workers);
 
-        // Final composite — uses live bounds for correct UV alignment.
-        if (z === this._lastTileZoom && !signal.aborted) {
-            const finalBounds = (this._getDrapeGeoBounds && this._getDrapeGeoBounds()) || compositeBounds;
-            const finalClip =
-                this.isDrapeMode && finalBounds
-                    ? _clipBBox(this.bbox, finalBounds.west, finalBounds.east, finalBounds.south, finalBounds.north)
-                    : this._vp
-                      ? _clipBBox(this.bbox, this._vp.lonMin, this._vp.lonMax, this._vp.latMin, this._vp.latMax)
-                      : null;
-            if (finalClip) {
-                const finalTiles = this._tilesForBounds(
-                    z,
-                    finalClip.west,
-                    finalClip.east,
-                    finalClip.south,
-                    finalClip.north
-                );
-                this._compositeTiles(finalTiles, finalBounds);
-                this._lastCompositedZoom = z;
-            }
-        }
+        // Visible-first, centre-near: prioritise tiles overlapping the
+        // live view, then sort by squared distance from view centre.
+        needed.sort((a, b) => this._tilePriorityScore(a) - this._tilePriorityScore(b));
+
+        // Single owned work queue: replace any prior deferred work with
+        // the latest-view tiles.  _pumpQueue pulls from this queue and
+        // starts individual loads; each load's settlement pumps again.
+        this._fetchQueue = needed.slice();
+        this._pumpQueue();
+        // Schedule recovery for any cooling-down tiles in the current
+        // demand alongside the fresh work — a stopped view can contain
+        // both fresh missing tiles and a cooling prefetched failure.
+        this._scheduleRecovery();
     }
 
     /**
@@ -953,6 +1287,7 @@ export class WMSOverlayRenderer {
      * @private
      */
     _compositeTiles(tiles, vpBounds) {
+        if (this._disposed) return;
         const lonRange = vpBounds.east - vpBounds.west;
         const latRange = vpBounds.north - vpBounds.south;
         if (lonRange <= 0 || latRange <= 0) return;
@@ -961,8 +1296,21 @@ export class WMSOverlayRenderer {
         // axes span `lonRange` degrees (the DEM's square mosaic convention).
         // Latitude data occupies the center band; top/bottom are empty.
         const latCenter = (vpBounds.north + vpBounds.south) / 2;
-        const canvasLatMin = latCenter - lonRange / 2;
+        let canvasWest = vpBounds.west;
+        let canvasLatMin = latCenter - lonRange / 2;
         const cw = TILE_CANVAS_SIZE;
+
+        // continuousTravel: snap canvas origin to the texel geographic grid
+        // so tile boundaries always land on integer pixel positions across
+        // recomposites.  NASA tiles have power-of-two widths commensurate
+        // with this spacing, so integer Math.round placement is seam-free.
+        // The published bounds shift by at most half a texel; the TerrainScene
+        // callback compensates via overlayPanOffset.
+        if (this.continuousTravel) {
+            const texelDeg = lonRange / cw;
+            canvasWest = Math.round(vpBounds.west / texelDeg) * texelDeg;
+            canvasLatMin = Math.round(canvasLatMin / texelDeg) * texelDeg;
+        }
         const ch = TILE_CANVAS_SIZE;
         if (!this._tileCanvas || this._tileCanvas.width !== cw || this._tileCanvas.height !== ch) {
             this._tileCanvas = document.createElement('canvas');
@@ -976,16 +1324,18 @@ export class WMSOverlayRenderer {
             }
         }
         const ctx = this._tileCtx;
-        // Clear to opaque black. In drape mode the overlay REPLACES the
-        // gradient — missing tiles must be black, never gradient bleed-through.
-        ctx.fillStyle = '#000000';
-        ctx.fillRect(0, 0, cw, ch);
 
+        // Deferred canvas clear: the backing canvas is only filled black
+        // when at least one tile is drawable.  This prevents mutating the
+        // persistent CanvasTexture's backing image when the quality gate
+        // will skip publication — a pending GPU upload would otherwise
+        // pick up black pixels instead of the previous valid composite.
         let drawn = 0;
+        let canvasCleared = false;
         for (const tile of tiles) {
             const key = this._tileKey(tile.z, tile.x, tile.y);
             let img = this._tileCache.get(key);
-            let srcRect = null; // full tile by default
+            let srcRect = null;
 
             if (img) {
                 // LRU touch: move to end of Map iteration order.
@@ -1000,35 +1350,79 @@ export class WMSOverlayRenderer {
                     srcRect = ancestor;
                 }
             }
-            if (!img) continue;
 
-            // Canvas pixel rect — square mosaic convention.
-            const tx0 = Math.round(((tile.bbox.west - vpBounds.west) / lonRange) * cw);
-            const tx1 = Math.round(((tile.bbox.east - vpBounds.west) / lonRange) * cw);
-            const ty0 = Math.round(((tile.bbox.north - canvasLatMin) / lonRange) * ch);
-            const ty1 = Math.round(((tile.bbox.south - canvasLatMin) / lonRange) * ch);
-            const dw = tx1 - tx0;
-            const dh = ty0 - ty1;
-
-            ctx.save();
-            ctx.translate(tx0, ty0);
-            ctx.scale(1, -1);
-            if (srcRect) {
-                ctx.drawImage(img, srcRect.sx, srcRect.sy, srcRect.sw, srcRect.sh, 0, 0, dw, dh);
-            } else {
-                ctx.drawImage(img, 0, 0, dw, dh);
+            // Draw ancestor/exact tile first (coarser coverage).
+            if (img) {
+                if (!canvasCleared) {
+                    ctx.fillStyle = '#000000';
+                    ctx.fillRect(0, 0, cw, ch);
+                    canvasCleared = true;
+                }
+                let tileW = tile.bbox.west;
+                let tileE = tile.bbox.east;
+                while (tileE <= canvasWest) { tileW += 360; tileE += 360; }
+                while (tileW >= canvasWest + lonRange) { tileW -= 360; tileE -= 360; }
+                const tx0 = Math.round(((tileW - canvasWest) / lonRange) * cw);
+                const tx1 = Math.round(((tileE - canvasWest) / lonRange) * cw);
+                const ty0 = Math.round(((tile.bbox.north - canvasLatMin) / lonRange) * ch);
+                const ty1 = Math.round(((tile.bbox.south - canvasLatMin) / lonRange) * ch);
+                const dw = tx1 - tx0;
+                const dh = ty0 - ty1;
+                ctx.save();
+                ctx.translate(tx0, ty0);
+                ctx.scale(1, -1);
+                if (srcRect) {
+                    ctx.drawImage(img, srcRect.sx, srcRect.sy, srcRect.sw, srcRect.sh, 0, 0, dw, dh);
+                } else {
+                    ctx.drawImage(img, 0, 0, dw, dh);
+                }
+                ctx.restore();
+                drawn++;
             }
-            ctx.restore();
-            drawn++;
+
+            // Descendant fallback: draw valid finer cached imagery over
+            // the coarser ancestor/placeholder.  When both exist, finer
+            // data overwrites coarser — correct paint order.  When no
+            // ancestor exists, descendants still fill partial coverage.
+            // Exact-tile hit skips this — already at target resolution.
+            if (!this._tileCache.has(key)) {
+                const descs = this._findCachedDescendants(tile.z, tile.x, tile.y, tile.bbox);
+                if (descs.length > 0) {
+                    if (!canvasCleared) {
+                        ctx.fillStyle = '#000000';
+                        ctx.fillRect(0, 0, cw, ch);
+                        canvasCleared = true;
+                    }
+                    for (const d of descs) {
+                        let dW = d.bbox.west, dE = d.bbox.east;
+                        while (dE <= canvasWest) { dW += 360; dE += 360; }
+                        while (dW >= canvasWest + lonRange) { dW -= 360; dE -= 360; }
+                        const dx0 = Math.round(((dW - canvasWest) / lonRange) * cw);
+                        const dx1 = Math.round(((dE - canvasWest) / lonRange) * cw);
+                        const dy0 = Math.round(((d.bbox.north - canvasLatMin) / lonRange) * ch);
+                        const dy1 = Math.round(((d.bbox.south - canvasLatMin) / lonRange) * ch);
+                        ctx.save();
+                        ctx.translate(dx0, dy0);
+                        ctx.scale(1, -1);
+                        ctx.drawImage(d.img, 0, 0, dx1 - dx0, dy0 - dy1);
+                        ctx.restore();
+                        drawn++;
+                    }
+                }
+                if (!img) continue;
+            }
         }
 
-        // Non-drape: skip if nothing drawn (no visible mesh without tiles).
         if (drawn === 0 && !this.isDrapeMode) return;
-
-        // Quality gate: if nothing was drawn and we already have an overlay,
-        // skip the update. The old GPU texture (stale but geographic) is
-        // better than a black frame from an empty canvas.
         if (drawn === 0 && this._compositeTexture) return;
+
+        // Initial black publication (drape mode, no tiles cached yet):
+        // canvas was not cleared above because no tiles were drawable.
+        // Black fallback is the user's chosen placeholder for missing imagery.
+        if (!canvasCleared) {
+            ctx.fillStyle = '#000000';
+            ctx.fillRect(0, 0, cw, ch);
+        }
 
         // Persistent texture: create once, reuse forever. Only the canvas
         // content changes — `needsUpdate` triggers GPU re-upload without
@@ -1058,8 +1452,8 @@ export class WMSOverlayRenderer {
         // geographically, enabling correct remapping across zoom transitions.
         if (this.onTileComposite) {
             const compositeBounds = {
-                west: vpBounds.west,
-                east: vpBounds.east,
+                west: canvasWest,
+                east: canvasWest + lonRange,
                 south: canvasLatMin,
                 north: canvasLatMin + lonRange,
             };
@@ -1111,6 +1505,61 @@ export class WMSOverlayRenderer {
     }
 
     /**
+     * Descendant fallback: scan the bounded existing cache for any finer
+     * tile whose geographic bbox overlaps the target tile.  Handles
+     * arbitrary zoom jumps (not just z+1/z+2) without exponential
+     * enumeration.  Returns an array of { img, bbox, z } sorted by
+     * ascending zoom so coarser data is painted first and valid finer
+     * data overwrites it — correct paint order.
+     *
+     * Collects candidates first, then LRU-touches used entries to avoid
+     * modifying Map iteration order during the scan.
+     * @private
+     */
+    _findCachedDescendants(z, x, y, tileBbox) {
+        const suffix = `:${this.activeStyle}:${this.activeTime}`;
+        const results = [];
+        const touchKeys = [];
+        for (const [key, img] of this._tileCache) {
+            if (!key.endsWith(suffix)) continue;
+            const parts = key.split(':');
+            const cz = parseInt(parts[0], 10);
+            if (isNaN(cz) || cz <= z) continue;
+            const cx = parseInt(parts[1], 10);
+            const cy = parseInt(parts[2], 10);
+            if (isNaN(cx) || isNaN(cy)) continue;
+            // Compute this cached tile's geographic bbox
+            const numX = 1 << cz;
+            const numY = Math.max(1, numX >> 1);
+            const tileDegLon = 360 / numX;
+            const tileDegLat = 180 / numY;
+            const cBbox = {
+                west: -180 + cx * tileDegLon,
+                east: -180 + (cx + 1) * tileDegLon,
+                south: 90 - (cy + 1) * tileDegLat,
+                north: 90 - cy * tileDegLat,
+            };
+            // Check geographic overlap with target tile
+            if (cBbox.east <= tileBbox.west || cBbox.west >= tileBbox.east ||
+                cBbox.north <= tileBbox.south || cBbox.south >= tileBbox.north) continue;
+            results.push({ img, bbox: cBbox, z: cz, key });
+            touchKeys.push(key);
+        }
+        // LRU touch: move used entries to end of Map iteration order
+        // after scan completes (avoids modifying Map during iteration).
+        for (const k of touchKeys) {
+            const img = this._tileCache.get(k);
+            if (img) {
+                this._tileCache.delete(k);
+                this._tileCache.set(k, img);
+            }
+        }
+        // Sort ascending zoom: coarser first, finer overwrites
+        results.sort((a, b) => a.z - b.z);
+        return results;
+    }
+
+    /**
      * Evict oldest tiles when cache exceeds max size. Tiles at zoom 0-3
      * are pinned (never evicted) — they serve as LOD fallback anchors
      * during zoom transitions. Without them, extended exploration evicts
@@ -1148,14 +1597,21 @@ export class WMSOverlayRenderer {
     setStyle(styleName) {
         if (styleName === this.activeStyle) return;
         this.activeStyle = styleName || '';
-        this._tileCache.clear(); // style change invalidates all cached tiles
+        // Abort active fetches — late old-style responses must not enter
+        // the new style's cache (tile key includes style, but the physical
+        // request may complete after the cache clear and re-insert stale data).
+        this._abortTileFetches();
+        this._tileCache.clear();
+        this._failedTiles.clear();
         this.forceRefresh();
     }
 
     setTime(timeValue) {
         if (timeValue === this.activeTime) return;
         this.activeTime = timeValue || '';
-        this._tileCache.clear(); // time change invalidates all cached tiles
+        this._abortTileFetches();
+        this._tileCache.clear();
+        this._failedTiles.clear();
         this.forceRefresh();
     }
 
@@ -1178,13 +1634,23 @@ export class WMSOverlayRenderer {
     }
 
     dispose() {
+        this._disposed = true;
         if (this._refreshTimer) {
             clearTimeout(this._refreshTimer);
             this._refreshTimer = null;
         }
+        if (this._driftFlushTimer) {
+            clearTimeout(this._driftFlushTimer);
+            this._driftFlushTimer = null;
+        }
         if (this._tileFetchTimer) {
             clearTimeout(this._tileFetchTimer);
             this._tileFetchTimer = null;
+        }
+        if (this._recoveryTimer) {
+            clearTimeout(this._recoveryTimer);
+            this._recoveryTimer = null;
+            this._recoveryTarget = null;
         }
         if (this._abortController) {
             try {
@@ -1200,6 +1666,10 @@ export class WMSOverlayRenderer {
         }
         this._tileCache.clear();
         this._tilePending.clear();
+        this._failedTiles.clear();
+        this._fetchQueue = [];
+        this._fetchQueueBounds = null;
+        this._lastDemandKeys = null;
         if (this._compositeTexture) {
             try {
                 this._compositeTexture.dispose();

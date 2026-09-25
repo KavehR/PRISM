@@ -40,8 +40,10 @@ const DEFAULTS = {
  *
  * @param {Object} APP - The global APP state object
  * @param {string} containerId - DOM id of the canvas container (default 'canvas-container')
- * @param {Object} [opts] - Override any DEFAULTS key
- * @returns {{ onWindowResize: Function }} Handles returned for external wiring
+ * @param {Object} [opts] - Override any DEFAULTS key; additionally:
+ *   skipOrbitControls {boolean} - omit PrismOrbitControls (for non-orbit navigation)
+ *   skipGrid {boolean} - omit reference grid and floor plane
+ * @returns {{ onWindowResize: Function, dispose: Function }} Handles returned for external wiring
  */
 export function createScene(APP, containerId = 'canvas-container', opts = {}) {
     const cfg = { ...DEFAULTS, ...opts };
@@ -80,7 +82,7 @@ export function createScene(APP, containerId = 'canvas-container', opts = {}) {
     // ── WebGL Context Loss / Restore ────────────────────────────────
     const canvas = APP.renderer.domElement;
 
-    canvas.addEventListener('webglcontextlost', (e) => {
+    const _onContextLost = (e) => {
         e.preventDefault(); // allow restore attempt
         APP.running = false;
         log.warn('WebGL context lost — rendering paused');
@@ -105,9 +107,10 @@ export function createScene(APP, containerId = 'canvas-container', opts = {}) {
             document.body.appendChild(overlay);
         }
         overlay.style.display = 'flex';
-    });
+    };
+    canvas.addEventListener('webglcontextlost', _onContextLost);
 
-    canvas.addEventListener('webglcontextrestored', () => {
+    const _onContextRestored = () => {
         log.info('WebGL context restored — resuming rendering');
 
         // Hide overlay
@@ -119,7 +122,8 @@ export function createScene(APP, containerId = 'canvas-container', opts = {}) {
         if (typeof APP.startRenderLoop === 'function') {
             APP.startRenderLoop();
         }
-    });
+    };
+    canvas.addEventListener('webglcontextrestored', _onContextRestored);
 
     // ── CSS2D Label Renderer ─────────────────────────────────────────
     APP.labelRenderer = new CSS2DRenderer();
@@ -128,10 +132,12 @@ export function createScene(APP, containerId = 'canvas-container', opts = {}) {
     container.appendChild(APP.labelRenderer.domElement);
 
     // ── PrismOrbitControls (dive-loop enabled, no pole lock) ───────
-    APP.controls = new PrismOrbitControls(APP.camera, APP.renderer.domElement);
-    APP.controls.enableDamping = false;
-    APP.controls.dampingFactor = cfg.dampingFactor;
-    APP.controls.minDistance = 0;
+    if (!cfg.skipOrbitControls) {
+        APP.controls = new PrismOrbitControls(APP.camera, APP.renderer.domElement);
+        APP.controls.enableDamping = false;
+        APP.controls.dampingFactor = cfg.dampingFactor;
+        APP.controls.minDistance = 0;
+    }
 
     // ── Lighting ─────────────────────────────────────────────────────
     APP.scene.add(new THREE.AmbientLight(cfg.ambientColor));
@@ -155,22 +161,25 @@ export function createScene(APP, containerId = 'canvas-container', opts = {}) {
     APP.scene.add(depthClearMesh);
 
     // ── Grid ─────────────────────────────────────────────────────────
-    // Renders on top of all scene content (DEM, volume, coastlines) so
-    // the reference grid is always visible as a spatial anchor.
-    const grid = new THREE.GridHelper(cfg.gridSize, cfg.gridDivisions, cfg.gridColor1, cfg.gridColor2);
-    grid.material.depthTest = false;
-    grid.renderOrder = 9998;
-    APP.scene.add(grid);
-    APP.SCENE_GRID_SIZE = cfg.gridSize;
+    let grid, floorMesh;
+    if (!cfg.skipGrid) {
+        // Renders on top of all scene content (DEM, volume, coastlines) so
+        // the reference grid is always visible as a spatial anchor.
+        grid = new THREE.GridHelper(cfg.gridSize, cfg.gridDivisions, cfg.gridColor1, cfg.gridColor2);
+        grid.material.depthTest = false;
+        grid.renderOrder = 9998;
+        APP.scene.add(grid);
+        APP.SCENE_GRID_SIZE = cfg.gridSize;
 
-    // Invisible floor plane matching grid extent — used as raycast target
-    // for the orbit pivot and zoom-toward-surface logic.
-    const floorGeo = new THREE.PlaneGeometry(cfg.gridSize, cfg.gridSize);
-    floorGeo.rotateX(-Math.PI / 2);
-    const floorMesh = new THREE.Mesh(floorGeo, new THREE.MeshBasicMaterial({ visible: false }));
-    floorMesh.name = 'grid-floor';
-    APP.scene.add(floorMesh);
-    APP._gridFloor = floorMesh;
+        // Invisible floor plane matching grid extent — used as raycast target
+        // for the orbit pivot and zoom-toward-surface logic.
+        const floorGeo = new THREE.PlaneGeometry(cfg.gridSize, cfg.gridSize);
+        floorGeo.rotateX(-Math.PI / 2);
+        floorMesh = new THREE.Mesh(floorGeo, new THREE.MeshBasicMaterial({ visible: false }));
+        floorMesh.name = 'grid-floor';
+        APP.scene.add(floorMesh);
+        APP._gridFloor = floorMesh;
+    }
 
     // ── Debug: orbit-target crosshair ─────────────────────────────
     // Small 3-axis cross rendered on top of everything so the orbit
@@ -216,6 +225,37 @@ export function createScene(APP, containerId = 'canvas-container', opts = {}) {
 
     window.addEventListener('resize', onWindowResize);
 
+    // ── Dispose ─────────────────────────────────────────────────────
+    function dispose() {
+        window.removeEventListener('resize', onWindowResize);
+        canvas.removeEventListener('webglcontextlost', _onContextLost);
+        canvas.removeEventListener('webglcontextrestored', _onContextRestored);
+        if (APP.controls) { APP.controls.dispose(); APP.controls = null; }
+
+        // Dispose geometries/materials created by this factory
+        depthClearMesh.geometry.dispose();
+        depthClearMat.dispose();
+        if (grid) { grid.geometry.dispose(); grid.material.dispose(); }
+        if (floorMesh) { floorMesh.geometry.dispose(); floorMesh.material.dispose(); }
+        if (APP._debugTargetMarker) {
+            APP._debugTargetMarker.geometry.dispose();
+            APP._debugTargetMarker.material.dispose();
+        }
+
+        if (APP.labelRenderer?.domElement?.parentNode) {
+            APP.labelRenderer.domElement.parentNode.removeChild(APP.labelRenderer.domElement);
+        }
+        if (APP.renderer) {
+            if (APP.renderer.domElement.parentNode) {
+                APP.renderer.domElement.parentNode.removeChild(APP.renderer.domElement);
+            }
+            APP.renderer.dispose();
+        }
+        const overlay = document.getElementById('webgl-context-lost-overlay');
+        if (overlay) overlay.remove();
+        log.info('Scene disposed');
+    }
+
     log.info('Scene created');
-    return { onWindowResize };
+    return { onWindowResize, dispose };
 }
