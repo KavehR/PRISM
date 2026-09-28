@@ -14,6 +14,14 @@ NASA Blue Marble WMS overlay:
 
 Requires the PRISM repository served by Apache/XAMPP at `/prism/`.
 
+### URL parameters
+
+| Parameter | Values | Effect |
+|---|---|---|
+| `imagery` | `nasa` | NASA Blue Marble WMS draped on terrain (default: local GEBCO gradient) |
+| `mosaic` | `2048` \| `4096` \| `8192` \| `16384` | DEM mosaic size in texels per side (default 8192). Also settable from the HUD, which applies it by reloading with this parameter. See [Mosaic resolution](#mosaic-resolution-2026-09-28). |
+| `log` | `none` \| `error` \| `warn` \| `info` \| `debug` \| `trace` | Re-enables PRISM logging, which this page silences by default. See [Logging](#logging). |
+
 ## Surface Mode
 
 A HUD `<select>` in the bottom-left panel (id `surface-select`) switches the terrain surface between three modes at runtime. The select control has `pointer-events: auto` within the `pointer-events: none` HUD overlay. No camera, navigation, geometry, or DEM streaming state is modified by mode changes.
@@ -24,11 +32,11 @@ A HUD `<select>` in the bottom-left panel (id `surface-select`) switches the ter
 |-------|-------|-----------|
 | `gebco` | GEBCO | Default. Original GEBCO elevation-colour gradient. `overlayOpacity=0`, `debugRampStops=0`, `wireframe=false`. |
 | `nasa` | NASA Blue Marble | WMS draped on DEM. Lazy WMS init on first selection. Immediate black fallback (`overlayOpacity=1`, null overlay texture — shader suppresses gradient to `vec3(0.0)`). `setOverlayTexture(null)` clears stale composites on entry. Fresh tile fetch guarded by `_tilesRendered` — during init the first refresh comes via `onTilesRendered`; runtime switches refresh immediately. |
-| `wireframe` | Wireframe (Debug) | Same mesh/displacement with `material.wireframe=true` and 7-stop debug ramp. `overlayOpacity=0`, `debugRampStops=7`. |
+| `wireframe` | Wireframe (Debug) | Same mesh/displacement rendered via a `THREE.LineSegments` companion (native `gl.LINES`). Companion shares vertex attributes (position/normal/uv) with DEM geometry — same GPU buffers, no duplication — and owns its own edge index with `drawRange`. 7-stop debug ramp. `overlayOpacity=0`, `debugRampStops=7`. |
 
-### URL parameter
+### Surface mode URL parameter
 
-`?imagery=nasa` sets the initial mode to `nasa` at boot. The select element syncs to the URL-derived mode before the first render. Without the parameter, mode defaults to `gebco`.
+`?imagery=nasa` sets the initial mode to `nasa` at boot. The select element syncs to the URL-derived mode before the first render. Without the parameter, mode defaults to `gebco`. See [URL parameters](#url-parameters) for the full list.
 
 ### State management
 
@@ -58,11 +66,33 @@ Domain: existing `normMin`/`normMax` from GEBCO metadata (fixed −10984..8849 m
 
 ### Wireframe edge cache
 
-Three.js `WebGLGeometries.updateWireframeAttribute` rebuilds wireframe edges via JS Array `.push()` every time `geometry.index.version` increases. With the flight's latitude-dependent disk index, repeated large JS-array creation, typed-array copy, and GPU-buffer replacement caused submission stalls when disk indices changed. Baseline (Astra, Chrome 153, ANGLE/RTX 5080 Laptop GPU D3D11, 1280×720 DPR 1, 12-second moving wireframe route): CPU Submit p99=45.9ms, max=100.9ms; 18 spikes >16ms across 18 disk rebuilds. Fix: `TerrainScene` lazily allocates a fixed-capacity `Uint32Array(SEGMENTS² × 12)` = 50,233,392 bytes and a `BufferAttribute` on first wireframe activation. Edge data is written in-place; `BufferAttribute.count` limits draw range to active entries and subsequent `bufferSubData` uploads cover the active portion only. A small conditional branch in `WebGLGeometries.getWireframeAttribute` checks `geometry._precomputedWireframe` and routes it through the existing `wireframeAttributes` WeakMap for standard GPU-buffer lifecycle. Post-fix (Astra, same hardware/route): CPU Submit p99=2.8ms, max=4.0ms; zero spikes >16ms; all 18 disk rebuilds still occur.
+`TerrainScene` uses a PRISM-owned `THREE.LineSegments` companion mesh for wireframe rendering (native `gl.LINES`). The companion borrows vertex attributes (position/normal/uv) from the DEM geometry — same `BufferAttribute` objects, same GPU buffers, no vertex data duplication — and owns its own edge index. GPU resource accounting: vertex buffers = `32 × N × N` bytes (3 shared attrs), edge buffer = `48 × (N−1)²` bytes (companion-owned). `_computeWireEdges` writes edge data in-place into a lazily allocated fixed-capacity `Uint32Array(SEGMENTS² × 12)`; `drawRange` limits active entries and `addUpdateRange` scopes GPU sub-uploads. `_syncWireCompanion` centralizes full-pose, material, and render-policy sync from the DEM planeMesh to the companion on creation, mode switch, and every `update()` exit.
 
-Switching to a filled mode (GEBCO/NASA) clears `_precomputedWireframe` from the geometry so filled-mode disk rebuilds skip edge work, but retains the backing array and attribute. Re-entering wireframe: `_applySurfaceMode` calls `_computeWireEdges` directly from the current disk index into the existing array (catch-up), then assigns `_precomputedWireframe`. `_buildDiskIndex` uses a monotonic `_lastIndexVersion++` counter; while the opt-in is active it explicitly calls `_computeWireEdges` after each rebuild.
+**Historical context**: an earlier implementation patched Three.js `WebGLGeometries` with a `_precomputedWireframe` hook to bypass `updateWireframeAttribute` stalls. That vendor intervention has been removed and Three.js restored to stock r176 (commit `bc58fecba18150103b95fbde5aaa3cc7cddf95a7`). Restored files — SHA256 from `restored-vendor-hashes.json`:
+- `libs/three.js-master/src/renderers/webgl/WebGLGeometries.js`: `eccc56454c15928169c19dde94c13ae4ea2db8711d2f074a14b0fa41ddcd8992`
+- `libs/three.js-master/build/three.module.js`: `d513a6de314b2c32d0a11a209bc1ec06b528ae95c0f841a1c1761aa9248c814a`
+- `libs/three.js-master/build/three.module.min.js`: `7118161511990dbfa895dcdb0f70bda9899d4238021aa0202fcc462ae6344554`
 
-The retained 50,233,392 bytes CPU + matching GPU capacity persist until `dispose()`. Disposal clears `_precomputedWireframe` before DEM disposal (so `onGeometryDispose` runs standard cleanup), then nulls `_wireEdgeAttr` and `_wireEdgeArray`.
+
+All 712 engine files verified: 4 exact byte matches + 708 CRLF-only differences; no functional deviations.
+
+**Migration performance comparison** (Astra, Chrome 153, ANGLE/RTX 5080 Laptop GPU D3D11, 1280×720 DPR 1; matched 6-second windows, 20 km/s north from 42.9°N 9.6°E, viewScale 30). Accepted patched BEFORE → stock r176 + companion AFTER; comparable, not claimed faster:
+
+| Metric | N=1024 BEFORE | N=1024 AFTER | N=1536 BEFORE | N=1536 AFTER |
+|--------|--------------|-------------|--------------|-------------|
+| Submit p95/p99/max (ms) | 0.2/2.9/3.4 | 0.2/2.8/3.5 | 0.2/6.8/7.4 | 0.2/6.7/7.5 |
+| Frame interval p95/p99/max (ms) | 9.1/19.2/23.0 | 9.0/18.3/21.8 | 9.1/32.5/39.9 | 9.1/30.3/36.6 |
+| Topology updates | 14 | 14 | 19 | 19 |
+
+Zero `bufferData`/deletes during measurement in both phases; stable buffer IDs; edge `subData` count matches disk rebuild count. Evidence: `performance-comparison.json` in the wireframe migration audit directory.
+
+Switching to a filled mode (GEBCO/NASA) hides the companion and makes `planeMesh` visible; filled-mode disk rebuilds skip edge work. The backing array and attribute are retained. Re-entering wireframe: `_applySurfaceMode` calls `_computeWireEdges` from the current disk index into the existing array (catch-up), updates the companion's shared vertex attrs and `drawRange`, and makes it visible. Each `_buildDiskIndex` creates a new `BufferAttribute` (identity change); while the companion is visible, `_buildDiskIndex` calls `_computeWireEdges` after each rebuild.
+
+Edge cache capacity persists until resolution replacement or final `dispose()`. In `setResolution`, the old companion+owner retire as a pair: `oldCompanion.geometry.dispose()` runs with borrowed attrs still attached so its registered listener deletes shared GPU buffers; then `oldGeom.dispose()` finds them absent (safe no-op). The candidate companion is then adopted as the live companion. On rollback (GL error), the candidate companion is removed and disposed (with borrowed attrs, cleaning candidate GPU buffers), the old companion is restored visible, and `candidate.dispose()` cleans the never-rendered owner geometry. Final `dispose()` calls `_disposeWireCompanion(false)` (same pair-retirement pattern), then nulls `_wireEdgeAttr` and `_wireEdgeArray`.
+
+**Context restoration**: local GEBCO wireframe — companion survives context loss, GPU buffers are reuploaded, line count is correct; TileAtlas tile content is lost (pre-existing), producing flat terrain. Full atlas recovery was not verified. NASA bounded check (separate from context test): 4 allowed requests over 4 seconds, no fresh responses arrived.
+
+**Geometry counter**: 3 after the filled owner has rendered and the companion is created (DEM geometry + companion geometry + grid/sentinel); 2 after a wire-only resolution replacement where the owner geometry was never rendered and thus never registered by Three.js.
 
 ### Lifecycle
 
@@ -75,7 +105,7 @@ The retained 50,233,392 bytes CPU + matching GPU capacity persist until `dispose
 | Input | Action |
 |-------|--------|
 | Mouse drag | Yaw and pitch |
-| W / S (Z / S on AZERTY) | Increase / decrease forward speed (hold to ramp) |
+| W / S (Z / S on AZERTY) | Increase / decrease forward speed (hold to ramp); S from zero enters reverse |
 | Mouse wheel | Adjust forward speed |
 | Q / E (A / E on AZERTY) | Roll left / right |
 | A / D (Q / D on AZERTY) | Strafe left / right (while held) |
@@ -85,64 +115,175 @@ The retained 50,233,392 bytes CPU + matching GPU capacity persist until `dispose
 | Space | Stop all motion |
 | Escape | Pause / resume |
 | Home | Reset to starting pose |
+| Debug mode (HUD checkbox) | Free observer camera: left-drag orbit, right-drag pan, wheel/middle dolly |
 
 All keys use physical key codes (`event.code`), so they work on both QWERTY and AZERTY without system-level layout detection.
 
-Speed is maintained when W/S are released. Holding W/S ramps speed continuously (0.3s delay, quadratic 2–400 km/s² over 6s, analytic integral, frame-rate independent). Both keys held cancels ramp without stopping flight. Releasing A/D/Q/E/F/R/Arrow stops that axis immediately. Space stops all motion; held keys are ignored until released and re-pressed. Escape pauses the loop and clears held state on both pause and resume.
+Speed domain is [−1000, +1000] km/s. Positive = forward along heading, negative = reverse. Speed is maintained when W/S are released. S from zero enters −0.5 (reverse); W from negative increases toward positive. Holding W/S ramps speed continuously (0.3s delay, quadratic 2–400 km/s² over 6s, analytic integral, frame-rate independent). Both keys held cancels ramp without stopping flight. Releasing A/D/Q/E/F/R/Arrow stops that axis immediately. Space stops all motion; held keys are ignored until released and re-pressed. Escape pauses the loop and clears held state on both pause and resume. HUD displays sign for negative speeds (e.g. "−0.5").
+
+## Debug mode (2026-09-28)
+
+A HUD checkbox (id `debug-mode-toggle`, unchecked at startup and never persisted — `autocomplete="off"` plus an explicit reset defeat browser form restoration) swaps the rendering camera for a free observer driven by the **stock** `three/addons/controls/OrbitControls.js`, at default mouse mappings. It is an observation tool: nothing about how the scene is built changes.
+
+**Ownership.** The flight camera is never handed to the controls. `DebugObserver` owns a dedicated observer `PerspectiveCamera`; `TerrainScene._camera` stays the flight camera, so the frustum footprint and DEM level selection cannot follow the observer. `TerrainScene.setViewCamera()` / `viewCamera` separate the *render-time* camera (observer) from the *logical geographic reference* (flight camera) — the resolution-probe render uses the former, `_computeFootprint()` the latter.
+
+**Entry** (order is load-bearing): capture the flight return state → `input.clearTransientState()` → `input.setFlightSuspended(true)` → `nav.setInspecting(true)` → seed the observer → pick the orbit target → construct `OrbitControls`. Flight pointer listeners are detached before the addon's are attached, so only one system owns canvas pointer/wheel at any instant. The orbit target must be computed **before** construction: `OrbitControls`' constructor runs its own `update()` against the default `(0,0,0)` target, which `lookAt()`s the observer and would otherwise be the direction read.
+
+**While inspecting.** `FlightNavigation.setInspecting(true)` suspends travel and pose integration but keeps applying F/R zoom (`_applyZoomInput`, shared with normal flight), so geographic zoom stays usable as a diagnostic. `forwardSpeed`, `paused` and `_frozen` are untouched. `DesktopInput.setFlightSuspended(true)` detaches mouse/wheel/contextmenu entirely and gates the keyboard to zoom actions only; blur drops transient gesture state instead of calling `_interruptFlight()`, which would zero the stored speed. Terrain keeps streaming and publishing from the frozen geographic state — the observer never recentres the sheet.
+
+**Exit.** Controls disposed (`dispose()` → `disconnect()` restores the canvas `touch-action` it set) → `restoreReturnState()` puts back geo reference, heading, pitch/roll, camera pose and stored signed speed with `_speedHold = null` (no elapsed-time catch-up) → input ownership returned → transient state cleared again. **`viewScale` and exaggeration are deliberately not restored** — deliberate changes made while inspecting are retained. The terrain yaw pivot is re-derived from the restored heading by the next `terrain.update()`, before any render.
+
+Stock `OrbitControls` maintains `object.up` and re-aims with `lookAt()`, so flight roll is flattened in the observer; the original roll is in the snapshot and returns on exit. The addon is used unmodified.
+
+**Stored inspection viewpoint.** Re-checking resumes the viewpoint the last inspection ended on (`_lastView` = position, quaternion, orbit target), captured *before* the controls are torn down because the target lives on the controls. Meaningful because the world frame is stable: the flight camera never leaves `(0, cameraY, 0)` and the sheet stays centred on the origin — geographic travel moves the terrain, not the camera. Session-scoped; `resetView()` forgets it and re-seeds from the flight camera.
+
+### Flight-camera gizmo
+
+While inspecting, a stock `THREE.CameraHelper` draws the flight camera's frustum: exact fov, aspect, near and world pose, bound to a **proxy** camera so the helper can never write to the flight camera. Only the drawn depth is truncated — `gizmoRange` defaults to the baseline support radius, because at the real far distance the far rectangle is several times the sheet's size and the gizmo becomes unreadable. Colours: cyan = cone body and far rectangle (the dominant lines, drawn in `CameraHelper`'s `frustum` colour), pink = centre aim ray, orange = up/roll, dim blue = crosshairs. `depthTest: false`, `renderOrder 9997`.
+
+It lives in world space like the flight camera itself, so it holds a fixed world direction while the sheet rotates beneath it — making the rigid-parent-yaw architecture directly visible. It deliberately does **not** scale with the progressively growing terrain support; `TerrainScene.baseSupportRadius` (static, constant) feeds it and the orbit-target clamp, while `supportRadius` (instance) is the live value.
 
 ## Navigation model
 
-The camera is fixed at scene position (0, 2, 0). Terrain streams underneath the camera via a rigid-parent-yaw system: a `_yawPivot` THREE.Group at the world origin applies geographic heading as a Y-rotation, while the camera quaternion contains only pitch and roll (`Rx(pitch) * Rz(roll)`) with no world-Y heading component. This separation ensures the camera orientation is independent of heading — verified by the invariant `M[0][2] = 2*(qx*qz + qw*qy) = 0`. Geographic state (lat, lon, heading, viewScale) drives DEM tile loading and mesh positioning. Forward speed is geographic km/s, independent of zoom level or tile LOD.
+The camera is fixed at scene position (0, 2, 0). Terrain streams underneath the camera via a rigid-parent-yaw system: a `_yawPivot` THREE.Group at the world origin applies geographic heading as a Y-rotation, while the camera quaternion contains only pitch and roll (`Rx(pitch) * Rz(roll)`) with no world-Y heading component. This separation ensures the camera orientation is independent of heading — verified by the invariant `M[0][2] = 2*(qx*qz + qw*qy) = 0`. Geographic state (lat, lon, heading, viewScale) drives DEM tile loading and mesh positioning. Forward speed is signed geographic km/s ∈ [−1000, +1000]; negative reverses displacement along heading. Speed is independent of zoom level or tile LOD.
 
 ### Zoom / descent
 
-F and + zoom in (decrease viewScale); R and - zoom out. The zoom factor uses `ViewportManager.zoomFactor(direction, rate, dt)` — the same shared static method that the main PRISM viewport uses for its +/- keyboard zoom. The flight passes its own rate constant and frame-rate-independent dt.
+F and + zoom in (decrease viewScale); R and - zoom out. The zoom factor uses `ViewportManager.zoomFactor(direction, rate, dt)` — the same shared static method that the main PRISM viewport uses for its +/- keyboard zoom. The flight passes its own rate constant and frame-rate-independent dt. Geographic zoom is independent of vertical gain — Scale30's vertical presentation is preserved at all zoom levels, and horizontal zoom no longer proportionally magnifies relief. The existing topography/bathymetry exaggeration sliders are the sole authority for vertical gain.
 
 As viewScale decreases, the DEM mesh grows (continuous descent effect) and finer-resolution tiles load (higher zoom level). The DEM LOD selection uses `getMaxZoomForCoverage()` via `LayerSync.syncStandaloneDEM()` — the same code path as the main viewport's `_syncDEM()`.
 
 ### Camera frustum footprint
 
-The displayed geographic footprint is computed conservatively from the four far-plane frustum edges. Each edge is subdivided into 8 segments and sampled; additionally, the analytical horizon-crossing point on each edge (where the ray direction dy crosses zero) is computed and sampled just inside the horizon for the maximal finite ground hit. This captures near-horizon grazing rays that discrete corner/mid-edge sampling can miss. Ground distance is capped at the scene extent (SCENE_EXTENT = 16 units). A single `maxDist` scalar drives LOD selection — heading-independent because the terrain pivot can rotate to any heading, so the farthest scene-space hit can align with any geographic axis. Both longitude and latitude extents use cos(lat) metric correction.
+The displayed geographic footprint is computed conservatively from the four far-plane frustum edges. Each edge is subdivided into 8 segments and sampled; additionally, the analytical horizon-crossing point on each edge (where the ray direction dy crosses zero) is computed and sampled just inside the horizon for the maximal finite ground hit. This captures near-horizon grazing rays that discrete corner/mid-edge sampling can miss. Ground distance is capped at the scene extent (SCENE_EXTENT = 16 units). A single `maxDist` scalar drives LOD selection — heading-independent because the terrain pivot can rotate to any heading, so the farthest scene-space hit can align with any geographic axis. Both axes use the same uniform scale (no per-latitude cos correction — the fixed clip circle defines the visible boundary).
 
 ## Coordinate system
 
 - **Frame**: east (X) / up (Y) / south (Z) — matches the DEMTileRenderer's planar mesh after its -PI/2 rotation.
 - **Heading**: 0 = north, PI/2 = east, PI = south (radians, clockwise from above). Heading rotates the `_yawPivot` group around world Y; the camera itself has no Y-rotation.
-- **Scene horizontal metres per unit**: `viewScale * 111320 / SCENE_EXTENT` (away from the cosine floor). At default viewScale=30, this is ~208,725 m/unit. Near the poles (cos floor at 0.01), the E-W scale saturates.
-- **Vertical**: 1 mesh Y unit = 100 km (`METRES_PER_SCENE_UNIT = 100000`), further scaled by independent surface/depth exaggeration factors (default 4/4, range 0–500, 0.1 precision) and `startViewScale / viewScale`. Y=2 is a presentation anchor, not a physical altitude. The effective relief ratio depends on both horizontal metres per unit and vertical scaling.
-- **cos(lat) correction**: mesh scaleX includes `Math.max(cos(lat), 0.01)` so 1 scene unit represents the same metres in E-W and N-S. FlightNavigation uses the same floor in geographic translation.
+- **Scene angular mapping**: `viewScale / SCENE_EXTENT` degrees per scene unit on both axes (uniform). At default viewScale=30, SCENE_EXTENT=16: 1.875°/unit. North-south metre equivalent: `viewScale * 111320 / SCENE_EXTENT` ≈ 208,725 m/unit. East-west geographic distances are latitude-dependent (physical km per degree shrinks with cos(lat)), but the visible circle does not use a latitude-dependent metric. The cos(lat) floor (0.01) applies only to navigation km→degree conversion.
+- **Vertical**: 1 mesh Y unit = 100 km (`METRES_PER_SCENE_UNIT = 100000`), further scaled by independent surface/depth exaggeration factors (default 4/4, range 0–500, 0.1 precision). Mesh scale.z is fixed at 1.0 — geographic zoom (F/R keys) does not affect vertical gain. Y=2 is a presentation anchor, not a physical altitude.
+- **Circular viewport support**: mesh scaleX = scaleZ (uniform, no cos(lat) correction). A circular clip in world XZ (fragment `discard` on `vWorldPosition`) defines the visible boundary at all latitudes, replacing the former per-latitude mesh scaling. The backing grid covers `reprDiameter * COVERAGE_MARGIN` degrees in both axes. FlightNavigation uses a cos(lat) floor (0.01) only for geographic km→degree translation, not for mesh scaling. The radius is no longer fixed — see below.
+
+### Progressive horizontal support (2026-09-28)
+
+The support radius grows with geographic zoom so the terrain boundary recedes instead of holding a constant apparent size:
+
+```
+m(S) = clamp((S_ref / S)^alpha, m_min, m_max)
+R(S) = FIXED_SUPPORT_RADIUS * m(S)
+```
+
+| constant | value | source |
+|---|---|---|
+| `S_ref` | 30° | `main.js START_SCALE`, passed as `supportRefViewScale` — a fixed constant, never a runtime capture |
+| `FIXED_SUPPORT_RADIUS` | 35.162 (`48·cos 42.9°`) | existing baseline, the value at `m = 1` |
+| `SUPPORT_ALPHA` | 0.5 | provisional visual tuning, not an optimum |
+| `SUPPORT_M_MIN` / `MAX` | 1.0 / 4.0 | never below the established baseline; clamp engages at S = 1.88 |
+
+`R(S)` is **absolute in S** — never accumulated on key events — so it is monotonic, exactly reversible, continuous (no staircase), and re-entering Debug mode cannot reset or compound it. Invalid or non-positive S falls back to `m = 1` rather than producing NaN or collapsing the support.
+
+Applied **once**, to one value, feeding exactly two consumers: the world-space XZ clip radius (`setCircularClipping`, re-asserted every frame because a surface-mode swap changes which material is live) and `reprDiameter = 2R` for the backing demand. **`mesh.scale` is never touched**, which is what keeps this horizontal-only: vertical relief stays owned by the exaggeration uniforms, and the geographic mapping stays `viewScale / SCENE_EXTENT` degrees per scene unit regardless of R or DEM level — growth reveals more ground, it does not rescale the picture. The wireframe companion shares `dem.planeMaterial`, so it inherits the same clip uniform.
+
+The geometry-covers-clip invariant holds automatically because both sides derive from the same R: mesh half-extent ≥ clip radius at every S, tightest ratio 1.0124 (the `COVERAGE_MARGIN` headroom).
+
+**Cost.** The backing demand grows with R against a fixed mosaic, so each doubling of the radius costs one DEM level. Measured at `m_max = 4`: 2 levels at full growth (e.g. S = 1.1 requests z7 where the baseline requested z9). That trade is deliberate and visible in the HUD's `z` readout. Clipping is *not* the limit — even `m = 5.25` (R ≈ 185) fits `far = 200`; the DEM level cost is what bounds `m_max`.
+
+### Far-plane fitting (2026-09-28)
+
+The flight camera sits at the sheet centre, so a fixed `far` only ever had to cover the radius. The Debug observer can orbit outside it, where the far corner is `|P_xz| + radius` away — a fixed far then slices the terrain along a straight chord. The render loop fits the far plane of whichever camera is rendering:
+
+```
+far = max(FLIGHT_FAR, hypot(|P_xz| + supportRadius, max(|P_y − yMin|, |P_y − yMax|)) * 1.08)
+```
+
+`TerrainScene.getSupportBounds()` supplies the vertical envelope from `ELEV_ENVELOPE_M = 11000` × the live exaggerations — an upper bound, not a measurement, because displacement happens on the GPU and over-estimating is harmless while under-estimating clips terrain. `FLIGHT_FAR = 200` is a **floor**: the plane is only ever fitted upward, so normal flight keeps its established projection (verified unchanged across S ∈ [120, 0.5] and both exaggerations 0–500). Grows immediately, shrinks only at 70% slack so orbiting does not rebuild the projection matrix every frame.
+
+Depth precision is unaffected: resolvable depth goes as `z²·(far−near)/(2·far·near·2^bits)`, and with `far ≫ near` that factor collapses to ~`1/near` — 49.9950 at far 200 versus 49.9995 at far 2000. `near` governs precision here and is left at `FLIGHT_NEAR = 0.02`.
 
 ### Mesh resolution
 
-The HUD "Mesh resolution" select sets the backing vertex count per side: 256, 512, 1024 (default), 1536, 2048. Segments = N−1. The disk index clips the backing grid to the inscribed ellipse; geographic footprint, DEM tile detail, NASA imagery resolution, and render-target size are all unchanged by resolution.
+The HUD "Mesh resolution" select sets the backing vertex count per side: 256, 512, 1024 (default), 1536, 2048, 4096. Segments = N−1. The disk index clips the backing grid to the inscribed circle (uniform at all latitudes; see [DEM tile streaming](#dem-tile-streaming)); geographic footprint, DEM tile detail, NASA imagery resolution, and render-target size are all unchanged by resolution.
 
 `setResolution(n)` builds a complete candidate (BufferGeometry with bounded typed arrays matching PlaneGeometry positions/UV/winding, arithmetic disk index, wire cache if wireframe active) before mutating any live state. A GPU upload test render forces buffer allocation; on recoverable GL error or renderer exception the old geometry is restored (kept alive until the probe succeeds). True WebGL context loss is reported but not claimed as JS-recoverable. CPU allocation failure (try/catch around typed-array construction) also preserves old state. Performance sampling is invalidated before any allocation so no prior-resolution Potential FPS persists even on failed transitions.
 
 After successful commit: in-flight DEM renders are invalidated (`_renderVersion++`) and a fresh `renderTiles()` is explicitly scheduled at the new stride. `dem._planarSegments` is updated so `_snapMosaicOrigin` snaps to the new lattice. Committed atlas/offset/cold-LOD state is preserved until the new render completes. Surface mode is unchanged. `setResolution` is synchronous; rapid sequential calls commit in order, so the latest selection wins.
 
-N=2048 equatorial wire draw produces ~39.5M indices, exceeding Firefox's documented 30M draw cap ([bug 2024851 comment 7](https://bugzilla.mozilla.org/show_bug.cgi?id=2024851#c7)). `resolutionUnsupportedReason(n)` disables 2048 on Firefox for all surfaces via UA detection; every enabled N supports GEBCO, NASA, and Wireframe. All five N are available on Chrome.
+**Per-draw index cap.** Firefox validates each `drawElements` against `webgl.max-vert-ids-per-draw` (default 30,000,000) before it reaches the driver ([bug 2024851 comment 7](https://bugzilla.mozilla.org/show_bug.cgi?id=2024851#c7)). It is a browser robustness policy, not a GPU or VRAM limit — the N=2048 wireframe index buffer is only ~151 MB. The cap applies to any draw; only the wireframe companion is large enough to reach it, because `LineSegments` emits 3 edges × 2 endpoints per triangle — exactly twice the solid index count:
 
-Default active counts at 42.9°N (1024 default): 603,888 vertices, 1,204,230 triangles, 3,612,690 triangle indices, 7,225,380 wire indices; wire cache capacity 50.233 MB each CPU/GPU.
+| N | triangles | solid draw | wireframe draw |
+|---|---|---|---|
+| N | triangles | solid draw | wireframe draw | wire edge cache |
+|---|---|---|---|---|
+| 1024 | 1,643,954 | 4.93M | 9.86M | 48 MB |
+| 1536 | 3,701,242 | 11.10M | 22.21M | 108 MB |
+| 2048 | 6,581,986 | 19.75M | **39.49M** | 192 MB |
+| 4096 | 26,327,944 | 79.0M | 158.0M | **768 MB** |
 
-CPU typed-array allocations per resolution at 42.9°N. Values are decimal MB (bytes / 1,000,000). "no-wire" = positions + UV + normals + disk index. "with-wire" adds wire edge cache (48×(N−1)² bytes). GPU buffer storage mirrors CPU approximately; excludes atlas textures, driver overhead, and delayed GC temporaries.
+So on Firefox 2048 is refused **only for Wireframe**; GEBCO and NASA keep it. `resolutionUnsupportedReason(n, surfaceMode)` and `surfaceModeUnsupportedReason(mode, n)` are mirrors of one predicate, and both selects re-evaluate against the other control's live value, so the unsupported pairing cannot be entered from either direction. Counts come from the memoized `diskQuadCount()` the disk-index builder itself uses, so the guard cannot drift from the geometry. Detection is UA-based — the pref value is not readable from script, so a user who raised it is still treated as capped.
 
-| N | no-wire CPU (MB) | with-wire CPU (MB) |
+**Second ceiling: the wireframe edge cache** (2026-09-28). Unlike the vertex and index buffers it is allocated upfront at the worst case (`segs² × 12` Uint32) in one contiguous block, before any GPU work. `MAX_WIRE_CACHE_BYTES = 256 MB` admits every N through 2048 and refuses 4096 for Wireframe only — the solid mesh at 4096 is ~813 MB of GPU buffers, which is fine, but a 768 MB single CPU allocation on top of it is not worth risking. Both guards delegate to one `_exceededCeiling(n, mode)` returning `'draw' | 'wire' | null`.
+
+Resulting availability: **Chrome** — 4096 for GEBCO/NASA, wireframe max 2048. **Firefox** — 4096 refused in all modes (79.0M > 30M, which it genuinely cannot draw), wireframe max 1536.
+
+Note that 4096 issues its 79.0M-index solid mesh as a **single** draw call; the main viewport reaches 4096² by tiling into sub-planes (`MAX_SEGMENTS_PER_TILE = 1024`, hence its ~23 draw calls), which this spin-off's single-mesh disk-index and wireframe-companion design does not do.
+
+### Mosaic resolution (2026-09-28)
+
+A HUD "Mosaic resolution" select sets the DEM mosaic size in texels per side: 2048, 4096, **8192 (default)**, 16384. It is a **construction-time** setting, applied by reloading with `?mosaic=N` — a runtime change would take `_updateSnapshotResolution`'s fast path (segment count unchanged), which skips `_createPlaneGeometry()` and would leave `_geoPhysSize` stale against a mesh still built at the previous extent. Reloading also makes A/B comparison honest: identical start view, one variable changing. Options above the GPU's `MAX_TEXTURE_SIZE` (queried live) are disabled and labelled, never silently downgraded.
+
+The flight displays far more geography per view than the main viewport — ~132° of longitude at the startup scale against ~22° there — so at the shared 2048 default it resolved ~11 px/° (≈9.8 km/texel) where the main app reaches ~186 px/° (≈0.6 km/texel). Precision at a fixed texture budget is inversely proportional to displayed extent:
+
+| viewScale | sheet spans | 2048 | 4096 | 8192 | 16384 |
+|---|---|---|---|---|---|
+| 30 (startup) | 132° | z4 · 11 px/° | z5 · 23 | z6 · 46 | z7 · 91 |
+| 4.4 | 50° | z5 · 23 | z6 · 46 | z7 · 91 | z8 · 182 |
+| 1.1 | 19° | z7 · 91 | **z8 · 182** | z9 · 364 | z9 · 364 |
+
+At comparable extent (19° vs the main app's 22°), mosaic 4096 gives 182 px/° = 0.61 km/texel against the main app's 186 px/° = 0.60 — effectively identical. The residual gap at wide zoom is extent, not settings: showing 132° at GEBCO native would need a ~31,600 px mosaic. The dataset caps at `maxZoom = 9`, and z9 (131,072 px world width) already supersamples the 86,400 px source, so native sits between z8 and z9.
+
+`TerrainScene` passes the size as **both** `planeSize` and the new `snapshotSize` option, so `_computeOptimalSnapshotSize()` agrees with the constructed size and `_updateSnapshotResolution()` never fires. Costs per option: 64 / 256 / 1024 / 4096 tiles per view and 17 / 67 / 268 / 1074 MB of Float32 snapshot buffer.
+
+### Per-fragment DEM sampling (2026-09-28)
+
+`dem.setSamplingMode(1)` at init. The default (0 = per-vertex) reads elevation once per vertex and interpolates across the triangle, so the visible colour resolution was capped by the **mesh**, not the data: at N=1024 across a 2048 px mosaic only every 2nd texel was ever read. Per-fragment makes the shader read `displacementMap` per pixel, using the full mosaic already in memory at no extra streaming cost.
+
+It sharpens the elevation colour ramp and the gradient term. It does **not** sharpen the Blinn-Phong hillshade — lighting uses `vNormal`, still a per-vertex varying — and displacement remains mesh-limited, being a vertex-shader operation. The main viewport can afford per-vertex Gouraud because its mesh (4096²) roughly matches its texel density; this spin-off's cannot. Cost is 5 texture fetches per fragment instead of interpolation.
+
+**Tessellation is uniform.** A radially graded (centre-dense) variant was implemented and reverted on 2026-09-28. The law was `r'' = r * t^(exponent-1)` on the centred normalised coordinate (`t = r / rimRadius`), warping position and UV together so the displaced surface stayed geometrically identical and only sampling density changed; default exponent 2.0, baked into the vertex buffers, no shader change.
+
+It worked as designed and was still reverted, because of a conflict with `_latticeAlignedPan`: that mechanism suppresses relief alternation by phase-locking the vertex sampling grid to a **single uniform stride**, and graded spacing has no single stride. Local spacing matches the uniform stride only where `f''(t) = 1` (t = 0.5 at exponent 2), so the grid drifts against the DEM everywhere else as the view pans — visible as topography/bathymetry perturbation while flying. Any future centre-dense attempt needs to preserve the phase lock, e.g. concentric rings whose strides are integer multiples of the base so one snap locks every ring at once (clipmap-style), rather than a smooth warp.
+
+Default active counts (1024 default, fixed circle at all latitudes): 1,048,576 backing vertices, 1,643,956 active triangles, area ratio π/4. _Historical (latitude-shaped era, 42.9°N): 603,888 vertices, 1,204,230 triangles, 3,612,690 triangle indices, 7,225,380 wire indices; wire cache capacity 50.233 MB each CPU/GPU._
+
+Current measured CPU typed-array allocations (fixed circle):
+
+| N | no-wire CPU (bytes) | with-wire CPU (bytes) |
+|---|--------------------|-----------------------|
+| 1024 | 53,281,880 | 103,515,272 |
+| 1536 | 119,912,376 | 233,011,176 |
+
+N=1024 no-wire breakdown: positions 12,582,912 + normals 12,582,912 + UV 8,388,608 + index 19,727,448 = 53,281,880. With-wire adds 50,233,392 (wire edge cache).
+
+_Historical (latitude-shaped era, 42.9°N) — CPU typed-array allocations in decimal MB (bytes / 1,000,000). "no-wire" = positions + UV + normals + disk index. "with-wire" adds wire edge cache (48×(N−1)² bytes). GPU buffer accounting: vertex = `32 × N × N` bytes (3 shared attrs), edge = `48 × (N−1)²` bytes (companion-owned); triangle index GPU buffer exists only when the filled mesh has drawn. Excludes atlas textures, driver overhead, and delayed GC temporaries._
+
+| _N_ | _no-wire CPU (MB)_ | _with-wire CPU (MB)_ |
 |---|------------------|--------------------|
-| 256 | 2.995 | 6.116 |
-| 512 | 11.994 | 24.528 |
-| 1024 | 48.005 | 98.239 |
-| 1536 | 108.034 | 221.132 |
-| 2048 | 192.076 | 393.207 |
+| _256_ | _2.995_ | _6.116_ |
+| _512_ | _11.994_ | _24.528_ |
+| _1024_ | _48.005_ | _98.239_ |
+| _1536_ | _108.034_ | _221.132_ |
+| _2048_ | _192.076_ | _393.207_ |
 
-At equator (cos(lat)=1, maximum disk fill): largest single N=2048 with wire is 414.332 MB CPU.
+_Historical: At equator (cos(lat)=1, maximum disk fill): largest single N=2048 with wire was 414.332 MB CPU; other latitudes were smaller._
 
-Neighbor 1536→2048 transition with wire: ~614.339 MB CPU plus ~614.339 MB estimated GPU buffer storage (old + new geometry alive simultaneously during GPU probe). At equator: ~647.343 MB each. Delayed GC of the old geometry after commit means transient peak may exceed this; no high-water retention after switching down — each N builds exact-capacity typed arrays and the old geometry is disposed immediately after commit. The retained `_originalIndex` copy (~25 MB at 1024) was eliminated by the arithmetic disk index; old geometry is spliced from `_disposables` and the new geometry tracked in its place.
+_Historical: Neighbor 1536→2048 transition with wire: ~614.339 MB total CPU (old + new alive simultaneously during GPU probe). Equator peak: ~647.343 MB total CPU._ GPU buffers = shared vertex `32 × N × N` + edge `48 × (N−1)²` per grid, summed old + new during probe, plus uploaded triangle indices. Excludes atlas textures, driver overhead, and delayed GC temporaries; not a device VRAM measurement. Delayed GC of the old geometry after commit means transient peak may exceed this; no high-water retention after switching down — each N builds exact-capacity typed arrays and the old geometry is disposed immediately after commit. The retained `_originalIndex` copy (~25 MB at 1024) was eliminated by the arithmetic disk index; old geometry is spliced from `_disposables` and the new geometry tracked in its place.
 
-Verified: Chrome 153.0.8010.53, ANGLE/RTX 5080 Laptop GPU D3D11, 1280×720 DPR 1. 5.2-second moving route at 20 km/s, 42.9°N 5.9°E SE. N=1536: 11 topology updates, 11 edge sub-uploads, 0 edge bufferData, 1 GL buffer; CPU Submit p95/max 0.2/8.0 ms, CPU work 0.5/27.1 ms, GPU 1.265/5.034 ms, Potential median 1206 ideal-overlap estimate (no 120 cap). N=1024 return: 7/7/0/1 buffer; CPU Submit 0.2/3.2, work 0.4/14.8, GPU 0.643/2.216, Potential median 2418. Switch cost 186.6/77.5 ms (separate). No GL errors, no page errors, 2 geometries, 7 disposables throughout.
+Historical accepted patched measurement — Verified: Chrome 153.0.8010.53, ANGLE/RTX 5080 Laptop GPU D3D11, 1280×720 DPR 1. 5.2-second moving route at 20 km/s, 42.9°N 5.9°E SE. N=1536: 11 topology updates, 11 edge sub-uploads, 0 edge bufferData, 1 GL buffer; CPU Submit p95/max 0.2/8.0 ms, CPU work 0.5/27.1 ms, GPU 1.265/5.034 ms, Potential median 1206 ideal-overlap estimate (no 120 cap). N=1024 return: 7/7/0/1 buffer; CPU Submit 0.2/3.2, work 0.4/14.8, GPU 0.643/2.216, Potential median 2418. Switch cost 186.6/77.5 ms (separate). No GL errors, no page errors, 2 geometries, 7 disposables throughout.
 
 ### Speed
 
-Displayed speed is in km/s geographic ground speed, range [0, 1000]. Held W/S ramps speed via analytic integral of a quadratic rate curve (`SPEED_RAMP`: delay 0.3s, rateMin 2, rateMax 400 km/s², rampTime 6s). Both W+S held cancels ramp (derived from `_liveSpeedDir`). Ramp clears on release, stop, pause/resume, blur/hidden, Home, and dispose. Forward/strafe use heading-based geographic translation: `dLat = km * cos(heading) / 111.32`, `dLon = km * sin(heading) / (111.32 * cos(lat))`. W/S increments are fixed at 0.5 km/s; wheel notches at 0.25 km/s. At 1000 km/s with `maxDt=0.1`, per-frame displacement is at most 100 km (≈0.898° at the equator). The cos(lat) floor at 0.01 caps E-W displacement near the poles; latitude clamps at ±90; longitude wraps at ±180. No reverse speed (minimum 0). Default/recovery speed is 0 (stop, goHome, blur all reset to 0).
+Displayed speed is in km/s geographic ground speed, range [−1000, +1000]. Positive = forward along heading; negative = reverse (opposite geographic displacement along the same heading). Negative speed lets the pilot revisit a location already passed without turning; cached and asynchronous streaming state is not rewound. Held W/S ramps speed via analytic integral of a quadratic rate curve (`SPEED_RAMP`: delay 0.3s, rateMin 2, rateMax 400 km/s², rampTime 6s). S from zero enters −0.5; W from negative increases toward positive; both cross zero smoothly. Both W+S held cancels ramp (derived from `_liveSpeedDir`). Ramp clears on release, stop, pause/resume, blur/hidden, Home, and dispose. Forward/strafe use heading-based geographic translation: `dLat = km * cos(heading) / 111.32`, `dLon = km * sin(heading) / (111.32 * cos(lat))` — the `km = speed * dt` term is signed, so negative speed reverses displacement without heading or camera changes. W/S tap increments are ±0.5 km/s; wheel notches ±0.25 km/s. At ±1000 km/s with `maxDt=0.1`, per-frame displacement is at most 100 km (≈0.898° at the equator). The cos(lat) floor at 0.01 caps E-W displacement near the poles; raw `geoLat`/`geoLon` are continuous (no clamping); HUD and source addressing use `canonLat` (180° period) and `canonLon` (360° period). Speed clamps at ±1000 (taps, wheel, and held ramp all respect the signed bounds). Default/recovery speed is 0 (stop, goHome, blur all reset to 0). HUD displays sign for negative speeds (e.g. "−0.5").
 
 ## Architecture
 
@@ -155,7 +296,8 @@ Displayed speed is in km/s geographic ground speed, range [0, 1000]. Held W/S ra
 | `src/spinoffs/bathymetric-flight/main.js` | Bootstrap: scene, terrain, nav, input, render loop |
 | `src/spinoffs/bathymetric-flight/TerrainScene.js` | DEM/WMS setup, frustum footprint, mesh scale |
 | `src/spinoffs/bathymetric-flight/FlightNavigation.js` | Geographic state: speed, heading, viewScale, zoom |
-| `src/spinoffs/bathymetric-flight/DesktopInput.js` | Keyboard + mouse binding to FlightNavigation |
+| `src/spinoffs/bathymetric-flight/DesktopInput.js` | Keyboard + mouse binding to FlightNavigation; Debug-mode input suspension |
+| `src/spinoffs/bathymetric-flight/DebugObserver.js` | Debug mode: observer camera, stock OrbitControls lifecycle, flight-camera gizmo |
 | `tests/unit/bathymetric-flight-speed-hold.spec.mjs` | Held-speed ramp: tap values, ramp integral, Hz equivalence, lifecycle, input isolation (20 cases) |
 | `tests/unit/bathymetric-flight-exaggeration.spec.mjs` | Exaggeration API: validation, clamping, precision, independence, disposed guard, callback; shared DEM split-uniform sync (13 cases) |
 | `tests/unit/wms-overlay-streaming.spec.mjs` | WMS tile scheduling, cache, recovery, compositor, registration, seam unit tests (26 cases) |
@@ -172,13 +314,15 @@ The table below records all shared-module changes across the full bathymetric st
 | `src/app/LayerSync.js` | Added `syncStandaloneDEM()` — shares `_scheduleRender`, `_demCoverage`, and throttle with main `_syncDEM()`. Fixed throttle key mismatch: `_gebcoLastRender`/`_vggLastRender` match `onResetDEMThrottle`. |
 | `src/rendering/renderers/DEMTileRenderer.js` | Fixed `centerOnLatLon` row clamping (was modulo, wrapped +/-90 to opposite pole). In-flight fetch dedup (`_inFlightFetches` Map) — renderer-wide budget across all render/prefetch batches. Tiles cached individually on successful fetch completion (not deferred to batch end). `_schedulePrefetch` respects `_inFlightFetches.size`. Owned `_lifetimeAbort` controller cancels physical HTTP fetch() requests on disposal independently of per-view aborts. Disposal sets `_disposed=true`, aborts both controllers, guards prefetch callbacks. `_renderedOffset = alignPixels - mosaicOrigin` identity in both commit paths. Opt-in `_latticeAlignedPan`: `_snapMosaicOrigin` quantizes to vertex stride instead of integer; tile range derived from snapped origin with UV=1 endpoint coverage; default off preserves original range for all other callers. |
 | `src/rendering/TileAtlas.js` | `initGL()`: `dataReady` stays false permanently. `setFilter()`: direct GL `texParameteri` (no Three.js re-upload). |
+| `src/rendering/renderers/DEMTileRenderer.js` _(2026-09-28)_ | **Atlas indirection map moved from `uniform int[256]` arrays to an RGBA32F lookup texture** (`_tileMapTex`), removing the 256-visible-tile cap; both `> 256` gates now test `_tileAtlas.maxLayers`; both shader stages use `texelFetch(tileMap, ivec2(gx, gy), 0)`. Assembly reuse in `publishCachedCPUView` keyed on zoom/tile-range/size/wrap + `_tileEpoch` + buffer identity; `_tileEpoch` bumped at all four `tileCache.set` sites; `_renderTilesInternal` invalidates the key. Additive opt-in `snapshotSize` option honoured by `_computeOptimalSnapshotSize()` in auto mode (`_pinnedSnapshotSize`, null for every existing caller). |
+| `src/app/LayerSync.js` _(2026-09-28)_ | Cadence gate on pan-driven CPU snapshot publication in `syncStandaloneDEM` (`CPU_PUBLISH_MIN_INTERVAL_MS = 100`); zoom changes exempt and commit immediately. Flight-only path — `_syncDEM` is untouched. |
 | `src/rendering/renderers/WMSOverlayRenderer.js` | `_clipBBox` handles dateline crossings by returning both halves via `_parts` array. `_tilesForClip` enumerates tiles for all parts with deduplication. Composite placement wraps tile coordinates into a contiguous unwrapped view frame. `_fetchMissingTiles` uses a shared owned work queue (`_fetchQueue`) with renderer-wide `TILE_CONCURRENCY` budget. `setStyle()`/`setTime()` abort active fetches to prevent stale responses entering new cache. NASA stabilization (2026-09-23): single pump scheduling (`_pumpQueue`/`_runTileLoad`), visible-first centre-near priority (`_tilePriorityScore`), demand-scoped A-B-A requeue, regional recovery timer (`_scheduleRecovery`), bounded cache-scan descendant fallback (`_findCachedDescendants`), idempotent `_loadImage` cleanup (no recursive onerror), `continuousTravel` opt-in throttled scheduling. |
 
 ### DEM tile streaming
 
 - **Tile atlas**: up to 2048-layer `TEXTURE_2D_ARRAY` (capped by hardware `MAX_ARRAY_TEXTURE_LAYERS`), 256x256 R32F per layer. LRU eviction. Nominal 512 MiB at full 2048-layer capacity (256x256x4 bytes x 2048); this is nominal GPU allocation, not measured physical VRAM usage.
 - **Height storage**: DEM init allocates `snapshotRawData` = Float32Array(2048x2048) = 16 MiB for CPU-side assembly. Atlas mode samples 256x256 Float32 source tiles directly via `tileToLayer` indirection; the assembled CPU texture is not the atlas sampling path.
-- **Mesh**: Default 1024×1024 backing vertices, 1023×1023 subdivisions; selectable via HUD (see [Mesh resolution](#mesh-resolution)). Active index uses an arithmetic disk: the largest inscribed circle in scene space maps to an ellipse in grid space with semi-axes semiNX=0.5, semiNY=0.5*cos(lat). Test: `nx² + (ny/cosLat)² ≤ 0.25`. The disk rebuilds when `|cosLat - _diskCosLat| > 1/segments`. At lat 42.9 (default 1024): 603,888 active vertices, 1,204,230 triangles, 3,612,690 index entries; area ratio = π*cosLat/4. Buffer allocations at default (trial-visible.json): positions 12,582,912 bytes, UV 8,388,608 bytes, active index 14,450,760 bytes, normal array 12,582,912 bytes, snapshotRawData 16,777,216 bytes. Scene geometry at lat 42.9: scale 30/z4 — disk R=35.162 scene units, half-reach 90° lon / 65.929° lat (finite data clips at poles), cell spacing X=0.0687, Z=0.0938; scale 6/z7 — disk R=21.976, half-reach 11.25° lon / 8.241° lat, cell spacing X=0.0430, Z=0.0587.
+- **Mesh**: Default 1024×1024 backing vertices, 1023×1023 subdivisions; selectable via HUD (see [Mesh resolution](#mesh-resolution)). Active index uses a fixed arithmetic disk: inscribed circle in grid space, test `nx² + nz² ≤ 0.25` (uniform at all latitudes, no per-latitude rebuild). Default 1024: 1,048,576 backing vertices, 1,643,956 active triangles; area ratio = π/4. Fragment shader enforces circular clip via `FIXED_SUPPORT_RADIUS ≈ 35.162`. _Historical (latitude-shaped era): grid-space ellipse `nx² + (ny/cosLat)² ≤ 0.25` with rebuild when `|cosLat - _diskCosLat| > 1/segments`; at 42.9°N: 603,888 active vertices, 1,204,230 triangles; area ratio = π*cosLat/4._ Buffer allocations at default (trial-visible.json): positions 12,582,912 bytes, UV 8,388,608 bytes, active index 19,727,448 bytes, normal array 12,582,912 bytes, snapshotRawData 16,777,216 bytes. Scene geometry (fixed circle, uniform degrees): scale 30/z4 — disk R=35.162 scene units, cell spacing ≈0.069° per axis at N=1024. _Historical (latitude-shaped, 42.9°N): half-reach 90° lon / 65.929° lat, spacing X=0.0687/Z=0.0938 (non-uniform due to cos(lat) mesh scale)._
 - **Tile source**: raw Float32 `.bin` at zoom 0-9 (RAW_TILE_MAX_ZOOM=9), fetched directly without worker pool via `_fetchTilesRaw` (concurrency 6). Owned `_lifetimeAbort` controller cancels physical HTTP fetch() requests on disposal independently of per-view aborts. Higher zooms use LZ4 worker decompression.
 - **Prefetch**: border tiles (5-tile omnidirectional ring) + parent tiles (z-1 parents, z-2 grandparents, and 3x3 centre area expanded to 6x6 children at z+1). Scheduled via `requestIdleCallback`. Guarded by both `workerPool.getPendingCount()` and `_inFlightFetches.size`. Checks `_disposed` before and after idle delay. Uses frozen `renderZoom` (not live `this.zoom`) to prevent zoom/coordinate mismatches after async tile fetching.
 - **In-flight dedup**: `_inFlightFetches` Map (URL -> Promise) shared across all concurrent render and prefetch batches. Each URL has at most one concurrent physical HTTP request; additional callers share the existing Promise. Results cached in `tileCache` immediately on successful completion. After cache entry, subsequent access is a cache hit with no network request. The validated return route (prior delivery) produced zero additional DEM requests, all served from LRU cache.
@@ -251,7 +395,7 @@ Independent browser checks (Astra, Chrome 153.0.8010.52, ANGLE/NVIDIA GeForce RT
 
 - **Route**: 42.9N from ~5.9E to ~13.5E, beyond old 11.975E boundary. Six z8 centre tiles (132/97 through 137/97). Camera [0,2,0], geometry UUID unchanged. ~3910 RAF intervals, median 8.3 ms, p95 8.4 ms (sampled RAF timing on this machine, not a universal GPU benchmark).
 - **Streaming**: prefetched 8/137/97 entered atlas without refetch. Return leg zero additional DEM requests — all tiles served from LRU cache (cache hits 11284 to 21328). Outbound/return ~994 CPU buffers, ~361 atlas layers each; sampled JS heap ~345-348 MB (not physical VRAM). 1665 DEM + 386 WMS requests total; 0 simultaneous same-URL duplicates (concurrent in-flight dedup); peaks DEM 6, WMS 8.
-- **Alignment**: DEM centre max error ~1.15e-13 degrees. Overlay pan offset stays valid through z9-to-z8 ascent and z8-to-z9 descent (geographic centre comparison, no cross-zoom pixel mixing). Dateline NASA pixel samples at 179.4/-179.4 around centre 179.9 at 16.5S pass. Browser latitude-82 check retains location; navigation clamps at +/-90 (unit-tested). Polar terrain/coverage was not comprehensively tested.
+- **Alignment**: DEM centre max error ~1.15e-13 degrees. Overlay pan offset stays valid through z9-to-z8 ascent and z8-to-z9 descent (geographic centre comparison, no cross-zoom pixel mixing). Dateline NASA pixel samples at 179.4/-179.4 around centre 179.9 at 16.5S pass. Browser latitude-82 check retains location; navigation clamped at +/-90 at the time of this run. Polar terrain/coverage was not comprehensively tested. (Note: navigation was changed to continuous coordinates with canonical 180° Y wrap after this evidence was collected; this paragraph records the then-current clamped behavior.)
 - **Tiles**: local GEBCO level directories 0-9 exist; the real flight used raw `.bin` tiles through z9 (`RAW_TILE_MAX_ZOOM=9`). The retained LZ4/worker fallback was not exercised by this route.
 - **User acceptance**: Kaveh replied "Handling and scale feel right" (user-observed acceptance of handling and scale, not blanket technical or scientific acceptance).
 - **No flight page errors, WebGL errors, or startup atlas warnings.** Main cardinal/+/- and NASA recipe checks pass. Main logs retain CSS color input-format warnings (not corrected). Visible screenshots show temporary dark imagery gaps while NASA tiles arrive; bathymetric relief remains present. Distant finite grid edges may be visible.
@@ -332,7 +476,7 @@ Following Kaveh's visual feedback, the default flight page now uses the local GE
 **Imagery modes**:
 - Default (`/programs/bathymetric-flight/`): local GEBCO tiles with elevation-colour gradient. No WMS instance, no NASA/GIBS network requests.
 - Explicit (`/programs/bathymetric-flight/?imagery=nasa`): NASA Blue Marble WMS draped on DEM terrain. Same registration, disposal, and `refreshFromDEM` path as before.
-- Wireframe debug: same geometry with `material.wireframe=true` and 7-stop debug ramp (selected via HUD dropdown or `setSurfaceMode('wireframe')`).
+- Wireframe debug: same geometry rendered via LineSegments companion (native `gl.LINES`) with 7-stop debug ramp (selected via HUD dropdown or `setSurfaceMode('wireframe')`).
 
 **Browser test coverage**: `bathymetric-flight.spec.mjs` includes tests for both modes: default local mode verifies GEBCO gradient active (overlayOpacity=0, no WMS instance) and zero GIBS requests during load and motion; `?imagery=nasa` verifies WMS overlay creation and GIBS requests.
 
@@ -390,13 +534,18 @@ All execution by Astra. Production source frozen throughout testing.
 
 Evidence directory: `C:/Users/kv/AppData/Local/Temp/prism-nasa-stabilization-20260923`. Playwright 1.58.2; isolated Chrome 153.0.8010.52, ANGLE RTX 5080 Laptop GPU / D3D11, 1440x900, DPR 1; HTTP cache disabled.
 
+**Live NASA delivery** (real HTTP requests to NASA GIBS, subject to remote service latency):
 - **review-travel-aligned.json** (final aligned source, live regional route 46.858s): arrival → 20 km/s oblique travel → turn → moving zoom 6 to 0.5 → 8s stopped pending → return → pause/recovery. 204 request events, 201 HTTP 200 responses, 3 cancellations, 0 simultaneous duplicate URLs, 0 page/GL errors. Peak 6 concurrent request events during same-millisecond cancellation ordering; 4 logical loader slots. 81/81 exact visible tiles on return; 64/81 at close-zoom stop (coarser imagery). 18 return request events, none already decoded at return start. 2 geometries / 3 textures stable.
 - **review-ping-aligned-live.json** (23.970s): 152 request events, 145 observed HTTP 200, 4 aborted, 3 unrecorded at cutoff. Positive moving/stopped source-pixel mapping at scales 30/6. Max adjacent mapping jump below 8e-12 grid units. No page/GL errors.
+- **review-browser-arrival-verified.json** (first-delivery evidence): default scale 30 entry, local GEBCO zero NASA; NASA mode 4 decoded at 1.4s, 44 decoded at 6.6s; 49 request events, 0 page errors, coherent viewed screenshot. Initial black regions visible; later capture shows continuous imagery. Not a controlled speed benchmark against earlier service timing.
+
+**Synthetic / simulated** (Playwright-driven, NASA requests intercepted or absent, uniform fill tiles):
 - **review-ping-aligned-sim.json**: explicitly simulated; max adjacent jump below 9e-12.
 - **review-ping-seams.json**: zero deviant interior pixels (uniform #808080 tiles, fractional view origin).
 - **review-dateline-aligned.json**: simulated 179.4E → 179.663W, 191 events, 0 duplicates/errors; moving/zoom/stopped-arrival mapping error below 7e-15 UV. Intentional origin shift below half texel is compensated. Visible-key counter is not wrap-aware; its zero is not zero imagery.
-- **review-browser-arrival-verified.json** (first-delivery evidence): default scale 30 entry, local GEBCO zero NASA; NASA mode 4 decoded at 1.4s, 44 decoded at 6.6s; 49 request events, 0 page errors, coherent viewed screenshot. Initial black regions visible; later capture shows continuous imagery. Not a controlled speed benchmark against earlier service timing.
-- **astra-nasa-pixel-review.json**: compact review record covering aligned live/simulated runs, seam verification, and test results.
+
+**Summary record**:
+- **astra-nasa-pixel-review.json**: compact review record covering both live and simulated runs, seam verification, and test results.
 
 **Settings**: Astra gpt-6-astra/max confirmed by Kaveh's current UI indicator (not tool-introspected). Writer: Claude Code CLI 2.1.79, full claude-opus-4-6 verified via `/status`, max from runtime banner/status footer. Logical session c59f829c-08b9-42bb-88ca-7a2d1f44d6aa. One pinned writer, Astra reviews/checks; writer held after delivery, not exited.
 
@@ -449,6 +598,47 @@ node node_modules/@playwright/test/cli.js test `
 
 The external config (`review-playwright.config.mjs`) isolates these runs from the repo-global `playwright.config.mjs` (which defaults to 6 workers, `outputDir: './test-results'`, and CI webServer).
 
+## Stable DEM target zoom (2026-09-26)
+
+_Historical (latitude-shaped era):_ At latitude ±36.87°, `lodRange = 72 / cos(lat)` (the viewScale 30 reference case) crossed 90°, causing `getMaxZoomForCoverage` to select z4 (180° coverage) or z5 (90° coverage) depending on which side of the boundary the camera sat. The old selector re-evaluated each `syncStandaloneDEM` call; panning at constant viewScale across the boundary switched the zoom level, producing visible mesh scale jumps. With fixed circle at scale 30, the lodRange exceeds z5 coverage at all latitudes, so z4 is consistently selected; the z4/z5 oscillation is no longer possible.
+
+`syncStandaloneDEM` now treats `dem.zoom` as a stable target when a `viewScale` parameter is passed. Zoom is re-evaluated at initialization (first call) and when viewScale actually changes (R/F keys); `_targetLocked` stays true throughout. Pure panning preserves the current zoom. The 100ms cadence-gated dirty consumer commits partial atlas fills while stationary, publishing available tiles with parent LOD fallback via `_findParentInAtlas`. Parent fallback retains the current target's domain — z4 parent data do not expand a z5 target to 180°; usable children replace parent tiles while stationary. Missing-data retaining fallback shows parent tiles at coarser resolution — this is not target convergence; the target zoom is fixed until viewScale changes. The approved target domains are z4 (180°) and z5 (90°); at viewScale 30 and the default startup latitude (~42.9°N), the flight initializes at z4 (poleward of the boundary), but latitudes equatorward of ±36.87° legitimately initialize to finer z5 at the same viewScale. When viewScale changes, explicit detail and fallback replacement can change the visible surface. Shared atlas publication (`updateAtlasView`) gained a `useAtlas` guard, parent-fallback path, `tileAtlas` binding, `_renderedOffset` identity commit, and GL-not-ready dirty marking — these affect all callers. `_renderVersion` invalidation was modified: the version now bumps at `renderTiles()` entry before scheduling timers. The main viewport's existing `_syncDEM` selection policy is untouched.
+
+Regression suite: 18 tests in `tests/unit/dem-stable-target.spec.mjs` covering stable pan across the LOD boundary, viewScale re-evaluation, immediate target-domain publication with parent fallback, production `updateAtlasView` guards/binding/parent maps, dirty consumption cadence, stale version guard, GL-not-ready dirty marking, and disposal. Combined with 39 existing focused tests: 57 passed. At N=1536 the extra routes were Wireframe; GEBCO and Wireframe both at N=1024. Full evidence: `C:\Users\kv\AppData\Local\Temp\prism-stable-dem-target-20260926-3476ea91\REPORT.md`.
+
+## Atlas indirection map and CPU-path cost (2026-09-28)
+
+Raising the mosaic exposed a hard architectural cliff, diagnosed by instrumenting the live page.
+
+**Symptom.** At mosaic 8192, moving or streaming pinned the main thread at **98.5% blocked, 3 FPS**, releasing only once tiles settled. At 4096 the same effect was mild; at 2048 absent.
+
+**Cause chain.** The GPU atlas shader carried a fixed `uniform int tileLayerMap[256]` (plus `parentLayerMap`, `parentZoomDiff`), and `_renderTilesAtlas` fell back to CPU whenever `tilesX * tilesY > 256`. Visible tile counts are `mosaic/256 + 1` per side: 2048 → 81 (atlas), **4096 → 289**, **8192 → 1089** — so every mosaic ≥ 4096 fell permanently onto the CPU path. There, `syncStandaloneDEM` called `publishCachedCPUView()` **once per frame, ungated** (unlike the atlas dirty-consume branch beside it, already gated to 100 ms), and each call did a full `fill(NaN)` + per-tile re-copy + resample + full texture upload — O(mosaic²). Measured: `terrain.update` 281.6 ms/frame, 99.1% of wall time, with the 8192² texture re-uploaded every frame. Main PRISM is immune because `publishCachedCPUView` has exactly two callers, both inside `syncStandaloneDEM` — the flight's own path.
+
+**Fixes, in order of effect.**
+
+1. **Indirection map as a lookup texture** (`_tileMapTex`, RGBA32F, `r` = tile layer, `g` = parent layer, `b` = parent zoom diff). Dimensions track the visible grid exactly (`width = tilesX`), so the shader's `texelFetch(tileMap, ivec2(gx, gy), 0)` and the JS flat index `fi = gy * tilesX + gx` address the same texel — which let the scratch arrays and `_findParentInAtlas` stay unchanged, with packing only at commit. Both `> 256` gates now test `_tileAtlas.maxLayers` instead: the real, physical limit, since every visible tile needs its own atlas layer.
+2. **Assembly reuse** in `publishCachedCPUView`: the assembly depends only on zoom, tile range, buffer size, wrap mode and which tiles are cached — never on `renderOffset` — so panning within one tile range re-derived identical content. Keyed on all of those plus a `_tileEpoch` counter (bumped at all four `tileCache.set` sites) and a buffer-identity check; `_renderTilesInternal` clears the key since it overwrites the same buffer in place.
+3. **Cadence gate** on pan-driven CPU publishes in `syncStandaloneDEM` (`CPU_PUBLISH_MIN_INTERVAL_MS = 100`), zoom changes exempt so no frame renders at the wrong level.
+
+**Measured** (Chrome 5080, panning with tiles settled):
+
+| mosaic | before | after |
+|---|---|---|
+| 8192 | 5.8 FPS, 98% blocked, CPU path | **120 FPS, 0% blocked**, atlas path |
+| 4096 | 117 FPS, 1.2% blocked, CPU path | **120 FPS, 0% blocked**, atlas path |
+
+At 8192 the atlas path is now entered with 1056 visible tiles, a 33×32 map texture, `terrain.update` at 0.02 ms, and **zero** CPU publishes or CPU assemblies over a 10 s pan.
+
+Fixes 2 and 3 alone were measured and found insufficient — assembly reuse hit only 22% even over settled tiles (prefetch keeps bumping `_tileEpoch`), and each publish still cost ~207 ms because `_sampleToSnapshot` plus a 256 MB upload is irreducible. They are retained as the CPU-path floor; the texture map is what removed the cliff.
+
+**Remaining limit — a hardware ceiling.** Every visible tile needs its own atlas layer, and `GL_MAX_ARRAY_TEXTURE_LAYERS` is **2048** on this GPU (D3D11/ANGLE caps array slices there; `TileAtlas` already allocates the hardware maximum and reports "2048 layers (hw max 2048)"). Visible counts are `(⌊mosaic/256⌋ + 1)²`: 2048 → 81, 4096 → 289, 8192 → 1089 — all fit. **16384 → 4225 does not**, so it falls back to CPU assembly. Measured 2026-09-28 at 16384: `useAtlas: false`, 1.5 FPS, 99.7% blocked, `terrain.update` 307 ms, 1 GB snapshot buffer (allocation succeeds — no OOM halving). The mosaic select labels that option accordingly rather than disabling it, since it renders correctly, just slowly.
+
+Raising it further would need 2×2 tile packing (4 source tiles per 512×512 atlas layer → 4225/4 ≈ 1057 layers, which fits), touching `TileAtlas` layout and the shader's layer/quadrant UV maths. Not obviously worth it: against 8192, a 16384 mosaic is 2× sharper at wide and medium zoom but **identical at deep zoom**, where both saturate at the dataset's `maxZoom = 9` — for 4× the tiles, buffer and VRAM. The residual wide-zoom softness is an *extent* problem (132° of Earth in one flat raster), whose proper fix is per-tile LOD, not a larger flat mosaic.
+
+### Logging
+
+`main.js` calls `setLogLevel(LogLevel.NONE)` and `configureLogger({ keepHistory: false })` at startup. `Logger.js` auto-configures to `LogLevel.DEBUG` when the hostname is `localhost`, and the shared streaming modules are chatty on the hot path (`DEMTileRenderer` alone has ~49 call sites), each doing a styled `console.*` plus a history-ring push plus a timestamp. Module-level config, so it affects only this document — `prism-app.html` loads its own instance. `?log=<none|error|warn|info|debug|trace>` re-enables it; direct `console.error` calls are unaffected either way.
+
 ## Exaggeration Controls
 
 Two HUD slider+number pairs — **Topography exaggeration** (surface) and **Bathymetry exaggeration** (depth). Range 0–500, step 0.1, initial factors 4/4.
@@ -462,7 +652,7 @@ Two HUD slider+number pairs — **Topography exaggeration** (surface) and **Bath
 - Sets `_exagSamplingDirty` flag — coalesced once per frame before `perfMonitor.begin()`, avoids repeated sampling resets during slider drag
 - Fires `onExaggerationChange(surface, depth)` callback — used by HUD to sync programmatic updates (skips focused number fields to preserve draft typing)
 
-1× leaves source elevations unmultiplied before the existing metres-to-scene conversion (`1/METRES_PER_SCENE_UNIT`) and view-scale compensation (`startViewScale/viewScale`). 0 flattens only its corresponding domain (surface or depth independently).
+1× leaves source elevations unmultiplied before the existing metres-to-scene conversion (`1/METRES_PER_SCENE_UNIT`). 0 flattens only its corresponding domain (surface or depth independently). Geographic zoom (F/R keys) changes only horizontal extent; vertical gain is controlled exclusively by the exaggeration factors.
 
 Number inputs preserve draft typing: `input` event applies finite values live without rewriting the field; `change`/`blur` normalize display and restore last valid on blank/NaN. Controls disabled until boot completes; all listeners cleaned at teardown.
 
@@ -546,13 +736,20 @@ All defaults preserve main PRISM behavior.
 ## Bounded limitations
 
 - Desktop only. No WebXR, VR, or touch input.
-- Approximate flat metric projection with cos(lat) correction. Tested along Mediterranean east-west routes (approx 42-43N), dateline crossing at 16.5S, and latitude-82 location retention. Navigation clamps at +/-90 (unit-tested); polar terrain/coverage not comprehensively validated. Metric distortion increases near poles where cos(lat) floors at 0.01. Not a geodesic navigation system.
-- Latitude clamped at +/-90 (actual GEBCO dataset boundary). `centerOnLatLon` clamps row indices instead of wrapping. Outside GEBCO coverage, the atlas shader returns dataset mean elevation (not scientific terrain data).
-- Longitude wraps at +/-180. WMS `_clipBBox` returns both dateline halves via `_parts`; `_tilesForClip` enumerates and deduplicates tiles for both sides. Composite placement shifts cross-dateline tiles into the contiguous unwrapped view frame. Warm-branch dateline normalization wraps offset delta > mosaicSize/2 to nearest world copy.
+- Approximate flat metric projection; cos(lat) retained only for geographic navigation distance (km→degree translation), not for mesh scaling. Tested along Mediterranean east-west routes (approx 42-43N), dateline crossing at 16.5S, and latitude-82 location retention. Metric distortion increases near poles where cos(lat) floors at 0.01. Not a geodesic navigation system.
+- **Planar XY coordinate model** (flight mode, `_wrapLatitude = true`):
+  - **Raw continuous navigation**: `geoLat`/`geoLon` accumulate without clamping or wrapping. No pole rotation — this is a flat tablecloth with opposite-edge Y repeat, not a sphere.
+  - **Canonical source and HUD**: `canonLon` (360° period, [-180,180)) and `canonLat` (180° period, [-90,90]) provide the display and tile-addressing coordinates. The atlas shader, CPU assembly (`_copyTileYWrap`), `sampleAtMosaic`, and WMS compositor (`_clipWithLatWrap`, `_drawTileCopies`) all canonicalize per-pixel.
+  - **Phase-preserving rebase**: `mosaicOrigin` is rebased at `L = max(planeSize, mosaicSize)`, which is both stride-integral and a multiple of `dataHeight` at every zoom, so the sampling lattice phase is preserved across rebases. `_snapMosaicOrigin` quantizes to vertex stride when lattice-aligned pan is active.
+  - **Stable target + bounded prefetch**: `dem.zoom` is a stable target re-evaluated only on viewScale change (not pan). Prefetch uses canonical tile coordinates with deduplication; tile cache keys are always canonical (tyMin..tyMax). Usable target tiles supersede parents in the same target domain; no fade.
+  - **Atlas + CPU paths**: GPU path publishes `visibleTileCount.x × visibleTileCount.y` active slots with viewport-anchored `gy = mod(canonTY - anchorTileY, dataTilesY)`. CPU path uses row-level `_copyTileYWrap` with per-canonical-tile parent fallback. WMS overlay uses `overlayPanOffset` (both axes normalized) and `setMeshGeoBounds` (normalized to overlay frame).
+  - **Main app**: `_wrapLatitude` is opt-in (flight mode only); standard PRISM retains latitude clamped at ±90 (GEBCO dataset boundary). Outside GEBCO coverage, the atlas shader returns dataset mean elevation.
+  - **Deferred**: center-dense tessellation (a smooth radial warp was attempted and reverted on 2026-09-28 — see Mesh resolution; a phase-lock-preserving ring/clipmap scheme remains the open route); unrelated zoom and control redesign. _Support-resizing component of small-disk/viewScale resolved by fixed circle._ No new NASA HTTP delivery is claimed by this change.
+- **Longitude / canonical source X**: Flight raw `geoLon` is continuous (no wrapping); `canonLon` (360° period) addresses source tiles. Phase-preserving rebase uses `L = max(planeSize, mosaicSize)`. WMS `_clipBBox` returns both dateline halves via `_parts`; `_tilesForClip` deduplicates across halves; composite placement shifts cross-dateline tiles into the contiguous view frame. Main app (non-flight) wraps at ±180.
 - Planar DEM only; no spherical projection.
 - No collision detection, terrain clearance, or flight dynamics.
-- Default 1023 subdivisions per axis (1,048,576 backing vertices); selectable 256–2048 via HUD (see [Mesh resolution](#mesh-resolution)). Active circular disk reduces to ~604K vertices at lat 42.9 at default. Frame-rate is hardware-dependent.
-- Lattice-aligned pan (flight opt-in) quantizes `mosaicOrigin` to vertex stride `planeSize / (N−1)` (≈ 2.002 pixels at default 1024; varies with resolution). CPU-reconstructed interpolation trembling reduced from 162 m to route-dependent maxima: 0.0111 m (east), 0.0182 m (north), 0.0170 m (oblique), 0.0094 m (turning), 0.0270 m (heading 135°, production source). Snap residual (≤ half stride) is preserved as mesh displacement via `getOffsetDelta()`. Standard PRISM retains integer mosaicOrigin rounding (opt-in is default off).
-- Flight camera near clip is 0.02 (far 200). Surfaces within 0.02 scene units of the camera are clipped. This improves 24-bit depth buffer precision on distant steep terrain where the high vertical-to-horizontal scale ratio causes overlapping triangle projections. No collision detection or terrain clearance is implemented.
+- Default 1023 subdivisions per axis (1,048,576 backing vertices); selectable 256–4096 via HUD (see [Mesh resolution](#mesh-resolution)). Fixed circular disk: 1,643,956 active triangles at default N=1024 (π/4 ratio, uniform at all latitudes). _Historical: ~604K active vertices at lat 42.9 with latitude-shaped ellipse._ Frame-rate is hardware-dependent.
+- Lattice-aligned pan (flight opt-in) quantizes `mosaicOrigin` to vertex stride `planeSize / (N−1)` (varies with both mesh resolution and mosaic size; ≈ 2.002 px at N=1024 with a 2048 mosaic, ≈ 8.008 px at N=1024 with the 8192 default). CPU-reconstructed interpolation trembling reduced from 162 m to route-dependent maxima: 0.0111 m (east), 0.0182 m (north), 0.0170 m (oblique), 0.0094 m (turning), 0.0270 m (heading 135°, production source). Snap residual (≤ half stride) is preserved as mesh displacement via `getOffsetDelta()`. Standard PRISM retains integer mosaicOrigin rounding (opt-in is default off).
+- Flight camera near clip is 0.02; far is fitted upward from a floor of 200 to contain the displaced support (see Far-plane fitting). Surfaces within 0.02 scene units of the camera are clipped. This improves 24-bit depth buffer precision on distant steep terrain where the high vertical-to-horizontal scale ratio causes overlapping triangle projections. No collision detection or terrain clearance is implemented.
 - NASA imagery (`?imagery=nasa`): opt-in only. Missing valid coverage stays BLACK (user-chosen placeholder). Tile arrivals depend on remote NASA GIBS service latency; coarser cached imagery fills gaps during motion. After a stopped view, cooling tiles retry on bounded backoff (2s-30s exponential). 4 concurrent loader slots (`_runTileLoad`); no permanent tile blacklist. `continuousTravel` scheduling is flight-only; shared PRISM callers retain default-off timing. Live evidence shows 201 completed 200 responses out of 204 request events in 46.9s; close-zoom stopped views may retain coarser coverage while exact-level tiles arrive. Seam lines and presentation-width ping-pong confirmed resolved by user; broader service/performance acceptance subject to continued use.
 - In-flight fetch dedup (`_inFlightFetches` Map) prevents concurrent duplicate HTTP requests: while a tile URL is being fetched, any additional request for the same URL shares the existing Promise. After a tile response completes and enters the LRU cache, subsequent requests are served from cache without network access — the validated return route produced zero additional DEM requests with browser HTTP caching disabled (all served from PRISM LRU cache, hits 11284 to 21328). Separate first-time requests for the same URL (after the first fetch completes and if the tile is later evicted from cache) are legitimate cache misses, not dedup failures.

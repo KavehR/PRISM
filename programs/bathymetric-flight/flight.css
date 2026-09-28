@@ -83,17 +83,26 @@ html, body {
     border-color: #8cf;
 }
 
-#hud-resolution {
+#hud-resolution,
+#hud-mosaic {
     margin-top: 4px;
     pointer-events: auto;
     font-size: 11px;
     color: #9a9;
 }
 
-#hud-resolution label {
+#hud-resolution label,
+#hud-mosaic label {
     margin-right: 4px;
 }
 
+#mosaic-status {
+    margin-left: 6px;
+    color: #888;
+    font-size: 10px;
+}
+
+#mosaic-select,
 #resolution-select {
     background: rgba(20, 20, 40, 0.85);
     color: #ccc;
@@ -105,6 +114,8 @@ html, body {
     outline: none;
 }
 
+#mosaic-select:hover,
+#mosaic-select:focus,
 #resolution-select:hover,
 #resolution-select:focus {
     border-color: #8cf;
@@ -190,6 +201,42 @@ html, body {
     color: #9a9;
     font-size: 11px;
     margin-left: 1px;
+}
+
+/* ── Debug mode (inspection camera) ────────────────────────────────── */
+
+#hud-debug {
+    margin-top: 6px;
+    pointer-events: auto;
+    font-size: 11px;
+    color: #9a9;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+#hud-debug label {
+    cursor: pointer;
+    white-space: nowrap;
+    user-select: none;
+}
+
+#debug-mode-toggle {
+    flex-shrink: 0;
+    width: 14px;
+    height: 14px;
+    margin: 0;
+    accent-color: #4df;
+    cursor: pointer;
+}
+
+#debug-mode-toggle:hover + label,
+#debug-mode-toggle:focus-visible + label {
+    color: #8cf;
+}
+
+#debug-mode-toggle:checked + label {
+    color: #4df;
 }
 
 /* ── Status overlay (PAUSED etc.) ───────────────────────────────────── */

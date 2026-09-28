@@ -28,6 +28,14 @@
                 <option value="wireframe">Wireframe (Debug)</option>
             </select>
         </div>
+        <div id="hud-mosaic">
+            <label for="mosaic-select">Mosaic resolution</label>
+            <select id="mosaic-select"
+                    title="DEM mosaic size in texels per side. Drives streamed tile level and texture sharpness. Applied on reload — the page reloads to the same start view so settings can be compared directly.">
+            </select>
+            <span id="mosaic-status" role="status"></span>
+        </div>
+
         <div id="hud-resolution">
             <label for="resolution-select">Mesh resolution</label>
             <select id="resolution-select"
@@ -51,6 +59,14 @@
                        disabled><span class="exag-unit">&times;</span>
             </div>
         </div>
+
+        <!-- Inspection tool: free observer camera (stock OrbitControls).
+             autocomplete=off stops browser form-state restoration from
+             re-enabling inspection on a soft reload. -->
+        <div id="hud-debug">
+            <input type="checkbox" id="debug-mode-toggle" autocomplete="off">
+            <label for="debug-mode-toggle">Debug mode</label>
+        </div>
     </div>
 
     <div id="status-overlay" style="display:none;"></div>
@@ -73,6 +89,7 @@
             <tr><td>Space</td><td>Stop all motion</td></tr>
             <tr><td>Escape</td><td>Pause / Resume</td></tr>
             <tr><td>Home</td><td>Reset to start</td></tr>
+            <tr><td>Debug mode <small>(HUD)</small></td><td>Free observer: orbit / pan / dolly</td></tr>
         </table>
         <p class="note">
             Speed is maintained when W/S are released.
@@ -80,7 +97,15 @@
             Yaw rotates around world up — heading-based geographic movement.<br>
             Pitch and roll are visual only. Zoom changes tile level and scale.<br>
             Keyboard uses physical key positions (QWERTY and AZERTY).<br>
-            Topography / Bathymetry exaggeration: 0–500× (HUD sliders, default 4×).
+            Topography / Bathymetry exaggeration: 0–500× (HUD sliders, default 4×).<br>
+            Debug mode frees the camera for inspection: left-drag orbit, right-drag pan,
+            wheel or middle-button dolly. Flight is held while it is on; F/R zoom and the
+            exaggeration sliders stay live. Unchecking returns to the flight pose from
+            just before it was enabled and keeps zoom/exaggeration changes.
+            Re-checking resumes the inspection viewpoint you left, not the flight one.<br>
+            The cyan cone is the flight camera itself — apex at its position, opening at
+            its true 70&deg; FOV, pink line along its aim. It is drawn to the sheet radius,
+            not to the full far distance, so it stays readable.
         </p>
         <p class="note">
             Data: GEBCO 2024 — 15 arc-second global bathymetry.<br>

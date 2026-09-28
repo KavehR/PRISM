@@ -13,11 +13,28 @@
  * @license MIT
  */
 
+import { setLogLevel, configureLogger, LogLevel } from '../../utils/Logger.js';
 import { createScene } from '../../app/SceneFactory.js';
 import { PerformanceMonitor } from '../../ui/components/PerformanceMonitor.js';
 import { TerrainScene } from './TerrainScene.js';
 import { FlightNavigation } from './FlightNavigation.js';
 import { DesktopInput } from './DesktopInput.js';
+import { DebugObserver } from './DebugObserver.js';
+
+// ── Logging ──────────────────────────────────────────────────────────
+//
+// Logger auto-configures to DEBUG when the hostname is localhost, and the
+// shared streaming modules are chatty on the hot path (DEMTileRenderer
+// alone has ~49 call sites).  Every call does a styled console.* plus a
+// history-ring push plus a timestamp, which is real per-frame CPU.
+//
+// Silence it for this page.  Module-level config, so it affects only this
+// document — prism-app.html loads its own instance and is unaffected.
+// ?log=<none|error|warn|info|debug|trace> re-enables it for debugging.
+// Direct console.error() calls in this file are unaffected either way.
+const _logParam = new URLSearchParams(window.location.search).get('log');
+setLogLevel(_logParam ? _logParam : LogLevel.NONE);
+configureLogger({ keepHistory: false });
 
 // ── DOM references ───────────────────────────────────────────────────
 const speedEl    = document.getElementById('speed-value');
@@ -33,6 +50,7 @@ const topoSliderEl  = document.getElementById('topo-exag-slider');
 const topoNumberEl  = document.getElementById('topo-exag-number');
 const bathySliderEl = document.getElementById('bathy-exag-slider');
 const bathyNumberEl = document.getElementById('bathy-exag-number');
+const debugToggleEl = document.getElementById('debug-mode-toggle');
 
 // ── APP state (SceneFactory contract) ────────────────────────────────
 const APP = {
@@ -48,13 +66,19 @@ const APP = {
 
 // ── Scene setup ──────────────────────────────────────────────────────
 
+// Projection baseline.  FLIGHT_FAR is the floor for both cameras — the
+// far plane is fitted upward from here, never below, so normal flight
+// keeps exactly its established projection.
+const FLIGHT_NEAR = 0.02;
+const FLIGHT_FAR  = 200;
+
 const { onWindowResize, dispose: disposeScene } = createScene(APP, 'canvas-container', {
     background: 0x060612,
     fov: 70,
     // Larger near clip improves 24-bit depth precision on distant steep
     // relief; surfaces within 0.02 scene units of the camera are clipped.
-    near: 0.02,
-    far: 200,
+    near: FLIGHT_NEAR,
+    far: FLIGHT_FAR,
     cameraPosition: [0, 2, 0],
     skipOrbitControls: true,
     skipGrid: true,
@@ -93,10 +117,23 @@ const START_SCALE   = 30;                    // degrees longitude
 // ── Terrain ──────────────────────────────────────────────────────────
 
 const params = new URLSearchParams(window.location.search);
+
+// Mosaic resolution — construction-time only (see TerrainScene), so the
+// HUD control applies it by reloading with ?mosaic=N.  Reloading also
+// makes the comparison honest: the same start view every time, one
+// variable changing.
+const mosaicParam = parseInt(params.get('mosaic'), 10);
+const mosaicSize = TerrainScene.mosaicOptions.includes(mosaicParam)
+    ? mosaicParam
+    : TerrainScene.defaultMosaicSize;
+
 const terrain = new TerrainScene(APP.scene, APP.renderer, {
-    startViewScale: START_SCALE,
     camera: APP.camera,
     imagery: params.get('imagery'),   // ?imagery=nasa enables WMS overlay
+    mosaicSize,
+    // Fixed reference for the progressive horizontal support law — the
+    // canonical startup scale, never a scale captured at runtime.
+    supportRefViewScale: START_SCALE,
 });
 
 // ── Navigation (geographic streaming) ────────────────────────────────
@@ -140,6 +177,52 @@ const input = new DesktopInput(APP.renderer.domElement, nav, {
     },
 });
 
+// ── Debug mode (reversible inspection camera) ────────────────────────
+//
+// Observation tool only.  It adds a dedicated observer camera driven by
+// the stock three/addons OrbitControls; the flight camera, the geographic
+// reference and the terrain are untouched, and unchecking returns to the
+// flight pose captured at the moment it was checked.
+
+const debugObserver = new DebugObserver({
+    flightCamera: APP.camera,
+    domElement: APP.renderer.domElement,
+    nav,
+    input,
+    terrain,
+    scene: APP.scene,
+    // Fixed baseline, NOT the live support radius: the orbit-target clamp
+    // and the flight-camera gizmo must stay fixed references and must not
+    // scale with the progressively growing terrain support.
+    supportRadius: TerrainScene.baseSupportRadius,
+});
+
+// Always start unchecked — an enabled inspection mode is never persisted
+// across reloads (autocomplete=off plus this explicit reset defeat
+// browser form-state restoration on soft reload / bfcache).
+if (debugToggleEl) debugToggleEl.checked = false;
+
+const _onDebugToggle = debugToggleEl
+    ? () => debugObserver.setActive(debugToggleEl.checked)
+    : null;
+if (_onDebugToggle) debugToggleEl.addEventListener('change', _onDebugToggle);
+
+// Keep the checkbox truthful if the mode is changed programmatically
+// (e.g. from dispose).
+debugObserver.onChange = (active) => {
+    if (debugToggleEl && debugToggleEl.checked !== active) debugToggleEl.checked = active;
+};
+
+// DesktopInput ignores keys while an INPUT has focus, so leaving focus on
+// the checkbox after a mouse click would silently kill F/R zoom — exactly
+// the control that must stay usable while inspecting.  Drop focus on a
+// pointer-originated click only (detail === 0 is keyboard activation,
+// where the user's focus position must be left alone).
+const _onDebugClick = debugToggleEl
+    ? (e) => { if (e.detail > 0) debugToggleEl.blur(); }
+    : null;
+if (_onDebugClick) debugToggleEl.addEventListener('click', _onDebugClick);
+
 // ── HUD updates ──────────────────────────────────────────────────────
 
 let _lastZoom = -1;
@@ -155,9 +238,11 @@ function updateStatusOverlay(paused) {
 }
 
 function updateHUD(zoomInfo) {
-    // Position
+    // Position — use canonical coordinates for display
     if (posEl) {
-        const { lat, lon, heading } = nav.getState();
+        const { heading } = nav.getState();
+        const lat = nav.canonLat;
+        const lon = nav.canonLon;
         const latDir = lat >= 0 ? 'N' : 'S';
         const lonDir = lon >= 0 ? 'E' : 'W';
         const hdgDeg = ((heading * 180 / Math.PI) % 360 + 360) % 360;
@@ -175,21 +260,109 @@ function updateHUD(zoomInfo) {
     }
 }
 
+// ── Draw-cap availability ────────────────────────────────────────────
+//
+// The per-draw index cap is mode-dependent in practice: only the
+// wireframe companion is large enough to reach it.  Both selects are
+// therefore re-evaluated against the OTHER control's live value, so the
+// unsupported pairing (2048 + Wireframe on Firefox) can never be entered
+// from either direction and the reason is visible in whichever list the
+// user is looking at.
+
+function refreshDrawCapAvailability() {
+    if (resEl) {
+        for (const opt of resEl.options) {
+            const n = parseInt(opt.value, 10);
+            const reason = TerrainScene.resolutionUnsupportedReason(n, terrain.surfaceMode);
+            opt.disabled = !!reason;
+            opt.textContent = reason
+                ? `${n}×${n} vertices (${reason})`
+                : `${n}×${n} vertices`;
+        }
+    }
+    if (surfaceEl) {
+        for (const opt of surfaceEl.options) {
+            const reason = TerrainScene.surfaceModeUnsupportedReason(opt.value, terrain.resolution);
+            opt.disabled = !!reason;
+            const label = opt.dataset.label ?? (opt.dataset.label = opt.textContent);
+            opt.textContent = reason ? `${label} (${reason})` : label;
+        }
+    }
+}
+
 // ── Surface mode select ──────────────────────────────────────────────
 
 // Set initial select value from URL param before boot
 if (surfaceEl) surfaceEl.value = terrain.surfaceMode;
 
 const _onSurfaceChange = surfaceEl
-    ? () => terrain.setSurfaceMode(surfaceEl.value)
+    ? () => {
+        terrain.setSurfaceMode(surfaceEl.value);
+        // Refused pairing — put the select back on the live mode.
+        if (surfaceEl.value !== terrain.surfaceMode) surfaceEl.value = terrain.surfaceMode;
+    }
     : null;
 if (_onSurfaceChange) surfaceEl.addEventListener('change', _onSurfaceChange);
 
 // Programmatic mode changes sync the select (e.g. from tests)
 terrain.onSurfaceModeChange = (mode) => {
     if (surfaceEl && surfaceEl.value !== mode) surfaceEl.value = mode;
+    refreshDrawCapAvailability();
     if (perfMonitor.isVisible()) perfMonitor.resetSampling();
 };
+
+// ── Mosaic resolution select ─────────────────────────────────────────
+
+const mosaicEl       = document.getElementById('mosaic-select');
+const mosaicStatusEl = document.getElementById('mosaic-status');
+
+// Options above the GPU's MAX_TEXTURE_SIZE cannot be allocated — the DEM
+// renderer would clamp them and the mesh extent would disagree with the
+// mosaic, so they are disabled rather than silently downgraded.
+const _glLimits = (() => {
+    try {
+        const gl = APP.renderer.getContext();
+        return {
+            maxTexture: gl.getParameter(gl.MAX_TEXTURE_SIZE) || 4096,
+            maxArrayLayers: gl.getParameter(gl.MAX_ARRAY_TEXTURE_LAYERS) || 256,
+        };
+    } catch { return { maxTexture: 4096, maxArrayLayers: 256 }; }
+})();
+
+if (mosaicEl) {
+    for (const n of TerrainScene.mosaicOptions) {
+        const { tiles, visibleTiles, snapshotMB } = TerrainScene.mosaicCost(n);
+        const mb = snapshotMB >= 1024
+            ? `${(snapshotMB / 1024).toFixed(1)} GB`
+            : `${Math.round(snapshotMB)} MB`;
+        const opt = document.createElement('option');
+        opt.value = n;
+        opt.textContent = `${n}×${n} (${tiles} tiles, ${mb})`;
+        if (n > _glLimits.maxTexture) {
+            opt.disabled = true;
+            opt.textContent += ` — over GPU texture limit ${_glLimits.maxTexture}`;
+        } else if (visibleTiles > _glLimits.maxArrayLayers) {
+            // Not disabled — it renders correctly, just slowly.  Every
+            // visible tile needs its own atlas layer, and the GPU caps
+            // texture-array slices; above that the renderer falls back to
+            // CPU assembly, which is O(mosaic²) per commit while moving.
+            opt.textContent += ` — CPU fallback, ${visibleTiles} > ${_glLimits.maxArrayLayers} atlas layers`;
+        }
+        mosaicEl.appendChild(opt);
+    }
+    mosaicEl.value = terrain.mosaicSize;
+}
+
+// Construction-time setting: apply by reloading with the parameter set.
+const _onMosaicChange = mosaicEl ? () => {
+    const n = parseInt(mosaicEl.value, 10);
+    if (!TerrainScene.mosaicOptions.includes(n) || n === terrain.mosaicSize) return;
+    if (mosaicStatusEl) mosaicStatusEl.textContent = 'reloading…';
+    const url = new URL(window.location.href);
+    url.searchParams.set('mosaic', String(n));
+    window.location.assign(url.toString());
+} : null;
+if (_onMosaicChange) mosaicEl.addEventListener('change', _onMosaicChange);
 
 // ── Mesh resolution select ───────────────────────────────────────────
 
@@ -200,17 +373,14 @@ if (resEl) {
     for (const n of TerrainScene.resolutionOptions) {
         const opt = document.createElement('option');
         opt.value = n;
-        const reason = TerrainScene.resolutionUnsupportedReason(n);
-        if (reason) {
-            opt.disabled = true;
-            opt.textContent = `${n}\u00D7${n} vertices (${reason})`;
-        } else {
-            opt.textContent = `${n}\u00D7${n} vertices`;
-        }
+        opt.textContent = `${n}\u00D7${n} vertices`;
         resEl.appendChild(opt);
     }
     resEl.value = terrain.resolution;
 }
+
+// Initial availability pass, once both selects are populated.
+refreshDrawCapAvailability();
 
 const _onResChange = resEl ? () => {
     const n = parseInt(resEl.value, 10);
@@ -226,6 +396,7 @@ terrain.onSamplingInvalidate = () => perfMonitor.resetSampling();
 terrain.onResolutionChange = (n) => {
     if (resEl && parseInt(resEl.value, 10) !== n) resEl.value = n;
     if (resStatusEl) resStatusEl.textContent = '';
+    refreshDrawCapAvailability();
 };
 
 // ── Exaggeration controls ─────────────────────────────────────────────
@@ -334,6 +505,32 @@ perfMonitor.element.addEventListener('keydown', _perfKeyIsolate);
 perfMonitor.element.addEventListener('mousedown', _perfPanelFocus);
 if (perfBtn) perfBtn.addEventListener('keydown', _perfKeyIsolate);
 
+// ── Far-plane fitting ────────────────────────────────────────────────
+//
+// The support now grows with geographic zoom, and the Debug observer can
+// orbit far outside it — a fixed far plane slices the sheet along a
+// straight chord.  Fit the rendering camera's far to the whole displaced
+// support instead, so the terrain stays fully visible from both cameras.
+//
+// Depth precision is essentially untouched: resolvable depth at eye
+// distance z goes as z^2 * (far - near) / (2 * far * near * 2^bits), and
+// with far >> near the (far - near)/(far * near) factor is ~1/near — it
+// changes by <0.1% between far 200 and far 2000.  Near is what governs
+// precision here, and near is left at FLIGHT_NEAR.
+
+const FAR_MARGIN = 1.08;   // headroom over the exact bound
+
+function fitCameraFar(cam) {
+    const need = Math.max(FLIGHT_FAR, terrain.requiredFarFor(cam.position) * FAR_MARGIN);
+    // Grow at once — a late grow is a visible slice.  Shrink only when
+    // comfortably slack, so orbiting does not rebuild the projection
+    // matrix every frame or oscillate at a threshold.
+    if (need > cam.far || need < cam.far * 0.7) {
+        cam.far = need;
+        cam.updateProjectionMatrix();
+    }
+}
+
 // ── Animation loop (single owner) ────────────────────────────────────
 
 let prevTime = 0;
@@ -357,13 +554,22 @@ function animate(time) {
 
     const speedChanged = nav.update(dt);
     if (speedChanged) updateSpeedDisplay(nav.forwardSpeed);
+    // Terrain keeps streaming, publishing and updating from the logical
+    // geographic state — which the inspection hold keeps fixed — so the
+    // observer never recentres or re-levels the sheet.
     const zoomInfo = terrain.update(nav.geoLat, nav.geoLon, nav.viewScale, nav.heading);
     updateHUD(zoomInfo);
 
+    // Debug mode substitutes its own observer camera for rendering only.
+    debugObserver.update();
+    const viewCamera = debugObserver.camera ?? APP.camera;
+    // After the observer has been moved by its controls, before rendering.
+    fitCameraFar(viewCamera);
+
     if (_pv) { perfMonitor.beginRender(); perfMonitor.beginGpuTimer(); }
-    APP.renderer.render(APP.scene, APP.camera);
+    APP.renderer.render(APP.scene, viewCamera);
     if (_pv) { perfMonitor.endGpuTimer(); perfMonitor.endRender(); }
-    APP.labelRenderer.render(APP.scene, APP.camera);
+    APP.labelRenderer.render(APP.scene, viewCamera);
 
     if (_pv) perfMonitor.end();
 }
@@ -404,6 +610,12 @@ function dispose() {
     if (rafId) { cancelAnimationFrame(rafId); rafId = null; }
     if (_onSurfaceChange) surfaceEl.removeEventListener('change', _onSurfaceChange);
     if (_onResChange) { resEl.removeEventListener('change', _onResChange); resEl.disabled = true; }
+    if (_onMosaicChange) { mosaicEl.removeEventListener('change', _onMosaicChange); mosaicEl.disabled = true; }
+    // Release inspection ownership before the input/terrain it borrows.
+    if (_onDebugToggle) debugToggleEl.removeEventListener('change', _onDebugToggle);
+    if (_onDebugClick) debugToggleEl.removeEventListener('click', _onDebugClick);
+    debugObserver.dispose();
+    if (debugToggleEl) { debugToggleEl.checked = false; debugToggleEl.disabled = true; }
     for (const fn of _exagCleanup) fn();
     if (topoSliderEl)  topoSliderEl.disabled = true;
     if (topoNumberEl)  topoNumberEl.disabled = true;
@@ -424,4 +636,4 @@ function dispose() {
 window.addEventListener('beforeunload', dispose);
 
 // Expose for Playwright tests
-window._flightApp = { APP, terrain, nav, input, perfMonitor, dispose };
+window._flightApp = { APP, terrain, nav, input, perfMonitor, debugObserver, dispose };

@@ -95,6 +95,11 @@ export class FlightNavigation {
         this.paused  = false;
         this._frozen = false;
 
+        // Inspection hold (Debug mode).  Suspends automatic geographic
+        // travel and flight-pose integration without zeroing stored
+        // speeds or touching `paused` — see setInspecting().
+        this._inspecting = false;
+
         // Explicit camera pitch/roll angles — quaternion reconstructed
         // from these each frame, never accumulated.  No world-Y rotation
         // can enter the camera; heading lives on the terrain pivot only.
@@ -168,6 +173,90 @@ export class FlightNavigation {
 
     unfreeze() { this._frozen = false; }
 
+    // ── Inspection hold (Debug mode) ─────────────────────────────────
+
+    /**
+     * Enter or leave the inspection hold.  While held, update() performs
+     * no geographic travel and no flight-pose integration, but keeps
+     * applying F/R geographic zoom — that is a deliberate diagnostic
+     * control and its change is retained when the hold is released.
+     *
+     * `forwardSpeed`, `paused` and `_frozen` are deliberately untouched
+     * so the caller can restore them verbatim; only the transient speed
+     * ramp is dropped.
+     * @param {boolean} on
+     */
+    setInspecting(on) {
+        this._inspecting = !!on;
+        if (this._inspecting) this._speedHold = null;
+    }
+
+    /** True while the inspection hold is active. */
+    get inspecting() { return this._inspecting; }
+
+    /**
+     * Snapshot of everything Debug mode must put back on exit: the
+     * geographic reference, heading, camera pose and stored signed speed.
+     *
+     * `viewScale` is recorded for reference only — restoreReturnState()
+     * deliberately does not put it back, because geographic zoom made
+     * while inspecting is a deliberate change that must be retained.
+     * Terrain exaggeration is owned by TerrainScene and likewise kept.
+     * @returns {Object}
+     */
+    captureReturnState() {
+        this.camera.updateMatrixWorld();
+        return {
+            geoLat:       this.geoLat,
+            geoLon:       this.geoLon,
+            heading:      this.heading,
+            pitch:        this.pitch,
+            roll:         this.roll,
+            viewScale:    this.viewScale,     // reference only — not restored
+            forwardSpeed: this.forwardSpeed,
+            paused:       this.paused,
+            frozen:       this._frozen,
+            camPos:       this.camera.position.clone(),
+            camQuat:      this.camera.quaternion.clone(),
+            camUp:        this.camera.up.clone(),
+        };
+    }
+
+    /**
+     * Restore a captureReturnState() snapshot.  Held-axis inputs are
+     * zeroed and the speed ramp dropped, so flight resumes at the stored
+     * signed speed with no accumulated elapsed-time catch-up or jump.
+     *
+     * The restored quaternion is the pose observed immediately before
+     * activation; it equals Rx(pitch)·Rz(roll) for the restored angles,
+     * so pitch/roll and the camera quaternion stay consistent.
+     * The terrain yaw pivot is not touched here — TerrainScene re-derives
+     * it from the restored heading on the next update(), before any render.
+     * @param {Object} s - value from captureReturnState()
+     */
+    restoreReturnState(s) {
+        if (!s) return;
+        this.geoLat       = s.geoLat;
+        this.geoLon       = s.geoLon;
+        this.heading      = s.heading;
+        this.pitch        = s.pitch;
+        this.roll         = s.roll;
+        this.forwardSpeed = s.forwardSpeed;
+        this.paused       = s.paused;
+        this._frozen      = s.frozen;
+
+        this._lateralInput = 0;
+        this._zoomInput    = 0;
+        this._rollInput    = 0;
+        this._yawInput     = 0;
+        this._speedHold    = null;
+
+        this.camera.up.copy(s.camUp);
+        this.camera.quaternion.copy(s.camQuat);
+        this.camera.position.copy(s.camPos);
+        this.camera.updateMatrixWorld();
+    }
+
     increaseSpeed() {
         if (this._frozen) return;
         this.forwardSpeed = Math.min(this.maxSpeed,
@@ -176,14 +265,14 @@ export class FlightNavigation {
 
     decreaseSpeed() {
         if (this._frozen) return;
-        this.forwardSpeed = Math.max(0,
+        this.forwardSpeed = Math.max(-this.maxSpeed,
             this.forwardSpeed - this.speedStep);
     }
 
     adjustSpeedWheel(deltaY) {
         if (this._frozen) return;
         const sign = deltaY > 0 ? -1 : 1;
-        this.forwardSpeed = Math.max(0, Math.min(this.maxSpeed,
+        this.forwardSpeed = Math.max(-this.maxSpeed, Math.min(this.maxSpeed,
             this.forwardSpeed + sign * this.wheelStep));
     }
 
@@ -254,10 +343,35 @@ export class FlightNavigation {
 
     // ── Frame update ─────────────────────────────────────────────────
 
+    /**
+     * Apply held F/R zoom input to viewScale using the shared exponential
+     * zoom factor — the same ViewportManager.zoomFactor() the main
+     * viewport uses, with the flight's own rate and frame-rate-independent
+     * dt.  Shared by normal flight and the inspection hold.
+     * @param {number} dt - clamped seconds
+     * @private
+     */
+    _applyZoomInput(dt) {
+        if (this._zoomInput === 0) return;
+        const factor = ViewportManager.zoomFactor(this._zoomInput, this.zoomRate, dt);
+        this.viewScale = Math.max(this.minViewScale,
+            Math.min(this.maxViewScale, this.viewScale * factor));
+    }
+
     /** @returns {boolean} true if held-speed ramp changed speed this frame. */
     update(dt) {
-        if (this.paused) return false;
         dt = Math.min(dt, this.maxDt);
+
+        // Inspection hold (Debug mode): no travel, no pose integration.
+        // Geographic zoom still runs through its normal pipeline so F/R
+        // keeps its deliberate scale/detail effect while inspecting.
+        // Stored signed speed is left exactly as it was.
+        if (this._inspecting) {
+            this._applyZoomInput(dt);
+            return false;
+        }
+
+        if (this.paused) return false;
 
         // Held-speed ramp — analytic integral over active portion of dt
         let speedChanged = false;
@@ -269,7 +383,7 @@ export class FlightNavigation {
             if (b > a) {
                 const delta = this._speedHold.dir * this._speedRampDelta(a, b);
                 const prev = this.forwardSpeed;
-                this.forwardSpeed = Math.max(0, Math.min(this.maxSpeed,
+                this.forwardSpeed = Math.max(-this.maxSpeed, Math.min(this.maxSpeed,
                     this.forwardSpeed + delta));
                 if (this.forwardSpeed !== prev) speedChanged = true;
             }
@@ -286,17 +400,12 @@ export class FlightNavigation {
             this._updateCameraQuaternion();
         }
 
-        // Zoom: change view scale using the shared exponential zoom factor.
-        // Same ViewportManager.zoomFactor() the main viewport uses, with
-        // the flight's own rate and frame-rate-independent dt.
-        if (this._zoomInput !== 0) {
-            const factor = ViewportManager.zoomFactor(this._zoomInput, this.zoomRate, dt);
-            this.viewScale = Math.max(this.minViewScale,
-                Math.min(this.maxViewScale, this.viewScale * factor));
-        }
+        // Zoom (shared with the inspection hold — see _applyZoomInput)
+        this._applyZoomInput(dt);
 
         // Geographic translation in heading tangent plane
-        const cosLat    = Math.cos(this.geoLat * Math.PI / 180);
+        // Use canonical latitude for cos-lat metric (periodic, always in [-90,90])
+        const cosLat    = Math.cos(this.canonLat * Math.PI / 180);
         const kmPerDLon = KM_PER_DEG_LAT * Math.max(cosLat, 0.01);
 
         // Forward along heading (maintained speed)
@@ -317,11 +426,10 @@ export class FlightNavigation {
             this.geoLon += ( km * cosH) / kmPerDLon;
         }
 
-        // Clamp at actual GEBCO dataset limits (±90°).
-        // centerOnLatLon clamps row indices at the boundary.
-        this.geoLat = Math.max(-90, Math.min(90, this.geoLat));
-        if (this.geoLon > 180) this.geoLon -= 360;
-        if (this.geoLon < -180) this.geoLon += 360;
+        // Continuous coordinates: no clamping or wrapping.
+        // The DEM renderer canonicalizes source addressing per-pixel
+        // (shader Y-wrap), preserving lattice phase at all zoom levels.
+        // HUD display uses canonLon/canonLat getters below.
 
         // Camera stays fixed
         this.camera.position.set(0, this.cameraY, 0);
@@ -341,6 +449,20 @@ export class FlightNavigation {
         this.camera.quaternion.copy(_qDelta);
         _qDelta.setFromAxisAngle(_axis.set(0, 0, 1), this.roll);
         this.camera.quaternion.multiply(_qDelta);
+    }
+
+    // ── Canonical coordinate accessors (for HUD / cos-lat metric) ──
+
+    /** Canonical longitude in [-180, 180). */
+    get canonLon() {
+        return ((this.geoLon % 360) + 540) % 360 - 180;
+    }
+
+    /** Canonical latitude in [-90, 90] for cos-lat metric. */
+    get canonLat() {
+        // 180° periodic repeat: mod into [-90,90]
+        const t = ((90 - this.geoLat) % 180 + 180) % 180;
+        return 90 - t;
     }
 
     // ── State query ──────────────────────────────────────────────────

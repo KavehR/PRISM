@@ -35,6 +35,10 @@ export class DesktopInput {
         this._lastX = 0;
         this._lastY = 0;
 
+        // Debug mode hands canvas pointer/wheel ownership to OrbitControls.
+        this._suspended = false;
+        this._pointerAttached = false;
+
         // Bind handlers
         this._onKeyDown    = this._handleKeyDown.bind(this);
         this._onKeyUp      = this._handleKeyUp.bind(this);
@@ -49,13 +53,62 @@ export class DesktopInput {
         // Attach listeners
         document.addEventListener('keydown', this._onKeyDown);
         document.addEventListener('keyup', this._onKeyUp);
-        canvas.addEventListener('mousedown', this._onMouseDown);
-        document.addEventListener('mousemove', this._onMouseMove);
-        document.addEventListener('mouseup', this._onMouseUp);
-        canvas.addEventListener('wheel', this._onWheel, { passive: false });
         window.addEventListener('blur', this._onBlur);
         document.addEventListener('visibilitychange', this._onVisChange);
-        canvas.addEventListener('contextmenu', this._onContextMenu);
+        this._attachPointerListeners();
+    }
+
+    // ── Pointer listener ownership ────────────────────────────────────
+
+    /** @private */
+    _attachPointerListeners() {
+        if (this._pointerAttached) return;
+        this._pointerAttached = true;
+        this.canvas.addEventListener('mousedown', this._onMouseDown);
+        document.addEventListener('mousemove', this._onMouseMove);
+        document.addEventListener('mouseup', this._onMouseUp);
+        this.canvas.addEventListener('wheel', this._onWheel, { passive: false });
+        this.canvas.addEventListener('contextmenu', this._onContextMenu);
+    }
+
+    /** @private */
+    _detachPointerListeners() {
+        if (!this._pointerAttached) return;
+        this._pointerAttached = false;
+        this.canvas.removeEventListener('mousedown', this._onMouseDown);
+        document.removeEventListener('mousemove', this._onMouseMove);
+        document.removeEventListener('mouseup', this._onMouseUp);
+        this.canvas.removeEventListener('wheel', this._onWheel);
+        this.canvas.removeEventListener('contextmenu', this._onContextMenu);
+    }
+
+    // ── Debug mode suspension ─────────────────────────────────────────
+
+    /**
+     * Suspend the flight controls that would fight the Debug-mode
+     * observer.  Canvas pointer, wheel and context-menu ownership is
+     * released entirely, so the OrbitControls instance is the only
+     * consumer of those gestures.  Keyboard stays bound but only F/R
+     * (and their +/-/numpad aliases) act: geographic zoom is a
+     * diagnostic control that must remain usable while inspecting.
+     *
+     * Stored speed and pause state are never changed here.
+     * @param {boolean} suspended
+     */
+    setFlightSuspended(suspended) {
+        const next = !!suspended;
+        if (next === this._suspended) return;
+        this._suspended = next;
+        if (next) this._detachPointerListeners();
+        else this._attachPointerListeners();
+    }
+
+    /** True while flight motion input is suspended for Debug mode. */
+    get flightSuspended() { return this._suspended; }
+
+    /** Actions that stay live while suspended. @private */
+    static _allowedWhileSuspended(action) {
+        return action === 'zoomIn' || action === 'zoomOut';
     }
 
     // ── Key classification ────────────────────────────────────────────
@@ -95,6 +148,11 @@ export class DesktopInput {
         const action = DesktopInput._actionFor(e.code);
         if (!action) return;
         e.preventDefault();
+
+        // Debug mode: only geographic zoom passes.  Every other flight
+        // action is suspended so it cannot fight the inspection camera
+        // or move the geographic reference while inspecting.
+        if (this._suspended && !DesktopInput._allowedWhileSuspended(action)) return;
 
         // Consumed keys are blocked until released (keyup) and re-pressed.
         // After blur, _interruptFlight clears _pressed, so we cannot use
@@ -181,6 +239,11 @@ export class DesktopInput {
         this._consumed.delete(e.code);
 
         if (!ownedR) return;
+
+        // Suspended: the release bookkeeping above still runs, but only
+        // the zoom axis may be recomputed — the other axes are not ours
+        // to drive while the Debug-mode observer owns the view.
+        if (this._suspended && !DesktopInput._allowedWhileSuspended(action)) return;
 
         switch (action) {
             case 'speedUp':
@@ -276,13 +339,41 @@ export class DesktopInput {
 
     // ── Focus / visibility loss ───────────────────────────────────────
 
-    _handleBlur() { this._interruptFlight(); }
+    _handleBlur() {
+        // While suspended the flight reference must survive focus loss:
+        // dropping transient gesture state is correct, zeroing the stored
+        // speed or toggling pause is not — Debug mode restores both on exit.
+        if (this._suspended) { this.clearTransientState(); return; }
+        this._interruptFlight();
+    }
 
     _handleVisibilityChange() {
-        if (document.hidden) this._interruptFlight();
+        if (!document.hidden) return;
+        if (this._suspended) { this.clearTransientState(); return; }
+        this._interruptFlight();
     }
 
     // ── Helpers ───────────────────────────────────────────────────────
+
+    /**
+     * Drop transient gesture state — held keys, drag, the speed ramp and
+     * the held-axis inputs — without touching the stored signed speed or
+     * the pause state.  Keys still physically down are marked consumed,
+     * so they need a genuine release + re-press to act after the
+     * transition; this is what keeps a key held across a Debug-mode
+     * toggle from resurrecting on the other side.
+     */
+    clearTransientState() {
+        for (const code of this._pressed) this._consumed.add(code);
+        this._pressed.clear();
+        this._dragging = false;
+        this.canvas.style.cursor = 'grab';
+        this.nav.stopSpeedHold();
+        this.nav.setLateral(0);
+        this.nav.setZoom(0);
+        this.nav.setRoll(0);
+        this.nav.setYaw(0);
+    }
 
     _markAllConsumed() {
         for (const code of this._pressed) this._consumed.add(code);
@@ -330,13 +421,9 @@ export class DesktopInput {
     dispose() {
         document.removeEventListener('keydown', this._onKeyDown);
         document.removeEventListener('keyup', this._onKeyUp);
-        this.canvas.removeEventListener('mousedown', this._onMouseDown);
-        document.removeEventListener('mousemove', this._onMouseMove);
-        document.removeEventListener('mouseup', this._onMouseUp);
-        this.canvas.removeEventListener('wheel', this._onWheel);
         window.removeEventListener('blur', this._onBlur);
         document.removeEventListener('visibilitychange', this._onVisChange);
-        this.canvas.removeEventListener('contextmenu', this._onContextMenu);
+        this._detachPointerListeners();
         this.nav.stopSpeedHold();
         this._clearAll();
     }
