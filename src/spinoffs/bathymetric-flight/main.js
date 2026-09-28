@@ -17,6 +17,7 @@ import { setLogLevel, configureLogger, LogLevel } from '../../utils/Logger.js';
 import { createScene } from '../../app/SceneFactory.js';
 import { PerformanceMonitor } from '../../ui/components/PerformanceMonitor.js';
 import { TerrainScene } from './TerrainScene.js';
+import { TileAtlas } from '../../rendering/TileAtlas.js';
 import { FlightNavigation } from './FlightNavigation.js';
 import { DesktopInput } from './DesktopInput.js';
 import { DebugObserver } from './DebugObserver.js';
@@ -341,12 +342,20 @@ if (mosaicEl) {
         if (n > _glLimits.maxTexture) {
             opt.disabled = true;
             opt.textContent += ` — over GPU texture limit ${_glLimits.maxTexture}`;
-        } else if (visibleTiles > _glLimits.maxArrayLayers) {
-            // Not disabled — it renders correctly, just slowly.  Every
-            // visible tile needs its own atlas layer, and the GPU caps
-            // texture-array slices; above that the renderer falls back to
-            // CPU assembly, which is O(mosaic²) per commit while moving.
-            opt.textContent += ` — CPU fallback, ${visibleTiles} > ${_glLimits.maxArrayLayers} atlas layers`;
+        } else {
+            // Ask TileAtlas itself whether this demand fits — it packs
+            // multiple tiles per layer when the count exceeds the GPU's
+            // texture-array slice limit, so a raw layer comparison would
+            // be wrong.  Not disabled when it does not fit: it still
+            // renders, just via CPU assembly, which is O(mosaic²) per
+            // commit while moving.
+            const plan = TileAtlas.plan(_glLimits.maxArrayLayers, visibleTiles);
+            if (visibleTiles > plan.capacity) {
+                opt.textContent += ` — CPU fallback, ${visibleTiles} > ${plan.capacity} atlas slots`;
+            } else if (plan.packSide > 1) {
+                opt.textContent += ` — packed ${plan.packSide}×${plan.packSide}, ` +
+                                   `${Math.round(plan.bytes / 1048576)} MB atlas`;
+            }
         }
         mosaicEl.appendChild(opt);
     }

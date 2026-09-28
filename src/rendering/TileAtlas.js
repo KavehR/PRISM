@@ -42,12 +42,10 @@ export class TileAtlas {
         //
         // packSide stays 1 unless `requiredSlots` demands otherwise, so
         // every existing caller keeps byte-identical behaviour.
-        let packSide = 1;
-        while (packSide < 4 && requiredSlots > baseLayers * packSide * packSide) {
-            packSide *= 2;
-        }
+        const plan = TileAtlas.plan(baseLayers, requiredSlots, tileSize);
+        const packSide = plan.packSide;
         this.packSide = packSide;
-        this.slotsPerLayer = packSide * packSide;
+        this.slotsPerLayer = plan.slotsPerLayer;
 
         // Each packed layer is packSide² larger, so allocating the full
         // hardware layer count would multiply VRAM by the same factor
@@ -58,9 +56,7 @@ export class TileAtlas {
         // N × tileSize² × 4 bytes whatever packSide is.  It only trades
         // layer count for layer area, which is what gets us under
         // GL_MAX_ARRAY_TEXTURE_LAYERS.
-        let layers = packSide === 1
-            ? baseLayers
-            : Math.min(baseLayers, Math.ceil(requiredSlots / this.slotsPerLayer));
+        let layers = plan.layers;
 
         // Drivers also cap the size of a SINGLE resource, well below total
         // VRAM — measured ~1.1 GB on ANGLE/D3D11, between 512×512×1057 (OK)
@@ -101,6 +97,37 @@ export class TileAtlas {
         log.info(`TileAtlas: ${this.capacity} slots = ${this.maxLayers} layers × ` +
                  `${this.slotsPerLayer} (hw max ${hwMax} layers), ` +
                  `${this.layerSize}×${this.layerSize} R32F, packSide ${packSide}`);
+    }
+
+    /**
+     * Plan the packing for a given demand, without allocating anything.
+     *
+     * Single source of truth for the layout: the constructor uses it, and
+     * UI can use it to say in advance whether a configuration will fit the
+     * atlas or fall back to CPU assembly.
+     *
+     * @param {number} hwMaxLayers - GL_MAX_ARRAY_TEXTURE_LAYERS
+     * @param {number} requiredSlots - tiles that must be simultaneously resident
+     * @param {number} [tileSize]
+     * @returns {{packSide:number, slotsPerLayer:number, layers:number,
+     *            capacity:number, layerSize:number, bytes:number}}
+     */
+    static plan(hwMaxLayers, requiredSlots, tileSize = 256) {
+        let packSide = 1;
+        while (packSide < 4 && requiredSlots > hwMaxLayers * packSide * packSide) {
+            packSide *= 2;
+        }
+        const slotsPerLayer = packSide * packSide;
+        const layers = packSide === 1
+            ? hwMaxLayers
+            : Math.min(hwMaxLayers, Math.ceil(requiredSlots / slotsPerLayer));
+        const layerSize = tileSize * packSide;
+        return {
+            packSide, slotsPerLayer, layers,
+            capacity: layers * slotsPerLayer,
+            layerSize,
+            bytes: layers * layerSize * layerSize * 4,
+        };
     }
 
     /**

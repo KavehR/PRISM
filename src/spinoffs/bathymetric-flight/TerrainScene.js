@@ -67,7 +67,12 @@ const TILE_SIZE     = 256;
 // atlas layers — 2048 on this GPU, i.e. up to 8192 mosaic (33×32 = 1056
 // tiles).  16384 needs 65×65 = 4225 layers and still falls back to the
 // CPU path, so it stays selectable but is not expected to perform.
-const MOSAIC_OPTIONS = [2048, 4096, 8192, 16384];
+// 32768 is listed so the HUD can show where the wall is, but it cannot
+// work on WebGL2/ANGLE: the mosaic texture alone exceeds MAX_TEXTURE_SIZE
+// (16384 at D3D11 feature level 11_0), its snapshot buffer would be a 4 GB
+// TypedArray, and its 16,641 visible tiles need 4.06 GB of atlas against a
+// ~1.1 GB single-resource ceiling.  The select disables it with the reason.
+const MOSAIC_OPTIONS = [2048, 4096, 8192, 16384, 32768];
 const DEFAULT_MOSAIC = 8192;
 const INITIAL_ZOOM  = 6;
 const DEFAULT_SEGMENTS = 1023;   // 1024x1024 vertices, single mesh
@@ -243,8 +248,24 @@ export class TerrainScene {
         this._viewCamera = null;
 
         // Mosaic resolution (texels per side).  Construction-time only.
+        //
+        // Clamped to the GPU's MAX_TEXTURE_SIZE: _computeOptimalSnapshotSize()
+        // applies that clamp too, so an oversized request would leave
+        // planeSize disagreeing with the mesh extent this class builds and
+        // render at the wrong scale.  Degrade to the largest usable size
+        // instead — the HUD select disables over-limit options outright,
+        // this guards a hand-edited ?mosaic= URL.
         const ms = opts.mosaicSize;
-        this._planeSize = MOSAIC_OPTIONS.includes(ms) ? ms : DEFAULT_MOSAIC;
+        let planeSize = MOSAIC_OPTIONS.includes(ms) ? ms : DEFAULT_MOSAIC;
+        try {
+            const maxTex = renderer.getContext().getParameter(
+                renderer.getContext().MAX_TEXTURE_SIZE);
+            if (Number.isFinite(maxTex) && maxTex > 0 && planeSize > maxTex) {
+                const usable = [...MOSAIC_OPTIONS].reverse().find(n => n <= maxTex);
+                planeSize = usable ?? maxTex;
+            }
+        } catch { /* no GL yet — keep the requested size */ }
+        this._planeSize = planeSize;
 
         // Fixed reference scale for the progressive support law.  Taken
         // from the canonical startup configuration, never from whatever
