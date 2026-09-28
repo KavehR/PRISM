@@ -614,7 +614,7 @@ export class TerrainScene {
         // Viewport-relative scale: DEM coverage / view range, scaled to
         // SCENE_EXTENT scene units.  As viewScale decreases (zoom in),
         // the mesh grows — continuous descent/ascent effect.
-        const geoSize = this.dem._geoPhysSize ?? this._planeSize;
+        const geoSize = this.dem._geoPhysSize ?? this.mosaicSize;
         const scalePerPixel = SCENE_EXTENT * (info.demLonCoverage / viewScale) / geoSize;
 
         // Vertical scale fixed at 1.0 — geographic zoom (F/R keys) changes
@@ -943,8 +943,18 @@ export class TerrainScene {
     /** Default mosaic size (texels per side). */
     static get defaultMosaicSize() { return DEFAULT_MOSAIC; }
 
-    /** Live mosaic size in texels per side (construction-time only). */
-    get mosaicSize() { return this._planeSize; }
+    /**
+     * Live mosaic size in texels per side.
+     *
+     * Reads the DEM's actual planeSize once it exists, not the requested
+     * one: DEMTileRenderer clamps to MAX_TEXTURE_SIZE and its OOM guard
+     * halves on allocation failure, so the two can diverge. Everything
+     * that must agree with the mosaic — mesh extent, geographic scale,
+     * the resolution-change guard — reads this, so a driver-imposed
+     * downgrade stays self-consistent instead of rendering at the wrong
+     * scale.
+     */
+    get mosaicSize() { return this.dem?.planeSize ?? this._planeSize; }
 
     /**
      * Cost of a mosaic size, for UI labelling.
@@ -1066,8 +1076,9 @@ export class TerrainScene {
         const S = segs;
         const S1 = S + 1;
         const vertCount = S1 * S1;
-        const half = this._planeSize / 2;
-        const step = this._planeSize / S;
+        const ps = this.mosaicSize;
+        const half = ps / 2;
+        const step = ps / S;
 
         const positions = new Float32Array(vertCount * 3);
         const normals   = new Float32Array(vertCount * 3);
@@ -1092,7 +1103,7 @@ export class TerrainScene {
         geom.setAttribute('normal',   new THREE.BufferAttribute(normals, 3));
         geom.setAttribute('uv',       new THREE.BufferAttribute(uvs, 2));
         geom.parameters = {
-            width: this._planeSize, height: this._planeSize,
+            width: ps, height: ps,
             widthSegments: S,  heightSegments: S,
         };
         return geom;
@@ -1155,7 +1166,7 @@ export class TerrainScene {
 
         // Physical dimensions must match the DEM's planeSize (both
         // derived from the mosaic size).  Guard against drift.
-        if (dem.planeSize !== this._planeSize) return false;
+        if (dem.planeSize !== this.mosaicSize) return false;
 
         // Invalidate performance sampling before any allocation or
         // GPU probe so no prior-resolution Potential FPS persists,
