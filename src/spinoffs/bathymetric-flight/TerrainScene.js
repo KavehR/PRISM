@@ -331,6 +331,11 @@ export class TerrainScene {
             // _updateSnapshotResolution() is never triggered (which would
             // rescale or rebuild the mesh this spin-off owns).
             snapshotSize: this._planeSize,
+            // The flight renders from the atlas whenever it fits, and the
+            // CPU snapshot buffer is planeSize² Float32 — 1 GB at a 16384
+            // mosaic, held and never read.  Let the renderer drop it while
+            // the atlas path is active; it is rebuilt on CPU fallback.
+            releaseSnapshotOnAtlas: true,
             tileSize: TILE_SIZE,
             initialZoom: INITIAL_ZOOM,
             folder: TILE_FOLDER,

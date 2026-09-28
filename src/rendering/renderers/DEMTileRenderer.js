@@ -69,6 +69,13 @@ export class DEMTileRenderer extends BaseRenderer {
         // null for every existing caller, which leaves _computeOptimalSnapshotSize
         // byte-for-byte unchanged for them.  Must be a power of two >= 256;
         // anything else is rejected and falls back to the default.
+        // Opt-in: release the CPU snapshot buffer while the GPU atlas path
+        // is active.  On that path the shader samples tileAtlas and never
+        // reads snapshotRawData, yet it stays resident — planeSize² Float32,
+        // i.e. 1 GB at a 16384 mosaic.  Off by default so every existing
+        // caller keeps the buffer permanently allocated as before.
+        this._releaseSnapshotOnAtlas = options.releaseSnapshotOnAtlas === true;
+
         const pinnedSnapshot = options.snapshotSize;
         this._pinnedSnapshotSize =
             Number.isFinite(pinnedSnapshot) &&
@@ -825,6 +832,14 @@ export class DEMTileRenderer extends BaseRenderer {
         }
         this._tileMapTex.needsUpdate = true;
         u.tileMap.value = this._tileMapTex;
+
+        // Atlas commit succeeded: the CPU snapshot buffer is dead weight
+        // until something falls back to CPU assembly, which re-creates it
+        // via _ensureSnapshotBuffer().  The visible tile count is fixed for
+        // a given mosaic, so this does not oscillate frame to frame.
+        if (this._releaseSnapshotOnAtlas && this.snapshotRawData) {
+            this.snapshotRawData = null;
+        }
         if (u.atlasPackSide) u.atlasPackSide.value = this._tileAtlas?.packSide ?? 1;
         u.tileSize.value = ts;
         u.planeSize.value = ps;
@@ -925,8 +940,30 @@ export class DEMTileRenderer extends BaseRenderer {
      *
      * @returns {boolean} true if publication occurred
      */
+    /**
+     * Ensure the CPU snapshot buffer exists at the current planeSize.
+     *
+     * Needed because the atlas path may have released it (see
+     * _releaseSnapshotOnAtlas).  Every CPU-assembly entry point calls this
+     * first, so a fallback after a release rebuilds transparently.
+     * @returns {boolean} false if allocation failed
+     * @private
+     */
+    _ensureSnapshotBuffer() {
+        const want = this.planeSize * this.planeSize;
+        if (this.snapshotRawData && this.snapshotRawData.length === want) return true;
+        try {
+            this.snapshotRawData = new Float32Array(want);
+            return true;
+        } catch {
+            log.warn(`Snapshot buffer allocation failed (${this.planeSize}²)`);
+            this.snapshotRawData = null;
+            return false;
+        }
+    }
+
     publishCachedCPUView() {
-        if (!this.metadata || !this.snapshotRawData) return false;
+        if (!this.metadata || !this._ensureSnapshotBuffer()) return false;
 
         // Invalidate any in-flight async _renderTilesInternal that holds a
         // stale myVersion — prevents it from overwriting this commit with
@@ -4081,6 +4118,8 @@ export class DEMTileRenderer extends BaseRenderer {
             log.warn('Cannot render tiles: metadata or worker pool not ready');
             return;
         }
+        // May have been released while the atlas path was active.
+        if (!this._ensureSnapshotBuffer()) return;
 
         // Capture render version — if a newer render is requested while this one
         // is awaiting tile decompression, this render will bail out to prevent
