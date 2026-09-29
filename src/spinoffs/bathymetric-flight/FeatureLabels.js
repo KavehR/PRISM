@@ -1,9 +1,15 @@
 /**
- * FeatureLabels.js — Undersea feature names over the flight terrain.
+ * FeatureLabels.js — Geographic name labels over the flight terrain.
  *
- * Data: data/UnderseaFeatures/features.json (tools/undersea_features_build.mjs),
- * GEBCO Gazetteer + EMODnet mud volcanoes, pre-sorted by rank, each with a
- * GEBCO-sampled anchor elevation.  details.json is fetched on first click.
+ * Two datasets, one instance each, sharing a LabelCollider so they never
+ * overlap (the layer updated first wins a contested spot):
+ *   kind 'undersea' — data/UnderseaFeatures/features.json
+ *                     (tools/undersea_features_build.mjs): GEBCO Gazetteer +
+ *                     EMODnet mud volcanoes; details.json fetched on first click.
+ *   kind 'places'   — data/PlaceLabels/places.json (tools/place_labels_build.mjs):
+ *                     Natural Earth countries, capitals, cities >= Toulon;
+ *                     info inline.
+ * Both are pre-sorted by rank, each anchor with a GEBCO-sampled elevation.
  *
  * Mechanism: a fixed pool of absolutely-positioned DOM labels, projected
  * here rather than through CSS2DObjects.  One pass over the anchors per
@@ -43,23 +49,75 @@ const CATEGORIES = [
 ];
 const DEFAULT_COLOR = '#cfd8e3';
 
-// Rank → text tier (size / weight).  Ranks are log10(size km) + boost.
+// Undersea rank → text tier (size / weight).  Ranks are log10(size km) + boost.
 const TIERS = [
     { min: 2.4,       size: 14, weight: 700 },
     { min: 1.4,       size: 12, weight: 700 },
     { min: -Infinity, size: 11, weight: 400 },
 ];
 
+// Places: style per kind.  Countries sit centred on their label point with
+// no pin; capitals and cities are pinned like the undersea features.
+const COUNTRY_TRACKING_PX = 1.5;   // must match .uf-country letter-spacing
+const PLACE_STYLE = {
+    country: (pop) => ({ color: '#eef3f8', size: pop >= 1e8 ? 16 : pop >= 2e7 ? 14 : 12,
+                         weight: 700, stem: 0, cls: 'uf-country' }),
+    capital: ()    => ({ color: '#ffffff', size: 12, weight: 700, stem: 1, cls: 'uf-capital' }),
+    city:    (pop) => ({ color: '#d9dee8', size: pop >= 5e6 ? 12 : 11,
+                         weight: pop >= 5e6 ? 700 : 400, stem: 1, cls: 'uf-city' }),
+};
+
 const _pm = new THREE.Matrix4();
+
+/** Screen-space boxes shared by label layers for one frame. */
+export class LabelCollider {
+    constructor(max = 512) {
+        this.boxes = new Float32Array(max * 4);
+        this.max = max;
+        this.n = 0;
+    }
+
+    reset() { this.n = 0; }
+
+    /** Reserves a screen area (e.g. an open card) before labels are placed. */
+    block(x0, y0, x1, y1) {
+        if (this.n >= this.max) return;
+        const o = this.n++ * 4;
+        const b = this.boxes;
+        b[o] = x0; b[o + 1] = y0; b[o + 2] = x1; b[o + 3] = y1;
+    }
+
+    /** Adds the box unless it overlaps one already placed or the list is full. */
+    tryAdd(x0, y0, x1, y1) {
+        if (this.n >= this.max) return false;
+        const b = this.boxes;
+        for (let p = 0, n = this.n * 4; p < n; p += 4) {
+            if (x0 < b[p + 2] && x1 > b[p] && y0 < b[p + 3] && y1 > b[p + 1]) return false;
+        }
+        const o = this.n++ * 4;
+        b[o] = x0; b[o + 1] = y0; b[o + 2] = x1; b[o + 3] = y1;
+        return true;
+    }
+}
 
 export class FeatureLabels {
     /**
      * @param {object} opts
      * @param {HTMLElement} [opts.parent=document.body]
+     * @param {'undersea'|'places'} [opts.kind='undersea']
      * @param {string} opts.dataUrl
-     * @param {string} opts.detailsUrl
+     * @param {string} [opts.detailsUrl]  undersea only; places carry info inline
+     * @param {LabelCollider} [opts.collider]  shared with other layers; the
+     *        caller resets it once per frame.  Omitted → private, self-reset.
      */
-    constructor({ parent = document.body, dataUrl, detailsUrl }) {
+    constructor({ parent = document.body, kind = 'undersea', dataUrl, detailsUrl, collider }) {
+        this.kind = kind;
+        this._collider = collider ?? new LabelCollider();
+        this._ownsCollider = !collider;
+        this.onSelect = null;       // (fi) => void, fired when a label is opened
+        // Card lifecycle for the spy view (undersea only):
+        this.onCardDetails = null;  // (fi, details) => void, once details are loaded
+        this.onCardClose = null;    // () => void, card closed or switched away
         this._dataUrl = dataUrl;
         this._detailsUrl = detailsUrl;
         this._visible = true;
@@ -71,7 +129,8 @@ export class FeatureLabels {
         this.shownCount = 0;
 
         this.layer = document.createElement('div');
-        this.layer.id = 'uf-layer';
+        this.layer.className = 'uf-layer';
+        this.layer.id = `uf-layer-${kind}`;
         parent.appendChild(this.layer);
 
         this._slots = [];
@@ -97,7 +156,10 @@ export class FeatureLabels {
             const el = e.target.closest?.('.uf-label');
             if (!el) return;
             const slot = this._slots[+el.dataset.slot];
-            if (slot && slot.fi >= 0) this.select(slot.fi);
+            if (slot && slot.fi >= 0) {
+                this.select(slot.fi);
+                this.onSelect?.(slot.fi);
+            }
         };
         this.layer.addEventListener('click', this._onLayerClick);
 
@@ -123,18 +185,49 @@ export class FeatureLabels {
         const n = d.count;
         this.count = n;
         this.names = d.name;
-        this.terms = d.terms;
-        this.termIdx = Uint16Array.from(d.term);
-        this.src = Uint8Array.from(d.src);
         this.sources = d.sources;
         this.lat = Float64Array.from(d.lat);
         this.lon = Float64Array.from(d.lon);
         this.elev = Float32Array.from(d.elev);
 
-        const termColor = d.terms.map((t) => CATEGORIES.find((c) => c.re.test(t))?.color ?? DEFAULT_COLOR);
-        this.color = d.name.map((_, i) => termColor[this.termIdx[i]]);
-        this.tier = new Uint8Array(n);
-        for (let i = 0; i < n; i++) this.tier[i] = TIERS.findIndex((t) => d.rank[i] >= t.min);
+        // Per-feature presentation, resolved once.
+        this.text = new Array(n);
+        this.color = new Array(n);
+        this.cls = new Array(n);
+        this.fsize = new Uint8Array(n);
+        this.fweight = new Uint16Array(n);
+        this.stem = new Uint8Array(n);
+        this.tracking = new Float32Array(n);
+        if (this.kind === 'places') {
+            this.kinds = d.kinds;
+            this.kindIdx = Uint8Array.from(d.kind);
+            this.info = d.info;
+            for (let i = 0; i < n; i++) {
+                const k = d.kinds[d.kind[i]];
+                const st = PLACE_STYLE[k](d.pop[i]);
+                this.text[i] = k === 'country' ? d.name[i].toUpperCase() : d.name[i];
+                this.color[i] = st.color;
+                this.cls[i] = st.cls;
+                this.fsize[i] = st.size;
+                this.fweight[i] = st.weight;
+                this.stem[i] = st.stem;
+                this.tracking[i] = k === 'country' ? COUNTRY_TRACKING_PX : 0;
+            }
+        } else {
+            this.terms = d.terms;
+            this.termIdx = Uint16Array.from(d.term);
+            this.src = Uint8Array.from(d.src);
+            const termColor = d.terms.map((t) => CATEGORIES.find((c) => c.re.test(t))?.color ?? DEFAULT_COLOR);
+            for (let i = 0; i < n; i++) {
+                const t = TIERS.find((tt) => d.rank[i] >= tt.min);
+                this.text[i] = d.name[i];
+                this.color[i] = termColor[this.termIdx[i]];
+                this.cls[i] = '';
+                this.fsize[i] = t.size;
+                this.fweight[i] = t.weight;
+                this.stem[i] = 1;
+            }
+        }
 
         this.width = new Float32Array(n);          // lazily measured, px
         this._slotOf = new Int16Array(n).fill(-1);
@@ -143,7 +236,6 @@ export class FeatureLabels {
         this._candX = new Float32Array(n);
         this._candY = new Float32Array(n);
         this._candA = new Float32Array(n);
-        this._boxes = new Float32Array(MAX_LABELS * 4);
         this._placed = new Int32Array(MAX_LABELS);
         this._placedN = 0;
         this._loaded = true;
@@ -166,12 +258,17 @@ export class FeatureLabels {
         if (prev >= 0 && this._slotOf?.[prev] >= 0) {
             this._slots[this._slotOf[prev]].el.classList.remove('selected');
         }
+        if (prev >= 0 && prev !== fi) this.onCardClose?.();
         if (fi < 0) { this.card.root.classList.remove('visible'); return; }
         if (this._slotOf[fi] >= 0) this._slots[this._slotOf[fi]].el.classList.add('selected');
+        if (this.kind === 'places') { this._renderCard(fi, this.info[fi]); return; }
         this._renderCard(fi, null);
         try {
             const det = await this._loadDetails();
-            if (this._selected === fi) this._renderCard(fi, det.items[fi]);
+            if (this._selected === fi) {
+                this._renderCard(fi, det.items[fi]);
+                this.onCardDetails?.(fi, det.items[fi]);
+            }
         } catch (err) {
             console.error('Feature details failed:', err);
         }
@@ -202,6 +299,7 @@ export class FeatureLabels {
      */
     update(camera, s) {
         if (!this._loaded || !this._visible || this._disposed) return;
+        if (this._ownsCollider) this._collider.reset();
 
         const W = window.innerWidth, H = window.innerHeight;
         const k = TerrainScene.sceneExtent / s.viewScale;
@@ -274,24 +372,25 @@ export class FeatureLabels {
     _tryPlace(i, sx, sy) {
         let w = this.width[i];
         if (w === 0) w = this.width[i] = this._measure(i);
-        const t = TIERS[this.tier[i]];
+        const size = this.fsize[i];
         const x0 = sx - w / 2 - BOX_PAD_X, x1 = sx + w / 2 + BOX_PAD_X;
-        const y1 = sy + 4;                                   // include the dot
-        const y0 = sy - STEM_PX - t.size - 2 * BOX_PAD_Y;
-        const b = this._boxes;
-        for (let p = 0, n = this._placedN * 4; p < n; p += 4) {
-            if (x0 < b[p + 2] && x1 > b[p] && y0 < b[p + 3] && y1 > b[p + 1]) return false;
+        let y0, y1;
+        if (this.stem[i]) {                                  // pinned: text above the dot
+            y1 = sy + 4;
+            y0 = sy - STEM_PX - size - 2 * BOX_PAD_Y;
+        } else {                                             // centred on the anchor
+            y0 = sy - size / 2 - BOX_PAD_Y;
+            y1 = sy + size / 2 + BOX_PAD_Y;
         }
-        const o = this._placedN * 4;
-        b[o] = x0; b[o + 1] = y0; b[o + 2] = x1; b[o + 3] = y1;
+        if (!this._collider.tryAdd(x0, y0, x1, y1)) return false;
         this._placed[this._placedN++] = i;
         return true;
     }
 
     _measure(i) {
-        const t = TIERS[this.tier[i]];
-        this._measureCtx.font = `${t.weight} ${t.size}px Play`;
-        return Math.ceil(this._measureCtx.measureText(this.names[i]).width);
+        this._measureCtx.font = `${this.fweight[i]} ${this.fsize[i]}px Play`;
+        const t = this.text[i];
+        return Math.ceil(this._measureCtx.measureText(t).width + this.tracking[i] * t.length);
     }
 
     /** Map placed features onto pooled slots; DOM writes happen here only. */
@@ -326,11 +425,11 @@ export class FeatureLabels {
                 const slot = slots[s];
                 slot.fi = i;
                 slotOf[i] = s;
-                const t = TIERS[this.tier[i]];
-                slot.text.textContent = this.names[i];
+                slot.text.textContent = this.text[i];
+                slot.el.className = this.cls[i] ? `uf-label ${this.cls[i]}` : 'uf-label';
                 slot.el.style.setProperty('--uf-color', this.color[i]);
-                slot.el.style.fontSize = `${t.size}px`;
-                slot.el.style.fontWeight = String(t.weight);
+                slot.el.style.fontSize = `${this.fsize[i]}px`;
+                slot.el.style.fontWeight = String(this.fweight[i]);
                 slot.el.classList.toggle('selected', i === this._selected);
                 slot.el.style.display = '';
                 slot.tx = NaN;
@@ -350,9 +449,17 @@ export class FeatureLabels {
 
     // ── Info card ────────────────────────────────────────────────────
 
+    /**
+     * Card layout: the root is transparent; head and body carry the panel
+     * background.  Between them, undersea cards have a spy window — an
+     * empty, transparent box the spy view renders into from the WebGL
+     * canvas underneath (see SpyView), so the card must not paint there.
+     */
     _buildCard(parent) {
         const root = document.createElement('div');
-        root.id = 'uf-info';
+        root.className = `uf-info uf-info-${this.kind}`;
+        const head = document.createElement('div');
+        head.className = 'uf-head';
         const close = document.createElement('button');
         close.className = 'uf-close';
         close.title = 'Close';
@@ -361,13 +468,25 @@ export class FeatureLabels {
         const title = document.createElement('h3');
         const sub = document.createElement('div');
         sub.className = 'uf-sub';
+        head.append(close, title, sub);
         const body = document.createElement('div');
         body.className = 'uf-body';
-        root.append(close, title, sub, body);
+        let spy = null;
+        if (this.kind === 'undersea') {
+            spy = document.createElement('div');
+            spy.className = 'uf-spy';
+            spy.title = 'Click for full screen';
+            const status = document.createElement('span');
+            status.className = 'uf-spy-status';
+            spy.appendChild(status);
+            root.append(head, spy, body);
+        } else {
+            root.append(head, body);
+        }
         // Keys typed while the card has focus must not steer the flight.
         root.addEventListener('keydown', (e) => e.stopPropagation());
         parent.appendChild(root);
-        return { root, title, sub, body, close };
+        return { root, head, title, sub, spy, body, close };
     }
 
     _renderCard(fi, det) {
@@ -375,7 +494,10 @@ export class FeatureLabels {
         title.textContent = this.names[fi];
         title.style.color = this.color[fi];
         const la = this.lat[fi], lo = this.lon[fi];
-        sub.textContent = `${this.terms[this.termIdx[fi]]} · ` +
+        const what = this.kind === 'places'
+            ? { country: 'Country', capital: 'Capital', city: 'City' }[this.kinds[this.kindIdx[fi]]]
+            : this.terms[this.termIdx[fi]];
+        sub.textContent = `${what} · ` +
             `${Math.abs(la).toFixed(3)}°${la >= 0 ? 'N' : 'S'} ` +
             `${Math.abs(lo).toFixed(3)}°${lo >= 0 ? 'E' : 'W'}`;
 
@@ -403,8 +525,19 @@ export class FeatureLabels {
         const m = (v) => `${Math.round(v).toLocaleString('en-US')} m`;
 
         const e = this.elev[fi];
-        row(e < 0 ? 'Seafloor (GEBCO)' : 'Elevation (GEBCO)', m(Math.abs(e)));
-        if (!det) {
+        if (this.kind === 'places') {
+            row('Country', det?.country);
+            row(det?.country ? 'Admin region' : 'Region', det?.region);
+            row('Status', det?.capital ?? det?.type);
+            row('Sovereign', det?.sovereign);
+            if (det?.population) row('Population', det.population.toLocaleString('en-US'));
+            row('Elevation (GEBCO)', `${Math.round(e).toLocaleString('en-US')} m`);
+        } else {
+            row(e < 0 ? 'Seafloor (GEBCO)' : 'Elevation (GEBCO)', m(Math.abs(e)));
+        }
+        if (this.kind === 'places') {
+            // Inline info, rendered above.
+        } else if (!det) {
             row('Details', 'loading…');
         } else {
             if (det.minDepth != null && det.maxDepth != null) {
@@ -424,7 +557,7 @@ export class FeatureLabels {
         }
         const src = document.createElement('div');
         src.className = 'uf-src';
-        src.textContent = this.sources[this.src[fi]]?.name ?? '';
+        src.textContent = this.sources[this.src ? this.src[fi] : 0]?.name ?? '';
         body.appendChild(src);
         root.classList.add('visible');
     }

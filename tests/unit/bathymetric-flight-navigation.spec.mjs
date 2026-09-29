@@ -298,7 +298,7 @@ test.describe('FlightNavigation', () => {
         expect(s.viewScale).toBeGreaterThan(narrowScale);
     });
 
-    test('wheel adjusts speed', async ({ page }) => {
+    test('wheel adjusts speed through zero into negative', async ({ page }) => {
         await setupNav(page);
 
         await page.evaluate(() => window._t.nav.adjustSpeedWheel(-100));
@@ -308,9 +308,17 @@ test.describe('FlightNavigation', () => {
         await page.evaluate(() => window._t.nav.adjustSpeedWheel(100));
         s = await readState(page);
         expect(s.speed).toBe(0);
+
+        await page.evaluate(() => window._t.nav.adjustSpeedWheel(100));
+        s = await readState(page);
+        expect(s.speed).toBe(-0.25);
+
+        await page.evaluate(() => window._t.nav.adjustSpeedWheel(-100));
+        s = await readState(page);
+        expect(s.speed).toBe(0);
     });
 
-    test('speed clamped to [0, maxSpeed]', async ({ page }) => {
+    test('speed clamped to [-maxSpeed, maxSpeed]', async ({ page }) => {
         await setupNav(page, { maxSpeed: 2, speedStep: 1 });
 
         await page.evaluate(() => {
@@ -329,7 +337,15 @@ test.describe('FlightNavigation', () => {
             nav.decreaseSpeed();
         });
         s = await readState(page);
-        expect(s.speed).toBe(0);
+        expect(s.speed).toBe(-1);
+
+        await page.evaluate(() => {
+            const { nav } = window._t;
+            nav.decreaseSpeed();
+            nav.decreaseSpeed();
+        });
+        s = await readState(page);
+        expect(s.speed).toBe(-2);
     });
 
     test('keyboard yaw rotates geographic heading only, not camera quaternion', async ({ page }) => {
@@ -354,7 +370,7 @@ test.describe('FlightNavigation', () => {
         expect(s.quat.w).toBeCloseTo(quatBefore.w, 6);
     });
 
-    test('latitude clamps at dataset boundary ±90', async ({ page }) => {
+    test('latitude travel near poles: canonical stays in [-90, 90]', async ({ page }) => {
         await setupNav(page, { startLat: 80, startLon: 0, startHeading: 0 });
 
         await page.evaluate(() => {
@@ -366,10 +382,13 @@ test.describe('FlightNavigation', () => {
             for (let i = 0; i < 100; i++) nav.update(0.1); // 10s = 20km
         });
         let s = await readState(page);
-        expect(s.geoLat).toBeLessThanOrEqual(90);
+        // Raw lat is continuous; canonical wraps into [-90, 90]
         expect(s.geoLat).toBeGreaterThan(80);
+        const r1 = await page.evaluate(() => window._t.nav.canonLat);
+        expect(r1).toBeGreaterThanOrEqual(-90);
+        expect(r1).toBeLessThanOrEqual(90);
 
-        // Verify south pole clamp at -90
+        // Head south from near south pole
         await page.evaluate(() => {
             const { nav } = window._t;
             nav.geoLat = -89;
@@ -377,7 +396,9 @@ test.describe('FlightNavigation', () => {
             for (let i = 0; i < 100; i++) nav.update(0.1);
         });
         s = await readState(page);
-        expect(s.geoLat).toBeGreaterThanOrEqual(-90);
+        const r2 = await page.evaluate(() => window._t.nav.canonLat);
+        expect(r2).toBeGreaterThanOrEqual(-90);
+        expect(r2).toBeLessThanOrEqual(90);
     });
 
     test('zoom uses shared ViewportManager.zoomFactor', async ({ page }) => {
@@ -566,10 +587,11 @@ test.describe('FlightNavigation', () => {
         expect(maxSpeed).toBe(1000);
     });
 
-    test('speed clamps at 1000 via keyboard and wheel', async ({ page }) => {
+    test('speed clamps at ±1000 via keyboard and wheel', async ({ page }) => {
         await setupNav(page);
         const r = await page.evaluate(() => {
             const { nav } = window._t;
+            // Positive ceiling
             nav.forwardSpeed = 999.5;
             nav.increaseSpeed(); // +0.5 → 1000
             const atCeiling = nav.forwardSpeed;
@@ -582,13 +604,34 @@ test.describe('FlightNavigation', () => {
             const wheelPast = nav.forwardSpeed;
             nav.decreaseSpeed(); // 1000 - 0.5 = 999.5
             const decreased = nav.forwardSpeed;
-            return { atCeiling, pastCeiling, wheelCeiling, wheelPast, decreased };
+            // Negative floor
+            nav.forwardSpeed = -999.5;
+            nav.decreaseSpeed(); // -0.5 → -1000
+            const atFloor = nav.forwardSpeed;
+            nav.decreaseSpeed(); // clamped
+            const pastFloor = nav.forwardSpeed;
+            nav.forwardSpeed = -999.9;
+            nav.adjustSpeedWheel(100); // -0.25 → clamped at -1000
+            const wheelFloor = nav.forwardSpeed;
+            nav.adjustSpeedWheel(100);
+            const wheelPastFloor = nav.forwardSpeed;
+            nav.increaseSpeed(); // -1000 + 0.5 = -999.5
+            const increased = nav.forwardSpeed;
+            return {
+                atCeiling, pastCeiling, wheelCeiling, wheelPast, decreased,
+                atFloor, pastFloor, wheelFloor, wheelPastFloor, increased,
+            };
         });
         expect(r.atCeiling).toBe(1000);
         expect(r.pastCeiling).toBe(1000);
         expect(r.wheelCeiling).toBe(1000);
         expect(r.wheelPast).toBe(1000);
         expect(r.decreased).toBe(999.5);
+        expect(r.atFloor).toBe(-1000);
+        expect(r.pastFloor).toBe(-1000);
+        expect(r.wheelFloor).toBe(-1000);
+        expect(r.wheelPastFloor).toBe(-1000);
+        expect(r.increased).toBe(-999.5);
     });
 
     test('geographic displacement at 1000 km/s with maxDt cap', async ({ page }) => {
@@ -624,16 +667,20 @@ test.describe('FlightNavigation', () => {
             for (let i = 0; i < 3; i++) nav.update(0.1);
             return {
                 lat: nav.geoLat, lon: nav.geoLon,
+                canonLat: nav.canonLat, canonLon: nav.canonLon,
                 latFinite: isFinite(nav.geoLat),
                 lonFinite: isFinite(nav.geoLon),
-                latInRange: nav.geoLat >= -90 && nav.geoLat <= 90,
-                lonInRange: nav.geoLon >= -180 && nav.geoLon <= 180,
+                canonLatInRange: nav.canonLat >= -90 && nav.canonLat <= 90,
+                canonLonInRange: nav.canonLon >= -180 && nav.canonLon < 180,
             };
         });
         expect(r.latFinite).toBe(true);
         expect(r.lonFinite).toBe(true);
-        expect(r.latInRange).toBe(true);
-        expect(r.lonInRange).toBe(true);
+        // Raw coords are continuous (may exceed ±90/±180); canonical wraps
+        expect(r.canonLatInRange).toBe(true);
+        expect(r.canonLonInRange).toBe(true);
+        // Heading east at 1000 km/s from lon 100: raw lon must increase
+        expect(r.lon).toBeGreaterThan(100);
     });
 
     test('dateline wrap at high speed', async ({ page }) => {
@@ -642,10 +689,12 @@ test.describe('FlightNavigation', () => {
             const { nav } = window._t;
             nav.forwardSpeed = 1000;
             nav.update(0.1); // 100 km east → dLon ≈ 0.898°, 179.5+0.898 > 180
-            return { lon: nav.geoLon };
+            return { lon: nav.geoLon, canonLon: nav.canonLon };
         });
-        expect(r.lon).toBeLessThan(0);
-        expect(r.lon).toBeCloseTo(-179.602, 2);
+        // Raw longitude is continuous: 179.5 + 0.898 > 180
+        expect(r.lon).toBeGreaterThan(180);
+        // Canonical longitude wraps into [-180, 180)
+        expect(r.canonLon).toBeCloseTo(-179.602, 2);
     });
 
     test('stop and goHome reset from high speed', async ({ page }) => {
@@ -669,6 +718,181 @@ test.describe('FlightNavigation', () => {
         expect(r.lat).toBeCloseTo(42.9, 4);
         expect(r.lon).toBeCloseTo(5.9, 4);
     });
+
+    // ── Signed speed domain [-1000, +1000] ──────────────────────────
+
+    test('single S from zero: speed -0.5; S taps cross zero from positive', async ({ page }) => {
+        await setupNav(page);
+        const r = await page.evaluate(() => {
+            const { nav } = window._t;
+            // Single S from zero
+            nav.decreaseSpeed();
+            const fromZero = nav.forwardSpeed;
+            // Reset to +1.0
+            nav.forwardSpeed = 1.0;
+            nav.decreaseSpeed(); // +0.5
+            const step1 = nav.forwardSpeed;
+            nav.decreaseSpeed(); // 0
+            const step2 = nav.forwardSpeed;
+            nav.decreaseSpeed(); // -0.5
+            const step3 = nav.forwardSpeed;
+            return { fromZero, step1, step2, step3 };
+        });
+        expect(r.fromZero).toBe(-0.5);
+        expect(r.step1).toBe(0.5);
+        expect(r.step2).toBe(0);
+        expect(r.step3).toBe(-0.5);
+    });
+
+    test('W from negative increases toward positive', async ({ page }) => {
+        await setupNav(page);
+        const r = await page.evaluate(() => {
+            const { nav } = window._t;
+            nav.forwardSpeed = -3;
+            nav.increaseSpeed(); // -2.5
+            const after1 = nav.forwardSpeed;
+            for (let i = 0; i < 6; i++) nav.increaseSpeed(); // +0.5
+            const after7 = nav.forwardSpeed;
+            return { after1, after7 };
+        });
+        expect(r.after1).toBe(-2.5);
+        expect(r.after7).toBe(0.5);
+    });
+
+    test('signed displacement: ±speed at same state, heading 0 and oblique', async ({ page }) => {
+        await setupNav(page, { startLat: 10, startLon: 20, startHeading: 0, maxDt: 0.1 });
+        const r = await page.evaluate(() => {
+            const { nav } = window._t;
+            const S = { lat: nav.geoLat, lon: nav.geoLon, h: nav.heading };
+            // +1000 for one capped frame, heading north
+            nav.forwardSpeed = 1000;
+            nav.update(5.0);
+            const posN = { lat: nav.geoLat, lon: nav.geoLon };
+            // Reset exact same state, -1000
+            nav.geoLat = S.lat; nav.geoLon = S.lon;
+            nav.forwardSpeed = -1000;
+            nav.update(5.0);
+            const negN = { lat: nav.geoLat, lon: nav.geoLon };
+            // Oblique heading (PI/4 = NE): exercises longitude
+            nav.heading = Math.PI / 4;
+            nav.geoLat = S.lat; nav.geoLon = S.lon;
+            nav.forwardSpeed = 1000;
+            nav.update(5.0);
+            const posNE = { lat: nav.geoLat, lon: nav.geoLon };
+            nav.geoLat = S.lat; nav.geoLon = S.lon;
+            nav.forwardSpeed = -1000;
+            nav.update(5.0);
+            const negNE = { lat: nav.geoLat, lon: nav.geoLon };
+            return { S, posN, negN, posNE, negNE };
+        });
+        // Heading north: lat changes, lon unchanged
+        const dLatPos = r.posN.lat - r.S.lat;
+        const dLatNeg = r.negN.lat - r.S.lat;
+        expect(dLatPos).toBeGreaterThan(0);
+        expect(dLatNeg).toBeCloseTo(-dLatPos, 6);
+        expect(r.posN.lon).toBeCloseTo(r.S.lon, 8);
+        expect(r.negN.lon).toBeCloseTo(r.S.lon, 8);
+        // Oblique NE: both lat and lon change with opposite sign
+        expect(r.posNE.lat - r.S.lat).toBeGreaterThan(0);
+        expect(r.negNE.lat - r.S.lat).toBeCloseTo(-(r.posNE.lat - r.S.lat), 6);
+        expect(r.posNE.lon - r.S.lon).toBeGreaterThan(0);
+        expect(r.negNE.lon - r.S.lon).toBeCloseTo(-(r.posNE.lon - r.S.lon), 6);
+    });
+
+    test('held S ramp crosses zero: frame-rate independent at 30/60/120 Hz', async ({ page }) => {
+        // maxSpeed=1000 (default), start at +5. S held for 2.3s (0.3 delay + 2s active).
+        // At 2s active the ramp integral ≈ 33.5, well below maxSpeed=1000 saturation.
+        await setupNav(page);
+        const r = await page.evaluate(() => {
+            const { nav } = window._t;
+            const results = {};
+            for (const hz of [30, 60, 120]) {
+                nav.forwardSpeed = 5;
+                nav.startSpeedHold(-1);
+                const steps = Math.round(2.3 * hz);
+                const dt = 1 / hz;
+                for (let i = 0; i < steps; i++) nav.update(dt);
+                results[`s${hz}`] = nav.forwardSpeed;
+                nav.stopSpeedHold();
+            }
+            return results;
+        });
+        // All three must have crossed zero
+        expect(r.s30).toBeLessThan(0);
+        expect(r.s60).toBeLessThan(0);
+        expect(r.s120).toBeLessThan(0);
+        // Frame-rate independence: analytic integral → mathematically identical below saturation
+        expect(r.s30).toBeCloseTo(r.s60, 8);
+        expect(r.s60).toBeCloseTo(r.s120, 8);
+        // Not saturated at -1000
+        expect(r.s30).toBeGreaterThan(-100);
+    });
+
+    test('negative speed maintained across update frames', async ({ page }) => {
+        await setupNav(page);
+        const r = await page.evaluate(() => {
+            const { nav } = window._t;
+            nav.forwardSpeed = -5;
+            for (let i = 0; i < 60; i++) nav.update(1 / 60);
+            return { speed: nav.forwardSpeed };
+        });
+        expect(r.speed).toBe(-5);
+    });
+
+    test('held W ramp crosses zero from negative: frame-rate independent', async ({ page }) => {
+        await setupNav(page);
+        const r = await page.evaluate(() => {
+            const { nav } = window._t;
+            const results = {};
+            for (const hz of [30, 60, 120]) {
+                nav.forwardSpeed = -5;
+                nav.startSpeedHold(+1); // W held
+                const steps = Math.round(2.3 * hz);
+                const dt = 1 / hz;
+                for (let i = 0; i < steps; i++) nav.update(dt);
+                results[`s${hz}`] = nav.forwardSpeed;
+                nav.stopSpeedHold();
+            }
+            return results;
+        });
+        expect(r.s30).toBeGreaterThan(0);
+        expect(r.s60).toBeGreaterThan(0);
+        expect(r.s120).toBeGreaterThan(0);
+        expect(r.s30).toBeCloseTo(r.s60, 8);
+        expect(r.s60).toBeCloseTo(r.s120, 8);
+        expect(r.s30).toBeLessThan(100);
+    });
+
+    test('negative speed: stop resets to 0, goHome restores, pause preserves', async ({ page }) => {
+        await setupNav(page);
+        const r = await page.evaluate(() => {
+            const { nav } = window._t;
+            // stop from negative
+            nav.forwardSpeed = -50;
+            nav.stop();
+            const afterStop = nav.forwardSpeed;
+            // goHome from negative
+            nav.unfreeze();
+            nav.forwardSpeed = -50;
+            for (let i = 0; i < 5; i++) nav.update(0.1);
+            const latMoved = nav.geoLat;
+            nav.goHome();
+            const afterHome = nav.forwardSpeed;
+            const latHome = nav.geoLat;
+            // pause preserves negative
+            nav.forwardSpeed = -20;
+            nav.togglePause();
+            const afterPause = nav.forwardSpeed;
+            nav.togglePause(); // resume
+            const afterResume = nav.forwardSpeed;
+            return { afterStop, afterHome, latMoved, latHome, afterPause, afterResume };
+        });
+        expect(r.afterStop).toBe(0);
+        expect(r.afterHome).toBe(0);
+        expect(r.latMoved).toBeLessThan(r.latHome);
+        expect(r.afterPause).toBe(-20);
+        expect(r.afterResume).toBe(-20);
+    });
 });
 
 test.describe('DesktopInput', () => {
@@ -678,7 +902,9 @@ test.describe('DesktopInput', () => {
         await gotoHarness(page);
     });
 
-    test('blur stops flight and pauses', async ({ page }) => {
+    // Pause is the P key only: focus / visibility loss must neither pause
+    // nor stop the flight — they only drop held keys.
+    test('blur keeps flight running and does not pause', async ({ page }) => {
         await setupNavWithInput(page);
 
         await page.evaluate(() => {
@@ -694,11 +920,11 @@ test.describe('DesktopInput', () => {
             speed: window._t.nav.forwardSpeed,
             paused: window._t.nav.paused,
         }));
-        expect(after.speed).toBe(0);
-        expect(after.paused).toBe(true);
+        expect(after.speed).toBe(1.0);
+        expect(after.paused).toBe(false);
     });
 
-    test('visibility hidden stops flight and pauses', async ({ page }) => {
+    test('visibility hidden keeps flight running and does not pause', async ({ page }) => {
         await setupNavWithInput(page);
 
         await page.evaluate(() => window._t.nav.increaseSpeed());
@@ -712,8 +938,34 @@ test.describe('DesktopInput', () => {
             speed: window._t.nav.forwardSpeed,
             paused: window._t.nav.paused,
         }));
-        expect(after.speed).toBe(0);
-        expect(after.paused).toBe(true);
+        expect(after.speed).toBe(0.5);
+        expect(after.paused).toBe(false);
+    });
+
+    test('blur releases held axis keys', async ({ page }) => {
+        await setupNavWithInput(page);
+
+        const result = await page.evaluate(() => {
+            const { nav } = window._t;
+            document.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyA', bubbles: true }));
+            const lateralHeld = nav._lateralInput;
+            window.dispatchEvent(new Event('blur'));
+            return { lateralHeld, lateralAfterBlur: nav._lateralInput };
+        });
+
+        expect(result.lateralHeld).toBe(-1);
+        expect(result.lateralAfterBlur).toBe(0);
+    });
+
+    test('Escape does not pause', async ({ page }) => {
+        await setupNavWithInput(page);
+
+        const paused = await page.evaluate(() => {
+            document.dispatchEvent(new KeyboardEvent('keydown', { code: 'Escape', bubbles: true }));
+            return window._t.nav.paused;
+        });
+
+        expect(paused).toBe(false);
     });
 
     test('stop ends active mouse drag', async ({ page }) => {
@@ -741,7 +993,7 @@ test.describe('DesktopInput', () => {
         expect(result.speed).toBe(0);
     });
 
-    test('held Escape repeat after blur stays paused', async ({ page }) => {
+    test('held P repeat after blur stays paused', async ({ page }) => {
         await setupNavWithInput(page);
 
         const result = await page.evaluate(() => {
@@ -750,25 +1002,25 @@ test.describe('DesktopInput', () => {
             nav.increaseSpeed();
 
             // Pause
-            document.dispatchEvent(new KeyboardEvent('keydown', { code: 'Escape', repeat: false, bubbles: true }));
-            const pausedAfterEsc = nav.paused;
+            document.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyP', repeat: false, bubbles: true }));
+            const pausedAfterP = nav.paused;
 
-            // Blur while Escape held — _interruptFlight
+            // Blur while P held — drops held keys, pause unchanged
             window.dispatchEvent(new Event('blur'));
             const pausedAfterBlur = nav.paused;
 
-            // Auto-repeat from held Escape (repeat=true): must stay paused
-            document.dispatchEvent(new KeyboardEvent('keydown', { code: 'Escape', repeat: true, bubbles: true }));
+            // Auto-repeat from held P (repeat=true): must stay paused
+            document.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyP', repeat: true, bubbles: true }));
             const pausedAfterHeldRepeat = nav.paused;
 
-            // Fresh Escape press (repeat=false): resumes
-            document.dispatchEvent(new KeyboardEvent('keydown', { code: 'Escape', repeat: false, bubbles: true }));
+            // Fresh P press (repeat=false): resumes
+            document.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyP', repeat: false, bubbles: true }));
             const pausedAfterFreshPress = nav.paused;
 
-            return { pausedAfterEsc, pausedAfterBlur, pausedAfterHeldRepeat, pausedAfterFreshPress };
+            return { pausedAfterP, pausedAfterBlur, pausedAfterHeldRepeat, pausedAfterFreshPress };
         });
 
-        expect(result.pausedAfterEsc).toBe(true);
+        expect(result.pausedAfterP).toBe(true);
         expect(result.pausedAfterBlur).toBe(true);
         // Held repeat does NOT resume
         expect(result.pausedAfterHeldRepeat).toBe(true);
@@ -776,31 +1028,31 @@ test.describe('DesktopInput', () => {
         expect(result.pausedAfterFreshPress).toBe(false);
     });
 
-    test('Escape released outside window then fresh press resumes', async ({ page }) => {
+    test('P released outside window then fresh press resumes', async ({ page }) => {
         await setupNavWithInput(page);
 
         const result = await page.evaluate(() => {
             const { nav } = window._t;
             nav.increaseSpeed();
 
-            // Hold Escape → pause
-            document.dispatchEvent(new KeyboardEvent('keydown', { code: 'Escape', repeat: false, bubbles: true }));
+            // Hold P → pause
+            document.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyP', repeat: false, bubbles: true }));
             const paused1 = nav.paused;
 
-            // Blur while Escape held → _interruptFlight
+            // Blur while P held → pause unchanged
             window.dispatchEvent(new Event('blur'));
             const paused2 = nav.paused;
 
-            // Escape released outside window: no keyup delivered.
-            // User presses Escape again (genuinely new press):
-            document.dispatchEvent(new KeyboardEvent('keydown', { code: 'Escape', repeat: false, bubbles: true }));
+            // P released outside window: no keyup delivered.
+            // User presses P again (genuinely new press):
+            document.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyP', repeat: false, bubbles: true }));
             const paused3 = nav.paused;
 
-            // Release Escape
-            document.dispatchEvent(new KeyboardEvent('keyup', { code: 'Escape', bubbles: true }));
+            // Release P
+            document.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyP', bubbles: true }));
 
-            // Press Escape again → should toggle back to paused
-            document.dispatchEvent(new KeyboardEvent('keydown', { code: 'Escape', repeat: false, bubbles: true }));
+            // Press P again → should toggle back to paused
+            document.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyP', repeat: false, bubbles: true }));
             const paused4 = nav.paused;
 
             return { paused1, paused2, paused3, paused4 };
@@ -814,7 +1066,7 @@ test.describe('DesktopInput', () => {
         expect(result.paused4).toBe(true);
     });
 
-    test('blur while already paused still zeros speed', async ({ page }) => {
+    test('blur while paused keeps speed and pause', async ({ page }) => {
         await setupNavWithInput(page);
 
         const result = await page.evaluate(() => {
@@ -823,7 +1075,7 @@ test.describe('DesktopInput', () => {
             nav.increaseSpeed();
             const speedBefore = nav.forwardSpeed;
 
-            document.dispatchEvent(new KeyboardEvent('keydown', { code: 'Escape', bubbles: true }));
+            document.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyP', bubbles: true }));
             const pausedAfterPause = nav.paused;
 
             window.dispatchEvent(new Event('blur'));
@@ -838,7 +1090,7 @@ test.describe('DesktopInput', () => {
 
         expect(result.speedBefore).toBe(1.0);
         expect(result.pausedAfterPause).toBe(true);
-        expect(result.speedAfterBlur).toBe(0);
+        expect(result.speedAfterBlur).toBe(1.0);
         expect(result.pausedAfterBlur).toBe(true);
     });
 
@@ -957,17 +1209,17 @@ test.describe('DesktopInput', () => {
             const scaleBefore = nav.viewScale;
 
             // Pause
-            document.dispatchEvent(new KeyboardEvent('keydown', { code: 'Escape', bubbles: true }));
-            document.dispatchEvent(new KeyboardEvent('keyup', { code: 'Escape', bubbles: true }));
+            document.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyP', bubbles: true }));
+            document.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyP', bubbles: true }));
             const pausedAfterEsc = nav.paused;
 
             // Press F while paused
             document.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyF', bubbles: true }));
             const zoomDuringPause = nav._zoomInput;
 
-            // Resume with Escape while F still held
-            document.dispatchEvent(new KeyboardEvent('keydown', { code: 'Escape', bubbles: true }));
-            document.dispatchEvent(new KeyboardEvent('keyup', { code: 'Escape', bubbles: true }));
+            // Resume with P while F still held
+            document.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyP', bubbles: true }));
+            document.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyP', bubbles: true }));
             const pausedAfterResume = nav.paused;
             const zoomAfterResume = nav._zoomInput;
             const frozenAfterResume = nav._frozen;
@@ -1277,11 +1529,6 @@ test.describe('DesktopInput', () => {
             const pausedAfterBlur = nav.paused;
             const pressedAfterBlur = input._pressed.size;
 
-            // Resume with Escape
-            document.dispatchEvent(new KeyboardEvent('keydown', { code: 'Escape', bubbles: true }));
-            document.dispatchEvent(new KeyboardEvent('keyup', { code: 'Escape', bubbles: true }));
-            const pausedAfterResume = nav.paused;
-
             // Fresh A keydown (genuinely new — not a stale repeat)
             document.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyA', bubbles: true }));
             const lateralAfterFreshA = nav._lateralInput;
@@ -1290,16 +1537,16 @@ test.describe('DesktopInput', () => {
 
             return {
                 lateralBefore, lateralAfterBlur, pausedAfterBlur,
-                pressedAfterBlur, pausedAfterResume, lateralAfterFreshA,
+                pressedAfterBlur, lateralAfterFreshA,
             };
         });
 
         expect(result.lateralBefore).toBe(-1);
         expect(result.lateralAfterBlur).toBe(0);
-        expect(result.pausedAfterBlur).toBe(true);
+        // Blur never pauses (P key only)
+        expect(result.pausedAfterBlur).toBe(false);
         // _pressed must be empty after blur (stale state cleared)
         expect(result.pressedAfterBlur).toBe(0);
-        expect(result.pausedAfterResume).toBe(false);
         // Fresh A press must work (not blocked by stale _pressed)
         expect(result.lateralAfterFreshA).toBe(-1);
     });
@@ -1324,5 +1571,97 @@ test.describe('DesktopInput', () => {
         expect(r.afterW).toBe(1000);
         expect(r.afterW2).toBe(1000);
         expect(r.afterWheel).toBe(1000);
+    });
+
+    // ── Signed speed via keyboard ───────────────────────────────────
+
+    test('S key from zero enters negative; release maintains cruise', async ({ page }) => {
+        await setupNavWithInput(page);
+        const r = await page.evaluate(() => {
+            const { nav } = window._t;
+            // S from zero
+            document.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyS', bubbles: true }));
+            const afterS = nav.forwardSpeed;
+            document.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyS', bubbles: true }));
+            const afterRelease = nav.forwardSpeed;
+            // Cruise maintained across frames
+            for (let i = 0; i < 30; i++) nav.update(1 / 60);
+            const afterFrames = nav.forwardSpeed;
+            return { afterS, afterRelease, afterFrames };
+        });
+        expect(r.afterS).toBe(-0.5);
+        expect(r.afterRelease).toBe(-0.5);
+        expect(r.afterFrames).toBe(-0.5);
+    });
+
+    test('keyboard S and wheel reach -1000 floor and clamp', async ({ page }) => {
+        await setupNavWithInput(page);
+        const r = await page.evaluate(() => {
+            const { nav, input } = window._t;
+            nav.forwardSpeed = -999.5;
+            document.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyS', bubbles: true }));
+            const afterS = nav.forwardSpeed;
+            document.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyS', bubbles: true }));
+            document.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyS', bubbles: true }));
+            const afterS2 = nav.forwardSpeed;
+            document.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyS', bubbles: true }));
+            input.canvas.dispatchEvent(new WheelEvent('wheel', {
+                deltaY: 100, bubbles: true, cancelable: true,
+            }));
+            const afterWheel = nav.forwardSpeed;
+            return { afterS, afterS2, afterWheel };
+        });
+        expect(r.afterS).toBe(-1000);
+        expect(r.afterS2).toBe(-1000);
+        expect(r.afterWheel).toBe(-1000);
+    });
+
+    test('blur zeros negative speed and pauses', async ({ page }) => {
+        await setupNavWithInput(page);
+        const r = await page.evaluate(() => {
+            const { nav } = window._t;
+            nav.forwardSpeed = -25;
+            window.dispatchEvent(new Event('blur'));
+            return { speed: nav.forwardSpeed, paused: nav.paused };
+        });
+        expect(r.speed).toBe(0);
+        expect(r.paused).toBe(true);
+    });
+
+    test('visibilitychange hidden zeros negative speed', async ({ page }) => {
+        await setupNavWithInput(page);
+        const r = await page.evaluate(() => {
+            const { nav } = window._t;
+            nav.forwardSpeed = -10;
+            // Simulate hidden (dispatches visibilitychange with document.hidden)
+            Object.defineProperty(document, 'hidden', { value: true, configurable: true });
+            document.dispatchEvent(new Event('visibilitychange'));
+            Object.defineProperty(document, 'hidden', { value: false, configurable: true });
+            return { speed: nav.forwardSpeed, paused: nav.paused };
+        });
+        expect(r.speed).toBe(0);
+        expect(r.paused).toBe(true);
+    });
+
+    test('W+S simultaneous cancels ramp at negative speed', async ({ page }) => {
+        await setupNavWithInput(page);
+        const r = await page.evaluate(() => {
+            const { nav } = window._t;
+            nav.forwardSpeed = -5;
+            // Hold S (starts ramp dir=-1)
+            document.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyS', bubbles: true }));
+            const holdS = nav._speedHold?.dir;
+            // Add W (both held → ramp cancelled)
+            document.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyW', bubbles: true }));
+            const holdBoth = nav._speedHold;
+            // Release W → S remains, ramp resumes dir=-1
+            document.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyW', bubbles: true }));
+            const holdAfter = nav._speedHold?.dir;
+            document.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyS', bubbles: true }));
+            return { holdS, holdBoth, holdAfter, speed: nav.forwardSpeed };
+        });
+        expect(r.holdS).toBe(-1);
+        expect(r.holdBoth).toBeNull();
+        expect(r.holdAfter).toBe(-1);
     });
 });

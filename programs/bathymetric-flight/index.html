@@ -67,10 +67,21 @@
             <input type="checkbox" id="debug-mode-toggle" autocomplete="off">
             <label for="debug-mode-toggle">Debug mode</label>
         </div>
+        <div id="hud-xr" hidden>
+            <label for="xr-scale-slider">VR world scale</label>
+            <input type="range" id="xr-scale-slider" min="-2.5" max="0" step="0.01" value="-1"
+                   aria-label="VR world scale">
+            <span id="xr-scale-value"></span>
+        </div>
         <div id="hud-labels">
             <input type="checkbox" id="labels-toggle" autocomplete="off" checked>
             <label for="labels-toggle">Feature names</label>
             <span id="labels-count" role="status"></span>
+        </div>
+        <div id="hud-places">
+            <input type="checkbox" id="places-toggle" autocomplete="off" checked>
+            <label for="places-toggle">Countries &amp; Cities</label>
+            <span id="places-count" role="status"></span>
         </div>
     </div>
 
@@ -92,10 +103,18 @@
             <tr><td>F / + / =</td><td>Zoom in (descent)</td></tr>
             <tr><td>R / - / NumSub</td><td>Zoom out (ascent)</td></tr>
             <tr><td>Space</td><td>Stop all motion</td></tr>
-            <tr><td>Escape</td><td>Pause / Resume</td></tr>
+            <tr><td>P</td><td>Pause / Resume</td></tr>
+            <tr><td colspan="2"><b>VR (Quest via Link)</b> &mdash; <i>Enter VR</i> button, bottom centre</td></tr>
+            <tr><td>Left stick &uarr;&darr;</td><td>Throttle (speed up / down)</td></tr>
+            <tr><td>Left stick &larr;&rarr;</td><td>Strafe</td></tr>
+            <tr><td>Right stick &larr;&rarr;</td><td>Heading</td></tr>
+            <tr><td>Right stick &uarr;&darr;</td><td>Descend / ascend (zoom)</td></tr>
+            <tr><td>A</td><td>Stop</td></tr>
+            <tr><td>Escape</td><td>Leave the full-screen spy view</td></tr>
             <tr><td>Home</td><td>Reset to start</td></tr>
             <tr><td>Debug mode <small>(HUD)</small></td><td>Free observer: orbit / pan / dolly</td></tr>
             <tr><td>Feature names <small>(HUD)</small></td><td>Undersea feature labels; click a name for details</td></tr>
+            <tr><td>Countries &amp; Cities <small>(HUD)</small></td><td>Countries, capitals, cities &ge; Toulon (~358k); click for details</td></tr>
         </table>
         <p class="note">
             Speed is maintained when W/S are released.
@@ -118,6 +137,7 @@
             Imagery: NASA Blue Marble (GIBS WMS).<br>
             Feature names: IHO-IOC GEBCO Gazetteer of Undersea Feature Names;
             mud volcanoes: EMODnet Geology (CC BY 4.0).<br>
+            Countries &amp; cities: Natural Earth (public domain).<br>
             Label colours: <span style="color:#5fd6ff">canyons &amp; channels</span>,
             <span style="color:#ffd166">seamounts &amp; banks</span>,
             <span style="color:#ff9a5c">mud volcanoes &amp; seeps</span>,

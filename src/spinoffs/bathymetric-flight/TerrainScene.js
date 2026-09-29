@@ -223,6 +223,10 @@ export class TerrainScene {
      * @param {number} [opts.verticalExaggeration] - default 4
      * @param {THREE.PerspectiveCamera} [opts.camera] - camera for frustum footprint computation
      * @param {string|null} [opts.imagery] - 'nasa' selects NASA mode on boot; default uses GEBCO gradient
+     * @param {number} [opts.fixedSupportRadius] - clip radius (scene units) that
+     *        replaces the progressive support law; used by the spy view
+     * @param {number} [opts.verticalGain=1] - multiplies metres → scene Y on
+     *        top of the exaggerations; see setVerticalGain()
      */
     constructor(scene, renderer, opts = {}) {
         this.scene    = scene;
@@ -268,7 +272,14 @@ export class TerrainScene {
 
         // Live horizontal support radius (scene units).  Recomputed from
         // viewScale every update(); starts at the baseline (m = 1).
-        this._supportRadius = FIXED_SUPPORT_RADIUS;
+        // A fixed radius (spy view) bypasses the progressive law.
+        const fixedR = opts.fixedSupportRadius;
+        this._fixedSupportRadius = Number.isFinite(fixedR) && fixedR > 0 ? fixedR : null;
+        this._supportRadius = this._fixedSupportRadius ?? FIXED_SUPPORT_RADIUS;
+
+        // Extra vertical scale for views far from the flight's scale.
+        const gain = opts.verticalGain;
+        this._verticalGain = Number.isFinite(gain) && gain > 0 ? gain : 1;
 
 
         // Last known latitude for footprint and geographic state
@@ -286,6 +297,9 @@ export class TerrainScene {
 
         // Callback for programmatic mode changes (HUD sync)
         this.onSurfaceModeChange = null;
+
+        // Fired after each DEM commit (tiles on screen); see _demCommittedBounds.
+        this.onTilesRendered = null;
 
         // Last known state for WMS refresh
         this._lastGeoBounds = null;
@@ -355,7 +369,7 @@ export class TerrainScene {
         }
 
         // Vertical scale: 1 scene Y unit = 100 km
-        const baseRescaleY = 1.0 / METRES_PER_SCENE_UNIT;
+        const baseRescaleY = this._verticalGain / METRES_PER_SCENE_UNIT;
         dem.setBaseRescales(baseRescaleY, baseRescaleY);
         dem.setElevationExaggeration(this._surfExag, this._depthExag);
 
@@ -387,6 +401,7 @@ export class TerrainScene {
         dem.onTilesRendered = () => {
             this._tilesRendered = true;
             this._ready = !this._disposed;
+            this.onTilesRendered?.();
             // Refresh WMS overlay with bounds derived from the committed DEM
             // state (not the cached _lastGeoBounds which may be one frame stale).
             if (this.wms && this._surfaceMode === 'nasa') {
@@ -581,7 +596,7 @@ export class TerrainScene {
         // changes or tile arrivals.  Applied once here, to the world-space
         // XZ clip and to the backing demand; the mesh transform, vertical
         // scale and exaggeration uniforms are untouched.
-        const supportRadius = this.supportRadiusFor(viewScale);
+        const supportRadius = this._fixedSupportRadius ?? this.supportRadiusFor(viewScale);
         this._supportRadius = supportRadius;
         // Re-asserted every frame rather than on change: setCircularClipping
         // writes the atlas/CPU/plane materials, and a surface-mode swap can
@@ -1006,7 +1021,7 @@ export class TerrainScene {
      * @returns {{radius:number, yMin:number, yMax:number}} scene units
      */
     getSupportBounds() {
-        const k = ELEV_ENVELOPE_M / METRES_PER_SCENE_UNIT;
+        const k = ELEV_ENVELOPE_M * this._verticalGain / METRES_PER_SCENE_UNIT;
         return {
             radius: this._supportRadius,
             yMin: -k * this._depthExag,
@@ -1631,6 +1646,31 @@ export class TerrainScene {
         return { surface: this._surfExag, depth: this._depthExag };
     }
 
+    /**
+     * Vertical gain: metres → scene Y is elevation · exaggeration · gain /
+     * METRES_PER_SCENE_UNIT.  The flight keeps 1.  The spy view sets
+     * S_ref / S so a feature framed at scale S keeps the relief proportion
+     * the flight shows at its reference scale — otherwise relief flattens
+     * as the horizontal scale grows.  Not clamped like the exaggerations.
+     * @param {number} g
+     */
+    setVerticalGain(g) {
+        if (!Number.isFinite(g) || g <= 0 || g === this._verticalGain) return;
+        this._verticalGain = g;
+        if (!this.dem) return;
+        const base = g / METRES_PER_SCENE_UNIT;
+        this.dem.setBaseRescales(base, base);
+        this.dem.setElevationExaggeration(this._surfExag, this._depthExag);
+    }
+
+    get verticalGain() { return this._verticalGain; }
+
+    /**
+     * Geographic bounds of the committed (on-screen) DEM mosaic, or null.
+     * @returns {{west:number, east:number, south:number, north:number}|null}
+     */
+    getCommittedBounds() { return this._demCommittedBounds(); }
+
     // ── Accessors ────────────────────────────────────────────────────
 
     get ready() { return this._ready; }
@@ -1641,6 +1681,7 @@ export class TerrainScene {
         this._disposed = true;
         this._ready = false;
         this.onSurfaceModeChange = null;
+        this.onTilesRendered = null;
         if (this.wms) {
             if (this.dem) this.dem.setOverlayTexture(null);
             this.wms.dispose();

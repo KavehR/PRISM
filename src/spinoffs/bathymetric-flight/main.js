@@ -21,7 +21,9 @@ import { TileAtlas } from '../../rendering/TileAtlas.js';
 import { FlightNavigation } from './FlightNavigation.js';
 import { DesktopInput } from './DesktopInput.js';
 import { DebugObserver } from './DebugObserver.js';
-import { FeatureLabels } from './FeatureLabels.js';
+import { FeatureLabels, LabelCollider } from './FeatureLabels.js';
+import { SpyView } from './SpyView.js';
+import { XRFlight, DEFAULT_WORLD_SCALE } from './XRFlight.js';
 
 // ── Logging ──────────────────────────────────────────────────────────
 //
@@ -55,6 +57,8 @@ const bathyNumberEl = document.getElementById('bathy-exag-number');
 const debugToggleEl = document.getElementById('debug-mode-toggle');
 const labelsToggleEl = document.getElementById('labels-toggle');
 const labelsCountEl  = document.getElementById('labels-count');
+const placesToggleEl = document.getElementById('places-toggle');
+const placesCountEl  = document.getElementById('places-count');
 
 // ── APP state (SceneFactory contract) ────────────────────────────────
 const APP = {
@@ -227,26 +231,143 @@ const _onDebugClick = debugToggleEl
     : null;
 if (_onDebugClick) debugToggleEl.addEventListener('click', _onDebugClick);
 
-// ── Undersea feature names ────────────────────────────────────────────
+// ── VR (WebXR via Quest Link / Air Link) ─────────────────────────────
+//
+// Offered only when Chrome reports an immersive-vr runtime (Link running);
+// ?xr=0 hides it.  The PC renders both the headset and the monitor mirror.
 
+let xr = null;
+const xrRowEl = document.getElementById('hud-xr');
+const xrScaleEl = document.getElementById('xr-scale-slider');
+const xrScaleValEl = document.getElementById('xr-scale-value');
+
+function showWorldScale(s) {
+    if (xrScaleValEl) xrScaleValEl.textContent = `world \u00D7${(1 / s).toFixed(1 / s < 10 ? 1 : 0)}`;
+}
+
+if (params.get('xr') !== '0') {
+    XRFlight.isSupported().then((ok) => {
+        if (!ok || _disposed) return;
+        xr = new XRFlight({
+            renderer: APP.renderer,
+            scene: APP.scene,
+            flightCamera: APP.camera,
+            nav,
+            cameraY: 2,
+        });
+        xr.onSpeedChange = updateSpeedDisplay;
+        xr.onSessionChange = (presenting) => {
+            document.body.classList.toggle('xr-on', presenting);
+            if (presenting) {
+                // Inspection camera and spy view are monitor-only tools.
+                debugObserver.setActive(false);
+                featureLabels.select(-1);
+            }
+            if (debugToggleEl) debugToggleEl.disabled = presenting;
+            spy.disabled = presenting;
+            if (perfMonitor.isVisible()) perfMonitor.resetSampling();
+        };
+        xr.mountButton();
+        if (xrRowEl) xrRowEl.hidden = false;
+        if (xrScaleEl) {
+            // Log slider: value = log10(s), s = world scale.
+            xrScaleEl.value = String(Math.log10(DEFAULT_WORLD_SCALE));
+            xrScaleEl.addEventListener('input', () => {
+                const sc = Math.pow(10, parseFloat(xrScaleEl.value));
+                xr.setWorldScale(sc);
+                showWorldScale(sc);
+            });
+            xrScaleEl.addEventListener('click', (e) => { if (e.detail > 0) xrScaleEl.blur(); });
+        }
+        showWorldScale(DEFAULT_WORLD_SCALE);
+    });
+}
+
+// ── Name labels: undersea features, countries & cities ───────────────
+//
+// One collider per frame for both layers, so they never overlap.  The
+// undersea layer is updated first and wins contested screen space.
+
+const labelCollider = new LabelCollider();
 const featureLabels = new FeatureLabels({
+    kind: 'undersea',
     dataUrl: '/prism/data/UnderseaFeatures/features.json',
     detailsUrl: '/prism/data/UnderseaFeatures/details.json',
+    collider: labelCollider,
 });
-if (labelsToggleEl) labelsToggleEl.checked = true;
-const _onLabelsToggle = labelsToggleEl
-    ? () => featureLabels.setVisible(labelsToggleEl.checked)
-    : null;
-// Same focus rule as Debug mode: a mouse click must not leave focus on the
+const placeLabels = new FeatureLabels({
+    kind: 'places',
+    dataUrl: '/prism/data/PlaceLabels/places.json',
+    collider: labelCollider,
+});
+// One info card at a time.
+featureLabels.onSelect = () => placeLabels.select(-1);
+placeLabels.onSelect = () => featureLabels.select(-1);
+
+// ── Spy view: orbiting 3D preview in the undersea details card ────────
+
+const spy = new SpyView({
+    renderer: APP.renderer,
+    flightTerrain: terrain,
+    card: featureLabels.card,
+    refViewScale: START_SCALE,
+});
+featureLabels.onCardDetails = (fi, det) => spy.open(det?.spy);
+featureLabels.onCardClose = () => spy.close();
+
+// Flight input is held from the start of the fullscreen transition to the
+// end of the return one (the flight itself is frozen only while fully
+// fullscreen).  Debug mode may already hold it — then leave it alone.
+let _spyHeldInput = false;
+spy.onModeChange = () => {
+    if (spy.inputHeld && !_spyHeldInput && !input.flightSuspended) {
+        input.clearTransientState();
+        input.setFlightSuspended(true);
+        _spyHeldInput = true;
+    } else if (!spy.inputHeld && _spyHeldInput) {
+        input.setFlightSuspended(false);
+        input.clearTransientState();
+        _spyHeldInput = false;
+    }
+    if (perfMonitor.isVisible()) perfMonitor.resetSampling();
+};
+
+// Same focus rule as Debug mode: a mouse click must not leave focus on a
 // checkbox, where DesktopInput would ignore the flight keys.
-const _onLabelsClick = labelsToggleEl
-    ? (e) => { if (e.detail > 0) labelsToggleEl.blur(); }
-    : null;
-if (_onLabelsToggle) {
-    labelsToggleEl.addEventListener('change', _onLabelsToggle);
-    labelsToggleEl.addEventListener('click', _onLabelsClick);
+const _labelToggles = [
+    [labelsToggleEl, featureLabels],
+    [placesToggleEl, placeLabels],
+].filter(([el]) => el).map(([el, layer]) => {
+    el.checked = true;
+    const onChange = () => layer.setVisible(el.checked);
+    const onClick = (e) => { if (e.detail > 0) el.blur(); };
+    el.addEventListener('change', onChange);
+    el.addEventListener('click', onClick);
+    return () => {
+        el.removeEventListener('change', onChange);
+        el.removeEventListener('click', onClick);
+    };
+});
+const _lastLabelCount = { undersea: -1, places: -1 };
+
+const _openCardRects = [];
+
+/** Screen rects of the open info cards; read at frame start (clean layout). */
+function measureOpenCards() {
+    _openCardRects.length = 0;
+    for (const layer of [featureLabels, placeLabels]) {
+        const root = layer.card.root;
+        if (root.classList.contains('visible')) _openCardRects.push(root.getBoundingClientRect());
+    }
 }
-let _lastLabelCount = -1;
+
+function updateLabelCount(layer, el) {
+    if (!el) return;
+    const shown = layer.visible ? layer.shownCount : 0;
+    if (shown === _lastLabelCount[layer.kind]) return;
+    _lastLabelCount[layer.kind] = shown;
+    el.textContent = layer.count ? `${shown} / ${layer.count}` : '';
+}
 
 // ── HUD updates ──────────────────────────────────────────────────────
 
@@ -258,7 +379,7 @@ function updateSpeedDisplay(speed) {
 
 function updateStatusOverlay(paused) {
     if (!statusEl) return;
-    statusEl.textContent = paused ? 'PAUSED — press Escape to resume' : '';
+    statusEl.textContent = paused ? 'PAUSED — press P to resume' : '';
     statusEl.style.display = paused ? 'block' : 'none';
 }
 
@@ -574,12 +695,12 @@ function fitCameraFar(cam) {
 // ── Animation loop (single owner) ────────────────────────────────────
 
 let prevTime = 0;
-let rafId = null;
+const MAX_FRAME_DT = 0.1;   // seconds
+let _loopRunning = false;
 let _disposed = false;
 
 function animate(time) {
     if (_disposed) return;
-    rafId = requestAnimationFrame(animate);
     if (!APP.running) return;
 
     const _pv = perfMonitor.isVisible();
@@ -589,9 +710,28 @@ function animate(time) {
     }
     if (_pv) perfMonitor.begin();
 
-    const dt = prevTime ? (time - prevTime) / 1000 : 0;
+    // First, while layout is still clean from the last frame.
+    spy.measure();
+    measureOpenCards();
+
+    // Clamped: rAF stops in a hidden tab, and focus loss no longer pauses,
+    // so the first frame back must not apply the whole absence at once.
+    const dt = prevTime ? Math.min((time - prevTime) / 1000, MAX_FRAME_DT) : 0;
     prevTime = time;
 
+    if (!spy.flightFrozen) renderFlight(dt, _pv);
+
+    if (!xr?.presenting) {
+        spy.update(dt);
+        spy.render();
+    }
+
+    if (_pv) perfMonitor.end();
+}
+
+function renderFlight(dt, _pv) {
+    const inXR = !!xr?.presenting;
+    if (inXR) xr.pollInput(dt);
     const speedChanged = nav.update(dt);
     if (speedChanged) updateSpeedDisplay(nav.forwardSpeed);
     // Terrain keeps streaming, publishing and updating from the logical
@@ -602,18 +742,23 @@ function animate(time) {
 
     // Debug mode substitutes its own observer camera for rendering only.
     debugObserver.update();
-    const viewCamera = debugObserver.camera ?? APP.camera;
+    // In VR the headset camera renders; the flight camera stays the
+    // logical reference (far fitting, LOD footprint).
+    const viewCamera = inXR ? xr.camera : (debugObserver.camera ?? APP.camera);
     // After the observer has been moved by its controls, before rendering.
-    fitCameraFar(viewCamera);
+    fitCameraFar(inXR ? APP.camera : viewCamera);
+    if (inXR) xr.syncClip();
 
     if (_pv) { perfMonitor.beginRender(); perfMonitor.beginGpuTimer(); }
     APP.renderer.render(APP.scene, viewCamera);
+    // Monitor: VR mirror from the head pose; overlays follow that camera.
+    const overlayCamera = inXR ? xr.renderMirror() : viewCamera;
     if (_pv) { perfMonitor.endGpuTimer(); perfMonitor.endRender(); }
-    APP.labelRenderer.render(APP.scene, viewCamera);
+    APP.labelRenderer.render(APP.scene, overlayCamera);
 
     // After render: pivot and camera matrices are current for this frame.
     const exag = terrain.getExaggeration();
-    featureLabels.update(viewCamera, {
+    const labelState = {
         pivot: terrain.yawPivot,
         lat: nav.geoLat,
         lon: nav.geoLon,
@@ -621,14 +766,15 @@ function animate(time) {
         radius: terrain.supportRadius,
         surfExag: exag.surface,
         depthExag: exag.depth,
-    });
-    const shown = featureLabels.visible ? featureLabels.shownCount : 0;
-    if (labelsCountEl && shown !== _lastLabelCount) {
-        _lastLabelCount = shown;
-        labelsCountEl.textContent = featureLabels.count ? `${shown} / ${featureLabels.count}` : '';
-    }
-
-    if (_pv) perfMonitor.end();
+    };
+    labelCollider.reset();
+    // No flight label under an open card — the spy window is transparent,
+    // so one placed there would show inside the spy view.
+    for (const r of _openCardRects) labelCollider.block(r.left, r.top, r.right, r.bottom);
+    featureLabels.update(overlayCamera, labelState);
+    placeLabels.update(overlayCamera, labelState);
+    updateLabelCount(featureLabels, labelsCountEl);
+    updateLabelCount(placeLabels, placesCountEl);
 }
 
 // ── Startup ──────────────────────────────────────────────────────────
@@ -637,10 +783,14 @@ async function boot() {
     try {
         // Labels are independent of the terrain; a failed load must not
         // stop the flight.
-        const labelsReady = featureLabels.load().catch((err) => {
-            console.error('Feature labels failed to load:', err);
-            if (labelsCountEl) labelsCountEl.textContent = 'unavailable';
+        const loadLabels = (layer, el) => layer.load().catch((err) => {
+            console.error(`${layer.kind} labels failed to load:`, err);
+            if (el) el.textContent = 'unavailable';
         });
+        const labelsReady = Promise.all([
+            loadLabels(featureLabels, labelsCountEl),
+            loadLabels(placeLabels, placesCountEl),
+        ]);
         await terrain.init();
         await labelsReady;
         if (_disposed || !terrain.dem) return;
@@ -653,7 +803,10 @@ async function boot() {
         if (topoNumberEl)  topoNumberEl.disabled = false;
         if (bathySliderEl) bathySliderEl.disabled = false;
         if (bathyNumberEl) bathyNumberEl.disabled = false;
-        rafId = requestAnimationFrame(animate);
+        // setAnimationLoop, not requestAnimationFrame: during a VR session
+        // three.js must drive frames from the XR session's own loop.
+        APP.renderer.setAnimationLoop(animate);
+        _loopRunning = true;
     } catch (err) {
         console.error('Bathymetric flight init failed:', err);
         if (statusEl) {
@@ -671,7 +824,8 @@ function dispose() {
     if (_disposed) return;
     _disposed = true;
     APP.running = false;
-    if (rafId) { cancelAnimationFrame(rafId); rafId = null; }
+    if (_loopRunning) { APP.renderer.setAnimationLoop(null); _loopRunning = false; }
+    xr?.dispose();
     if (_onSurfaceChange) surfaceEl.removeEventListener('change', _onSurfaceChange);
     if (_onResChange) { resEl.removeEventListener('change', _onResChange); resEl.disabled = true; }
     if (_onMosaicChange) { mosaicEl.removeEventListener('change', _onMosaicChange); mosaicEl.disabled = true; }
@@ -679,11 +833,10 @@ function dispose() {
     if (_onDebugToggle) debugToggleEl.removeEventListener('change', _onDebugToggle);
     if (_onDebugClick) debugToggleEl.removeEventListener('click', _onDebugClick);
     debugObserver.dispose();
-    if (_onLabelsToggle) {
-        labelsToggleEl.removeEventListener('change', _onLabelsToggle);
-        labelsToggleEl.removeEventListener('click', _onLabelsClick);
-    }
+    for (const off of _labelToggles) off();
+    spy.dispose();
     featureLabels.dispose();
+    placeLabels.dispose();
     if (debugToggleEl) { debugToggleEl.checked = false; debugToggleEl.disabled = true; }
     for (const fn of _exagCleanup) fn();
     if (topoSliderEl)  topoSliderEl.disabled = true;
@@ -705,4 +858,4 @@ function dispose() {
 window.addEventListener('beforeunload', dispose);
 
 // Expose for Playwright tests
-window._flightApp = { APP, terrain, nav, input, perfMonitor, debugObserver, featureLabels, dispose };
+window._flightApp = { APP, terrain, nav, input, perfMonitor, debugObserver, featureLabels, placeLabels, spy, get xr() { return xr; }, dispose };

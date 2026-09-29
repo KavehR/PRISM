@@ -264,7 +264,7 @@ html, body {
     color: #4df;
 }
 
-#hud-labels {
+#hud-xr {
     margin-top: 4px;
     pointer-events: auto;
     font-size: 11px;
@@ -274,13 +274,30 @@ html, body {
     gap: 6px;
 }
 
-#hud-labels label {
+#hud-xr[hidden] { display: none; }
+#hud-xr input[type="range"] { width: 120px; accent-color: #4df; }
+#xr-scale-value { color: #4df; min-width: 64px; }
+
+/* three.js VRButton sets its own inline font. */
+#VRButton { font-family: 'Play', sans-serif !important; }
+
+#hud-labels, #hud-places {
+    margin-top: 4px;
+    pointer-events: auto;
+    font-size: 11px;
+    color: #9a9;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+#hud-labels label, #hud-places label {
     cursor: pointer;
     white-space: nowrap;
     user-select: none;
 }
 
-#labels-toggle {
+#labels-toggle, #places-toggle {
     flex-shrink: 0;
     width: 14px;
     height: 14px;
@@ -289,11 +306,11 @@ html, body {
     cursor: pointer;
 }
 
-#labels-toggle:hover + label,
-#labels-toggle:focus-visible + label { color: #8cf; }
-#labels-toggle:checked + label { color: #4df; }
+#labels-toggle:hover + label, #places-toggle:hover + label,
+#labels-toggle:focus-visible + label, #places-toggle:focus-visible + label { color: #8cf; }
+#labels-toggle:checked + label, #places-toggle:checked + label { color: #4df; }
 
-#labels-count {
+#labels-count, #places-count {
     color: #667;
     font-size: 10px;
 }
@@ -302,7 +319,7 @@ html, body {
 
 /* Positioned by FeatureLabels.js: each label's origin is its anchor point;
    only transform and opacity change per frame. */
-#uf-layer {
+.uf-layer {
     position: fixed;
     inset: 0;
     overflow: hidden;
@@ -368,17 +385,15 @@ html, body {
     box-shadow: 0 0 0 2px #fff, 0 0 8px var(--uf-color);
 }
 
-#uf-info {
+/* The card root is transparent: head and body carry the panel, so the spy
+   window between them shows the WebGL canvas underneath (SpyView.js). */
+.uf-info {
     position: fixed;
     right: 16px;
     bottom: 16px;
     width: 340px;
-    max-height: 55vh;
+    max-height: 70vh;
     overflow-y: auto;
-    background: rgba(8, 10, 24, 0.92);
-    border: 1px solid #334;
-    border-radius: 8px;
-    padding: 12px 14px;
     font-size: 12px;
     line-height: 1.5;
     color: #bbc;
@@ -386,41 +401,85 @@ html, body {
     display: none;
 }
 
-#uf-info.visible { display: block; }
+.uf-info.visible { display: block; }
 
-#uf-info h3 {
+.uf-info .uf-head,
+.uf-info .uf-body {
+    background: rgba(8, 10, 24, 0.92);
+    border: 1px solid #334;
+}
+
+.uf-info .uf-head {
+    position: relative;
+    border-bottom: none;
+    border-radius: 8px 8px 0 0;
+    padding: 12px 14px 8px;
+}
+
+.uf-info .uf-body {
+    border-top: none;
+    border-radius: 0 0 8px 8px;
+    padding: 6px 14px 12px;
+}
+
+/* Spy window: 16:9 over the full card width, drawn by the canvas below. */
+.uf-info .uf-spy {
+    position: relative;
+    height: 191px;
+    border-left: 1px solid #334;
+    border-right: 1px solid #334;
+    box-shadow: inset 0 0 0 1px rgba(77, 221, 255, 0.18);
+    cursor: zoom-in;
+}
+
+.uf-info .uf-spy:hover { box-shadow: inset 0 0 0 1px rgba(77, 221, 255, 0.55); }
+
+.uf-info .uf-spy-status {
+    position: absolute;
+    inset: 0;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    color: #778;
+    font-size: 11px;
+    letter-spacing: 0.5px;
+}
+
+.uf-info .uf-spy.loading { cursor: progress; }
+.uf-info .uf-spy.loading .uf-spy-status { display: flex; }
+
+.uf-info h3 {
     font-size: 16px;
     font-weight: 700;
     padding-right: 20px;
     letter-spacing: 0.3px;
 }
 
-#uf-info .uf-sub {
+.uf-info .uf-sub {
     color: #889;
     font-size: 11px;
-    margin-bottom: 8px;
 }
 
-#uf-info .uf-row {
+.uf-info .uf-row {
     display: flex;
     gap: 8px;
 }
 
-#uf-info .uf-k {
+.uf-info .uf-k {
     color: #4df;
     min-width: 110px;
 }
 
-#uf-info p { margin-top: 6px; }
-#uf-info p b { color: #8cf; }
+.uf-info p { margin-top: 6px; }
+.uf-info p b { color: #8cf; }
 
-#uf-info .uf-src {
+.uf-info .uf-src {
     margin-top: 8px;
     color: #667;
     font-size: 10px;
 }
 
-#uf-info .uf-close {
+.uf-info .uf-close {
     position: absolute;
     top: 6px;
     right: 8px;
@@ -432,7 +491,90 @@ html, body {
     cursor: pointer;
 }
 
-#uf-info .uf-close:hover { color: #fff; }
+.uf-info .uf-close:hover { color: #fff; }
+
+/* ── Spy view fullscreen ──────────────────────────────────────────── */
+
+#spy-close {
+    display: none;
+    position: fixed;
+    top: 12px;
+    right: 12px;
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    border: 1px solid #667;
+    background: rgba(6, 6, 18, 0.8);
+    color: #cde;
+    font-size: 24px;
+    line-height: 1;
+    cursor: pointer;
+    z-index: 40;
+}
+
+#spy-close:hover { border-color: #4df; color: #fff; }
+
+body.spy-full #spy-close { display: block; }
+
+/* Details become a side panel over the fullscreen view. */
+body.spy-full .uf-info-undersea {
+    top: 64px;
+    bottom: 16px;
+    width: 380px;
+    max-height: none;
+    animation: uf-panel-in 0.35s ease-out;
+}
+
+body.spy-full .uf-info-undersea .uf-spy { display: none; }
+body.spy-full .uf-info-undersea .uf-head { border-bottom: 1px solid #223; }
+
+@keyframes uf-panel-in {
+    from { opacity: 0; transform: translateX(24px); }
+    to   { opacity: 1; transform: none; }
+}
+
+/* Flight-only overlays are meaningless over the spy view.  The surface and
+   exaggeration controls stay: the spy follows them live. */
+body.spy-full .uf-layer,
+body.spy-full #perf-toggle,
+body.spy-full #help-toggle,
+body.spy-full #help-panel,
+body.spy-full #hud-speed,
+body.spy-full #hud-position,
+body.spy-full #hud-scale,
+body.spy-full #hud-mosaic,
+body.spy-full #hud-resolution,
+body.spy-full #hud-debug,
+body.spy-full #hud-labels,
+body.spy-full #hud-places { display: none; }
+
+/* Countries: centred on the label point, no pin, tracked capitals. */
+.uf-country .uf-dot,
+.uf-country .uf-stem { display: none; }
+
+.uf-country .uf-text {
+    bottom: auto;
+    top: 0;
+    transform: translate(-50%, -50%);
+    letter-spacing: 1.5px;
+    opacity: 0.8;
+}
+
+/* Capitals: ringed dot.  Cities: small plain dot, fainter pin. */
+.uf-capital .uf-dot {
+    background: #060612;
+    box-shadow: 0 0 0 2px var(--uf-color), 0 0 0 3px rgba(0, 0, 0, 0.7);
+}
+
+.uf-city .uf-dot {
+    left: -2px;
+    top: -2px;
+    width: 4px;
+    height: 4px;
+}
+
+.uf-city .uf-stem,
+.uf-capital .uf-stem { opacity: 0.35; }
 
 /* ── Status overlay (PAUSED etc.) ───────────────────────────────────── */
 

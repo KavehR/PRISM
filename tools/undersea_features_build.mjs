@@ -25,6 +25,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createGebcoSampler } from './lib/gebco_sampler.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const OUT_DIR = path.join(ROOT, 'data/UnderseaFeatures');
@@ -58,69 +59,58 @@ async function fetchSources() {
     }
 }
 
-// ── GEBCO tile sampler (z8, 256² Float32, row 0 = north) ─────────────
+// ── GEBCO anchor elevation ───────────────────────────────────────────
 
-const Z = 8, TS = 256, GEBCO_W = 86400, GEBCO_H = 43200, RES = 360 / GEBCO_W;
-const MOSAIC = TS * (1 << Z);
-const MS = MOSAIC / GEBCO_W;
-const Y_PAD = (MOSAIC - GEBCO_H * MS) / 2;
 const ANCHOR_RADIUS_PX = 3;
-const _tiles = new Map();
-
-function tile(tx, ty) {
-    const key = `${tx}/${ty}`;
-    if (_tiles.has(key)) return _tiles.get(key);
-    let data = null;
-    try {
-        const buf = fs.readFileSync(path.join(TILE_DIR, String(Z), String(tx), `${ty}.bin`));
-        data = new Float32Array(buf.buffer, buf.byteOffset, TS * TS);
-    } catch { /* ocean-free padding row or missing tile */ }
-    _tiles.set(key, data);
-    return data;
-}
-
-function sampleAt(px, py) {
-    px = ((px % MOSAIC) + MOSAIC) % MOSAIC;
-    const t = tile(Math.floor(px / TS), Math.floor(py / TS));
-    if (!t) return NaN;
-    return t[(py % TS) * TS + (px % TS)];
-}
-
-function anchorElevation(lat, lon) {
-    const px = Math.floor((lon + 180) / RES * MS);
-    const py = Math.floor((90 - lat) / RES * MS + Y_PAD);
-    let max = -Infinity;
-    for (let dy = -ANCHOR_RADIUS_PX; dy <= ANCHOR_RADIUS_PX; dy++) {
-        for (let dx = -ANCHOR_RADIUS_PX; dx <= ANCHOR_RADIUS_PX; dx++) {
-            if (dx * dx + dy * dy > ANCHOR_RADIUS_PX * ANCHOR_RADIUS_PX) continue;
-            const v = sampleAt(px + dx, py + dy);
-            if (v > max) max = v;
-        }
-    }
-    return Number.isFinite(max) ? Math.round(max) : 0;
-}
+const gebco = createGebcoSampler(TILE_DIR);
+const anchorElevation = (lat, lon) => gebco.maxNear(lat, lon, ANCHOR_RADIUS_PX);
 
 // ── Size estimate (km) ───────────────────────────────────────────────
 
 const KM_PER_DEG = 111.32;
 
-function sizeFromWkt(geoms, lat) {
-    let w = Infinity, e = -Infinity, s = Infinity, n = -Infinity;
+/**
+ * Geometry bbox {w, e, s, n}, or null.  e < w when it crosses 180°.
+ * Some gazetteer geometries carry longitudes past ±180 (e.g. 192.5), so
+ * longitudes are normalised and the narrower of the two wraps is kept:
+ * [-180, 180) or [0, 360).
+ */
+function bboxFromWkt(geoms) {
+    let w = Infinity, e = -Infinity, w360 = Infinity, e360 = -Infinity;
+    let s = Infinity, n = -Infinity;
     for (const g of geoms) {
         const nums = g.match(/-?\d+(\.\d+)?/g);
         if (!nums) continue;
         for (let i = 0; i + 1 < nums.length; i += 2) {
-            const x = +nums[i], y = +nums[i + 1];
+            const x = ((+nums[i] + 180) % 360 + 360) % 360 - 180;
+            const x360 = (x + 360) % 360;
+            const y = +nums[i + 1];
             if (x < w) w = x; if (x > e) e = x;
+            if (x360 < w360) w360 = x360; if (x360 > e360) e360 = x360;
             if (y < s) s = y; if (y > n) n = y;
         }
     }
-    if (!Number.isFinite(w)) return 0;
-    let dLon = e - w;
-    if (dLon > 180) dLon = 360 - dLon;   // antimeridian-crossing geometry
-    const dx = dLon * KM_PER_DEG * Math.cos(lat * Math.PI / 180);
-    const dy = (n - s) * KM_PER_DEG;
+    if (!Number.isFinite(w)) return null;
+    if (e360 - w360 < e - w) {
+        w = w360 > 180 ? w360 - 360 : w360;
+        e = e360 > 180 ? e360 - 360 : e360;
+    }
+    return { w, e, s, n };
+}
+
+const bboxLonSpan = (b) => ((b.e - b.w) % 360 + 360) % 360;
+
+function sizeFromBbox(b, lat) {
+    if (!b) return 0;
+    const dx = bboxLonSpan(b) * KM_PER_DEG * Math.cos(lat * Math.PI / 180);
+    const dy = (b.n - b.s) * KM_PER_DEG;
     return Math.hypot(dx, dy);
+}
+
+function bboxCenter(b) {
+    let lon = b.w + bboxLonSpan(b) / 2;
+    if (lon > 180) lon -= 360;
+    return { lat: (b.s + b.n) / 2, lon };
 }
 
 function sizeFromDimension(dim) {
@@ -156,6 +146,37 @@ function rank(term, sizeKm) {
     return Math.log10(Math.max(sizeKm, 0.5)) + boost;
 }
 
+// ── Spy-view framing ─────────────────────────────────────────────────
+// The details card orbits a camera around each feature.  Framing circle:
+// centred on the geometry bbox (the label anchor can sit at one end of a
+// canyon), radius from the feature size, clamped so point features keep
+// some context and ocean-spanning ridges stay a readable region.  The
+// relief range inside it lets the camera fit the displaced terrain.
+
+const FRAME_KM_MIN = 4;
+const FRAME_KM_MAX = 300;
+const FRAME_GRID = 25;   // samples per axis over the framing circle
+
+function spyFraming(f) {
+    const r = Math.min(FRAME_KM_MAX, Math.max(FRAME_KM_MIN, f.size * 0.55));
+    const { lat, lon } = f.center;
+    const rDeg = r / KM_PER_DEG;   // degree space: the flight maps lon/lat 1:1
+    let zMin = f.elev, zMax = f.elev;
+    for (let j = 0; j < FRAME_GRID; j++) {
+        const v = (j / (FRAME_GRID - 1)) * 2 - 1;
+        for (let i = 0; i < FRAME_GRID; i++) {
+            const u = (i / (FRAME_GRID - 1)) * 2 - 1;
+            if (u * u + v * v > 1) continue;
+            const z = gebco.sample(Math.max(-89.9, Math.min(89.9, lat - v * rDeg)), lon + u * rDeg);
+            if (!Number.isFinite(z)) continue;
+            if (z < zMin) zMin = z;
+            if (z > zMax) zMax = z;
+        }
+    }
+    return { lat: +lat.toFixed(5), lon: +lon.toFixed(5), r: +r.toFixed(2),
+             zMin: Math.round(zMin), zMax: Math.round(zMax) };
+}
+
 // ── Normalisation ────────────────────────────────────────────────────
 
 const clean = (s) => (typeof s === 'string' ? s.trim().replace(/\s+/g, ' ') : '') || null;
@@ -169,9 +190,11 @@ function fromGazetteer(f) {
     if (!specific) return null;
     // Gazetteer names are the specific part only ("Barcelona" + "Canyon").
     const name = specific.toLowerCase().includes(term.toLowerCase()) ? specific : `${specific} ${term}`;
-    const size = sizeFromWkt(f.geometries ?? [], lat) || sizeFromDimension(f.dimension) || termSize(term);
+    const bbox = bboxFromWkt(f.geometries ?? []);
+    const size = sizeFromBbox(bbox, lat) || sizeFromDimension(f.dimension) || termSize(term);
     return {
         name, term, lat, lon, size, src: 0,
+        center: bbox ? bboxCenter(bbox) : { lat, lon },
         info: {
             minDepth: f.minDepth ?? null, maxDepth: f.maxDepth ?? null,
             relief: f.totalRelief ?? null, dimension: clean(f.dimension),
@@ -195,7 +218,7 @@ function fromEmodnet(f) {
     const term = isMV ? 'Mud Volcano' : titleCase(morpho ?? 'Fluid Emission');
     return {
         name: name ?? 'Mud Volcano', term, lat, lon,
-        size: isMV ? 2 : 1, src: 1, unnamed: !name,
+        size: isMV ? 2 : 1, src: 1, unnamed: !name, center: { lat, lon },
         info: {
             minDepth: null, maxDepth: null,
             relief: Number.isFinite(p.height) && p.height > 0 ? p.height : null,
@@ -239,6 +262,7 @@ async function main() {
     for (const f of feats) {
         f.elev = anchorElevation(f.lat, f.lon);
         f.rank = rank(f.term, f.size);
+        f.info.spy = spyFraming(f);
     }
     feats.sort((a, b) => b.rank - a.rank);
 
@@ -271,7 +295,7 @@ async function main() {
     const kb = (p) => (fs.statSync(path.join(OUT_DIR, p)).size / 1024).toFixed(0);
     console.log(`${feats.length} features (${nGaz} gazetteer + ${nEmod} EMODnet), ` +
                 `${terms.length} terms, features.json ${kb('features.json')} KB, ` +
-                `details.json ${kb('details.json')} KB, ${_tiles.size} tiles read`);
+                `details.json ${kb('details.json')} KB, ${gebco.tilesRead} tiles read`);
 }
 
 main().catch((e) => { console.error(e); process.exit(1); });

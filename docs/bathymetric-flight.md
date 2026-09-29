@@ -113,13 +113,14 @@ Edge cache capacity persists until resolution replacement or final `dispose()`. 
 | F / + / = / NumpadAdd | Zoom in / descend (while held) |
 | R / - / NumpadSubtract | Zoom out / ascend (while held) |
 | Space | Stop all motion |
-| Escape | Pause / resume |
+| P | Pause / resume (the only pause trigger — focus loss and tab switches do not pause) |
+| Escape | Leave the full-screen spy view |
 | Home | Reset to starting pose |
 | Debug mode (HUD checkbox) | Free observer camera: left-drag orbit, right-drag pan, wheel/middle dolly |
 
 All keys use physical key codes (`event.code`), so they work on both QWERTY and AZERTY without system-level layout detection.
 
-Speed domain is [−1000, +1000] km/s. Positive = forward along heading, negative = reverse. Speed is maintained when W/S are released. S from zero enters −0.5 (reverse); W from negative increases toward positive. Holding W/S ramps speed continuously (0.3s delay, quadratic 2–400 km/s² over 6s, analytic integral, frame-rate independent). Both keys held cancels ramp without stopping flight. Releasing A/D/Q/E/F/R/Arrow stops that axis immediately. Space stops all motion; held keys are ignored until released and re-pressed. Escape pauses the loop and clears held state on both pause and resume. HUD displays sign for negative speeds (e.g. "−0.5").
+Speed domain is [−1000, +1000] km/s. Positive = forward along heading, negative = reverse. Speed is maintained when W/S are released. S from zero enters −0.5 (reverse); W from negative increases toward positive. Holding W/S ramps speed continuously (0.3s delay, quadratic 2–400 km/s² over 6s, analytic integral, frame-rate independent). Both keys held cancels ramp without stopping flight. Releasing A/D/Q/E/F/R/Arrow stops that axis immediately. Space stops all motion; held keys are ignored until released and re-pressed. P pauses the loop and clears held state on both pause and resume. Focus or visibility loss only drops held keys (speed and pause are kept); the frame delta is clamped to 0.1 s so returning to a hidden tab does not jump the flight. HUD displays sign for negative speeds (e.g. "−0.5").
 
 ## Debug mode (2026-09-28)
 
@@ -129,7 +130,7 @@ A HUD checkbox (id `debug-mode-toggle`, unchecked at startup and never persisted
 
 **Entry** (order is load-bearing): capture the flight return state → `input.clearTransientState()` → `input.setFlightSuspended(true)` → `nav.setInspecting(true)` → seed the observer → pick the orbit target → construct `OrbitControls`. Flight pointer listeners are detached before the addon's are attached, so only one system owns canvas pointer/wheel at any instant. The orbit target must be computed **before** construction: `OrbitControls`' constructor runs its own `update()` against the default `(0,0,0)` target, which `lookAt()`s the observer and would otherwise be the direction read.
 
-**While inspecting.** `FlightNavigation.setInspecting(true)` suspends travel and pose integration but keeps applying F/R zoom (`_applyZoomInput`, shared with normal flight), so geographic zoom stays usable as a diagnostic. `forwardSpeed`, `paused` and `_frozen` are untouched. `DesktopInput.setFlightSuspended(true)` detaches mouse/wheel/contextmenu entirely and gates the keyboard to zoom actions only; blur drops transient gesture state instead of calling `_interruptFlight()`, which would zero the stored speed. Terrain keeps streaming and publishing from the frozen geographic state — the observer never recentres the sheet.
+**While inspecting.** `FlightNavigation.setInspecting(true)` suspends travel and pose integration but keeps applying F/R zoom (`_applyZoomInput`, shared with normal flight), so geographic zoom stays usable as a diagnostic. `forwardSpeed`, `paused` and `_frozen` are untouched. `DesktopInput.setFlightSuspended(true)` detaches mouse/wheel/contextmenu entirely and gates the keyboard to zoom actions only; blur drops transient gesture state (as it now does in normal flight too). Terrain keeps streaming and publishing from the frozen geographic state — the observer never recentres the sheet.
 
 **Exit.** Controls disposed (`dispose()` → `disconnect()` restores the canvas `touch-action` it set) → `restoreReturnState()` puts back geo reference, heading, pitch/roll, camera pose and stored signed speed with `_speedHold = null` (no elapsed-time catch-up) → input ownership returned → transient state cleared again. **`viewScale` and exaggeration are deliberately not restored** — deliberate changes made while inspecting are retained. The terrain yaw pivot is re-derived from the restored heading by the next `terrain.update()`, before any render.
 

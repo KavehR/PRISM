@@ -130,7 +130,10 @@ export class DesktopInput {
             case 'Equal':          // fall through
             case 'NumpadAdd':      return 'zoomIn';
             case 'Space':  return 'stop';
-            case 'Escape': return 'pause';
+            // P is the ONLY pause trigger (Kaveh 2026-09-29): no Escape, no
+            // auto-pause on focus or visibility loss.  Physical key, so it is
+            // the same on QWERTY and AZERTY.
+            case 'KeyP':   return 'pause';
             case 'Home':   return 'home';
             default: return null;
         }
@@ -155,7 +158,7 @@ export class DesktopInput {
         if (this._suspended && !DesktopInput._allowedWhileSuspended(action)) return;
 
         // Consumed keys are blocked until released (keyup) and re-pressed.
-        // After blur, _interruptFlight clears _pressed, so we cannot use
+        // After blur, clearTransientState clears _pressed, so we cannot use
         // _pressed to distinguish a held repeat from a fresh press.
         // Use e.repeat: auto-repeat from a key physically held through
         // blur has repeat=true; a genuine new press has repeat=false.
@@ -210,10 +213,10 @@ export class DesktopInput {
                     // Resume: consume ALL keys in _pressed — both held-
                     // through-pause and pressed-during-pause require genuine
                     // release+repress.  Also clears stale _consumed entries
-                    // from blur (where _interruptFlight cleared _pressed).
+                    // from blur (where clearTransientState cleared _pressed).
                     this._consumed.clear();
                     for (const code of this._pressed) this._consumed.add(code);
-                    this._consumed.add(e.code);  // Escape itself still held
+                    this._consumed.add(e.code);  // P itself still held
                 }
                 this.cb.onPauseChange?.(this.nav.paused);
                 break;
@@ -339,18 +342,17 @@ export class DesktopInput {
 
     // ── Focus / visibility loss ───────────────────────────────────────
 
+    // Focus or visibility loss only drops transient gesture state: keys
+    // released outside the window never deliver keyup, so held axes must
+    // not stay latched.  Stored speed and pause are left alone — the flight
+    // pauses on the P key only.  (main.js clamps the frame delta, so a
+    // hidden tab does not jump the flight on return.)
     _handleBlur() {
-        // While suspended the flight reference must survive focus loss:
-        // dropping transient gesture state is correct, zeroing the stored
-        // speed or toggling pause is not — Debug mode restores both on exit.
-        if (this._suspended) { this.clearTransientState(); return; }
-        this._interruptFlight();
+        this.clearTransientState();
     }
 
     _handleVisibilityChange() {
-        if (!document.hidden) return;
-        if (this._suspended) { this.clearTransientState(); return; }
-        this._interruptFlight();
+        if (document.hidden) this.clearTransientState();
     }
 
     // ── Helpers ───────────────────────────────────────────────────────
@@ -385,31 +387,6 @@ export class DesktopInput {
         this._pressed.clear();
         this._consumed.clear();
         this._dragging = false;
-    }
-
-    _interruptFlight() {
-        this.nav.stop();
-        this._notifySpeed();
-        if (!this.nav.paused) {
-            this.nav.togglePause();
-            this.cb.onPauseChange?.(true);
-        }
-        this.nav.setLateral(0);
-        this.nav.setZoom(0);
-        this.nav.setRoll(0);
-        this.nav.setYaw(0);
-        this._dragging = false;
-        this.canvas.style.cursor = 'grab';
-        // Mark all currently-pressed keys as consumed, then clear _pressed.
-        // Consumed keys are ignored on the next keydown — this prevents:
-        //  (a) Escape held through blur from toggling pause on refocus
-        //  (b) Any held key auto-repeat from taking effect after refocus
-        // Keys released outside the window never deliver keyup, so _consumed
-        // retains stale entries.  A genuine NEW keydown sequence (keyup +
-        // keydown) clears consumed in _handleKeyUp, then the new keydown
-        // passes through normally.
-        for (const code of this._pressed) this._consumed.add(code);
-        this._pressed.clear();
     }
 
     _notifySpeed() {
