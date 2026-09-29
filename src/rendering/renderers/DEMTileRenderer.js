@@ -340,8 +340,12 @@ export class DEMTileRenderer extends BaseRenderer {
         // Initialize worker pool
         this._initWorkerPool();
 
-        // Initialize raw data buffer
-        this.snapshotRawData = new Float32Array(this.planeSize * this.planeSize);
+        // Initialize raw data buffer.  Atlas-first hosts allocate it lazily
+        // via _ensureSnapshotBuffer() only if something falls back to CPU
+        // assembly — at a 32768 mosaic this would be a 4 GB TypedArray.
+        this.snapshotRawData = this._releaseSnapshotOnAtlas
+            ? null
+            : new Float32Array(this.planeSize * this.planeSize);
 
         // Create gradient texture
         this._updateGradientTexture();
@@ -841,6 +845,16 @@ export class DEMTileRenderer extends BaseRenderer {
             this.snapshotRawData = null;
         }
         if (u.atlasPackSide) u.atlasPackSide.value = this._tileAtlas?.packSide ?? 1;
+        if (u.atlasLayersPerTex && this._tileAtlas) {
+            u.atlasLayersPerTex.value = this._tileAtlas.layersPerTexture;
+            // Unused samplers must still bind a valid texture or the draw is
+            // incomplete; point them at the first slice.
+            const texs = this._tileAtlas.textures;
+            for (let i = 0; i < 6; i++) {
+                const slot = u['tileAtlas' + i];
+                if (slot) slot.value = texs[i] ?? texs[0];
+            }
+        }
         u.tileSize.value = ts;
         u.planeSize.value = ps;
 
@@ -1221,6 +1235,12 @@ export class DEMTileRenderer extends BaseRenderer {
         // option; _pinnedSnapshotSize is null unless it does, so the
         // fallback below is what every existing caller still gets.
         if (this._pinnedSnapshotSize) {
+            // MAX_TEXTURE_SIZE only bounds the CPU path, which materialises
+            // the mosaic as a real texture.  On the atlas path planeSize is a
+            // VIRTUAL extent used to derive tile coordinates — no texture of
+            // that size is ever allocated — so an atlas-first host may exceed
+            // it.  Such a host has no CPU fallback above the limit.
+            if (this._releaseSnapshotOnAtlas) return this._pinnedSnapshotSize;
             return Math.min(this._pinnedSnapshotSize, this._maxTextureSize || 4096);
         }
         return Math.min(DEFAULT_PLANE_SIZE, this._maxTextureSize || 4096);
@@ -1259,6 +1279,7 @@ export class DEMTileRenderer extends BaseRenderer {
 
         this.planeSize = safeSize;
         this.snapshotRawData = newBuffer;
+        if (this._releaseSnapshotOnAtlas) this.snapshotRawData = null;
 
         // Fast path: when tessellation (segment count) hasn't changed, skip
         // the expensive geometry disposal + recreation (4.2M-vertex rebuild)
@@ -1516,7 +1537,13 @@ export class DEMTileRenderer extends BaseRenderer {
             glslVersion: THREE.GLSL3,
             uniforms: {
                 // ---- Atlas-specific uniforms ----
-                tileAtlas: { value: this._tileAtlas?.texture || null },
+                tileAtlas0: { value: null },
+                tileAtlas1: { value: null },
+                tileAtlas2: { value: null },
+                tileAtlas3: { value: null },
+                tileAtlas4: { value: null },
+                tileAtlas5: { value: null },
+                atlasLayersPerTex: { value: 1.0 },
                 visibleTileCount: { value: new THREE.Vector2(1, 1) },
                 tileOrigin: { value: new THREE.Vector2(0, 0) },
                 // Tile indirection as a lookup texture — see _tileMapTex.
@@ -2507,7 +2534,16 @@ export class DEMTileRenderer extends BaseRenderer {
             precision highp sampler2DArray;
 
             // Atlas-specific
-            uniform sampler2DArray tileAtlas;
+            // One sampler per atlas array texture.  GLSL ES 3.00 cannot
+            // index an array of samplers dynamically, so the slot decode
+            // picks between them with an explicit branch chain.
+            uniform sampler2DArray tileAtlas0;
+            uniform sampler2DArray tileAtlas1;
+            uniform sampler2DArray tileAtlas2;
+            uniform sampler2DArray tileAtlas3;
+            uniform sampler2DArray tileAtlas4;
+            uniform sampler2DArray tileAtlas5;
+            uniform float atlasLayersPerTex;
             uniform vec2 visibleTileCount;   // (tilesX, tilesY) as float
             uniform vec2 tileOrigin;         // (startX, startY) as float
             // Tile indirection map (RGBA32F, one texel per visible tile):
@@ -2567,7 +2603,18 @@ export class DEMTileRenderer extends BaseRenderer {
                 vec2 qOff = vec2(float(q - (q / ps) * ps), float(q / ps));
                 float ht = 0.5 / tileSize;
                 vec2 puv = (clamp(uv, ht, 1.0 - ht) + qOff) / atlasPackSide;
-                return texture(tileAtlas, vec3(puv, float(layer))).r;
+
+                // Layers are split across several array textures so no single
+                // GL resource exceeds the driver's byte ceiling.
+                int lpt = int(atlasLayersPerTex);
+                int ti = layer / lpt;
+                vec3 c = vec3(puv, float(layer - ti * lpt));
+                if (ti == 0) return texture(tileAtlas0, c).r;
+                if (ti == 1) return texture(tileAtlas1, c).r;
+                if (ti == 2) return texture(tileAtlas2, c).r;
+                if (ti == 3) return texture(tileAtlas3, c).r;
+                if (ti == 4) return texture(tileAtlas4, c).r;
+                return texture(tileAtlas5, c).r;
             }
 
             float sampleAtlas(vec2 mosaic) {
@@ -2723,7 +2770,16 @@ export class DEMTileRenderer extends BaseRenderer {
             uniform vec2 overlayPanOffset; // mosaic drift since last composite
 
             // Per-fragment sampling uniforms
-            uniform sampler2DArray tileAtlas;
+            // One sampler per atlas array texture.  GLSL ES 3.00 cannot
+            // index an array of samplers dynamically, so the slot decode
+            // picks between them with an explicit branch chain.
+            uniform sampler2DArray tileAtlas0;
+            uniform sampler2DArray tileAtlas1;
+            uniform sampler2DArray tileAtlas2;
+            uniform sampler2DArray tileAtlas3;
+            uniform sampler2DArray tileAtlas4;
+            uniform sampler2DArray tileAtlas5;
+            uniform float atlasLayersPerTex;
             uniform vec2 visibleTileCount;
             uniform vec2 tileOrigin;
             // Tile indirection map (RGBA32F, one texel per visible tile):
@@ -2792,7 +2848,18 @@ export class DEMTileRenderer extends BaseRenderer {
                 vec2 qOff = vec2(float(q - (q / ps) * ps), float(q / ps));
                 float ht = 0.5 / tileSize;
                 vec2 puv = (clamp(uv, ht, 1.0 - ht) + qOff) / atlasPackSide;
-                return texture(tileAtlas, vec3(puv, float(layer))).r;
+
+                // Layers are split across several array textures so no single
+                // GL resource exceeds the driver's byte ceiling.
+                int lpt = int(atlasLayersPerTex);
+                int ti = layer / lpt;
+                vec3 c = vec3(puv, float(layer - ti * lpt));
+                if (ti == 0) return texture(tileAtlas0, c).r;
+                if (ti == 1) return texture(tileAtlas1, c).r;
+                if (ti == 2) return texture(tileAtlas2, c).r;
+                if (ti == 3) return texture(tileAtlas3, c).r;
+                if (ti == 4) return texture(tileAtlas4, c).r;
+                return texture(tileAtlas5, c).r;
             }
 
             float sampleAtlasFrag(vec2 mosaic) {

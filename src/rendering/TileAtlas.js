@@ -17,6 +17,14 @@ import { createLogger } from '../utils/Logger.js';
 
 const log = createLogger('TileAtlas');
 
+// Largest single GL resource the driver will allocate.  Measured on
+// ANGLE/D3D11 + RTX 5080: 512x512x1057 (1057 MB) succeeds, 512x512x1321
+// (1321 MB) returns INVALID_OPERATION.  Held slightly under that.
+const MAX_RESOURCE_BYTES = 1000 * 1024 * 1024;
+
+// Atlas array textures the shader branch chain can address.
+const MAX_ATLAS_TEXTURES = 6;
+
 export class TileAtlas {
     /**
      * @param {THREE.WebGLRenderer} renderer
@@ -56,32 +64,37 @@ export class TileAtlas {
         // N × tileSize² × 4 bytes whatever packSide is.  It only trades
         // layer count for layer area, which is what gets us under
         // GL_MAX_ARRAY_TEXTURE_LAYERS.
-        let layers = plan.layers;
+        this.layerSize = plan.layerSize;
 
-        // Drivers also cap the size of a SINGLE resource, well below total
-        // VRAM — measured ~1.1 GB on ANGLE/D3D11, between 512×512×1057 (OK)
-        // and 512×512×1321 (INVALID_OPERATION).  texStorage3D fails
-        // silently as far as Three.js is concerned: the texture stays
-        // incomplete, every sample reads zero, and the terrain renders
-        // flat.  Probe for a size the driver will actually accept.
-        this.layerSize = tileSize * packSide;
-        layers = TileAtlas._probeMaxLayers(gl, this.layerSize, layers);
+        // Probe what the driver will actually grant PER texture: it caps a
+        // single resource well below total VRAM and fails SILENTLY — the
+        // texture stays incomplete, every sample reads zero, and terrain
+        // renders flat with no error anywhere.
+        const perTex = TileAtlas._probeMaxLayers(gl, this.layerSize, plan.layersPerTexture);
+        this.layersPerTexture = perTex;
+        this.textureCount = plan.textures;
+        this.maxLayers = perTex * this.textureCount;
+        this.capacity = this.maxLayers * this.slotsPerLayer;
 
-        this.maxLayers = layers;
-        this.capacity = layers * this.slotsPerLayer;
-
-        // Three.js DataArrayTexture — null data allocates GPU memory without
-        // a JS buffer (avoids 128MB heap allocation for 512 layers).
-        this.texture = new THREE.DataArrayTexture(null, this.layerSize, this.layerSize, this.maxLayers);
-        this.texture.format = THREE.RedFormat;
-        this.texture.type = THREE.FloatType;
-        this.texture.internalFormat = 'R32F';
-        this.texture.minFilter = THREE.LinearFilter;
-        this.texture.magFilter = THREE.LinearFilter;
-        this.texture.wrapS = THREE.ClampToEdgeWrapping;
-        this.texture.wrapT = THREE.ClampToEdgeWrapping;
-        this.texture.generateMipmaps = false;
-        this.texture.needsUpdate = true; // Triggers GPU allocation on next render
+        // One array texture per resource slice.  Splitting across several is
+        // what lets total atlas capacity exceed a single resource's ceiling;
+        // the shader addresses them with a small branch chain.
+        this.textures = [];
+        for (let i = 0; i < this.textureCount; i++) {
+            const t = new THREE.DataArrayTexture(null, this.layerSize, this.layerSize, perTex);
+            t.format = THREE.RedFormat;
+            t.type = THREE.FloatType;
+            t.internalFormat = 'R32F';
+            t.minFilter = THREE.LinearFilter;
+            t.magFilter = THREE.LinearFilter;
+            t.wrapS = THREE.ClampToEdgeWrapping;
+            t.wrapT = THREE.ClampToEdgeWrapping;
+            t.generateMipmaps = false;
+            t.needsUpdate = true;
+            this.textures.push(t);
+        }
+        // Primary handle, for callers that bind one atlas sampler.
+        this.texture = this.textures[0];
 
         // Bookkeeping is per SLOT, not per layer.  A slot index encodes
         // both: layer = slot / slotsPerLayer, quadrant = slot % slotsPerLayer.
@@ -94,9 +107,10 @@ export class TileAtlas {
         for (let i = this.capacity - 1; i >= 0; i--) this.freeLayers.push(i);
         this._ageCounter = 0;
 
-        log.info(`TileAtlas: ${this.capacity} slots = ${this.maxLayers} layers × ` +
-                 `${this.slotsPerLayer} (hw max ${hwMax} layers), ` +
-                 `${this.layerSize}×${this.layerSize} R32F, packSide ${packSide}`);
+        log.info(`TileAtlas: ${this.capacity} slots = ${this.textureCount} tex × ` +
+                 `${perTex} layers × ${this.slotsPerLayer} (hw max ${hwMax}/tex), ` +
+                 `${this.layerSize}×${this.layerSize} R32F, packSide ${packSide}, ` +
+                 `${Math.round(this.maxLayers * this.layerSize * this.layerSize * 4 / 1048576)} MB`);
     }
 
     /**
@@ -113,21 +127,43 @@ export class TileAtlas {
      *            capacity:number, layerSize:number, bytes:number}}
      */
     static plan(hwMaxLayers, requiredSlots, tileSize = 256) {
-        let packSide = 1;
-        while (packSide < 4 && requiredSlots > hwMaxLayers * packSide * packSide) {
-            packSide *= 2;
-        }
-        const slotsPerLayer = packSide * packSide;
-        const layers = packSide === 1
-            ? hwMaxLayers
-            : Math.min(hwMaxLayers, Math.ceil(requiredSlots / slotsPerLayer));
-        const layerSize = tileSize * packSide;
-        return {
-            packSide, slotsPerLayer, layers,
-            capacity: layers * slotsPerLayer,
-            layerSize,
-            bytes: layers * layerSize * layerSize * 4,
+        const build = (packSide) => {
+            const slotsPerLayer = packSide * packSide;
+            const layerSize = tileSize * packSide;
+            const bytesPerLayer = layerSize * layerSize * 4;
+            // Per-TEXTURE ceiling: the hardware layer cap and the driver's
+            // single-resource byte cap both apply per array texture, so N
+            // textures multiply the usable total.
+            const perTexCap = Math.max(1, Math.min(
+                hwMaxLayers, Math.floor(MAX_RESOURCE_BYTES / bytesPerLayer)));
+
+            let layersPerTexture, textures;
+            if (packSide === 1) {
+                // Unpacked: keep the historic full-size single atlas so LRU
+                // headroom for parents and prefetch is unchanged.
+                layersPerTexture = perTexCap;
+                textures = 1;
+            } else {
+                const needed = Math.max(1, Math.ceil(requiredSlots / slotsPerLayer));
+                textures = Math.min(MAX_ATLAS_TEXTURES,
+                    Math.max(1, Math.ceil(needed / perTexCap)));
+                layersPerTexture = Math.min(perTexCap, Math.ceil(needed / textures));
+            }
+            const layers = layersPerTexture * textures;
+            return {
+                packSide, slotsPerLayer, layersPerTexture, textures,
+                layers, capacity: layers * slotsPerLayer, layerSize,
+                bytes: layers * bytesPerLayer,
+            };
         };
+
+        // Smallest packSide that fits; largest attempted if none does.
+        let best = build(1);
+        for (const ps of [1, 2, 4]) {
+            best = build(ps);
+            if (best.capacity >= requiredSlots) break;
+        }
+        return best;
     }
 
     /**
@@ -174,12 +210,12 @@ export class TileAtlas {
      */
     _ensureGL() {
         if (this._glReady) return true;
-        const props = this.renderer.properties.get(this.texture);
-        if (props && props.__webglTexture) {
-            this._glReady = true;
-            return true;
+        for (const t of this.textures) {
+            const props = this.renderer.properties.get(t);
+            if (!props || !props.__webglTexture) return false;
         }
-        return false;
+        this._glReady = true;
+        return true;
     }
 
     /**
@@ -255,8 +291,10 @@ export class TileAtlas {
      */
     initGL() {
         if (this._glReady) return true;
-        this.texture.source.dataReady = false;
-        this.renderer.initTexture(this.texture);
+        for (const t of this.textures) {
+            t.source.dataReady = false;
+            this.renderer.initTexture(t);
+        }
         // dataReady stays false: atlas manages tile uploads directly.
         return this._ensureGL();
     }
@@ -268,11 +306,12 @@ export class TileAtlas {
      */
     setFilter(linear) {
         const filter = linear ? THREE.LinearFilter : THREE.NearestFilter;
-        this.texture.minFilter = filter;
-        this.texture.magFilter = filter;
-        if (this._glReady) {
+        for (const tex of this.textures) {
+            tex.minFilter = filter;
+            tex.magFilter = filter;
+            if (!this._glReady) continue;
             const gl = this.renderer.getContext();
-            const props = this.renderer.properties.get(this.texture);
+            const props = this.renderer.properties.get(tex);
             const glTex = props?.__webglTexture;
             if (glTex) {
                 const glFilter = linear ? gl.LINEAR : gl.NEAREST;
@@ -297,17 +336,22 @@ export class TileAtlas {
      */
     _uploadToSlot(slot, data) {
         const gl = this.renderer.getContext();
-        const props = this.renderer.properties.get(this.texture);
-        const glTex = props.__webglTexture;
-        const layer = (slot / this.slotsPerLayer) | 0;
-        const q = slot - layer * this.slotsPerLayer;
+        const layerGlobal = (slot / this.slotsPerLayer) | 0;
+        const q = slot - layerGlobal * this.slotsPerLayer;
+        const texIdx = (layerGlobal / this.layersPerTexture) | 0;
+        const layer = layerGlobal - texIdx * this.layersPerTexture;
+        const tex = this.textures[texIdx];
+        if (!tex) return;
+        const props = this.renderer.properties.get(tex);
+        const glTex = props?.__webglTexture;
+        if (!glTex) return;
         const ox = (q % this.packSide) * this.tileSize;
         const oy = ((q / this.packSide) | 0) * this.tileSize;
         gl.bindTexture(gl.TEXTURE_2D_ARRAY, glTex);
-        gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, ox, oy, layer, this.tileSize, this.tileSize, 1, gl.RED, gl.FLOAT, data);
-        // Unbind AND reset Three.js's internal texture-unit state so it doesn't
-        // skip rebinding the atlas on the next render pass.  Raw gl.bindTexture
-        // desynchronises Three.js's cached bound-texture tracker.
+        gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, ox, oy, layer,
+            this.tileSize, this.tileSize, 1, gl.RED, gl.FLOAT, data);
+        // Unbind AND reset Three.js's internal texture-unit state so it does
+        // not skip rebinding the atlas on the next render pass.
         gl.bindTexture(gl.TEXTURE_2D_ARRAY, null);
         this.renderer.state.unbindTexture();
     }
@@ -343,7 +387,7 @@ export class TileAtlas {
     }
 
     dispose() {
-        this.texture.dispose();
+        for (const t of this.textures) t.dispose();
         this.tileToLayer.clear();
         this.layerToTile.fill(null);
         this.freeLayers.length = 0;

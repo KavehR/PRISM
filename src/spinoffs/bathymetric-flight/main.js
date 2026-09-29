@@ -339,9 +339,17 @@ if (mosaicEl) {
         const opt = document.createElement('option');
         opt.value = n;
         opt.textContent = `${n}×${n} (${tiles} tiles, ${mb})`;
-        if (n > _glLimits.maxTexture) {
+        const plan = TileAtlas.plan(_glLimits.maxArrayLayers, visibleTiles);
+        const atlasFits = visibleTiles <= plan.capacity;
+        if (n > _glLimits.maxTexture && !atlasFits) {
+            // Neither path can serve it: too big for a mosaic texture, and
+            // the atlas cannot hold the tiles either.
             opt.disabled = true;
-            opt.textContent += ` — over GPU texture limit ${_glLimits.maxTexture}`;
+            opt.textContent += ` — exceeds texture limit ${_glLimits.maxTexture} and atlas capacity`;
+        } else if (n > _glLimits.maxTexture) {
+            // Atlas-only: planeSize is a virtual extent there, so the mosaic
+            // texture is never allocated.  No CPU fallback above this size.
+            opt.textContent += ` — atlas-only, ${plan.textures}×${Math.round(plan.bytes / plan.textures / 1048576)} MB`;
         } else {
             // Ask TileAtlas itself whether this demand fits — it packs
             // multiple tiles per layer when the count exceeds the GPU's
@@ -349,8 +357,7 @@ if (mosaicEl) {
             // be wrong.  Not disabled when it does not fit: it still
             // renders, just via CPU assembly, which is O(mosaic²) per
             // commit while moving.
-            const plan = TileAtlas.plan(_glLimits.maxArrayLayers, visibleTiles);
-            if (visibleTiles > plan.capacity) {
+            if (!atlasFits) {
                 opt.textContent += ` — CPU fallback, ${visibleTiles} > ${plan.capacity} atlas slots`;
             } else if (plan.packSide > 1) {
                 opt.textContent += ` — packed ${plan.packSide}×${plan.packSide}, ` +

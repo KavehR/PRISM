@@ -249,22 +249,11 @@ export class TerrainScene {
 
         // Mosaic resolution (texels per side).  Construction-time only.
         //
-        // Clamped to the GPU's MAX_TEXTURE_SIZE: _computeOptimalSnapshotSize()
-        // applies that clamp too, so an oversized request would leave
-        // planeSize disagreeing with the mesh extent this class builds and
-        // render at the wrong scale.  Degrade to the largest usable size
-        // instead — the HUD select disables over-limit options outright,
-        // this guards a hand-edited ?mosaic= URL.
-        const ms = opts.mosaicSize;
-        let planeSize = MOSAIC_OPTIONS.includes(ms) ? ms : DEFAULT_MOSAIC;
-        try {
-            const maxTex = renderer.getContext().getParameter(
-                renderer.getContext().MAX_TEXTURE_SIZE);
-            if (Number.isFinite(maxTex) && maxTex > 0 && planeSize > maxTex) {
-                const usable = [...MOSAIC_OPTIONS].reverse().find(n => n <= maxTex);
-                planeSize = usable ?? maxTex;
-            }
-        } catch { /* no GL yet — keep the requested size */ }
+        // NOT clamped to MAX_TEXTURE_SIZE.  That limit bounds the CPU
+        // assembly path, which materialises the mosaic as a real texture;
+        // this spin-off runs atlas-first (releaseSnapshotOnAtlas), where
+        // planeSize is a virtual extent used only to derive tile
+        // coordinates.  The HUD disables sizes the atlas cannot hold.
         this._planeSize = planeSize;
 
         // Fixed reference scale for the progressive support law.  Taken
