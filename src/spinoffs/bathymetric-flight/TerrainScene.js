@@ -254,7 +254,8 @@ export class TerrainScene {
         // this spin-off runs atlas-first (releaseSnapshotOnAtlas), where
         // planeSize is a virtual extent used only to derive tile
         // coordinates.  The HUD disables sizes the atlas cannot hold.
-        this._planeSize = planeSize;
+        const ms = opts.mosaicSize;
+        this._planeSize = MOSAIC_OPTIONS.includes(ms) ? ms : DEFAULT_MOSAIC;
 
         // Fixed reference scale for the progressive support law.  Taken
         // from the canonical startup configuration, never from whatever
