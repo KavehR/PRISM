@@ -24,6 +24,7 @@ import { DebugObserver } from './DebugObserver.js';
 import { FeatureLabels, LabelCollider } from './FeatureLabels.js';
 import { SpyView } from './SpyView.js';
 import { XRFlight, DEFAULT_WORLD_SCALE } from './XRFlight.js';
+import { FlightBridge } from './FlightBridge.js';
 
 // ── Logging ──────────────────────────────────────────────────────────
 //
@@ -126,6 +127,13 @@ const START_SCALE   = 30;                    // degrees longitude
 
 const params = new URLSearchParams(window.location.search);
 
+// Headset ↔ monitor bridge (see FlightBridge.js).  The pilot is the Quest
+// page, so it also selects the Quest rendering profile.
+const bridgeRole = ['pilot', 'spectate'].includes(params.get('bridge')) ? params.get('bridge') : null;
+const questProfile = params.get('profile') === 'quest' || bridgeRole === 'pilot';
+const QUEST_MOSAIC = 4096;
+const QUEST_RESOLUTION = 512;
+
 // Mosaic resolution — construction-time only (see TerrainScene), so the
 // HUD control applies it by reloading with ?mosaic=N.  Reloading also
 // makes the comparison honest: the same start view every time, one
@@ -133,7 +141,7 @@ const params = new URLSearchParams(window.location.search);
 const mosaicParam = parseInt(params.get('mosaic'), 10);
 const mosaicSize = TerrainScene.mosaicOptions.includes(mosaicParam)
     ? mosaicParam
-    : TerrainScene.defaultMosaicSize;
+    : (questProfile ? QUEST_MOSAIC : TerrainScene.defaultMosaicSize);
 
 const terrain = new TerrainScene(APP.scene, APP.renderer, {
     camera: APP.camera,
@@ -256,6 +264,10 @@ if (params.get('xr') !== '0') {
             cameraY: 2,
         });
         xr.onSpeedChange = updateSpeedDisplay;
+        if (questProfile) {
+            xr.mirrorEnabled = false;
+            APP.renderer.xr.setFoveation(1);
+        }
         xr.onSessionChange = (presenting) => {
             document.body.classList.toggle('xr-on', presenting);
             if (presenting) {
@@ -282,6 +294,22 @@ if (params.get('xr') !== '0') {
         showWorldScale(DEFAULT_WORLD_SCALE);
     });
 }
+
+// ── Bridge ────────────────────────────────────────────────────────────
+
+const bridge = bridgeRole
+    ? new FlightBridge({ role: bridgeRole, relay: params.get('relay') || 'localhost:8765' })
+    : null;
+const bridgeRowEl = document.getElementById('hud-bridge');
+const bridgeStatusEl = document.getElementById('bridge-status');
+if (bridge) {
+    if (bridgeRowEl) bridgeRowEl.hidden = false;
+    bridge.onStatus = (s) => {
+        if (bridgeStatusEl) bridgeStatusEl.textContent = `${bridge.isPilot ? 'pilot' : 'spectator'} \u00B7 ${s}`;
+    };
+    bridge.onStatus(bridge.connected ? 'connected' : 'connecting\u2026');
+}
+let _shownSpeed = NaN;
 
 // ── Name labels: undersea features, countries & cities ───────────────
 //
@@ -731,9 +759,24 @@ function animate(time) {
 
 function renderFlight(dt, _pv) {
     const inXR = !!xr?.presenting;
-    if (inXR) xr.pollInput(dt);
-    const speedChanged = nav.update(dt);
-    if (speedChanged) updateSpeedDisplay(nav.forwardSpeed);
+    // Spectator: the headset's state replaces local navigation.
+    const cssW = APP.renderer.domElement.clientWidth || window.innerWidth;
+    const cssH = APP.renderer.domElement.clientHeight || window.innerHeight;
+    const spectating = !!bridge?.isSpectator &&
+        bridge.apply({ nav, terrain, dt, aspect: cssW / cssH });
+    if (spectating) {
+        // Head orientation drives the LOD footprint, as in VR.
+        APP.camera.quaternion.copy(bridge.camera.quaternion);
+        APP.camera.updateMatrixWorld();
+        if (nav.forwardSpeed !== _shownSpeed) {
+            _shownSpeed = nav.forwardSpeed;
+            updateSpeedDisplay(nav.forwardSpeed);
+        }
+    } else {
+        if (inXR) xr.pollInput(dt);
+        const speedChanged = nav.update(dt);
+        if (speedChanged) updateSpeedDisplay(nav.forwardSpeed);
+    }
     // Terrain keeps streaming, publishing and updating from the logical
     // geographic state — which the inspection hold keeps fixed — so the
     // observer never recentres or re-levels the sheet.
@@ -744,7 +787,8 @@ function renderFlight(dt, _pv) {
     debugObserver.update();
     // In VR the headset camera renders; the flight camera stays the
     // logical reference (far fitting, LOD footprint).
-    const viewCamera = inXR ? xr.camera : (debugObserver.camera ?? APP.camera);
+    const viewCamera = inXR ? xr.camera
+        : (debugObserver.camera ?? (spectating ? bridge.camera : APP.camera));
     // After the observer has been moved by its controls, before rendering.
     fitCameraFar(inXR ? APP.camera : viewCamera);
     if (inXR) xr.syncClip();
@@ -754,6 +798,20 @@ function renderFlight(dt, _pv) {
     // Monitor: VR mirror from the head pose; overlays follow that camera.
     const overlayCamera = inXR ? xr.renderMirror() : viewCamera;
     if (_pv) { perfMonitor.endGpuTimer(); perfMonitor.endRender(); }
+
+    if (bridge?.isPilot) {
+        bridge.publish({
+            nav,
+            headCamera: inXR ? xr.camera : APP.camera,
+            exag: terrain.getExaggeration(),
+            surfaceMode: terrain.surfaceMode,
+            worldScale: xr?.worldScale,
+            inXR,
+        });
+    }
+
+    // No mirror on the headset page: nothing to overlay.
+    if (!overlayCamera) return;
     APP.labelRenderer.render(APP.scene, overlayCamera);
 
     // After render: pivot and camera matrices are current for this frame.
@@ -794,6 +852,9 @@ async function boot() {
         await terrain.init();
         await labelsReady;
         if (_disposed || !terrain.dem) return;
+        if (questProfile && terrain.resolution !== QUEST_RESOLUTION) {
+            terrain.setResolution(QUEST_RESOLUTION);
+        }
         // Initial terrain sync at starting position
         terrain.update(nav.geoLat, nav.geoLon, nav.viewScale, nav.heading);
         updateSpeedDisplay(0);
@@ -826,6 +887,7 @@ function dispose() {
     APP.running = false;
     if (_loopRunning) { APP.renderer.setAnimationLoop(null); _loopRunning = false; }
     xr?.dispose();
+    bridge?.dispose();
     if (_onSurfaceChange) surfaceEl.removeEventListener('change', _onSurfaceChange);
     if (_onResChange) { resEl.removeEventListener('change', _onResChange); resEl.disabled = true; }
     if (_onMosaicChange) { mosaicEl.removeEventListener('change', _onMosaicChange); mosaicEl.disabled = true; }
@@ -858,4 +920,4 @@ function dispose() {
 window.addEventListener('beforeunload', dispose);
 
 // Expose for Playwright tests
-window._flightApp = { APP, terrain, nav, input, perfMonitor, debugObserver, featureLabels, placeLabels, spy, get xr() { return xr; }, dispose };
+window._flightApp = { APP, terrain, nav, input, perfMonitor, debugObserver, featureLabels, placeLabels, spy, get xr() { return xr; }, bridge, dispose };

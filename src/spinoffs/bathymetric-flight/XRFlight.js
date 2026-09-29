@@ -88,6 +88,9 @@ export class XRFlight {
 
         this._savedFlightQuat = new THREE.Quaternion();
         this.button = null;
+        /** Monitor mirror render.  Off on the Quest (bridge pilot): nobody
+         *  sees that canvas, and the pass would cost headset GPU time. */
+        this.mirrorEnabled = true;
 
         /** (presenting: boolean) => void */
         this.onSessionChange = null;
@@ -194,7 +197,8 @@ export class XRFlight {
     /**
      * After the headset render: point the logical flight camera where the
      * head looks (terrain LOD footprint), then draw the monitor mirror.
-     * @returns {THREE.PerspectiveCamera} the mirror camera (for overlays)
+     * @returns {THREE.PerspectiveCamera|null} the mirror camera (for
+     *          overlays), or null when the mirror is disabled
      */
     renderMirror() {
         const r = this.renderer;
@@ -202,6 +206,7 @@ export class XRFlight {
 
         this.flightCamera.quaternion.copy(_quat);
         this.flightCamera.updateMatrixWorld();
+        if (!this.mirrorEnabled) return null;
 
         const m = this.mirrorCamera;
         m.position.copy(_pos);

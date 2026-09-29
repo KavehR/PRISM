@@ -275,6 +275,15 @@ html, body {
 }
 
 #hud-xr[hidden] { display: none; }
+
+#hud-bridge {
+    margin-top: 4px;
+    font-size: 11px;
+    color: #9a9;
+}
+
+#hud-bridge[hidden] { display: none; }
+#bridge-status { color: #4df; }
 #hud-xr input[type="range"] { width: 120px; accent-color: #4df; }
 #xr-scale-value { color: #4df; min-width: 64px; }
 
