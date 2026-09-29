@@ -797,7 +797,8 @@ export class DEMTileRenderer extends BaseRenderer {
 
         // Commit to uniforms (write directly, no .set() copy for scalar/vec2)
         const u = this.planeMaterial.uniforms;
-        u.tileAtlas.value = this._tileAtlas.texture;
+        // Atlas samplers are bound further down, once per slice — the atlas
+        // is several array textures now, not one.
         u.visibleTileCount.value.x = tilesX;
         u.visibleTileCount.value.y = wrapLat ? tilesY_eff : tilesY;
         u.tileOrigin.value.x = sX;
