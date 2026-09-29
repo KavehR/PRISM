@@ -21,6 +21,7 @@ import { TileAtlas } from '../../rendering/TileAtlas.js';
 import { FlightNavigation } from './FlightNavigation.js';
 import { DesktopInput } from './DesktopInput.js';
 import { DebugObserver } from './DebugObserver.js';
+import { FeatureLabels } from './FeatureLabels.js';
 
 // ── Logging ──────────────────────────────────────────────────────────
 //
@@ -52,6 +53,8 @@ const topoNumberEl  = document.getElementById('topo-exag-number');
 const bathySliderEl = document.getElementById('bathy-exag-slider');
 const bathyNumberEl = document.getElementById('bathy-exag-number');
 const debugToggleEl = document.getElementById('debug-mode-toggle');
+const labelsToggleEl = document.getElementById('labels-toggle');
+const labelsCountEl  = document.getElementById('labels-count');
 
 // ── APP state (SceneFactory contract) ────────────────────────────────
 const APP = {
@@ -223,6 +226,27 @@ const _onDebugClick = debugToggleEl
     ? (e) => { if (e.detail > 0) debugToggleEl.blur(); }
     : null;
 if (_onDebugClick) debugToggleEl.addEventListener('click', _onDebugClick);
+
+// ── Undersea feature names ────────────────────────────────────────────
+
+const featureLabels = new FeatureLabels({
+    dataUrl: '/prism/data/UnderseaFeatures/features.json',
+    detailsUrl: '/prism/data/UnderseaFeatures/details.json',
+});
+if (labelsToggleEl) labelsToggleEl.checked = true;
+const _onLabelsToggle = labelsToggleEl
+    ? () => featureLabels.setVisible(labelsToggleEl.checked)
+    : null;
+// Same focus rule as Debug mode: a mouse click must not leave focus on the
+// checkbox, where DesktopInput would ignore the flight keys.
+const _onLabelsClick = labelsToggleEl
+    ? (e) => { if (e.detail > 0) labelsToggleEl.blur(); }
+    : null;
+if (_onLabelsToggle) {
+    labelsToggleEl.addEventListener('change', _onLabelsToggle);
+    labelsToggleEl.addEventListener('click', _onLabelsClick);
+}
+let _lastLabelCount = -1;
 
 // ── HUD updates ──────────────────────────────────────────────────────
 
@@ -587,6 +611,23 @@ function animate(time) {
     if (_pv) { perfMonitor.endGpuTimer(); perfMonitor.endRender(); }
     APP.labelRenderer.render(APP.scene, viewCamera);
 
+    // After render: pivot and camera matrices are current for this frame.
+    const exag = terrain.getExaggeration();
+    featureLabels.update(viewCamera, {
+        pivot: terrain.yawPivot,
+        lat: nav.geoLat,
+        lon: nav.geoLon,
+        viewScale: nav.viewScale,
+        radius: terrain.supportRadius,
+        surfExag: exag.surface,
+        depthExag: exag.depth,
+    });
+    const shown = featureLabels.visible ? featureLabels.shownCount : 0;
+    if (labelsCountEl && shown !== _lastLabelCount) {
+        _lastLabelCount = shown;
+        labelsCountEl.textContent = featureLabels.count ? `${shown} / ${featureLabels.count}` : '';
+    }
+
     if (_pv) perfMonitor.end();
 }
 
@@ -594,7 +635,14 @@ function animate(time) {
 
 async function boot() {
     try {
+        // Labels are independent of the terrain; a failed load must not
+        // stop the flight.
+        const labelsReady = featureLabels.load().catch((err) => {
+            console.error('Feature labels failed to load:', err);
+            if (labelsCountEl) labelsCountEl.textContent = 'unavailable';
+        });
         await terrain.init();
+        await labelsReady;
         if (_disposed || !terrain.dem) return;
         // Initial terrain sync at starting position
         terrain.update(nav.geoLat, nav.geoLon, nav.viewScale, nav.heading);
@@ -631,6 +679,11 @@ function dispose() {
     if (_onDebugToggle) debugToggleEl.removeEventListener('change', _onDebugToggle);
     if (_onDebugClick) debugToggleEl.removeEventListener('click', _onDebugClick);
     debugObserver.dispose();
+    if (_onLabelsToggle) {
+        labelsToggleEl.removeEventListener('change', _onLabelsToggle);
+        labelsToggleEl.removeEventListener('click', _onLabelsClick);
+    }
+    featureLabels.dispose();
     if (debugToggleEl) { debugToggleEl.checked = false; debugToggleEl.disabled = true; }
     for (const fn of _exagCleanup) fn();
     if (topoSliderEl)  topoSliderEl.disabled = true;
@@ -652,4 +705,4 @@ function dispose() {
 window.addEventListener('beforeunload', dispose);
 
 // Expose for Playwright tests
-window._flightApp = { APP, terrain, nav, input, perfMonitor, debugObserver, dispose };
+window._flightApp = { APP, terrain, nav, input, perfMonitor, debugObserver, featureLabels, dispose };

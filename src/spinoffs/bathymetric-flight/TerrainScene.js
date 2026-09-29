@@ -980,6 +980,18 @@ export class TerrainScene {
     /** Live horizontal support radius in scene units. */
     get supportRadius() { return this._supportRadius; }
 
+    /**
+     * Geographic → pivot-local mapping for overlays (feature labels):
+     *   x = Δlon · sceneExtent / viewScale   (+X east)
+     *   z = −Δlat · sceneExtent / viewScale  (−Z north)
+     *   y = elevation_m · exaggeration / metresPerSceneUnit
+     */
+    static get sceneExtent() { return SCENE_EXTENT; }
+    static get metresPerSceneUnit() { return METRES_PER_SCENE_UNIT; }
+
+    /** Heading pivot the terrain hangs from; overlays parent to its frame. */
+    get yawPivot() { return this._yawPivot; }
+
     /** Live horizontal support multiplier m(S) relative to the baseline. */
     get supportMultiplier() { return this._supportRadius / FIXED_SUPPORT_RADIUS; }
 

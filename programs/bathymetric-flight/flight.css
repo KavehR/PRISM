@@ -2,11 +2,36 @@
 
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
+/* ── Typeface: Play only, everywhere ────────────────────────────────── */
+
+@font-face {
+    font-family: 'Play';
+    src: url('/prism/fonts/Play-Regular.ttf') format('truetype');
+    font-weight: 400;
+    font-style: normal;
+    font-display: block;
+}
+
+@font-face {
+    font-family: 'Play';
+    src: url('/prism/fonts/Play-Bold.ttf') format('truetype');
+    font-weight: 700;
+    font-style: normal;
+    font-display: block;
+}
+
+/* Form controls do not inherit the page font by default. */
+input, select, option, button, textarea { font-family: inherit; }
+
+/* Performance Monitor is a shared component with inline monospace values;
+   Play has two weights, so its 600s resolve to Bold. */
+.prism-perf-monitor, .prism-perf-monitor * { font-family: 'Play', sans-serif !important; }
+
 html, body {
     width: 100%; height: 100%;
     overflow: hidden;
     background: #060612;
-    font-family: 'Segoe UI', 'Helvetica Neue', Arial, sans-serif;
+    font-family: 'Play', sans-serif;
     color: #ccc;
 }
 
@@ -239,6 +264,176 @@ html, body {
     color: #4df;
 }
 
+#hud-labels {
+    margin-top: 4px;
+    pointer-events: auto;
+    font-size: 11px;
+    color: #9a9;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+#hud-labels label {
+    cursor: pointer;
+    white-space: nowrap;
+    user-select: none;
+}
+
+#labels-toggle {
+    flex-shrink: 0;
+    width: 14px;
+    height: 14px;
+    margin: 0;
+    accent-color: #4df;
+    cursor: pointer;
+}
+
+#labels-toggle:hover + label,
+#labels-toggle:focus-visible + label { color: #8cf; }
+#labels-toggle:checked + label { color: #4df; }
+
+#labels-count {
+    color: #667;
+    font-size: 10px;
+}
+
+/* ── Undersea feature labels ────────────────────────────────────────── */
+
+/* Positioned by FeatureLabels.js: each label's origin is its anchor point;
+   only transform and opacity change per frame. */
+#uf-layer {
+    position: fixed;
+    inset: 0;
+    overflow: hidden;
+    pointer-events: none;
+    z-index: 5;
+}
+
+.uf-label {
+    --uf-color: #cfd8e3;
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 0;
+    height: 0;
+    will-change: transform;
+    color: var(--uf-color);
+    line-height: 1;
+    white-space: nowrap;
+}
+
+.uf-dot {
+    position: absolute;
+    left: -2.5px;
+    top: -2.5px;
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: var(--uf-color);
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.7);
+}
+
+.uf-stem {
+    position: absolute;
+    left: -0.5px;
+    bottom: 0;
+    width: 1px;
+    height: 14px;
+    background: var(--uf-color);
+    opacity: 0.55;
+}
+
+.uf-text {
+    position: absolute;
+    left: 0;
+    bottom: 14px;
+    transform: translateX(-50%);
+    padding: 0 2px 2px;
+    letter-spacing: 0.3px;
+    text-shadow: 0 0 3px #000, 0 1px 2px #000;
+    pointer-events: auto;
+    cursor: pointer;
+}
+
+.uf-text:hover,
+.uf-label.selected .uf-text {
+    color: #fff;
+    text-decoration: underline;
+    text-decoration-color: var(--uf-color);
+    text-underline-offset: 2px;
+}
+
+.uf-label.selected .uf-dot {
+    box-shadow: 0 0 0 2px #fff, 0 0 8px var(--uf-color);
+}
+
+#uf-info {
+    position: fixed;
+    right: 16px;
+    bottom: 16px;
+    width: 340px;
+    max-height: 55vh;
+    overflow-y: auto;
+    background: rgba(8, 10, 24, 0.92);
+    border: 1px solid #334;
+    border-radius: 8px;
+    padding: 12px 14px;
+    font-size: 12px;
+    line-height: 1.5;
+    color: #bbc;
+    z-index: 26;
+    display: none;
+}
+
+#uf-info.visible { display: block; }
+
+#uf-info h3 {
+    font-size: 16px;
+    font-weight: 700;
+    padding-right: 20px;
+    letter-spacing: 0.3px;
+}
+
+#uf-info .uf-sub {
+    color: #889;
+    font-size: 11px;
+    margin-bottom: 8px;
+}
+
+#uf-info .uf-row {
+    display: flex;
+    gap: 8px;
+}
+
+#uf-info .uf-k {
+    color: #4df;
+    min-width: 110px;
+}
+
+#uf-info p { margin-top: 6px; }
+#uf-info p b { color: #8cf; }
+
+#uf-info .uf-src {
+    margin-top: 8px;
+    color: #667;
+    font-size: 10px;
+}
+
+#uf-info .uf-close {
+    position: absolute;
+    top: 6px;
+    right: 8px;
+    background: none;
+    border: none;
+    color: #889;
+    font-size: 18px;
+    line-height: 1;
+    cursor: pointer;
+}
+
+#uf-info .uf-close:hover { color: #fff; }
+
 /* ── Status overlay (PAUSED etc.) ───────────────────────────────────── */
 
 #status-overlay {
@@ -267,7 +462,7 @@ html, body {
     background: rgba(6, 6, 18, 0.75);
     color: #8cf;
     font-size: 11px;
-    font-weight: 600;
+    font-weight: 700;
     letter-spacing: 0.3px;
     cursor: pointer;
     z-index: 30;

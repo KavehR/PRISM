@@ -67,6 +67,11 @@
             <input type="checkbox" id="debug-mode-toggle" autocomplete="off">
             <label for="debug-mode-toggle">Debug mode</label>
         </div>
+        <div id="hud-labels">
+            <input type="checkbox" id="labels-toggle" autocomplete="off" checked>
+            <label for="labels-toggle">Feature names</label>
+            <span id="labels-count" role="status"></span>
+        </div>
     </div>
 
     <div id="status-overlay" style="display:none;"></div>
@@ -90,6 +95,7 @@
             <tr><td>Escape</td><td>Pause / Resume</td></tr>
             <tr><td>Home</td><td>Reset to start</td></tr>
             <tr><td>Debug mode <small>(HUD)</small></td><td>Free observer: orbit / pan / dolly</td></tr>
+            <tr><td>Feature names <small>(HUD)</small></td><td>Undersea feature labels; click a name for details</td></tr>
         </table>
         <p class="note">
             Speed is maintained when W/S are released.
@@ -110,6 +116,13 @@
         <p class="note">
             Data: GEBCO 2024 — 15 arc-second global bathymetry.<br>
             Imagery: NASA Blue Marble (GIBS WMS).<br>
+            Feature names: IHO-IOC GEBCO Gazetteer of Undersea Feature Names;
+            mud volcanoes: EMODnet Geology (CC BY 4.0).<br>
+            Label colours: <span style="color:#5fd6ff">canyons &amp; channels</span>,
+            <span style="color:#ffd166">seamounts &amp; banks</span>,
+            <span style="color:#ff9a5c">mud volcanoes &amp; seeps</span>,
+            <span style="color:#b49cff">trenches &amp; basins</span>,
+            <span style="color:#8fe39a">ridges &amp; escarpments</span>.<br>
             Terrain streams continuously as you move.
         </p>
     </div>
