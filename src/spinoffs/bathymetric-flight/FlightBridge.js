@@ -18,18 +18,22 @@
  *   8..10 head position (world)   11..14 head quaternion (world)
  *   15 surface exag  16 depth exag  17 surface mode (0 gebco, 1 nasa, 2 wire)
  *   18 VR world scale  19 paused (0/1)  20 in VR (0/1)
+ *   21 selected layer (0 none, 1 undersea, 2 places)  22 feature index
+ *   23 spy view full screen (0/1)
  *
  * The spectator applies the geographic state as-is (the terrain must match
  * exactly) and eases the head pose over SMOOTH_TAU_S so network jitter does
- * not reach the big screen.
+ * not reach the big screen.  The selection (fields 21–23) lets the
+ * monitor open the same info card and spy view as the headset.
  *
  * @license MIT
  */
 
 import * as THREE from 'three';
 
-const PROTOCOL = 1;
-const PACKET_LEN = 21;
+const PROTOCOL = 2;
+const PACKET_LEN = 24;
+const PACKET_LEN_V1 = 21;        // protocol 1: no selection fields (21–23)
 const SEND_INTERVAL_MS = 1000 / 125;   // cap ~120 Hz with frame-time slack
 const RECONNECT_MS = 1500;
 const SMOOTH_TAU_S = 0.06;
@@ -89,9 +93,23 @@ export class FlightBridge {
         };
         ws.onmessage = (e) => {
             if (!this.isSpectator || !(e.data instanceof ArrayBuffer)) return;
-            if (e.data.byteLength !== PACKET_LEN * 8) return;
-            const p = new Float64Array(e.data);
-            if (p[0] !== PROTOCOL) return;
+            const n = e.data.byteLength / 8;
+            const v = n >= 1 ? new Float64Array(e.data, 0, 1)[0] : 0;
+            let p;
+            if (v === PROTOCOL && n === PACKET_LEN) {
+                p = new Float64Array(e.data);
+            } else if (v === 1 && n === PACKET_LEN_V1) {
+                // Older pilot page (cached): flight state only, no selection.
+                p = new Float64Array(PACKET_LEN);
+                p.set(new Float64Array(e.data));
+                p[22] = -1;
+            } else {
+                this._mismatch = `pilot sends v${v} (${n} values), this page expects v${PROTOCOL}` +
+                    ' — reload both pages';
+                return;
+            }
+            this._mismatch = null;
+            this._pilotVersion = v;
             this.state = p;
             this._lastRecv = performance.now();
             this.packets++;
@@ -119,7 +137,7 @@ export class FlightBridge {
      * Publish this frame's state (rate-limited).  Call after rendering, so
      * the head camera's matrixWorld is this frame's pose.
      */
-    publish({ nav, headCamera, exag, surfaceMode, worldScale, inXR }) {
+    publish({ nav, headCamera, exag, surfaceMode, worldScale, inXR, selection }) {
         if (!this.isPilot || !this.connected || this.ws.bufferedAmount > 4096) return;
         const now = performance.now();
         if (now - this._lastSend < SEND_INTERVAL_MS) return;
@@ -134,6 +152,8 @@ export class FlightBridge {
         p[15] = exag.surface; p[16] = exag.depth;
         p[17] = Math.max(0, SURFACE_MODES.indexOf(surfaceMode));
         p[18] = worldScale ?? 1; p[19] = nav.paused ? 1 : 0; p[20] = inXR ? 1 : 0;
+        p[21] = selection?.layer ?? 0; p[22] = selection?.fi ?? -1;
+        p[23] = selection?.spyFull ? 1 : 0;
         this.ws.send(p.buffer);
     }
 
@@ -148,8 +168,11 @@ export class FlightBridge {
         if (!this.isSpectator) return false;
         const live = this.live;
         this._status(live
-            ? `following the headset${this.state[20] ? ' (VR)' : ''}`
-            : (this.connected ? 'waiting for the headset' : 'relay offline — retrying'));
+            ? `following the headset${this.state[20] ? ' (VR)' : ''}` +
+              (this._pilotVersion !== PROTOCOL ? ' — old headset page, reload it for card sync' : '')
+            : this._mismatch
+                ? this._mismatch
+                : (this.connected ? 'waiting for the headset' : 'relay offline — retrying'));
         if (!live) return false;
         const p = this.state;
 
@@ -178,6 +201,16 @@ export class FlightBridge {
         }
         cam.updateMatrixWorld();
         return true;
+    }
+
+    /**
+     * Spectator: the pilot's selection, or null when not live.
+     * @returns {{layer:number, fi:number, spyFull:boolean}|null}
+     */
+    get remoteSelection() {
+        if (!this.isSpectator || !this.live) return null;
+        const p = this.state;
+        return { layer: p[21], fi: p[22], spyFull: p[23] === 1 };
     }
 
     /** Remote pilot's forward speed, for the HUD. */

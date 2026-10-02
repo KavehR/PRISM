@@ -94,6 +94,25 @@ test.describe('Bathymetric Flight', () => {
         const successTiles = [...tileRequests.entries()].filter(([, s]) => s === 200);
         expect(successTiles.length, `At least ${MIN_TILE_REQUESTS} tiles must load (got ${successTiles.length})`).toBeGreaterThanOrEqual(MIN_TILE_REQUESTS);
 
+        // Wait for route tiles to be cached — _tilesRendered fires after
+        // the first atlas commit (partial), so tiles at the camera center
+        // may still be in flight.  Poll until the first route point has
+        // a finite sample (tile cache populated by _fetchTilesRaw).
+        await expect.poll(() => page.evaluate(() => {
+            const dem = window._flightApp?.terrain?.dem;
+            if (!dem?.metadata) return false;
+            const md = dem.metadata;
+            const ts = dem.tileSize;
+            const z = dem.zoom;
+            const mW = ts * Math.pow(2, z);
+            const sc = mW / md.width;
+            const sH = md.height * sc;
+            const oY = (mW - sH) / 2;
+            const col = ((5.9 - md.minX) / md.resX % md.width + md.width) % md.width;
+            const row = ((42.9 - md.maxY) / md.resY % md.height + md.height) % md.height;
+            return Number.isFinite(dem.sampleAtMosaic(col * sc, row * sc + oY));
+        }), { timeout: 10000, message: 'route tile not cached in time' }).toBe(true);
+
         // Verify DEM has real finite elevation data via sampleAtMosaic at route points
         // (atlas renderer does not populate currentAssembledData; use tileCache samples)
         const tileDataCheck = await page.evaluate(() => {
@@ -602,7 +621,7 @@ test.describe('Bathymetric Flight', () => {
 
         const result = await page.evaluate(() => {
             const { terrain } = window._flightApp;
-            if (!terrain?.dem?.planeMesh || !terrain._originalIndex) return null;
+            if (!terrain?.dem?.planeMesh) return null;
 
             const mesh = terrain.dem.planeMesh;
             const geo = mesh.geometry;
@@ -650,7 +669,7 @@ test.describe('Bathymetric Flight', () => {
                 cosLat, maxSceneX, maxSceneZ,
                 expectedSceneX, expectedSceneZ,
                 cellSceneX, cellSceneZ,
-                originalIndexCount: terrain._originalIndex.length,
+                originalIndexCount: S * S * 6,
             };
         });
 

@@ -15,11 +15,17 @@
 .PARAMETER Wireless
   Switch the Quest to wireless adb (while still on USB), then unplug.
 
+.PARAMETER Watch
+  Stay running: every few seconds, reconnect wireless adb and re-create the
+  two tunnels if they are gone.  The Quest drops its adb connections when
+  it sleeps (headset taken off), and a reconnected device has no tunnels.
+
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File tools\flight-bridge\start-quest-bridge.ps1
   powershell -ExecutionPolicy Bypass -File tools\flight-bridge\start-quest-bridge.ps1 -Wireless
+  powershell -ExecutionPolicy Bypass -File tools\flight-bridge\start-quest-bridge.ps1 -Wireless -Watch
 #>
-param([switch]$Wireless, [switch]$NoSpectator)
+param([switch]$Wireless, [switch]$NoSpectator, [switch]$Watch)
 
 $ErrorActionPreference = 'Stop'
 $root  = Resolve-Path (Join-Path $PSScriptRoot '..\..')
@@ -79,4 +85,23 @@ Write-Host "Quest browser -> $pilotUrl   (press ENTER VR in the headset)"
 if (-not $NoSpectator) {
     Start-Process $specUrl
     Write-Host "Spectator     -> $specUrl"
+}
+
+if ($Watch) {
+    $ErrorActionPreference = 'Continue'
+    Write-Host "Watching $q - tunnels are restored if they drop (Ctrl+C to stop)."
+    while ($true) {
+        Start-Sleep -Seconds 3
+        $state = (& $adb -s $q get-state 2>$null)
+        if ($state -ne 'device') {
+            if ($q -match ':\d+$') { & $adb connect $q 2>$null | Out-Null }
+            continue
+        }
+        $list = (& $adb -s $q reverse --list 2>$null) -join ' '
+        if ($list -notmatch 'tcp:8080' -or $list -notmatch "tcp:$relayPort") {
+            & $adb -s $q reverse tcp:8080 tcp:80 | Out-Null
+            & $adb -s $q reverse "tcp:$relayPort" "tcp:$relayPort" | Out-Null
+            Write-Host "$(Get-Date -Format HH:mm:ss) tunnels restored"
+        }
+    }
 }

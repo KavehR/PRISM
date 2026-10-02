@@ -236,7 +236,11 @@ export class FeatureLabels {
         this._candX = new Float32Array(n);
         this._candY = new Float32Array(n);
         this._candA = new Float32Array(n);
+        this._candPX = new Float32Array(n);
+        this._candPY = new Float32Array(n);
+        this._candPZ = new Float32Array(n);
         this._placed = new Int32Array(MAX_LABELS);
+        this._placedC = new Int32Array(MAX_LABELS);
         this._placedN = 0;
         this._loaded = true;
     }
@@ -250,6 +254,31 @@ export class FeatureLabels {
     }
 
     get visible() { return this._visible; }
+
+    get selected() { return this._selected; }
+
+    /** Details record for fi (undersea); null for places or on failure. */
+    async details(fi) {
+        if (this.kind === 'places') return this.info[fi];
+        try { return (await this._loadDetails()).items[fi]; } catch { return null; }
+    }
+
+    /**
+     * Forget which labels were shown (hysteresis) and hide the DOM pool —
+     * the DOM and VR layers switch ownership of placement.
+     */
+    resetPlacement() {
+        if (!this._loaded) return;
+        this._shown.fill(0);
+        for (const slot of this._slots) {
+            if (slot.fi >= 0) this._slotOf[slot.fi] = -1;
+            slot.fi = -1;
+            slot.el.style.display = 'none';
+            slot.op = -1;
+        }
+        this._placedN = 0;
+        this.shownCount = 0;
+    }
 
     /** Open the info card for feature fi (−1 closes it). */
     async select(fi) {
@@ -300,8 +329,20 @@ export class FeatureLabels {
     update(camera, s) {
         if (!this._loaded || !this._visible || this._disposed) return;
         if (this._ownsCollider) this._collider.reset();
+        const nc = this.place(camera, s, window.innerWidth, window.innerHeight, this._collider);
+        this._commit(this._cand, this._candX, this._candY, this._candA, nc);
+    }
 
-        const W = window.innerWidth, H = window.innerHeight;
+    /**
+     * Cull, project and declutter without touching the DOM.  Shared by the
+     * DOM layer (update) and the VR layer (XRLabels), which passes a virtual
+     * W x H screen and its own collider.  Results: _placed[0.._placedN) are
+     * feature indices in rank order, _placedC the matching candidate slots;
+     * _candPX/PY/PZ hold anchors in the pivot frame, _candA the rim fade.
+     * @returns {number} candidate count
+     */
+    place(camera, s, W, H, collider) {
+        if (!this._loaded || !this._visible || this._disposed) { this._placedN = 0; return 0; }
         const k = TerrainScene.sceneExtent / s.viewScale;
         const R = s.radius * RADIUS_INSET;
         const R2 = R * R;
@@ -317,6 +358,7 @@ export class FeatureLabels {
 
         const lat = this.lat, lon = this.lon, elev = this.elev;
         const cand = this._cand, cx = this._candX, cy = this._candY, ca = this._candA;
+        const px = this._candPX, py = this._candPY, pz = this._candPZ;
         let nc = 0;
 
         for (let i = 0, n = this.count; i < n; i++) {
@@ -348,6 +390,7 @@ export class FeatureLabels {
             cand[nc] = i;
             cx[nc] = sx;
             cy[nc] = sy;
+            px[nc] = x; py[nc] = y; pz[nc] = z;
             // Fade over the outer rim of the disk.
             const rim = (1 - Math.sqrt(d2) / R) / EDGE_FADE;
             ca[nc] = rim >= 1 ? 1 : rim;
@@ -362,14 +405,13 @@ export class FeatureLabels {
             for (let c = 0; c < nc && this._placedN < MAX_LABELS; c++) {
                 const i = cand[c];
                 if (shown[i] !== want) continue;
-                this._tryPlace(i, cx[c], cy[c]);
+                this._tryPlace(i, c, cx[c], cy[c], collider);
             }
         }
-
-        this._commit(cand, cx, cy, ca, nc);
+        return nc;
     }
 
-    _tryPlace(i, sx, sy) {
+    _tryPlace(i, c, sx, sy, collider) {
         let w = this.width[i];
         if (w === 0) w = this.width[i] = this._measure(i);
         const size = this.fsize[i];
@@ -382,7 +424,8 @@ export class FeatureLabels {
             y0 = sy - size / 2 - BOX_PAD_Y;
             y1 = sy + size / 2 + BOX_PAD_Y;
         }
-        if (!this._collider.tryAdd(x0, y0, x1, y1)) return false;
+        if (!collider.tryAdd(x0, y0, x1, y1)) return false;
+        this._placedC[this._placedN] = c;
         this._placed[this._placedN++] = i;
         return true;
     }
@@ -489,39 +532,18 @@ export class FeatureLabels {
         return { root, head, title, sub, spy, body, close };
     }
 
-    _renderCard(fi, det) {
-        const { root, title, sub, body } = this.card;
-        title.textContent = this.names[fi];
-        title.style.color = this.color[fi];
+    /**
+     * Card content as data, shared by the DOM card and the VR hand panel.
+     * @returns {{title, color, sub, rows: string[][], paras: string[][], src}}
+     */
+    cardContent(fi, det) {
         const la = this.lat[fi], lo = this.lon[fi];
         const what = this.kind === 'places'
             ? { country: 'Country', capital: 'Capital', city: 'City' }[this.kinds[this.kindIdx[fi]]]
             : this.terms[this.termIdx[fi]];
-        sub.textContent = `${what} · ` +
-            `${Math.abs(la).toFixed(3)}°${la >= 0 ? 'N' : 'S'} ` +
-            `${Math.abs(lo).toFixed(3)}°${lo >= 0 ? 'E' : 'W'}`;
-
-        body.replaceChildren();
-        const row = (k, v) => {
-            if (v == null || v === '') return;
-            const r = document.createElement('div');
-            r.className = 'uf-row';
-            const kk = document.createElement('span');
-            kk.className = 'uf-k';
-            kk.textContent = k;
-            const vv = document.createElement('span');
-            vv.textContent = v;
-            r.append(kk, vv);
-            body.appendChild(r);
-        };
-        const para = (k, v) => {
-            if (!v) return;
-            const p = document.createElement('p');
-            const b = document.createElement('b');
-            b.textContent = `${k} `;
-            p.append(b, v);
-            body.appendChild(p);
-        };
+        const rows = [], paras = [];
+        const row = (k, v) => { if (v != null && v !== '') rows.push([k, String(v)]); };
+        const para = (k, v) => { if (v) paras.push([k, String(v)]); };
         const m = (v) => `${Math.round(v).toLocaleString('en-US')} m`;
 
         const e = this.elev[fi];
@@ -534,30 +556,66 @@ export class FeatureLabels {
             row('Elevation (GEBCO)', `${Math.round(e).toLocaleString('en-US')} m`);
         } else {
             row(e < 0 ? 'Seafloor (GEBCO)' : 'Elevation (GEBCO)', m(Math.abs(e)));
-        }
-        if (this.kind === 'places') {
-            // Inline info, rendered above.
-        } else if (!det) {
-            row('Details', 'loading…');
-        } else {
-            if (det.minDepth != null && det.maxDepth != null) {
-                row('Depth range', `${m(det.minDepth)} – ${m(det.maxDepth)}`);
-            } else if (det.minDepth != null) {
-                row('Least depth', m(det.minDepth));
-            } else if (det.maxDepth != null) {
-                row('Max depth', m(det.maxDepth));
+            if (!det) {
+                row('Details', 'loading…');
+            } else {
+                if (det.minDepth != null && det.maxDepth != null) {
+                    row('Depth range', `${m(det.minDepth)} – ${m(det.maxDepth)}`);
+                } else if (det.minDepth != null) {
+                    row('Least depth', m(det.minDepth));
+                } else if (det.maxDepth != null) {
+                    row('Max depth', m(det.maxDepth));
+                }
+                if (det.relief != null) row('Relief', m(det.relief));
+                row('Dimension', det.dimension);
+                row('Discovered', det.discoveryYear);
+                row('Proposed', [det.proposalYear, det.meetings].filter(Boolean).join(' · ') || null);
+                para('History', det.history);
+                para('Notes', det.comments);
+                para('Reference', det.ref);
             }
-            if (det.relief != null) row('Relief', m(det.relief));
-            row('Dimension', det.dimension);
-            row('Discovered', det.discoveryYear);
-            row('Proposed', [det.proposalYear, det.meetings].filter(Boolean).join(' · ') || null);
-            para('History', det.history);
-            para('Notes', det.comments);
-            para('Reference', det.ref);
+        }
+        return {
+            title: this.names[fi],
+            color: this.color[fi],
+            sub: `${what} · ` +
+                `${Math.abs(la).toFixed(3)}°${la >= 0 ? 'N' : 'S'} ` +
+                `${Math.abs(lo).toFixed(3)}°${lo >= 0 ? 'E' : 'W'}`,
+            rows,
+            paras,
+            src: this.sources[this.src ? this.src[fi] : 0]?.name ?? '',
+        };
+    }
+
+    _renderCard(fi, det) {
+        const { root, title, sub, body } = this.card;
+        const c = this.cardContent(fi, det);
+        title.textContent = c.title;
+        title.style.color = c.color;
+        sub.textContent = c.sub;
+
+        body.replaceChildren();
+        for (const [k, v] of c.rows) {
+            const r = document.createElement('div');
+            r.className = 'uf-row';
+            const kk = document.createElement('span');
+            kk.className = 'uf-k';
+            kk.textContent = k;
+            const vv = document.createElement('span');
+            vv.textContent = v;
+            r.append(kk, vv);
+            body.appendChild(r);
+        }
+        for (const [k, v] of c.paras) {
+            const p = document.createElement('p');
+            const b = document.createElement('b');
+            b.textContent = `${k} `;
+            p.append(b, v);
+            body.appendChild(p);
         }
         const src = document.createElement('div');
         src.className = 'uf-src';
-        src.textContent = this.sources[this.src ? this.src[fi] : 0]?.name ?? '';
+        src.textContent = c.src;
         body.appendChild(src);
         root.classList.add('visible');
     }

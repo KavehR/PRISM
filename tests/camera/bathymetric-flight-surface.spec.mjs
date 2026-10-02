@@ -125,7 +125,7 @@ test('wireframe mode: material state, debug ramp texels, filled restore', async 
         };
     });
     expect(wf.surfaceMode).toBe('wireframe');
-    expect(wf.wireframe).toBe(true);
+    expect(wf.wireframe).toBe(false);
     expect(wf.debugRampStops).toBe(7);
     expect(wf.rampWidth).toBe(7);
     expect(wf.overlayOpacity).toBe(0);
@@ -161,7 +161,7 @@ test('wireframe mode: material state, debug ramp texels, filled restore', async 
 
 // ── Index version + rendered line counts across disk rebuilds ─────────
 
-test('index version monotonic; rendered wireframe line counts change with latitude', async ({ page }) => {
+test('disk index identity; rendered wireframe line counts change with latitude', async ({ page }) => {
     await page.goto(FLIGHT_URL, { waitUntil: 'domcontentloaded', timeout: 20000 });
     await waitForFlight(page);
 
@@ -172,34 +172,34 @@ test('index version monotonic; rendered wireframe line counts change with latitu
         const scene = window._flightApp.APP.scene;
         const camera = window._flightApp.APP.camera;
 
-        const v0 = geom.index.version;
+        let prevIdx = geom.index;
 
         // Rebuild at polar latitude while FILLED
         t._buildDiskIndex(Math.cos(60 * Math.PI / 180));
-        const v1 = geom.index.version;
+        const rebuild1 = geom.index !== prevIdx; prevIdx = geom.index;
 
         // Rebuild at equatorial latitude while FILLED
         t._buildDiskIndex(Math.cos(10 * Math.PI / 180));
-        const v2 = geom.index.version;
+        const rebuild2 = geom.index !== prevIdx; prevIdx = geom.index;
         const filledTriCount = t._diskTriCount;
 
-        // Switch to wireframe, render to create GPU wireframe cache
+        // Switch to wireframe — companion renders, not filled mesh
         t.setSurfaceMode('wireframe');
-        const v3 = geom.index.version;
+        const modeSwitch1 = geom.index !== prevIdx; prevIdx = geom.index;
         renderer.render(scene, camera);
         const wireLines1 = renderer.info.render.lines;
         const wireTri1 = t._diskTriCount;
 
-        // Rebuild at different latitude WHILE wireframe — must invalidate cache
+        // Rebuild at different latitude WHILE wireframe
         t._buildDiskIndex(Math.cos(60 * Math.PI / 180));
-        const v4 = geom.index.version;
+        const rebuild3 = geom.index !== prevIdx; prevIdx = geom.index;
         renderer.render(scene, camera);
         const wireLines2 = renderer.info.render.lines;
         const wireTri2 = t._diskTriCount;
 
         // Rebuild back while still wireframe
         t._buildDiskIndex(Math.cos(10 * Math.PI / 180));
-        const v5 = geom.index.version;
+        const rebuild4 = geom.index !== prevIdx; prevIdx = geom.index;
         renderer.render(scene, camera);
         const wireLines3 = renderer.info.render.lines;
         const wireTri3 = t._diskTriCount;
@@ -207,20 +207,20 @@ test('index version monotonic; rendered wireframe line counts change with latitu
         // Switch back to filled, rebuild, render
         t.setSurfaceMode('gebco');
         t._buildDiskIndex(Math.cos(45 * Math.PI / 180));
-        const v6 = geom.index.version;
+        const rebuild5 = geom.index !== prevIdx; prevIdx = geom.index;
         renderer.render(scene, camera);
         const filledTris = renderer.info.render.triangles;
         const filledTri45 = t._diskTriCount;
 
-        // Switch back to wireframe after filled rebuild — GPU cache must refresh
+        // Switch back to wireframe after filled rebuild
         t.setSurfaceMode('wireframe');
-        const v7 = geom.index.version;
+        const modeSwitch2 = geom.index !== prevIdx; prevIdx = geom.index;
         renderer.render(scene, camera);
         const wireLines4 = renderer.info.render.lines;
         const wireTri4 = t._diskTriCount;
 
         return {
-            v0, v1, v2, v3, v4, v5, v6, v7,
+            rebuild1, rebuild2, modeSwitch1, rebuild3, rebuild4, rebuild5, modeSwitch2,
             filledTriCount,
             wireLines1, wireLines2, wireLines3, wireLines4,
             wireTri1, wireTri2, wireTri3, wireTri4,
@@ -228,24 +228,24 @@ test('index version monotonic; rendered wireframe line counts change with latitu
         };
     });
 
-    // Version monotonically increases on each rebuild
-    expect(result.v1).toBeGreaterThan(result.v0);
-    expect(result.v2).toBeGreaterThan(result.v1);
+    // Each _buildDiskIndex creates a new index object
+    expect(result.rebuild1).toBe(true);
+    expect(result.rebuild2).toBe(true);
     // Mode switch alone doesn't rebuild
-    expect(result.v3).toBe(result.v2);
-    // Rebuilds while wireframe advance version
-    expect(result.v4).toBeGreaterThan(result.v3);
-    expect(result.v5).toBeGreaterThan(result.v4);
-    expect(result.v6).toBeGreaterThan(result.v5);
-    // No rebuild between v6 and v7 (mode switch only)
-    expect(result.v7).toBe(result.v6);
+    expect(result.modeSwitch1).toBe(false);
+    // Rebuilds while wireframe create new index
+    expect(result.rebuild3).toBe(true);
+    expect(result.rebuild4).toBe(true);
+    expect(result.rebuild5).toBe(true);
+    // No rebuild on mode switch only
+    expect(result.modeSwitch2).toBe(false);
 
     // Wireframe renders produce lines (not triangles)
     expect(result.wireLines1).toBeGreaterThan(0);
     expect(result.wireLines2).toBeGreaterThan(0);
     expect(result.wireLines3).toBeGreaterThan(0);
     expect(result.wireLines4).toBeGreaterThan(0);
-    // Different latitudes produce different line counts (GPU cache refreshed)
+    // Different latitudes produce different line counts (companion drawRange refreshed)
     expect(result.wireLines1).not.toBe(result.wireLines2);
     // Same latitude produces same count (wireLines1 was equatorial, wireLines3 also)
     expect(result.wireLines3).toBe(result.wireLines1);
@@ -479,7 +479,7 @@ test('DOM select change drives mode; programmatic setSurfaceMode syncs select', 
         wireframe: window._flightApp.terrain.dem.planeMaterial.wireframe,
     }));
     expect(domDriven.surfaceMode).toBe('wireframe');
-    expect(domDriven.wireframe).toBe(true);
+    expect(domDriven.wireframe).toBe(false);
 
     // Model → DOM (programmatic)
     await page.evaluate(() => {
@@ -608,7 +608,7 @@ test('setSurfaceMode before metadata applies after init completes', async ({ pag
         };
     });
     expect(afterInit.surfaceMode).toBe('wireframe');
-    expect(afterInit.wireframe).toBe(true);
+    expect(afterInit.wireframe).toBe(false);
     expect(afterInit.debugRampStops).toBe(7);
     expect(afterInit.gebcoRampSaved).toBe(true);
     expect(afterInit.selectValue).toBe('wireframe');

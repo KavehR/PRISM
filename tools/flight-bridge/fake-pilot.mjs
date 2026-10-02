@@ -6,11 +6,18 @@
  * format (see src/spinoffs/bathymetric-flight/FlightBridge.js).
  *
  * Usage: node tools/flight-bridge/fake-pilot.mjs [relay=localhost:8765]
+ *            [--select=<undersea feature index>] [--spy-full]
  * Then open .../bathymetric-flight/?bridge=spectate
+ * --select opens that feature's card (and spy view) on the spectator, as a
+ * VR trigger selection would; --spy-full also puts the spy full screen.
  */
 
-const relay = process.argv[2] || 'localhost:8765';
-const PACKET_LEN = 21;
+const args = process.argv.slice(2);
+const relay = args.find((a) => !a.startsWith('--')) || 'localhost:8765';
+const selArg = args.find((a) => a.startsWith('--select='));
+const selFi = selArg ? parseInt(selArg.split('=')[1], 10) : -1;
+const spyFull = args.includes('--spy-full');
+const PACKET_LEN = 24;
 const ws = new WebSocket(`ws://${relay}/?role=pilot`);
 const p = new Float64Array(PACKET_LEN);
 let seq = 0;
@@ -26,13 +33,14 @@ ws.onopen = () => {
         // Head quaternion = yaw(Y) · pitch(X)
         const cy = Math.cos(yaw / 2), sy = Math.sin(yaw / 2);
         const cp = Math.cos(pitch / 2), sp = Math.sin(pitch / 2);
-        p[0] = 1; p[1] = ++seq; p[2] = performance.now();
+        p[0] = 2; p[1] = ++seq; p[2] = performance.now();
         p[3] = 42.2 + 0.8 * Math.sin(a); p[4] = 5.0 + 1.2 * Math.cos(a);
         p[5] = -a;                                        // heading follows the circle
         p[6] = 12; p[7] = 20;
         p[8] = 0; p[9] = 2; p[10] = 0;
         p[11] = cy * sp; p[12] = sy * cp; p[13] = -sy * sp; p[14] = cy * cp;
         p[15] = 4; p[16] = 4; p[17] = 0; p[18] = 0.1; p[19] = 0; p[20] = 1;
+        p[21] = selFi >= 0 ? 1 : 0; p[22] = selFi; p[23] = spyFull ? 1 : 0;
         ws.send(p.buffer);
     }, 1000 / 60);
 };

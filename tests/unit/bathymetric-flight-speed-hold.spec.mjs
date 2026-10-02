@@ -74,7 +74,7 @@ test.describe('Held-Speed Ramp — FlightNavigation', () => {
     test.describe.configure({ mode: 'serial' });
     test.beforeEach(async ({ page }) => { await gotoHarness(page); });
 
-    test('tap: increaseSpeed +0.5, decreaseSpeed -0.5, clamped at 0', async ({ page }) => {
+    test('tap: increaseSpeed +0.5, decreaseSpeed -0.5, crosses zero into negative', async ({ page }) => {
         await setupNav(page);
         const r = await page.evaluate(() => {
             const { nav } = window._t;
@@ -88,7 +88,7 @@ test.describe('Held-Speed Ramp — FlightNavigation', () => {
         });
         expect(r.after1).toBe(0.5);
         expect(r.after2).toBe(0);
-        expect(r.after3).toBe(0);
+        expect(r.after3).toBe(-0.5);
     });
 
     test('hold up 2s at 60 Hz: speed ramps after delay', async ({ page }) => {
@@ -152,7 +152,7 @@ test.describe('Held-Speed Ramp — FlightNavigation', () => {
         expect(r.s6_60).toBeGreaterThan(r.s3_60);
     });
 
-    test('hold clamps at 0 and 1000', async ({ page }) => {
+    test('hold clamps at -1000 and +1000', async ({ page }) => {
         await setupNav(page);
         const r = await page.evaluate(() => {
             const { nav } = window._t;
@@ -170,7 +170,7 @@ test.describe('Held-Speed Ramp — FlightNavigation', () => {
             return { atCeiling, atFloor };
         });
         expect(r.atCeiling).toBe(1000);
-        expect(r.atFloor).toBe(0);
+        expect(r.atFloor).toBe(-1000);
     });
 
     test('no speed change during delay period', async ({ page }) => {

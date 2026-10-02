@@ -238,26 +238,30 @@ test.describe('Bathymetric Flight — Mesh Resolution', () => {
             const t = window._flightApp.terrain;
             t.setSurfaceMode('wireframe');
             const cap1024 = t._wireEdgeArray.length;
-            const precomp1024 = t.dem.planeMesh.geometry._precomputedWireframe === t._wireEdgeAttr;
+            const companion1024 = t._wireCompanion !== null;
+            const companionIdx1024 = t._wireCompanion?.geometry.index === t._wireEdgeAttr;
 
             t.setResolution(512);
             const cap512 = t._wireEdgeArray.length;
-            const precomp512 = t.dem.planeMesh.geometry._precomputedWireframe === t._wireEdgeAttr;
-            const wire512Count = t._wireEdgeAttr.count;
+            const companion512 = t._wireCompanion !== null;
+            const companionIdx512 = t._wireCompanion?.geometry.index === t._wireEdgeAttr;
+            const drawRange512 = t._wireCompanion?.geometry.drawRange.count ?? 0;
             const idx512Count = t.dem.planeMesh.geometry.index.count;
 
             return {
-                cap1024, precomp1024,
-                cap512, precomp512,
-                wire512Count, idx512Count,
+                cap1024, companion1024, companionIdx1024,
+                cap512, companion512, companionIdx512,
+                drawRange512, idx512Count,
                 surfaceMode: t.surfaceMode,
             };
         });
-        expect(result.precomp1024).toBe(true);
+        expect(result.companion1024).toBe(true);
+        expect(result.companionIdx1024).toBe(true);
         expect(result.cap1024).toBe(1023 * 1023 * 12);
-        expect(result.precomp512).toBe(true);
+        expect(result.companion512).toBe(true);
+        expect(result.companionIdx512).toBe(true);
         expect(result.cap512).toBe(511 * 511 * 12);
-        expect(result.wire512Count).toBe(result.idx512Count * 2);
+        expect(result.drawRange512).toBe(result.idx512Count * 2);
         expect(result.surfaceMode).toBe('wireframe');
     });
 
@@ -292,7 +296,7 @@ test.describe('Bathymetric Flight — Mesh Resolution', () => {
             const segsBefore = t._segments;
             const wireAttrBefore = t._wireEdgeAttr;
             const wireArrayBefore = t._wireEdgeArray;
-            const precompBefore = geomBefore._precomputedWireframe;
+            const companionBefore = t._wireCompanion;
 
             // Track sampling invalidation
             let samplingInvalidated = false;
@@ -316,7 +320,7 @@ test.describe('Bathymetric Flight — Mesh Resolution', () => {
                 samePlanarSegs: t.dem._planarSegments === segsBefore,
                 sameWireAttr: t._wireEdgeAttr === wireAttrBefore,
                 sameWireArray: t._wireEdgeArray === wireArrayBefore,
-                precompRestored: geomBefore._precomputedWireframe === precompBefore,
+                companionPreserved: t._wireCompanion === companionBefore,
                 samplingInvalidated,
                 hudValue: parseInt(document.getElementById('resolution-select')?.value, 10),
             };
@@ -327,7 +331,7 @@ test.describe('Bathymetric Flight — Mesh Resolution', () => {
         expect(result.samePlanarSegs).toBe(true);
         expect(result.sameWireAttr).toBe(true);
         expect(result.sameWireArray).toBe(true);
-        expect(result.precompRestored).toBe(true);
+        expect(result.companionPreserved).toBe(true);
         expect(result.samplingInvalidated).toBe(true);
         expect(result.hudValue).toBe(1024);
     });

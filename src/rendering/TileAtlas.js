@@ -348,6 +348,11 @@ export class TileAtlas {
         const ox = (q % this.packSide) * this.tileSize;
         const oy = ((q / this.packSide) | 0) * this.tileSize;
         gl.bindTexture(gl.TEXTURE_2D_ARRAY, glTex);
+        // Three.js leaves the unpack state of its last upload (e.g. FLIP_Y
+        // from any canvas texture); both are INVALID_OPERATION for 3D uploads.
+        // Three sets them again before each of its own uploads.
+        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+        gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
         gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, ox, oy, layer,
             this.tileSize, this.tileSize, 1, gl.RED, gl.FLOAT, data);
         // Unbind AND reset Three.js's internal texture-unit state so it does

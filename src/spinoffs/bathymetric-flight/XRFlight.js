@@ -30,7 +30,14 @@
  *   right stick X  heading (yaw)
  *   right stick Y  descend (push up) / ascend (pull down) — geographic zoom
  *   A              stop
+ *   right trigger  select the name under the right-hand ray
+ *   grip (either)  spy view full screen / back
+ *   B              close the info panel
  * Pause stays on the P key only.
+ *
+ * Controller spaces (target ray + grip) are rig children, so they scale
+ * with the world like the head; onControllerChange reports which index is
+ * which hand once the input source connects.
  *
  * @license MIT
  */
@@ -39,6 +46,8 @@ import * as THREE from 'three';
 import { VRButton } from 'three/addons/webxr/VRButton.js';
 
 const DEADZONE = 0.15;
+const RAY_LENGTH = 30;         // rig units (metres) when nothing is hit
+const RAY_COLOR = 0x4dddff;
 const THROTTLE_BASE = 5;       // km/s² at rest, full stick
 const THROTTLE_GAIN = 1.5;     // plus this × |speed| per second, full stick
 const MIRROR_FOV = 70;         // monitor mirror, degrees (flight FOV)
@@ -97,8 +106,57 @@ export class XRFlight {
         /** (speed) => void, when the throttle changed the speed */
         this.onSpeedChange = null;
 
+        /** (handedness) => void — trigger pressed */
+        this.onTrigger = null;
+        /** (handedness) => void — grip pressed */
+        this.onGrip = null;
+        /** () => void — B pressed (right controller) */
+        this.onButtonB = null;
+        /** (handedness, raySpace|null, gripSpace|null) => void */
+        this.onControllerChange = null;
+
         renderer.xr.enabled = true;
         renderer.xr.setReferenceSpaceType('local');
+
+        // Controllers.  Index → hand is known only once a source connects.
+        this.hands = { left: null, right: null };
+        this._bWas = false;
+        const rayGeo = new THREE.BufferGeometry().setFromPoints(
+            [new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 0, -1)]);
+        this.rayLine = new THREE.Line(rayGeo, new THREE.LineBasicMaterial({
+            color: RAY_COLOR, transparent: true, opacity: 0.6, depthTest: false, depthWrite: false,
+        }));
+        this.rayLine.name = 'xr-ray';
+        this.rayLine.renderOrder = 10002;
+        this.rayLine.scale.z = RAY_LENGTH;
+        this.rayLine.frustumCulled = false;
+        this._controllerCleanup = [];
+        for (let i = 0; i < 2; i++) {
+            const ray = renderer.xr.getController(i);
+            const grip = renderer.xr.getControllerGrip(i);
+            this.rig.add(ray, grip);
+            const on = (type, fn) => {
+                ray.addEventListener(type, fn);
+                this._controllerCleanup.push(() => ray.removeEventListener(type, fn));
+            };
+            on('connected', (e) => {
+                const h = e.data?.handedness;
+                if (h !== 'left' && h !== 'right') return;
+                this.hands[h] = { ray, grip };
+                if (h === 'right') ray.add(this.rayLine);
+                this.onControllerChange?.(h, ray, grip);
+            });
+            on('disconnected', () => {
+                for (const h of ['left', 'right']) {
+                    if (this.hands[h]?.ray !== ray) continue;
+                    this.hands[h] = null;
+                    if (h === 'right') ray.remove(this.rayLine);
+                    this.onControllerChange?.(h, null, null);
+                }
+            });
+            on('selectstart', (e) => this.onTrigger?.(e.data?.handedness));
+            on('squeezestart', (e) => this.onGrip?.(e.data?.handedness));
+        }
 
         this._onStart = () => {
             this._savedFlightQuat.copy(this.flightCamera.quaternion);
@@ -129,6 +187,24 @@ export class XRFlight {
         this.rig.scale.setScalar(s);
     }
 
+    /**
+     * Right-hand ray in world space.  Call after rig.updateWorldMatrix.
+     * @returns {boolean} false when the right controller is absent
+     */
+    getRightRay(origin, dir) {
+        const ray = this.hands.right?.ray;
+        if (!ray || !ray.visible) return false;
+        const e = ray.matrixWorld.elements;
+        origin.set(e[12], e[13], e[14]);
+        dir.set(-e[8], -e[9], -e[10]).normalize();
+        return true;
+    }
+
+    /** Ray line length, world units (hit distance) or null for the default. */
+    setRayHit(worldT) {
+        this.rayLine.scale.z = worldT != null ? worldT / this._worldScale : RAY_LENGTH;
+    }
+
     /** Adds three.js' Enter VR button to the page. */
     mountButton() {
         if (this.button) return this.button;
@@ -142,11 +218,25 @@ export class XRFlight {
     /**
      * Controllers → flight inputs.  Call before nav.update(dt).
      * @param {number} dt seconds
+     * @param {object} [o]
+     * @param {boolean} [o.steer=true] false: buttons only (flight frozen)
      */
-    pollInput(dt) {
+    pollInput(dt, { steer = true } = {}) {
         const session = this.renderer.xr.getSession();
         if (!session) return;
         const nav = this.nav;
+        let b = false;
+        for (const src of session.inputSources) {
+            if (src.handedness === 'right' && src.gamepad?.buttons[5]?.pressed) b = true;
+        }
+        if (b && !this._bWas) this.onButtonB?.();
+        this._bWas = b;
+        if (!steer) {
+            nav.setLateral(0);
+            nav.setYaw(0);
+            nav.setZoom(0);
+            return;
+        }
         let throttle = 0, strafe = 0, yaw = 0, zoom = 0, stop = false;
         for (const src of session.inputSources) {
             const gp = src.gamepad;
@@ -230,6 +320,10 @@ export class XRFlight {
 
     dispose() {
         this.renderer.xr.getSession()?.end();
+        for (const off of this._controllerCleanup) off();
+        this.rayLine.parent?.remove(this.rayLine);
+        this.rayLine.geometry.dispose();
+        this.rayLine.material.dispose();
         this.renderer.xr.removeEventListener('sessionstart', this._onStart);
         this.renderer.xr.removeEventListener('sessionend', this._onEnd);
         this.button?.remove();

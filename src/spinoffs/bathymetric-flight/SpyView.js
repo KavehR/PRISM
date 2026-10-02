@@ -23,6 +23,10 @@
  * Modes: closed → small ⇄ (entering → full → leaving).  The flight is
  * frozen and not rendered only in `full` (flightFrozen).
  *
+ * VR: the headset cannot see the monitor canvas, so renderToTarget() draws
+ * the same orbit into a WebGLRenderTarget shown on the hand panel
+ * (XRPanel).  Only `small` is used there; XRPanel owns VR fullscreen.
+ *
  * @license MIT
  */
 
@@ -77,7 +81,7 @@ export class SpyView {
         this._to = null;
         this._t0 = 0;
         this._disposed = false;
-        /** Set while a VR session runs: the spy is a monitor-only tool. */
+        /** Refuses open() while set. */
         this.disabled = false;
 
         /** (mode) => void — main.js suspends / resumes flight input. */
@@ -106,6 +110,8 @@ export class SpyView {
 
     get mode() { return this._mode; }
     get active() { return this._mode !== 'closed'; }
+    /** Terrain around the target is committed and drawable. */
+    get ready() { return this._ready; }
     /** True while the spy owns the whole canvas — skip the flight entirely. */
     get flightFrozen() { return this._mode === 'full'; }
     /** True from the start of entering to the end of leaving. */
@@ -294,6 +300,28 @@ export class SpyView {
         }
         r.setScissorTest(false);
         r.setViewport(0, 0, W, H);
+    }
+
+    /**
+     * VR: draw the orbit into a render target (full target, its aspect).
+     * Call inside the XR frame before the headset render.
+     * @param {THREE.WebGLRenderTarget} rt
+     */
+    renderToTarget(rt) {
+        if (this._mode === 'closed' || !rt) return;
+        const r = this.renderer;
+        const prev = r.getRenderTarget();
+        const xrOn = r.xr.enabled;
+        r.xr.enabled = false;
+        r.setRenderTarget(rt);
+        if (this._ready && this.terrain) {
+            this._fitCamera(rt.width / rt.height);
+            r.render(this.scene, this.camera);
+        } else {
+            r.render(this._blank, this.camera);
+        }
+        r.setRenderTarget(prev);
+        r.xr.enabled = xrOn;
     }
 
     /** Orbit pose: 45° down, pulled back to fit framing circle + relief. */

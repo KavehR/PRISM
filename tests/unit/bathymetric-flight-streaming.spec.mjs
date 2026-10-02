@@ -539,6 +539,7 @@ test.describe('Atlas alignment', () => {
             // the tile-filling loop so no WebGL / atlas / cache needed.
             function makeFixture(zoom, lat, lon) {
                 return {
+                    useAtlas: true,
                     tileSize: ts, planeSize: ps, zoom, maxZoom: 9,
                     offset: computeOffset(zoom, lat, lon),
                     metadata: meta,
@@ -549,7 +550,7 @@ test.describe('Atlas alignment', () => {
                     _planarSegments: ps - 1,
                     _snapMosaicOrigin: DEMTileRenderer.prototype._snapMosaicOrigin,
                     // Atlas/cache stubs — tile loop is skipped via _vExists
-                    _tileAtlas: { tileToLayer: new Map() },
+                    _tileAtlas: { texture: null, tileToLayer: new Map() },
                     tileCache: { cache: new Map() },
                     _failedTiles: new Set(),
                     // Pre-set valid bounds zoom to skip calculateValidTileBounds
@@ -560,8 +561,19 @@ test.describe('Atlas alignment', () => {
                     _overlayCompositeGeoCenter: null,
                     _renderedOffset: null, _renderedZoom: undefined,
                     _atlasFilled: 0,
+                    _targetLocked: false,
+                    _atlasCommitDirty: false,
+                    _isSettled: false,
+                    _ghostRefetchTimer: null,
+                    _disposed: false,
+                    needsUpdate: false,
+                    onTilesRendered: null,
+                    onRenderComplete: null,
+                    _currentViewportRange: null,
+                    _updateMaterialUniforms: null,
                     planeMaterial: {
                         uniforms: {
+                            tileAtlas: { value: null },
                             visibleTileCount: { value: { x: 0, y: 0 } },
                             tileOrigin: { value: { x: 0, y: 0 } },
                             tileLayerMap: { value: new Int32Array(256) },
@@ -704,6 +716,7 @@ test.describe('Atlas alignment', () => {
 
             function makeFixture(zoom, lat, lon) {
                 return {
+                    useAtlas: true,
                     tileSize: ts, planeSize: ps, zoom, maxZoom: 9,
                     offset: computeOffset(zoom, lat, lon),
                     metadata: meta,
@@ -712,7 +725,7 @@ test.describe('Atlas alignment', () => {
                     _latticeAlignedPan: true,
                     _planarSegments: segments,
                     _snapMosaicOrigin: DEMTileRenderer.prototype._snapMosaicOrigin,
-                    _tileAtlas: { tileToLayer: new Map() },
+                    _tileAtlas: { texture: null, tileToLayer: new Map() },
                     tileCache: { cache: new Map() },
                     _failedTiles: new Set(),
                     _validBoundsZoom: zoom, _vExists: false,
@@ -722,8 +735,19 @@ test.describe('Atlas alignment', () => {
                     _overlayCompositeGeoCenter: null,
                     _renderedOffset: null, _renderedZoom: undefined,
                     _atlasFilled: 0,
+                    _targetLocked: false,
+                    _atlasCommitDirty: false,
+                    _isSettled: false,
+                    _ghostRefetchTimer: null,
+                    _disposed: false,
+                    needsUpdate: false,
+                    onTilesRendered: null,
+                    onRenderComplete: null,
+                    _currentViewportRange: null,
+                    _updateMaterialUniforms: null,
                     planeMaterial: {
                         uniforms: {
+                            tileAtlas: { value: null },
                             visibleTileCount: { value: { x: 0, y: 0 } },
                             tileOrigin: { value: { x: 0, y: 0 } },
                             tileLayerMap: { value: new Int32Array(256) },

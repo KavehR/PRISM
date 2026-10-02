@@ -281,6 +281,12 @@ export class WMSOverlayRenderer {
         // deferring all work to the settle timer.  Default false preserves
         // shared PRISM drape timing; flight sets this to true.
         this.continuousTravel = false;
+
+        // Latitude wrap opt-in: when true, continuous bounds beyond
+        // [-90,90] are split into canonical lat parts for WMS service
+        // requests, and tiles placed at repeated ±180° positions in
+        // the composite canvas.  Flight sets this to true.
+        this.wrapLatitude = false;
         this._lastTravelFetchTime = 0;
 
         // Single pump scheduling state
@@ -469,7 +475,7 @@ export class WMSOverlayRenderer {
             this._refreshTimer = null;
         }
 
-        const clip = _clipBBox(this.bbox, bounds.west, bounds.east, bounds.south, bounds.north);
+        const clip = this._clipWithLatWrap(bounds.west, bounds.east, bounds.south, bounds.north);
         if (!clip) return;
         const lonRange = clip._totalLonSpan || (clip.east - clip.west);
         if (lonRange <= 0) return;
@@ -573,7 +579,7 @@ export class WMSOverlayRenderer {
             north: liveBounds.north + marginLat,
         };
 
-        const extClip = _clipBBox(this.bbox, extBounds.west, extBounds.east, extBounds.south, extBounds.north);
+        const extClip = this._clipWithLatWrap(extBounds.west, extBounds.east, extBounds.south, extBounds.north);
         if (!extClip) return;
         const tiles = this._tilesForClip(z, extClip);
         if (tiles.length === 0) return;
@@ -939,6 +945,131 @@ export class WMSOverlayRenderer {
         return tiles;
     }
 
+    /**
+     * Clip bounds with latitude-wrap support.  When `wrapLatitude` is
+     * false or bounds are within [-90,90], delegates directly to
+     * `_clipBBox`.  Otherwise splits the continuous lat range at ±90°
+     * boundaries into canonical [-90,90] parts, clips each through
+     * `_clipBBox`, and returns a combined result with `_parts` for
+     * deduped tile enumeration via `_tilesForClip`.
+     * @private
+     */
+    _clipWithLatWrap(west, east, south, north) {
+        if (!this.wrapLatitude || (south >= -90 && north <= 90)) {
+            return _clipBBox(this.bbox, west, east, south, north);
+        }
+
+        // Span ≥ 180° covers the full canonical latitude range.
+        if (north - south >= 180) {
+            return _clipBBox(this.bbox, west, east, -90, 90);
+        }
+
+        // Split continuous lat at each 90+180*k boundary into
+        // canonical [-90,90] segments.
+        const canonParts = [];
+        let pos = south;
+        while (pos < north) {
+            // Next boundary strictly above pos (floor+1 avoids
+            // stall when pos lands exactly on a boundary).
+            const k = Math.floor((pos - 90) / 180) + 1;
+            const boundary = 90 + k * 180;
+            const segEnd = Math.min(north, boundary);
+            if (segEnd > pos + 1e-10) {
+                const segIdx = Math.floor((pos + 90 + 1e-10) / 180);
+                const offset = segIdx * 180;
+                const cS = Math.max(-90, pos - offset);
+                const cN = Math.min(90, segEnd - offset);
+                if (cN > cS + 1e-10) {
+                    canonParts.push({ south: cS, north: cN });
+                }
+            }
+            pos = boundary;
+        }
+        if (canonParts.length === 0) return null;
+
+        // Clip each canonical part and collect all sub-parts.
+        const allParts = [];
+        let firstClip = null;
+        for (const cp of canonParts) {
+            const clip = _clipBBox(this.bbox, west, east, cp.south, cp.north);
+            if (!clip) continue;
+            if (!firstClip) firstClip = clip;
+            if (clip._parts) {
+                for (const p of clip._parts) allParts.push(p);
+            } else {
+                allParts.push({ west: clip.west, east: clip.east,
+                    south: clip.south, north: clip.north });
+            }
+        }
+        if (allParts.length === 0) return null;
+        if (allParts.length === 1 && !firstClip._totalLonSpan) {
+            return allParts[0];
+        }
+        return {
+            west: allParts[0].west,
+            east: allParts[0].east,
+            south: allParts[0].south,
+            north: allParts[0].north,
+            _parts: allParts,
+            _totalLonSpan: firstClip._totalLonSpan ||
+                (firstClip.east - firstClip.west),
+        };
+    }
+
+    /**
+     * Draw a tile image at every periodic copy (360° X, 180° Y when
+     * wrapLatitude) that intersects the canvas.  Returns the number
+     * of draw calls issued.
+     * @private
+     */
+    _drawTileCopies(ctx, img, srcRect, bbox, canvasW, canvasLMin, range, cw, ch) {
+        const spanX = bbox.east - bbox.west;
+        const spanY = bbox.north - bbox.south;
+        const canvasE = canvasW + range;
+        const canvasLMax = canvasLMin + range;   // square canvas
+
+        // Find leftmost X copy whose east edge enters the canvas
+        let x0 = bbox.west;
+        while (x0 + spanX <= canvasW) x0 += 360;
+        while (x0 - 360 + spanX > canvasW) x0 -= 360;
+
+        // Find bottommost Y copy whose north edge enters the canvas
+        let y0 = bbox.south;
+        if (this.wrapLatitude) {
+            while (y0 + spanY <= canvasLMin) y0 += 180;
+            while (y0 - 180 + spanY > canvasLMin) y0 -= 180;
+        }
+
+        let n = 0;
+        for (let tw = x0; tw < canvasE; tw += 360) {
+            const te = tw + spanX;
+            const yStep = this.wrapLatitude ? 180 : Infinity;
+            for (let ts = y0; ts < canvasLMax; ts += yStep) {
+                const tn = ts + spanY;
+                const tx0 = Math.round(((tw - canvasW) / range) * cw);
+                const tx1 = Math.round(((te - canvasW) / range) * cw);
+                const ty0 = Math.round(((tn - canvasLMin) / range) * ch);
+                const ty1 = Math.round(((ts - canvasLMin) / range) * ch);
+                const dw = tx1 - tx0;
+                const dh = ty0 - ty1;
+                if (dw <= 0 || dh <= 0) { if (!this.wrapLatitude) break; continue; }
+                ctx.save();
+                ctx.translate(tx0, ty0);
+                ctx.scale(1, -1);
+                if (srcRect) {
+                    ctx.drawImage(img, srcRect.sx, srcRect.sy,
+                        srcRect.sw, srcRect.sh, 0, 0, dw, dh);
+                } else {
+                    ctx.drawImage(img, 0, 0, dw, dh);
+                }
+                ctx.restore();
+                n++;
+                if (!this.wrapLatitude) break;
+            }
+        }
+        return n;
+    }
+
     /** Abort all in-flight tile fetches. Pending slots are freed by
      *  each worker's finally block after the abort signal settles. @private */
     _abortTileFetches() {
@@ -964,10 +1095,17 @@ export class WMSOverlayRenderer {
         let tw = t.bbox.west, te = t.bbox.east;
         while (te <= sb.west) { tw += 360; te += 360; }
         while (tw >= sb.east) { tw -= 360; te -= 360; }
+        // Y: shift canonical tile lat to nearest periodic copy of
+        // the live bounds so wrapped tiles score correctly.
+        let ts_ = t.bbox.south, tn_ = t.bbox.north;
+        if (this.wrapLatitude) {
+            while (tn_ <= centLat - 90) { ts_ += 180; tn_ += 180; }
+            while (ts_ > centLat + 90) { ts_ -= 180; tn_ -= 180; }
+        }
         const vis = tw < sb.east && te > sb.west &&
-                    t.bbox.south < sb.north && t.bbox.north > sb.south;
+                    ts_ < sb.north && tn_ > sb.south;
         const dx = (tw + te) / 2 - centLon;
-        const dy = (t.bbox.south + t.bbox.north) / 2 - centLat;
+        const dy = (ts_ + tn_) / 2 - centLat;
         return vis ? dx * dx + dy * dy : 1e9 + dx * dx + dy * dy;
     }
 
@@ -1018,7 +1156,7 @@ export class WMSOverlayRenderer {
             if (tile.z === this._lastTileZoom) {
                 const liveBounds = (this._getDrapeGeoBounds && this._getDrapeGeoBounds()) || this._fetchQueueBounds;
                 if (liveBounds) {
-                    const liveClips = _clipBBox(this.bbox, liveBounds.west, liveBounds.east, liveBounds.south, liveBounds.north);
+                    const liveClips = this._clipWithLatWrap(liveBounds.west, liveBounds.east, liveBounds.south, liveBounds.north);
                     if (liveClips) {
                         const liveTiles = this._tilesForClip(tile.z, liveClips);
                         this._compositeTiles(liveTiles, liveBounds);
@@ -1083,7 +1221,7 @@ export class WMSOverlayRenderer {
         const vp = this._vp;
         let rc;
         if (rb) {
-            rc = _clipBBox(this.bbox, rb.west, rb.east, rb.south, rb.north);
+            rc = this._clipWithLatWrap(rb.west, rb.east, rb.south, rb.north);
         } else if (vp) {
             rc = _clipBBox(this.bbox, vp.lonMin, vp.lonMax, vp.latMin, vp.latMax);
         }
@@ -1126,7 +1264,7 @@ export class WMSOverlayRenderer {
             const vp2 = this._vp;
             let rc2;
             if (rb2) {
-                rc2 = _clipBBox(this.bbox, rb2.west, rb2.east, rb2.south, rb2.north);
+                rc2 = this._clipWithLatWrap(rb2.west, rb2.east, rb2.south, rb2.north);
             } else if (vp2) {
                 rc2 = _clipBBox(this.bbox, vp2.lonMin, vp2.lonMax, vp2.latMin, vp2.latMax);
             }
@@ -1352,32 +1490,17 @@ export class WMSOverlayRenderer {
             }
 
             // Draw ancestor/exact tile first (coarser coverage).
+            // Multi-copy: draw at every 360° X / 180° Y offset that
+            // intersects the canvas (coarse zoom canvases span many periods).
             if (img) {
                 if (!canvasCleared) {
                     ctx.fillStyle = '#000000';
                     ctx.fillRect(0, 0, cw, ch);
                     canvasCleared = true;
                 }
-                let tileW = tile.bbox.west;
-                let tileE = tile.bbox.east;
-                while (tileE <= canvasWest) { tileW += 360; tileE += 360; }
-                while (tileW >= canvasWest + lonRange) { tileW -= 360; tileE -= 360; }
-                const tx0 = Math.round(((tileW - canvasWest) / lonRange) * cw);
-                const tx1 = Math.round(((tileE - canvasWest) / lonRange) * cw);
-                const ty0 = Math.round(((tile.bbox.north - canvasLatMin) / lonRange) * ch);
-                const ty1 = Math.round(((tile.bbox.south - canvasLatMin) / lonRange) * ch);
-                const dw = tx1 - tx0;
-                const dh = ty0 - ty1;
-                ctx.save();
-                ctx.translate(tx0, ty0);
-                ctx.scale(1, -1);
-                if (srcRect) {
-                    ctx.drawImage(img, srcRect.sx, srcRect.sy, srcRect.sw, srcRect.sh, 0, 0, dw, dh);
-                } else {
-                    ctx.drawImage(img, 0, 0, dw, dh);
-                }
-                ctx.restore();
-                drawn++;
+                drawn += this._drawTileCopies(
+                    ctx, img, srcRect, tile.bbox,
+                    canvasWest, canvasLatMin, lonRange, cw, ch);
             }
 
             // Descendant fallback: draw valid finer cached imagery over
@@ -1394,19 +1517,9 @@ export class WMSOverlayRenderer {
                         canvasCleared = true;
                     }
                     for (const d of descs) {
-                        let dW = d.bbox.west, dE = d.bbox.east;
-                        while (dE <= canvasWest) { dW += 360; dE += 360; }
-                        while (dW >= canvasWest + lonRange) { dW -= 360; dE -= 360; }
-                        const dx0 = Math.round(((dW - canvasWest) / lonRange) * cw);
-                        const dx1 = Math.round(((dE - canvasWest) / lonRange) * cw);
-                        const dy0 = Math.round(((d.bbox.north - canvasLatMin) / lonRange) * ch);
-                        const dy1 = Math.round(((d.bbox.south - canvasLatMin) / lonRange) * ch);
-                        ctx.save();
-                        ctx.translate(dx0, dy0);
-                        ctx.scale(1, -1);
-                        ctx.drawImage(d.img, 0, 0, dx1 - dx0, dy0 - dy1);
-                        ctx.restore();
-                        drawn++;
+                        drawn += this._drawTileCopies(
+                            ctx, d.img, null, d.bbox,
+                            canvasWest, canvasLatMin, lonRange, cw, ch);
                     }
                 }
                 if (!img) continue;

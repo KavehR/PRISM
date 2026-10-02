@@ -382,9 +382,24 @@ test('[simulated] flight scenario: motion decode, zoom, held arrivals, stop sett
     // ViewScale must have changed from the zoom input
     expect(duringMotion.currentViewScale).not.toBe(6);
 
-    // ── Phase 3: hold responses, stop, release reversed ──
+    // ── Phase 3: hold responses, navigate to uncached region, stop ──
     holdMode = true;
-    await page.waitForTimeout(500);
+
+    // Shift 90° east to force tile demand for uncached tiles.
+    // The route handler holds new requests; _tilePending grows.
+    await page.evaluate(() => {
+        const nav = window._flightApp.nav;
+        const terrain = window._flightApp.terrain;
+        nav.geoLon += 90;
+        terrain.update(nav.geoLat, nav.geoLon, nav.viewScale, nav.heading);
+    });
+
+    // Wait bounded for held pending work to accumulate
+    await page.waitForFunction(
+        () => (window._flightApp.terrain?.wms?._tilePending.size || 0) > 0,
+        null,
+        { timeout: 5000 }
+    );
 
     // Stop navigation
     await page.evaluate(() => {
@@ -394,7 +409,7 @@ test('[simulated] flight scenario: motion decode, zoom, held arrivals, stop sett
         window._renderLog.phase = 'stop';
     });
 
-    // Assert pending > 0 at the stop
+    // Assert pending > 0 at the stop (held responses for uncached region)
     const pendingAtStop = await page.evaluate(() => {
         return window._flightApp.terrain?.wms?._tilePending.size || 0;
     });

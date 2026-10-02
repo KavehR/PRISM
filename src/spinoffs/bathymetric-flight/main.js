@@ -13,6 +13,7 @@
  * @license MIT
  */
 
+import * as THREE from 'three';
 import { setLogLevel, configureLogger, LogLevel } from '../../utils/Logger.js';
 import { createScene } from '../../app/SceneFactory.js';
 import { PerformanceMonitor } from '../../ui/components/PerformanceMonitor.js';
@@ -25,6 +26,8 @@ import { FeatureLabels, LabelCollider } from './FeatureLabels.js';
 import { SpyView } from './SpyView.js';
 import { XRFlight, DEFAULT_WORLD_SCALE } from './XRFlight.js';
 import { FlightBridge } from './FlightBridge.js';
+import { XRLabels } from './XRLabels.js';
+import { XRPanel } from './XRPanel.js';
 
 // ── Logging ──────────────────────────────────────────────────────────
 //
@@ -245,6 +248,8 @@ if (_onDebugClick) debugToggleEl.addEventListener('click', _onDebugClick);
 // ?xr=0 hides it.  The PC renders both the headset and the monitor mirror.
 
 let xr = null;
+let xrLabels = null;   // names as 3D billboards in the headset
+let xrPanel = null;    // left-hand details + spy panel
 const xrRowEl = document.getElementById('hud-xr');
 const xrScaleEl = document.getElementById('xr-scale-slider');
 const xrScaleValEl = document.getElementById('xr-scale-value');
@@ -264,19 +269,36 @@ if (params.get('xr') !== '0') {
             cameraY: 2,
         });
         xr.onSpeedChange = updateSpeedDisplay;
+        xrLabels = new XRLabels({
+            renderer: APP.renderer,
+            layers: [featureLabels, placeLabels],   // undersea wins contested space
+            pivot: terrain.yawPivot,
+            collider: new LabelCollider(),
+        });
+        xrPanel = new XRPanel({ rig: xr.rig });
+        xr.onControllerChange = (hand, ray, grip) => {
+            if (hand === 'left') xrPanel.attachTo(grip);
+        };
+        xr.onTrigger = (hand) => { if (hand === 'right') selectVRHover(); };
+        xr.onGrip = () => {
+            if (xrPanel.full) xrPanel.setFull(false);
+            else xrPanel.setFull(true, xr.camera);
+        };
+        xr.onButtonB = closeCards;
         if (questProfile) {
             xr.mirrorEnabled = false;
             APP.renderer.xr.setFoveation(1);
         }
         xr.onSessionChange = (presenting) => {
             document.body.classList.toggle('xr-on', presenting);
-            if (presenting) {
-                // Inspection camera and spy view are monitor-only tools.
-                debugObserver.setActive(false);
-                featureLabels.select(-1);
-            }
+            // Inspection camera is a monitor-only tool.  Cards close both
+            // ways; names switch between DOM and headset billboards.
+            if (presenting) debugObserver.setActive(false);
+            closeCards();
+            xrPanel.setFull(false);
+            terrain.yawPivot.visible = true;
+            xrLabels.setActive(presenting);
             if (debugToggleEl) debugToggleEl.disabled = presenting;
-            spy.disabled = presenting;
             if (perfMonitor.isVisible()) perfMonitor.resetSampling();
         };
         xr.mountButton();
@@ -340,8 +362,27 @@ const spy = new SpyView({
     card: featureLabels.card,
     refViewScale: START_SCALE,
 });
-featureLabels.onCardDetails = (fi, det) => spy.open(det?.spy);
-featureLabels.onCardClose = () => spy.close();
+let _cardDet = null;   // { fi, det } of the open undersea card, once loaded
+featureLabels.onCardDetails = (fi, det) => {
+    _cardDet = { fi, det };
+    spy.open(det?.spy);
+};
+featureLabels.onCardClose = () => {
+    _cardDet = null;
+    spy.close();
+};
+
+function closeCards() {
+    featureLabels.select(-1);
+    placeLabels.select(-1);
+}
+
+/** The open card as { layer, fi }, or null. */
+function currentSelection() {
+    if (featureLabels.selected >= 0) return { layer: featureLabels, fi: featureLabels.selected };
+    if (placeLabels.selected >= 0) return { layer: placeLabels, fi: placeLabels.selected };
+    return null;
+}
 
 // Flight input is held from the start of the fullscreen transition to the
 // end of the return one (the flight itself is frozen only while fully
@@ -387,6 +428,51 @@ function measureOpenCards() {
         const root = layer.card.root;
         if (root.classList.contains('visible')) _openCardRects.push(root.getBoundingClientRect());
     }
+}
+
+// ── VR: selection, hand panel, pointer ───────────────────────────────
+
+/** Right trigger: open the hovered name's card; on the open one, close it. */
+function selectVRHover() {
+    const h = xrLabels?.hover;
+    if (!h || xrPanel.full) return;
+    if (h.layer.selected === h.fi) { h.layer.select(-1); return; }
+    (h.layer === featureLabels ? placeLabels : featureLabels).select(-1);
+    h.layer.select(h.fi);
+}
+
+let _panelKey = '';
+
+/** Mirror the open card onto the hand panel (redrawn only on change). */
+function syncXRPanel() {
+    const sel = currentSelection();
+    let key = '', det = null;
+    if (sel) {
+        if (sel.layer === placeLabels) det = placeLabels.info[sel.fi];
+        else if (_cardDet?.fi === sel.fi) det = _cardDet.det;
+        key = `${sel.layer.kind}:${sel.fi}:${det ? 1 : 0}`;
+    }
+    if (key !== _panelKey) {
+        _panelKey = key;
+        xrPanel.show(sel ? sel.layer.cardContent(sel.fi, det) : null, sel?.layer === featureLabels);
+    }
+    xrPanel.setSpyReady(spy.ready);
+}
+
+const _rayO = new THREE.Vector3();
+const _rayD = new THREE.Vector3();
+const _eye = new THREE.Vector3();
+
+/** Right-hand ray against the billboards: hover + ray length. */
+function updateXRPointer(frozen) {
+    xr.rig.updateWorldMatrix(true, true);
+    let hit = null;
+    if (!frozen && xr.getRightRay(_rayO, _rayD)) {
+        xr.camera.getWorldPosition(_eye);
+        hit = xrLabels.pick(_rayO, _rayD, _eye);
+    }
+    xrLabels.hover = hit && { layer: hit.layer, fi: hit.fi };
+    xr.setRayHit(hit ? hit.t : null);
 }
 
 function updateLabelCount(layer, el) {
@@ -747,6 +833,7 @@ function animate(time) {
     const dt = prevTime ? Math.min((time - prevTime) / 1000, MAX_FRAME_DT) : 0;
     prevTime = time;
 
+    if (bridge?.isSpectator) syncRemoteSelection();
     if (!spy.flightFrozen) renderFlight(dt, _pv);
 
     if (!xr?.presenting) {
@@ -759,6 +846,8 @@ function animate(time) {
 
 function renderFlight(dt, _pv) {
     const inXR = !!xr?.presenting;
+    // VR spy full screen: the flight is frozen and hidden (XRPanel).
+    const vrFull = inXR && xrPanel.full;
     // Spectator: the headset's state replaces local navigation.
     const cssW = APP.renderer.domElement.clientWidth || window.innerWidth;
     const cssH = APP.renderer.domElement.clientHeight || window.innerHeight;
@@ -773,15 +862,27 @@ function renderFlight(dt, _pv) {
             updateSpeedDisplay(nav.forwardSpeed);
         }
     } else {
-        if (inXR) xr.pollInput(dt);
-        const speedChanged = nav.update(dt);
-        if (speedChanged) updateSpeedDisplay(nav.forwardSpeed);
+        if (inXR) xr.pollInput(dt, { steer: !vrFull });
+        if (!vrFull && nav.update(dt)) updateSpeedDisplay(nav.forwardSpeed);
     }
     // Terrain keeps streaming, publishing and updating from the logical
     // geographic state — which the inspection hold keeps fixed — so the
     // observer never recentres or re-levels the sheet.
-    const zoomInfo = terrain.update(nav.geoLat, nav.geoLon, nav.viewScale, nav.heading);
-    updateHUD(zoomInfo);
+    if (!vrFull) {
+        const zoomInfo = terrain.update(nav.geoLat, nav.geoLon, nav.viewScale, nav.heading);
+        updateHUD(zoomInfo);
+    }
+    terrain.yawPivot.visible = !vrFull;
+    const exag = terrain.getExaggeration();
+    const labelState = {
+        pivot: terrain.yawPivot,
+        lat: nav.geoLat,
+        lon: nav.geoLon,
+        viewScale: nav.viewScale,
+        radius: terrain.supportRadius,
+        surfExag: exag.surface,
+        depthExag: exag.depth,
+    };
 
     // Debug mode substitutes its own observer camera for rendering only.
     debugObserver.update();
@@ -791,7 +892,18 @@ function renderFlight(dt, _pv) {
         : (debugObserver.camera ?? (spectating ? bridge.camera : APP.camera));
     // After the observer has been moved by its controls, before rendering.
     fitCameraFar(inXR ? APP.camera : viewCamera);
-    if (inXR) xr.syncClip();
+    if (inXR) {
+        xr.syncClip();
+        // Names first (anchors from this frame's geography, declutter from
+        // the last head pose), then the pointer against them.
+        if (!vrFull) xrLabels.update(xr.camera, labelState);
+        updateXRPointer(vrFull);
+        syncXRPanel();
+        if (spy.active && xrPanel.open) {
+            spy.update(dt);
+            spy.renderToTarget(xrPanel.spyTarget);
+        }
+    }
 
     if (_pv) { perfMonitor.beginRender(); perfMonitor.beginGpuTimer(); }
     APP.renderer.render(APP.scene, viewCamera);
@@ -807,24 +919,17 @@ function renderFlight(dt, _pv) {
             surfaceMode: terrain.surfaceMode,
             worldScale: xr?.worldScale,
             inXR,
+            selection: selectionForBridge(inXR),
         });
     }
 
     // No mirror on the headset page: nothing to overlay.
     if (!overlayCamera) return;
     APP.labelRenderer.render(APP.scene, overlayCamera);
+    // VR: the names are 3D billboards (XRLabels), in the mirror too.
+    if (inXR) return;
 
     // After render: pivot and camera matrices are current for this frame.
-    const exag = terrain.getExaggeration();
-    const labelState = {
-        pivot: terrain.yawPivot,
-        lat: nav.geoLat,
-        lon: nav.geoLon,
-        viewScale: nav.viewScale,
-        radius: terrain.supportRadius,
-        surfExag: exag.surface,
-        depthExag: exag.depth,
-    };
     labelCollider.reset();
     // No flight label under an open card — the spy window is transparent,
     // so one placed there would show inside the spy view.
@@ -833,6 +938,53 @@ function renderFlight(dt, _pv) {
     placeLabels.update(overlayCamera, labelState);
     updateLabelCount(featureLabels, labelsCountEl);
     updateLabelCount(placeLabels, placesCountEl);
+}
+
+// ── Bridge selection (VR card + spy on the monitor) ──────────────────
+
+function selectionForBridge(inXR) {
+    const sel = currentSelection();
+    if (!sel) return null;
+    return {
+        layer: sel.layer === featureLabels ? 1 : 2,
+        fi: sel.fi,
+        spyFull: inXR ? xrPanel.full : spy.mode === 'full' || spy.mode === 'entering',
+    };
+}
+
+let _remoteSelKey = null;
+let _remoteSpyFull = false;
+let _spyFullPending = null;   // true / false until the spy reaches that state
+
+/** Spectator: open the card and spy the pilot has open. */
+function syncRemoteSelection() {
+    const r = bridge.remoteSelection;
+    if (!r) return;
+    const key = `${r.layer}:${r.fi}`;
+    if (key !== _remoteSelKey) {
+        _remoteSelKey = key;
+        if (r.layer === 1 && r.fi >= 0 && r.fi < (featureLabels.count ?? 0)) {
+            placeLabels.select(-1);
+            featureLabels.select(r.fi);
+        } else if (r.layer === 2 && r.fi >= 0 && r.fi < (placeLabels.count ?? 0)) {
+            featureLabels.select(-1);
+            placeLabels.select(r.fi);
+        } else {
+            closeCards();
+        }
+    }
+    if (r.spyFull !== _remoteSpyFull) {
+        _remoteSpyFull = r.spyFull;
+        _spyFullPending = r.spyFull;
+    }
+    // Full screen needs the spy loaded and its window measured: retry.
+    if (_spyFullPending === true) {
+        if (spy.mode === 'small' && spy.ready) spy.enterFullscreen();
+        if (spy.mode === 'entering' || spy.mode === 'full' || !currentSelection()) _spyFullPending = null;
+    } else if (_spyFullPending === false) {
+        spy.exitFullscreen();
+        _spyFullPending = null;
+    }
 }
 
 // ── Startup ──────────────────────────────────────────────────────────
@@ -886,6 +1038,8 @@ function dispose() {
     _disposed = true;
     APP.running = false;
     if (_loopRunning) { APP.renderer.setAnimationLoop(null); _loopRunning = false; }
+    xrLabels?.dispose();
+    xrPanel?.dispose();
     xr?.dispose();
     bridge?.dispose();
     if (_onSurfaceChange) surfaceEl.removeEventListener('change', _onSurfaceChange);
@@ -920,4 +1074,4 @@ function dispose() {
 window.addEventListener('beforeunload', dispose);
 
 // Expose for Playwright tests
-window._flightApp = { APP, terrain, nav, input, perfMonitor, debugObserver, featureLabels, placeLabels, spy, get xr() { return xr; }, bridge, dispose };
+window._flightApp = { APP, terrain, nav, input, perfMonitor, debugObserver, featureLabels, placeLabels, spy, get xr() { return xr; }, get xrLabels() { return xrLabels; }, get xrPanel() { return xrPanel; }, bridge, dispose };
