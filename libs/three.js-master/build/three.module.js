@@ -3937,22 +3937,6 @@ function WebGLGeometries( gl, attributes, info, bindingStates ) {
 
 	function getWireframeAttribute( geometry ) {
 
-		if ( geometry._precomputedWireframe ) {
-
-			const pw = geometry._precomputedWireframe;
-			const cached = wireframeAttributes.get( geometry );
-
-			if ( cached !== pw ) {
-
-				if ( cached ) attributes.remove( cached );
-				wireframeAttributes.set( geometry, pw );
-
-			}
-
-			return pw;
-
-		}
-
 		const currentAttribute = wireframeAttributes.get( geometry );
 
 		if ( currentAttribute ) {

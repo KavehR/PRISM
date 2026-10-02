@@ -121,6 +121,15 @@ Automated tests verify structural correctness (folders, controls, panels exist w
 - Projection switching (Planar/Spherical)
 - Visibility toggles in Outliner
 
+## Vendor Library Protection (Three.js)
+Modifications to Three.js source (`libs/three.js-master/src/`), build outputs (`libs/three.js-master/build/`), addons, or internal behavior require:
+1. Exceptional necessity justification: why no supported public API, PRISM-owned material, or PRISM-owned helper can achieve the goal
+2. Prior written proposal covering: alternatives considered, affected files, risks, and maintenance costs
+3. Review by Shyrka through Kaveh — agents cannot supply this review themselves
+4. Kaveh's explicit specific authorization — generic task or filesystem approval is insufficient
+
+Scope: source files, bundled builds, addons, internal hooks, disguised overrides (prototype/private-closure patches, runtime module rewriting, loader interception, hidden copied renderers). Supported public APIs and PRISM-owned materials/helpers (e.g. companion meshes, custom shaders, application-side geometry) are permitted without this gate.
+
 ## Key Files
 - `prism-app.html` - Main application entry point (bridge functions, init, event wiring)
 - `src/project/Dataset.js` - Dataset model with `getControlSchema()` and `inferControlSchema()`
