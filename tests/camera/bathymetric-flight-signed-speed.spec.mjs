@@ -12,8 +12,11 @@
  */
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
+import { FLIGHT_TEST_TIMEOUT, clickCanvas } from '../helpers/flight-helpers.mjs';
 
 const FLIGHT_URL = `${APP_BASE}/programs/bathymetric-flight/`;
+
+test.describe.configure({ timeout: FLIGHT_TEST_TIMEOUT });
 
 async function waitForFlight(page, timeout = 45000) {
     try {
@@ -182,7 +185,7 @@ test.describe('Bathymetric Flight — Signed Speed Domain', () => {
 
         // Switch to wireframe, then move focus off SELECT to canvas
         await page.selectOption('#surface-select', 'wireframe');
-        await page.click('canvas');
+        await clickCanvas(page);
         await page.waitForTimeout(1000);
 
         // GL baseline after wireframe activation

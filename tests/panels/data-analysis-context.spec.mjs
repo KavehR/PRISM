@@ -96,7 +96,7 @@ test.describe('Data Analysis Context Awareness (R4)', () => {
                 folderExists: !!folder,
                 folderTitle: folder?.title,
                 containerVisible: p?._thresholdContainer?.style.display !== 'none',
-                widgetNames: p?._thresholdWidgetNames || [],
+                widgetNames: [...(p?._thresholdWidgets?.keys() ?? [])],
                 inControlPanelRegistry: ['Threshold Min', 'Threshold Max', 'Threshold to Material'].map((n) =>
                     APP.controlPanel.controls.has(n)
                 ),

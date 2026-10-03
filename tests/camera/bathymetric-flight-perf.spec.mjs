@@ -5,8 +5,11 @@
  */
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
+import { FLIGHT_TEST_TIMEOUT, clickCanvas } from '../helpers/flight-helpers.mjs';
 
 const FLIGHT_URL = `${APP_BASE}/programs/bathymetric-flight/`;
+
+test.describe.configure({ timeout: FLIGHT_TEST_TIMEOUT });
 
 async function waitForFlight(page, timeout = 45000) {
     try {
@@ -112,7 +115,7 @@ test.describe('Bathymetric Flight — Performance Monitor', () => {
         await waitForFlight(page);
 
         // Click canvas so keyboard events start there (not Canvas.focus())
-        await page.click('#canvas-container canvas');
+        await clickCanvas(page);
 
         // Hold R (zoom out) — nav._zoomInput should become +1
         await page.keyboard.down('KeyR');

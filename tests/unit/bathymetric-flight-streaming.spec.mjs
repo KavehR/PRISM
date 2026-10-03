@@ -549,6 +549,9 @@ test.describe('Atlas alignment', () => {
                     _latticeAlignedPan: false,
                     _planarSegments: ps - 1,
                     _snapMosaicOrigin: DEMTileRenderer.prototype._snapMosaicOrigin,
+                    // The tile-map texture is registered for disposal
+                    trackDisposable: DEMTileRenderer.prototype.trackDisposable,
+                    _disposables: [],
                     // Atlas/cache stubs — tile loop is skipped via _vExists
                     _tileAtlas: { texture: null, tileToLayer: new Map() },
                     tileCache: { cache: new Map() },
@@ -573,12 +576,9 @@ test.describe('Atlas alignment', () => {
                     _updateMaterialUniforms: null,
                     planeMaterial: {
                         uniforms: {
-                            tileAtlas: { value: null },
                             visibleTileCount: { value: { x: 0, y: 0 } },
                             tileOrigin: { value: { x: 0, y: 0 } },
-                            tileLayerMap: { value: new Int32Array(256) },
-                            parentLayerMap: { value: new Int32Array(256) },
-                            parentZoomDiff: { value: new Int32Array(256) },
+                            tileMap: { value: null },
                             tileSize: { value: 0 },
                             planeSize: { value: 0 },
                             mosaicOrigin: { value: { x: 0, y: 0 } },
@@ -725,6 +725,9 @@ test.describe('Atlas alignment', () => {
                     _latticeAlignedPan: true,
                     _planarSegments: segments,
                     _snapMosaicOrigin: DEMTileRenderer.prototype._snapMosaicOrigin,
+                    // The tile-map texture is registered for disposal
+                    trackDisposable: DEMTileRenderer.prototype.trackDisposable,
+                    _disposables: [],
                     _tileAtlas: { texture: null, tileToLayer: new Map() },
                     tileCache: { cache: new Map() },
                     _failedTiles: new Set(),
@@ -747,12 +750,9 @@ test.describe('Atlas alignment', () => {
                     _updateMaterialUniforms: null,
                     planeMaterial: {
                         uniforms: {
-                            tileAtlas: { value: null },
                             visibleTileCount: { value: { x: 0, y: 0 } },
                             tileOrigin: { value: { x: 0, y: 0 } },
-                            tileLayerMap: { value: new Int32Array(256) },
-                            parentLayerMap: { value: new Int32Array(256) },
-                            parentZoomDiff: { value: new Int32Array(256) },
+                            tileMap: { value: null },
                             tileSize: { value: 0 },
                             planeSize: { value: 0 },
                             mosaicOrigin: { value: { x: 0, y: 0 } },

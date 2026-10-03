@@ -7,8 +7,11 @@
  */
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
+import { FLIGHT_TEST_TIMEOUT, freeCanvasPoint } from '../helpers/flight-helpers.mjs';
 
 const FLIGHT_URL = `${APP_BASE}/programs/bathymetric-flight/`;
+
+test.describe.configure({ timeout: FLIGHT_TEST_TIMEOUT });
 
 // Minimum number of GEBCO tiles that must be requested for a valid render
 const MIN_TILE_REQUESTS = 4;
@@ -87,7 +90,10 @@ test.describe('Bathymetric Flight', () => {
             }
         });
 
-        await page.goto(FLIGHT_URL, { waitUntil: 'domcontentloaded', timeout: 20000 });
+        // 2048 mosaic: the elevation checks below read CPU tile copies, and the
+        // atlas path keeps only ~200 of them (_enforceTileBudget).  The 8192
+        // default views ~1089 tiles, so the route tiles' copies get freed.
+        await page.goto(`${FLIGHT_URL}?mosaic=2048`, { waitUntil: 'domcontentloaded', timeout: 20000 });
         await waitForFlight(page);
 
         // Verify GEBCO tiles were requested and loaded at the streaming zoom level
@@ -97,7 +103,9 @@ test.describe('Bathymetric Flight', () => {
         // Wait for route tiles to be cached — _tilesRendered fires after
         // the first atlas commit (partial), so tiles at the camera center
         // may still be in flight.  Poll until the first route point has
-        // a finite sample (tile cache populated by _fetchTilesRaw).
+        // a finite sample (tile cache populated by _fetchTilesRaw).  Tiles
+        // stream column by column, so under SwiftShader the centre tile can
+        // land ~13 s after boot.
         await expect.poll(() => page.evaluate(() => {
             const dem = window._flightApp?.terrain?.dem;
             if (!dem?.metadata) return false;
@@ -111,7 +119,7 @@ test.describe('Bathymetric Flight', () => {
             const col = ((5.9 - md.minX) / md.resX % md.width + md.width) % md.width;
             const row = ((42.9 - md.maxY) / md.resY % md.height + md.height) % md.height;
             return Number.isFinite(dem.sampleAtMosaic(col * sc, row * sc + oY));
-        }), { timeout: 10000, message: 'route tile not cached in time' }).toBe(true);
+        }), { timeout: 30000, message: 'route tile not cached in time' }).toBe(true);
 
         // Verify DEM has real finite elevation data via sampleAtMosaic at route points
         // (atlas renderer does not populate currentAssembledData; use tileCache samples)
@@ -247,10 +255,12 @@ test.describe('Bathymetric Flight', () => {
             return { x: q.x, y: q.y, z: q.z, w: q.w };
         });
 
+        // Start the drag where no feature label takes the mousedown
         const canvas = page.locator('#canvas-container canvas');
         const box = await canvas.boundingBox();
-        const cx = box.x + box.width / 2;
-        const cy = box.y + box.height / 2;
+        const start = await freeCanvasPoint(page);
+        const cx = box.x + start.x;
+        const cy = box.y + start.y;
 
         await page.mouse.move(cx, cy);
         await page.mouse.down();
@@ -293,14 +303,14 @@ test.describe('Bathymetric Flight', () => {
         expect(resetPos.lon).toBeCloseTo(homePos.lon, 4);
     });
 
-    test('Escape pauses and resumes', async ({ page }) => {
+    test('P pauses and resumes', async ({ page }) => {
         await page.goto(FLIGHT_URL, { waitUntil: 'domcontentloaded', timeout: 20000 });
         await waitForFlight(page);
 
         await page.keyboard.press('KeyW');
         await page.waitForTimeout(50);
 
-        await page.keyboard.press('Escape');
+        await page.keyboard.press('KeyP');
         await page.waitForTimeout(50);
 
         expect(await page.evaluate(() => window._flightApp.nav.paused)).toBe(true);
@@ -312,7 +322,7 @@ test.describe('Bathymetric Flight', () => {
         expect(pos2.lat).toBeCloseTo(pos1.lat, 6);
         expect(pos2.lon).toBeCloseTo(pos1.lon, 6);
 
-        await page.keyboard.press('Escape');
+        await page.keyboard.press('KeyP');
         await page.waitForTimeout(50);
         expect(await page.evaluate(() => window._flightApp.nav.paused)).toBe(false);
     });
@@ -657,7 +667,7 @@ test.describe('Bathymetric Flight', () => {
             // East: mesh spans ±PLANE_SIZE/2 in X → scene = PS/2 * scaleX
             // South: ellipse semi-axis = 0.5*cosLat in norm → PS/2*cosLat in mesh
             //        → PS/2*cosLat*scaleY in scene
-            const PS = 2048;
+            const PS = terrain.mosaicSize;   // mesh extent follows the mosaic
             const expectedSceneX = (PS / 2) * scaleX;
             const expectedSceneZ = (PS / 2) * cosLat * scaleY;
             // One grid cell in scene coordinates (tolerance)
@@ -827,8 +837,17 @@ test.describe('Bathymetric Flight', () => {
     });
 
     test('depth precision: near=0.02 reduces distant steep-terrain artifacts vs 0.0001', async ({ page }, testInfo) => {
-        await page.goto(FLIGHT_URL, { waitUntil: 'domcontentloaded', timeout: 20000 });
+        // Needs real relief on screen: slots without a tile render flat at the
+        // mean elevation, which has no depth conflicts to measure.  The 8192
+        // default streams ~1089 tiles (minutes under SwiftShader); 2048 needs
+        // ~72, so wait until that view is fully resident.
+        await page.goto(`${FLIGHT_URL}?mosaic=2048`, { waitUntil: 'domcontentloaded', timeout: 20000 });
         await waitForFlight(page);
+        await expect.poll(() => page.evaluate(() => {
+            const dem = window._flightApp.terrain.dem;
+            const n = dem?.planeMaterial?.uniforms?.visibleTileCount?.value;
+            return !!n && dem._atlasFilled >= n.x * n.y;
+        }), { timeout: 90000, message: 'visible tiles not resident in time' }).toBe(true);
 
         const result = await page.evaluate(() => {
             const { APP } = window._flightApp;

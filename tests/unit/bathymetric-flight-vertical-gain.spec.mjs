@@ -6,9 +6,9 @@
  * horizontal extent.  Vertical gain is controlled exclusively by the
  * surface/depth exaggeration shader uniforms (rescaleYSurface/Depth).
  *
- * The fixture uses DEMTileRenderer.prototype.setElevationExaggeration
- * (production method, not a copy) bound to a lightweight DEM object with
- * real split uniforms.  A real THREE.Mesh with -PI/2 rotation inside a
+ * The fixture uses DEMTileRenderer.prototype.setElevationExaggeration and
+ * setCircularClipping (production methods, not copies) bound to a
+ * lightweight DEM object with real split uniforms.  A real THREE.Mesh with -PI/2 rotation inside a
  * _yawPivot group provides actual mesh.matrixWorld to reconstruct the
  * local-Z displacement → world-Y transform the GPU vertex shader produces.
  *
@@ -63,6 +63,10 @@ async function setupTerrainWithRealUniforms(page) {
         const uniforms = {
             rescaleYSurface: { value: BASE_RESCALE_Y },
             rescaleYDepth:   { value: BASE_RESCALE_Y },
+            // Written every frame by TerrainScene.update() (progressive support)
+            circularClipEnabled: { value: 0 },
+            circularClipCenter:  { value: new THREE.Vector2() },
+            circularClipRadius:  { value: 1 },
         };
         const mat = new THREE.ShaderMaterial({ uniforms });
         const mesh = new THREE.Mesh(geom, mat);
@@ -85,9 +89,11 @@ async function setupTerrainWithRealUniforms(page) {
             _surfaceExaggeration: 1,
             _depthExaggeration: 1,
         };
-        // Bind production method — not a copy
+        // Bind production methods — not copies
         demFixture.setElevationExaggeration =
             DEMTileRenderer.prototype.setElevationExaggeration;
+        demFixture.setCircularClipping =
+            DEMTileRenderer.prototype.setCircularClipping;
 
         // Initialize to 4/4 matching production (TerrainScene constructor
         // sets _surfExag/_depthExag = 4 and calls dem.setElevationExaggeration

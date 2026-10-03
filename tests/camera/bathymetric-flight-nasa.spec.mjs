@@ -12,8 +12,11 @@
  */
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
+import { FLIGHT_TEST_TIMEOUT } from '../helpers/flight-helpers.mjs';
 
 const FLIGHT_URL = `${APP_BASE}/programs/bathymetric-flight/`;
+
+test.describe.configure({ timeout: FLIGHT_TEST_TIMEOUT });
 const NASA_URL = `${FLIGHT_URL}?imagery=nasa`;
 
 async function waitForFlight(page, timeout = 45000) {

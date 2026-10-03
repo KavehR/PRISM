@@ -12,8 +12,9 @@
  */
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
+import { FLIGHT_TEST_TIMEOUT } from '../helpers/flight-helpers.mjs';
 
-test.describe.configure({ mode: 'serial' });
+test.describe.configure({ mode: 'serial', timeout: FLIGHT_TEST_TIMEOUT });
 
 const FLIGHT_URL = `${APP_BASE}/programs/bathymetric-flight/`;
 

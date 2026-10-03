@@ -470,6 +470,7 @@ test.describe('Production updateAtlasView', () => {
                 /** Consolidated atlas fixture. Override fields via `ov`. */
                 make(zoom, ov = {}) {
                     const cacheMap = new Map();
+                    const tex = { isTexture: true };
                     return {
                         useAtlas: true,
                         tileSize: ts, planeSize: ps, zoom, maxZoom: 9,
@@ -481,8 +482,14 @@ test.describe('Production updateAtlasView', () => {
                         _planarSegments: ps - 1,
                         _snapMosaicOrigin: proto._snapMosaicOrigin,
                         _findParentInAtlas: proto._findParentInAtlas,
+                        // The tile-map texture is registered for disposal
+                        trackDisposable: proto.trackDisposable,
+                        _disposables: [],
                         _tileAtlas: ov.atlas || {
-                            texture: { isTexture: true },
+                            texture: tex,
+                            textures: [tex],
+                            layersPerTexture: 2048,
+                            packSide: 1,
                             tileToLayer: new Map(),
                             getLayer: () => -1,
                         },
@@ -515,13 +522,19 @@ test.describe('Production updateAtlasView', () => {
                         onRenderComplete: ov.onRenderComplete ?? null,
                         _updateMaterialUniforms: null,
                         planeMaterial: {
+                            // Same atlas uniforms as _createAtlasMaterial
                             uniforms: {
-                                tileAtlas: { value: null },
+                                tileAtlas0: { value: null },
+                                tileAtlas1: { value: null },
+                                tileAtlas2: { value: null },
+                                tileAtlas3: { value: null },
+                                tileAtlas4: { value: null },
+                                tileAtlas5: { value: null },
+                                atlasLayersPerTex: { value: 1.0 },
+                                atlasPackSide: { value: 1.0 },
                                 visibleTileCount: { value: { x: 0, y: 0 } },
                                 tileOrigin: { value: { x: 0, y: 0 } },
-                                tileLayerMap: { value: new Int32Array(256) },
-                                parentLayerMap: { value: new Int32Array(256) },
-                                parentZoomDiff: { value: new Int32Array(256) },
+                                tileMap: { value: null },
                                 tileSize: { value: 0 },
                                 planeSize: { value: 0 },
                                 mosaicOrigin: { value: { x: 0, y: 0 } },
@@ -559,7 +572,11 @@ test.describe('Production updateAtlasView', () => {
             const { proto, make } = window._af;
             const mockTex = { isTexture: true };
             const f = make(4, {
-                atlas: { texture: mockTex, tileToLayer: new Map(), getLayer: () => -1 },
+                atlas: {
+                    texture: mockTex, textures: [mockTex],
+                    layersPerTexture: 2048, packSide: 1,
+                    tileToLayer: new Map(), getLayer: () => -1,
+                },
             });
 
             const ok = proto.updateAtlasView.call(f);
@@ -570,10 +587,18 @@ test.describe('Production updateAtlasView', () => {
             // Identity: _renderedOffset = alignment(0) - mosaicOrigin
             const rx = f._renderedOffset.x;
             const ry = f._renderedOffset.y;
+            const map = u.tileMap.value;
 
             return {
                 ok,
-                texBound: u.tileAtlas.value === mockTex,
+                // One atlas slice: every sampler slot falls back to it
+                texBound: [0, 1, 2, 3, 4, 5].every(i => u['tileAtlas' + i].value === mockTex),
+                layersPerTex: u.atlasLayersPerTex.value,
+                // Indirection map published as a texture sized to the tile grid
+                mapBound: map === f._tileMapTex && map !== null,
+                mapSize: map ? [map.image.width, map.image.height] : null,
+                tileCount: [u.visibleTileCount.value.x, u.visibleTileCount.value.y],
+                mapTracked: f._disposables.includes(map),
                 uniformsNeedUpdate: f.planeMaterial.uniformsNeedUpdate,
                 identityX: Math.abs(rx - (0 - moX)) < 1e-10,
                 identityY: Math.abs(ry - (0 - moY)) < 1e-10,
@@ -583,6 +608,10 @@ test.describe('Production updateAtlasView', () => {
 
         expect(result.ok).toBe(true);
         expect(result.texBound).toBe(true);
+        expect(result.layersPerTex).toBe(2048);
+        expect(result.mapBound).toBe(true);
+        expect(result.mapSize).toEqual(result.tileCount);
+        expect(result.mapTracked).toBe(true);
         expect(result.uniformsNeedUpdate).toBe(true);
         expect(result.identityX).toBe(true);
         expect(result.identityY).toBe(true);
@@ -600,8 +629,12 @@ test.describe('Production updateAtlasView', () => {
             atlasMap.set('dem/4/8/6', 0);
             atlasMap.set('dem/3/4/3', 5);
             let nextLayer = 10;
+            const atlasTex = { isTexture: true };
             const atlas = {
-                texture: { isTexture: true },
+                texture: atlasTex,
+                textures: [atlasTex],
+                layersPerTexture: 2048,
+                packSide: 1,
                 tileToLayer: atlasMap,
                 getLayer(key) { const v = atlasMap.get(key); return v !== undefined ? v : -1; },
                 upload(key, data) {
@@ -637,19 +670,21 @@ test.describe('Production updateAtlasView', () => {
 
             // Tile range: sX=8, eX=15, tilesX=8
             // fi(8,6)=0, fi(9,6)=1, fi(10,6)=2
+            // Tile map texel fi: r = child layer, g = parent layer, b = zoom diff
             const u = f.planeMaterial.uniforms;
+            const texel = (fi, ch) => u.tileMap.value.image.data[fi * 4 + ch];
             const pass1 = {
                 ok: ok1,
                 // fi=0: child dem/4/8/6 present → layer 0
-                childLayer0: u.tileLayerMap.value[0],
+                childLayer0: texel(0, 0),
                 // fi=1: missing child, parent 3/4/3 in atlas → layer 5, diff 1
-                childLayer1: u.tileLayerMap.value[1],
-                parentLayer1: u.parentLayerMap.value[1],
-                parentZDiff1: u.parentZoomDiff.value[1],
+                childLayer1: texel(1, 0),
+                parentLayer1: texel(1, 1),
+                parentZDiff1: texel(1, 2),
                 // fi=2: missing child, parent 3/5/3 uploaded from cache → layer 10, diff 1
-                childLayer2: u.tileLayerMap.value[2],
-                parentLayer2: u.parentLayerMap.value[2],
-                parentZDiff2: u.parentZoomDiff.value[2],
+                childLayer2: texel(2, 0),
+                parentLayer2: texel(2, 1),
+                parentZDiff2: texel(2, 2),
                 // Upload registered parent in atlas
                 parentUploaded: atlasMap.has('dem/3/5/3'),
             };
@@ -660,8 +695,8 @@ test.describe('Production updateAtlasView', () => {
 
             const pass2 = {
                 ok: ok2,
-                childLayer1: u.tileLayerMap.value[1],   // promoted
-                parentLayer1: u.parentLayerMap.value[1], // cleared
+                childLayer1: texel(1, 0),   // promoted
+                parentLayer1: texel(1, 1),  // cleared
             };
 
             return { pass1, pass2 };
@@ -920,6 +955,8 @@ test.describe('GPU-not-ready active dirty marking', () => {
                 _planarSegments: ps - 1,
                 _snapMosaicOrigin: proto._snapMosaicOrigin,
                 _findParentInAtlas: proto._findParentInAtlas,
+                trackDisposable: proto.trackDisposable,
+                _disposables: [],
                 _tileAtlas: atlas,
                 tileCache: {
                     cache: cacheMap,
@@ -950,12 +987,9 @@ test.describe('GPU-not-ready active dirty marking', () => {
                 _updateMaterialUniforms: null,
                 planeMaterial: {
                     uniforms: {
-                        tileAtlas: { value: null },
                         visibleTileCount: { value: { x: 0, y: 0 } },
                         tileOrigin: { value: { x: 0, y: 0 } },
-                        tileLayerMap: { value: new Int32Array(256) },
-                        parentLayerMap: { value: new Int32Array(256) },
-                        parentZoomDiff: { value: new Int32Array(256) },
+                        tileMap: { value: null },
                         tileSize: { value: 0 },
                         planeSize: { value: 0 },
                         mosaicOrigin: { value: { x: 0, y: 0 } },
@@ -1193,9 +1227,16 @@ test.describe('Stationary dirty-convergence: parent → target via CPU dirty cad
                 return { floatData: d };
             };
 
+            // Every production tile insert bumps _tileEpoch, which keys the
+            // reusable CPU assembly; a bare tileCache.set() would be ignored.
+            const arrive = (key, val) => {
+                dem.tileCache.set(key, makeTile(val));
+                dem._tileEpoch++;
+            };
+
             // ── Phase 1: only parent tiles available ──
             // Parent at z4: tile (4,6) covers z5 tiles (8-9, 12-13)
-            dem.tileCache.set('dem/4/4/6', makeTile(50));
+            arrive('dem/4/4/6', 50);
 
             // Initial CPU publication — should use parent fallback (value ~50)
             dem._renderedOffset = { x: dem.offset.x, y: dem.offset.y };
@@ -1207,10 +1248,10 @@ test.describe('Stationary dirty-convergence: parent → target via CPU dirty cad
             const snapAfterParent = dem.snapshotRawData[centerIdx];
 
             // ── Phase 2: target tiles arrive, dirty flag set ──
-            dem.tileCache.set('dem/5/8/12', makeTile(200));
-            dem.tileCache.set('dem/5/8/13', makeTile(200));
-            dem.tileCache.set('dem/5/9/12', makeTile(200));
-            dem.tileCache.set('dem/5/9/13', makeTile(200));
+            arrive('dem/5/8/12', 200);
+            arrive('dem/5/8/13', 200);
+            arrive('dem/5/9/12', 200);
+            arrive('dem/5/9/13', 200);
             dem._atlasCommitDirty = true;
 
             // ── Phase 3: LayerSync dirty cadence ──
@@ -1237,14 +1278,17 @@ test.describe('Stationary dirty-convergence: parent → target via CPU dirty cad
             dem.tileCache.delete('dem/5/8/13');
             dem.tileCache.delete('dem/5/9/12');
             dem.tileCache.delete('dem/5/9/13');
-            // Re-publish from parent
+            // Re-publish from parent.  An eviction leaves a built assembly
+            // valid (it already holds the data), so this test-only re-seed
+            // must drop the reusable assembly to force a parent-only rebuild.
+            dem._assemblyKey = null;
             dem.publishCachedCPUView();
             const snapReParent = dem.snapshotRawData[centerIdx];
             // Add target tiles back, set dirty
-            dem.tileCache.set('dem/5/8/12', makeTile(300));
-            dem.tileCache.set('dem/5/8/13', makeTile(300));
-            dem.tileCache.set('dem/5/9/12', makeTile(300));
-            dem.tileCache.set('dem/5/9/13', makeTile(300));
+            arrive('dem/5/8/12', 300);
+            arrive('dem/5/8/13', 300);
+            arrive('dem/5/9/12', 300);
+            arrive('dem/5/9/13', 300);
             dem._atlasCommitDirty = true;
             // Switch to useAtlas=true with null atlas: atlas path's
             // updateAtlasView returns false (no atlas), CPU dispatch

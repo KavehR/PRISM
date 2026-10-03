@@ -1616,7 +1616,8 @@ test.describe('DesktopInput', () => {
         expect(r.afterWheel).toBe(-1000);
     });
 
-    test('blur zeros negative speed and pauses', async ({ page }) => {
+    // P is the only pause trigger: focus / visibility loss keep the signed speed.
+    test('blur keeps negative speed and does not pause', async ({ page }) => {
         await setupNavWithInput(page);
         const r = await page.evaluate(() => {
             const { nav } = window._t;
@@ -1624,11 +1625,11 @@ test.describe('DesktopInput', () => {
             window.dispatchEvent(new Event('blur'));
             return { speed: nav.forwardSpeed, paused: nav.paused };
         });
-        expect(r.speed).toBe(0);
-        expect(r.paused).toBe(true);
+        expect(r.speed).toBe(-25);
+        expect(r.paused).toBe(false);
     });
 
-    test('visibilitychange hidden zeros negative speed', async ({ page }) => {
+    test('visibilitychange hidden keeps negative speed and does not pause', async ({ page }) => {
         await setupNavWithInput(page);
         const r = await page.evaluate(() => {
             const { nav } = window._t;
@@ -1639,8 +1640,8 @@ test.describe('DesktopInput', () => {
             Object.defineProperty(document, 'hidden', { value: false, configurable: true });
             return { speed: nav.forwardSpeed, paused: nav.paused };
         });
-        expect(r.speed).toBe(0);
-        expect(r.paused).toBe(true);
+        expect(r.speed).toBe(-10);
+        expect(r.paused).toBe(false);
     });
 
     test('W+S simultaneous cancels ramp at negative speed', async ({ page }) => {

@@ -2,7 +2,7 @@
  * Mesh resolution select tests for the Bathymetric Flight spin-off.
  *
  * Verifies:
- *   - HUD select populated with all five options, default 1024
+ *   - HUD select populated with all six options, default 1024
  *   - setResolution builds correct geometry and preserves nav/surface
  *   - arithmetic disk index matches PlaneGeometry winding
  *   - wire cache capacity tracks resolution
@@ -17,8 +17,11 @@
  */
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
+import { FLIGHT_TEST_TIMEOUT } from '../helpers/flight-helpers.mjs';
 
 const FLIGHT_URL = `${APP_BASE}/programs/bathymetric-flight/`;
+
+test.describe.configure({ timeout: FLIGHT_TEST_TIMEOUT });
 
 async function waitForFlight(page, timeout = 45000) {
     try {
@@ -51,7 +54,7 @@ async function waitForFlight(page, timeout = 45000) {
 test.describe('Bathymetric Flight — Mesh Resolution', () => {
     test.describe.configure({ mode: 'serial' });
 
-    test('HUD select: five options, default 1024, disabled until boot', async ({ page }) => {
+    test('HUD select: six options, default 1024, disabled until boot', async ({ page }) => {
         // Hold metadata response so init() blocks deterministically
         let releaseMetadata;
         const metadataGate = new Promise(resolve => { releaseMetadata = resolve; });
@@ -100,9 +103,9 @@ test.describe('Bathymetric Flight — Mesh Resolution', () => {
         });
         expect(hud).not.toBeNull();
         expect(hud.disabled).toBe(false);
-        expect(hud.count).toBe(5);
+        expect(hud.count).toBe(6);
         expect(hud.value).toBe(1024);
-        expect(hud.opts.map(o => o.value)).toEqual([256, 512, 1024, 1536, 2048]);
+        expect(hud.opts.map(o => o.value)).toEqual([256, 512, 1024, 1536, 2048, 4096]);
         for (const o of hud.opts) {
             expect(o.disabled).toBe(false);
             expect(o.text).toContain('vertices');
@@ -134,6 +137,7 @@ test.describe('Bathymetric Flight — Mesh Resolution', () => {
                 heightSegs: params.heightSegments,
                 width: params.width,
                 height: params.height,
+                mosaicSize: t.mosaicSize,
                 hasIndex: geom.index !== null,
                 diskTriCount: t._diskTriCount,
                 surfaceUnchanged: t.surfaceMode === surfaceBefore,
@@ -150,8 +154,9 @@ test.describe('Bathymetric Flight — Mesh Resolution', () => {
         expect(result.vertCount).toBe(512 * 512);
         expect(result.widthSegs).toBe(511);
         expect(result.heightSegs).toBe(511);
-        expect(result.width).toBe(2048);
-        expect(result.height).toBe(2048);
+        // Physical extent follows the mosaic (default 8192, ?mosaic=N)
+        expect(result.width).toBe(result.mosaicSize);
+        expect(result.height).toBe(result.mosaicSize);
         expect(result.hasIndex).toBe(true);
         expect(result.diskTriCount).toBeGreaterThan(0);
         expect(result.surfaceUnchanged).toBe(true);

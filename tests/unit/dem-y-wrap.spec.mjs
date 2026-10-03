@@ -144,6 +144,9 @@ test.describe('Production updateAtlasView Y-wrap', () => {
                         _snapMosaicOrigin: proto._snapMosaicOrigin,
                         _findParentInAtlas: proto._findParentInAtlas,
                         _mod: proto._mod,
+                        // The tile-map texture is registered for disposal
+                        trackDisposable: proto.trackDisposable,
+                        _disposables: [],
                         _tileAtlas: ov.atlas || {
                             texture: { isTexture: true },
                             tileToLayer: new Map(),
@@ -178,12 +181,9 @@ test.describe('Production updateAtlasView Y-wrap', () => {
                         _updateMaterialUniforms: null,
                         planeMaterial: {
                             uniforms: {
-                                tileAtlas: { value: null },
                                 visibleTileCount: { value: { x: 0, y: 0 } },
                                 tileOrigin: { value: { x: 0, y: 0 } },
-                                tileLayerMap: { value: new Int32Array(256) },
-                                parentLayerMap: { value: new Int32Array(256) },
-                                parentZoomDiff: { value: new Int32Array(256) },
+                                tileMap: { value: null },
                                 tileSize: { value: 0 },
                                 planeSize: { value: 0 },
                                 mosaicOrigin: { value: { x: 0, y: 0 } },
@@ -252,8 +252,10 @@ test.describe('Production updateAtlasView Y-wrap', () => {
             const tilesY = u.visibleTileCount.value.y;
             const activeSlots = tilesX * tilesY;
 
-            // Collision check within active slot range only
-            const layerSlots = u.tileLayerMap.value;
+            // Collision check within active slot range only.
+            // Child layer per slot = r channel of the tile-map texture.
+            const mapData = u.tileMap.value.image.data;
+            const layerSlots = Array.from({ length: activeSlots }, (_, i) => mapData[i * 4]);
             const usedLayers = new Set();
             let collision = false;
             let missingCount = 0;
@@ -462,8 +464,10 @@ test.describe('Production updateAtlasView Y-wrap', () => {
             const tilesY = u.visibleTileCount.value.y;
             const activeSlots = tilesX * tilesY;
 
-            // Collision check within active slot range only
-            const layerSlots = u.tileLayerMap.value;
+            // Collision check within active slot range only.
+            // Child layer per slot = r channel of the tile-map texture.
+            const mapData = u.tileMap.value.image.data;
+            const layerSlots = Array.from({ length: activeSlots }, (_, i) => mapData[i * 4]);
             const usedLayers = new Set();
             let collision = false;
             let missingCount = 0;

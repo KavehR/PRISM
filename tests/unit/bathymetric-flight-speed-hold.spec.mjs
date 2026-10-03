@@ -386,11 +386,11 @@ test.describe('Held-Speed Ramp — DesktopInput', () => {
             document.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyS', repeat: false, bubbles: true }));
             const hBoth = nav._speedHold;
             // Pause
-            document.dispatchEvent(new KeyboardEvent('keydown', { code: 'Escape', repeat: false, bubbles: true }));
+            document.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyP', repeat: false, bubbles: true }));
             const paused = nav.paused;
             // Resume
-            document.dispatchEvent(new KeyboardEvent('keyup', { code: 'Escape', bubbles: true }));
-            document.dispatchEvent(new KeyboardEvent('keydown', { code: 'Escape', repeat: false, bubbles: true }));
+            document.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyP', bubbles: true }));
+            document.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyP', repeat: false, bubbles: true }));
             const hResume = nav._speedHold;
             // Release S — W should stay consumed, no hold
             document.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyS', bubbles: true }));
@@ -402,7 +402,7 @@ test.describe('Held-Speed Ramp — DesktopInput', () => {
             const hFresh = nav._speedHold?.dir;
             const sFresh = nav.forwardSpeed;
             document.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyW', bubbles: true }));
-            document.dispatchEvent(new KeyboardEvent('keyup', { code: 'Escape', bubbles: true }));
+            document.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyP', bubbles: true }));
             return { hBoth, paused, hResume, hAfterS, hFresh, sFresh };
         });
         expect(r.hBoth).toBeNull();       // both cancel
@@ -419,14 +419,14 @@ test.describe('Held-Speed Ramp — DesktopInput', () => {
             const { nav } = window._t;
             nav.forwardSpeed = 5;
             // Pause first
-            document.dispatchEvent(new KeyboardEvent('keydown', { code: 'Escape', repeat: false, bubbles: true }));
+            document.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyP', repeat: false, bubbles: true }));
             // W and S pressed during pause
             document.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyW', repeat: false, bubbles: true }));
             document.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyS', repeat: false, bubbles: true }));
             const hDuring = nav._speedHold;  // refused while paused
             // Resume — all pressed keys consumed
-            document.dispatchEvent(new KeyboardEvent('keyup', { code: 'Escape', bubbles: true }));
-            document.dispatchEvent(new KeyboardEvent('keydown', { code: 'Escape', repeat: false, bubbles: true }));
+            document.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyP', bubbles: true }));
+            document.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyP', repeat: false, bubbles: true }));
             // Release S — W still consumed
             document.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyS', bubbles: true }));
             const hAfterS = nav._speedHold;
@@ -438,7 +438,7 @@ test.describe('Held-Speed Ramp — DesktopInput', () => {
             document.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyW', repeat: false, bubbles: true }));
             const hFresh = nav._speedHold?.dir;
             document.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyW', bubbles: true }));
-            document.dispatchEvent(new KeyboardEvent('keyup', { code: 'Escape', bubbles: true }));
+            document.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyP', bubbles: true }));
             return { hDuring, hAfterS, hRepeat, hFresh };
         });
         expect(r.hDuring).toBeNull();
@@ -464,7 +464,7 @@ test.describe('Held-Speed Ramp — DesktopInput', () => {
         expect(r.hBefore).toBe(1);
         expect(r.hBlur).toBeNull();
         expect(r.hRepeat).toBeNull();
-        expect(r.sRepeat).toBe(0);  // stop zeroed speed
+        expect(r.sRepeat).toBe(0.5);  // blur keeps the tap's speed; repeat adds nothing
     });
 
     test('visibility hidden clears hold', async ({ page }) => {

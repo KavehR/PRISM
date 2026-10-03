@@ -6,14 +6,27 @@
  */
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
+import { FLIGHT_TEST_TIMEOUT } from '../helpers/flight-helpers.mjs';
 
 const FLIGHT_URL = `${APP_BASE}/programs/bathymetric-flight/`;
+
+test.describe.configure({ timeout: FLIGHT_TEST_TIMEOUT });
 const PRISM_URL  = `${APP_BASE}/prism-app.html`;
 const FIXED_SUPPORT_RADIUS = 48 * Math.cos(42.9 * Math.PI / 180);
 const SCENE_EXTENT = 16;
 
-// Expected target zoom for each viewScale (GEBCO 86400×43200, ps=2048, ts=256)
-const EXPECTED_TARGETS = { 0.5: 9, 1.875: 8, 15: 5, 30: 4 };
+// Progressive horizontal support (TerrainScene): the clip radius grows as
+// the view zooms in, R(S) = R_ref * clamp((S_ref / S)^0.5, 1, 4).
+const SUPPORT_REF_SCALE = 30;
+function supportRadiusFor(scale) {
+    return FIXED_SUPPORT_RADIUS *
+        Math.min(4, Math.max(1, Math.sqrt(SUPPORT_REF_SCALE / scale)));
+}
+
+// Expected target zoom for each viewScale (GEBCO 86400×43200, default
+// 8192 mosaic, ts=256): the deepest level whose coverage holds the
+// backing demand 2·R(S)·S/SCENE_EXTENT plus the lattice margin.
+const EXPECTED_TARGETS = { 0.5: 9, 1.875: 8, 15: 6, 30: 6 };
 
 async function waitForFlight(page, timeout = 45000) {
     await page.goto(FLIGHT_URL, { waitUntil: 'domcontentloaded', timeout: 20000 });
@@ -47,12 +60,13 @@ async function navigateTo(page, lat, lon, scale, settleMs = 700) {
 
 // ── Raster readback ────────────────────────────────────────────────
 
-async function rasterReadback(page) {
+async function rasterReadback(page, scale) {
     return page.evaluate(async (R) => {
         const T = await import('three');
         const a = window._flightApp, t = a.terrain, d = t.dem;
         const r = a.APP.renderer, sc = a.APP.scene;
-        const size = 512, half = 40;
+        // Window holds the whole circle plus a margin for the outside test
+        const size = 512, half = Math.ceil(R * 1.15);
         const camera = new T.OrthographicCamera(-half, half, half, -half, 0.1, 250);
         camera.position.set(0, 100, 0);
         camera.up.set(0, 0, -1);
@@ -109,6 +123,7 @@ async function rasterReadback(page) {
         const width = bbox.maxX - bbox.minX;
         const depth = bbox.maxZ - bbox.minZ;
         return {
+            R, liveRadius: t.supportRadius,
             insideMissing, insideSamples: inside,
             outsideFilled, outsideSamples: outside,
             count, width, depth,
@@ -117,12 +132,14 @@ async function rasterReadback(page) {
             target: d.zoom,
             renderedZoom: d._renderedZoom,
         };
-    }, FIXED_SUPPORT_RADIUS);
+    }, supportRadiusFor(scale));
 }
 
-/** Shared width/depth/center/coverage assertions — 1 world unit tolerance. */
+/** Shared width/depth/center/coverage assertions — 1 pixel tolerance. */
 function assertRasterCircle(r, label, expectedTarget) {
-    const twoR = 2 * FIXED_SUPPORT_RADIUS;
+    const twoR = 2 * r.R;
+    expect(r.liveRadius,
+        `${label}: live support radius ${r.liveRadius} vs R(S)=${r.R}`).toBeCloseTo(r.R, 6);
     expect(r.insideMissing,
         `${label}: ${r.insideMissing}/${r.insideSamples} inside pixels missing`).toBe(0);
     expect(r.outsideFilled,
@@ -187,39 +204,39 @@ test.describe('Fixed Support — Raster Readback', () => {
     test('rendered circle at mid-latitude (42.9N)', async ({ page }) => {
         await waitForFlight(page);
         await navigateTo(page, 42.9, 5.9, 30);
-        assertRasterCircle(await rasterReadback(page), '42.9N', 4);
+        assertRasterCircle(await rasterReadback(page, 30), '42.9N', EXPECTED_TARGETS[30]);
     });
 
     test('rendered circle at high latitude (82.5N)', async ({ page }) => {
         await waitForFlight(page);
         await navigateTo(page, 82.473, 47.6386, 30);
-        assertRasterCircle(await rasterReadback(page), '82.5N', 4);
+        assertRasterCircle(await rasterReadback(page, 30), '82.5N', EXPECTED_TARGETS[30]);
     });
 
     test('rendered circle at near-pole (87.4N) with Y wrap', async ({ page }) => {
         await waitForFlight(page);
         await navigateTo(page, 87.4219, 46.9749, 30);
-        assertRasterCircle(await rasterReadback(page), '87.4N', 4);
+        assertRasterCircle(await rasterReadback(page, 30), '87.4N', EXPECTED_TARGETS[30]);
     });
 
     test('rendered circle at south pole (-87.4S)', async ({ page }) => {
         await waitForFlight(page);
         await navigateTo(page, -87.4299, 5.0757, 30);
-        assertRasterCircle(await rasterReadback(page), '-87.4S', 4);
+        assertRasterCircle(await rasterReadback(page, 30), '-87.4S', EXPECTED_TARGETS[30]);
     });
 
     test('rendered circle at +90/-90 boundary pair', async ({ page }) => {
         await waitForFlight(page);
         await navigateTo(page, 89.9, 179.9, 30);
-        assertRasterCircle(await rasterReadback(page), '+89.9', 4);
+        assertRasterCircle(await rasterReadback(page, 30), '+89.9', EXPECTED_TARGETS[30]);
         await navigateTo(page, -89.9, -179.9, 30);
-        assertRasterCircle(await rasterReadback(page), '-89.9', 4);
+        assertRasterCircle(await rasterReadback(page, 30), '-89.9', EXPECTED_TARGETS[30]);
     });
 
     test('rendered circle at large-wrap coordinates', async ({ page }) => {
         await waitForFlight(page);
         await navigateTo(page, 180 * 100 + 87.4219, 360 * 100 + 46.9749, 30);
-        assertRasterCircle(await rasterReadback(page), 'wrap', 4);
+        assertRasterCircle(await rasterReadback(page, 30), 'wrap', EXPECTED_TARGETS[30]);
     });
 
     test('width and depth constant across latitudes', async ({ page }) => {
@@ -231,7 +248,7 @@ test.describe('Fixed Support — Raster Readback', () => {
             { lat: -87.4299, lon: 5.0757 },
         ]) {
             await navigateTo(page, pos.lat, pos.lon, 30);
-            const r = await rasterReadback(page);
+            const r = await rasterReadback(page, 30);
             widths.push({ ...pos, width: r.width, depth: r.depth });
         }
         for (let i = 1; i < widths.length; i++) {
@@ -241,25 +258,27 @@ test.describe('Fixed Support — Raster Readback', () => {
     });
 });
 
+// The radius grows with zoom-in (R(S) reaches 4× R_ref at viewScale ≤ 1.875),
+// so each readback window is sized to its own circle.
 test.describe('Fixed Support — Zoom Levels', () => {
     test.describe.configure({ mode: 'serial' });
 
     test('rendered circle at viewScale 0.5 (z9)', async ({ page }) => {
         await waitForFlight(page);
         await navigateTo(page, 87.4219, 46.9749, 0.5, 1500);
-        assertRasterCircle(await rasterReadback(page), 'vs0.5', 9);
+        assertRasterCircle(await rasterReadback(page, 0.5), 'vs0.5', EXPECTED_TARGETS[0.5]);
     });
 
     test('rendered circle at viewScale 1.875 (z8)', async ({ page }) => {
         await waitForFlight(page);
         await navigateTo(page, 87.4219, 46.9749, 1.875, 1200);
-        assertRasterCircle(await rasterReadback(page), 'vs1.875', 8);
+        assertRasterCircle(await rasterReadback(page, 1.875), 'vs1.875', EXPECTED_TARGETS[1.875]);
     });
 
-    test('rendered circle at viewScale 15 (z5)', async ({ page }) => {
+    test('rendered circle at viewScale 15 (z6)', async ({ page }) => {
         await waitForFlight(page);
         await navigateTo(page, 87.4219, 46.9749, 15);
-        assertRasterCircle(await rasterReadback(page), 'vs15', 5);
+        assertRasterCircle(await rasterReadback(page, 15), 'vs15', EXPECTED_TARGETS[15]);
     });
 });
 
@@ -337,8 +356,8 @@ test.describe('Fixed Support — Fast Signed Navigation', () => {
 
         for (const pos of positions) {
             await navigateTo(page, pos.lat, pos.lon, 30, 250);
-            const r = await rasterReadback(page);
-            assertRasterCircle(r, `lat=${pos.lat},lon=${pos.lon}`, 4);
+            const r = await rasterReadback(page, 30);
+            assertRasterCircle(r, `lat=${pos.lat},lon=${pos.lon}`, EXPECTED_TARGETS[30]);
         }
     });
 });
