@@ -145,8 +145,7 @@ prism/
 │   │   └── widgets/       # Minimap, legend, tree
 │   ├── utils/             # Utilities
 │   │   ├── CoordinateTransforms.js
-│   │   ├── EventBus.js
-│   │   └── MathUtils.js
+│   │   └── EventBus.js
 │   └── config/            # Configuration
 │       ├── endpoints.js   # API URLs
 │       ├── defaults.js    # Default settings
@@ -214,8 +213,7 @@ prism/
 - [Geo Mode Tutorial](docs/GEO_MODE.md) *(coming soon)*
 
 ### Developer Guides
-- [Architecture Overview](PRISM_ARCHITECTURE_PROPOSAL.md)
-- [Implementation Plan](IMPLEMENTATION_PLAN.md)
+- [Architecture (handover notes)](docs/handover/02-architecture.md)
 - [Contributing Guide](docs/CONTRIBUTING.md) *(coming soon)*
 - [API Reference](docs/API.md) *(coming soon)*
 
@@ -238,10 +236,9 @@ prism/
 **Phase 1: Volume Renderer** 🔄 (Next)
 - [ ] Extract shaders from world_temp
 - [ ] VolumeRenderer.js
-- [ ] TimeSeriesController.js
 - [ ] Standalone test
 
-See [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) for complete roadmap.
+*(This checklist dates from January 2026 and is out of date; a README rewrite is pending for v1.0.)*
 
 ---
 

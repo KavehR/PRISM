@@ -43,15 +43,13 @@ npm run test:report         # Open HTML test report
 ```
 prism-app.html                  # Main entry point (app state, init, event wiring)
 src/
-├── core/                       # App lifecycle
 ├── data/loaders/               # Data loaders (VolumetricDataLoader, ERDDAPLoader)
-├── events/EventCatalog.js      # All EventBus event names + payload shapes
 ├── history/                    # Undo/redo system
 ├── project/
 │   ├── Dataset.js              # Dataset model + getControlSchema()
 │   └── ProjectManager.js       # Dataset registry, active dataset
 ├── rendering/
-│   ├── controllers/            # TimelineAnimator, TimeSeriesController
+│   ├── controllers/            # TimelineAnimator
 │   ├── renderers/              # VolumeRenderer, DEMTileRenderer, CoastlineRenderer, TrackingRenderer
 │   └── shaders/                # GLSL vertex/fragment shaders
 ├── ui/
@@ -133,7 +131,7 @@ applyDockableBehavior(panel, dockManager);
 
 ### EventBus
 
-All inter-component communication uses `EventBus` pub/sub. See `src/events/EventCatalog.js` for all event names and payload shapes.
+All inter-component communication uses `EventBus` pub/sub. Event names are exported next to the code that owns them: `DatasetEvents` (`Dataset.js`), `ProjectEvents` (`ProjectManager.js`), `HistoryEvents` (`HistoryManager.js`), `TimelineEvents` (`TimelinePanel.js`), `RemoteDataEvents` (`RemoteDataPanel.js`).
 
 ## Adding a New Dataset Type
 

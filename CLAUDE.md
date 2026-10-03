@@ -40,11 +40,15 @@ Do NOT run tests after edits to: `memory/**`, `docs/**`, any `.md` file, `.claud
 Never run two `npm test` invocations concurrently.
 
 ```bash
-npm test                  # Run all 69 tests (smoke + controls + panels + camera)
-npm run test:smoke        # 5 smoke tests (app loads, globals exist)
-npm run test:controls     # 32 control tests (schema-driven UI per dataset type)
-npm run test:panels       # 12 panel tests (ERDDAP, docking system)
-npm run test:camera       # 15 camera tests (stability, transitions, ortho/projection)
+npm test                  # Run all 601 tests in 62 files (every folder below except stress)
+npm run test:smoke        # 10 smoke tests (app loads, globals, example recipes)
+npm run test:controls     # 45 control tests (schema-driven UI per dataset type)
+npm run test:panels       # 109 panel tests (Remote Data protocols, docking, data analysis)
+npm run test:camera       # 102 camera tests (camera transitions, bathymetric flight)
+npm run test:projection   # 10 projection tests
+npm run test:import       # 29 import tests
+npx playwright test tests/unit   # 296 unit tests (no npm script)
+npm run test:stress       # 6 stress tests (separate config, not part of npm test)
 npm run test:report       # Open HTML test report
 ```
 
@@ -160,7 +164,7 @@ Scope: source files, bundled builds, addons, internal hooks, disguised overrides
 
 1. **Spector.js is available** at `libs/spectorjs/spector.bundle.js`
 
-2. **To enable Spector.js for debugging**, add this to prism-app.html temporarily:
+2. **prism-app.html loads it on every boot** and exposes `window._spector`; open the capture UI from the console with `_spector.displayUI()`. Other pages (MGS.2a.html, spin-offs) don't load it — add this there temporarily:
    ```html
    <script src="libs/spectorjs/spector.bundle.js"></script>
    <script>
@@ -176,10 +180,9 @@ Scope: source files, bundled builds, addons, internal hooks, disguised overrides
    - Texture states and framebuffer contents
    - WebGL state (blending, depth test, etc.)
 
-4. **Shader files location**:
-   - `src/rendering/shaders/volume.vert` - Volume vertex shader
-   - `src/rendering/shaders/volume.frag` - Volume fragment shader (ISO/MIP modes)
-   - `src/rendering/shaders/coastline.vert/.frag` - Coastline shaders
+4. **Where the shaders live**:
+   - Volume (ISO/MIP), coastline and DEM shaders are inline GLSL strings in `VolumeRenderer.js`, `CoastlineRenderer.js` and `DEMTileRenderer.js`
+   - IHO surface shaders are files in `src/rendering/shaders/iho/` (`surface.vert.glsl`, `surface-sphere.vert.glsl`, `surface.frag.glsl`), fetched at runtime by `IHOSurfaceManager.js` (and `AppInitializer.js` in spin-offs)
 
 ## Architecture Notes
 - **APP object state**: Dataset IDs live on `projectManager` (not APP). Viewport state (sourceRegion, viewportSize, fractionalOffset, keys, moveSpeed) lives on `viewportManager` (not APP). Volume textures: `volumeTexture` and `sphericalTexture` live on `VolumeRenderer` (use `createPlanarTexture()`, `createSphericalTexture()`, `applyProjectionTexture(mode)`). Raw world data (`worldData`) lives on `viewportManager`. Both managers are exposed as `APP.projectManager` and `APP.viewportManager` for cross-module access.

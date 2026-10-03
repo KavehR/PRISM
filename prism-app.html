@@ -635,7 +635,8 @@
         //   APP.projectManager and APP.viewportManager hold stable [REF] to these managers.
         //
         // Methods are added later via APP.foo = () => {...} throughout init.
-        // See AUDIT_REPORT.md M6 for full refactoring roadmap.
+        // AUDIT_REPORT.md M6 has the refactoring roadmap
+        // (git show pre-cleanup-2026-10-02:AUDIT_REPORT.md).
         // ──────────────────────────────────────────────────────────────
         Object.assign(APP, {
             // ── [REF] Three.js core (set once by SceneFactory) ──
