@@ -15,7 +15,8 @@ node_modules/
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
-package-lock.json
+# Root package-lock.json is tracked (reproducible installs); vendored copies are not
+libs/**/package-lock.json
 yarn.lock
 
 # ============================================================================
@@ -172,6 +173,8 @@ NUL
 # tags, src/project/Dataset.js, the root lz4Worker.js).
 # ============================================================================
 !libs/three.js-master/build/
+# Three.js rebuild config (utils/build/ is caught by the blanket build/ rule)
+!libs/three.js-master/utils/build/
 !libs/grapick-master/dist/
 !libs/fancytree-master/dist/
 !libs/uuidv7-main/dist/
