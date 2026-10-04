@@ -9,8 +9,7 @@ test.describe('Viewport readers (F02)', () => {
     test('TS station follows the viewport on pan', async ({ prismPage: page }) => {
         test.setTimeout(120000);
         await page.waitForFunction(() => APP._tsLoadComplete === true, null, { timeout: 90000 });
-        const stationX = () =>
-            page.evaluate(() => APP.tsRenderer.stations[APP.tsRenderer.activeId].mesh.position.x);
+        const stationX = () => page.evaluate(() => APP.tsRenderer.stations[APP.tsRenderer.activeId].mesh.position.x);
         const before = await page.evaluate(() => {
             document.activeElement?.blur();
             APP.viewportManager.setViewportFromGeo(0, 40, 25, 50);
