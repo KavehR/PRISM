@@ -4032,7 +4032,11 @@ export class RemoteDataPanel {
         if (frames.length > 1 && typeof dataset.setStreamedFrames === 'function') {
             const tMin = frames[0].timeMs;
             const tMax = frames[frames.length - 1].timeMs;
-            dataset.setStreamedFrames(frames, { min: tMin, max: tMax }, this._createStreamedFrameAdapter(frames));
+            dataset.setStreamedFrames(
+                frames,
+                { min: tMin, max: tMax },
+                this._createStreamedFrameAdapter(frames, dataset.id)
+            );
             log.info(
                 `Streamed timeline ready: ${frames.length} frames, ` +
                     `${new Date(tMin).toISOString()} → ${new Date(tMax).toISOString()}`
@@ -4981,26 +4985,28 @@ export class RemoteDataPanel {
 
     /**
      * Build the streamed-frame timeline adapter used by both
-     * `_finalizeStream` and `_applySubsetInPlace`. The adapter swaps
-     * `VolumeRenderer.setVolumeTexture` to the frame whose index lands
-     * at `floor(progress * frames.length)`, clamped to bounds. Shape
-     * mirrors `_createS104TimelineAdapter` in prism-app.html.
+     * `_finalizeStream` and `_applySubsetInPlace`. The adapter swaps the
+     * dataset's own volume slot (`VolumeRenderer.setDatasetTexture`) to
+     * the frame whose index lands at `floor(progress * frames.length)`,
+     * clamped to bounds. Never the active slot: group-sibling sync drives
+     * several streams' adapters at once.
      *
      * @param {Array<{planarTexture: THREE.Data3DTexture}>} frames
+     * @param {string} datasetId
      * @returns {{setProgress: (p:number)=>void}}
      * @private
      */
-    _createStreamedFrameAdapter(frames) {
+    _createStreamedFrameAdapter(frames, datasetId) {
         return {
             setProgress(progress) {
                 const APP = typeof window !== 'undefined' ? window.APP : null;
-                if (!APP?.volumeRenderer?.setVolumeTexture) return;
+                if (!APP?.volumeRenderer?.setDatasetTexture) return;
                 let idx = Math.floor(progress * frames.length);
                 if (idx < 0) idx = 0;
                 else if (idx >= frames.length) idx = frames.length - 1;
                 const frame = frames[idx];
                 if (frame?.planarTexture) {
-                    APP.volumeRenderer.setVolumeTexture(frame.planarTexture);
+                    APP.volumeRenderer.setDatasetTexture(datasetId, frame.planarTexture);
                 }
             },
         };
@@ -5100,9 +5106,9 @@ export class RemoteDataPanel {
                     // Defensive rebind: any texture still bound on the
                     // renderer's material is swapped to `keep[0]` before
                     // the dispose loop touches it.
-                    if (APP?.volumeRenderer?.setVolumeTexture && keep[0].planarTexture) {
+                    if (APP?.volumeRenderer?.setDatasetTexture && keep[0].planarTexture) {
                         try {
-                            APP.volumeRenderer.setVolumeTexture(keep[0].planarTexture);
+                            APP.volumeRenderer.setDatasetTexture(dataset.id, keep[0].planarTexture);
                         } catch (err) {
                             log.warn('Rebind before dispose failed:', err);
                         }
@@ -5116,7 +5122,11 @@ export class RemoteDataPanel {
                     }
                     const tMin = keep[0].timeMs;
                     const tMax = keep[keep.length - 1].timeMs;
-                    dataset.setStreamedFrames?.(keep, { min: tMin, max: tMax }, this._createStreamedFrameAdapter(keep));
+                    dataset.setStreamedFrames?.(
+                        keep,
+                        { min: tMin, max: tMax },
+                        this._createStreamedFrameAdapter(keep, dataset.id)
+                    );
                 }
             }
         }
