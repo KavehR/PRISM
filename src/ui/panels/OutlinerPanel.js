@@ -2384,7 +2384,7 @@ export class OutlinerPanel {
         }
 
         // Gather new render order: collect dataset IDs per top-level node (top to bottom)
-        const tree = this.tree;
+        const tree = this.fancytree;
         if (!tree) return;
         const orderedIds = [];
         for (const topNode of tree.getRootNode().children || []) {
