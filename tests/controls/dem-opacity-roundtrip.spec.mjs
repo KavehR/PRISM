@@ -37,7 +37,5 @@ test('DEM opacity survives save and reopen', async ({ page }) => {
     await page.keyboard.press('Control+o');
     await (await chooser).setFiles({ name: 'f05-dem-opacity.prism', mimeType: 'application/zip', buffer });
 
-    await expect
-        .poll(() => page.evaluate(() => APP.demRendererGEBCO?.settings.opacity), { timeout: 60000 })
-        .toBe(0.4);
+    await expect.poll(() => page.evaluate(() => APP.demRendererGEBCO?.settings.opacity), { timeout: 60000 }).toBe(0.4);
 });
