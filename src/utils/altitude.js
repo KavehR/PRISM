@@ -34,3 +34,17 @@ export function isShallowAltitudeRange(topM, bottomM) {
 export function isDeepAltitudeRange(topM, bottomM) {
     return !isShallowAltitudeRange(topM, bottomM);
 }
+
+/**
+ * Format a signed-altitude range as a positive-down depth range, like the
+ * clipping depth sliders: km for deep-Earth ranges, m for sea-level-adjacent
+ * ones. [-5000, -2815000] → "5 to 2815 km"; [0, -200] → "0 to 200 m".
+ * @param {number} topM   Signed altitude of the top bound, metres.
+ * @param {number} bottomM Signed altitude of the bottom bound, metres.
+ * @returns {string}
+ */
+export function formatDepthRange(topM, bottomM) {
+    const deep = isDeepAltitudeRange(topM, bottomM);
+    const depth = (m) => +(deep ? -m / 1000 : -m).toFixed(1);
+    return `${depth(topM)} to ${depth(bottomM)} ${deep ? 'km' : 'm'}`;
+}

@@ -16,6 +16,7 @@ import { projectManager, ProjectEvents } from '../../project/ProjectManager.js';
 import { DataSpec, DatasetEvents } from '../../project/Dataset.js';
 import { createLogger } from '../../utils/Logger.js';
 import { ContextMenu } from '../components/ContextMenu.js';
+import { formatDepthRange } from '../../utils/altitude.js';
 
 const log = createLogger('OutlinerPanel');
 
@@ -1557,7 +1558,7 @@ export class OutlinerPanel {
             const dims = dataset.dataMetadata?.dimensions;
             if (dims) addMeta('Grid', `${dims.x} × ${dims.y} × ${dims.z}`);
             const bounds = dataset.dataMetadata?.bounds;
-            if (bounds?.depth) addMeta('Depth', `${bounds.depth[0]} to ${bounds.depth[1]} km`);
+            if (bounds?.depth) addMeta('Depth', formatDepthRange(bounds.depth[0], bounds.depth[1]));
             if (dataset.dataMetadata?.unit) addMeta('Unit', dataset.dataMetadata.unit);
         }
 

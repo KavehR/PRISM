@@ -12,6 +12,7 @@
 import * as THREE from 'three';
 import { DataSpec } from '../project/Dataset.js';
 import { ihoBoundsCenterOnSphere } from './IHOHelpers.js';
+import { formatDepthRange } from '../utils/altitude.js';
 
 export class NavigationHelpers {
     constructor(APP) {
@@ -439,7 +440,7 @@ export class NavigationHelpers {
             const dims = dataset.dataMetadata?.dimensions;
             if (dims) add('Grid', `${dims.x} \u00d7 ${dims.y} \u00d7 ${dims.z}`);
             const bounds = dataset.dataMetadata?.bounds;
-            if (bounds?.depth) add('Depth', `${bounds.depth[0]} to ${bounds.depth[1]} km`);
+            if (bounds?.depth) add('Depth', formatDepthRange(bounds.depth[0], bounds.depth[1]));
             if (dataset.dataMetadata?.unit) add('Unit', dataset.dataMetadata.unit);
         }
         if (dataset.dataSpec === DataSpec.DEM_TILED) {
