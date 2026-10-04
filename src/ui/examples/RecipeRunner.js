@@ -47,6 +47,7 @@
  * @license MIT
  */
 
+import * as THREE from 'three';
 import { createLogger } from '../../utils/Logger.js';
 
 const log = createLogger('RecipeRunner');
@@ -427,7 +428,6 @@ async function cameraAnimate(APP, step) {
         log.warn('camera.animate: missing position');
         return;
     }
-    const THREE = await import('three');
     const opts = {
         position: new THREE.Vector3(pos[0], pos[1], pos[2]),
         duration: step.duration ?? 400,
