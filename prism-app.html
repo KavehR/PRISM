@@ -4931,7 +4931,7 @@
                 }
 
                 // DEM renderers
-                if (ds.dataSpec === 'dem_tiled') {
+                if (ds.dataSpec === DataSpec.DEM_TILED) {
                     const dem = ds.id === projectManager.gebcoDatasetId
                         ? APP.demRendererGEBCO : APP.demRendererVGG;
                     if (dem && viz.opacity != null) dem.setOpacity(viz.opacity);
