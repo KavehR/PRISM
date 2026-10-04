@@ -406,7 +406,7 @@ export class S111ParticleLayer {
                 continue;
             }
             pos[pi] = newLon;
-            pos[pi + 1] = lat;
+            pos[pi + 1] = newLat;
         }
 
         this._rebuildMesh();
