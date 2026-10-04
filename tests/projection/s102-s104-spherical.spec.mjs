@@ -164,4 +164,21 @@ test.describe.serial('IHO S-102 / S-104 — spherical projection', () => {
         const newErrors = filterKnownErrors(page._prismConsoleErrors.slice(errorsBefore));
         expect(newErrors).toHaveLength(0);
     });
+
+    test('a removed S-102 stays hidden across projection switches', async ({ prismPage: page }) => {
+        await activateAndShow(page, 's102DatasetId');
+        page.once('dialog', (dialog) => dialog.accept()); // Outliner's remove confirm()
+        await page.evaluate(() => {
+            APP.outlinerPanel._removeDataset(APP.s102DatasetId);
+            projectManager.setActiveDataset(projectManager.volumeDatasetId);
+        });
+        await setProjection(page, 'spherical');
+        await setProjection(page, 'planar');
+        const state = await page.evaluate(() => ({
+            removed: !projectManager.getDataset(APP.s102DatasetId),
+            planar: APP._s102Mesh?.visible,
+            sphere: APP._s102SphereMesh?.visible,
+        }));
+        expect(state).toEqual({ removed: true, planar: false, sphere: false });
+    });
 });

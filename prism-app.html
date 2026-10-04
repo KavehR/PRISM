@@ -4393,13 +4393,13 @@
                 // respecting the dataset's Outliner visibility state.
                 if (ihoSurfaceManager._s102Mesh) {
                     const ds = projectManager.getDataset(APP.s102DatasetId);
-                    const vis = ds ? ds.visualization.visible : true;
+                    const vis = !!ds && ds.visualization.visible;
                     ihoSurfaceManager._s102Mesh.visible = vis && mode === 'planar';
                     if (ihoSurfaceManager._s102SphereMesh) ihoSurfaceManager._s102SphereMesh.visible = vis && mode === 'spherical';
                 }
                 if (_s104Layers.length > 0) {
                     const ds = projectManager.getDataset(APP.s104DatasetId);
-                    const vis = ds ? ds.visualization.visible : true;
+                    const vis = !!ds && ds.visualization.visible;
                     for (const layer of _s104Layers) {
                         layer.mesh.visible = vis && mode === 'planar';
                         if (layer.sphereMesh) layer.sphereMesh.visible = vis && mode === 'spherical';
@@ -4417,7 +4417,7 @@
                     const st = tsRenderer.stations[id];
                     if (st?.mesh) {
                         const ds = projectManager.getDataset(id);
-                        st.mesh.visible = mode === 'planar' && (ds ? ds.visualization.visible : true);
+                        st.mesh.visible = mode === 'planar' && !!ds && ds.visualization.visible;
                     }
                 }
 
