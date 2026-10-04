@@ -10,8 +10,9 @@ import { eventBus } from '../utils/EventBus.js';
 import { Dataset, DataSpec } from './Dataset.js';
 import { DatasetHistoryManager } from './DatasetHistoryManager.js';
 import { createLogger } from '../utils/Logger.js';
-import { isZipFile, createZip, readZip, bytesToFloat32 } from './ZipContainer.js';
 import { serializeRecipes, classifyOrigin } from './RecipeSerializer.js';
+// ZipContainer (bare 'fflate') is imported on demand in save/load/merge:
+// spin-off import maps do not map fflate, and they never save or open projects.
 
 const log = createLogger('ProjectManager');
 
@@ -343,6 +344,7 @@ class ProjectManager {
      * @returns {Promise<void>}
      */
     async saveProject(fileName = null, options = {}) {
+        const { createZip } = await import('./ZipContainer.js');
         const saveName = fileName || this.metadata.name || 'project';
         this.metadata.modified = new Date().toISOString();
 
@@ -442,6 +444,7 @@ class ProjectManager {
     async loadProject(file) {
         log.info(`Loading project: ${file.name}`);
 
+        const { isZipFile } = await import('./ZipContainer.js');
         const arrayBuffer = await file.arrayBuffer();
         const bytes = new Uint8Array(arrayBuffer);
 
@@ -456,6 +459,7 @@ class ProjectManager {
      * @private
      */
     async _loadProjectV2(fileName, zipBytes) {
+        const { readZip, bytesToFloat32 } = await import('./ZipContainer.js');
         const { manifest, assets } = readZip(zipBytes);
 
         const fmt = manifest.format;
@@ -571,6 +575,7 @@ class ProjectManager {
     async mergeProject(file) {
         log.info(`Merging project: ${file.name}`);
 
+        const { isZipFile, readZip } = await import('./ZipContainer.js');
         const arrayBuffer = await file.arrayBuffer();
         const bytes = new Uint8Array(arrayBuffer);
 
