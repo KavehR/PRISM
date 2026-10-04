@@ -79,9 +79,19 @@ function _extractVolumeData(APP, dataset) {
     return { columns, rows, threshold: { min: rangeMin, max: rangeMax, key: 'value', vr: valRange } };
 }
 
+/**
+ * Dataset whose values the table shows: the active dataset, or the only
+ * child of the active group. A group of 2+ layers has no single target.
+ */
+function _targetDatasetId(pm) {
+    if (pm?.activeDatasetId) return pm.activeDatasetId;
+    const children = pm?.activeGroupChildren || [];
+    return children.length === 1 ? children[0] : null;
+}
+
 function _getActiveDEM(APP) {
     const pm = APP.projectManager;
-    const id = pm?.activeDatasetId;
+    const id = _targetDatasetId(pm);
     if (id === pm?.gebcoDatasetId) return APP.demRendererGEBCO;
     if (id === pm?.vggDatasetId) return APP.demRendererVGG;
     // Fallback: any available DEM renderer
@@ -341,11 +351,8 @@ function _extractMetaCubeData(APP) {
  */
 function extractDataForDataset(APP) {
     const pm = APP.projectManager;
-    const activeId = pm?.activeDatasetId;
-    const activeGroupId = pm?.activeGroupId;
-    if (!activeId && !activeGroupId) return null;
-
-    const ds = activeId ? pm.getDataset(activeId) : null;
+    const id = _targetDatasetId(pm);
+    const ds = id ? pm.getDataset(id) : null;
     if (!ds) return null;
 
     switch (ds.dataSpec) {
@@ -536,7 +543,7 @@ export class RawDataPanel {
             this._lastDataRef = null;
             if (this.visible) this._refresh();
         });
-        eventBus.on('ACTIVE_GROUP_CHANGED', () => {
+        eventBus.on(ProjectEvents.ACTIVE_GROUP_CHANGED, () => {
             this._lastRefreshedId = null;
             this._lastDataRef = null;
             if (this.visible) this._refresh();
@@ -549,7 +556,7 @@ export class RawDataPanel {
         eventBus.on(DatasetEvents.DATA_LOADED, ({ datasetId }) => {
             if (!this.visible) return;
             const pm = this.APP.projectManager;
-            if (datasetId !== pm?.activeDatasetId) return;
+            if (datasetId !== _targetDatasetId(pm)) return;
             if (this._lastRefreshedId === datasetId && this._rows.length > 0) {
                 const ds = pm.getDataset(datasetId);
                 const texData = ds?.getPlanarVolumeTexture?.()?.image?.data;
@@ -564,18 +571,21 @@ export class RawDataPanel {
     // ========================================================================
 
     _refresh() {
-        const result = extractDataForDataset(this.APP);
+        const pm = this.APP.projectManager;
+        const groupOfMany = !pm?.activeDatasetId && (pm?.activeGroupChildren?.length ?? 0) > 1;
+        const result = groupOfMany ? null : extractDataForDataset(this.APP);
         if (!result) {
             this._columns = [];
             this._rows = [];
             this._threshold = null;
             this._lastRefreshedId = null;
             this._lastDataRef = null;
-            this._renderEmpty('No data available for this dataset');
+            this._renderEmpty(
+                groupOfMany ? 'Select one layer of this group to see its values' : 'No data available for this dataset'
+            );
             return;
         }
-        const pm = this.APP.projectManager;
-        this._lastRefreshedId = pm?.activeDatasetId ?? null;
+        this._lastRefreshedId = _targetDatasetId(pm);
         // Capture texture data reference for drift detection on next DATA_LOADED
         const ds = this._lastRefreshedId ? pm?.getDataset(this._lastRefreshedId) : null;
         this._lastDataRef = ds?.getPlanarVolumeTexture?.()?.image?.data ?? null;
@@ -861,7 +871,8 @@ export class RawDataPanel {
 
         // Update 3D volume texture — target the same representation as extraction
         const pm = this.APP.projectManager;
-        const ds = pm?.activeDatasetId ? pm.getDataset(pm.activeDatasetId) : null;
+        const targetId = _targetDatasetId(pm);
+        const ds = targetId ? pm.getDataset(targetId) : null;
         if (!ds || ds.dataSpec !== DataSpec.VOLUMETRIC_3D) return;
 
         const volR = this.APP.volumeRenderer;
