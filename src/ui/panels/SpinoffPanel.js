@@ -1493,15 +1493,16 @@ export class SpinoffPanel {
         const clip = app.clipping;
         const vals = clip.values;
 
-        if (app.currentProjection === 'planar' && app.sourceRegion) {
+        const sr = app.viewportManager?.sourceRegion;
+        if (app.currentProjection === 'planar' && sr) {
             // Import coordinate functions from app scope
             const xToLon = app.xToLon || ((x) => -179.75 + (x + 0.5) * 0.5);
             const yToLat = app.yToLat || ((y) => 89.75 - (y + 0.5) * 0.5);
 
-            const lonMin = xToLon(app.sourceRegion.offsetX);
-            const lonMax = xToLon(app.sourceRegion.offsetX + app.sourceRegion.sizeX - 1);
-            const latMax = yToLat(app.sourceRegion.offsetY);
-            const latMin = yToLat(app.sourceRegion.offsetY + app.sourceRegion.sizeY - 1);
+            const lonMin = xToLon(sr.offsetX);
+            const lonMax = xToLon(sr.offsetX + sr.sizeX - 1);
+            const latMax = yToLat(sr.offsetY);
+            const latMin = yToLat(sr.offsetY + sr.sizeY - 1);
 
             vals[0] = Math.max(0, Math.min(1, ((clip.userWest ?? -180) - lonMin) / (lonMax - lonMin)));
             vals[3] = Math.max(0, Math.min(1, ((clip.userEast ?? 180) - lonMin) / (lonMax - lonMin)));
@@ -2036,6 +2037,8 @@ export class SpinoffPanel {
 
         const sectionOff = this._selections.sections?.globalSettings === false;
         const globalSel = this._selections.global;
+        const sr = this.appRef?.viewportManager?.sourceRegion;
+        const vs = this.appRef?.viewportManager?.viewportSize;
         return {
             datasets,
             globalSettings: {
@@ -2061,24 +2064,16 @@ export class SpinoffPanel {
             sections: { ...this._selections.sections },
             panels: { ...this._selections.panels },
             viewport: {
-                offsetX: this.appRef?.sourceRegion?.offsetX || 0,
-                offsetY: this.appRef?.sourceRegion?.offsetY || 0,
-                sizeX: this.appRef?.viewportSize?.x || 720,
-                sizeY: this.appRef?.viewportSize?.y || 360,
-                sizeZ: this.appRef?.viewportSize?.z || this.appRef?.WORLD_SIZE?.z || 1,
+                offsetX: sr?.offsetX || 0,
+                offsetY: sr?.offsetY || 0,
+                sizeX: vs?.x || 720,
+                sizeY: vs?.y || 360,
+                sizeZ: vs?.z || this.appRef?.WORLD_SIZE?.z || 1,
                 worldZ: this.appRef?.WORLD_SIZE?.z || 1,
-                lonMin: this.appRef?.xToLon ? this.appRef.xToLon(this.appRef.sourceRegion?.offsetX || 0) : -180,
-                lonMax: this.appRef?.xToLon
-                    ? this.appRef.xToLon(
-                          (this.appRef.sourceRegion?.offsetX || 0) + (this.appRef.viewportSize?.x || 720) - 1
-                      )
-                    : 180,
-                latMin: this.appRef?.yToLat
-                    ? this.appRef.yToLat(
-                          (this.appRef.sourceRegion?.offsetY || 0) + (this.appRef.viewportSize?.y || 360) - 1
-                      )
-                    : -90,
-                latMax: this.appRef?.yToLat ? this.appRef.yToLat(this.appRef.sourceRegion?.offsetY || 0) : 90,
+                lonMin: this.appRef?.xToLon ? this.appRef.xToLon(sr?.offsetX || 0) : -180,
+                lonMax: this.appRef?.xToLon ? this.appRef.xToLon((sr?.offsetX || 0) + (vs?.x || 720) - 1) : 180,
+                latMin: this.appRef?.yToLat ? this.appRef.yToLat((sr?.offsetY || 0) + (vs?.y || 360) - 1) : -90,
+                latMax: this.appRef?.yToLat ? this.appRef.yToLat(sr?.offsetY || 0) : 90,
             },
             gradientStops: this.appRef?.defaultVolumeGradient || this._getGradientStops(),
             volumeGradient: this.appRef?.defaultVolumeGradient || null,

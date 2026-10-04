@@ -193,7 +193,7 @@ export class TSRenderer {
     _updateStationPosition(st) {
         if (!st.mesh || !st.meta) return;
         const app = this._app;
-        const sr = app.sourceRegion;
+        const sr = app.viewportManager?.sourceRegion;
         if (!sr || !app.xToLon || !app.yToLat) return;
         const lonMin = app.xToLon(sr.offsetX),
             lonMax = app.xToLon(sr.offsetX + sr.sizeX - 1);

@@ -70,6 +70,7 @@ export class ViewportManager {
         this._continuousSizeY = this.sourceRegion.sizeY;
 
         // Expose coordinate helpers on APP for external access
+        APP.viewportManager = this;
         APP.xToLon = (x) => this.xToLon(x);
         APP.yToLat = (y) => this.yToLat(y);
 

@@ -1217,13 +1217,13 @@ export class S111Renderer {
         const cv = this._app.coastlineRenderer?.viewport;
         if (cv) return { lonMin: cv.lonMin, lonMax: cv.lonMax, latMin: cv.latMin, latMax: cv.latMax };
         // Fallback: compute from sourceRegion
-        const sr = this._app.sourceRegion;
+        const { sourceRegion: sr, viewportSize: vs } = this._app.viewportManager;
         const ws = this._app.WORLD_SIZE;
         return {
             lonMin: (sr.offsetX / ws.x) * 360 - 180,
-            lonMax: ((sr.offsetX + this._app.viewportSize.x) / ws.x) * 360 - 180,
+            lonMax: ((sr.offsetX + vs.x) / ws.x) * 360 - 180,
             latMax: 90 - (sr.offsetY / ws.y) * 180,
-            latMin: 90 - ((sr.offsetY + this._app.viewportSize.y) / ws.y) * 180,
+            latMin: 90 - ((sr.offsetY + vs.y) / ws.y) * 180,
         };
     }
 
