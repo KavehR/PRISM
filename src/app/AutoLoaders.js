@@ -456,7 +456,7 @@ export class AutoLoaders {
             name: 'MEDSEA Daily Salinity (2024-2025)',
             stateKey: '_medseaDailySal',
             setViewport: !this.APP._medseaDatasetId && !this.APP._medseaDailyDatasetId,
-            marineHeatwave: { applicable: false, reason: 'Salinity (so) â€” not a temperature variable' },
+            marineHeatwave: { applicable: false, reason: 'Salinity (so) — not a temperature variable' },
         });
     }
 
@@ -468,7 +468,7 @@ export class AutoLoaders {
             stateKey: '_medseaDailyCur',
             setViewport:
                 !this.APP._medseaDatasetId && !this.APP._medseaDailyDatasetId && !this.APP._medseaDailySalDatasetId,
-            marineHeatwave: { applicable: false, reason: 'Ocean currents (speed) â€” not a temperature variable' },
+            marineHeatwave: { applicable: false, reason: 'Ocean currents (speed) — not a temperature variable' },
         });
     }
 
