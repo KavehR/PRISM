@@ -313,7 +313,7 @@
             "./src/data/loaders/TrackingDataLoader.js":     "./src/data/loaders/TrackingDataLoader.js?v=6",
             "./src/data/import/csvColumnDetect.js":         "./src/data/import/csvColumnDetect.js?v=2",
             "./src/ui/components/ColumnBindingDialog.js":    "./src/ui/components/ColumnBindingDialog.js?v=1",
-            "./src/ui/panels/DataImportPanel.js":            "./src/ui/panels/DataImportPanel.js?v=6",
+            "./src/ui/panels/DataImportPanel.js":            "./src/ui/panels/DataImportPanel.js?v=7",
             "./src/ui/DockManager.js":                       "./src/ui/DockManager.js?v=9",
             "./src/ui/mixins/DockablePanelMixin.js":        "./src/ui/mixins/DockablePanelMixin.js?v=11",
             "./src/ui/panels/TimelinePanel.js":             "./src/ui/panels/TimelinePanel.js?v=6",
@@ -329,7 +329,7 @@
             "./src/ui/components/ContextMenu.js":           "./src/ui/components/ContextMenu.js?v=1",
             "./src/app/GradientManager.js":                 "./src/app/GradientManager.js?v=9",
             "./src/app/IHOHelpers.js":                      "./src/app/IHOHelpers.js?v=1",
-            "./src/app/IHOSurfaceManager.js":               "./src/app/IHOSurfaceManager.js?v=1",
+            "./src/app/IHOSurfaceManager.js":               "./src/app/IHOSurfaceManager.js?v=2",
             "./src/app/NavigationHelpers.js":               "./src/app/NavigationHelpers.js?v=1",
             "./src/app/DatasetEventRouter.js":              "./src/app/DatasetEventRouter.js?v=7",
             "./src/app/AutoLoaders.js":                     "./src/app/AutoLoaders.js?v=2",
@@ -1916,12 +1916,12 @@
         function visualizeS102(meta, data) { ihoSurfaceManager.visualizeS102(meta, data); }
         function updateS102Position() { ihoSurfaceManager.updateS102Position(); }
         function clearS102() { ihoSurfaceManager.clearS102(); }
-        function finalizeS102Import(meta, jsonUrl) { ihoSurfaceManager.finalizeS102Import(meta, jsonUrl); }
+        function finalizeS102Import(meta, opts) { ihoSurfaceManager.finalizeS102Import(meta, opts); }
         function visualizeS104(meta, data, name) { ihoSurfaceManager.visualizeS104(meta, data, name); }
         function updateS104Positions() { ihoSurfaceManager.updateS104Positions(); }
         function clearS104Layers() { ihoSurfaceManager.clearS104Layers(); }
         function _createS104TimelineAdapter() { return ihoSurfaceManager.createS104TimelineAdapter(); }
-        function finalizeS104Import() { ihoSurfaceManager.finalizeS104Import(); }
+        function finalizeS104Import(opts) { ihoSurfaceManager.finalizeS104Import(opts); }
         APP.setIHOElevationExaggeration = () => ihoSurfaceManager.setElevationExaggeration();
 
         // ====================================================================
@@ -5518,10 +5518,23 @@
                     // Clear previous S-111 layers before batch import
                     const hasS111 = results.some((r) => r.meta?.format === 's111');
                     if (hasS111) s111Renderer.clearLayers();
+                    // S-102 / S-104 have one slot each (until per-dataset
+                    // instances): a local import replaces the current one.
+                    const s104Results = results.filter((r) => r.meta?.format === 's104');
+                    if (s104Results.length) clearS104Layers();
 
                     for (const r of results) {
                         if (r.meta?.format === 's102') {
+                            clearS102();
                             visualizeS102(r.meta, r.data);
+                            finalizeS102Import(r.meta, {
+                                name: r.candidate?.name,
+                                dataSource: { type: 'file', format: 's102', files: [r.candidate?.files?.json?.name, r.candidate?.files?.bin?.name] },
+                                description: `${r.meta.grid.nLon}×${r.meta.grid.nLat}`,
+                                visible: true,
+                            });
+                        } else if (r.meta?.format === 's104') {
+                            visualizeS104(r.meta, r.data, r.candidate?.name);
                         } else if (r.meta?.format === 's111') {
                             s111Renderer.visualize(r.meta, r.speed, r.direction, r.candidate?.name);
                         } else if (r.format === 'csv-tracking' || r.format === 'xlsx-tracking') {
@@ -5535,6 +5548,12 @@
 
                     // Finalize: create dataset, Outliner entry, Timeline binding
                     if (hasS111) { s111Renderer.finalizeImport(results); _updateGoToBar(); }
+                    if (s104Results.length) {
+                        finalizeS104Import({
+                            dataSource: { type: 'file', format: 's104', files: s104Results.map((r) => r.candidate?.name) },
+                            visible: true,
+                        });
+                    }
                 }
             });
             APP.dockManager.registerPanel(APP.dataImportPanel);

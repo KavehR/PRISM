@@ -274,20 +274,27 @@ export class IHOSurfaceManager {
         }
     }
 
-    finalizeS102Import(meta, jsonUrl) {
+    /**
+     * Register the S-102 Dataset. Defaults describe the bundled auto-load;
+     * a local import passes its own name, source and `visible: true`.
+     * @param {Object} meta
+     * @param {{name?: string, dataSource?: Object, description?: string, visible?: boolean}} [opts]
+     */
+    finalizeS102Import(meta, opts = {}) {
         const ds = new Dataset({
-            name: 'S-102 Bathymetry',
+            name: opts.name || 'S-102 Bathymetry',
             dataSpec: DataSpec.S102_BATHYMETRY,
-            dataSource: { type: 'iho-s102', jsonUrl: jsonUrl || 'data/IHO/converted/s102_bathy.json' },
+            dataSource: opts.dataSource || { type: 'iho-s102', jsonUrl: 'data/IHO/converted/s102_bathy.json' },
             dataMetadata: {
                 group: 'IHO S-102',
-                description: `Brittany coast, ${meta.grid.nLon}×${meta.grid.nLat}`,
+                description: opts.description || `Brittany coast, ${meta.grid.nLon}×${meta.grid.nLat}`,
             },
-            visualization: { visible: false },
+            visualization: { visible: !!opts.visible },
             s102Metadata: { bounds: meta.bounds, depth: meta.depth },
         });
-        this.APP.projectManager.addDataset(ds);
+        // Id first: addDataset fires VISIBILITY_CHANGED for a visible dataset.
         this.APP.s102DatasetId = ds.id;
+        this.APP.projectManager.addDataset(ds);
         log.info('S-102 Dataset created:', ds.id);
     }
 
@@ -467,7 +474,13 @@ export class IHOSurfaceManager {
         };
     }
 
-    finalizeS104Import() {
+    /**
+     * Register one S-104 Dataset for all loaded layers. Defaults describe
+     * the bundled auto-load; a local import passes its own source and
+     * `visible: true`.
+     * @param {{name?: string, dataSource?: Object, visible?: boolean}} [opts]
+     */
+    finalizeS104Import(opts = {}) {
         if (this._s104Layers.length === 0) return;
         const APP = this.APP;
 
@@ -509,9 +522,9 @@ export class IHOSurfaceManager {
         }
 
         const ds = new Dataset({
-            name: 'S-104 Water Level',
+            name: opts.name || 'S-104 Water Level',
             dataSpec: DataSpec.S104_WATER_LEVEL,
-            dataSource: {
+            dataSource: opts.dataSource || {
                 type: 'iho-s104',
                 basePath: 'data/IHO/converted/',
                 files: this._s104Layers.map((l) => l.candidateName),
@@ -520,15 +533,16 @@ export class IHOSurfaceManager {
                 group: 'IHO S-104',
                 description: `${this._s104Layers.length} layers, tidal prediction`,
             },
-            visualization: { visible: false },
+            visualization: { visible: !!opts.visible },
             s104Metadata: {
                 hierarchy,
                 timeRange: { min: tMin, max: tMax },
                 layerCount: this._s104Layers.length,
             },
         });
-        APP.projectManager.addDataset(ds);
+        // Id first: addDataset fires VISIBILITY_CHANGED for a visible dataset.
         APP.s104DatasetId = ds.id;
+        APP.projectManager.addDataset(ds);
 
         if (APP.timelineAnimator) {
             APP._s104TimelineAdapter = this.createS104TimelineAdapter();

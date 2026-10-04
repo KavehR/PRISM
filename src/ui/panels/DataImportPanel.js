@@ -18,6 +18,7 @@
 
 import { createLogger } from '../../utils/Logger.js';
 import { loadS102 } from '../../data/loaders/S102Loader.js';
+import { loadS104 } from '../../data/loaders/S104Loader.js';
 import { loadS111 } from '../../data/loaders/S111Loader.js';
 import { listGpkgLayers } from '../../data/loaders/GeoPackageLoader.js';
 import { PrismDialog } from '../components/PrismDialog.js';
@@ -1069,6 +1070,9 @@ export class DataImportPanel {
                 if (c.format === 's102') {
                     const result = await loadS102({ jsonFile: c.files.json, binFile: c.files.bin });
                     results.push({ candidate: c, ...result });
+                } else if (c.format === 's104') {
+                    const result = await loadS104({ jsonFile: c.files.json, binFile: c.files.bin });
+                    results.push({ candidate: c, ...result });
                 } else if (c.format === 's111') {
                     const result = await loadS111({ jsonFile: c.files.json, binFile: c.files.bin });
                     results.push({ candidate: c, ...result });
@@ -1123,6 +1127,13 @@ export class DataImportPanel {
                         qualityFlagColumns: c.qualityFlagColumns || [],
                         qualityFilterEnabled: !!c.qualityFilterEnabled,
                     });
+                } else {
+                    // Never skip a ticked candidate silently.
+                    throw new Error(
+                        c.needsBinding
+                            ? 'columns not bound yet (use "Bind columns…" first)'
+                            : `no importer for format "${c.format}" yet`
+                    );
                 }
                 log.info(`Imported: ${c.name}`);
             } catch (err) {
