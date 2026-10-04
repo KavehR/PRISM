@@ -407,6 +407,7 @@ export class DatasetEventRouter {
             if (APP.timelinePanel) APP.timelinePanel.hide();
             return;
         }
+        const childDatasets = childIds.map((id) => APP.projectManager.getDataset(id)).filter(Boolean);
 
         // Hide dataset-specific timeline widgets
         const s111Slider = document.getElementById('s111-trail-slider');
