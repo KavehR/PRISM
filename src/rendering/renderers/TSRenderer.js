@@ -11,6 +11,7 @@
 import * as THREE from 'three';
 import { createLogger } from '../../utils/Logger.js';
 import { WORLD_Y_PER_METER, metersToWorldY } from '../../utils/CoordinateTransforms.js';
+import { dataUrl } from '../../utils/appUrls.js';
 import { projectManager } from '../../project/ProjectManager.js';
 import { Dataset, DataSpec } from '../../project/Dataset.js';
 
@@ -420,7 +421,7 @@ export class TSRenderer {
      * @param {string} [defaultCountry] - Fallback country if not in JSON
      */
     async loadStation(jsonFile, defaultCountry) {
-        const BASE = 'data/TS/converted/';
+        const BASE = dataUrl('data/TS/converted/');
         const app = this._app;
         try {
             log.info(`Loading TS station: ${jsonFile}...`);
@@ -560,7 +561,7 @@ export class TSRenderer {
         // parallel batches to absorb the fetch cost.
         let ribbonStations = [];
         try {
-            const res = await fetch('data/TS/converted/ribbon_manifest.json');
+            const res = await fetch(dataUrl('data/TS/converted/ribbon_manifest.json'));
             if (res.ok) {
                 const manifest = await res.json();
                 ribbonStations = manifest.ribbon || [];

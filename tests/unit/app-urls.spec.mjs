@@ -97,3 +97,22 @@ test('spin-off boot reads data under _basePath or the data root, shaders from th
         `${root}src/rendering/shaders/iho/surface.frag.glsl`,
     ]);
 });
+
+test('Tropical Signals stations load from the data root', async ({ prismPage: page }) => {
+    await page.waitForFunction(() => APP.tsRenderer, null, { timeout: 60000 });
+    const r = await page.evaluate(async () => {
+        const fetched = [];
+        const realFetch = window.fetch;
+        window.fetch = (url, opts) => {
+            if (String(url).includes('h01-missing-station')) fetched.push(new URL(String(url), location.href).href);
+            return realFetch(url, opts);
+        };
+        try {
+            await APP.tsRenderer.loadStation('h01-missing-station.json');
+        } finally {
+            window.fetch = realFetch;
+        }
+        return { fetched, root: new URL('./', location.href).href };
+    });
+    expect(r.fetched).toEqual([`${r.root}data/TS/converted/h01-missing-station.json`]);
+});
