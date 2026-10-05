@@ -428,12 +428,13 @@
         // PRISM Timeline
         import { TimelinePanel, TimelineEvents } from '../../../src/ui/panels/TimelinePanel.js';
         import { TimelineAnimator, AnimatorEvents } from '../../../src/rendering/controllers/TimelineAnimator.js';
+        import { dataUrl } from '../../../src/utils/appUrls.js';
 
         setLogLevel(LogLevel.DEBUG);
         const log = createLogger('YelkouanApp');
 
-        // Base path to prism root — use absolute path for tile fetches
-        const BASE = '/prism/';
+        // PRISM data root as an absolute URL (DEM tiles are fetched by workers)
+        const BASE = dataUrl();
 
         // ====================================================================
         // APPLICATION STATE

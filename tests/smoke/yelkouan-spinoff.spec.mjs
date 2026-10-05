@@ -16,6 +16,11 @@ test('Yelkouan spin-off loads without errors', async ({ page }) => {
         if (msg.type() === 'error') errors.push(msg.text());
     });
     page.on('pageerror', (err) => errors.push(`PAGE: ${err.message}`));
+    const dataRequests = [];
+    page.on('request', (req) => {
+        const p = new URL(req.url()).pathname;
+        if (p.includes('/data/') && !p.includes('/src/')) dataRequests.push(req.url());
+    });
 
     await page.goto(PAGE_URL);
     await expect
@@ -33,4 +38,8 @@ test('Yelkouan spin-off loads without errors', async ({ page }) => {
     }));
     expect(filterKnownErrors(errors)).toEqual([]);
     expect(state).toEqual({ running: true, datasets: 3, tracking: true });
+    // H01: data comes from this checkout's data root, whatever its path.
+    const dataRoot = new URL(`${APP_BASE}/data/`, page.url()).href;
+    expect(dataRequests.length).toBeGreaterThan(0);
+    expect(dataRequests.filter((u) => !u.startsWith(dataRoot))).toEqual([]);
 });
