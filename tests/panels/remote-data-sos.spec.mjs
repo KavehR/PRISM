@@ -345,13 +345,16 @@ test.describe('Remote Data Stream — SOS adapter', () => {
     });
 
     test('DataSpec.SOS_STATIONS aptitudes expose timeline + planar/spherical', async ({ prismPage: page }) => {
-        const apt = await page.evaluate(async () => {
+        const { apt, hasOpacity } = await page.evaluate(async () => {
             const { Dataset, DataSpec } = await import('./src/project/Dataset.js');
             const ds = new Dataset({ name: 'SOS', dataSpec: DataSpec.SOS_STATIONS });
-            return ds.getVisualizationAptitudes();
+            return {
+                apt: ds.getVisualizationAptitudes(),
+                hasOpacity: ds.getControlSchema().some((c) => c.id === 'opacity'),
+            };
         });
         expect(apt.supportsTimeline).toBe(true);
-        expect(apt.supportsOpacity).toBe(true);
+        expect(hasOpacity).toBe(true);
         expect(apt.projections.map((p) => p.value)).toEqual(expect.arrayContaining(['planar', 'spherical']));
     });
 });

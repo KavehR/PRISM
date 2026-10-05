@@ -134,6 +134,61 @@ test('old saved strings load as ids and saving writes ids', async ({ page }) => 
     expect(r.configUntouched).toBe('Tiled DEM');
 });
 
+// D1.b: aptitudes moved from Dataset.js unchanged; the 9 unread flags dropped.
+const PS = ['planar:Planar', 'spherical:Spherical'];
+const APTITUDES = {
+    volume: [['iso:ISO Surface', 'mip:MIP', 'mip_lit:MIP Lit', 'mip_ao:MIP AO', 'mida:MIDA'], PS, true, true, false],
+    dem: [['surface:Surface', 'wireframe:Wireframe'], PS, true, false, false],
+    tracks: [['lines:Trajectory Lines', 'points:Points Only', 'fatlines:Fat Lines'], PS, false, false, true],
+    coastlines: [['lines:Lines'], PS, false, false, false],
+    'vector-field': [['arrows:Vector Arrows'], PS, false, false, true],
+    'vector-features': [[], PS, false, false, false],
+    '2d-field': [[], PS, false, false, false],
+    wms: [['overlay:Raster Overlay'], PS, false, false, false],
+    sos: [['points:Station Points'], PS, false, false, true],
+    wfs: [['vector:Vector Overlay'], PS, false, false, false],
+    wcs: [['coverage:Gridded Coverage'], PS, false, false, false],
+    s102: [['surface:Surface'], PS, false, false, false],
+    s104: [['surface:Surface'], PS, false, false, true],
+    'ts-water-column': [['nearest:Nearest', 'linear:Linear'], ['planar:Planar'], false, false, true],
+    'kegg-network': [[], [], false, false, false],
+    metagenome: [[], [], false, false, false],
+};
+
+test('aptitudes come from the registrations', async ({ page }) => {
+    const r = await page.evaluate(async () => {
+        const { Dataset } = await import('../../src/project/Dataset.js');
+        await import('../../src/modules/tropical-signals/index.js');
+        await import('../../src/modules/metacube/index.js');
+        const { typeRegistry } = await import('../../src/types/TypeRegistry.js');
+        const opt = (list) => list.map((o) => `${o.value}:${o.label}`);
+        const table = {};
+        const keys = new Set();
+        for (const { id } of typeRegistry.all()) {
+            const a = new Dataset({ name: id, dataSpec: id }).getVisualizationAptitudes();
+            Object.keys(a).forEach((k) => keys.add(k));
+            table[id] = [
+                opt(a.renderModes),
+                opt(a.projections),
+                a.supportsClipping,
+                a.supportsLasso,
+                a.supportsTimeline,
+            ];
+        }
+        const streamed = new Dataset({ dataSpec: 'volume' });
+        streamed._streamedTimeRange = { min: 0, max: 1 };
+        const timeline = [
+            streamed,
+            new Dataset({ dataSpec: 'wms', wmsMetadata: { dimensions: { time: { values: ['2025-01-01'] } } } }),
+            new Dataset({ dataSpec: 'vector-features', dataMetadata: { colorQuantified: true } }),
+        ].map((ds) => ds.getVisualizationAptitudes().supportsTimeline);
+        return { table, keys: [...keys].sort(), timeline };
+    });
+    expect(r.table).toEqual(APTITUDES);
+    expect(r.keys).toEqual(['projections', 'renderModes', 'supportsClipping', 'supportsLasso', 'supportsTimeline']);
+    expect(r.timeline).toEqual([true, true, true]);
+});
+
 test('Data Info shows the type label', async ({ page }) => {
     const text = await page.evaluate(async () => {
         const { Dataset } = await import('../../src/project/Dataset.js');
