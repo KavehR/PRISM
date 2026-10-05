@@ -21,6 +21,7 @@ import { createLogger } from '../../utils/Logger.js';
 import { SpinoffGenerator } from '../generators/SpinoffGenerator.js';
 import { DEPTH_BOUNDS_KM } from '../../utils/CoordinateTransforms.js';
 import { PLAYBACK_DURATION_S } from '../../utils/EngineConfig.js';
+import { dataUrl } from '../../utils/appUrls.js';
 import { CLIP_CONTROL_LABELS } from '../../app/ClippingManager.js';
 import { DEFAULT_MENUS } from '../components/MenuBar.js';
 import { resolveFormatter } from '../Formatters.js';
@@ -283,7 +284,7 @@ export class SpinoffPanel {
                 const html = generator.generate(config);
 
                 // Publish to server
-                const resp = await fetch('/prism/api/publish-spinoff.php', {
+                const resp = await fetch(dataUrl('api/publish-spinoff.php'), {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ path: publishPath, html }),
@@ -1606,7 +1607,7 @@ export class SpinoffPanel {
         // Publish path
         const pathLabel = document.createElement('div');
         pathLabel.style.cssText = 'color: #888; font-size: 11px; margin: 8px 0 4px; padding: 0 4px;';
-        pathLabel.textContent = 'Publish Path (under /prism/)';
+        pathLabel.textContent = `Publish Path (under ${new URL(dataUrl()).pathname})`;
         body.appendChild(pathLabel);
 
         if (!this._selections.about.publishPath) {
@@ -1629,7 +1630,7 @@ export class SpinoffPanel {
 
         const pathHint = document.createElement('div');
         pathHint.style.cssText = 'color: #555; font-size: 10px; padding: 2px 4px; font-style: italic;';
-        pathHint.textContent = 'File will be published at /prism/{path} and opened in a new tab';
+        pathHint.textContent = `File will be published at ${new URL(dataUrl()).pathname}{path} and opened in a new tab`;
         body.appendChild(pathHint);
     }
 

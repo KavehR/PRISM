@@ -2,9 +2,10 @@
 /**
  * publish-spinoff.php — Save a spin-off HTML file to the server
  *
- * POST /prism/api/publish-spinoff.php
+ * POST <app>/api/publish-spinoff.php
  * Body: JSON { path: "programs/HMS/My_Spinoff.html", html: "<html>..." }
- * Returns: JSON { ok: true, url: "/prism/programs/HMS/My_Spinoff.html" }
+ * Returns: JSON { ok: true, url: "<app>/programs/HMS/My_Spinoff.html" }
+ * where <app> is the URL path this endpoint is served under (e.g. /prism).
  *
  * Security:
  * - Only allows writing under PRISM_ROOT/programs/
@@ -76,5 +77,7 @@ if (file_put_contents($fullPath, $input['html']) === false) {
     exit;
 }
 
-$url = '/prism/' . $requestedPath;
+// URL path of the app root: this script lives at <app>/api/publish-spinoff.php
+$appBase = rtrim(str_replace('\\', '/', dirname(dirname($_SERVER['SCRIPT_NAME']))), '/') . '/';
+$url = $appBase . $requestedPath;
 echo json_encode(['ok' => true, 'url' => $url, 'path' => $requestedPath]);

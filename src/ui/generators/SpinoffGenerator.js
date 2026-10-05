@@ -4,8 +4,8 @@
  * Takes a spin-off config (from SpinoffPanel.getSpinoffConfig()) and produces
  * a standalone HTML file that can be downloaded and served independently.
  *
- * Uses /prism/ absolute base path for module imports, so the generated HTML
- * must be served from the same web server that hosts PRISM.
+ * Uses the install's root-relative base path (codeUrl) for module imports, so
+ * the generated HTML must be served from the same web server that hosts PRISM.
  *
  * @license MIT
  */
@@ -13,8 +13,16 @@
 import { DataSpec } from '../../project/Dataset.js';
 import { DEFAULT_MENUS } from '../components/MenuBar.js';
 import { WORLD_SIZE, DATA_EXTENTS, VOLUME_SCALE } from '../../utils/CoordinateTransforms.js';
+import { codeUrl, dataUrl } from '../../utils/appUrls.js';
 
-const BASE = '/prism/';
+// Root-relative code base of this install, e.g. '/prism/'.
+const BASE = new URL(codeUrl()).pathname;
+
+/** Data base for the spin-off config: root-relative when on the code's origin. */
+function dataBase() {
+    const d = new URL(dataUrl());
+    return d.origin === new URL(codeUrl()).origin ? d.pathname : d.href;
+}
 
 /**
  * SpinoffGenerator - Assembles a standalone HTML file from config
@@ -372,7 +380,7 @@ export class SpinoffGenerator {
         // SPIN-OFF CONFIG (scene metadata)
         // ================================================================
         const config = ${JSON.stringify({
-            _basePath: BASE,
+            _basePath: dataBase(),
             datasets: config.datasets,
             viewport: config.viewport,
             globalSettings: config.globalSettings,

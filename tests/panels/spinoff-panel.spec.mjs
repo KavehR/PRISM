@@ -26,3 +26,41 @@ test('spin-off panel builds, syncs and generates a page', async ({ prismPage: pa
     expect(r.html).toContain('new AppInitializer(APP, config, {');
     expect(pageErrors).toEqual([]);
 });
+
+test('spin-off paths come from the install location (H01)', async ({ prismPage: page }) => {
+    const r = await page.evaluate(async () => {
+        const base = new URL('./', location.href).pathname; // app root path
+        const panel = APP.spinoffPanel;
+        panel.show();
+        const { SpinoffGenerator } = await import('./src/ui/generators/SpinoffGenerator.js');
+        const html = new SpinoffGenerator().generate(panel.getSpinoffConfig());
+
+        // Publish without writing a file: capture the request, skip the new tab.
+        const realFetch = window.fetch;
+        const realOpen = window.open;
+        const calls = [];
+        window.fetch = async (url, opts) => {
+            if (String(url).includes('publish-spinoff.php')) {
+                calls.push(new URL(String(url), location.href).href);
+                return new Response(JSON.stringify({ ok: true, url: base + 'programs/x.html' }));
+            }
+            return realFetch(url, opts);
+        };
+        window.open = () => null;
+        panel._selections.about.publishPath = 'programs/h01-probe.html';
+        const btn = [...panel.panel.querySelectorAll('button')].find((b) => b.textContent === 'Generate Spin-off');
+        btn.click();
+        await new Promise((res) => setTimeout(res, 500));
+        window.fetch = realFetch;
+        window.open = realOpen;
+        const labels = panel.panel.textContent;
+        panel.hide();
+        return { base, origin: location.origin, html, calls, labels };
+    });
+    expect(r.html).toContain(`from '${r.base}src/app/AppInitializer.js'`);
+    expect(r.html).toContain(`href="${r.base}src/ui/styles/main.css?`);
+    expect(r.html).toContain(`"_basePath":"${r.base}"`);
+    expect(r.calls).toEqual([`${r.origin}${r.base}api/publish-spinoff.php`]);
+    expect(r.labels).toContain(`Publish Path (under ${r.base})`);
+    expect(r.labels).toContain(`File will be published at ${r.base}{path} and opened in a new tab`);
+});
