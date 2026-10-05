@@ -5,7 +5,7 @@
  * CoastWatch, etc.). Streams GET/HEAD to an allowlisted upstream host.
  *
  * Custom URL to enter in PRISM Remote Data Stream panel:
- *   http://localhost/prism/api/cors-proxy.php/tds.hycom.org/thredds
+ *   <PRISM root>/api/cors-proxy.php/tds.hycom.org/thredds
  *
  * The protocol loader appends /dodsC/...?query and Apache delivers them
  * as PATH_INFO + QUERY_STRING. Reassembled here and curled upstream.

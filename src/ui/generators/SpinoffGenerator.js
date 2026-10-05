@@ -15,7 +15,7 @@ import { DEFAULT_MENUS } from '../components/MenuBar.js';
 import { WORLD_SIZE, DATA_EXTENTS, VOLUME_SCALE } from '../../utils/CoordinateTransforms.js';
 import { codeUrl, dataUrl } from '../../utils/appUrls.js';
 
-// Root-relative code base of this install, e.g. '/prism/'.
+// Root-relative code base of this install (here: /prism/).
 const BASE = new URL(codeUrl()).pathname;
 
 /** Data base for the spin-off config: root-relative when on the code's origin. */
