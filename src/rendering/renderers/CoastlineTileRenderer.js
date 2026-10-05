@@ -14,10 +14,11 @@
 import * as THREE from 'three';
 import { createLogger } from '../../utils/Logger.js';
 import { GLOBE_R, LEGACY_PLANAR_Y, lonLatToSphere } from '../../utils/CoordinateTransforms.js';
+import { dataUrl } from '../../utils/appUrls.js';
 
 const log = createLogger('CoastlineTileRenderer');
 
-const TILE_BASE_URL = 'data/CoastlinesHD/tiles';
+const TILE_DIR = 'data/CoastlinesHD/tiles'; // under the data root
 
 /**
  * Determine the best tile zoom for a given viewport longitude range.
@@ -233,12 +234,12 @@ export class CoastlineTileRenderer {
         try {
             // Try binary tile first (faster: no JSON.parse overhead)
             let lines;
-            const binResp = await fetch(`${TILE_BASE_URL}/${key}.bin`);
+            const binResp = await fetch(dataUrl(`${TILE_DIR}/${key}.bin`));
             if (binResp.ok) {
                 lines = this._parseBinaryTile(await binResp.arrayBuffer());
             } else {
                 // Fall back to JSON tile
-                const jsonResp = await fetch(`${TILE_BASE_URL}/${key}.json`);
+                const jsonResp = await fetch(dataUrl(`${TILE_DIR}/${key}.json`));
                 if (jsonResp.ok) {
                     lines = await jsonResp.json();
                 }
@@ -289,11 +290,11 @@ export class CoastlineTileRenderer {
         if (cached && cached.lines) {
             parentLines = cached.lines;
         } else {
-            const binResp = await fetch(`${TILE_BASE_URL}/${parentKey}.bin`);
+            const binResp = await fetch(dataUrl(`${TILE_DIR}/${parentKey}.bin`));
             if (binResp.ok) {
                 parentLines = this._parseBinaryTile(await binResp.arrayBuffer());
             } else {
-                const jsonResp = await fetch(`${TILE_BASE_URL}/${parentKey}.json`);
+                const jsonResp = await fetch(dataUrl(`${TILE_DIR}/${parentKey}.json`));
                 if (jsonResp.ok) parentLines = await jsonResp.json();
             }
         }

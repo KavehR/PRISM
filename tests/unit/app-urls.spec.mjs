@@ -116,3 +116,25 @@ test('Tropical Signals stations load from the data root', async ({ prismPage: pa
     });
     expect(r.fetched).toEqual([`${r.root}data/TS/converted/h01-missing-station.json`]);
 });
+
+test('Coastlines HD tiles load from the data root', async ({ prismPage: page }) => {
+    const r = await page.evaluate(async () => {
+        const fetched = [];
+        const realFetch = window.fetch;
+        window.fetch = (url, opts) => {
+            if (String(url).includes('h01-missing')) fetched.push(new URL(String(url), location.href).href);
+            return realFetch(url, opts);
+        };
+        try {
+            await APP.coastlineTileRenderer._fetchTile('h01-missing/0/0');
+        } finally {
+            window.fetch = realFetch;
+            APP.coastlineTileRenderer._tileCache.delete('h01-missing/0/0');
+        }
+        return { fetched, root: new URL('./', location.href).href };
+    });
+    expect(r.fetched).toEqual([
+        `${r.root}data/CoastlinesHD/tiles/h01-missing/0/0.bin`,
+        `${r.root}data/CoastlinesHD/tiles/h01-missing/0/0.json`,
+    ]);
+});
