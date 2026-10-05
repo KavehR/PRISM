@@ -11,6 +11,7 @@
  */
 
 import { DataSpec } from '../../project/Dataset.js';
+import { typeRegistry } from '../../types/TypeRegistry.js';
 import { DEFAULT_MENUS } from '../components/MenuBar.js';
 import { WORLD_SIZE, DATA_EXTENTS, VOLUME_SCALE } from '../../utils/CoordinateTransforms.js';
 import { codeUrl, dataUrl } from '../../utils/appUrls.js';
@@ -52,7 +53,7 @@ export class SpinoffGenerator {
     // Helper: check if a DataSpec is included
     // ========================================================================
     _has(config, spec) {
-        return config.datasets.some((d) => d.included && d.dataSpec === spec);
+        return config.datasets.some((d) => d.included && typeRegistry.resolve(d.dataSpec) === spec);
     }
 
     _included(config) {
@@ -60,7 +61,7 @@ export class SpinoffGenerator {
     }
 
     _bySpec(config, spec) {
-        return config.datasets.filter((d) => d.included && d.dataSpec === spec);
+        return config.datasets.filter((d) => d.included && typeRegistry.resolve(d.dataSpec) === spec);
     }
 
     _escape(str) {

@@ -344,7 +344,7 @@ test.describe('Remote Data Stream — CMEMS adapter', () => {
             { rootCat: ROOT_CATALOG, childCat: CHILD_CATALOG, item: ITEM }
         );
         expect(outcome.postCount).toBe(outcome.preCount + 1);
-        expect(outcome.dataSpec).toBe('WMS Overlay');
+        expect(outcome.dataSpec).toBe('wms');
         expect(outcome.authContext).toEqual({ serviceId: 'cmems' });
         expect(outcome.layerName).toBe('sea_water_potential_temperature/instant');
         expect(outcome.bounds.lon[0]).toBeCloseTo(-180);

@@ -181,7 +181,7 @@ test.describe('Remote Data Stream — Currents (u, v)', () => {
         expect(result.layerSteps).toBe(2);
         expect(result.datasetName).toContain('Currents');
         expect(result.datasetGroup).toBe('Remote Streams');
-        expect(result.datasetSpec).toBe('S-111 Current');
+        expect(result.datasetSpec).toBe('vector-field');
         expect(result.timeRangeMax).toBeGreaterThan(result.timeRangeMin);
 
         // Speed = sqrt(u² + v²) = 0.5 for each step (u=0.5,v=0 and u=0,v=0.5)

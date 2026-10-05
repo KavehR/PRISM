@@ -14,6 +14,7 @@
  */
 
 import { DataSpec } from './Dataset.js';
+import { typeRegistry } from '../types/TypeRegistry.js';
 
 /**
  * Resolve which bundleLoader key created a dataset, or null if it
@@ -324,7 +325,8 @@ export function reconcileVizState(projectManager, savedDatasets) {
     for (const sd of savedDatasets) {
         if (sd.name) byName.set(sd.name, sd);
         if (sd.id) byId.set(sd.id, sd);
-        if (sd.dataSpec && !bySpec.has(sd.dataSpec)) bySpec.set(sd.dataSpec, sd);
+        const spec = sd.dataSpec && typeRegistry.resolve(sd.dataSpec);
+        if (spec && !bySpec.has(spec)) bySpec.set(spec, sd);
     }
 
     for (const ds of projectManager.getAllDatasets()) {

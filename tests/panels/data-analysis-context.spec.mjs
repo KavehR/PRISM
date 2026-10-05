@@ -70,7 +70,7 @@ test.describe('Data Analysis Context Awareness (R4)', () => {
             tsId = await page.evaluate(() => {
                 if (APP.tsDatasetId) return APP.tsDatasetId;
                 const all = projectManager.getAllDatasets();
-                const ts = all.find((d) => d.dataSpec === 'TS Water Column');
+                const ts = all.find((d) => d.dataSpec === 'ts-water-column');
                 return ts?.id || null;
             });
             if (tsId) break;

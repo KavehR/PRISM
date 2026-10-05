@@ -11,6 +11,7 @@
 
 import * as THREE from 'three';
 import { DataSpec } from '../project/Dataset.js';
+import { typeRegistry } from '../types/TypeRegistry.js';
 import { ihoBoundsCenterOnSphere } from './IHOHelpers.js';
 import { formatDepthRange } from '../utils/altitude.js';
 import { LEGACY_PLANAR_Y } from '../utils/CoordinateTransforms.js';
@@ -431,7 +432,7 @@ export class NavigationHelpers {
             folder.contentElement.appendChild(row);
         };
         add('Name', dataset.name);
-        add('Type', dataset.dataSpec);
+        add('Type', typeRegistry.get(dataset.dataSpec)?.label ?? dataset.dataSpec);
         const desc = dataset.dataMetadata?.description;
         if (desc) add('Info', desc);
         const src = dataset.dataSource;

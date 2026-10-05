@@ -324,7 +324,7 @@
             "./src/rendering/renderers/TSRenderer.js":      "./src/rendering/renderers/TSRenderer.js?v=13",
             "./src/rendering/renderers/TrackingRenderer.js":"./src/rendering/renderers/TrackingRenderer.js?v=13",
             "./src/ui/panels/SpinoffPanel.js":              "./src/ui/panels/SpinoffPanel.js?v=22",
-            "./src/ui/generators/SpinoffGenerator.js":      "./src/ui/generators/SpinoffGenerator.js?v=4",
+            "./src/ui/generators/SpinoffGenerator.js":      "./src/ui/generators/SpinoffGenerator.js?v=5",
             "./src/app/ViewportManager.js":                 "./src/app/ViewportManager.js?v=20",
             "./src/app/SceneFactory.js":                    "./src/app/SceneFactory.js?v=11",
             "./src/app/PrismOrbitControls.js":              "./src/app/PrismOrbitControls.js?v=11",
@@ -334,12 +334,12 @@
             "./src/app/GradientManager.js":                 "./src/app/GradientManager.js?v=9",
             "./src/app/IHOHelpers.js":                      "./src/app/IHOHelpers.js?v=3",
             "./src/app/IHOSurfaceManager.js":               "./src/app/IHOSurfaceManager.js?v=2",
-            "./src/app/NavigationHelpers.js":               "./src/app/NavigationHelpers.js?v=3",
+            "./src/app/NavigationHelpers.js":               "./src/app/NavigationHelpers.js?v=4",
             "./src/app/DatasetEventRouter.js":              "./src/app/DatasetEventRouter.js?v=7",
             "./src/app/AutoLoaders.js":                     "./src/app/AutoLoaders.js?v=5",
             "./src/simulation/MantleDynamics.js":           "./src/simulation/MantleDynamics.js?v=21",
             "./src/app/CornerLabels.js":                    "./src/app/CornerLabels.js?v=4",
-            "./src/app/AppInitializer.js":                  "./src/app/AppInitializer.js?v=10",
+            "./src/app/AppInitializer.js":                  "./src/app/AppInitializer.js?v=11",
             "./src/app/LayerSync.js":                       "./src/app/LayerSync.js?v=21",
             "./src/ui/panels/DataAnalysisPanel.js":          "./src/ui/panels/DataAnalysisPanel.js?v=13",
             "./src/data/loaders/TSLoader.js":               "./src/data/loaders/TSLoader.js?v=1",
@@ -349,7 +349,7 @@
             "./src/ui/components/ControlFactory.js":         "./src/ui/components/ControlFactory.js?v=5",
             "./src/ui/Formatters.js":                          "./src/ui/Formatters.js?v=2",
             "./src/project/ProjectManager.js":              "./src/project/ProjectManager.js?v=5",
-            "./src/project/Dataset.js":                     "./src/project/Dataset.js?v=18",
+            "./src/project/Dataset.js":                     "./src/project/Dataset.js?v=19",
             "./src/data/loaders/ShapefileLoader.js":          "./src/data/loaders/ShapefileLoader.js?v=1",
             "./src/rendering/renderers/GeoTectonicRenderer.js":"./src/rendering/renderers/GeoTectonicRenderer.js?v=23",
             "./src/data/loaders/GeoPackageLoader.js":        "./src/data/loaders/GeoPackageLoader.js?v=2",
@@ -408,7 +408,24 @@
             "./src/rendering/renderers/CoastlineRenderer.js":       "./src/rendering/renderers/CoastlineRenderer.js?v=4",
             "./src/rendering/renderers/CoastlineTileRenderer.js":   "./src/rendering/renderers/CoastlineTileRenderer.js?v=10",
             "./src/ui/components/MenuBar.js":                  "./src/ui/components/MenuBar.js?v=5",
-            "./src/ui/examples/RecipeRunner.js":               "./src/ui/examples/RecipeRunner.js?v=5"
+            "./src/ui/examples/RecipeRunner.js":               "./src/ui/examples/RecipeRunner.js?v=5",
+            "./src/project/RecipeSerializer.js":            "./src/project/RecipeSerializer.js?v=1",
+            "./src/types/TypeRegistry.js":                  "./src/types/TypeRegistry.js?v=1",
+            "./src/types/coreTypes.js":                     "./src/types/coreTypes.js?v=1",
+            "./src/types/volume.js":                        "./src/types/volume.js?v=1",
+            "./src/types/dem.js":                           "./src/types/dem.js?v=1",
+            "./src/types/tracks.js":                        "./src/types/tracks.js?v=1",
+            "./src/types/coastlines.js":                    "./src/types/coastlines.js?v=1",
+            "./src/types/vector-field.js":                  "./src/types/vector-field.js?v=1",
+            "./src/types/vector-features.js":               "./src/types/vector-features.js?v=1",
+            "./src/types/2d-field.js":                      "./src/types/2d-field.js?v=1",
+            "./src/types/wms.js":                           "./src/types/wms.js?v=1",
+            "./src/types/sos.js":                           "./src/types/sos.js?v=1",
+            "./src/types/wfs.js":                           "./src/types/wfs.js?v=1",
+            "./src/types/wcs.js":                           "./src/types/wcs.js?v=1",
+            "./src/types/s102.js":                          "./src/types/s102.js?v=1",
+            "./src/types/s104.js":                          "./src/types/s104.js?v=1",
+            "./src/modules/tropical-signals/index.js":      "./src/modules/tropical-signals/index.js?v=1"
         }
     }
     </script>
@@ -478,6 +495,9 @@
         // PRISM Project System
         import { projectManager, ProjectEvents } from './src/project/ProjectManager.js';
         import { Dataset, DataSpec, DatasetEvents } from './src/project/Dataset.js';
+
+        // Dataset type modules
+        import './src/modules/tropical-signals/index.js';
 
         // PRISM Data
         import { VolumetricDataLoader, KNOWN_DATASETS } from './src/data/loaders/VolumetricDataLoader.js';

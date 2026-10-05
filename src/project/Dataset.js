@@ -8,29 +8,32 @@
 import { uuidv7 } from '../../libs/uuidv7-main/dist/index.js';
 import { eventBus } from '../utils/EventBus.js';
 import { createLogger } from '../utils/Logger.js';
+import { typeRegistry } from '../types/TypeRegistry.js';
+import '../types/coreTypes.js';
 
 const log = createLogger('Dataset');
 
 /**
- * Data specification types that determine visualization aptitudes
+ * Dataset type ids (registrations in src/types/ and src/modules/). Strings
+ * saved by older versions resolve through the registry's aliases.
  */
 export const DataSpec = {
-    VOLUMETRIC_3D: '3D Volumetric', // ISO-Surface and MIP rendering
-    DEM_TILED: 'Tiled DEM', // Tiled DEM with streaming
-    TRACKING_DATA: 'Tracking Data', // GPS/tracking trajectory data
-    COASTLINES: 'Coastlines', // 2D overlay coastline data
-    S111_CURRENT: 'S-111 Current', // IHO S-111 surface current arrows
-    S102_BATHYMETRY: 'S-102 Bathymetry', // IHO S-102 bathymetric surface
-    S104_WATER_LEVEL: 'S-104 Water Level', // IHO S-104 tidal water level
-    TS_WATER_COLUMN: 'TS Water Column', // Time-series water column (4D DVR)
-    WMS_OVERLAY: 'WMS Overlay', // OGC WMS raster overlay (pre-rendered GetMap tile)
-    WFS_VECTOR: 'WFS Vector', // OGC WFS vector overlay (points/lines/polygons from GeoJSON)
-    WCS_COVERAGE: 'WCS Coverage', // OGC WCS gridded coverage (GeoTIFF-decoded Float32 elevation grid)
-    SOS_STATIONS: 'SOS Stations', // OGC SOS sensor stations (points + per-station timeseries)
-    OVERLAY_2D: '2D Overlay', // Generic 2D overlay (future)
-    GEO_TECTONIC: 'Geo-Tectonic', // Vector geoscience features (shapefile-based)
-    KEGG_NETWORK: 'KEGG Network', // KEGG metabolic network (Metacube)
-    METAGENOME: 'Metagenome', // MetaDAG pathway/reaction view (Metacube)
+    VOLUMETRIC_3D: 'volume',
+    DEM_TILED: 'dem',
+    TRACKING_DATA: 'tracks',
+    COASTLINES: 'coastlines',
+    S111_CURRENT: 'vector-field',
+    S102_BATHYMETRY: 's102',
+    S104_WATER_LEVEL: 's104',
+    TS_WATER_COLUMN: 'ts-water-column', // module: tropical-signals
+    WMS_OVERLAY: 'wms',
+    WFS_VECTOR: 'wfs',
+    WCS_COVERAGE: 'wcs',
+    SOS_STATIONS: 'sos',
+    OVERLAY_2D: '2d-field',
+    GEO_TECTONIC: 'vector-features',
+    KEGG_NETWORK: 'kegg-network', // module: metacube
+    METAGENOME: 'metagenome', // module: metacube
 };
 
 /**
@@ -58,8 +61,8 @@ export class Dataset {
         // Display name
         this.name = options.name || 'Untitled Dataset';
 
-        // Data specification (determines visualization aptitudes)
-        this.dataSpec = options.dataSpec || DataSpec.VOLUMETRIC_3D;
+        // Type id (determines visualization aptitudes)
+        this.dataSpec = typeRegistry.resolve(options.dataSpec || DataSpec.VOLUMETRIC_3D);
 
         // Data source information
         this.dataSource = options.dataSource || {
