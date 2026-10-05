@@ -487,10 +487,34 @@ export function createIHOSurfaceBridge(app, datasetId) {
 /**
  * Create a bridge for S-111 current datasets (MEDSEA currents, streamed currents).
  */
+/**
+ * Layer indices of one S-111 dataset, routed like the visibility handler
+ * (DatasetEventRouter._onVisibilityChanged): hierarchy, else flat
+ * layerIndices, else every layer for the legacy single dataset (null).
+ */
+function _s111LayerIndices(app, datasetId) {
+    const md = app.projectManager?.getDataset(datasetId)?.s111Metadata;
+    const hier = md?.hierarchy;
+    if (hier && Object.keys(hier).length > 0) {
+        const indices = [];
+        for (const tk in hier) {
+            for (const pk in hier[tk].periods) {
+                for (const li of hier[tk].periods[pk].layers) indices.push(li.layerIndex);
+            }
+        }
+        return indices;
+    }
+    if (md?.layerIndices) return md.layerIndices;
+    return datasetId === app.s111DatasetId ? null : [];
+}
+
 export function createS111Bridge(app, datasetId) {
     return {
         applyValue(controlId, value) {
             switch (controlId) {
+                case 'opacity':
+                    app.s111Renderer?.setOpacity(value, _s111LayerIndices(app, datasetId));
+                    break;
                 case 'exaggeration_surface':
                     if (app._elevationAllSync && typeof app.setSurfaceExaggeration === 'function') {
                         app.setSurfaceExaggeration(value);

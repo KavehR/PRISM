@@ -157,6 +157,7 @@ export class S111SmokeLayer {
             blending: THREE.AdditiveBlending,
             uniforms: {
                 uPointSize: { value: this.pointSize },
+                uOpacity: { value: this._layer.opacity ?? 1 },
             },
             vertexShader: /* glsl */ `
                 attribute vec3 color;
@@ -173,13 +174,15 @@ export class S111SmokeLayer {
                 }
             `,
             fragmentShader: /* glsl */ `
+                uniform float uOpacity;
                 varying vec3 vColor;
                 varying float vAlpha;
                 void main() {
                     float r = length(gl_PointCoord - 0.5) * 2.0;
                     if (r > 1.0) discard;
                     float soft = exp(-r * r * 3.0);
-                    gl_FragColor = vec4(vColor * soft * vAlpha, 1.0);
+                    // Additive blending: intensity carries the fade.
+                    gl_FragColor = vec4(vColor * soft * vAlpha * uOpacity, 1.0);
                 }
             `,
         });
@@ -388,6 +391,11 @@ export class S111SmokeLayer {
     setVisible(v) {
         if (this._mesh) this._mesh.visible = v;
         if (this._trailMesh) this._trailMesh.visible = v && this._visibleTrails > 0;
+    }
+
+    setOpacity(v) {
+        if (this._material) this._material.uniforms.uOpacity.value = v;
+        if (this._trailMat) this._trailMat.uniforms.uOpacity.value = v;
     }
     get mesh() {
         return this._mesh;
@@ -745,6 +753,7 @@ export class S111SmokeLayer {
             transparent: true,
             depthWrite: false,
             depthTest: false,
+            uniforms: { uOpacity: { value: this._layer.opacity ?? 1 } },
             vertexShader: `
                 attribute vec3 color;
                 attribute float alpha;
@@ -757,10 +766,11 @@ export class S111SmokeLayer {
                 }
             `,
             fragmentShader: `
+                uniform float uOpacity;
                 varying vec3 vColor;
                 varying float vAlpha;
                 void main() {
-                    gl_FragColor = vec4(vColor, vAlpha);
+                    gl_FragColor = vec4(vColor, vAlpha * uOpacity);
                 }
             `,
         });

@@ -161,6 +161,7 @@ export class S111ParticleLayer3D {
             transparent: true,
             depthWrite: false,
             depthTest: false, // always render on top of volume raymarcher
+            uniforms: { uOpacity: { value: this._layer.opacity ?? 1 } },
             vertexShader: `
                 attribute vec3 color;
                 attribute float alpha;
@@ -173,10 +174,11 @@ export class S111ParticleLayer3D {
                 }
             `,
             fragmentShader: `
+                uniform float uOpacity;
                 varying vec3 vColor;
                 varying float vAlpha;
                 void main() {
-                    gl_FragColor = vec4(vColor, vAlpha);
+                    gl_FragColor = vec4(vColor, vAlpha * uOpacity);
                 }
             `,
         });
@@ -428,6 +430,10 @@ export class S111ParticleLayer3D {
 
     setVisible(v) {
         if (this._mesh) this._mesh.visible = v;
+    }
+
+    setOpacity(v) {
+        if (this._material) this._material.uniforms.uOpacity.value = v;
     }
 
     get mesh() {

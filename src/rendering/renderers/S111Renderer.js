@@ -385,6 +385,23 @@ export class S111Renderer {
         }
     }
 
+    /**
+     * Rendering → Opacity for the given layers (all when omitted): arrows,
+     * particles and smoke.
+     * @param {number} value 0..1
+     * @param {number[]|null} [layerIndices]
+     */
+    setOpacity(value, layerIndices = null) {
+        for (const layer of this._layers) {
+            if (layerIndices && !layerIndices.includes(layer.layerIndex)) continue;
+            layer.opacity = value;
+            const u = layer.mesh?.material?.uniforms?.uOpacity;
+            if (u) u.value = value;
+            layer.particles?.setOpacity(value);
+            layer.smoke?.setOpacity(value);
+        }
+    }
+
     /** Per-frame particle advect — only invokes when particle mode is on. */
     advectParticles() {
         if (!this._particleMode) return;
@@ -580,6 +597,7 @@ export class S111Renderer {
             transparent: true,
             depthWrite: false,
             depthTest: false,
+            uniforms: { uOpacity: { value: 1.0 } },
             vertexShader: `
                 attribute vec3 color;
                 attribute float alpha;
@@ -592,10 +610,11 @@ export class S111Renderer {
                 }
             `,
             fragmentShader: `
+                uniform float uOpacity;
                 varying vec3 vColor;
                 varying float vAlpha;
                 void main() {
-                    gl_FragColor = vec4(vColor, vAlpha);
+                    gl_FragColor = vec4(vColor, vAlpha * uOpacity);
                 }
             `,
         });
@@ -934,6 +953,8 @@ export class S111Renderer {
             // poking `mesh.visible` directly so arrows + particles stay in
             // sync with mode + user intent.
             _userVisible: false,
+            // Rendering → Opacity (setOpacity); particle/smoke systems read it at creation.
+            opacity: 1,
             // Particle-mode companion. Lazy — created when the mode turns
             // on for the first time (or when this layer becomes visible
             // while the mode is already on).
@@ -1033,6 +1054,7 @@ export class S111Renderer {
             parsed,
             meta,
             _userVisible: false,
+            opacity: 1,
             particles: null,
             smoke: null,
             _speedArray: speed,
