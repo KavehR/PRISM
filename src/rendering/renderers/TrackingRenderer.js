@@ -20,14 +20,15 @@ import { BaseRenderer, RendererState } from './BaseRenderer.js';
 import { TrackingDataLoader, TRACK_COLOR_PALETTE } from '../../data/loaders/TrackingDataLoader.js';
 import { eventBus } from '../../utils/EventBus.js';
 import { createLogger } from '../../utils/Logger.js';
+import { GLOBE_R, LEGACY_PLANAR_Y } from '../../utils/CoordinateTransforms.js';
 
 const log = createLogger('TrackingRenderer');
 
 // Maximum points per trajectory line
 const MAX_TRAJECTORY_POINTS = 10000;
 
-// Spherical surface radius — slightly above coastlines (1.01) to avoid z-fighting
-const SPHERICAL_TRACKING_RADIUS = 1.015;
+// Spherical surface radius — slightly above coastlines to avoid z-fighting
+const SPHERICAL_TRACKING_RADIUS = GLOBE_R.tracking;
 
 // Arrow mode constants (S-111 style arrows + motion trails)
 const ARROW_TRAIL_SEGS = 100; // Trail segments (recent GPS waypoints)
@@ -57,7 +58,7 @@ export class TrackingRenderer extends BaseRenderer {
         this.meshScale = options.meshScale || { x: 0.5, z: 0.5 };
 
         // Y offset for tracking points (just above GEBCO DEM surface)
-        this.yOffset = options.yOffset || 0.252;
+        this.yOffset = options.yOffset || LEGACY_PLANAR_Y.tracking;
 
         // Projection mode: 'planar' or 'spherical'
         this.projection = options.projection || 'planar';

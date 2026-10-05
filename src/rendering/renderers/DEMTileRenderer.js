@@ -20,6 +20,7 @@ import {
     calculateValidTileBounds,
     latLonToMosaicPixel,
     mosaicPixelToLatLon,
+    GLOBE_R,
 } from '../../utils/CoordinateTransforms.js';
 
 const log = createLogger('DEMTileRenderer');
@@ -163,7 +164,7 @@ export class DEMTileRenderer extends BaseRenderer {
         this._sphereTessellation = 3; // default level (256×128)
         this._geoClippingEnabled = false; // disabled by default — viewport clipping handles bounds
         this.projection = 'planar';
-        this.sphereRadius = 1.005;
+        this.sphereRadius = GLOBE_R.dem;
         this.camera = null;
         this._loadingGlobe = false;
         this._datasetVisible = true; // Track outliner visibility state

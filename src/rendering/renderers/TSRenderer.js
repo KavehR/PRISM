@@ -10,6 +10,7 @@
 
 import * as THREE from 'three';
 import { createLogger } from '../../utils/Logger.js';
+import { WORLD_Y_PER_METER, metersToWorldY } from '../../utils/CoordinateTransforms.js';
 import { projectManager } from '../../project/ProjectManager.js';
 import { Dataset, DataSpec } from '../../project/Dataset.js';
 
@@ -217,10 +218,9 @@ export class TSRenderer {
         // for visibility (the real seafloor at 20 m is a fraction of a
         // pixel otherwise). Column CENTER = mid-altitude * k = -seaFloorM/2.
         const seafloorDepthM = st.meta.station.seafloorDepth || 20.9;
-        const colHeight = seafloorDepthM * (app.WORLD_Y_PER_METER || 0.5 / 6_000_000) * st.heightExag;
+        const colHeight = seafloorDepthM * (app.WORLD_Y_PER_METER || WORLD_Y_PER_METER) * st.heightExag;
         const midAltM = -seafloorDepthM / 2;
-        const colCenterY =
-            (app.metersToWorldY ? app.metersToWorldY(midAltM) : (midAltM * 0.5) / 6_000_000) * st.heightExag;
+        const colCenterY = (app.metersToWorldY ? app.metersToWorldY(midAltM) : metersToWorldY(midAltM)) * st.heightExag;
         const colWidth = 0.008;
 
         st.mesh.rotation.x = Math.PI / 2;

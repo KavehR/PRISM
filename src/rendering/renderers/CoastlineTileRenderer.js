@@ -13,6 +13,7 @@
 
 import * as THREE from 'three';
 import { createLogger } from '../../utils/Logger.js';
+import { GLOBE_R, LEGACY_PLANAR_Y } from '../../utils/CoordinateTransforms.js';
 
 const log = createLogger('CoastlineTileRenderer');
 
@@ -35,7 +36,7 @@ function zoomForViewport(lonRange) {
 /**
  * CoastlineTileRenderer
  */
-const SPHERE_RADIUS = 1.01; // Slightly above unit sphere, matches CoastlineRenderer
+const SPHERE_RADIUS = GLOBE_R.coast; // matches CoastlineRenderer
 
 export class CoastlineTileRenderer {
     constructor(scene) {
@@ -56,7 +57,7 @@ export class CoastlineTileRenderer {
         this.projection = 'planar';
         this.opacity = 0.9;
         this.color = 0xffffff;
-        this.planarYOffset = 0.251;
+        this.planarYOffset = LEGACY_PLANAR_Y.coast;
         this.camera = null;
 
         // Viewport state

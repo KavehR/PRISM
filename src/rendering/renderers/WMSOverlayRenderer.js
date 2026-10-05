@@ -25,19 +25,19 @@
 
 import * as THREE from 'three';
 import { createLogger } from '../../utils/Logger.js';
+import { GLOBE_R, LEGACY_PLANAR_Y } from '../../utils/CoordinateTransforms.js';
 import { eventBus } from '../../utils/EventBus.js';
 import { credentialManager } from '../../utils/CredentialManager.js';
 
 const log = createLogger('WMSOverlayRenderer');
 
-// Planar Y-slot — just above GEBCO plane (~0.251) and above S-102 (0.253),
-// below S-104 (0.254). Sea-level datum is Y=0; 0.255 sits well clear of
-// the volume top and provides a dedicated slot for raster overlays.
-const DEFAULT_Y_SLOT = 0.255;
+// Planar Y-slot when the caller passes none: the pre-S8 slot above the
+// GEBCO plane and S-102/S-104 (prism-app passes sea level, 0).
+const DEFAULT_Y_SLOT = LEGACY_PLANAR_Y.wms;
 
-// Sphere radius for WMS overlays — matches GEBCO's 1.005 baseline plus a
-// small positive offset so raster overlays sit flush above the DEM globe.
-const WMS_SPHERE_R = 1.006;
+// Sphere radius for WMS overlays — just above the DEM globe so raster
+// overlays sit flush on it.
+const WMS_SPHERE_R = GLOBE_R.wms;
 const DEG_TO_RAD = Math.PI / 180;
 
 // Tile fetch settle delay — matches GEBCO's 500ms throttle. Tile fetching

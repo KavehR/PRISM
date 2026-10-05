@@ -35,11 +35,12 @@
 
 import * as THREE from 'three';
 import { createLogger } from '../../utils/Logger.js';
+import { GLOBE_R } from '../../utils/CoordinateTransforms.js';
 
 const log = createLogger('S111ParticleLayer3D');
 
 const _DEG = Math.PI / 180;
-const S111_SPHERE_R = 1.02;
+const S111_SPHERE_R = GLOBE_R.s111;
 const M_PER_DEGREE_LAT = 111320;
 const MAX_AGE_FRAMES = 180;
 

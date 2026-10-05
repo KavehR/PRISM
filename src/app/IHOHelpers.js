@@ -9,13 +9,14 @@
  */
 
 import * as THREE from 'three';
+import { GLOBE_R } from '../utils/CoordinateTransforms.js';
 
 // ============================================================================
 // Constants
 // ============================================================================
 
-/** Sphere radius for S-102/S-104 surfaces — matches GEBCO's 1.005 baseline. */
-export const IHO_SPHERE_R = 1.005;
+/** Sphere radius for S-102/S-104 surfaces, flush with the DEM globe. */
+export const IHO_SPHERE_R = GLOBE_R.iho;
 
 const DEG_TO_RAD = Math.PI / 180;
 

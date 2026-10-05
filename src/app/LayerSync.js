@@ -9,6 +9,7 @@
 
 import * as THREE from 'three';
 import { createLogger } from '../utils/Logger.js';
+import { STACK_OFFSET_M, LEGACY_PLANAR_Y } from '../utils/CoordinateTransforms.js';
 
 const log = createLogger('LayerSync');
 
@@ -24,8 +25,8 @@ const CPU_PUBLISH_MIN_INTERVAL_MS = 100;
  * so the displacement renders above/below sea level naturally. A tiny
  * positive offset keeps the mesh out of z-fight with the volume top. */
 const _baseMetersY = (APP) => (APP?.metersToWorldY ? APP.metersToWorldY(0) : 0);
-const _gebcoMetersY = (APP) => (APP?.metersToWorldY ? APP.metersToWorldY(0.5) : 0.251);
-const _vggMetersY = (APP) => (APP?.metersToWorldY ? APP.metersToWorldY(1.0) : 0.252);
+const _gebcoMetersY = (APP) => (APP?.metersToWorldY ? APP.metersToWorldY(STACK_OFFSET_M.dem) : LEGACY_PLANAR_Y.dem);
+const _vggMetersY = (APP) => (APP?.metersToWorldY ? APP.metersToWorldY(STACK_OFFSET_M.vgg) : LEGACY_PLANAR_Y.vgg);
 
 export class LayerSync {
     /**

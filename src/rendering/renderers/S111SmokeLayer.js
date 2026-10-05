@@ -17,11 +17,12 @@
 
 import * as THREE from 'three';
 import { createLogger } from '../../utils/Logger.js';
+import { GLOBE_R, STACK_OFFSET_M, LEGACY_PLANAR_Y } from '../../utils/CoordinateTransforms.js';
 
 const log = createLogger('S111SmokeLayer');
 
 const _DEG = Math.PI / 180;
-const S111_SPHERE_R = 1.02;
+const S111_SPHERE_R = GLOBE_R.s111;
 const M_PER_DEGREE_LAT = 111320;
 const MAX_AGE_FRAMES = 300; // longer than particle mode — slow fade
 
@@ -655,7 +656,12 @@ export class S111SmokeLayer {
                 verts[off + 1] = R * Math.sin(latR);
                 verts[off + 2] = R * cLat * Math.cos(lonR);
             } else {
-                const yPos = depth > 0 ? -depth * worldYPerM * exag : worldYPerM ? 2 * worldYPerM * exag : 0.251;
+                const yPos =
+                    depth > 0
+                        ? -depth * worldYPerM * exag
+                        : worldYPerM
+                          ? STACK_OFFSET_M.s111 * worldYPerM * exag
+                          : LEGACY_PLANAR_Y.coast;
                 verts[off] = this._parent.lonToSceneX(lon);
                 verts[off + 1] = yPos;
                 verts[off + 2] = this._parent.latToSceneZ(lat);
@@ -840,11 +846,20 @@ export class S111SmokeLayer {
                     verts[seg + 5] = R * cLat * Math.cos(lonR);
                 } else {
                     const yPrev =
-                        prevDepth > 0 ? -prevDepth * worldYPerM * exag : worldYPerM ? 2 * worldYPerM * exag : 0.251;
+                        prevDepth > 0
+                            ? -prevDepth * worldYPerM * exag
+                            : worldYPerM
+                              ? STACK_OFFSET_M.s111 * worldYPerM * exag
+                              : LEGACY_PLANAR_Y.coast;
                     verts[seg] = this._parent.lonToSceneX(prevLon);
                     verts[seg + 1] = yPrev;
                     verts[seg + 2] = this._parent.latToSceneZ(prevLat);
-                    const yT = tDepth > 0 ? -tDepth * worldYPerM * exag : worldYPerM ? 2 * worldYPerM * exag : 0.251;
+                    const yT =
+                        tDepth > 0
+                            ? -tDepth * worldYPerM * exag
+                            : worldYPerM
+                              ? STACK_OFFSET_M.s111 * worldYPerM * exag
+                              : LEGACY_PLANAR_Y.coast;
                     verts[seg + 3] = this._parent.lonToSceneX(tLon);
                     verts[seg + 4] = yT;
                     verts[seg + 5] = this._parent.latToSceneZ(tLat);

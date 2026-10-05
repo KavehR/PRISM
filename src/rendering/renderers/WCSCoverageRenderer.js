@@ -19,6 +19,7 @@
 
 import * as THREE from 'three';
 import { createLogger } from '../../utils/Logger.js';
+import { GLOBE_R } from '../../utils/CoordinateTransforms.js';
 import { NODATA_SENTINEL } from '../../data/decoders/GeoTIFFDecoder.js';
 
 const log = createLogger('WCSCoverageRenderer');
@@ -27,8 +28,8 @@ const log = createLogger('WCSCoverageRenderer');
 // shows over sea and hides under land relief.
 const DEFAULT_Y_SLOT = 0;
 
-// Sphere radius for WCS coverages — just above WFS's 1.007.
-const WCS_SPHERE_R = 1.008;
+// Sphere radius for WCS coverages — just above WFS.
+const WCS_SPHERE_R = GLOBE_R.wcs;
 const DEG_TO_RAD = Math.PI / 180;
 
 // Geometry tessellation caps. The displacement shader samples the

@@ -9,6 +9,7 @@
  */
 
 import { createLogger } from '../utils/Logger.js';
+import { MIN_VIEWPORT_CELLS } from '../utils/CoordinateTransforms.js';
 
 const log = createLogger('ViewportManager');
 
@@ -773,15 +774,15 @@ export class ViewportManager {
         const dppLat = (APP.DATA_EXTENTS.latMax - APP.DATA_EXTENTS.latMin) / APP.WORLD_SIZE.y || 1;
 
         let contX = this._continuousSizeX * factor;
-        contX = Math.max(8, Math.min(APP.WORLD_SIZE.x, contX));
+        contX = Math.max(MIN_VIEWPORT_CELLS, Math.min(APP.WORLD_SIZE.x, contX));
         let contY = (contX * dppLon) / dppLat;
-        contY = Math.max(8, Math.min(APP.WORLD_SIZE.y, contY));
+        contY = Math.max(MIN_VIEWPORT_CELLS, Math.min(APP.WORLD_SIZE.y, contY));
 
         // Integer grid: round the continuous float so mesh and texture
         // stay in lockstep. No separate guaranteed-±1 forcing needed —
         // the float advances every frame and the integer follows naturally.
-        let newSizeX = Math.max(8, Math.min(APP.WORLD_SIZE.x, Math.round(contX)));
-        let newSizeY = Math.max(8, Math.min(APP.WORLD_SIZE.y, Math.round(contY)));
+        let newSizeX = Math.max(MIN_VIEWPORT_CELLS, Math.min(APP.WORLD_SIZE.x, Math.round(contX)));
+        let newSizeY = Math.max(MIN_VIEWPORT_CELLS, Math.min(APP.WORLD_SIZE.y, Math.round(contY)));
 
         // Center on the stored zoom center, then clamp offset to world bounds
         let newOffsetX = Math.round(cx - newSizeX / 2);

@@ -13,6 +13,7 @@ import * as THREE from 'three';
 import { DataSpec } from '../project/Dataset.js';
 import { ihoBoundsCenterOnSphere } from './IHOHelpers.js';
 import { formatDepthRange } from '../utils/altitude.js';
+import { LEGACY_PLANAR_Y } from '../utils/CoordinateTransforms.js';
 
 export class NavigationHelpers {
     constructor(APP) {
@@ -50,7 +51,7 @@ export class NavigationHelpers {
             return p.divideScalar(s104Layers.length);
         }
         if (datasetId === APP.s111DatasetId && APP.s111Renderer.layers.length > 0) {
-            return new THREE.Vector3(0, 0.25, 0);
+            return new THREE.Vector3(0, LEGACY_PLANAR_Y.volumeTop, 0);
         }
         if (APP.tsRenderer.stations[datasetId]?.mesh) {
             return APP.tsRenderer.stations[datasetId].mesh.position.clone();
@@ -58,7 +59,7 @@ export class NavigationHelpers {
         if (datasetId === APP.projectManager.trackingDatasetId) {
             const tr = APP.trackingRenderer;
             if (tr?._positionMesh) return new THREE.Vector3().setFromMatrixPosition(tr._positionMesh.matrixWorld);
-            return new THREE.Vector3(0, 0.25, 0);
+            return new THREE.Vector3(0, LEGACY_PLANAR_Y.volumeTop, 0);
         }
         return null;
     }

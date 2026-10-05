@@ -24,11 +24,12 @@
 
 import * as THREE from 'three';
 import { createLogger } from '../../utils/Logger.js';
+import { GLOBE_R, STACK_OFFSET_M, LEGACY_PLANAR_Y } from '../../utils/CoordinateTransforms.js';
 
 const log = createLogger('S111ParticleLayer');
 
 const _DEG = Math.PI / 180;
-const S111_SPHERE_R = 1.02; // match the arrow-mesh sphere radius
+const S111_SPHERE_R = GLOBE_R.s111; // match the arrow-mesh sphere radius
 const M_PER_DEGREE_LAT = 111320;
 const MAX_AGE_FRAMES = 180; // ~3 s at 60 fps before a forced respawn
 
@@ -438,7 +439,9 @@ export class S111ParticleLayer {
         // ViewportManager.updateMeshScale.
         const worldYPerM = this._app.WORLD_Y_PER_METER || 0;
         const exag = Number.isFinite(this._app.elevationExaggeration) ? this._app.elevationExaggeration : 1;
-        const yLayer = worldYPerM ? 2 * worldYPerM * exag : (this._app.coastlineRenderer?.planarYOffset ?? 0.251);
+        const yLayer = worldYPerM
+            ? STACK_OFFSET_M.s111 * worldYPerM * exag
+            : (this._app.coastlineRenderer?.planarYOffset ?? LEGACY_PLANAR_Y.coast);
 
         // Project a (lon, lat) into world coords, writing x/y/z at the given
         // offset inside `verts`. Uses inline math for spherical (avoids the

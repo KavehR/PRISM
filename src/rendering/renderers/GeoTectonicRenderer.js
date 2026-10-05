@@ -17,6 +17,7 @@ import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { createLogger } from '../../utils/Logger.js';
 import { depthToTexFrac } from '../../utils/depthMapping.js';
+import { GLOBE_R, LEGACY_PLANAR_Y } from '../../utils/CoordinateTransforms.js';
 import { loadShapefile } from '../../data/loaders/ShapefileLoader.js';
 
 const log = createLogger('GeoTectonicRenderer');
@@ -246,9 +247,9 @@ const DEFAULT_LINE_STYLE = { color: 0xaaaaaa, width: 1.0, label: null };
 const DEFAULT_POINT_STYLE = { color: 0xcccccc, pointSize: 3.0, label: null };
 const DEFAULT_POLYGON_STYLE = { color: 0x888888, fill: 0x888888, fillOpacity: 0.25, label: null };
 
-const PLANAR_Y = 0.2515;
-const PLANAR_Y_FILL = 0.2514; // fills sit just below outlines
-const SPHERE_R = 1.012;
+const PLANAR_Y = LEGACY_PLANAR_Y.geotectonic;
+const PLANAR_Y_FILL = LEGACY_PLANAR_Y.geotectonicFill; // fills sit just below outlines
+const SPHERE_R = GLOBE_R.geotectonic;
 
 // Seismicity magnitude→color ramp (Richter scale):
 // small(green) → moderate(yellow) → strong(orange) → major(red) → great(dark red)

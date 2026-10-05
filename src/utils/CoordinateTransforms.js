@@ -1,6 +1,10 @@
 /**
  * @module CoordinateTransforms
- * @description Coordinate transformation utilities for geographic, normalized, and cartesian systems
+ * @description PRISM scene frame and coordinate transformation utilities
+ *
+ * One place for the frame every renderer shares (no app dependency):
+ * world Y per metre (Depth-Glue contract), planar stacking offsets, the
+ * legacy absolute Y slots, globe radii and the viewport grid.
  *
  * Handles conversions between:
  * - Geographic coordinates (lon/lat/depth in degrees/km)
@@ -50,26 +54,106 @@ export const DEPTH_VALUES_KM = [
 ];
 
 /**
- * Default world grid size (lon × lat × depth)
- * Based on typical seismic tomography resolution
+ * Viewport grid: the planar data viewport moves on the UU-P07 0.5° grid,
+ * 720 × 360 cells (centres ±179.75° / ±89.75°) × 29 depth levels. Pans and
+ * zooms snap to whole cells (0.5° steps) and the smallest viewport is
+ * MIN_VIEWPORT_CELLS a side (4° × 4°). Decoupling the viewport from this
+ * grid belongs to S4 (K06, one viewport-to-bounds rule).
  */
-export const WORLD_SIZE = { x: 720, y: 360, z: 29 };
+export const WORLD_SIZE = Object.freeze({ x: 720, y: 360, z: 29 });
 
-/**
- * Default data extents (geographic bounds)
- */
-export const DATA_EXTENTS = {
+export const DATA_EXTENTS = Object.freeze({
     lonMin: -179.75,
     lonMax: 179.75,
     latMin: -89.75,
     latMax: 89.75,
-};
+});
 
 /**
  * Degrees per pixel at default resolution
  */
 export const LON_DEG_PER_PIXEL = 360.0 / 720.0; // 0.5°
 export const LAT_DEG_PER_PIXEL = 180.0 / 360.0; // 0.5°
+
+/** Smallest viewport side, in grid cells (8 × 0.5° = 4°). */
+export const MIN_VIEWPORT_CELLS = 8;
+
+// ============================================================================
+// SCENE FRAME
+// ============================================================================
+
+/**
+ * Depth-Glue contract (S8 sea-level datum). World Y is altitude in metres
+ * times WORLD_Y_PER_METER: Y = 0 at sea level, positive above, negative
+ * below. Half the volume box height (VOLUME_SCALE.y) covers
+ * SCENE_DEPTH_METERS, so 1 m ≈ 8.33e-8 world units, UU-P07's 2820 km mantle
+ * ≈ 0.235 and the Earth radius ≈ 0.531. SCENE_DEPTH_METERS is large enough
+ * for any expected dataset (atmosphere headroom + mantle + trench pad) and
+ * small enough that UU-P07 keeps a recognisable shape. Every layer that
+ * follows the global exaggeration maps metres through this one factor.
+ */
+export const VOLUME_SCALE = Object.freeze({ x: 1.0, y: 0.5, z: 0.5 });
+export const SCENE_DEPTH_METERS = 6_000_000;
+export const WORLD_Y_PER_METER = VOLUME_SCALE.y / SCENE_DEPTH_METERS;
+
+/**
+ * Signed altitude in metres to world Y (no exaggeration).
+ * @param {number} altitudeMetres - > 0 above sea level, 0 at sea level, < 0 below
+ * @returns {number} World Y
+ */
+export function metersToWorldY(altitudeMetres) {
+    return (altitudeMetres || 0) * WORLD_Y_PER_METER;
+}
+
+/**
+ * Planar stacking offsets, metres above sea level: thin layers sit just
+ * above the surface they overlay so they win the depth test without a
+ * visible lift.
+ */
+export const STACK_OFFSET_M = Object.freeze({
+    dem: 0.5, // GEBCO
+    vgg: 1,
+    coast: 1,
+    coastHD: 2,
+    s111: 2,
+    tracking: 3,
+});
+
+/**
+ * Pre-S8 absolute planar Y slots, stacked on the old volume top (0.25).
+ * Spin-off pages still run this frame (their shim sets no
+ * WORLD_Y_PER_METER until the one boot, S6); prism-app reaches these only
+ * as fallbacks.
+ */
+export const LEGACY_PLANAR_Y = Object.freeze({
+    volumeTop: 0.25,
+    coast: 0.251,
+    dem: 0.251,
+    geotectonicFill: 0.2514,
+    geotectonic: 0.2515,
+    tracking: 0.252,
+    vgg: 0.252,
+    s102: 0.253,
+    s104: 0.254,
+    wms: 0.255,
+});
+
+/**
+ * Globe radii (unit sphere = sea level). Layers stack outward in this order
+ * so each one draws over the layers below it.
+ */
+export const GLOBE_R = Object.freeze({
+    dem: 1.005, // GEBCO/VGG globe
+    iho: 1.005, // S-102/S-104 surfaces, flush with the DEM globe
+    wms: 1.006,
+    wfs: 1.007,
+    wcs: 1.008,
+    sos: 1.009,
+    coast: 1.01,
+    geotectonic: 1.012,
+    tracking: 1.015,
+    s111: 1.02,
+});
 
 // ============================================================================
 // GEOGRAPHIC ↔ NORMALIZED CONVERSIONS

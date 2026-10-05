@@ -25,6 +25,7 @@
 
 import * as THREE from 'three';
 import { createLogger } from '../../utils/Logger.js';
+import { GLOBE_R } from '../../utils/CoordinateTransforms.js';
 import { pickJsonOutputFormat } from '../../data/parsers/wfs/WfsCapabilitiesParser.js';
 
 const log = createLogger('WFSVectorRenderer');
@@ -33,9 +34,9 @@ const log = createLogger('WFSVectorRenderer');
 // drawing on top (depthTest off).
 const DEFAULT_Y_SLOT = 0;
 
-// Sphere radius for WFS features — just above WMS's 1.006 so features
+// Sphere radius for WFS features — just above WMS so features
 // sit flush on top of raster overlays without z-fighting.
-const SPHERE_R = 1.007;
+const SPHERE_R = GLOBE_R.wfs;
 const DEG_TO_RAD = Math.PI / 180;
 
 // Hard-cap on how many features we download + render per import. Large

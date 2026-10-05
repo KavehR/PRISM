@@ -12,6 +12,7 @@
 
 import { DataSpec } from '../../project/Dataset.js';
 import { DEFAULT_MENUS } from '../components/MenuBar.js';
+import { WORLD_SIZE, DATA_EXTENTS, VOLUME_SCALE } from '../../utils/CoordinateTransforms.js';
 
 const BASE = '/prism/';
 
@@ -341,11 +342,11 @@ export class SpinoffGenerator {
             gradientTexture: null, activeGradientMode: 'dem', activeDEMRenderer: null,
             running: false, frameCount: 0, lastFpsUpdate: 0,
             cornerLabels: [],
-            VOLUME_SCALE: { x: 1.0, y: 0.5, z: 0.5 },
+            VOLUME_SCALE: { x: ${VOLUME_SCALE.x}, y: ${VOLUME_SCALE.y}, z: ${VOLUME_SCALE.z} },
             sourceRegion: { offsetX: ${vp.offsetX || 0}, offsetY: ${vp.offsetY || 0}, offsetZ: 0, sizeX: ${vp.sizeX || 720}, sizeY: ${vp.sizeY || 360}, sizeZ: ${vp.sizeZ || vp.worldZ || 1} },
             viewportSize: { x: ${vp.sizeX || 720}, y: ${vp.sizeY || 360}, z: ${vp.sizeZ || vp.worldZ || 1} },
-            WORLD_SIZE: { x: 720, y: 360, z: ${vp.worldZ || 1} },
-            DATA_EXTENTS: { lonMin: -179.75, lonMax: 179.75, latMin: -89.75, latMax: 89.75 },
+            WORLD_SIZE: { x: ${WORLD_SIZE.x}, y: ${WORLD_SIZE.y}, z: ${vp.worldZ || 1} },
+            DATA_EXTENTS: { lonMin: ${DATA_EXTENTS.lonMin}, lonMax: ${DATA_EXTENTS.lonMax}, latMin: ${DATA_EXTENTS.latMin}, latMax: ${DATA_EXTENTS.latMax} },
             keys: {}, moveSpeed: 0.5, fractionalOffsetX: 0.0, fractionalOffsetY: 0.0,
             currentView: 'persp', currentProjection: '${config.globalSettings?.projection || 'planar'}',
             _lastDEMCenter: null, clipping: null,

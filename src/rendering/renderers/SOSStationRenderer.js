@@ -25,6 +25,7 @@
 
 import * as THREE from 'three';
 import { createLogger } from '../../utils/Logger.js';
+import { GLOBE_R } from '../../utils/CoordinateTransforms.js';
 
 const log = createLogger('SOSStationRenderer');
 
@@ -32,8 +33,8 @@ const log = createLogger('SOSStationRenderer');
 // drawing on top (depthTest off).
 const DEFAULT_Y_SLOT = 0;
 
-// Sphere radius — above WCS's 1.008.
-const _SPHERE_R = 1.009;
+// Sphere radius — above WCS.
+const _SPHERE_R = GLOBE_R.sos;
 const DEG_TO_RAD = Math.PI / 180;
 
 const DEFAULT_POINT_SIZE = 10;

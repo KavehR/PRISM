@@ -39,6 +39,7 @@ import * as THREE from 'three';
 import { BaseRenderer, RendererState } from './BaseRenderer.js';
 import { eventBus } from '../../utils/EventBus.js';
 import { createLogger } from '../../utils/Logger.js';
+import { GLOBE_R, LEGACY_PLANAR_Y } from '../../utils/CoordinateTransforms.js';
 
 const log = createLogger('CoastlineRenderer');
 
@@ -58,7 +59,7 @@ export const ProjectionMode = {
 /**
  * Default surface radius for spherical coastlines (slightly above 1.0)
  */
-const SPHERICAL_SURFACE_RADIUS = 1.01;
+const SPHERICAL_SURFACE_RADIUS = GLOBE_R.coast;
 
 /**
  * Default render order (draw on top)
@@ -181,7 +182,7 @@ export class CoastlineRenderer extends BaseRenderer {
          * Y position offset for planar coastlines
          * @type {number}
          */
-        this.planarYOffset = 0.25;
+        this.planarYOffset = LEGACY_PLANAR_Y.volumeTop;
     }
 
     // ========================================================================

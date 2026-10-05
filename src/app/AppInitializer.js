@@ -20,6 +20,7 @@ import { projectManager, ProjectEvents } from '../project/ProjectManager.js';
 import { Dataset, DataSpec, DatasetEvents } from '../project/Dataset.js';
 import { GradientManager } from './GradientManager.js';
 import { CLIP_CONTROL_LABELS } from './ClippingManager.js';
+import { STACK_OFFSET_M, LEGACY_PLANAR_Y } from '../utils/CoordinateTransforms.js';
 import { TooltipDispatcher } from '../ui/TooltipDispatcher.js';
 import { createTrackingTooltipProvider } from '../ui/providers/TrackingTooltipProvider.js';
 import { createS111TooltipProvider } from '../ui/providers/S111TooltipProvider.js';
@@ -163,7 +164,7 @@ export class AppInitializer {
             color: 0xffffff,
             opacity: 0.8,
             lineWidth: 1.0,
-            yOffset: 0.251,
+            yOffset: LEGACY_PLANAR_Y.coast,
         });
         try {
             const basePath = this.config._basePath || '/prism/';
@@ -176,7 +177,7 @@ export class AppInitializer {
         const _sub = this.vm.getSubRectDims();
         APP.coastlineRenderer.setMeshScale(_sub.scaleX, _sub.scaleZ);
         // S8 sea-level datum: sea level + 1 m z-fighting offset.
-        APP.coastlineRenderer.setPlanarYOffset(APP.metersToWorldY?.(1) ?? 0.251);
+        APP.coastlineRenderer.setPlanarYOffset(APP.metersToWorldY?.(STACK_OFFSET_M.coast) ?? LEGACY_PLANAR_Y.coast);
         APP.coastlineRenderer.setVisible(true);
     }
 
@@ -275,7 +276,7 @@ export class AppInitializer {
 
         const { TrackingRenderer } = await import('../rendering/renderers/TrackingRenderer.js');
         APP.trackingRenderer = new TrackingRenderer(APP.scene, {
-            yOffset: APP.metersToWorldY?.(3) ?? 0.252,
+            yOffset: APP.metersToWorldY?.(STACK_OFFSET_M.tracking) ?? LEGACY_PLANAR_Y.tracking,
         });
         APP.trackingRenderer.init();
         try {
@@ -463,7 +464,7 @@ export class AppInitializer {
         const geom = new THREE.PlaneGeometry(1, 1, segs, Math.round(segs / aspect));
         this._s102Mesh = new THREE.Mesh(geom, this._s102Material);
         this._s102Mesh.rotation.x = -Math.PI / 2;
-        this._s102Mesh.position.y = 0.253;
+        this._s102Mesh.position.y = LEGACY_PLANAR_Y.s102;
         this._s102Mesh.frustumCulled = false;
         this._s102Mesh.visible = false;
         this._s102Mesh.name = 's102-bathymetry';
@@ -583,7 +584,7 @@ export class AppInitializer {
         const geom = new THREE.PlaneGeometry(1, 1, nLon, nLat);
         const mesh = new THREE.Mesh(geom, material);
         mesh.rotation.x = -Math.PI / 2;
-        mesh.position.y = 0.254;
+        mesh.position.y = LEGACY_PLANAR_Y.s104;
         mesh.frustumCulled = false;
         mesh.visible = false;
 

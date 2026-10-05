@@ -13,6 +13,7 @@
 
 import * as THREE from 'three';
 import { createLogger } from '../../utils/Logger.js';
+import { GLOBE_R, STACK_OFFSET_M, LEGACY_PLANAR_Y } from '../../utils/CoordinateTransforms.js';
 import { projectManager } from '../../project/ProjectManager.js';
 import { Dataset, DataSpec } from '../../project/Dataset.js';
 import { S111ParticleLayer } from './S111ParticleLayer.js';
@@ -591,7 +592,7 @@ export class S111Renderer {
         // coords so spherical arrows stack as concentric shells (same
         // pre-magnified scale constant S111ParticleLayer3D uses — 5e-6
         // so 5000 m maps to a visible 0.025 radius delta).
-        const S111_SPHERE_R = 1.02; // above coastlines (1.01) and tracking (1.015)
+        const S111_SPHERE_R = GLOBE_R.s111; // above coastlines and tracking
         const SPH_DEPTH_SCALE = 5e-6;
         const _DEG = Math.PI / 180;
         const _sphPos = new Float32Array(count * 3);
@@ -689,7 +690,9 @@ export class S111Renderer {
             const exag = Number.isFinite(self._app.elevationExaggeration) ? self._app.elevationExaggeration : 1;
             // Surface-reference Y for camera-distance calc (below). Per-cell
             // Y varies by depth in the z loop.
-            const surfaceY = worldYPerM ? 2 * worldYPerM * exag : (self._app.coastlineRenderer?.planarYOffset ?? 0.251);
+            const surfaceY = worldYPerM
+                ? STACK_OFFSET_M.s111 * worldYPerM * exag
+                : (self._app.coastlineRenderer?.planarYOffset ?? LEGACY_PLANAR_Y.coast);
 
             // Fixed 15px screen-space arrow size — use distance to ARROW grid center
             const cam = self._app.camera;
