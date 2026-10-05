@@ -249,7 +249,6 @@ const DEFAULT_POLYGON_STYLE = { color: 0x888888, fill: 0x888888, fillOpacity: 0.
 const PLANAR_Y = 0.2515;
 const PLANAR_Y_FILL = 0.2514; // fills sit just below outlines
 const SPHERE_R = 1.012;
-const SPHERE_R_FILL = 1.0118;
 
 // Seismicity magnitude→color ramp (Richter scale):
 // small(green) → moderate(yellow) → strong(orange) → major(red) → great(dark red)

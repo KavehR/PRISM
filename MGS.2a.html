@@ -219,53 +219,6 @@
             renderCube();
 
         }
-        /**
-     * Fetches pathway data from the local PHP proxy and triggers a download.
-     */
-            async function downloadKeggData() {
-                try {
-                    // 1. Fetch data from your local PHP script.
-                    const response = await fetch('kegg_request.php');
-
-                    // Check if the server responded successfully.
-                    if (!response.ok) {
-                        throw new Error(`Server error: ${response.status} ${response.statusText}`);
-                    }
-
-                    // 2. Parse the JSON response from the PHP script.
-                    const reactionData = await response.json();
-
-                    if (reactionData.error) {
-                        throw new Error(`PHP script error: ${reactionData.error}`);
-                    }
-
-                    // 3. Convert the JavaScript object back into a formatted JSON string.
-                    const jsonString = JSON.stringify(reactionData, null, 2);
-
-                    // 4. Create a Blob (a file-like object) to hold the data.
-                    const blob = new Blob([jsonString], { type: 'application/json' });
-
-                    // 5. Create a temporary URL for the Blob.
-                    const downloadUrl = URL.createObjectURL(blob);
-
-                    // 6. Create a temporary link element to trigger the download.
-                    const link = document.createElement('a');
-                    link.href = downloadUrl;
-                    link.download = 'kegg_reactions.json'; // The desired filename.
-
-                    // 7. Click the link to start the download, then clean up.
-                    document.body.appendChild(link);
-                    link.click();
-                    document.body.removeChild(link);
-                    URL.revokeObjectURL(downloadUrl); // Free up memory.
-
-                    console.log("Download initiated successfully!");
-
-                } catch (error) {
-                    console.error('Download failed:', error);
-                    alert('Could not download the file. Check the console for more details.');
-                }
-            }
 
     </script>
 </body>

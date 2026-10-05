@@ -414,77 +414,6 @@ export class SpinoffPanel {
     }
 
     /**
-     * Create a collapsible sub-group inside a parent container.
-     * @param {HTMLElement} parent - Parent element to append to
-     * @param {string} title - Group header text
-     * @param {boolean} [startExpanded=true]
-     * @returns {HTMLElement} The body element to add controls into
-     */
-    _createExpandableGroup(parent, title, startExpanded = true) {
-        const wrapper = document.createElement('div');
-        wrapper.style.cssText = 'margin-left: 12px;';
-
-        const header = document.createElement('div');
-        header.style.cssText = `
-            display: flex;
-            align-items: center;
-            cursor: pointer;
-            user-select: none;
-            padding: 4px 0;
-        `;
-
-        const arrow = document.createElement('span');
-        arrow.textContent = '\u25B6';
-        arrow.style.cssText = `
-            color: #666;
-            font-size: 8px;
-            margin-right: 6px;
-            display: inline-block;
-            transition: transform 0.2s;
-            transform: ${startExpanded ? 'rotate(90deg)' : 'rotate(0deg)'};
-        `;
-        header.appendChild(arrow);
-
-        const label = document.createElement('span');
-        label.style.cssText = 'color: #888; font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px;';
-        label.textContent = title;
-        header.appendChild(label);
-
-        wrapper.appendChild(header);
-
-        const body = document.createElement('div');
-        body.style.cssText = `
-            overflow: hidden;
-            transition: max-height 0.3s ease;
-            max-height: ${startExpanded ? 'none' : '0px'};
-            margin-left: 8px;
-        `;
-        wrapper.appendChild(body);
-
-        header.addEventListener('click', () => {
-            const isCollapsed = body.style.maxHeight === '0px';
-            if (isCollapsed) {
-                // Expand: first set to scrollHeight for animation, then switch to none
-                body.style.maxHeight = body.scrollHeight + 'px';
-                arrow.style.transform = 'rotate(90deg)';
-                setTimeout(() => {
-                    body.style.maxHeight = 'none';
-                }, 310);
-            } else {
-                // Collapse: set explicit height first for animation, then 0
-                body.style.maxHeight = body.scrollHeight + 'px';
-                requestAnimationFrame(() => {
-                    body.style.maxHeight = '0px';
-                    arrow.style.transform = 'rotate(0deg)';
-                });
-            }
-        });
-
-        parent.appendChild(wrapper);
-        return body;
-    }
-
-    /**
      * Create an expandable group with a master checkbox.
      * Unchecking hides/disables all child controls. Re-checking restores them.
      * @param {HTMLElement} parent
@@ -1535,10 +1464,6 @@ export class SpinoffPanel {
         // Projection dropdown
         this._buildGlobalProjection(body, app);
 
-        // Geographic Clipping (sub-group with 4 sliders)
-        // Geographic Clipping is now per-dataset (in _buildDatasetClipping)
-        // this._buildGlobalClipping(body, app);
-
         // Camera (read-only)
         this._buildGlobalCamera(body, app);
     }
@@ -1601,138 +1526,6 @@ export class SpinoffPanel {
         parent.appendChild(row);
 
         this._globalControls.set('projection', { element: select, type: 'dropdown' });
-    }
-
-    _buildGlobalClipping(parent, app) {
-        const clipGroup = this._createExpandableGroup(parent, 'Geographic Clipping', true);
-
-        const clip = app?.clipping;
-        const sliders = [
-            {
-                key: 'west',
-                label: 'West',
-                min: -180,
-                max: 180,
-                value: clip?.west ?? clip?.userWest ?? -180,
-                unit: '\u00b0',
-            },
-            {
-                key: 'east',
-                label: 'East',
-                min: -180,
-                max: 180,
-                value: clip?.east ?? clip?.userEast ?? 180,
-                unit: '\u00b0',
-            },
-            {
-                key: 'south',
-                label: 'South',
-                min: -90,
-                max: 90,
-                value: clip?.south ?? clip?.userSouth ?? -90,
-                unit: '\u00b0',
-            },
-            {
-                key: 'north',
-                label: 'North',
-                min: -90,
-                max: 90,
-                value: clip?.north ?? clip?.userNorth ?? 90,
-                unit: '\u00b0',
-            },
-        ];
-
-        for (const s of sliders) {
-            const row = document.createElement('div');
-            row.className = 'spinoff-control-row';
-
-            const cb = document.createElement('input');
-            cb.type = 'checkbox';
-            cb.checked = this._selections.global.clipping;
-            cb.className = 'spinoff-checkbox';
-            row.appendChild(cb);
-
-            const label = document.createElement('span');
-            label.style.cssText = 'color: #aaa; min-width: 50px; font-size: 11px;';
-            label.textContent = s.label;
-            row.appendChild(label);
-
-            const sliderEl = document.createElement('input');
-            sliderEl.type = 'range';
-            sliderEl.className = 'spinoff-slider';
-            sliderEl.min = s.min;
-            sliderEl.max = s.max;
-            sliderEl.step = 0.1;
-            sliderEl.value = s.value;
-            sliderEl.style.cssText = 'flex: 1; max-width: 120px; accent-color: #4fc3f7; cursor: pointer;';
-
-            const valSpan = document.createElement('span');
-            valSpan.style.cssText = 'color: #4fc3f7; font-size: 10px; min-width: 55px; text-align: right;';
-            valSpan.textContent = parseFloat(sliderEl.value).toFixed(1) + '\u00b0';
-
-            sliderEl.addEventListener('input', () => {
-                const v = parseFloat(sliderEl.value);
-                valSpan.textContent = v.toFixed(1) + '\u00b0';
-                this._interactingControl = sliderEl;
-                this._applyClippingValue(s.key, v);
-            });
-            sliderEl.addEventListener('pointerup', () => {
-                this._interactingControl = null;
-            });
-            sliderEl.addEventListener('mouseleave', () => {
-                this._interactingControl = null;
-            });
-
-            row.appendChild(sliderEl);
-            row.appendChild(valSpan);
-            clipGroup.appendChild(row);
-
-            this._globalControls.set(`clip_${s.key}`, {
-                element: sliderEl,
-                valueSpan: valSpan,
-                type: 'slider',
-                clipKey: s.key,
-            });
-        }
-    }
-
-    /**
-     * Apply a clipping value change to APP.clipping and update uniforms.
-     */
-    _applyClippingValue(key, value) {
-        const app = this.appRef;
-        if (!app?.clipping) return;
-
-        switch (key) {
-            case 'west':
-                app.clipping.userWest = value;
-                break;
-            case 'east':
-                app.clipping.userEast = value;
-                break;
-            case 'south':
-                app.clipping.userSouth = value;
-                break;
-            case 'north':
-                app.clipping.userNorth = value;
-                break;
-        }
-
-        // Sync to ControlPanel sliders
-        const cpLabels = {
-            west: 'West (\u00b0)',
-            east: 'East (\u00b0)',
-            south: 'South (\u00b0)',
-            north: 'North (\u00b0)',
-        };
-        if (app.controlPanel && cpLabels[key]) {
-            app.controlPanel.setValue(cpLabels[key], value);
-        }
-
-        // Update clipping uniforms if the function exists
-        if (typeof app.updateClippingUniforms === 'function') {
-            app.updateClippingUniforms();
-        }
     }
 
     _buildGlobalCamera(parent, app) {
@@ -1949,26 +1742,6 @@ export class SpinoffPanel {
             }
         }
 
-        // Clipping sliders
-        const clipMap = {
-            clip_west: app.clipping?.userWest,
-            clip_east: app.clipping?.userEast,
-            clip_south: app.clipping?.userSouth,
-            clip_north: app.clipping?.userNorth,
-        };
-        for (const [key, value] of Object.entries(clipMap)) {
-            const ctrl = this._globalControls.get(key);
-            if (!ctrl || value === undefined) continue;
-            // Skip if user is interacting with this slider
-            if (ctrl.element === focused || ctrl.element === this._interactingControl) continue;
-            if (Number(ctrl.element.value) !== value) {
-                ctrl.element.value = value;
-                if (ctrl.valueSpan) {
-                    ctrl.valueSpan.textContent = value.toFixed(1) + '\u00b0';
-                }
-            }
-        }
-
         // Per-dataset clipping sliders (those with getAppValue function)
         for (const [key, ctrl] of this._globalControls) {
             if (!ctrl.getAppValue) continue;
@@ -2095,17 +1868,6 @@ export class SpinoffPanel {
         } catch {
             return null;
         }
-    }
-
-    /**
-     * Sanitize the config title into a safe filename.
-     */
-    _sanitizeFilename(config) {
-        const title = config.about?.title || 'PRISM_Spinoff';
-        return title
-            .replace(/[^a-zA-Z0-9_\- ]/g, '')
-            .replace(/\s+/g, '_')
-            .substring(0, 60);
     }
 
     // ========================================================================

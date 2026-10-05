@@ -40,15 +40,6 @@ const DEFAULT_MAX_RETRIES = 5;
 const DEFAULT_BACKOFF_BASE_MS = 2000;
 
 /**
- * Identity string for NCEI-side access-log attribution. Browsers strip the
- * standard `User-Agent` header from fetch() for CORS/security reasons, so we
- * advertise ourselves via a custom `X-PRISM-Client` header. NCEI admins
- * scanning logs can still see who we are.
- */
-export const PRISM_USER_AGENT =
-    'Mediterranean Science Commission (CIESM) PRISM APP (contact: kvr@ciesm.org)';
-
-/**
  * Single-request size ceiling. A whole-volume fetch larger than this is
  * rejected before the GET is issued. 20 MB is our sweet spot between server
  * compute and HTTP efficiency — per NCEI etiquette Kaveh agreed (10–50 MB
@@ -1118,16 +1109,13 @@ export class ERDDAPStreamLoader {
                 headers: { 'Content-Type': 'application/json; charset=utf-8' },
             });
         }
-        // Header policy — see PRISM_USER_AGENT comment above.
-        //
+        // Header policy: browsers strip `User-Agent` from fetch(), and
         // `Accept: application/json` is CORS-safelisted (no preflight). A
         // custom `X-PRISM-Client` header DOES trigger preflight, and NCEI's
         // Tomcat rejects OPTIONS for the griddap endpoint with a
         // NetworkError — tested S9, 2026-04-18. So client attribution is
         // effectively impossible from a browser fetch(); we send `Accept`
-        // only. The PRISM_USER_AGENT constant is kept so that any future
-        // non-browser adapter (Node.js proxy, Claude Code MCP, etc.) can
-        // use it where the stripping rule doesn't apply.
+        // only.
         const fetchOpts = {
             signal,
             headers: {

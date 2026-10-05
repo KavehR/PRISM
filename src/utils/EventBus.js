@@ -235,11 +235,6 @@ export const Events = {
     APP_READY: 'app:ready',
     APP_ERROR: 'app:error',
 
-    // Mode switching
-    MODE_CHANGED: 'mode:changed',           // payload: { from: 'bio', to: 'geo' }
-    MODE_BIO_ACTIVATED: 'mode:bio:activated',
-    MODE_GEO_ACTIVATED: 'mode:geo:activated',
-
     // Data loading
     DATA_LOAD_START: 'data:load:start',     // payload: { source, type }
     DATA_LOAD_PROGRESS: 'data:load:progress', // payload: { percent, loaded, total }
@@ -364,9 +359,9 @@ import { eventBus, Events } from './EventBus.js';
 // Enable debug mode during development
 eventBus.enableDebug();
 
-// Listen for mode changes
-eventBus.on(Events.MODE_CHANGED, ({ from, to }) => {
-    console.log(`Switched from ${from} mode to ${to} mode`);
+// Listen for projection changes
+eventBus.on(Events.PROJECTION_CHANGED, ({ type }) => {
+    console.log(`Switched to ${type} projection`);
 });
 
 // Using namespaced emitter

@@ -1216,8 +1216,7 @@ export class WMSOverlayRenderer {
         if (this._disposed) return;
 
         // Determine current regional demand to scope wakeups.
-        const rb = (this._getDrapeGeoBounds && this._getDrapeGeoBounds()) ||
-            this._drapeGeoBounds;
+        const rb = this._getDrapeGeoBounds && this._getDrapeGeoBounds();
         const vp = this._vp;
         let rc;
         if (rb) {
@@ -1259,8 +1258,7 @@ export class WMSOverlayRenderer {
             this._recoveryTarget = null;
             if (this._disposed) return;
             // Re-derive regional demand at fire time (view may have moved).
-            const rb2 = (this._getDrapeGeoBounds && this._getDrapeGeoBounds()) ||
-                this._drapeGeoBounds;
+            const rb2 = this._getDrapeGeoBounds && this._getDrapeGeoBounds();
             const vp2 = this._vp;
             let rc2;
             if (rb2) {
@@ -1325,17 +1323,15 @@ export class WMSOverlayRenderer {
         if (tiles.length === 0) return;
 
         // Composite bounds: read LIVE from the DEM's current state
-        // (not the cached _drapeGeoBounds which may be stale by 350ms
-        // after a zoom — the DEM re-renders at 150ms but the WMS
+        // (the DEM re-renders at 150ms after a zoom but the WMS
         // settles at 500ms). The getter uses _renderedZoom so the
         // overlay matches the DEM's actually-displayed coverage.
-        const compositeBounds = (this._getDrapeGeoBounds && this._getDrapeGeoBounds()) ||
-            this._drapeGeoBounds || {
-                west: vp.lonMin,
-                east: vp.lonMax,
-                south: vp.latMin,
-                north: vp.latMax,
-            };
+        const compositeBounds = (this._getDrapeGeoBounds && this._getDrapeGeoBounds()) || {
+            west: vp.lonMin,
+            east: vp.lonMax,
+            south: vp.latMin,
+            north: vp.latMax,
+        };
 
         // STEP 1 — IMMEDIATE COMPOSITE: LOD ancestor tiles fill in at the
         // correct positions (blurry but complete). As new tiles arrive,

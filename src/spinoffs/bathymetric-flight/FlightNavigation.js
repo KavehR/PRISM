@@ -88,10 +88,6 @@ export class FlightNavigation {
         this.maxViewScale     = opts.maxViewScale     ?? 120;
         this.maxDt            = opts.maxDt            ?? 0.1;
 
-        // Polar latitude limit — GEBCO covers ±90°.  centerOnLatLon
-        // clamps row indices at the dataset boundary (no wrap).
-        this.latLimit = 90;
-
         this.paused  = false;
         this._frozen = false;
 

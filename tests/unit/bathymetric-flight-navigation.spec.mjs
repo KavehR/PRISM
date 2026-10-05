@@ -77,7 +77,6 @@ async function readState(page) {
             geoLon: nav.geoLon,
             heading: nav.heading,
             viewScale: nav.viewScale,
-            latLimit: nav.latLimit,
             yawInput: nav._yawInput,
         };
     });

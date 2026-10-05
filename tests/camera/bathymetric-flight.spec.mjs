@@ -343,15 +343,12 @@ test.describe('Bathymetric Flight', () => {
                 footprintLon: result?.footprintLon,
                 footprintLat: result?.footprintLat,
                 viewScale: nav.viewScale,
-                navLatLimit: nav.latLimit,
             };
         });
 
         expect(info.hasResult).toBe(true);
         expect(info.effectiveZoom).toBeGreaterThanOrEqual(0);
         expect(info.effectiveZoom).toBeLessThanOrEqual(9);
-        // Navigation latLimit is the actual dataset boundary (±90)
-        expect(info.navLatLimit).toBe(90);
         // Footprint should be finite and reasonable
         expect(info.footprintLon).toBeGreaterThan(0);
         expect(info.footprintLon).toBeLessThan(360);

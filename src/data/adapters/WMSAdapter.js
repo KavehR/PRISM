@@ -211,7 +211,7 @@ export class WMSAdapter extends ProtocolAdapter {
      * we key on the stash.
      */
     getExtents(metadata) {
-        const layer = metadata?.wmsLayer || this._lastSelectedLayer || null;
+        const layer = metadata?.wmsLayer || null;
         if (!layer?.bbox) return {};
         const out = {
             lat: { min: layer.bbox.south, max: layer.bbox.north },

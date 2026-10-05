@@ -96,9 +96,6 @@ export class SpinoffGenerator {
     // ========================================================================
     _bodyOpen(config) {
         const hasTracking = this._has(config, DataSpec.TRACKING_DATA);
-        const hasDEM = this._has(config, DataSpec.DEM_TILED);
-        const hasVolume = this._has(config, DataSpec.VOLUMETRIC_3D);
-        const needsGradient = hasDEM || hasVolume;
         const title = this._escape(config.about?.title || 'PRISM Spin-off');
         const credits = config.about?.credits || '';
         const loadingMsg = config.about?.title || 'Spin-off';
@@ -312,7 +309,6 @@ export class SpinoffGenerator {
         const ce = clip.east ?? 180;
         const cs = clip.south ?? -90;
         const cn = clip.north ?? 90;
-        const gradientStops = config.gradientStops || config.volumeGradient || 'null';
 
         return `    <script type="module">
         import { setLogLevel, LogLevel } from '${P}utils/Logger.js';

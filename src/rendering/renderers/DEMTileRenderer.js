@@ -6,7 +6,6 @@
  * - LRU cache for tile management
  * - Vertex displacement from elevation data
  * - Gradient colormap rendering
- * - Curtain comparison support
  */
 
 import * as THREE from 'three';
@@ -104,9 +103,6 @@ export class DEMTileRenderer extends BaseRenderer {
             topography: true,
             bathymetry: true,
             opacity: 1.0,
-            clipValue: 0.5,
-            clipSide: 0,
-            compareWith: null,
             // Shading / lighting — 0=unlit 1=lambert 2=phong 3=blinn-phong 4=anisotropic
             shadingModel: 0, // default: unlit
             ambient: 0.25,
@@ -1472,8 +1468,6 @@ export class DEMTileRenderer extends BaseRenderer {
                 rescaleYSurface: { value: this.settings.rescaleY },
                 rescaleYDepth: { value: this.settings.rescaleY },
                 opacity: { value: this.settings.opacity },
-                clipThreshold: { value: 0.5 },
-                clipSide: { value: 0 },
                 debugLandWater: { value: 0 }, // 1 = show land in red, water in blue
                 // Viewport clipping bounds (in world coordinates)
                 viewportClipEnabled: { value: 0 }, // 0 = disabled, 1 = enabled
@@ -1575,8 +1569,6 @@ export class DEMTileRenderer extends BaseRenderer {
                 rescaleYSurface: { value: this.settings.rescaleY },
                 rescaleYDepth: { value: this.settings.rescaleY },
                 opacity: { value: this.settings.opacity },
-                clipThreshold: { value: 0.5 },
-                clipSide: { value: 0 },
                 debugLandWater: { value: 0 },
                 viewportClipEnabled: { value: 0 },
                 viewportClipMin: { value: new THREE.Vector2(-1, -1) },
@@ -2222,7 +2214,6 @@ export class DEMTileRenderer extends BaseRenderer {
             varying float vRawElevation;
             varying float vElevGrad;
             varying vec3 vNormal;
-            varying vec3 vPosition;
             varying vec3 vWorldPosition;
             varying vec3 vViewPosition;
             varying float vAO;
@@ -2247,7 +2238,6 @@ export class DEMTileRenderer extends BaseRenderer {
 
                 vec3 displacedPosition = position;
                 displacedPosition.z = displacement;
-                vPosition = displacedPosition;
 
                 vec4 worldPos = modelMatrix * vec4(displacedPosition, 1.0);
                 vWorldPosition = worldPos.xyz;
@@ -2292,8 +2282,6 @@ export class DEMTileRenderer extends BaseRenderer {
             uniform float planeSize;
             uniform sampler2D rampTexture;
             uniform float opacity;
-            uniform float clipThreshold;
-            uniform float clipSide;
             uniform float debugLandWater;
             uniform float viewportClipEnabled;
             uniform vec2 viewportClipMin;
@@ -2348,7 +2336,6 @@ export class DEMTileRenderer extends BaseRenderer {
             varying float vRawElevation;
             varying float vElevGrad;
             varying vec3 vNormal;
-            varying vec3 vPosition;
             varying vec3 vWorldPosition;
             varying vec3 vViewPosition;
             varying float vAO;
@@ -2375,9 +2362,6 @@ export class DEMTileRenderer extends BaseRenderer {
                     float cdz = vWorldPosition.z - circularClipCenter.y;
                     if (cdx * cdx + cdz * cdz > circularClipRadius * circularClipRadius) discard;
                 }
-
-                if (clipSide < 0.0 && vPosition.x > clipThreshold * 1024.0 - 512.0) discard;
-                if (clipSide > 0.0 && vPosition.x < clipThreshold * 1024.0 - 512.0) discard;
 
                 // Elevation: per-vertex (interpolated) or per-fragment (texture lookup)
                 float fragElev = vElevation;
@@ -2585,7 +2569,6 @@ export class DEMTileRenderer extends BaseRenderer {
             out float vRawElevation;
             out float vElevGrad;
             out vec3 vNormal;
-            out vec3 vPosition;
             out vec3 vWorldPosition;
             out vec3 vViewPosition;
             out float vAO;
@@ -2698,7 +2681,6 @@ export class DEMTileRenderer extends BaseRenderer {
 
                 vec3 displacedPosition = position;
                 displacedPosition.z = displacement;
-                vPosition = displacedPosition;
 
                 vec4 worldPos = modelMatrix * vec4(displacedPosition, 1.0);
                 vWorldPosition = worldPos.xyz;
@@ -2745,8 +2727,6 @@ export class DEMTileRenderer extends BaseRenderer {
             uniform float planeSize;
             uniform sampler2D rampTexture;
             uniform float opacity;
-            uniform float clipThreshold;
-            uniform float clipSide;
             uniform float debugLandWater;
             uniform float viewportClipEnabled;
             uniform vec2 viewportClipMin;
@@ -2827,7 +2807,6 @@ export class DEMTileRenderer extends BaseRenderer {
             in float vRawElevation;
             in float vElevGrad;
             in vec3 vNormal;
-            in vec3 vPosition;
             in vec3 vWorldPosition;
             in vec3 vViewPosition;
             in float vAO;
@@ -2921,9 +2900,6 @@ export class DEMTileRenderer extends BaseRenderer {
                     float cdz = vWorldPosition.z - circularClipCenter.y;
                     if (cdx * cdx + cdz * cdz > circularClipRadius * circularClipRadius) discard;
                 }
-
-                if (clipSide < 0.0 && vPosition.x > clipThreshold * 1024.0 - 512.0) discard;
-                if (clipSide > 0.0 && vPosition.x < clipThreshold * 1024.0 - 512.0) discard;
 
                 // Elevation: per-vertex (interpolated) or per-fragment (atlas lookup)
                 float fragElev = vElevation;
@@ -3130,8 +3106,6 @@ export class DEMTileRenderer extends BaseRenderer {
         uniforms.normMax.value = this.settings.normMax || 0;
         uniforms.rescaleY.value = this.settings.rescaleY;
         uniforms.opacity.value = this.settings.opacity;
-        uniforms.clipThreshold.value = this.settings.clipValue;
-        uniforms.clipSide.value = this.settings.clipSide;
 
         // Sync shared uniforms to spherical material
         if (this.sphereMaterial) {
@@ -5392,16 +5366,6 @@ export class DEMTileRenderer extends BaseRenderer {
         }
 
         this._updateMaterialUniforms();
-    }
-
-    /**
-     * Update clipping for curtain comparison
-     */
-    updateClipping() {
-        if (!this.planeMaterial) return;
-
-        this.planeMaterial.uniforms.clipThreshold.value = this.settings.clipValue;
-        this.planeMaterial.uniforms.clipSide.value = this.settings.clipSide;
     }
 
     /**
