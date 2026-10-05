@@ -24,6 +24,29 @@ const log = createLogger('S111Renderer');
 // ── Organization lookup for IHO country codes ──
 const _S111_ORG_MAP = { FR: 'SHOM', GB: 'UKHO', US: 'NOAA', DE: 'BSH', NO: 'NHS', JP: 'JHOD' };
 
+/**
+ * Valid cells of one step from a layer's 2-D speed/direction frames (the
+ * surface slice for 3-D streams). Same validity rule as the arrows: no-data
+ * sentinel and the 0.1 mm/s floor for below-seabed zeros.
+ */
+function _surfaceCells(meta, speed, direction, step) {
+    const { nLon, nLat } = meta.grid;
+    const { west, east, south, north } = meta.bounds;
+    const offset = step * nLon * nLat;
+    const cells = [];
+    for (let r = 0; r < nLat; r++) {
+        const lat = south + (r / Math.max(nLat - 1, 1)) * (north - south);
+        for (let c = 0; c < nLon; c++) {
+            const i = offset + r * nLon + c;
+            const spd = speed[i];
+            if (!(spd > meta.noDataValue + 1) || spd < 1e-4) continue;
+            const lon = west + (c / Math.max(nLon - 1, 1)) * (east - west);
+            cells.push({ lat, lon, speed: spd, direction: direction[i] });
+        }
+    }
+    return cells;
+}
+
 export class S111Renderer {
     constructor(app) {
         this._app = app;
@@ -386,14 +409,39 @@ export class S111Renderer {
     }
 
     /**
-     * Rendering → Opacity for the given layers (all when omitted): arrows,
+     * Layers of one S-111 dataset, routed like the visibility handler
+     * (DatasetEventRouter._onVisibilityChanged): hierarchy, else flat
+     * layerIndices, else every layer for the legacy single dataset.
+     * @param {Object} dataset
+     * @returns {Object[]}
+     */
+    layersForDataset(dataset) {
+        const md = dataset?.s111Metadata;
+        const hier = md?.hierarchy;
+        let indices;
+        if (hier && Object.keys(hier).length > 0) {
+            indices = [];
+            for (const tk in hier) {
+                for (const pk in hier[tk].periods) {
+                    for (const li of hier[tk].periods[pk].layers) indices.push(li.layerIndex);
+                }
+            }
+        } else if (md?.layerIndices) {
+            indices = md.layerIndices;
+        } else {
+            return dataset && dataset.id === this._app.s111DatasetId ? [...this._layers] : [];
+        }
+        return this._layers.filter((l) => indices.includes(l.layerIndex));
+    }
+
+    /**
+     * Rendering → Opacity for the given layers (default: all): arrows,
      * particles and smoke.
      * @param {number} value 0..1
-     * @param {number[]|null} [layerIndices]
+     * @param {Object[]} [layers]
      */
-    setOpacity(value, layerIndices = null) {
-        for (const layer of this._layers) {
-            if (layerIndices && !layerIndices.includes(layer.layerIndex)) continue;
+    setOpacity(value, layers = this._layers) {
+        for (const layer of layers) {
             layer.opacity = value;
             const u = layer.mesh?.material?.uniforms?.uOpacity;
             if (u) u.value = value;
@@ -971,6 +1019,10 @@ export class S111Renderer {
             _speed3DArray: extras3D?.speed3D || null,
             _direction3DArray: extras3D?.direction3D || null,
             _depthAxis: extras3D?.depthAxis || null,
+            // Raw Data rows: valid cells of the current step (surface slice)
+            getCells() {
+                return _surfaceCells(meta, speed, direction, currentStep);
+            },
             // Tooltip data accessors
             vPerArrow,
             getArrowData(vertexIndex) {
@@ -1067,6 +1119,9 @@ export class S111Renderer {
             vPerArrow: 0,
             getArrowData() {
                 return null;
+            },
+            getCells() {
+                return _surfaceCells(meta, speed, direction, currentStep);
             },
         };
         self._layers.push(layerObj);

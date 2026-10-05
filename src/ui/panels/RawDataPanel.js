@@ -270,11 +270,9 @@ function _extractTrackingData(APP) {
     return { columns, rows, threshold: null };
 }
 
-function _extractS111Data(APP) {
-    // S-111 arrow data from renderer
-    const renderer = APP.s111Renderer;
-    if (!renderer?._gridData) return null;
-    const grid = renderer._gridData;
+function _extractS111Data(APP, dataset) {
+    // Visible layers of this dataset, current step, surface slice for 3-D
+    const layers = APP.s111Renderer?.layersForDataset(dataset).filter((l) => l._userVisible) || [];
 
     const columns = [
         { key: 'id', label: 'ID' },
@@ -286,15 +284,18 @@ function _extractS111Data(APP) {
 
     const rows = [];
     let id = 0;
-    for (const cell of grid) {
-        rows.push({
-            id: id++,
-            lat: +cell.lat.toFixed(4),
-            lon: +cell.lon.toFixed(4),
-            speed: +(cell.speed || 0).toFixed(3),
-            direction: +(cell.direction || 0).toFixed(1),
-        });
+    for (const layer of layers) {
+        for (const cell of layer.getCells()) {
+            rows.push({
+                id: id++,
+                lat: +cell.lat.toFixed(4),
+                lon: +cell.lon.toFixed(4),
+                speed: +cell.speed.toFixed(3),
+                direction: +(cell.direction || 0).toFixed(1),
+            });
+        }
     }
+    if (!rows.length) return null;
     return { columns, rows, threshold: null };
 }
 
@@ -360,7 +361,7 @@ function extractDataForDataset(APP) {
         case DataSpec.DEM_TILED:       return _extractDEMData(APP);
         case DataSpec.GEO_TECTONIC:    return _extractGeoTectonicData(APP);
         case DataSpec.TRACKING_DATA:   return _extractTrackingData(APP);
-        case DataSpec.S111_CURRENT:    return _extractS111Data(APP);
+        case DataSpec.S111_CURRENT:    return _extractS111Data(APP, ds);
         case DataSpec.METAGENOME:      return _extractMetaCubeData(APP);
         default: return null;
     }
