@@ -1,5 +1,6 @@
 import { typeRegistry } from './TypeRegistry.js';
 import { PLANAR_SPHERICAL, elevationEntries, opacityControl } from './common.js';
+import { createTrackingBridge } from '../ui/bridges/ControlBridges.js';
 
 const RENDER_MODES = [
     { value: 'lines', label: 'Trajectory Lines' },
@@ -16,6 +17,7 @@ typeRegistry.register({
     projections: PLANAR_SPHERICAL,
     supportsTimeline: true,
     controls: tracksControls,
+    bridge: createTrackingBridge,
 });
 
 function tracksControls(ds) {

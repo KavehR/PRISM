@@ -1,5 +1,6 @@
 import { typeRegistry } from './TypeRegistry.js';
 import { PLANAR_SPHERICAL, elevationEntries, opacityControl, colorRampControl } from './common.js';
+import { createVolumeBridge } from '../ui/bridges/ControlBridges.js';
 
 const RENDER_MODES = [
     { value: 'iso', label: 'ISO Surface' },
@@ -21,6 +22,12 @@ typeRegistry.register({
     // Streamed volumes with more than one time frame (RemoteDataPanel._finalizeStream).
     supportsTimeline: (ds) => !!ds._streamedTimeRange,
     controls: volumeControls,
+    bridge: createVolumeBridge,
+    // The gradient editor shows this volume's own ramp.
+    loadGradient(app, ds) {
+        if (typeof app.switchVolumeGradient === 'function') app.switchVolumeGradient(ds);
+        return true;
+    },
 });
 
 function volumeControls(ds) {

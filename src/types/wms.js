@@ -1,5 +1,6 @@
 import { typeRegistry } from './TypeRegistry.js';
 import { PLANAR_SPHERICAL, elevationEntries, opacityControl } from './common.js';
+import { createWmsBridge } from '../ui/bridges/ControlBridges.js';
 
 /** OGC WMS raster overlay (server-rendered map tiles). */
 typeRegistry.register({
@@ -11,6 +12,9 @@ typeRegistry.register({
     // Layers advertising a time dimension.
     supportsTimeline: (ds) => !!ds.wmsMetadata?.dimensions?.time?.values?.length,
     controls: wmsControls,
+    bridge: createWmsBridge,
+    // Data Resolution also sets the WMS tile zoom.
+    globalControls: ['Data Resolution'],
 });
 
 function wmsControls(ds) {

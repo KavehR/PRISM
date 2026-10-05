@@ -3,6 +3,7 @@
  */
 import { typeRegistry } from '../../types/TypeRegistry.js';
 import { PLANAR, elevationEntries } from '../../types/common.js';
+import { createTSBridge, createTSGroupBridge } from '../../ui/bridges/ControlBridges.js';
 
 const INTERPOLATION = [
     { value: 'nearest', label: 'Nearest' },
@@ -49,4 +50,6 @@ typeRegistry.register({
             default: 100,
         },
     ],
+    bridge: createTSBridge,
+    groupBridge: createTSGroupBridge,
 });

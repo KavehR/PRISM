@@ -1,5 +1,6 @@
 import { typeRegistry } from './TypeRegistry.js';
 import { PLANAR_SPHERICAL, elevationEntries, opacityControl, colorRampControl } from './common.js';
+import { createDEMBridge } from '../ui/bridges/ControlBridges.js';
 
 const RENDER_MODES = [
     { value: 'surface', label: 'Surface' },
@@ -17,6 +18,21 @@ typeRegistry.register({
     projections: PLANAR_SPHERICAL,
     supportsClipping: true,
     controls: demControls,
+    bridge: createDEMBridge,
+    globalControls: ['Data Resolution', 'Planar Detail', 'Sphere Detail', 'GPU Atlas'],
+    // GEBCO and VGG renderer slots each carry their own ramp.
+    loadGradient(app, ds) {
+        const pm = app.projectManager;
+        const dem =
+            ds.id === pm?.gebcoDatasetId
+                ? app.demRendererGEBCO
+                : ds.id === pm?.vggDatasetId
+                  ? app.demRendererVGG
+                  : null;
+        if (!dem) return false;
+        if (typeof app.loadGradientForDEM === 'function') app.loadGradientForDEM(dem);
+        return true;
+    },
 });
 
 function demControls() {

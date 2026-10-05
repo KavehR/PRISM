@@ -7,7 +7,7 @@
  * @license MIT
  */
 
-import { DataSpec } from '../../project/Dataset.js';
+import { typeRegistry } from '../../types/TypeRegistry.js';
 import { createLogger } from '../../utils/Logger.js';
 
 const log = createLogger('ControlBridges');
@@ -548,6 +548,21 @@ export function createTSBridge(app, datasetId) {
 }
 
 /**
+ * Fan-out bridge for a group of TS stations: the station registry is
+ * iterated directly via APP.applyTSValueAll.
+ */
+export function createTSGroupBridge(app, childDatasets) {
+    const childIds = childDatasets.map((d) => d.id);
+    return {
+        applyValue(controlId, value) {
+            if (typeof app.applyTSValueAll === 'function') {
+                app.applyTSValueAll(childIds, controlId, value);
+            }
+        },
+    };
+}
+
+/**
  * Create a bridge for METAGENOME datasets (Metacube MetaDAG pathway view).
  * Reads/writes APP.mcSettings (settingsGUIParameters) and calls APP.mcUpdateRender.
  */
@@ -759,31 +774,17 @@ export function createMergedBridge(app, childDatasets) {
     const isHomogeneous = childDatasets.every((d) => d.dataSpec === firstSpec);
 
     if (isHomogeneous) {
-        // All children share the same DataSpec — simple fan-out
-        switch (firstSpec) {
-            case DataSpec.TS_WATER_COLUMN: {
-                // TS stations need direct registry iteration via APP.applyTSValueAll
-                const childIds = childDatasets.map((d) => d.id);
-                return {
-                    applyValue(controlId, value) {
-                        if (typeof app.applyTSValueAll === 'function') {
-                            app.applyTSValueAll(childIds, controlId, value);
-                        }
-                    },
-                };
-            }
-            default: {
-                // Generic fan-out: create per-child bridges, call each
-                const bridges = childDatasets.map((d) => createBridgeForDataset(app, d));
-                return {
-                    applyValue(controlId, value) {
-                        for (const bridge of bridges) {
-                            bridge.applyValue(controlId, value);
-                        }
-                    },
-                };
-            }
-        }
+        // All children share the same type — its own group bridge, else simple fan-out
+        const groupBridge = typeRegistry.get(firstSpec)?.groupBridge;
+        if (groupBridge) return groupBridge(app, childDatasets);
+        const bridges = childDatasets.map((d) => createBridgeForDataset(app, d));
+        return {
+            applyValue(controlId, value) {
+                for (const bridge of bridges) {
+                    bridge.applyValue(controlId, value);
+                }
+            },
+        };
     }
 
     // Heterogeneous group: per-control routing
@@ -855,55 +856,33 @@ function _wrapWithElevation(app, inner) {
 }
 
 export function createBridgeForDataset(app, dataset) {
-    let inner;
-    switch (dataset.dataSpec) {
-        case DataSpec.VOLUMETRIC_3D:
-            inner = createVolumeBridge(app, dataset.id);
-            break;
-        case DataSpec.DEM_TILED:
-            inner = createDEMBridge(app, dataset.id);
-            break;
-        case DataSpec.TRACKING_DATA:
-            inner = createTrackingBridge(app, dataset.id);
-            break;
-        case DataSpec.COASTLINES:
-            inner = createCoastlineBridge(app, dataset.id);
-            break;
-        case DataSpec.S111_CURRENT:
-            inner = createS111Bridge(app, dataset.id);
-            break;
-        case DataSpec.S102_BATHYMETRY:
-        case DataSpec.S104_WATER_LEVEL:
-            inner = createIHOSurfaceBridge(app, dataset.id);
-            break;
-        case DataSpec.TS_WATER_COLUMN:
-            inner = createTSBridge(app, dataset.id);
-            break;
-        case DataSpec.WMS_OVERLAY:
-            inner = createWmsBridge(app, dataset.id);
-            break;
-        case DataSpec.WFS_VECTOR:
-            inner = createWfsBridge(app, dataset.id);
-            break;
-        case DataSpec.WCS_COVERAGE:
-            inner = createWcsBridge(app, dataset.id);
-            break;
-        case DataSpec.SOS_STATIONS:
-            inner = createSosBridge(app, dataset.id);
-            break;
-        case DataSpec.GEO_TECTONIC:
-            inner = createGeoTectonicBridge(app, dataset.id);
-            break;
-        case DataSpec.KEGG_NETWORK:
-            inner = createKEGGBridge(app, dataset.id);
-            break;
-        case DataSpec.METAGENOME:
-            inner = createMetaDAGBridge(app, dataset.id);
-            break;
-        default:
-            inner = { applyValue() {} };
-    }
+    const create = typeRegistry.get(dataset.dataSpec)?.bridge;
+    const inner = create ? create(app, dataset.id) : { applyValue() {} };
     return _wrapWithElevation(app, inner);
+}
+
+/** Global control rows a type can show (registration `globalControls`). */
+const TYPE_GLOBAL_ROWS = ['Data Resolution', 'Planar Detail', 'Sphere Detail', 'GPU Atlas'];
+
+/**
+ * Show the global rows the dataset's type declares and hide the others.
+ * Planar Detail shows only in planar, Sphere Detail only in spherical.
+ * @param {Object} app - APP global object
+ * @param {Object|null} dataset - Active dataset (none: rows hidden)
+ * @param {string[]} [names] - Rows to update (default: all)
+ */
+export function syncTypeGlobalRows(app, dataset, names = TYPE_GLOBAL_ROWS) {
+    const cp = app.controlPanel;
+    if (!cp) return;
+    const declared = typeRegistry.get(dataset?.dataSpec)?.globalControls || [];
+    const planar = (app.currentProjection || 'planar') === 'planar';
+    for (const name of names) {
+        let vis = declared.includes(name);
+        if (name === 'Planar Detail') vis = vis && planar;
+        if (name === 'Sphere Detail') vis = vis && !planar;
+        const row = cp.controls.get(name)?.element?.closest('.prism-control-row');
+        if (row) row.style.display = vis ? '' : 'none';
+    }
 }
 
 /**
@@ -922,23 +901,7 @@ export function syncGlobalControls(app, dataset) {
         aptitudes.projections.map((p) => p.label)
     );
 
-    // Show DEM-specific global controls only for a DEM (Data Resolution also
-    // sets WMS overlay tile zoom). Planar Detail only in planar, Sphere Detail
-    // only in spherical.
-    const isDEM = dataset.dataSpec === DataSpec.DEM_TILED;
-    const isWMS = dataset.dataSpec === DataSpec.WMS_OVERLAY;
-    const _showControl = (name, vis) => {
-        const c = app.controlPanel.controls.get(name);
-        if (c?.element) {
-            const row = c.element.closest('.prism-control-row');
-            if (row) row.style.display = vis ? '' : 'none';
-        }
-    };
-    const planar = (app.currentProjection || 'planar') === 'planar';
-    _showControl('Data Resolution', isDEM || isWMS);
-    _showControl('Planar Detail', isDEM && planar);
-    _showControl('Sphere Detail', isDEM && !planar);
-    _showControl('GPU Atlas', isDEM);
+    syncTypeGlobalRows(app, dataset);
 
     // Reset per-axis resolution override on dataset switch so each
     // dataset starts at native resolution (sliders show schema default).
@@ -988,32 +951,10 @@ export function syncGlobalControls(app, dataset) {
         app.controlPanel.setValue('Exaggeration (depth)', depthExag);
     }
 
-    // Switch gradient editor between DEM, IHO surfaces, and volume.
-    // Gradient-capable datasets always show the editor docked to bottom;
-    // non-gradient datasets hide it.
-    const pm = app.projectManager;
-    let hasGradient = false;
-    if (dataset.id === pm?.gebcoDatasetId && app.demRendererGEBCO) {
-        if (typeof app.loadGradientForDEM === 'function') app.loadGradientForDEM(app.demRendererGEBCO);
-        hasGradient = true;
-    } else if (dataset.id === pm?.vggDatasetId && app.demRendererVGG) {
-        if (typeof app.loadGradientForDEM === 'function') app.loadGradientForDEM(app.demRendererVGG);
-        hasGradient = true;
-    } else if (dataset.id === app.s102DatasetId && app.s102GradientAdapter) {
-        if (typeof app.loadGradientForDEM === 'function') app.loadGradientForDEM(app.s102GradientAdapter);
-        hasGradient = true;
-    } else if (dataset.id === app.s104DatasetId && app.s104GradientAdapter) {
-        if (typeof app.loadGradientForDEM === 'function') app.loadGradientForDEM(app.s104GradientAdapter);
-        hasGradient = true;
-    } else if (dataset.dataSpec === DataSpec.VOLUMETRIC_3D) {
-        if (typeof app.switchVolumeGradient === 'function') app.switchVolumeGradient(dataset);
-        hasGradient = true;
-    } else if (dataset.dataSpec === DataSpec.GEO_TECTONIC && dataset.dataMetadata?.colorQuantified) {
-        if (app.seismicityGradientAdapter && typeof app.loadGradientForDEM === 'function') {
-            app.loadGradientForDEM(app.seismicityGradientAdapter);
-        }
-        hasGradient = true;
-    }
+    // The type loads the dataset's ramp into the gradient editor (registration
+    // `loadGradient`). Gradient-capable datasets always show the editor docked
+    // to bottom; non-gradient datasets hide it.
+    const hasGradient = !!typeRegistry.get(dataset.dataSpec)?.loadGradient?.(app, dataset);
 
     // Auto-show docked to bottom for gradient-capable datasets;
     // hide for non-gradient datasets (Coastlines, Tracking, TS, etc.).

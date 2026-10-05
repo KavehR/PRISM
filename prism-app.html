@@ -311,7 +311,7 @@
             "./src/rendering/renderers/DEMTileRenderer.js":"./src/rendering/renderers/DEMTileRenderer.js?v=74",
             "./src/rendering/TileAtlas.js":                 "./src/rendering/TileAtlas.js?v=1",
             "./src/workers/WorkerPool.js":                  "./src/workers/WorkerPool.js?v=1",
-            "./src/ui/bridges/ControlBridges.js":           "./src/ui/bridges/ControlBridges.js?v=22",
+            "./src/ui/bridges/ControlBridges.js":           "./src/ui/bridges/ControlBridges.js?v=23",
             "./src/data/loaders/TrackingDataLoader.js":     "./src/data/loaders/TrackingDataLoader.js?v=6",
             "./src/data/import/csvColumnDetect.js":         "./src/data/import/csvColumnDetect.js?v=2",
             "./src/ui/components/ColumnBindingDialog.js":    "./src/ui/components/ColumnBindingDialog.js?v=1",
@@ -413,20 +413,20 @@
             "./src/types/TypeRegistry.js":                  "./src/types/TypeRegistry.js?v=1",
             "./src/types/coreTypes.js":                     "./src/types/coreTypes.js?v=1",
             "./src/types/common.js":                        "./src/types/common.js?v=2",
-            "./src/types/volume.js":                        "./src/types/volume.js?v=3",
-            "./src/types/dem.js":                           "./src/types/dem.js?v=3",
-            "./src/types/tracks.js":                        "./src/types/tracks.js?v=3",
-            "./src/types/coastlines.js":                    "./src/types/coastlines.js?v=3",
-            "./src/types/vector-field.js":                  "./src/types/vector-field.js?v=3",
-            "./src/types/vector-features.js":               "./src/types/vector-features.js?v=3",
+            "./src/types/volume.js":                        "./src/types/volume.js?v=4",
+            "./src/types/dem.js":                           "./src/types/dem.js?v=4",
+            "./src/types/tracks.js":                        "./src/types/tracks.js?v=4",
+            "./src/types/coastlines.js":                    "./src/types/coastlines.js?v=4",
+            "./src/types/vector-field.js":                  "./src/types/vector-field.js?v=4",
+            "./src/types/vector-features.js":               "./src/types/vector-features.js?v=4",
             "./src/types/2d-field.js":                      "./src/types/2d-field.js?v=2",
-            "./src/types/wms.js":                           "./src/types/wms.js?v=3",
-            "./src/types/sos.js":                           "./src/types/sos.js?v=3",
-            "./src/types/wfs.js":                           "./src/types/wfs.js?v=3",
-            "./src/types/wcs.js":                           "./src/types/wcs.js?v=3",
-            "./src/types/s102.js":                          "./src/types/s102.js?v=3",
-            "./src/types/s104.js":                          "./src/types/s104.js?v=3",
-            "./src/modules/tropical-signals/index.js":      "./src/modules/tropical-signals/index.js?v=3"
+            "./src/types/wms.js":                           "./src/types/wms.js?v=4",
+            "./src/types/sos.js":                           "./src/types/sos.js?v=4",
+            "./src/types/wfs.js":                           "./src/types/wfs.js?v=4",
+            "./src/types/wcs.js":                           "./src/types/wcs.js?v=4",
+            "./src/types/s102.js":                          "./src/types/s102.js?v=4",
+            "./src/types/s104.js":                          "./src/types/s104.js?v=4",
+            "./src/modules/tropical-signals/index.js":      "./src/modules/tropical-signals/index.js?v=4"
         }
     }
     </script>
@@ -474,7 +474,7 @@
         } from './src/utils/CoordinateTransforms.js';
         import { DockManager } from './src/ui/DockManager.js';
         import { applyDockableBehavior } from './src/ui/mixins/DockablePanelMixin.js';
-        import { createBridgeForDataset, createMergedBridge, mergeGroupSchemas, syncGlobalControls } from './src/ui/bridges/ControlBridges.js';
+        import { createBridgeForDataset, createMergedBridge, mergeGroupSchemas, syncGlobalControls, syncTypeGlobalRows } from './src/ui/bridges/ControlBridges.js';
         import { ViewportManager } from './src/app/ViewportManager.js';
         import { createScene } from './src/app/SceneFactory.js';
         import { PrismOrbitControls } from './src/app/PrismOrbitControls.js';
@@ -4472,7 +4472,7 @@
                 }
 
                 document.getElementById('mode-value').textContent = value;
-                _syncProjectionDetailVisibility(mode);
+                _syncProjectionDetailVisibility();
 
                 // Render-on-demand: projection switch must trigger a redraw
                 APP.requestRender(5);
@@ -4595,27 +4595,13 @@
                 if (APP.demRendererVGG) APP.demRendererVGG.setUseAtlas(enabled);
             });
 
-            // Show only the detail control matching the active projection.
-            // Unless a DEM is active, all DEM detail controls stay hidden
-            // (syncGlobalControls hides them on dataset switch; this function
-            // must not re-show them on projection toggle).
-            function _syncProjectionDetailVisibility(mode) {
-                const cp = APP.controlPanel;
-                if (!cp) return;
-                const activeDs = APP.projectManager?.getActiveDataset?.();
-                const isDEM = activeDs?.dataSpec === DataSpec.DEM_TILED;
-                const show = (name, vis) => {
-                    const c = cp.controls.get(name);
-                    if (c?.element) {
-                        const row = c.element.closest('.prism-control-row');
-                        if (row) row.style.display = vis ? '' : 'none';
-                    }
-                };
-                const planar = mode === 'planar';
-                show('Planar Detail', planar && isDEM);
-                show('Sphere Detail', !planar && isDEM);
+            // Show only the detail control matching APP.currentProjection, and
+            // only when the active type declares it; a group or no dataset
+            // hides both.
+            function _syncProjectionDetailVisibility() {
+                syncTypeGlobalRows(APP, APP.projectManager?.getActiveDataset?.(), ['Planar Detail', 'Sphere Detail']);
             }
-            _syncProjectionDetailVisibility('planar');
+            _syncProjectionDetailVisibility();
 
             // Initialize ControlFactory for schema-driven per-dataset controls
             APP.controlFactory = new ControlFactory(APP.controlPanel);

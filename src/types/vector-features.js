@@ -1,5 +1,6 @@
 import { typeRegistry } from './TypeRegistry.js';
 import { PLANAR_SPHERICAL } from './common.js';
+import { createGeoTectonicBridge } from '../ui/bridges/ControlBridges.js';
 
 /** Vector features: points, lines, polygons (shapefile, GeoPackage, GeoJSON, REST). */
 typeRegistry.register({
@@ -10,6 +11,15 @@ typeRegistry.register({
     // Colour-quantified layers (seismicity) reveal over time.
     supportsTimeline: (ds) => !!ds.dataMetadata?.colorQuantified,
     controls: vectorFeaturesControls,
+    bridge: createGeoTectonicBridge,
+    // Colour-quantified layers show the seismicity ramp.
+    loadGradient(app, ds) {
+        if (!ds.dataMetadata?.colorQuantified) return false;
+        if (app.seismicityGradientAdapter && typeof app.loadGradientForDEM === 'function') {
+            app.loadGradientForDEM(app.seismicityGradientAdapter);
+        }
+        return true;
+    },
 });
 
 function vectorFeaturesControls(ds) {

@@ -301,6 +301,110 @@ test('control schemas come from the registrations', async ({ page }) => {
     expect(r.unknown).toEqual([]);
 });
 
+test('bridges dispatch through the registrations', async ({ page }) => {
+    const r = await page.evaluate(async () => {
+        const { Dataset } = await import('../../src/project/Dataset.js');
+        await import('../../src/modules/tropical-signals/index.js');
+        await import('../../src/modules/metacube/index.js');
+        const { typeRegistry } = await import('../../src/types/TypeRegistry.js');
+        const { createBridgeForDataset, createMergedBridge } = await import('../../src/ui/bridges/ControlBridges.js');
+        const calls = [];
+        typeRegistry.register({
+            id: 'probe-bridge',
+            label: 'Probe',
+            bridge: (app, id) => ({ applyValue: (c, v) => calls.push([id, c, v]) }),
+        });
+        const app = {
+            setSurfaceExaggeration: (v) => calls.push(['surface', v]),
+            applyTSValueAll: (ids, c, v) => calls.push([ids.length, c, v]),
+            coastlineRenderer: { setOpacity: (v) => calls.push(['coast', v]) },
+        };
+        const probe = new Dataset({ id: 'p1', dataSpec: 'probe-bridge' });
+        createBridgeForDataset(app, probe).applyValue('foo', 1);
+        createBridgeForDataset(app, probe).applyValue('exaggeration_surface', 3);
+        createBridgeForDataset(app, new Dataset({ dataSpec: 'No Such Type' })).applyValue('foo', 2);
+        createBridgeForDataset(app, new Dataset({ dataSpec: 'coastlines' })).applyValue('opacity', 0.4);
+        const ts = [new Dataset({ dataSpec: 'ts-water-column' }), new Dataset({ dataSpec: 'ts-water-column' })];
+        createMergedBridge(app, ts).applyValue('ts_opacity', 0.5);
+        return {
+            calls,
+            withoutBridge: typeRegistry
+                .all()
+                .filter((t) => typeof t.bridge !== 'function')
+                .map((t) => t.id),
+        };
+    });
+    expect(r.calls).toEqual([
+        ['p1', 'foo', 1],
+        ['surface', 3],
+        ['coast', 0.4],
+        [2, 'ts_opacity', 0.5],
+    ]);
+    expect(r.withoutBridge).toEqual(['2d-field']);
+});
+
+test('global rows and gradient editor follow the registrations', async ({ page }) => {
+    const r = await page.evaluate(async () => {
+        const { Dataset } = await import('../../src/project/Dataset.js');
+        const { syncGlobalControls } = await import('../../src/ui/bridges/ControlBridges.js');
+        const ROWS = ['Data Resolution', 'Planar Detail', 'Sphere Detail', 'GPU Atlas'];
+        const controls = new Map(
+            ROWS.map((name) => {
+                const row = document.createElement('div');
+                row.className = 'prism-control-row';
+                const element = row.appendChild(document.createElement('select'));
+                return [name, { element }];
+            })
+        );
+        const gradients = [];
+        const app = {
+            controlPanel: { controls, _updateDropdownOptions() {}, getFolder: () => null, setValue() {} },
+            projectManager: { gebcoDatasetId: 'gebco', vggDatasetId: 'vgg' },
+            demRendererGEBCO: 'GEBCO',
+            seismicityGradientAdapter: 'SEISMIC',
+            loadGradientForDEM: (g) => gradients.push(g),
+            switchVolumeGradient: (ds) => gradients.push(`volume:${ds.id}`),
+            gradientManager: { panelElement: document.createElement('div') },
+            currentProjection: 'planar',
+        };
+        const state = (ds) => {
+            gradients.length = 0;
+            syncGlobalControls(app, ds);
+            return {
+                rows: ROWS.filter((n) => controls.get(n).element.parentElement.style.display !== 'none'),
+                gradients: [...gradients],
+                editor: app.gradientManager.panelElement.style.display,
+            };
+        };
+        const out = {
+            dem: state(new Dataset({ id: 'gebco', dataSpec: 'dem' })),
+            wms: state(new Dataset({ dataSpec: 'wms' })),
+            volume: state(new Dataset({ id: 'v1', dataSpec: 'volume' })),
+            quakes: state(new Dataset({ dataSpec: 'vector-features', dataMetadata: { colorQuantified: true } })),
+            coast: state(new Dataset({ dataSpec: 'coastlines' })),
+        };
+        app.currentProjection = 'spherical';
+        out.demSphere = state(new Dataset({ id: 'gebco', dataSpec: 'dem' }));
+        out.otherDem = state(new Dataset({ id: 'dem-3', dataSpec: 'dem' }));
+        return out;
+    });
+    expect(r.dem).toEqual({
+        rows: ['Data Resolution', 'Planar Detail', 'GPU Atlas'],
+        gradients: ['GEBCO'],
+        editor: 'flex',
+    });
+    expect(r.wms).toEqual({ rows: ['Data Resolution'], gradients: [], editor: 'none' });
+    expect(r.volume).toEqual({ rows: [], gradients: ['volume:v1'], editor: 'flex' });
+    expect(r.quakes).toEqual({ rows: [], gradients: ['SEISMIC'], editor: 'flex' });
+    expect(r.coast).toEqual({ rows: [], gradients: [], editor: 'none' });
+    expect(r.demSphere.rows).toEqual(['Data Resolution', 'Sphere Detail', 'GPU Atlas']);
+    expect(r.otherDem).toEqual({
+        rows: ['Data Resolution', 'Sphere Detail', 'GPU Atlas'],
+        gradients: [],
+        editor: 'none',
+    });
+});
+
 test('Data Info shows the type label', async ({ page }) => {
     const text = await page.evaluate(async () => {
         const { Dataset } = await import('../../src/project/Dataset.js');

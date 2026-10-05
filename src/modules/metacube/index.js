@@ -3,11 +3,13 @@
  * by MGS.2a.html only.
  */
 import { typeRegistry } from '../../types/TypeRegistry.js';
+import { createKEGGBridge, createMetaDAGBridge } from '../../ui/bridges/ControlBridges.js';
 
 typeRegistry.register({
     id: 'kegg-network',
     label: 'KEGG Network',
     aliases: ['KEGG Network'],
+    bridge: createKEGGBridge,
     controls: () => [
         {
             id: 'compound_opacity',
@@ -76,6 +78,7 @@ typeRegistry.register({
     id: 'metagenome',
     label: 'Metagenome',
     aliases: ['Metagenome'],
+    bridge: createMetaDAGBridge,
     controls: () => [
         {
             id: 'reactions_opacity',
