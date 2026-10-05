@@ -32,7 +32,6 @@ const log = createLogger('SpinoffPanel');
 const DATASET_ICONS = {
     [DataSpec.VOLUMETRIC_3D]: { char: '\u25A6', color: '#81d4fa', label: 'Volumetric' },
     [DataSpec.DEM_TILED]: { char: '\u2630', color: '#00d4ff', label: 'DEM Tiled' },
-    [DataSpec.DEM_3D]: { char: '\u25B2', color: '#a5d6a7', label: 'DEM' },
     [DataSpec.TRACKING_DATA]: { char: '\u2708', color: '#ff9f43', label: 'Tracking' },
     [DataSpec.COASTLINES]: { char: '\u2307', color: '#ffcc80', label: 'Coastlines' },
     [DataSpec.OVERLAY_2D]: { char: '\u25A1', color: '#ce93d8', label: 'Overlay' },

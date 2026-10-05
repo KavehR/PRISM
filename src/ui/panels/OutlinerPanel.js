@@ -319,11 +319,6 @@ export class OutlinerPanel {
                 color: #81d4fa;
             }
 
-            #outliner-tree .dataspec-dem::before {
-                content: '\\25B2';
-                color: #a5d6a7;
-            }
-
             #outliner-tree .dataspec-dem-tiled::before {
                 content: '\\2630';
                 color: #00d4ff;
@@ -688,8 +683,6 @@ export class OutlinerPanel {
                     return 'dataspec-individual';
                 } else if (node.data.dataSpec === DataSpec.VOLUMETRIC_3D) {
                     return 'dataspec-volumetric';
-                } else if (node.data.dataSpec === DataSpec.DEM_3D) {
-                    return 'dataspec-dem';
                 } else if (node.data.dataSpec === DataSpec.DEM_TILED) {
                     return 'dataspec-dem-tiled';
                 } else if (node.data.dataSpec === DataSpec.TRACKING_DATA) {
@@ -1034,9 +1027,6 @@ export class OutlinerPanel {
                 if (dataset.dataSpec === DataSpec.VOLUMETRIC_3D) {
                     iconColor = '#81d4fa';
                     iconChar = '\u25A6';
-                } else if (dataset.dataSpec === DataSpec.DEM_3D) {
-                    iconColor = '#a5d6a7';
-                    iconChar = '\u25B2';
                 } else if (dataset.dataSpec === DataSpec.DEM_TILED) {
                     iconColor = '#00d4ff';
                     iconChar = '\u2630'; // Trigram for heaven (grid pattern)
@@ -1156,7 +1146,6 @@ export class OutlinerPanel {
         const typePriority = {
             [DataSpec.COASTLINES]: 0,
             [DataSpec.DEM_TILED]: 1,
-            [DataSpec.DEM_3D]: 1,
             [DataSpec.TRACKING_DATA]: 2,
             [DataSpec.S111_CURRENT]: 2.5,
             [DataSpec.VOLUMETRIC_3D]: 3,

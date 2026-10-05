@@ -16,7 +16,6 @@ const log = createLogger('Dataset');
  */
 export const DataSpec = {
     VOLUMETRIC_3D: '3D Volumetric', // ISO-Surface and MIP rendering
-    DEM_3D: '3D DEM', // Surface/terrain visualization (legacy)
     DEM_TILED: 'Tiled DEM', // Tiled DEM with streaming
     TRACKING_DATA: 'Tracking Data', // GPS/tracking trajectory data
     COASTLINES: 'Coastlines', // 2D overlay coastline data
@@ -324,15 +323,6 @@ export class Dataset {
                     // time frames (set by RemoteDataPanel._finalizeStream).
                     // Drives _syncTimelineForDataset's panel-show/hide gate.
                     supportsTimeline: !!this._streamedTimeRange,
-                };
-            case DataSpec.DEM_3D:
-                return {
-                    renderModes: [{ value: 'surface', label: 'Surface' }],
-                    projections: [{ value: 'planar', label: 'Planar' }],
-                    supportsClipping: false,
-                    supportsLasso: false,
-                    supportsTrilinear: false,
-                    supportsLighting: true,
                 };
             case DataSpec.DEM_TILED:
                 return {
