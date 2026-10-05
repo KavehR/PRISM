@@ -6,6 +6,10 @@
  */
 import { test, expect } from '../fixtures/prism-app.fixture.mjs';
 
+// The full autoload (and the splash the hover test waits for) can take
+// over a minute under parallel workers.
+test.describe.configure({ timeout: 180000 });
+
 async function activateUUP07(page) {
     await page.evaluate(() => projectManager.setActiveDataset(projectManager.volumeDatasetId));
     await page.waitForFunction(() => APP.volumeRenderer?._activeDatasetId === projectManager.volumeDatasetId);
@@ -36,7 +40,7 @@ test('Sting label depth follows the volume levels (planar and spherical)', async
 });
 
 test('hover status bar and voxel tooltip show the hovered layer depth', async ({ prismPage: page }) => {
-    await page.waitForFunction(() => !document.querySelector('.prism-splash'), null, { timeout: 60000 });
+    await page.waitForFunction(() => !document.querySelector('.prism-splash'), null, { timeout: 120000 });
     await activateUUP07(page);
     // Side view at mid-depth: look along -x at the volume's +x face centre,
     // so the hover enters the volume around w = 0.5.
