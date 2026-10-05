@@ -1,6 +1,7 @@
 import { typeRegistry } from './TypeRegistry.js';
 import { PLANAR_SPHERICAL, elevationEntries, opacityControl, colorRampControl } from './common.js';
 import { createVolumeBridge } from '../ui/bridges/ControlBridges.js';
+import { formatDepthRange } from '../utils/altitude.js';
 
 const RENDER_MODES = [
     { value: 'iso', label: 'ISO Surface' },
@@ -27,6 +28,20 @@ typeRegistry.register({
     loadGradient(app, ds) {
         if (typeof app.switchVolumeGradient === 'function') app.switchVolumeGradient(ds);
         return true;
+    },
+    outliner: {
+        order: 3,
+        icon: { char: '▦', color: '#81d4fa' },
+        rows(ds) {
+            const meta = ds.dataMetadata;
+            const rows = [];
+            const dims = meta?.dimensions;
+            if (dims) rows.push(['Grid', `${dims.x} × ${dims.y} × ${dims.z}`]);
+            const bounds = meta?.bounds;
+            if (bounds?.depth) rows.push(['Depth', formatDepthRange(bounds.depth[0], bounds.depth[1])]);
+            if (meta?.unit) rows.push(['Unit', meta.unit]);
+            return rows;
+        },
     },
 });
 

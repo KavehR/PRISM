@@ -10,6 +10,10 @@ typeRegistry.register({
     label: 'KEGG Network',
     aliases: ['KEGG Network'],
     bridge: createKEGGBridge,
+    outliner: {
+        icon: { char: '⬡', color: '#80cbc4' },
+        tree: (ds) => (ds.keggMetadata?.hierarchy ? { children: keggChildren(ds), expanded: true } : null),
+    },
     controls: () => [
         {
             id: 'compound_opacity',
@@ -79,6 +83,10 @@ typeRegistry.register({
     label: 'Metagenome',
     aliases: ['Metagenome'],
     bridge: createMetaDAGBridge,
+    outliner: {
+        icon: { char: '\u{1F30C}', color: '#ce93d8' },
+        tree: (ds) => (ds.metadagMetadata?.hierarchy ? { children: metaDAGChildren(ds), expanded: true } : null),
+    },
     controls: () => [
         {
             id: 'reactions_opacity',
@@ -199,3 +207,97 @@ typeRegistry.register({
         },
     ],
 });
+
+/** KEGG hierarchy: Category → Pathway → Compound (keggMetadata.hierarchy). */
+function keggChildren(dataset) {
+    const hierarchy = dataset.keggMetadata.hierarchy;
+    const catNodes = [];
+
+    for (const cat of hierarchy) {
+        const pwNodes = [];
+        for (const pw of cat.pathways) {
+            const compNodes = pw.compounds.map((c) => ({
+                title: `${c.id} ${c.name}`,
+                key: `${dataset.id}_kegg_${c.id}`,
+                data: {
+                    datasetId: dataset.id,
+                    isKEGGCompound: true,
+                    keggId: c.id,
+                    treeIcon: { char: '⬢', color: '#a5d6a7' },
+                },
+            }));
+            pwNodes.push({
+                title: `${pw.name} (${pw.compounds.length})`,
+                key: `${dataset.id}_kegg_pw_${pw.id}`,
+                expanded: false,
+                folder: true,
+                data: {
+                    datasetId: dataset.id,
+                    isKEGGPathway: true,
+                    keggId: pw.id,
+                    categoryId: cat.id,
+                    visible: pw.visible !== false,
+                    treeIcon: { char: '\u{1F6E4}', color: '#b0bec5' },
+                },
+                children: compNodes,
+            });
+        }
+        catNodes.push({
+            title: `${cat.name} (${cat.pathways.length})`,
+            key: `${dataset.id}_kegg_cat_${cat.id}`,
+            expanded: false,
+            folder: true,
+            data: {
+                datasetId: dataset.id,
+                isKEGGCategory: true,
+                keggId: cat.id,
+                visible: cat.visible !== false,
+                treeIcon: { char: '\u{1F5C2}', color: '#80cbc4' },
+            },
+            children: pwNodes,
+        });
+    }
+
+    return catNodes;
+}
+
+/** MetaDAG project hierarchy: sample → pathway → reaction (metadagMetadata.hierarchy). */
+function metaDAGChildren(dataset) {
+    const hierarchy = dataset.metadagMetadata.hierarchy;
+    const TYPE_FLAGS = {
+        sample: 'isMetaDAGSample',
+        pathway: 'isMetaDAGPathway',
+        reaction: 'isMetaDAGReaction',
+    };
+    const TYPE_ICONS = {
+        sample: { char: '\u{1F9EA}', color: '#a5d6a7' },
+        pathway: { char: '\u{1F6E4}', color: '#90caf9' },
+        reaction: { char: '⚗', color: '#ffcc80' },
+    };
+    const ITEM_ICON = { char: '•', color: '#b0bec5' };
+
+    const buildNodes = (items, dsId) => {
+        return items.map((item) => {
+            const flag = TYPE_FLAGS[item.type] || 'isMetaDAGItem';
+            const hasChildren = item.children && item.children.length > 0;
+            const childCount = hasChildren ? ` (${item.children.length})` : '';
+            return {
+                title: `${item.name}${childCount}`,
+                key: `${dsId}_md_${item.id}`,
+                expanded: false,
+                folder: hasChildren,
+                data: {
+                    datasetId: dsId,
+                    [flag]: true,
+                    metadagKey: item.id,
+                    metadagType: item.type,
+                    visible: item.visible !== false,
+                    treeIcon: TYPE_ICONS[item.type] || ITEM_ICON,
+                },
+                children: hasChildren ? buildNodes(item.children, dsId) : undefined,
+            };
+        });
+    };
+
+    return buildNodes(hierarchy, dataset.id);
+}

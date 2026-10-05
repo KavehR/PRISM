@@ -11,4 +11,5 @@ typeRegistry.register({
     projections: PLANAR_SPHERICAL,
     controls: () => [...elevationEntries(), opacityControl(1.0)],
     bridge: createCoastlineBridge,
+    outliner: { order: 0, icon: { char: '⌇', color: '#ffcc80' } },
 });

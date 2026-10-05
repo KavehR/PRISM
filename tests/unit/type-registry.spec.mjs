@@ -405,6 +405,126 @@ test('global rows and gradient editor follow the registrations', async ({ page }
     });
 });
 
+test('Outliner order, icons, child trees and rows come from the registrations', async ({ page }) => {
+    const r = await page.evaluate(async () => {
+        const { Dataset } = await import('../../src/project/Dataset.js');
+        await import('../../src/modules/tropical-signals/index.js');
+        await import('../../src/modules/metacube/index.js');
+        const { typeRegistry } = await import('../../src/types/TypeRegistry.js');
+        const { projectManager } = await import('../../src/project/ProjectManager.js');
+        const { OutlinerPanel } = await import('../../src/ui/panels/OutlinerPanel.js');
+        const add = (opts) => projectManager.addDataset(new Dataset(opts));
+        add({ name: 'Mystery', dataSpec: 'No Such Type' });
+        add({
+            name: 'Station',
+            dataSpec: 'ts-water-column',
+            dataMetadata: { group: 'CIESM Tropical Signals', country: 'Italy' },
+            tsMetadata: { hierarchy: { P1: { label: 'Jan 2025' }, P2: { label: 'Feb 2025' } } },
+        });
+        add({
+            name: 'Map',
+            dataSpec: 'kegg-network',
+        }).keggMetadata = {
+            hierarchy: [
+                {
+                    id: 'c1',
+                    name: 'Cat',
+                    pathways: [{ id: 'p1', name: 'Pw', compounds: [{ id: 'C1', name: 'Water' }] }],
+                },
+            ],
+        };
+        add({
+            name: 'Mantle',
+            dataSpec: 'volume',
+            dataMetadata: { dimensions: { x: 10, y: 5, z: 3 }, bounds: { depth: [-5000, -2815000] }, unit: 'K' },
+        });
+        add({
+            name: 'Currents',
+            dataSpec: 'vector-field',
+            s111Metadata: {
+                year: '2025',
+                org: 'SHOM',
+                hierarchy: {
+                    t1: {
+                        label: 'Tier 1',
+                        periods: { p1: { label: 'Jun 1-4', layers: [{ layerIndex: 0, areaCode: 'AREA1' }] } },
+                    },
+                },
+            },
+        });
+        add({
+            name: 'Birds',
+            dataSpec: 'tracks',
+            trackingMetadata: {
+                hierarchy: {
+                    Malta: [
+                        { deviceId: 'A', recordCount: 5, key: 'a' },
+                        { deviceId: 'B', recordCount: 3, key: 'b' },
+                    ],
+                },
+            },
+        });
+        add({ name: 'Relief', dataSpec: 'dem' });
+        add({ name: 'Coast', dataSpec: 'coastlines' });
+
+        const icon = (n) =>
+            n.data?.treeIcon?.char ??
+            (n.data?.dataSpec ? typeRegistry.get(n.data.dataSpec)?.outliner?.icon?.char || '●' : null);
+        const outline = (nodes) =>
+            nodes.map((n) => {
+                const row = [n.title, icon(n)];
+                if (n.children?.length) row.push(outline(n.children));
+                return row;
+            });
+        const outliner = new OutlinerPanel(document.body);
+        const tree = outliner._buildTreeData();
+        outliner.show(); // no Fancytree here: the fallback list
+        return {
+            outline: outline(tree),
+            expanded: tree.map((n) => !!n.expanded),
+            fallback: [...outliner.treeElement.querySelectorAll('li > span:first-child')].map((s) => s.textContent),
+        };
+    });
+    const P = ['Projection: planar', null];
+    expect(r.outline).toEqual([
+        ['Coast', '⌇', [P]],
+        ['Relief', '☰', [P]],
+        [
+            'Birds',
+            '✈',
+            [
+                [
+                    'Malta (2)',
+                    '\u{1F4C1}',
+                    [
+                        ['A (5 pts)', '●'],
+                        ['B (3 pts)', '●'],
+                    ],
+                ],
+                ['Countries: 1', null],
+                ['Individuals: 2', null],
+                P,
+            ],
+        ],
+        [
+            'Currents',
+            '⚓',
+            [['Tier 1 (1)', '\u{1F4C1}', [['Jun 1-4 (1) 2025 (SHOM)', '\u{1F4C5}', [['AREA1', '→']]]]], P],
+        ],
+        ['Mantle', '▦', [['Grid: 10 × 5 × 3', null], ['Depth: 5 to 2815 km', null], ['Unit: K', null], P]],
+        ['Map', '⬡', [['Cat (1)', '\u{1F5C2}', [['Pw (1)', '\u{1F6E4}', [['C1 Water', '⬢']]]]]]],
+        ['Mystery', '●', [P]],
+        [
+            'CIESM Tropical Signals',
+            null,
+            [['Italy', null, [['Station', '▥', [['Jan 2025', '\u{1F4C5}'], ['Feb 2025', '\u{1F4C5}'], P]]]]],
+        ],
+    ]);
+    expect(r.expanded).toEqual([false, false, false, true, false, true, false, true]);
+    // Fallback list (no Fancytree): same type icons, insertion order.
+    expect(r.fallback).toEqual(['●', '▥', '⬡', '▦', '⚓', '✈', '☰', '⌇']);
+});
+
 test('Data Info shows the type label', async ({ page }) => {
     const text = await page.evaluate(async () => {
         const { Dataset } = await import('../../src/project/Dataset.js');

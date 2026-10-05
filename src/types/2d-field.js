@@ -7,4 +7,5 @@ typeRegistry.register({
     label: '2-D Field',
     aliases: ['2D Overlay'],
     projections: PLANAR_SPHERICAL,
+    outliner: { order: 4, icon: { char: '□', color: '#ce93d8' } },
 });

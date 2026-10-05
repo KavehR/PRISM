@@ -52,4 +52,42 @@ typeRegistry.register({
     ],
     bridge: createTSBridge,
     groupBridge: createTSGroupBridge,
+    outliner: {
+        icon: { char: '▥', color: '#ff7043' },
+        // Period entries; stations group by subgroup and country.
+        tree(ds, rows) {
+            if (!ds.tsMetadata?.hierarchy) return null;
+            return {
+                children: [...periodChildren(ds), ...rows],
+                expanded: !ds.dataMetadata?.ribbonStation,
+                country: ds.dataMetadata?.country,
+                subgroup: ds.dataMetadata?.subgroup,
+            };
+        },
+    },
 });
+
+/** Clickable period entries (tsMetadata.hierarchy, no tiers). */
+function periodChildren(ds) {
+    const hierarchy = ds.tsMetadata.hierarchy;
+    const periodNodes = [];
+    let idx = 0;
+
+    for (const periodCode in hierarchy) {
+        const period = hierarchy[periodCode];
+        periodNodes.push({
+            title: period.label,
+            key: `${ds.id}_ts_period_${periodCode}`,
+            data: {
+                datasetId: ds.id,
+                isTSPeriod: true,
+                periodCode,
+                periodIdx: period.layerIndex != null ? period.layerIndex : idx,
+                treeIcon: { char: '\u{1F4C5}', color: '#ff7043' },
+            },
+        });
+        idx++;
+    }
+
+    return periodNodes;
+}

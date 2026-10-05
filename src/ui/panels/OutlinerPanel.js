@@ -14,11 +14,16 @@
 import { eventBus } from '../../utils/EventBus.js';
 import { projectManager, ProjectEvents } from '../../project/ProjectManager.js';
 import { DataSpec, DatasetEvents } from '../../project/Dataset.js';
+import { typeRegistry } from '../../types/TypeRegistry.js';
 import { createLogger } from '../../utils/Logger.js';
 import { ContextMenu } from '../components/ContextMenu.js';
-import { formatDepthRange } from '../../utils/altitude.js';
 
 const log = createLogger('OutlinerPanel');
+
+/** Icon of a dataset type (registration outliner.icon), else a grey dot. */
+function typeIcon(dataSpec) {
+    return typeRegistry.get(dataSpec)?.outliner?.icon || { char: '●', color: '#888' };
+}
 
 /**
  * OutlinerPanel - Hierarchical dataset browser
@@ -313,32 +318,7 @@ export class OutlinerPanel {
                 font-size: 14px;
             }
 
-            /* Custom icons for data types (both .fancytree-icon and .fancytree-custom-icon) */
-            #outliner-tree .dataspec-volumetric::before {
-                content: '\\25A6';
-                color: #81d4fa;
-            }
-
-            #outliner-tree .dataspec-dem-tiled::before {
-                content: '\\2630';
-                color: #00d4ff;
-            }
-
-            #outliner-tree .dataspec-tracking::before {
-                content: '\\2708';
-                color: #ff9f43;
-            }
-
-            #outliner-tree .dataspec-individual::before {
-                content: '\\25CF';
-                color: inherit;
-            }
-
-            #outliner-tree .dataspec-country::before {
-                content: '\\1F4C1';
-                color: #ff9f43;
-            }
-
+            /* Group and country-flag icons (type icons come from the type registrations) */
             #outliner-tree .dataspec-group::before {
                 content: '\\1F4C2';
                 color: #b0b0c0;
@@ -374,41 +354,9 @@ export class OutlinerPanel {
                 color: #4fc3f7;
             }
 
-            #outliner-tree .dataspec-group-anchor::before,
-            #outliner-tree .dataspec-s102::before,
-            #outliner-tree .dataspec-s111::before {
+            #outliner-tree .dataspec-group-anchor::before {
                 content: '\\2693';
                 color: #4fc3f7;
-            }
-
-            #outliner-tree .dataspec-s104::before {
-                content: '\\2693';
-                color: #81d4fa;
-            }
-
-            #outliner-tree .dataspec-s111-tier::before {
-                content: '\\1F4C1';
-                color: #4fc3f7;
-            }
-
-            #outliner-tree .dataspec-s111-period::before {
-                content: '\\1F4C5';
-                color: #81d4fa;
-            }
-
-            #outliner-tree .dataspec-s111-layer::before {
-                content: '\\2192';
-                color: inherit;
-            }
-
-            #outliner-tree .dataspec-ts::before {
-                content: '\\25A5';
-                color: #ff7043;
-            }
-
-            #outliner-tree .dataspec-ts-period::before {
-                content: '\\1F4C5';
-                color: #ff7043;
             }
 
             #outliner-tree .dataspec-flag-it::before {
@@ -456,69 +404,9 @@ export class OutlinerPanel {
             #outliner-tree .dataspec-flag-ru::before { content: '\\1F1F7\\1F1FA'; }
             #outliner-tree .dataspec-flag-ua::before { content: '\\1F1FA\\1F1E6'; }
 
-            #outliner-tree .dataspec-coastlines::before {
-                content: '\\2307';
-                color: #ffcc80;
-            }
-
-            #outliner-tree .dataspec-overlay::before {
-                content: '\\25A1';
-                color: #ce93d8;
-            }
-
-            #outliner-tree .dataspec-default::before {
-                content: '\\25CF';
-                color: #888;
-            }
-
-            #outliner-tree .dataspec-kegg-network::before {
-                content: '\\2B21';
-                color: #80cbc4;
-            }
-
-            #outliner-tree .dataspec-kegg-category::before {
-                content: '\\1F5C2';
-                color: #80cbc4;
-            }
-
-            #outliner-tree .dataspec-kegg-pathway::before {
-                content: '\\1F6E4';
-                color: #b0bec5;
-            }
-
-            #outliner-tree .dataspec-kegg-compound::before {
-                content: '\\2B22';
-                color: #a5d6a7;
-            }
-
             #outliner-tree .dataspec-group-kegg::before {
                 content: '\\1F9EC';
                 color: #80cbc4;
-            }
-
-            #outliner-tree .dataspec-metagenome::before {
-                content: '\\1F30C';
-                color: #ce93d8;
-            }
-
-            #outliner-tree .dataspec-metadag-sample::before {
-                content: '\\1F9EA';
-                color: #a5d6a7;
-            }
-
-            #outliner-tree .dataspec-metadag-pathway::before {
-                content: '\\1F6E4';
-                color: #90caf9;
-            }
-
-            #outliner-tree .dataspec-metadag-reaction::before {
-                content: '\\2697';
-                color: #ffcc80;
-            }
-
-            #outliner-tree .dataspec-metadag-item::before {
-                content: '\\2022';
-                color: #b0bec5;
             }
 
             #outliner-tree .dataspec-group-metacube::before {
@@ -669,70 +557,14 @@ export class OutlinerPanel {
             // expanding. Only the ▶ expander arrow toggles expansion.
             clickFolderMode: 1,
             icon: (event, data) => {
-                // Custom icon class based on data type
-                const node = data.node;
-                if (node.data.isMetadata) {
-                    return false; // no icon for metadata lines
-                } else if (node.data.isGroup) {
-                    return node.data.groupIcon ? `dataspec-group-${node.data.groupIcon}` : 'dataspec-group';
-                } else if (node.data.isSubgroup) {
-                    return node.data.subgroupIcon ? `dataspec-group-${node.data.subgroupIcon}` : 'dataspec-group';
-                } else if (node.data.isCountry) {
-                    return 'dataspec-country';
-                } else if (node.data.isIndividual) {
-                    return 'dataspec-individual';
-                } else if (node.data.dataSpec === DataSpec.VOLUMETRIC_3D) {
-                    return 'dataspec-volumetric';
-                } else if (node.data.dataSpec === DataSpec.DEM_TILED) {
-                    return 'dataspec-dem-tiled';
-                } else if (node.data.dataSpec === DataSpec.TRACKING_DATA) {
-                    return 'dataspec-tracking';
-                } else if (node.data.dataSpec === DataSpec.S111_CURRENT) {
-                    return 'dataspec-s111';
-                } else if (node.data.dataSpec === DataSpec.S102_BATHYMETRY) {
-                    return 'dataspec-s102';
-                } else if (node.data.dataSpec === DataSpec.S104_WATER_LEVEL) {
-                    return 'dataspec-s104';
-                } else if (node.data.isS111Tier) {
-                    return 'dataspec-s111-tier';
-                } else if (node.data.isS111Period) {
-                    return 'dataspec-s111-period';
-                } else if (node.data.isS111Layer) {
-                    return 'dataspec-s111-layer';
-                } else if (node.data.dataSpec === DataSpec.METAGENOME) {
-                    return 'dataspec-metagenome';
-                } else if (node.data.isMetaDAGSample) {
-                    return 'dataspec-metadag-sample';
-                } else if (node.data.isMetaDAGPathway) {
-                    return 'dataspec-metadag-pathway';
-                } else if (node.data.isMetaDAGReaction) {
-                    return 'dataspec-metadag-reaction';
-                } else if (node.data.isMetaDAGItem) {
-                    return 'dataspec-metadag-item';
-                } else if (node.data.dataSpec === DataSpec.KEGG_NETWORK) {
-                    return 'dataspec-kegg-network';
-                } else if (node.data.isKEGGCategory) {
-                    return 'dataspec-kegg-category';
-                } else if (node.data.isKEGGPathway) {
-                    return 'dataspec-kegg-pathway';
-                } else if (node.data.isKEGGCompound) {
-                    return 'dataspec-kegg-compound';
-                } else if (node.data.dataSpec === DataSpec.TS_WATER_COLUMN) {
-                    return 'dataspec-ts';
-                } else if (node.data.isTSPeriod) {
-                    return 'dataspec-ts-period';
-                } else if (node.data.isCountryFolder) {
-                    return node.data.countryCode ? `dataspec-flag-${node.data.countryCode}` : 'dataspec-group';
-                } else if (node.data.dataSpec === DataSpec.COASTLINES) {
-                    return 'dataspec-coastlines';
-                } else if (node.data.dataSpec === DataSpec.OVERLAY_2D) {
-                    return 'dataspec-overlay';
-                } else if (node.data.dataSpec === DataSpec.WMS_OVERLAY) {
-                    return 'dataspec-overlay';
-                } else if (node.data.dataSpec === DataSpec.WFS_VECTOR) {
-                    return 'dataspec-overlay';
-                }
-                return 'dataspec-default';
+                const d = data.node.data;
+                if (d.isMetadata) return false; // no icon for metadata lines
+                if (d.isGroup) return d.groupIcon ? `dataspec-group-${d.groupIcon}` : 'dataspec-group';
+                if (d.isSubgroup) return d.subgroupIcon ? `dataspec-group-${d.subgroupIcon}` : 'dataspec-group';
+                if (d.isCountryFolder) return d.countryCode ? `dataspec-flag-${d.countryCode}` : 'dataspec-group';
+                // Child nodes carry their icon; dataset nodes show their type's.
+                const icon = d.treeIcon || typeIcon(d.dataSpec);
+                return { html: `<span style="color: ${icon.color}">${icon.char}</span>` };
             },
             activate: (event, data) => {
                 const node = data.node;
@@ -1019,30 +851,9 @@ export class OutlinerPanel {
                 `;
                 item.dataset.id = dataset.id;
 
-                // Icon based on dataSpec
+                // Icon of the dataset's type
                 const icon = document.createElement('span');
-                let iconColor = '#888';
-                let iconChar = '\u25CF';
-
-                if (dataset.dataSpec === DataSpec.VOLUMETRIC_3D) {
-                    iconColor = '#81d4fa';
-                    iconChar = '\u25A6';
-                } else if (dataset.dataSpec === DataSpec.DEM_TILED) {
-                    iconColor = '#00d4ff';
-                    iconChar = '\u2630'; // Trigram for heaven (grid pattern)
-                } else if (dataset.dataSpec === DataSpec.TRACKING_DATA) {
-                    iconColor = '#ff9f43';
-                    iconChar = '\u2708'; // Airplane symbol
-                } else if (dataset.dataSpec === DataSpec.S111_CURRENT) {
-                    iconColor = '#4fc3f7';
-                    iconChar = '\uD83C\uDF00'; // 🌀
-                } else if (dataset.dataSpec === DataSpec.COASTLINES) {
-                    iconColor = '#ffcc80';
-                    iconChar = '\u2307';
-                } else if (dataset.dataSpec === DataSpec.OVERLAY_2D) {
-                    iconColor = '#ce93d8';
-                    iconChar = '\u25A1';
-                }
+                const { char: iconChar, color: iconColor } = typeIcon(dataset.dataSpec);
 
                 icon.style.cssText = `
                     width: 16px;
@@ -1133,147 +944,44 @@ export class OutlinerPanel {
 
     /**
      * Build tree data structure from ProjectManager.
-     * Each dataset is a root-level folder with its signaletic icon.
-     * Order: Coastlines, DEM_TILED, TRACKING_DATA, VOLUMETRIC_3D, then others.
+     * Each dataset is a root-level folder with its type's icon, ordered by
+     * the type's outliner order (registration), then by name. A type's
+     * outliner.tree adds its own child folders (else metadata rows only).
      * @returns {Array} Tree data for Fancytree (flat list of root folders)
      * @private
      */
     _buildTreeData() {
         const datasets = projectManager.getAllDatasets();
         const activeId = projectManager.activeDatasetId;
+        const outlinerOf = (ds) => typeRegistry.get(ds.dataSpec)?.outliner || {};
 
-        // Sort datasets by type priority, then by name
-        const typePriority = {
-            [DataSpec.COASTLINES]: 0,
-            [DataSpec.DEM_TILED]: 1,
-            [DataSpec.TRACKING_DATA]: 2,
-            [DataSpec.S111_CURRENT]: 2.5,
-            [DataSpec.VOLUMETRIC_3D]: 3,
-            [DataSpec.OVERLAY_2D]: 4,
-        };
         const sorted = [...datasets].sort((a, b) => {
-            const pa = typePriority[a.dataSpec] ?? 5;
-            const pb = typePriority[b.dataSpec] ?? 5;
+            const pa = outlinerOf(a).order ?? 5;
+            const pb = outlinerOf(b).order ?? 5;
             return pa !== pb ? pa - pb : a.name.localeCompare(b.name);
         });
 
         const flatNodes = sorted.map((dataset) => {
-            // Build metadata children for this dataset
             const metaChildren = this._buildMetadataChildren(dataset);
-
-            // Special handling for tracking datasets — add country/individual hierarchy
-            if (dataset.dataSpec === DataSpec.TRACKING_DATA && dataset.trackingMetadata?.hierarchy) {
-                const trackingChildren = this._buildTrackingChildren(dataset);
-                return {
-                    title: dataset.name,
-                    key: dataset.id,
-                    active: dataset.id === activeId,
-                    expanded: false,
-                    folder: true,
-                    data: {
-                        datasetId: dataset.id,
-                        dataSpec: dataset.dataSpec,
-                        visible: dataset.visualization.visible,
-                    },
-                    children: [...trackingChildren, ...metaChildren],
-                    _group: dataset.dataMetadata?.group || null,
-                    _country: dataset.dataMetadata?.country || null,
-                };
-            }
-
-            // Special handling for TS Water Column — period hierarchy
-            if (dataset.dataSpec === DataSpec.TS_WATER_COLUMN && dataset.tsMetadata?.hierarchy) {
-                const tsChildren = this._buildTSChildren(dataset);
-                return {
-                    title: dataset.name,
-                    key: dataset.id,
-                    active: dataset.id === activeId,
-                    expanded: !dataset.dataMetadata?.ribbonStation,
-                    folder: true,
-                    data: {
-                        datasetId: dataset.id,
-                        dataSpec: dataset.dataSpec,
-                        visible: dataset.visualization.visible,
-                    },
-                    children: [...tsChildren, ...metaChildren],
-                    _group: dataset.dataMetadata?.group || null,
-                    _subgroup: dataset.dataMetadata?.subgroup || null,
-                    _country: dataset.dataMetadata?.country || null,
-                };
-            }
-
-            // Special handling for S-111 datasets — tier/period/layer hierarchy
-            if (dataset.dataSpec === DataSpec.S111_CURRENT && dataset.s111Metadata?.hierarchy) {
-                const s111Children = this._buildS111Children(dataset);
-                return {
-                    title: dataset.name,
-                    key: dataset.id,
-                    active: dataset.id === activeId,
-                    expanded: true,
-                    folder: true,
-                    data: {
-                        datasetId: dataset.id,
-                        dataSpec: dataset.dataSpec,
-                        visible: dataset.visualization.visible,
-                    },
-                    children: [...s111Children, ...metaChildren],
-                    _group: dataset.dataMetadata?.group || null,
-                    _country: dataset.dataMetadata?.country || null,
-                };
-            }
-
-            // Special handling for MetaDAG — sample/pathway/reaction hierarchy
-            if (dataset.dataSpec === DataSpec.METAGENOME && dataset.metadagMetadata?.hierarchy) {
-                const mdChildren = this._buildMetaDAGChildren(dataset);
-                return {
-                    title: dataset.name,
-                    key: dataset.id,
-                    active: dataset.id === activeId,
-                    expanded: true,
-                    folder: true,
-                    data: {
-                        datasetId: dataset.id,
-                        dataSpec: dataset.dataSpec,
-                        visible: dataset.visualization.visible,
-                    },
-                    children: mdChildren,
-                    _group: dataset.dataMetadata?.group || null,
-                };
-            }
-
-            // Special handling for KEGG Network — category/pathway/compound hierarchy
-            if (dataset.dataSpec === DataSpec.KEGG_NETWORK && dataset.keggMetadata?.hierarchy) {
-                const keggChildren = this._buildKEGGChildren(dataset);
-                return {
-                    title: dataset.name,
-                    key: dataset.id,
-                    active: dataset.id === activeId,
-                    expanded: true,
-                    folder: true,
-                    data: {
-                        datasetId: dataset.id,
-                        dataSpec: dataset.dataSpec,
-                        visible: dataset.visualization.visible,
-                    },
-                    children: keggChildren,
-                    _group: dataset.dataMetadata?.group || null,
-                };
-            }
-
-            return {
+            const tree = outlinerOf(dataset).tree?.(dataset, metaChildren);
+            const node = {
                 title: dataset.name,
                 key: dataset.id,
                 active: dataset.id === activeId,
-                expanded: false,
+                expanded: !!tree?.expanded,
                 folder: true,
                 data: {
                     datasetId: dataset.id,
                     dataSpec: dataset.dataSpec,
                     visible: dataset.visualization.visible,
                 },
-                children: metaChildren,
+                children: tree ? tree.children : metaChildren,
                 _group: dataset.dataMetadata?.group || null,
             };
+            // Types that pivot their datasets into sub-group / country folders
+            if (tree && 'subgroup' in tree) node._subgroup = tree.subgroup || null;
+            if (tree && 'country' in tree) node._country = tree.country || null;
+            return node;
         });
 
         // Wrap nodes with the same _group into a group folder
@@ -1542,225 +1250,13 @@ export class OutlinerPanel {
         if (src?.path) addMeta('Source', src.path);
         else if (src?.metadataPath) addMeta('Source', src.metadataPath);
 
-        // Type-specific metadata
-        if (dataset.dataSpec === DataSpec.VOLUMETRIC_3D) {
-            const dims = dataset.dataMetadata?.dimensions;
-            if (dims) addMeta('Grid', `${dims.x} × ${dims.y} × ${dims.z}`);
-            const bounds = dataset.dataMetadata?.bounds;
-            if (bounds?.depth) addMeta('Depth', formatDepthRange(bounds.depth[0], bounds.depth[1]));
-            if (dataset.dataMetadata?.unit) addMeta('Unit', dataset.dataMetadata.unit);
-        }
-
-        if (dataset.dataSpec === DataSpec.TRACKING_DATA) {
-            const h = dataset.trackingMetadata?.hierarchy;
-            if (h) {
-                const countries = Object.keys(h).length;
-                const individuals = Object.values(h).reduce((sum, arr) => sum + arr.length, 0);
-                addMeta('Countries', countries);
-                addMeta('Individuals', individuals);
-            }
-        }
+        // Type-specific rows (registration outliner.rows)
+        const rows = typeRegistry.get(dataset.dataSpec)?.outliner?.rows?.(dataset) || [];
+        for (const [label, value] of rows) addMeta(label, value);
 
         addMeta('Projection', dataset.visualization?.projection);
 
         return meta;
-    }
-
-    /**
-     * Build country/individual hierarchy children for a tracking dataset
-     * @param {Object} dataset - Tracking dataset
-     * @returns {Array} Country/individual tree nodes
-     * @private
-     */
-    _buildTrackingChildren(dataset) {
-        const hierarchy = dataset.trackingMetadata.hierarchy;
-        const colors = dataset.trackingMetadata.individualColors || {};
-        const countryNodes = [];
-
-        for (const country in hierarchy) {
-            const individuals = hierarchy[country];
-            const individualNodes = individuals.map((ind) => ({
-                title: `${ind.deviceId} (${ind.recordCount} pts)`,
-                key: `${dataset.id}_${ind.key}`,
-                data: {
-                    datasetId: dataset.id,
-                    individualKey: ind.key,
-                    isIndividual: true,
-                    color: ind.color || colors[ind.key],
-                    visible: true,
-                },
-            }));
-
-            countryNodes.push({
-                title: `${country} (${individuals.length})`,
-                key: `${dataset.id}_country_${country}`,
-                expanded: false,
-                folder: true,
-                data: {
-                    datasetId: dataset.id,
-                    isCountry: true,
-                    country: country,
-                },
-                children: individualNodes,
-            });
-        }
-
-        return countryNodes;
-    }
-
-    /**
-     * Build tier/period/layer hierarchy children for an S-111 dataset
-     * @param {Object} dataset - S-111 dataset
-     * @returns {Array} Tier/period/layer tree nodes
-     * @private
-     */
-    _buildS111Children(dataset) {
-        const hierarchy = dataset.s111Metadata.hierarchy;
-        const tierNodes = [];
-
-        for (const tierKey in hierarchy) {
-            const tier = hierarchy[tierKey];
-            const periodNodes = [];
-
-            for (const periodKey in tier.periods) {
-                const period = tier.periods[periodKey];
-                const layerNodes = period.layers.map((layer) => ({
-                    title: layer.areaCode || layer.name,
-                    key: `${dataset.id}_s111_${layer.layerIndex}`,
-                    data: {
-                        datasetId: dataset.id,
-                        isS111Layer: true,
-                        layerIndex: layer.layerIndex,
-                        visible: layer.visible !== false,
-                    },
-                }));
-
-                // Enriched label: "Jun 1-4 (18) 2025 (SHOM)"
-                const countStr = `(${period.layers.length})`;
-                const yearStr = period.year || dataset.s111Metadata?.year || '';
-                const orgStr = period.org || dataset.s111Metadata?.org || '';
-                const periodTitle = `${period.label} ${countStr}${yearStr ? ' ' + yearStr : ''}${orgStr ? ' (' + orgStr + ')' : ''}`;
-
-                periodNodes.push({
-                    title: periodTitle,
-                    key: `${dataset.id}_s111_period_${tierKey}_${periodKey}`,
-                    expanded: false,
-                    folder: true,
-                    data: {
-                        datasetId: dataset.id,
-                        isS111Period: true,
-                        tierKey,
-                        periodKey,
-                        periodLabel: period.label,
-                        year: yearStr,
-                        org: orgStr,
-                        visible: period.layers.some((l) => l.visible !== false),
-                    },
-                    children: layerNodes,
-                });
-            }
-
-            const totalLayers = Object.keys(tier.periods).reduce((sum, pk) => sum + tier.periods[pk].layers.length, 0);
-            tierNodes.push({
-                title: `${tier.label} (${totalLayers})`,
-                key: `${dataset.id}_s111_tier_${tierKey}`,
-                expanded: true,
-                folder: true,
-                data: {
-                    datasetId: dataset.id,
-                    isS111Tier: true,
-                    tierKey,
-                    visible: Object.values(tier.periods).some((p) => p.layers.some((l) => l.visible !== false)),
-                },
-                children: periodNodes,
-            });
-        }
-
-        return tierNodes;
-    }
-
-    /**
-     * Build period children for a TS Water Column dataset (flat hierarchy, no tiers)
-     * @param {Object} dataset - TS dataset
-     * @returns {Array} Period tree nodes
-     * @private
-     */
-    _buildTSChildren(dataset) {
-        const hierarchy = dataset.tsMetadata.hierarchy;
-        const periodNodes = [];
-        let idx = 0;
-
-        for (const periodCode in hierarchy) {
-            const period = hierarchy[periodCode];
-            periodNodes.push({
-                title: period.label,
-                key: `${dataset.id}_ts_period_${periodCode}`,
-                data: {
-                    datasetId: dataset.id,
-                    isTSPeriod: true,
-                    periodCode,
-                    periodIdx: period.layerIndex != null ? period.layerIndex : idx,
-                },
-            });
-            idx++;
-        }
-
-        return periodNodes;
-    }
-
-    /**
-     * Build KEGG hierarchy children: Category → Pathway → Compound
-     * @param {Object} dataset - KEGG Network dataset with keggMetadata.hierarchy
-     * @returns {Array} Category tree nodes
-     * @private
-     */
-    _buildKEGGChildren(dataset) {
-        const hierarchy = dataset.keggMetadata.hierarchy;
-        const catNodes = [];
-
-        for (const cat of hierarchy) {
-            const pwNodes = [];
-            for (const pw of cat.pathways) {
-                const compNodes = pw.compounds.map(c => ({
-                    title: `${c.id} ${c.name}`,
-                    key: `${dataset.id}_kegg_${c.id}`,
-                    data: {
-                        datasetId: dataset.id,
-                        isKEGGCompound: true,
-                        keggId: c.id,
-                    },
-                }));
-                pwNodes.push({
-                    title: `${pw.name} (${pw.compounds.length})`,
-                    key: `${dataset.id}_kegg_pw_${pw.id}`,
-                    expanded: false,
-                    folder: true,
-                    data: {
-                        datasetId: dataset.id,
-                        isKEGGPathway: true,
-                        keggId: pw.id,
-                        categoryId: cat.id,
-                        visible: pw.visible !== false,
-                    },
-                    children: compNodes,
-                });
-            }
-            catNodes.push({
-                title: `${cat.name} (${cat.pathways.length})`,
-                key: `${dataset.id}_kegg_cat_${cat.id}`,
-                expanded: false,
-                folder: true,
-                data: {
-                    datasetId: dataset.id,
-                    isKEGGCategory: true,
-                    keggId: cat.id,
-                    visible: cat.visible !== false,
-                },
-                children: pwNodes,
-            });
-        }
-
-        return catNodes;
     }
 
     /**
@@ -1825,45 +1321,6 @@ export class OutlinerPanel {
             const catNode = this.fancytree?.getNodeByKey(`${datasetId}_kegg_cat_${categoryId}`);
             if (catNode) catNode.render(true);
         }
-    }
-
-    /**
-     * Build tree children for a MetaDAG project dataset.
-     * @param {Object} dataset
-     * @returns {Array} FancyTree node array
-     * @private
-     */
-    _buildMetaDAGChildren(dataset) {
-        const hierarchy = dataset.metadagMetadata.hierarchy;
-        const TYPE_FLAGS = {
-            sample:   'isMetaDAGSample',
-            pathway:  'isMetaDAGPathway',
-            reaction: 'isMetaDAGReaction',
-        };
-
-        const buildNodes = (items, dsId) => {
-            return items.map(item => {
-                const flag = TYPE_FLAGS[item.type] || 'isMetaDAGItem';
-                const hasChildren = item.children && item.children.length > 0;
-                const childCount = hasChildren ? ` (${item.children.length})` : '';
-                return {
-                    title: `${item.name}${childCount}`,
-                    key: `${dsId}_md_${item.id}`,
-                    expanded: false,
-                    folder: hasChildren,
-                    data: {
-                        datasetId: dsId,
-                        [flag]: true,
-                        metadagKey: item.id,
-                        metadagType: item.type,
-                        visible: item.visible !== false,
-                    },
-                    children: hasChildren ? buildNodes(item.children, dsId) : undefined,
-                };
-            });
-        };
-
-        return buildNodes(hierarchy, dataset.id);
     }
 
     /**

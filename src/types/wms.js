@@ -15,6 +15,7 @@ typeRegistry.register({
     bridge: createWmsBridge,
     // Data Resolution also sets the WMS tile zoom.
     globalControls: ['Data Resolution'],
+    outliner: { icon: { char: '□', color: '#ce93d8' } },
 });
 
 function wmsControls(ds) {

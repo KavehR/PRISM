@@ -33,6 +33,7 @@ typeRegistry.register({
         if (typeof app.loadGradientForDEM === 'function') app.loadGradientForDEM(dem);
         return true;
     },
+    outliner: { order: 1, icon: { char: '☰', color: '#00d4ff' } },
 });
 
 function demControls() {

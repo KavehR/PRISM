@@ -17,4 +17,5 @@ typeRegistry.register({
         if (typeof app.loadGradientForDEM === 'function') app.loadGradientForDEM(app.s102GradientAdapter);
         return true;
     },
+    outliner: { icon: { char: '⚓', color: '#4fc3f7' } },
 });

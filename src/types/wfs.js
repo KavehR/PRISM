@@ -34,4 +34,5 @@ typeRegistry.register({
         },
     ],
     bridge: createWfsBridge,
+    outliner: { icon: { char: '□', color: '#ce93d8' } },
 });
