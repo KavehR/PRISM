@@ -586,7 +586,8 @@ export class S111Renderer {
         const positions = new Float32Array(count * vPerArrow * 3);
 
         // Precompute sphere positions + tangent vectors for spherical projection.
-        // Convention matches CoastlineRenderer/TrackingRenderer:
+        // Same convention as lonLatToSphere (CoordinateTransforms.js), inline
+        // because the tangent frame reuses the same sines and cosines:
         //   x = R*cos(lat)*sin(lon), y = R*sin(lat), z = R*cos(lat)*cos(lon)
         // For 3D data we bake a per-depth radius into each cell's sphere
         // coords so spherical arrows stack as concentric shells (same

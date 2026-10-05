@@ -9,7 +9,7 @@
  */
 
 import * as THREE from 'three';
-import { GLOBE_R } from '../utils/CoordinateTransforms.js';
+import { GLOBE_R, lonLatToSphere } from '../utils/CoordinateTransforms.js';
 
 // ============================================================================
 // Constants
@@ -17,8 +17,6 @@ import { GLOBE_R } from '../utils/CoordinateTransforms.js';
 
 /** Sphere radius for S-102/S-104 surfaces, flush with the DEM globe. */
 export const IHO_SPHERE_R = GLOBE_R.iho;
-
-const DEG_TO_RAD = Math.PI / 180;
 
 // ============================================================================
 // Gradient adapter factory
@@ -109,18 +107,11 @@ export function makeIHOSphereGeom(west, east, south, north, wSegs, hSegs, radius
     const uvs = new Float32Array(count * 2);
     for (let j = 0; j < nVH; j++) {
         const v = j / hSegs;
-        const lat = (south + v * (north - south)) * DEG_TO_RAD;
-        const cLat = Math.cos(lat),
-            sLat = Math.sin(lat);
+        const lat = south + v * (north - south);
         for (let i = 0; i < nVW; i++) {
             const u = i / wSegs;
-            const lon = (west + u * (east - west)) * DEG_TO_RAD;
-            const cLon = Math.cos(lon),
-                sLon = Math.sin(lon);
             const idx = j * nVW + i;
-            positions[idx * 3] = radius * cLat * sLon;
-            positions[idx * 3 + 1] = radius * sLat;
-            positions[idx * 3 + 2] = radius * cLat * cLon;
+            lonLatToSphere(west + u * (east - west), lat, radius, positions, idx * 3);
             uvs[idx * 2] = u;
             uvs[idx * 2 + 1] = v;
         }
@@ -153,13 +144,9 @@ export function makeIHOSphereGeom(west, east, south, north, wSegs, hSegs, radius
  * Used by "Go to layer" when spherical projection is active.
  */
 export function ihoBoundsCenterOnSphere(bounds) {
-    const cLat = ((bounds.south + bounds.north) / 2) * DEG_TO_RAD;
-    const cLon = ((bounds.west + bounds.east) / 2) * DEG_TO_RAD;
-    return new THREE.Vector3(
-        IHO_SPHERE_R * Math.cos(cLat) * Math.sin(cLon),
-        IHO_SPHERE_R * Math.sin(cLat),
-        IHO_SPHERE_R * Math.cos(cLat) * Math.cos(cLon)
-    );
+    const lon = (bounds.west + bounds.east) / 2;
+    const lat = (bounds.south + bounds.north) / 2;
+    return new THREE.Vector3().fromArray(lonLatToSphere(lon, lat, IHO_SPHERE_R));
 }
 
 // ============================================================================

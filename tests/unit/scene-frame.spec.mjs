@@ -71,6 +71,30 @@ test('one depth convention: km, positive down, UU-P07 reference span', () => {
     expect(frame.cartesianToSpherical(0, 0, 1 - 100 / 6371).depth).toBeCloseTo(100, 9);
 });
 
+test('lonLatToSphere is the renderers former inline formula', () => {
+    const D = Math.PI / 180;
+    for (const [lon, lat, r] of [
+        [0, 0, 1],
+        [12.5, 43.2, 1.005],
+        [-170.25, -60.1, 1.02],
+        [179.75, 89.75, 1.012],
+    ]) {
+        const cLat = Math.cos(lat * D);
+        const out = new Float32Array(5);
+        frame.lonLatToSphere(lon, lat, r, out, 2);
+        expect(frame.lonLatToSphere(lon, lat, r)).toEqual([
+            r * cLat * Math.sin(lon * D),
+            r * Math.sin(lat * D),
+            r * cLat * Math.cos(lon * D),
+        ]);
+        expect([...out.slice(2)]).toEqual([...Float32Array.from(frame.lonLatToSphere(lon, lat, r))]);
+    }
+    // lon 0 faces +z, lon 90 faces +x, north is +y
+    expect(frame.lonLatToSphere(0, 0, 1)).toEqual([0, 0, 1]);
+    expect(frame.lonLatToSphere(90, 0, 1)[0]).toBeCloseTo(1, 15);
+    expect(frame.lonLatToSphere(0, 90, 1)[1]).toBe(1);
+});
+
 test('globe radii and legacy Y slots are not hand-placed outside the module', () => {
     const offenders = [];
     for (const f of [...jsFiles('src/app'), ...jsFiles('src/rendering'), 'prism-app.html']) {
@@ -83,6 +107,35 @@ test('globe radii and legacy Y slots are not hand-placed outside the module', ()
             });
     }
     expect(offenders).toEqual([]);
+});
+
+test('spherical layers sit on their globe radii', async ({ prismPage: page }) => {
+    test.setTimeout(180000);
+    await page.waitForFunction(() => APP._s102SphereMesh, null, { timeout: 120000 });
+    const pageErrors = [];
+    page.on('pageerror', (e) => pageErrors.push(e.message));
+    const r = await page.evaluate(async () => {
+        const ctrl = APP.controlPanel.controls.get('Projection');
+        ctrl.element.value = 'Spherical';
+        ctrl.element.dispatchEvent(new Event('change', { bubbles: true }));
+        await new Promise((res) => setTimeout(res, 400));
+        APP.requestRender?.();
+        await new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res)));
+        const radius = (geom) => {
+            const p = geom.attributes.position.array;
+            return Math.hypot(p[0], p[1], p[2]);
+        };
+        const coastLine = APP.coastlineRenderer.groupSpherical?.children.find((c) => c.geometry?.attributes?.position);
+        return {
+            projection: APP.currentProjection,
+            coast: coastLine ? radius(coastLine.geometry) : null,
+            s102: radius(APP._s102SphereMesh.geometry),
+        };
+    });
+    expect(r.projection).toBe('spherical');
+    expect(r.coast).toBeCloseTo(1.01, 6);
+    expect(r.s102).toBeCloseTo(1.005, 6);
+    expect(pageErrors).toEqual([]);
 });
 
 test('prism-app facades and layers read the frame module', async ({ prismPage: page }) => {

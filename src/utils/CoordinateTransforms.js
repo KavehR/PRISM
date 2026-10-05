@@ -160,6 +160,31 @@ export const GLOBE_R = Object.freeze({
     s111: 1.02,
 });
 
+const DEG2RAD = Math.PI / 180;
+
+/**
+ * Geographic position on a globe of radius r (unit sphere = sea level):
+ *   x = r·cos(lat)·sin(lon), y = r·sin(lat), z = r·cos(lat)·cos(lon)
+ * (lon 0 faces +z, north is +y). The one JS implementation; the IHO
+ * surface shader keeps a commented GLSL twin (uvToSphereDir).
+ *
+ * @param {number} lonDeg - Longitude in degrees
+ * @param {number} latDeg - Latitude in degrees
+ * @param {number} r - Radius
+ * @param {number[]|Float32Array} [out] - Destination (a new array if omitted)
+ * @param {number} [offset=0] - Index of x in `out`
+ * @returns {number[]|Float32Array} `out`
+ */
+export function lonLatToSphere(lonDeg, latDeg, r, out = [0, 0, 0], offset = 0) {
+    const lat = latDeg * DEG2RAD;
+    const lon = lonDeg * DEG2RAD;
+    const cLat = Math.cos(lat);
+    out[offset] = r * cLat * Math.sin(lon);
+    out[offset + 1] = r * Math.sin(lat);
+    out[offset + 2] = r * cLat * Math.cos(lon);
+    return out;
+}
+
 // ============================================================================
 // GEOGRAPHIC ↔ NORMALIZED CONVERSIONS
 // ============================================================================
@@ -346,16 +371,8 @@ export function latToViewportNormalized(lat, sourceRegion, extents = DATA_EXTENT
  * @returns {Object} {x, y, z} in normalized Cartesian coordinates
  */
 export function sphericalToCartesian(lon, lat, depth) {
-    const lonRad = (lon * Math.PI) / 180;
-    const latRad = (lat * Math.PI) / 180;
-
     // Radius at that depth (unit sphere = sea level)
-    const r = SPHERE_OUTER_RADIUS - depth / EARTH_RADIUS_KM;
-
-    const x = r * Math.cos(latRad) * Math.sin(lonRad);
-    const y = r * Math.sin(latRad);
-    const z = r * Math.cos(latRad) * Math.cos(lonRad);
-
+    const [x, y, z] = lonLatToSphere(lon, lat, SPHERE_OUTER_RADIUS - depth / EARTH_RADIUS_KM);
     return { x, y, z };
 }
 

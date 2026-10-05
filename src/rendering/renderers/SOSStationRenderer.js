@@ -25,7 +25,7 @@
 
 import * as THREE from 'three';
 import { createLogger } from '../../utils/Logger.js';
-import { GLOBE_R } from '../../utils/CoordinateTransforms.js';
+import { GLOBE_R, lonLatToSphere } from '../../utils/CoordinateTransforms.js';
 
 const log = createLogger('SOSStationRenderer');
 
@@ -35,7 +35,6 @@ const DEFAULT_Y_SLOT = 0;
 
 // Sphere radius — above WCS.
 const _SPHERE_R = GLOBE_R.sos;
-const DEG_TO_RAD = Math.PI / 180;
 
 const DEFAULT_POINT_SIZE = 10;
 const DEFAULT_OPACITY = 0.92;
@@ -338,12 +337,7 @@ export class SOSStationRenderer {
         const colors = new Float32Array(this._stationColors);
         for (let i = 0; i < n; i++) {
             const st = this._stations[i];
-            const latR = st.lat * DEG_TO_RAD;
-            const lonR = st.lon * DEG_TO_RAD;
-            const cLat = Math.cos(latR);
-            positions[i * 3] = _SPHERE_R * cLat * Math.sin(lonR);
-            positions[i * 3 + 1] = _SPHERE_R * Math.sin(latR);
-            positions[i * 3 + 2] = _SPHERE_R * cLat * Math.cos(lonR);
+            lonLatToSphere(st.lon, st.lat, _SPHERE_R, positions, i * 3);
         }
         const geom = new THREE.BufferGeometry();
         geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));

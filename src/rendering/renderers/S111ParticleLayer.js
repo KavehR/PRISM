@@ -24,7 +24,7 @@
 
 import * as THREE from 'three';
 import { createLogger } from '../../utils/Logger.js';
-import { GLOBE_R, STACK_OFFSET_M, LEGACY_PLANAR_Y } from '../../utils/CoordinateTransforms.js';
+import { GLOBE_R, STACK_OFFSET_M, LEGACY_PLANAR_Y, lonLatToSphere } from '../../utils/CoordinateTransforms.js';
 
 const log = createLogger('S111ParticleLayer');
 
@@ -449,15 +449,7 @@ export class S111ParticleLayer {
         // don't know the cell row/col ahead of time for particle positions).
         const projectInto = (lon, lat, out, off) => {
             if (isSpherical) {
-                const latR = lat * _DEG;
-                const lonR = lon * _DEG;
-                const cLat = Math.cos(latR);
-                const sLat = Math.sin(latR);
-                const cLon = Math.cos(lonR);
-                const sLon = Math.sin(lonR);
-                out[off] = S111_SPHERE_R * cLat * sLon;
-                out[off + 1] = S111_SPHERE_R * sLat;
-                out[off + 2] = S111_SPHERE_R * cLat * cLon;
+                lonLatToSphere(lon, lat, S111_SPHERE_R, out, off);
             } else {
                 out[off] = this._parent.lonToSceneX(lon);
                 out[off + 1] = yLayer;

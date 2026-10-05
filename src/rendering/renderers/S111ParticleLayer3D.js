@@ -35,7 +35,7 @@
 
 import * as THREE from 'three';
 import { createLogger } from '../../utils/Logger.js';
-import { GLOBE_R } from '../../utils/CoordinateTransforms.js';
+import { GLOBE_R, lonLatToSphere } from '../../utils/CoordinateTransforms.js';
 
 const log = createLogger('S111ParticleLayer3D');
 
@@ -717,16 +717,7 @@ export class S111ParticleLayer3D {
 
         const projectInto = (lon, lat, depth, out, off) => {
             if (isSpherical) {
-                const latR = lat * _DEG;
-                const lonR = lon * _DEG;
-                const cLat = Math.cos(latR);
-                const sLat = Math.sin(latR);
-                const cLon = Math.cos(lonR);
-                const sLon = Math.sin(lonR);
-                const R = S111_SPHERE_R - depth * SPH_DEPTH_SCALE;
-                out[off] = R * cLat * sLon;
-                out[off + 1] = R * sLat;
-                out[off + 2] = R * cLat * cLon;
+                lonLatToSphere(lon, lat, S111_SPHERE_R - depth * SPH_DEPTH_SCALE, out, off);
             } else {
                 out[off] = this._parent.lonToSceneX(lon);
                 out[off + 1] = -depth * planarYPerM;

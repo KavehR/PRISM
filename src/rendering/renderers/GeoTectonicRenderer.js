@@ -17,12 +17,10 @@ import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { createLogger } from '../../utils/Logger.js';
 import { depthToTexFrac } from '../../utils/depthMapping.js';
-import { GLOBE_R, LEGACY_PLANAR_Y, EARTH_RADIUS_KM } from '../../utils/CoordinateTransforms.js';
+import { GLOBE_R, LEGACY_PLANAR_Y, EARTH_RADIUS_KM, lonLatToSphere } from '../../utils/CoordinateTransforms.js';
 import { loadShapefile } from '../../data/loaders/ShapefileLoader.js';
 
 const log = createLogger('GeoTectonicRenderer');
-
-const DEG2RAD = Math.PI / 180;
 
 // ============================================================================
 // Decoration types — FGDC geological symbology
@@ -426,11 +424,7 @@ function _buildDecorSpherical(coords, decorType, spacing, R, y_unused) {
     const verts = [];
     let accumDist = spacing * 0.5;
 
-    const toS = (lon, lat) => {
-        const phi = lat * DEG2RAD,
-            theta = lon * DEG2RAD;
-        return [R * Math.cos(phi) * Math.sin(theta), R * Math.sin(phi), R * Math.cos(phi) * Math.cos(theta)];
-    };
+    const toS = (lon, lat) => lonLatToSphere(lon, lat, R);
 
     for (let i = 0; i < coords.length - 1; i++) {
         const [lon0, lat0] = coords[i];
@@ -1482,11 +1476,7 @@ export class GeoTectonicRenderer {
             lineData = [],
             decorVerts = [];
 
-        const toSphere = (lon, lat, R) => {
-            const phi = lat * DEG2RAD,
-                theta = lon * DEG2RAD;
-            return [R * Math.cos(phi) * Math.sin(theta), R * Math.sin(phi), R * Math.cos(phi) * Math.cos(theta)];
-        };
+        const toSphere = (lon, lat, R) => lonLatToSphere(lon, lat, R);
 
         for (let fi = 0; fi < features.length; fi++) {
             const f = features[fi];

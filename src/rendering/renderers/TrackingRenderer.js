@@ -20,7 +20,7 @@ import { BaseRenderer, RendererState } from './BaseRenderer.js';
 import { TrackingDataLoader, TRACK_COLOR_PALETTE } from '../../data/loaders/TrackingDataLoader.js';
 import { eventBus } from '../../utils/EventBus.js';
 import { createLogger } from '../../utils/Logger.js';
-import { GLOBE_R, LEGACY_PLANAR_Y } from '../../utils/CoordinateTransforms.js';
+import { GLOBE_R, LEGACY_PLANAR_Y, lonLatToSphere } from '../../utils/CoordinateTransforms.js';
 
 const log = createLogger('TrackingRenderer');
 
@@ -29,6 +29,7 @@ const MAX_TRAJECTORY_POINTS = 10000;
 
 // Spherical surface radius — slightly above coastlines to avoid z-fighting
 const SPHERICAL_TRACKING_RADIUS = GLOBE_R.tracking;
+const _xyz = [0, 0, 0]; // lonLatToSphere scratch
 
 // Arrow mode constants (S-111 style arrows + motion trails)
 const ARROW_TRAIL_SEGS = 100; // Trail segments (recent GPS waypoints)
@@ -493,13 +494,7 @@ export class TrackingRenderer extends BaseRenderer {
      */
     _latLonToScene(lat, lon, altitude) {
         if (this.projection === 'spherical') {
-            const lonRad = (lon * Math.PI) / 180;
-            const latRad = (lat * Math.PI) / 180;
-            const R = SPHERICAL_TRACKING_RADIUS;
-            const x = R * Math.cos(latRad) * Math.sin(lonRad);
-            const y = R * Math.sin(latRad);
-            const z = R * Math.cos(latRad) * Math.cos(lonRad);
-            return new THREE.Vector3(x, y, z);
+            return new THREE.Vector3().fromArray(lonLatToSphere(lon, lat, SPHERICAL_TRACKING_RADIUS));
         }
 
         // Planar: viewport-relative mapping
@@ -1111,11 +1106,7 @@ export class TrackingRenderer extends BaseRenderer {
             const midLat = (b.latMin + b.latMax) / 2;
             const midLon = (b.lonMin + b.lonMax) / 2;
             if (this.projection === 'spherical') {
-                const lonR = midLon * _DEG,
-                    latR = midLat * _DEG;
-                rx = SPHERICAL_TRACKING_RADIUS * Math.cos(latR) * Math.sin(lonR);
-                ry = SPHERICAL_TRACKING_RADIUS * Math.sin(latR);
-                rz = SPHERICAL_TRACKING_RADIUS * Math.cos(latR) * Math.cos(lonR);
+                [rx, ry, rz] = lonLatToSphere(midLon, midLat, SPHERICAL_TRACKING_RADIUS);
             } else {
                 const vp = this.viewport;
                 rx = ((midLon - vp.lonMin) / (vp.lonMax - vp.lonMin) - 0.5) * this.meshScale.x;
@@ -1216,15 +1207,10 @@ export class TrackingRenderer extends BaseRenderer {
             // Current position in scene coords (inline, no Vector3 alloc)
             let px, py, pz;
             if (isSph) {
-                const lonR = rec.lon * _DEG,
-                    latR = rec.lat * _DEG;
-                const cLat = Math.cos(latR),
-                    sLat = Math.sin(latR);
-                const cLon = Math.cos(lonR),
-                    sLon = Math.sin(lonR);
-                px = SPHERICAL_TRACKING_RADIUS * cLat * sLon;
-                py = SPHERICAL_TRACKING_RADIUS * sLat;
-                pz = SPHERICAL_TRACKING_RADIUS * cLat * cLon;
+                lonLatToSphere(rec.lon, rec.lat, SPHERICAL_TRACKING_RADIUS, _xyz);
+                px = _xyz[0];
+                py = _xyz[1];
+                pz = _xyz[2];
             } else {
                 px = ((rec.lon - vpLMin) / lonRange - 0.5) * msX;
                 py = yOff;
@@ -1322,16 +1308,8 @@ export class TrackingRenderer extends BaseRenderer {
                     const r1 = records[ri],
                         r0 = records[prevI];
                     if (isSph) {
-                        let lonR = r1.lon * _DEG,
-                            latR = r1.lat * _DEG;
-                        posArr[tp] = SPHERICAL_TRACKING_RADIUS * Math.cos(latR) * Math.sin(lonR);
-                        posArr[tp + 1] = SPHERICAL_TRACKING_RADIUS * Math.sin(latR);
-                        posArr[tp + 2] = SPHERICAL_TRACKING_RADIUS * Math.cos(latR) * Math.cos(lonR);
-                        lonR = r0.lon * _DEG;
-                        latR = r0.lat * _DEG;
-                        posArr[tp + 3] = SPHERICAL_TRACKING_RADIUS * Math.cos(latR) * Math.sin(lonR);
-                        posArr[tp + 4] = SPHERICAL_TRACKING_RADIUS * Math.sin(latR);
-                        posArr[tp + 5] = SPHERICAL_TRACKING_RADIUS * Math.cos(latR) * Math.cos(lonR);
+                        lonLatToSphere(r1.lon, r1.lat, SPHERICAL_TRACKING_RADIUS, posArr, tp);
+                        lonLatToSphere(r0.lon, r0.lat, SPHERICAL_TRACKING_RADIUS, posArr, tp + 3);
                     } else {
                         posArr[tp] = ((r1.lon - vpLMin) / lonRange - 0.5) * msX;
                         posArr[tp + 1] = yOff;

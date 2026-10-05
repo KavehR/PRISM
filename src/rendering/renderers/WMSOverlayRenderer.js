@@ -25,7 +25,7 @@
 
 import * as THREE from 'three';
 import { createLogger } from '../../utils/Logger.js';
-import { GLOBE_R, LEGACY_PLANAR_Y } from '../../utils/CoordinateTransforms.js';
+import { GLOBE_R, LEGACY_PLANAR_Y, lonLatToSphere } from '../../utils/CoordinateTransforms.js';
 import { eventBus } from '../../utils/EventBus.js';
 import { credentialManager } from '../../utils/CredentialManager.js';
 
@@ -38,7 +38,6 @@ const DEFAULT_Y_SLOT = LEGACY_PLANAR_Y.wms;
 // Sphere radius for WMS overlays — just above the DEM globe so raster
 // overlays sit flush on it.
 const WMS_SPHERE_R = GLOBE_R.wms;
-const DEG_TO_RAD = Math.PI / 180;
 
 // Tile fetch settle delay — matches GEBCO's 500ms throttle. Tile fetching
 // only fires after the viewport stops changing (pan key released). During
@@ -86,18 +85,11 @@ function _makeSphereSegment(west, east, south, north, wSegs, hSegs, radius) {
     const uvs = new Float32Array(count * 2);
     for (let j = 0; j < nVH; j++) {
         const v = j / hSegs;
-        const lat = (south + v * (north - south)) * DEG_TO_RAD;
-        const cLat = Math.cos(lat),
-            sLat = Math.sin(lat);
+        const lat = south + v * (north - south);
         for (let i = 0; i < nVW; i++) {
             const u = i / wSegs;
-            const lon = (west + u * (east - west)) * DEG_TO_RAD;
-            const cLon = Math.cos(lon),
-                sLon = Math.sin(lon);
             const idx = j * nVW + i;
-            positions[idx * 3] = radius * cLat * sLon;
-            positions[idx * 3 + 1] = radius * sLat;
-            positions[idx * 3 + 2] = radius * cLat * cLon;
+            lonLatToSphere(west + u * (east - west), lat, radius, positions, idx * 3);
             uvs[idx * 2] = u;
             uvs[idx * 2 + 1] = v;
         }

@@ -13,7 +13,7 @@
 
 import * as THREE from 'three';
 import { createLogger } from '../../utils/Logger.js';
-import { GLOBE_R, LEGACY_PLANAR_Y } from '../../utils/CoordinateTransforms.js';
+import { GLOBE_R, LEGACY_PLANAR_Y, lonLatToSphere } from '../../utils/CoordinateTransforms.js';
 
 const log = createLogger('CoastlineTileRenderer');
 
@@ -37,6 +37,7 @@ function zoomForViewport(lonRange) {
  * CoastlineTileRenderer
  */
 const SPHERE_RADIUS = GLOBE_R.coast; // matches CoastlineRenderer
+const _xyz = [0, 0, 0]; // lonLatToSphere scratch
 
 export class CoastlineTileRenderer {
     constructor(scene) {
@@ -498,7 +499,6 @@ export class CoastlineTileRenderer {
         }
 
         const zoom = this._currentZoom;
-        const DEG2RAD = Math.PI / 180;
 
         // Pre-count total segments for pre-allocated Float32Array
         let totalSegments = 0;
@@ -528,13 +528,10 @@ export class CoastlineTileRenderer {
                 let px, py, pz;
                 for (let i = 0; i < lineString.length; i++) {
                     const [lon, lat] = lineString[i];
-                    const lonRad = lon * DEG2RAD;
-                    const latRad = lat * DEG2RAD;
-                    const cosLat = Math.cos(latRad);
-
-                    const x = SPHERE_RADIUS * cosLat * Math.sin(lonRad);
-                    const y = SPHERE_RADIUS * Math.sin(latRad);
-                    const z = SPHERE_RADIUS * cosLat * Math.cos(lonRad);
+                    lonLatToSphere(lon, lat, SPHERE_RADIUS, _xyz);
+                    const x = _xyz[0],
+                        y = _xyz[1],
+                        z = _xyz[2];
 
                     if (i > 0) {
                         positions[offset++] = px;

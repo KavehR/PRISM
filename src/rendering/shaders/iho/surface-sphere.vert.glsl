@@ -16,7 +16,7 @@ varying vec2 vUv;
 
 // Reconstruct sphere direction from UV using the mesh's geographic extent.
 // uv.x=0 → west, uv.x=1 → east; uv.y=0 → south, uv.y=1 → north.
-// Convention matches S-111 / CoastlineRenderer:
+// GLSL twin of lonLatToSphere (src/utils/CoordinateTransforms.js):
 //   x = R*cos(lat)*sin(lon), y = R*sin(lat), z = R*cos(lat)*cos(lon)
 vec3 uvToSphereDir(vec2 tc) {
     float lon = lonStart + tc.x * lonLength;

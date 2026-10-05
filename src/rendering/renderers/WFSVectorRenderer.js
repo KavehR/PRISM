@@ -25,7 +25,7 @@
 
 import * as THREE from 'three';
 import { createLogger } from '../../utils/Logger.js';
-import { GLOBE_R } from '../../utils/CoordinateTransforms.js';
+import { GLOBE_R, lonLatToSphere } from '../../utils/CoordinateTransforms.js';
 import { pickJsonOutputFormat } from '../../data/parsers/wfs/WfsCapabilitiesParser.js';
 
 const log = createLogger('WFSVectorRenderer');
@@ -37,7 +37,6 @@ const DEFAULT_Y_SLOT = 0;
 // Sphere radius for WFS features — just above WMS so features
 // sit flush on top of raster overlays without z-fighting.
 const SPHERE_R = GLOBE_R.wfs;
-const DEG_TO_RAD = Math.PI / 180;
 
 // Hard-cap on how many features we download + render per import. Large
 // feature collections blow the GPU budget and lock the main thread when
@@ -427,16 +426,7 @@ export class WFSVectorRenderer {
     _rebuildSpherical() {
         this._disposeSpherical();
 
-        const sphere = (lon, lat) => {
-            const lonRad = lon * DEG_TO_RAD;
-            const latRad = lat * DEG_TO_RAD;
-            const cLat = Math.cos(latRad);
-            return [
-                SPHERE_R * cLat * Math.sin(lonRad),
-                SPHERE_R * Math.sin(latRad),
-                SPHERE_R * cLat * Math.cos(lonRad),
-            ];
-        };
+        const sphere = (lon, lat) => lonLatToSphere(lon, lat, SPHERE_R);
 
         if (this._pointsXY) {
             const src = this._pointsXY;

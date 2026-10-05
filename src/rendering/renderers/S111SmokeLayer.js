@@ -17,7 +17,7 @@
 
 import * as THREE from 'three';
 import { createLogger } from '../../utils/Logger.js';
-import { GLOBE_R, STACK_OFFSET_M, LEGACY_PLANAR_Y } from '../../utils/CoordinateTransforms.js';
+import { GLOBE_R, STACK_OFFSET_M, LEGACY_PLANAR_Y, lonLatToSphere } from '../../utils/CoordinateTransforms.js';
 
 const log = createLogger('S111SmokeLayer');
 
@@ -648,13 +648,7 @@ export class S111SmokeLayer {
             // Project
             if (isSpherical) {
                 const SPH_DEPTH_SCALE = 5e-6;
-                const latR = lat * _DEG;
-                const lonR = lon * _DEG;
-                const cLat = Math.cos(latR);
-                const R = S111_SPHERE_R - depth * SPH_DEPTH_SCALE;
-                verts[off] = R * cLat * Math.sin(lonR);
-                verts[off + 1] = R * Math.sin(latR);
-                verts[off + 2] = R * cLat * Math.cos(lonR);
+                lonLatToSphere(lon, lat, S111_SPHERE_R - depth * SPH_DEPTH_SCALE, verts, off);
             } else {
                 const yPos =
                     depth > 0
@@ -830,20 +824,8 @@ export class S111SmokeLayer {
                 const seg = partBase + t * 6;
 
                 if (isSpherical) {
-                    let latR = prevLat * _DEG,
-                        lonR = prevLon * _DEG;
-                    let cLat = Math.cos(latR);
-                    let R = S111_SPHERE_R - prevDepth * SPH;
-                    verts[seg] = R * cLat * Math.sin(lonR);
-                    verts[seg + 1] = R * Math.sin(latR);
-                    verts[seg + 2] = R * cLat * Math.cos(lonR);
-                    latR = tLat * _DEG;
-                    lonR = tLon * _DEG;
-                    cLat = Math.cos(latR);
-                    R = S111_SPHERE_R - tDepth * SPH;
-                    verts[seg + 3] = R * cLat * Math.sin(lonR);
-                    verts[seg + 4] = R * Math.sin(latR);
-                    verts[seg + 5] = R * cLat * Math.cos(lonR);
+                    lonLatToSphere(prevLon, prevLat, S111_SPHERE_R - prevDepth * SPH, verts, seg);
+                    lonLatToSphere(tLon, tLat, S111_SPHERE_R - tDepth * SPH, verts, seg + 3);
                 } else {
                     const yPrev =
                         prevDepth > 0

@@ -39,7 +39,7 @@ import * as THREE from 'three';
 import { BaseRenderer, RendererState } from './BaseRenderer.js';
 import { eventBus } from '../../utils/EventBus.js';
 import { createLogger } from '../../utils/Logger.js';
-import { GLOBE_R, LEGACY_PLANAR_Y } from '../../utils/CoordinateTransforms.js';
+import { GLOBE_R, LEGACY_PLANAR_Y, lonLatToSphere } from '../../utils/CoordinateTransforms.js';
 
 const log = createLogger('CoastlineRenderer');
 
@@ -416,14 +416,7 @@ export class CoastlineRenderer extends BaseRenderer {
                 const points = [];
                 for (let i = 0; i < lineString.length; i++) {
                     const [lon, lat] = lineString[i];
-                    const lonRad = (lon * Math.PI) / 180;
-                    const latRad = (lat * Math.PI) / 180;
-
-                    const x = SPHERICAL_SURFACE_RADIUS * Math.cos(latRad) * Math.sin(lonRad);
-                    const y = SPHERICAL_SURFACE_RADIUS * Math.sin(latRad);
-                    const z = SPHERICAL_SURFACE_RADIUS * Math.cos(latRad) * Math.cos(lonRad);
-
-                    points.push(new THREE.Vector3(x, y, z));
+                    points.push(new THREE.Vector3().fromArray(lonLatToSphere(lon, lat, SPHERICAL_SURFACE_RADIUS)));
                 }
 
                 if (points.length >= 2) {
