@@ -29,23 +29,16 @@
 
 import { createLogger } from '../../utils/Logger.js';
 import { erddapResponseCache } from '../cache/ERDDAPResponseCache.js';
+import { NETWORK, MAX_RESPONSE_BYTES } from '../../utils/EngineConfig.js';
 
 const log = createLogger('ERDDAPStreamLoader');
 
 /** Default throttle: ~1 req/s to be courteous to public ERDDAP servers. */
-const DEFAULT_REQUEST_DELAY_MS = 1100;
+const DEFAULT_REQUEST_DELAY_MS = NETWORK.erddap.requestDelayMs;
 /** Max retries before giving up on a slice. */
-const DEFAULT_MAX_RETRIES = 5;
+const DEFAULT_MAX_RETRIES = NETWORK.erddap.maxRetries;
 /** Base for exponential backoff: 2s, 4s, 8s, 16s, 32s. */
-const DEFAULT_BACKOFF_BASE_MS = 2000;
-
-/**
- * Single-request size ceiling. A whole-volume fetch larger than this is
- * rejected before the GET is issued. 20 MB is our sweet spot between server
- * compute and HTTP efficiency — per NCEI etiquette Kaveh agreed (10–50 MB
- * range).
- */
-export const MAX_RESPONSE_BYTES = 20 * 1024 * 1024;
+const DEFAULT_BACKOFF_BASE_MS = NETWORK.erddap.backoffBaseMs;
 
 /**
  * Tiny concurrency primitive — runs up to `limit` tasks in parallel, preserving

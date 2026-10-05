@@ -26,6 +26,7 @@
 import * as THREE from 'three';
 import { createLogger } from '../../utils/Logger.js';
 import { GLOBE_R, LEGACY_PLANAR_Y, lonLatToSphere } from '../../utils/CoordinateTransforms.js';
+import { NETWORK, CACHE_CAPS } from '../../utils/EngineConfig.js';
 import { eventBus } from '../../utils/EventBus.js';
 import { credentialManager } from '../../utils/CredentialManager.js';
 
@@ -58,12 +59,12 @@ const TILE_SIZE_PX = 256;
 const TILE_CANVAS_SIZE = 2048; // composite canvas resolution (higher = sharper)
 const TILE_MAX_ZOOM = 10;
 const TILE_MIN_ZOOM = 0;
-const TILE_MAX_CACHE = 1024; // covers ~4 full zoom levels
-const TILE_CONCURRENCY = 4; // parallel GetMap fetches
-const TILE_LOAD_TIMEOUT_MS = 15000;   // per-tile Image load timeout
-const TILE_RETRY_BASE_MS = 2000;      // initial retry backoff after failure
-const TILE_RETRY_MAX_MS = 30000;      // max retry backoff
-const TILE_MAX_FAILURES = 5;          // backoff exponent cap (no permanent exclusion)
+const TILE_MAX_CACHE = CACHE_CAPS.wmsTiles; // covers ~4 full zoom levels
+const TILE_CONCURRENCY = NETWORK.wmsTiles.concurrency; // parallel GetMap fetches
+const TILE_LOAD_TIMEOUT_MS = NETWORK.wmsTiles.loadTimeoutMs; // per-tile Image load timeout
+const TILE_RETRY_BASE_MS = NETWORK.wmsTiles.retryBaseMs; // initial retry backoff after failure
+const TILE_RETRY_MAX_MS = NETWORK.wmsTiles.retryMaxMs; // max retry backoff
+const TILE_MAX_FAILURES = NETWORK.wmsTiles.maxFailures; // backoff exponent cap (no permanent exclusion)
 const TRAVEL_FETCH_THROTTLE_MS = 500; // min interval between fetch rounds during continuous travel
 
 const DEFAULT_TRANSPARENT_PIXEL =

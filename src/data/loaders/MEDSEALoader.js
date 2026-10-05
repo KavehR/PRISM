@@ -12,11 +12,12 @@
  */
 
 import { createLogger } from '../../utils/Logger.js';
+import { NETWORK } from '../../utils/EngineConfig.js';
 
 const log = createLogger('MEDSEALoader');
 
 /** Max concurrent Range requests to avoid ERR_INSUFFICIENT_RESOURCES. */
-const MAX_CONCURRENT = 4;
+const MAX_CONCURRENT = NETWORK.medseaRanges.concurrency;
 
 /**
  * Load the MEDSEA metadata JSON.

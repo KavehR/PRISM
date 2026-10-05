@@ -43,20 +43,18 @@
  */
 
 import { createLogger } from '../../utils/Logger.js';
+import { NETWORK, MAX_RESPONSE_BYTES } from '../../utils/EngineConfig.js';
 
 const log = createLogger('OPeNDAPStreamLoader');
 
-const DEFAULT_REQUEST_DELAY_MS = 800;
-const DEFAULT_MAX_RETRIES = 4;
-const DEFAULT_BACKOFF_BASE_MS = 2000;
+const DEFAULT_REQUEST_DELAY_MS = NETWORK.opendap.requestDelayMs;
+const DEFAULT_MAX_RETRIES = NETWORK.opendap.maxRetries;
+const DEFAULT_BACKOFF_BASE_MS = NETWORK.opendap.backoffBaseMs;
 
-/**
- * Single-request size ceiling. Mirrors ERDDAPStreamLoader's 20 MB cap.
- * OPeNDAP ASCII payloads are ~4× larger than the equivalent binary, but the
- * budget check runs on the caller-estimated cell count × 4 B (binary size),
- * so in practice we bail at ~5 MB ASCII which is still generous.
- */
-export const MAX_RESPONSE_BYTES = 20 * 1024 * 1024;
+// Single-request size ceiling: MAX_RESPONSE_BYTES, shared with ERDDAP.
+// OPeNDAP ASCII payloads are ~4× larger than the equivalent binary, but the
+// budget check runs on the caller-estimated cell count × 4 B (binary size),
+// so in practice we bail at ~5 MB ASCII which is still generous.
 
 /**
  * Which coordinate-variable names to probe when the caller asks for a

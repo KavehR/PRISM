@@ -14,13 +14,12 @@
 
 import * as THREE from 'three';
 import { createLogger } from '../utils/Logger.js';
+import { MEMORY_CAPS } from '../utils/EngineConfig.js';
 
 const log = createLogger('TileAtlas');
 
-// Largest single GL resource the driver will allocate.  Measured on
-// ANGLE/D3D11 + RTX 5080: 512x512x1057 (1057 MB) succeeds, 512x512x1321
-// (1321 MB) returns INVALID_OPERATION.  Held slightly under that.
-const MAX_RESOURCE_BYTES = 1000 * 1024 * 1024;
+// Largest single GL resource the driver will allocate (EngineConfig).
+const MAX_RESOURCE_BYTES = MEMORY_CAPS.atlasResourceBytes;
 
 // Atlas array textures the shader branch chain can address.
 const MAX_ATLAS_TEXTURES = 6;

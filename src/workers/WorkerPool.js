@@ -6,6 +6,7 @@
  */
 
 import { createLogger } from '../utils/Logger.js';
+import { MAX_WORKERS, workerCount } from '../utils/EngineConfig.js';
 
 const log = createLogger('WorkerPool');
 
@@ -20,7 +21,7 @@ export class WorkerPool {
      */
     constructor(scriptURL, size = null) {
         this.scriptURL = scriptURL;
-        this.size = size || Math.min(16, navigator.hardwareConcurrency || 4);
+        this.size = size || workerCount();
         this.workers = [];
         this.callbacks = new Map();
         this.next = 0;
@@ -182,7 +183,7 @@ export class WorkerPool {
  */
 export function createWorkerPool(scriptURL, options = {}) {
     const minWorkers = options.minWorkers || 2;
-    const maxWorkers = options.maxWorkers || 16;
+    const maxWorkers = options.maxWorkers || MAX_WORKERS;
     const hardwareCores = navigator.hardwareConcurrency || 4;
     const size = Math.min(maxWorkers, Math.max(minWorkers, hardwareCores));
 

@@ -23,13 +23,14 @@
  */
 
 import { createLogger } from '../../utils/Logger.js';
+import { CACHE_CAPS } from '../../utils/EngineConfig.js';
 
 const log = createLogger('ERDDAPResponseCache');
 
 const DB_NAME = 'prism-erddap-cache';
 const DB_VERSION = 1;
 const STORE_NAME = 'responses';
-const MAX_CACHE_BYTES = 200 * 1024 * 1024; // 200 MB
+const MAX_CACHE_BYTES = CACHE_CAPS.erddapResponseBytes;
 
 /**
  * Singleton cache. Opens the IndexedDB on first use; silently degrades to a

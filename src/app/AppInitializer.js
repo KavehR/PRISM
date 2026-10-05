@@ -21,6 +21,7 @@ import { Dataset, DataSpec, DatasetEvents } from '../project/Dataset.js';
 import { GradientManager } from './GradientManager.js';
 import { CLIP_CONTROL_LABELS } from './ClippingManager.js';
 import { STACK_OFFSET_M, LEGACY_PLANAR_Y } from '../utils/CoordinateTransforms.js';
+import { PLAYBACK_DURATION_S } from '../utils/EngineConfig.js';
 import { TooltipDispatcher } from '../ui/TooltipDispatcher.js';
 import { createTrackingTooltipProvider } from '../ui/providers/TrackingTooltipProvider.js';
 import { createS111TooltipProvider } from '../ui/providers/S111TooltipProvider.js';
@@ -314,7 +315,7 @@ export class AppInitializer {
         const { TimelineAnimator } = await import('../rendering/controllers/TimelineAnimator.js');
 
         APP.timelinePanel = new TimelinePanel(document.body, {
-            duration: this.config.timeline?.duration || 45,
+            duration: this.config.timeline?.duration || PLAYBACK_DURATION_S,
             speed: 1.0,
             onProgressChange: (progress) => {
                 if (APP.trackingRenderer) APP.trackingRenderer.setProgress(progress);
@@ -327,7 +328,7 @@ export class AppInitializer {
         APP.timelinePanel.hide();
 
         APP.timelineAnimator = new TimelineAnimator({
-            duration: this.config.timeline?.duration || 45,
+            duration: this.config.timeline?.duration || PLAYBACK_DURATION_S,
             speed: 1.0,
             loop: true,
         });

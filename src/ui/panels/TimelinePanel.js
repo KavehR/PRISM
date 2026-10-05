@@ -12,6 +12,7 @@
 
 import { eventBus } from '../../utils/EventBus.js';
 import { createLogger } from '../../utils/Logger.js';
+import { PLAYBACK_DURATION_S } from '../../utils/EngineConfig.js';
 
 const log = createLogger('TimelinePanel');
 
@@ -43,7 +44,7 @@ export class TimelinePanel {
         // State
         this.isPlaying = false;
         this.progress = 0; // 0-1
-        this.duration = options.duration || 45; // seconds
+        this.duration = options.duration || PLAYBACK_DURATION_S; // seconds
         this.speed = options.speed || 1.0;
         this.showAllCampaigns = true; // Sync mode
 

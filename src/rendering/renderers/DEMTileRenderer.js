@@ -15,6 +15,7 @@ import { LRUCache } from '../../data/cache/LRUCache.js';
 import { eventBus } from '../../utils/EventBus.js';
 import { createLogger } from '../../utils/Logger.js';
 import { TileAtlas, supportsAtlas } from '../TileAtlas.js';
+import { MEMORY_CAPS, workerCount } from '../../utils/EngineConfig.js';
 import {
     calculateVisibleTileRange,
     calculateValidTileBounds,
@@ -223,7 +224,7 @@ export class DEMTileRenderer extends BaseRenderer {
         this.alignmentOffset = { x: 0, y: 0 };
 
         // Dynamic snapshot resolution
-        this._maxTextureSize = 4096;
+        this._maxTextureSize = MEMORY_CAPS.demTexturePx;
         this._lastResolutionChangeTime = 0;
 
         // Mini-map canvas
@@ -361,7 +362,7 @@ export class DEMTileRenderer extends BaseRenderer {
     _initWorkerPool() {
         // Use root-level lz4Worker.js which has correct paths to LZ4 WASM bundle
         const workerUrl = new URL('../../../lz4Worker.js', import.meta.url).href;
-        const threadCount = Math.min(16, navigator.hardwareConcurrency || 4);
+        const threadCount = workerCount();
         this.workerPool = new WorkerPool(workerUrl, threadCount);
         log.info(`WorkerPool initialized with ${threadCount} workers`);
     }
@@ -372,11 +373,12 @@ export class DEMTileRenderer extends BaseRenderer {
      * @private
      */
     _computeInitialCacheSize() {
-        const deviceMemGB = navigator.deviceMemory || 4;
+        const budget = MEMORY_CAPS.demTileCache;
+        const deviceMemGB = navigator.deviceMemory || budget.defaultDeviceMemoryGB;
         // Each tile is tileSize^2 * 4 bytes (Float32)
         const bytesPerTile = this.tileSize * this.tileSize * 4;
-        const maxTiles = Math.floor((deviceMemGB * 0.25 * 1024 * 1024 * 1024) / bytesPerTile);
-        const clamped = Math.max(200, Math.min(4000, maxTiles));
+        const maxTiles = Math.floor((deviceMemGB * budget.deviceMemoryShare * 1024 * 1024 * 1024) / bytesPerTile);
+        const clamped = Math.max(budget.minTiles, Math.min(budget.maxTiles, maxTiles));
         log.info(`Adaptive cache: deviceMemory=${deviceMemGB}GB, maxTiles=${clamped}`);
         return clamped;
     }
@@ -1225,7 +1227,7 @@ export class DEMTileRenderer extends BaseRenderer {
             const mosaicSize = this.tileSize * (1 << this._userZoom);
             const needed = Math.ceil((lonRange / 360) * mosaicSize);
             const po2 = Math.pow(2, Math.ceil(Math.log2(Math.max(256, needed))));
-            const maxSafe = this._maxTextureSize || 4096;
+            const maxSafe = this._maxTextureSize || MEMORY_CAPS.demTexturePx;
             return Math.max(DEFAULT_PLANE_SIZE, Math.min(po2, maxSafe));
         }
         // Auto mode: fixed 2048 — stable, no resizing during zoom/pan.
@@ -1239,9 +1241,9 @@ export class DEMTileRenderer extends BaseRenderer {
             // that size is ever allocated — so an atlas-first host may exceed
             // it.  Such a host has no CPU fallback above the limit.
             if (this._releaseSnapshotOnAtlas) return this._pinnedSnapshotSize;
-            return Math.min(this._pinnedSnapshotSize, this._maxTextureSize || 4096);
+            return Math.min(this._pinnedSnapshotSize, this._maxTextureSize || MEMORY_CAPS.demTexturePx);
         }
-        return Math.min(DEFAULT_PLANE_SIZE, this._maxTextureSize || 4096);
+        return Math.min(DEFAULT_PLANE_SIZE, this._maxTextureSize || MEMORY_CAPS.demTexturePx);
     }
 
     /**
@@ -3621,7 +3623,7 @@ export class DEMTileRenderer extends BaseRenderer {
         // memory on constrained devices (iPadOS Firefox OOMs above this —
         // the snapshot + assembled buffer + geometry together exceed budget).
         const mosaicSize = this.tileSize * Math.pow(2, globeZoom);
-        return Math.min(mosaicSize, this._maxTextureSize, 4096);
+        return Math.min(mosaicSize, this._maxTextureSize, MEMORY_CAPS.demTexturePx);
     }
 
     /**
@@ -3632,7 +3634,7 @@ export class DEMTileRenderer extends BaseRenderer {
      */
     getBestGlobeZoom() {
         const gpuMax = Math.floor(Math.log2(this._maxTextureSize / this.tileSize));
-        const memSafe = Math.floor(Math.log2(4096 / this.tileSize)); // zoom 4
+        const memSafe = Math.floor(Math.log2(MEMORY_CAPS.demTexturePx / this.tileSize)); // zoom 4
         return Math.min(gpuMax, memSafe, this.maxZoom);
     }
 
@@ -3688,7 +3690,7 @@ export class DEMTileRenderer extends BaseRenderer {
      * @returns {number}
      */
     getMaxZoomForPlane(lonRange, ceiling = this.maxZoom) {
-        const MAX_PLANE = 4096;
+        const MAX_PLANE = MEMORY_CAPS.demTexturePx;
         for (let z = ceiling; z >= 0; z--) {
             const mosaicSize = this.tileSize * (1 << z);
             const needed = Math.ceil((lonRange / 360) * mosaicSize);

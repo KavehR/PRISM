@@ -20,6 +20,7 @@ import { eventBus } from '../../utils/EventBus.js';
 import { createLogger } from '../../utils/Logger.js';
 import { SpinoffGenerator } from '../generators/SpinoffGenerator.js';
 import { DEPTH_BOUNDS_KM } from '../../utils/CoordinateTransforms.js';
+import { PLAYBACK_DURATION_S } from '../../utils/EngineConfig.js';
 import { CLIP_CONTROL_LABELS } from '../../app/ClippingManager.js';
 import { DEFAULT_MENUS } from '../components/MenuBar.js';
 import { resolveFormatter } from '../Formatters.js';
@@ -1853,7 +1854,7 @@ export class SpinoffPanel {
             gradientStops: this.appRef?.defaultVolumeGradient || this._getGradientStops(),
             volumeGradient: this.appRef?.defaultVolumeGradient || null,
             timeline: {
-                duration: this.appRef?.timelineAnimator?.duration || 45,
+                duration: this.appRef?.timelineAnimator?.duration || PLAYBACK_DURATION_S,
             },
             dockLayout: this.appRef?.dockManager ? this.appRef.dockManager.exportLayout() : null,
         };

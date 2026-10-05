@@ -21,11 +21,12 @@ import { TrackingDataLoader, TRACK_COLOR_PALETTE } from '../../data/loaders/Trac
 import { eventBus } from '../../utils/EventBus.js';
 import { createLogger } from '../../utils/Logger.js';
 import { GLOBE_R, LEGACY_PLANAR_Y, lonLatToSphere } from '../../utils/CoordinateTransforms.js';
+import { FEATURE_CAPS, PLAYBACK_DURATION_S } from '../../utils/EngineConfig.js';
 
 const log = createLogger('TrackingRenderer');
 
 // Maximum points per trajectory line
-const MAX_TRAJECTORY_POINTS = 10000;
+const MAX_TRAJECTORY_POINTS = FEATURE_CAPS.trackPoints;
 
 // Spherical surface radius — slightly above coastlines to avoid z-fighting
 const SPHERICAL_TRACKING_RADIUS = GLOBE_R.tracking;
@@ -68,7 +69,7 @@ export class TrackingRenderer extends BaseRenderer {
         this.currentProgress = 0;
         this.isPlaying = false;
         this.animationSpeed = 1.0;
-        this.animationDuration = 45; // seconds
+        this.animationDuration = PLAYBACK_DURATION_S; // seconds
         this.animationStartTime = 0;
         this.showAllCampaigns = true; // Sync mode vs chronological
 

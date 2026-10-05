@@ -26,6 +26,7 @@
 import * as THREE from 'three';
 import { createLogger } from '../../utils/Logger.js';
 import { GLOBE_R, lonLatToSphere } from '../../utils/CoordinateTransforms.js';
+import { FEATURE_CAPS } from '../../utils/EngineConfig.js';
 import { pickJsonOutputFormat } from '../../data/parsers/wfs/WfsCapabilitiesParser.js';
 
 const log = createLogger('WFSVectorRenderer');
@@ -41,7 +42,7 @@ const SPHERE_R = GLOBE_R.wfs;
 // Hard-cap on how many features we download + render per import. Large
 // feature collections blow the GPU budget and lock the main thread when
 // parsed. v1 caps at MAX_FEATURES; overflow surfaces in the status line.
-const MAX_FEATURES = 10000;
+const MAX_FEATURES = FEATURE_CAPS.wfsFeatures;
 
 // Default screen-space point size (pixels) for Point/MultiPoint geometries.
 const DEFAULT_POINT_SIZE = 6;
