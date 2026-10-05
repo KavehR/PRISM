@@ -22,6 +22,7 @@ import { GradientManager } from './GradientManager.js';
 import { CLIP_CONTROL_LABELS } from './ClippingManager.js';
 import { STACK_OFFSET_M, LEGACY_PLANAR_Y } from '../utils/CoordinateTransforms.js';
 import { PLAYBACK_DURATION_S } from '../utils/EngineConfig.js';
+import { codeUrl, dataUrl } from '../utils/appUrls.js';
 import { TooltipDispatcher } from '../ui/TooltipDispatcher.js';
 import { createTrackingTooltipProvider } from '../ui/providers/TrackingTooltipProvider.js';
 import { createS111TooltipProvider } from '../ui/providers/S111TooltipProvider.js';
@@ -46,6 +47,17 @@ export class AppInitializer {
 
         /** @private Active camera animation state (null when idle) */
         this._cameraAnim = null;
+    }
+
+    /**
+     * URL of a data file: under the spin-off's `_basePath` when the config
+     * sets one, else under the data root.
+     * @param {string} rel - Path under the data root (no leading slash)
+     * @returns {string}
+     */
+    _dataUrl(rel) {
+        const base = this.config._basePath;
+        return base ? base + rel : dataUrl(rel);
     }
 
     // ====================================================================
@@ -168,8 +180,7 @@ export class AppInitializer {
             yOffset: LEGACY_PLANAR_Y.coast,
         });
         try {
-            const basePath = this.config._basePath || '/prism/';
-            await APP.coastlineRenderer.loadData(basePath + 'data/coastlines.json');
+            await APP.coastlineRenderer.loadData(this._dataUrl('data/coastlines.json'));
             log.info('Coastlines loaded');
         } catch (e) {
             log.error('Failed to load coastlines:', e);
@@ -193,7 +204,6 @@ export class AppInitializer {
         const gebco = demDatasets.find((d) => d.name.toLowerCase().includes('gebco'));
         if (!gebco) return;
 
-        const basePath = config._basePath || '/prism/';
         const vp = config.viewport || {};
         const centerLat = vp.latMin != null && vp.latMax != null ? (vp.latMin + vp.latMax) / 2 : 34.5;
         const centerLon = vp.lonMin != null && vp.lonMax != null ? (vp.lonMin + vp.lonMax) / 2 : 33.0;
@@ -203,7 +213,7 @@ export class AppInitializer {
             planeSize: 1024,
             tileSize: 256,
             initialZoom: 3,
-            folder: basePath + (gebco.dataSource?.tileFolder || 'data/GEBCO_2024_tile_lz4'),
+            folder: this._dataUrl(gebco.dataSource?.tileFolder || 'data/GEBCO_2024_tile_lz4'),
             coordinateScale: 1 / 1024,
         });
         APP.demRendererGEBCO.init(APP.camera);
@@ -218,7 +228,7 @@ export class AppInitializer {
 
         try {
             await APP.demRendererGEBCO.loadMetadata(
-                basePath + (gebco.dataSource?.metadataPath || 'data/GEBCO_2024_metadata.json')
+                this._dataUrl(gebco.dataSource?.metadataPath || 'data/GEBCO_2024_metadata.json')
             );
             // Planar anchor matches WORLD_Y_PER_METER so DEM displacement
             // glues to the volume slot's depth scale. Spherical is a
@@ -272,7 +282,6 @@ export class AppInitializer {
         const trackDs = (config.datasets || []).find((d) => d.included && d.dataSpec === DataSpec.TRACKING_DATA);
         if (!trackDs) return;
 
-        const basePath = config._basePath || '/prism/';
         const path = trackDs.dataSource?.path || 'data/tracking.csv';
 
         const { TrackingRenderer } = await import('../rendering/renderers/TrackingRenderer.js');
@@ -281,7 +290,7 @@ export class AppInitializer {
         });
         APP.trackingRenderer.init();
         try {
-            const loaded = await APP.trackingRenderer.loadData(basePath + path);
+            const loaded = await APP.trackingRenderer.loadData(this._dataUrl(path));
             if (loaded) {
                 APP.trackingRenderer.dataLoader = APP.trackingRenderer._dataLoader || APP.trackingRenderer.dataLoader;
                 APP.trackingRenderer.setProgress(0);
@@ -366,7 +375,7 @@ export class AppInitializer {
 
         const ds = s111Datasets[0];
         const src = ds.dataSource || {};
-        const basePath = (config._basePath || '/prism/') + (src.basePath || 'data/IHO/converted/');
+        const basePath = this._dataUrl(src.basePath || 'data/IHO/converted/');
         const files = src.files || [];
 
         if (files.length === 0) {
@@ -414,8 +423,7 @@ export class AppInitializer {
 
         const ds = s102Datasets[0];
         const src = ds.dataSource || {};
-        const basePath = config._basePath || '/prism/';
-        const jsonUrl = basePath + (src.jsonUrl || 'data/IHO/converted/s102_bathy.json');
+        const jsonUrl = this._dataUrl(src.jsonUrl || 'data/IHO/converted/s102_bathy.json');
 
         try {
             await this._loadIHOShaders();
@@ -510,7 +518,7 @@ export class AppInitializer {
         this._s104Layers = [];
         const ds = s104Datasets[0];
         const src = ds.dataSource || {};
-        const basePath = (config._basePath || '/prism/') + (src.basePath || 'data/IHO/converted/');
+        const basePath = this._dataUrl(src.basePath || 'data/IHO/converted/');
         const files = src.files || [];
 
         if (files.length === 0) {
@@ -650,7 +658,6 @@ export class AppInitializer {
         APP._getTSActiveData = () => ts.getActiveData();
         APP.setTSActivePeriod = (datasetId, periodIdx) => ts.setActivePeriod(datasetId, periodIdx);
 
-        const basePath = config._basePath || '/prism/';
         for (const ds of tsDatasets) {
             const src = ds.dataSource || {};
             if (src.jsonFile) {
@@ -670,10 +677,9 @@ export class AppInitializer {
 
     async _loadIHOShaders() {
         if (this._ihoVert) return;
-        const basePath = this.config._basePath || '/prism/';
         const [vert, frag] = await Promise.all([
-            fetch(basePath + 'src/rendering/shaders/iho/surface.vert.glsl').then((r) => r.text()),
-            fetch(basePath + 'src/rendering/shaders/iho/surface.frag.glsl').then((r) => r.text()),
+            fetch(codeUrl('src/rendering/shaders/iho/surface.vert.glsl')).then((r) => r.text()),
+            fetch(codeUrl('src/rendering/shaders/iho/surface.frag.glsl')).then((r) => r.text()),
         ]);
         this._ihoVert = vert;
         this._ihoFrag = frag;
@@ -785,12 +791,11 @@ export class AppInitializer {
         const volDs = (config.datasets || []).find((d) => d.included && d.dataSpec === DataSpec.VOLUMETRIC_3D);
         if (!volDs || !APP.volumeRenderer) return;
 
-        const basePath = config._basePath || '/prism/';
         const path = volDs.dataSource?.path || 'data/sat_world.bin';
         const vp = config.viewport || {};
 
         try {
-            const response = await fetch(basePath + path);
+            const response = await fetch(this._dataUrl(path));
             if (!response.ok) throw new Error('HTTP ' + response.status);
             const arrayBuffer = await response.arrayBuffer();
             const headerView = new DataView(arrayBuffer);
