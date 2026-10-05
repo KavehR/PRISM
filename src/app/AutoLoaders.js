@@ -444,7 +444,7 @@ export class AutoLoaders {
                 units: 'degC',
                 source: 'MEDSEA_MULTIYEAR_PHY_006_004',
                 temporalResolution: 'P1D-m',
-                reason: 'Absent aligned seasonal baseline and local temperature series. Metadata subProduct incorrectly remains P1M-m (provenance inconsistency). Rendering cache uses normalized fill-to-0/valid-to-[.02,1]/flipsY â€” not a local observational series.',
+                reason: 'Absent aligned seasonal baseline and local temperature series. Metadata subProduct incorrectly remains P1M-m (provenance inconsistency). Rendering cache uses normalized fill-to-0/valid-to-[.02,1]/flipsY — not a local observational series.',
             },
         });
     }

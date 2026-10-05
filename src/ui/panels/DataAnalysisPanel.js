@@ -2187,7 +2187,7 @@ export class DataAnalysisPanel {
             };
         }
 
-        // Resolve the selected dataset ID at every call â€” never cache
+        // Resolve the selected dataset ID at every call — never cache
         const dsId = pm.activeDatasetId || (pm.activeGroupChildren?.length === 1 ? pm.activeGroupChildren[0] : null);
         if (!dsId) return { applicable: false, reason: 'No dataset selected' };
 

@@ -482,7 +482,7 @@ export class TSRenderer {
                     ribbonStation: !!meta.ribbonStation,
                     description: `${meta.station.location}, ${meta.numDepths} depths, ${meta.temperature.unit}`,
                     marineHeatwave: meta.ribbonStation
-                        ? { applicable: false, reason: 'Synthetic/CMEMS ribbon projection â€” not local observations' }
+                        ? { applicable: false, reason: 'Synthetic/CMEMS ribbon projection — not local observations' }
                         : {
                               applicable: true,
                               eligible: true,
