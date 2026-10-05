@@ -13,7 +13,6 @@ import * as THREE from 'three';
 import { DataSpec } from '../project/Dataset.js';
 import { typeRegistry } from '../types/TypeRegistry.js';
 import { ihoBoundsCenterOnSphere } from './IHOHelpers.js';
-import { formatDepthRange } from '../utils/altitude.js';
 import { LEGACY_PLANAR_Y } from '../utils/CoordinateTransforms.js';
 
 export class NavigationHelpers {
@@ -438,31 +437,9 @@ export class NavigationHelpers {
         const src = dataset.dataSource;
         if (src?.path) add('Source', src.path);
         else if (src?.metadataPath) add('Source', src.metadataPath);
-        if (dataset.dataSpec === DataSpec.VOLUMETRIC_3D) {
-            const dims = dataset.dataMetadata?.dimensions;
-            if (dims) add('Grid', `${dims.x} \u00d7 ${dims.y} \u00d7 ${dims.z}`);
-            const bounds = dataset.dataMetadata?.bounds;
-            if (bounds?.depth) add('Depth', formatDepthRange(bounds.depth[0], bounds.depth[1]));
-            if (dataset.dataMetadata?.unit) add('Unit', dataset.dataMetadata.unit);
-        }
-        if (dataset.dataSpec === DataSpec.DEM_TILED) {
-            const tm = dataset.tileMetadata;
-            if (tm?.width && tm?.height) add('Grid', `${tm.width} \u00d7 ${tm.height}`);
-            if (tm?.statistics) {
-                add('Min', `${tm.statistics.min?.toFixed(1)} m`);
-                add('Max', `${tm.statistics.max?.toFixed(1)} m`);
-            }
-        }
-        if (dataset.dataSpec === DataSpec.TRACKING_DATA) {
-            const h = dataset.trackingMetadata?.hierarchy;
-            if (h) {
-                add('Countries', Object.keys(h).length);
-                add(
-                    'Individuals',
-                    Object.values(h).reduce((s, a) => s + a.length, 0)
-                );
-            }
-        }
+        // Type-specific rows (registration infoRows)
+        const rows = typeRegistry.get(dataset.dataSpec)?.infoRows?.(dataset) || [];
+        for (const [label, value] of rows) add(label, value);
         add('Projection', dataset.visualization?.projection);
     }
 

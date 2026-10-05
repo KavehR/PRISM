@@ -19,15 +19,15 @@ import { createLogger } from '../../utils/Logger.js';
 import { eventBus } from '../../utils/EventBus.js';
 import { ControlPanelEvents, ControlFolder } from '../components/ControlPanel.js';
 import { DataSpec } from '../../project/Dataset.js';
+import { typeRegistry } from '../../types/TypeRegistry.js';
 import { projectManager, ProjectEvents } from '../../project/ProjectManager.js';
 import { createBridgeForDataset } from '../bridges/ControlBridges.js';
 import { ControlFactory } from '../components/ControlFactory.js';
 import { INNER_RADIUS } from '../../utils/CoordinateTransforms.js';
 import { volumeDepthKm } from '../../utils/depthMapping.js';
 
-// R4: dataset types that support the Sting Ray-Probe (volumetric 3D textures only).
+// R4: types that support the Sting Ray-Probe declare `probe` in their registration.
 // DEM is deferred per Boss — probe fallback code retained but UI hidden.
-const PROBE_SUPPORTED_SPECS = new Set([DataSpec.VOLUMETRIC_3D, DataSpec.TS_WATER_COLUMN]);
 
 // MHW eligibility: determined by source-specific marineHeatwave metadata on datasets,
 // not by DataSpec type alone. See DataAnalysisPanel._resolveMHWEligibility().
@@ -2134,7 +2134,7 @@ export class DataAnalysisPanel {
 
         let probe = false;
         for (const s of specs) {
-            if (PROBE_SUPPORTED_SPECS.has(s)) probe = true;
+            if (typeRegistry.get(s)?.probe) probe = true;
         }
 
         // MHW folder visibility: driven by source-specific marineHeatwave metadata

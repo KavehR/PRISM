@@ -525,6 +525,57 @@ test('Outliner order, icons, child trees and rows come from the registrations', 
     expect(r.fallback).toEqual(['●', '▥', '⬡', '▦', '⚓', '✈', '☰', '⌇']);
 });
 
+test('Data Info rows, Raw Data tables and probe support come from the registrations', async ({ page }) => {
+    const r = await page.evaluate(async () => {
+        const { Dataset } = await import('../../src/project/Dataset.js');
+        await import('../../src/modules/tropical-signals/index.js');
+        await import('../../src/modules/metacube/index.js');
+        const { typeRegistry } = await import('../../src/types/TypeRegistry.js');
+        const { NavigationHelpers } = await import('../../src/app/NavigationHelpers.js');
+        const info = (opts) => {
+            const folder = { contentElement: document.createElement('div'), addLabel() {} };
+            new NavigationHelpers({ _dataInfoFolder: folder }).updateDataInfo(new Dataset({ name: 'x', ...opts }));
+            return [...folder.contentElement.children].map((row) => row.textContent);
+        };
+        const ids = (field) =>
+            typeRegistry
+                .all()
+                .filter((t) => t[field])
+                .map((t) => t.id);
+        const fix = { datetime: 't', lat: 1.23456, lon: 2, alt: 3, speed: 4, direction: 5 };
+        const tracks = typeRegistry
+            .get('tracks')
+            .rawData({ trackingRenderer: { dataLoader: { dataByIndividual: { b1: { records: [fix] } } } } });
+        return {
+            dem: info({
+                dataSpec: 'dem',
+                tileMetadata: { width: 4096, height: 2048, statistics: { min: -10900, max: 8000 } },
+            }),
+            volume: info({ dataSpec: 'volume', dataMetadata: { dimensions: { x: 10, y: 5, z: 3 }, unit: 'K' } }),
+            tracks: info({ dataSpec: 'tracks', trackingMetadata: { hierarchy: { Malta: [{}, {}] } } }),
+            rawData: ids('rawData'),
+            probe: ids('probe'),
+            tracksRow: tracks.rows[0],
+        };
+    });
+    const P = 'Projection: planar';
+    expect(r.dem).toEqual(['Name: x', 'Type: Tiled DEM', 'Grid: 4096 × 2048', 'Min: -10900.0 m', 'Max: 8000.0 m', P]);
+    expect(r.volume).toEqual(['Name: x', 'Type: 3D Volumetric', 'Grid: 10 × 5 × 3', 'Unit: K', P]);
+    expect(r.tracks).toEqual(['Name: x', 'Type: Tracking Data', 'Countries: 1', 'Individuals: 2', P]);
+    expect(r.rawData).toEqual(['volume', 'dem', 'tracks', 'vector-field', 'vector-features', 'metagenome']);
+    expect(r.probe).toEqual(['volume', 'ts-water-column']);
+    expect(r.tracksRow).toEqual({
+        id: 0,
+        bird: 'b1',
+        datetime: 't',
+        lat: 1.2346,
+        lon: 2,
+        alt: 3,
+        speed: 4,
+        direction: 5,
+    });
+});
+
 test('Data Info shows the type label', async ({ page }) => {
     const text = await page.evaluate(async () => {
         const { Dataset } = await import('../../src/project/Dataset.js');

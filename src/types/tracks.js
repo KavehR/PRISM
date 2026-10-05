@@ -26,16 +26,56 @@ typeRegistry.register({
             if (!ds.trackingMetadata?.hierarchy) return null;
             return { children: [...trackingChildren(ds), ...rows], expanded: false, country: ds.dataMetadata?.country };
         },
-        rows(ds) {
-            const h = ds.trackingMetadata?.hierarchy;
-            if (!h) return [];
-            return [
-                ['Countries', Object.keys(h).length],
-                ['Individuals', Object.values(h).reduce((sum, arr) => sum + arr.length, 0)],
-            ];
-        },
+        rows: trackingRows,
     },
+    infoRows: trackingRows,
+    rawData: trackingRawData,
 });
+
+function trackingRows(ds) {
+    const h = ds.trackingMetadata?.hierarchy;
+    if (!h) return [];
+    return [
+        ['Countries', Object.keys(h).length],
+        ['Individuals', Object.values(h).reduce((sum, arr) => sum + arr.length, 0)],
+    ];
+}
+
+/** Raw Data table: every GPS fix of every individual. */
+function trackingRawData(APP) {
+    const tr = APP.trackingRenderer;
+    if (!tr?.dataLoader?.dataByIndividual) return null;
+    const individuals = tr.dataLoader.dataByIndividual;
+
+    const columns = [
+        { key: 'id', label: 'ID' },
+        { key: 'bird', label: 'Individual' },
+        { key: 'datetime', label: 'Date/Time' },
+        { key: 'lat', label: 'Lat (°)' },
+        { key: 'lon', label: 'Lon (°)' },
+        { key: 'alt', label: 'Alt (m)' },
+        { key: 'speed', label: 'Speed' },
+        { key: 'direction', label: 'Direction (°)' },
+    ];
+
+    const rows = [];
+    let id = 0;
+    for (const [key, indiv] of Object.entries(individuals)) {
+        for (const rec of indiv.records) {
+            rows.push({
+                id: id++,
+                bird: key,
+                datetime: rec.datetime || '',
+                lat: +rec.lat.toFixed(4),
+                lon: +rec.lon.toFixed(4),
+                alt: +(rec.alt || 0).toFixed(1),
+                speed: +(rec.speed || 0).toFixed(1),
+                direction: +(rec.direction || 0).toFixed(1),
+            });
+        }
+    }
+    return { columns, rows, threshold: null };
+}
 
 function tracksControls(ds) {
     const range = ds.trackingMetadata.timeRange;

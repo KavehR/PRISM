@@ -20,7 +20,37 @@ typeRegistry.register({
             return { children: [...s111Children(ds), ...rows], expanded: true, country: ds.dataMetadata?.country };
         },
     },
+    rawData: vectorFieldRawData,
 });
+
+/** Raw Data table: cells of the visible layers at the current step (3-D: surface slice). */
+function vectorFieldRawData(APP, dataset) {
+    const layers = APP.s111Renderer?.layersForDataset(dataset).filter((l) => l._userVisible) || [];
+
+    const columns = [
+        { key: 'id', label: 'ID' },
+        { key: 'lat', label: 'Lat (°)' },
+        { key: 'lon', label: 'Lon (°)' },
+        { key: 'speed', label: 'Speed (m/s)' },
+        { key: 'direction', label: 'Direction (°)' },
+    ];
+
+    const rows = [];
+    let id = 0;
+    for (const layer of layers) {
+        for (const cell of layer.getCells()) {
+            rows.push({
+                id: id++,
+                lat: +cell.lat.toFixed(4),
+                lon: +cell.lon.toFixed(4),
+                speed: +cell.speed.toFixed(3),
+                direction: +(cell.direction || 0).toFixed(1),
+            });
+        }
+    }
+    if (!rows.length) return null;
+    return { columns, rows, threshold: null };
+}
 
 /** S-111 tier → period → layer folders (s111Metadata.hierarchy). */
 function s111Children(ds) {

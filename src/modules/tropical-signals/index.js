@@ -52,6 +52,8 @@ typeRegistry.register({
     ],
     bridge: createTSBridge,
     groupBridge: createTSGroupBridge,
+    // Sting Ray-Probe depth profiles
+    probe: true,
     outliner: {
         icon: { char: '▥', color: '#ff7043' },
         // Period entries; stations group by subgroup and country.

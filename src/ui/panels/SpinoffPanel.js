@@ -15,6 +15,7 @@
 
 import { projectManager, ProjectEvents } from '../../project/ProjectManager.js';
 import { DataSpec } from '../../project/Dataset.js';
+import { typeRegistry } from '../../types/TypeRegistry.js';
 import { createBridgeForDataset } from '../bridges/ControlBridges.js';
 import { eventBus } from '../../utils/EventBus.js';
 import { createLogger } from '../../utils/Logger.js';
@@ -27,19 +28,6 @@ import { DEFAULT_MENUS } from '../components/MenuBar.js';
 import { resolveFormatter } from '../Formatters.js';
 
 const log = createLogger('SpinoffPanel');
-
-/** Dataset type icon mapping (matches OutlinerPanel) */
-const DATASET_ICONS = {
-    [DataSpec.VOLUMETRIC_3D]: { char: '\u25A6', color: '#81d4fa', label: 'Volumetric' },
-    [DataSpec.DEM_TILED]: { char: '\u2630', color: '#00d4ff', label: 'DEM Tiled' },
-    [DataSpec.TRACKING_DATA]: { char: '\u2708', color: '#ff9f43', label: 'Tracking' },
-    [DataSpec.COASTLINES]: { char: '\u2307', color: '#ffcc80', label: 'Coastlines' },
-    [DataSpec.OVERLAY_2D]: { char: '\u25A1', color: '#ce93d8', label: 'Overlay' },
-    [DataSpec.S111_CURRENT]: { char: '\u2693', color: '#4fc3f7', label: 'S-111 Current' },
-    [DataSpec.S102_BATHYMETRY]: { char: '\u2693', color: '#26c6da', label: 'S-102 Bathy' },
-    [DataSpec.S104_WATER_LEVEL]: { char: '\u2693', color: '#29b6f6', label: 'S-104 Water' },
-    [DataSpec.TS_WATER_COLUMN]: { char: '\u{1F334}', color: '#66bb6a', label: 'TS Water Column' },
-};
 
 /**
  * Resolve a dot-notation path on an object.
@@ -842,7 +830,12 @@ export class SpinoffPanel {
         headerRow.appendChild(checkbox);
 
         // Icon
-        const iconInfo = DATASET_ICONS[dataset.dataSpec] || { char: '\u25CF', color: '#888', label: 'Unknown' };
+        // Same icon as the Outliner, same label as Data Info (type registration)
+        const type = typeRegistry.get(dataset.dataSpec);
+        const iconInfo = {
+            ...(type?.outliner?.icon || { char: '\u25CF', color: '#888' }),
+            label: type?.label || 'Unknown',
+        };
         const icon = document.createElement('span');
         icon.style.cssText = `color: ${iconInfo.color}; margin: 0 6px; font-size: 14px;`;
         icon.textContent = iconInfo.char;

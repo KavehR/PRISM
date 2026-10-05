@@ -15,12 +15,25 @@ test('spin-off panel builds, syncs and generates a page', async ({ prismPage: pa
         panel._syncFromGlobals();
         const { SpinoffGenerator } = await import('./src/ui/generators/SpinoffGenerator.js');
         const html = new SpinoffGenerator().generate(panel.getSpinoffConfig());
+        // Dataset rows: [icon, name, type badge] — icon and label from the type registration
+        const badge = (id) => {
+            const name = projectManager.getDataset(id).name;
+            const row = [...document.querySelectorAll('.spinoff-dataset-row')].find((r) =>
+                [...r.children].some((c) => c.textContent === name)
+            );
+            const kids = [...(row?.children || [])].map((c) => c.textContent);
+            const i = kids.indexOf(name);
+            return [kids[i - 1], kids[i + 1]];
+        };
+        const badges = { volume: badge(projectManager.volumeDatasetId), dem: badge(projectManager.gebcoDatasetId) };
         panel.hide();
         return {
             globalKeys: [...panel._globalControls.keys()].filter((k) => !k.includes('_clip_')),
             html,
+            badges,
         };
     });
+    expect(r.badges).toEqual({ volume: ['▦', '3D Volumetric'], dem: ['☰', 'Tiled DEM'] });
     expect(r.globalKeys).toEqual(['projection', 'camera']);
     expect(r.html).toContain('<div id="canvas-container"');
     expect(r.html).toContain('new AppInitializer(APP, config, {');

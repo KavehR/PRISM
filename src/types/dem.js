@@ -34,7 +34,113 @@ typeRegistry.register({
         return true;
     },
     outliner: { order: 1, icon: { char: '☰', color: '#00d4ff' } },
+    infoRows(ds) {
+        const tm = ds.tileMetadata;
+        const rows = [];
+        if (tm?.width && tm?.height) rows.push(['Grid', `${tm.width} × ${tm.height}`]);
+        if (tm?.statistics) {
+            rows.push(['Min', `${tm.statistics.min?.toFixed(1)} m`]);
+            rows.push(['Max', `${tm.statistics.max?.toFixed(1)} m`]);
+        }
+        return rows;
+    },
+    rawData: demRawData,
 });
+
+/** Renderer slot of this DEM (GEBCO or VGG), else any DEM renderer. */
+function demRenderer(APP, ds) {
+    const pm = APP.projectManager;
+    if (ds.id === pm?.gebcoDatasetId) return APP.demRendererGEBCO;
+    if (ds.id === pm?.vggDatasetId) return APP.demRendererVGG;
+    return APP.demRendererGEBCO || APP.demRendererVGG || null;
+}
+
+/** Raw Data table: elevation grid of the current viewport. */
+function demRawData(APP, ds) {
+    const dem = demRenderer(APP, ds);
+    if (!dem) return null;
+
+    // Geo bounds from viewport source region
+    const vm = APP.viewportManager;
+    const sr = vm?.sourceRegion;
+    let bounds;
+    if (sr && APP.xToLon) {
+        bounds = {
+            west: APP.xToLon(sr.offsetX),
+            east: APP.xToLon(sr.offsetX + sr.sizeX - 1),
+            north: APP.yToLat(sr.offsetY),
+            south: APP.yToLat(sr.offsetY + sr.sizeY - 1),
+        };
+    } else {
+        bounds = { west: -180, east: 180, south: -90, north: 90 };
+    }
+    const lonRange = bounds.east - bounds.west;
+    const latRange = bounds.north - bounds.south;
+
+    const columns = [
+        { key: 'id', label: 'ID' },
+        { key: 'lat', label: 'Lat (°)' },
+        { key: 'lon', label: 'Lon (°)' },
+        { key: 'depth', label: 'Depth (m)' },
+    ];
+
+    // CPU-assembled path (currentAssembledData)
+    const cpuData = dem.currentAssembledData;
+    const cpuSize = dem.currentAssembledSize;
+    if (cpuData && cpuSize) {
+        const rows = [];
+        let id = 0;
+        for (let y = 0; y < cpuSize; y++) {
+            const lat = bounds.north - (y / (cpuSize - 1)) * latRange;
+            for (let x = 0; x < cpuSize; x++) {
+                const lon = bounds.west + (x / (cpuSize - 1)) * lonRange;
+                const val = cpuData[y * cpuSize + x];
+                if (isNaN(val)) continue;
+                rows.push({
+                    id: id++,
+                    _gridIdx: y * cpuSize + x,
+                    lat: +lat.toFixed(4),
+                    lon: +lon.toFixed(4),
+                    depth: +val.toFixed(1),
+                });
+            }
+        }
+        return { columns, rows, threshold: null, _demSize: cpuSize };
+    }
+
+    // GPU atlas path — sample a grid via sampleAtMosaic
+    if (dem.sampleAtMosaic && dem.planeMaterial?.uniforms?.mosaicOrigin) {
+        const mu = dem.planeMaterial.uniforms;
+        const ps = mu.planeSize.value;
+        const ox = mu.mosaicOrigin.value.x;
+        const oy = mu.mosaicOrigin.value.y;
+        const GRID = 256; // sample 256×256 grid
+        const rows = [];
+        let id = 0;
+        for (let y = 0; y < GRID; y++) {
+            const v = y / (GRID - 1);
+            const lat = bounds.north - v * latRange;
+            const my = oy + (1.0 - v) * ps; // flip Y: UV v=0 is south on DEM
+            for (let x = 0; x < GRID; x++) {
+                const u = x / (GRID - 1);
+                const lon = bounds.west + u * lonRange;
+                const mx = ox + u * ps;
+                const val = dem.sampleAtMosaic(mx, my);
+                if (val == null || isNaN(val)) continue;
+                rows.push({
+                    id: id++,
+                    _gridIdx: y * GRID + x,
+                    lat: +lat.toFixed(4),
+                    lon: +lon.toFixed(4),
+                    depth: +val.toFixed(1),
+                });
+            }
+        }
+        return { columns, rows, threshold: null, _demSize: GRID };
+    }
+
+    return null;
+}
 
 function demControls() {
     return [

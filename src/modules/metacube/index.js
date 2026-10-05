@@ -83,6 +83,7 @@ typeRegistry.register({
     label: 'Metagenome',
     aliases: ['Metagenome'],
     bridge: createMetaDAGBridge,
+    rawData: metaCubeRawData,
     outliner: {
         icon: { char: '\u{1F30C}', color: '#ce93d8' },
         tree: (ds) => (ds.metadagMetadata?.hierarchy ? { children: metaDAGChildren(ds), expanded: true } : null),
@@ -207,6 +208,53 @@ typeRegistry.register({
         },
     ],
 });
+
+/** Raw Data table: one row per sample reaction of the loaded MetaDAG project. */
+function metaCubeRawData(APP) {
+    const mc = APP.mcState;
+    const proj = mc?.data?.currentProject;
+    if (!proj?.children?.length) return null;
+
+    const rxDesc = mc.data.reactionsDescription || {};
+
+    const columns = [
+        { key: 'sample', label: 'Sample' },
+        { key: 'pathway', label: 'Pathway' },
+        { key: 'reaction', label: 'Reaction' },
+        { key: 'ec', label: 'EC' },
+        { key: 'description', label: 'Description' },
+    ];
+
+    const rows = [];
+    let id = 0;
+
+    for (const metagenome of proj.children) {
+        if (!metagenome?.children?.length) continue;
+        for (const sample of metagenome.children) {
+            const sampleName = sample.name || sample.title || metagenome.title || metagenome.name || 'Unknown';
+            const data = sample.data;
+            if (!Array.isArray(data)) continue;
+            for (const row of data) {
+                const pathwayName = row[0] || '';
+                const ec = row[1] || '';
+                const reactionId = row[2] || '';
+                const cleanId = reactionId.match?.(/^(R\d{5})/)?.[1] || reactionId.slice(0, 6);
+                const desc = rxDesc[cleanId] || '';
+                rows.push({
+                    id: id++,
+                    sample: sampleName,
+                    pathway: pathwayName,
+                    reaction: reactionId,
+                    ec: ec,
+                    description: desc,
+                });
+            }
+        }
+    }
+
+    if (!rows.length) return null;
+    return { columns, rows, threshold: null };
+}
 
 /** KEGG hierarchy: Category → Pathway → Compound (keggMetadata.hierarchy). */
 function keggChildren(dataset) {
