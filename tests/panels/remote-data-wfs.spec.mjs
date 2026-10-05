@@ -188,6 +188,7 @@ test.describe('Remote Data Stream — WFS adapter', () => {
                     typeName: last?.wfsMetadata?.typeName,
                     bounds: last?.dataMetadata?.bounds,
                     rendererExists: APP._wfsVectors?.has(last?.id),
+                    yPosition: APP._wfsVectors?.get(last?.id)?.yPosition,
                 };
             },
             { capsXml: BASIC_CAPS_XML }
@@ -201,6 +202,7 @@ test.describe('Remote Data Stream — WFS adapter', () => {
         expect(outcome.bounds.lat[0]).toBeCloseTo(24.5);
         expect(outcome.bounds.lat[1]).toBeCloseTo(49.4);
         expect(outcome.rendererExists).toBe(true);
+        expect(outcome.yPosition).toBe(0); // F09: sea level, like WMS
 
         await page.evaluate(() => APP.remoteDataPanel.hide());
     });

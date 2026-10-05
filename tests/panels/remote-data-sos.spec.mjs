@@ -299,6 +299,7 @@ test.describe('Remote Data Stream — SOS adapter', () => {
                     stationCount: last?.sosMetadata?.stations?.length,
                     bounds: last?.dataMetadata?.bounds,
                     rendererExists: APP._sosStations?.has(last?.id),
+                    yPosition: APP._sosStations?.get(last?.id)?.yPosition,
                 };
             },
             { capsXml: BASIC_CAPS_XML, foiXml: BASIC_FOI_XML }
@@ -313,6 +314,7 @@ test.describe('Remote Data Stream — SOS adapter', () => {
         expect(outcome.bounds.lat[0]).toBeCloseTo(36.0);
         expect(outcome.bounds.lat[1]).toBeCloseTo(47.0);
         expect(outcome.rendererExists).toBe(true);
+        expect(outcome.yPosition).toBe(0); // F09: sea level, like WMS
 
         await page.evaluate(() => APP.remoteDataPanel.hide());
     });

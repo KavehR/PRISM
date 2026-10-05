@@ -28,9 +28,9 @@ import { createLogger } from '../../utils/Logger.js';
 
 const log = createLogger('SOSStationRenderer');
 
-// Planar Y-slot — above WCS coverage (0.258) so stations sit on top of
-// raster surfaces.
-const DEFAULT_Y_SLOT = 0.259;
+// Planar Y — sea level (S8 datum: Y=0), like WMS overlays. Stations keep
+// drawing on top (depthTest off).
+const DEFAULT_Y_SLOT = 0;
 
 // Sphere radius — above WCS's 1.008.
 const _SPHERE_R = 1.009;
@@ -108,7 +108,7 @@ export class SOSStationRenderer {
      * @param {string} [options.datasetId='']
      * @param {number} [options.opacity=0.92]
      * @param {number} [options.pointSize=10]    — screen-space pixels
-     * @param {number} [options.yPosition=0.259]
+     * @param {number} [options.yPosition=0]
      * @param {string} [options.projection='planar']
      */
     constructor(scene, options = {}) {

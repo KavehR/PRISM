@@ -202,6 +202,7 @@ test.describe('Remote Data Stream — WCS adapter', () => {
                     coverageId: last?.wcsMetadata?.coverageId,
                     bounds: last?.dataMetadata?.bounds,
                     rendererExists: APP._wcsCoverages?.has(last?.id),
+                    yPosition: APP._wcsCoverages?.get(last?.id)?.yPosition,
                 };
             },
             { capsXml: BASIC_CAPS_XML }
@@ -215,6 +216,7 @@ test.describe('Remote Data Stream — WCS adapter', () => {
         expect(outcome.bounds.lat[0]).toBeCloseTo(-90);
         expect(outcome.bounds.lat[1]).toBeCloseTo(90);
         expect(outcome.rendererExists).toBe(true);
+        expect(outcome.yPosition).toBe(0); // F09: sea level, like WMS
 
         await page.evaluate(() => APP.remoteDataPanel.hide());
     });

@@ -23,9 +23,9 @@ import { NODATA_SENTINEL } from '../../data/decoders/GeoTIFFDecoder.js';
 
 const log = createLogger('WCSCoverageRenderer');
 
-// Planar Y-slot — sits above WFS features (0.257) so covers land visibly
-// on top of everything else; deep-Earth volumes live below 0.
-const DEFAULT_Y_SLOT = 0.258;
+// Planar Y — sea level (S8 datum: Y=0), like WMS overlays: the coverage
+// shows over sea and hides under land relief.
+const DEFAULT_Y_SLOT = 0;
 
 // Sphere radius for WCS coverages — just above WFS's 1.007.
 const WCS_SPHERE_R = 1.008;
@@ -277,7 +277,7 @@ export class WCSCoverageRenderer {
      * @param {string} options.coverageId
      * @param {{west, south, east, north}} options.bbox  — coverage native extent
      * @param {number} [options.opacity=0.95]
-     * @param {number} [options.yPosition=0.258]
+     * @param {number} [options.yPosition=0]
      * @param {string} [options.projection='planar']     — 'planar' | 'spherical'
      * @param {THREE.DataTexture} [options.gradient]     — optional initial gradient
      */

@@ -29,9 +29,9 @@ import { pickJsonOutputFormat } from '../../data/parsers/wfs/WfsCapabilitiesPars
 
 const log = createLogger('WFSVectorRenderer');
 
-// Planar Y-slot — sits above the WMS overlay plane (0.255) and the
-// S-104 water level surface (0.254); well clear of the volume top at 0.25.
-const DEFAULT_Y_SLOT = 0.257;
+// Planar Y — sea level (S8 datum: Y=0), like WMS overlays. Features keep
+// drawing on top (depthTest off).
+const DEFAULT_Y_SLOT = 0;
 
 // Sphere radius for WFS features — just above WMS's 1.006 so features
 // sit flush on top of raster overlays without z-fighting.
@@ -181,7 +181,7 @@ export class WFSVectorRenderer {
      * @param {number} [options.opacity=1.0]
      * @param {number} [options.color=0xffd95a]
      * @param {number} [options.pointSize=6]          — screen-space pixels
-     * @param {number} [options.yPosition=0.257]
+     * @param {number} [options.yPosition=0]
      * @param {string} [options.projection='planar']  — 'planar' | 'spherical'
      */
     constructor(scene, options = {}) {
