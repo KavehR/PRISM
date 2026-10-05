@@ -18,6 +18,7 @@ import { ProtocolAdapter } from './ProtocolAdapter.js';
 import { parseDDS, flattenDDS, splitCoordsAndData } from '../parsers/dap/DDSParser.js';
 import { parseDAS } from '../parsers/dap/DASParser.js';
 import { createLogger } from '../../utils/Logger.js';
+import { dataUrl } from '../../utils/appUrls.js';
 
 const log = createLogger('OPeNDAPAdapter');
 
@@ -30,6 +31,9 @@ const log = createLogger('OPeNDAPAdapter');
  *   unknown — public but not tested here; user may hit CORS
  *   auth    — requires login (EDL, Copernicus, etc.) — adapter surfaces
  *             the 401/403 with a friendly message in fetchParameters
+ *
+ * `viaProxy` entries go through this install's api/cors-proxy.php: their
+ * `url` is relative to the data root and resolved in fetchServers().
  */
 export const OPENDAP_PRESETS = [
     {
@@ -59,13 +63,15 @@ export const OPENDAP_PRESETS = [
     {
         id: 'opendap-hycom-uv3z',
         name: 'HYCOM GLBy0.08 — global currents (u/v, 40 depths)',
-        url: 'http://localhost/prism/api/cors-proxy.php/tds.hycom.org/thredds/dodsC/GLBy0.08/expt_93.0/uv3z',
+        url: 'api/cors-proxy.php/tds.hycom.org/thredds/dodsC/GLBy0.08/expt_93.0/uv3z',
+        viaProxy: true,
         status: 'ok',
     },
     {
         id: 'opendap-cmems-medsea-phy',
         name: 'CMEMS — MEDSEA multiyear physics (temp/sal/currents) 🔒',
-        url: 'http://localhost/prism/api/cors-proxy.php/my.cmems-du.eu/thredds/dodsC/cmems_mod_med_phy_my_4.28km_P1D-m',
+        url: 'api/cors-proxy.php/my.cmems-du.eu/thredds/dodsC/cmems_mod_med_phy_my_4.28km_P1D-m',
+        viaProxy: true,
         status: 'auth',
         credentialServiceId: 'cmems',
     },
@@ -114,7 +120,7 @@ export class OPeNDAPAdapter extends ProtocolAdapter {
         return OPENDAP_PRESETS.map((p) => ({
             id: p.id,
             name: p.status === 'auth' ? `${p.name} 🔒` : p.name,
-            url: p.url,
+            url: p.viaProxy ? dataUrl(p.url) : p.url,
             status: p.status,
             ...(p.credentialServiceId ? { credentialServiceId: p.credentialServiceId } : {}),
         }));
