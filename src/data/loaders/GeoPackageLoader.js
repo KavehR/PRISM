@@ -16,11 +16,12 @@
 
 import { createLogger } from '../../utils/Logger.js';
 import { parsePrj, createInverseProjection } from './ShapefileLoader.js';
+import { codeUrl } from '../../utils/appUrls.js';
 
 const log = createLogger('GeoPackageLoader');
 
-const SQL_WASM_URL = './libs/sql.js/sql-wasm.js';
-const WASM_URL = './libs/sql.js/sql-wasm.wasm';
+const SQL_WASM_URL = codeUrl('libs/sql.js/sql-wasm.js');
+const WASM_URL = codeUrl('libs/sql.js/sql-wasm.wasm');
 
 let _sqlPromise = null;
 

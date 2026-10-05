@@ -27,10 +27,11 @@
  */
 
 import { createLogger } from '../../utils/Logger.js';
+import { codeUrl } from '../../utils/appUrls.js';
 
 const log = createLogger('GeoTIFFDecoder');
 
-const UMD_URL = './libs/geotiff/geotiff.min.js';
+const UMD_URL = codeUrl('libs/geotiff/geotiff.min.js');
 const NODATA_SENTINEL = -3.4e38;
 
 let _umdLoadPromise = null;
