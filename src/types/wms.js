@@ -1,5 +1,5 @@
 import { typeRegistry } from './TypeRegistry.js';
-import { PLANAR_SPHERICAL } from './common.js';
+import { PLANAR_SPHERICAL, elevationEntries, opacityControl } from './common.js';
 
 /** OGC WMS raster overlay (server-rendered map tiles). */
 typeRegistry.register({
@@ -10,4 +10,101 @@ typeRegistry.register({
     projections: PLANAR_SPHERICAL,
     // Layers advertising a time dimension.
     supportsTimeline: (ds) => !!ds.wmsMetadata?.dimensions?.time?.values?.length,
+    controls: wmsControls,
 });
+
+function wmsControls(ds) {
+    const wm = ds.wmsMetadata || {};
+    const styleChoices = (wm.styles || []).map((s) => ({
+        value: s.name,
+        label: s.title || s.name,
+    }));
+    const timeVals = wm.dimensions?.time?.values || [];
+    const elevVals = wm.dimensions?.elevation?.values || [];
+    const isDraped = !!wm.drapeOnTerrain;
+    const schema = [...elevationEntries(), opacityControl(1.0)];
+    // Draped WMS overlays reuse the DEM mesh so the user can
+    // control shading on the host surface.
+    if (isDraped) {
+        schema.push(
+            {
+                id: 'shading_model',
+                label: 'Shading',
+                type: 'dropdown',
+                group: 'Rendering',
+                valueKey: 'wmsMetadata.shadingModel',
+                options: {
+                    choices: [
+                        { value: 'unlit', label: 'Unlit' },
+                        { value: 'lambert', label: 'Lambert' },
+                        { value: 'blinn-phong', label: 'Blinn-Phong' },
+                    ],
+                },
+                lockable: false,
+                default: 'blinn-phong',
+            },
+            {
+                id: 'diffuse_intensity',
+                label: 'Diffuse',
+                type: 'slider',
+                group: 'Rendering',
+                valueKey: 'wmsMetadata.diffuseIntensity',
+                options: { min: 0, max: 1.5, step: 0.01 },
+                lockable: true,
+                default: 1.0,
+            },
+            {
+                id: 'ambient',
+                label: 'Ambient',
+                type: 'slider',
+                group: 'Rendering',
+                valueKey: 'wmsMetadata.ambient',
+                options: { min: 0, max: 1, step: 0.01 },
+                lockable: true,
+                default: 0.25,
+            }
+        );
+    }
+    if (styleChoices.length > 0) {
+        schema.push({
+            id: 'wms_style',
+            label: 'Style',
+            type: 'dropdown',
+            group: 'Rendering',
+            valueKey: 'wmsMetadata.activeStyle',
+            options: { choices: styleChoices },
+            lockable: false,
+            default: styleChoices[0].value,
+        });
+    }
+    if (timeVals.length > 0) {
+        schema.push({
+            id: 'wms_time',
+            label: 'Time',
+            type: 'dropdown',
+            group: 'Rendering',
+            valueKey: 'wmsMetadata.activeTime',
+            options: { choices: timeVals.map((v) => ({ value: v, label: v })) },
+            lockable: false,
+            default: wm.dimensions?.time?.default || timeVals[0],
+        });
+    }
+    if (elevVals.length > 0) {
+        schema.push({
+            id: 'wms_elevation',
+            label: 'Elevation',
+            type: 'dropdown',
+            group: 'Rendering',
+            valueKey: 'wmsMetadata.activeElevation',
+            options: {
+                choices: elevVals.map((v) => ({
+                    value: v,
+                    label: wm.dimensions?.elevation?.units ? `${v} ${wm.dimensions.elevation.units}` : v,
+                })),
+            },
+            lockable: false,
+            default: wm.dimensions?.elevation?.default || elevVals[0],
+        });
+    }
+    return schema;
+}

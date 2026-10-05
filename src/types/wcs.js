@@ -1,5 +1,5 @@
 import { typeRegistry } from './TypeRegistry.js';
-import { PLANAR_SPHERICAL } from './common.js';
+import { PLANAR_SPHERICAL, elevationEntries, opacityControl } from './common.js';
 
 /** OGC WCS gridded coverage (own entry until the 2-D field absorbs it). */
 typeRegistry.register({
@@ -8,4 +8,18 @@ typeRegistry.register({
     aliases: ['WCS Coverage'],
     renderModes: [{ value: 'coverage', label: 'Gridded Coverage' }],
     projections: PLANAR_SPHERICAL,
+    controls: () => [
+        ...elevationEntries(),
+        opacityControl(0.95),
+        {
+            id: 'wcs_elevation_exaggeration',
+            label: 'Elevation Exaggeration',
+            type: 'slider',
+            group: 'Rendering',
+            valueKey: 'wcsMetadata.elevationExaggeration',
+            options: { min: 0.1, max: 20, step: 0.1, unit: '×' },
+            lockable: true,
+            default: 1.0,
+        },
+    ],
 });

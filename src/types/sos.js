@@ -1,5 +1,5 @@
 import { typeRegistry } from './TypeRegistry.js';
-import { PLANAR_SPHERICAL } from './common.js';
+import { PLANAR_SPHERICAL, elevationEntries, opacityControl } from './common.js';
 
 /** OGC SOS sensor stations with per-station time series. */
 typeRegistry.register({
@@ -9,4 +9,18 @@ typeRegistry.register({
     renderModes: [{ value: 'points', label: 'Station Points' }],
     projections: PLANAR_SPHERICAL,
     supportsTimeline: true,
+    controls: () => [
+        ...elevationEntries(),
+        opacityControl(0.92),
+        {
+            id: 'sos_point_size',
+            label: 'Point Size',
+            type: 'slider',
+            group: 'Rendering',
+            valueKey: 'sosMetadata.pointSize',
+            options: { min: 2, max: 40, step: 1, unit: 'px' },
+            lockable: true,
+            default: 10,
+        },
+    ],
 });

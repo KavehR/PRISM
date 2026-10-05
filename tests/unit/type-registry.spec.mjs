@@ -189,6 +189,118 @@ test('aptitudes come from the registrations', async ({ page }) => {
     expect(r.timeline).toEqual([true, true, true]);
 });
 
+// Control schemas moved from Dataset.js; ids per type for a plain dataset.
+const EXAG = ['exaggeration_surface', 'exaggeration_depth'];
+const CONTROL_IDS = {
+    volume: [
+        ...EXAG,
+        'render_mode',
+        'interpolation',
+        'resolution_lon',
+        'resolution_lat',
+        'resolution_depth',
+        'threshold_min',
+        'threshold_max',
+        'threshold_to_material',
+        'opacity',
+        'ray_steps',
+        'lighting',
+        'color_ramp',
+    ],
+    dem: [
+        'render_mode',
+        'shading_model',
+        'sampling_mode',
+        'diffuse_intensity',
+        'specular_intensity',
+        'specular_color',
+        'shininess',
+        'glossiness',
+        'fresnel_boost',
+        'roughness',
+        'anisotropy',
+        'aniso_rotation',
+        'ambient',
+        'ao_intensity',
+        'light_azimuth',
+        'light_elevation',
+        'opacity',
+        ...EXAG,
+        'color_ramp',
+    ],
+    tracks: [...EXAG, 'render_mode', 'opacity', 'time_range'],
+    coastlines: [...EXAG, 'opacity'],
+    'vector-field': [...EXAG, 'color_ramp', 'opacity'],
+    'vector-features': ['layer_color'],
+    '2d-field': [],
+    wms: [...EXAG, 'opacity'],
+    sos: [...EXAG, 'opacity', 'sos_point_size'],
+    wfs: [...EXAG, 'opacity', 'wfs_color', 'wfs_point_size'],
+    wcs: [...EXAG, 'opacity', 'wcs_elevation_exaggeration'],
+    s102: [...EXAG, 'color_ramp'],
+    s104: [...EXAG, 'color_ramp'],
+    'ts-water-column': [...EXAG, 'ts_render_mode', 'ts_opacity', 'ts_height_exag'],
+    'kegg-network': ['compound_opacity', 'pipe_opacity', 'grid_opacity', 'scale_x', 'scale_y', 'scale_z'],
+    metagenome: [
+        'reactions_opacity',
+        'links_opacity',
+        'pathways_opacity',
+        'grid_opacity',
+        'labels',
+        'scale_x',
+        'scale_y',
+        'scale_z',
+        'sort_reactions',
+        'sort_pathways',
+    ],
+};
+
+test('control schemas come from the registrations', async ({ page }) => {
+    const r = await page.evaluate(async () => {
+        const { Dataset } = await import('../../src/project/Dataset.js');
+        await import('../../src/modules/tropical-signals/index.js');
+        await import('../../src/modules/metacube/index.js');
+        const { typeRegistry } = await import('../../src/types/TypeRegistry.js');
+        const schema = (opts) => new Dataset({ name: 'x', ...opts }).getControlSchema();
+        const ids = (s) => s.map((c) => c.id);
+        const byId = (s, id) => s.find((c) => c.id === id);
+        const plain = {};
+        for (const { id } of typeRegistry.all()) plain[id] = ids(schema({ dataSpec: id }));
+        const deepVolume = schema({
+            dataSpec: 'volume',
+            dataMetadata: { dimensions: { x: 100, y: 50, z: 12 }, unit: 'degC', bounds: { depth: [-5000, -2815000] } },
+        });
+        const wms = schema({
+            dataSpec: 'wms',
+            wmsMetadata: {
+                drapeOnTerrain: true,
+                styles: [{ name: 'a', title: 'Style A' }],
+                dimensions: { time: { values: ['t1', 't2'] }, elevation: { values: ['10'], units: 'm' } },
+            },
+        });
+        return {
+            plain,
+            deepVolume: ids(deepVolume).slice(-1)[0],
+            lonSamples: byId(deepVolume, 'resolution_lon').default,
+            thresholdUnit: byId(deepVolume, 'threshold_min').options.unit,
+            wms: ids(wms).slice(3),
+            wmsElevation: byId(wms, 'wms_elevation').options.choices[0].label,
+            quantified: schema({ dataSpec: 'vector-features', dataMetadata: { colorQuantified: true } }).length,
+            opacity: ['volume', 'wcs', 'sos'].map((t) => byId(schema({ dataSpec: t }), 'opacity').default),
+            unknown: schema({ dataSpec: 'No Such Type' }),
+        };
+    });
+    expect(r.plain).toEqual(CONTROL_IDS);
+    expect(r.deepVolume).toBe('depth_ruler');
+    expect(r.lonSamples).toBe(100);
+    expect(r.thresholdUnit).toBe('degC');
+    expect(r.wms).toEqual(['shading_model', 'diffuse_intensity', 'ambient', 'wms_style', 'wms_time', 'wms_elevation']);
+    expect(r.wmsElevation).toBe('10 m');
+    expect(r.quantified).toBe(0);
+    expect(r.opacity).toEqual([0.8, 0.95, 0.92]);
+    expect(r.unknown).toEqual([]);
+});
+
 test('Data Info shows the type label', async ({ page }) => {
     const text = await page.evaluate(async () => {
         const { Dataset } = await import('../../src/project/Dataset.js');
