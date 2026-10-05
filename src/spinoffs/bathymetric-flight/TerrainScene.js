@@ -30,6 +30,7 @@ import * as THREE from 'three';
 import { DEMTileRenderer } from '../../rendering/renderers/DEMTileRenderer.js';
 import { WMSOverlayRenderer } from '../../rendering/renderers/WMSOverlayRenderer.js';
 import { LayerSync } from '../../app/LayerSync.js';
+import { dataUrl } from '../../utils/appUrls.js';
 
 // ── Constants ────────────────────────────────────────────────────────
 
@@ -133,8 +134,8 @@ function diskQuadCount(segs, cosLat) {
     _diskQuadCache.set(key, count);
     return count;
 }
-const METADATA_URL  = '/prism/data/GEBCO_2024_metadata.json';
-const TILE_FOLDER   = '/prism/data/GEBCO_2024_tile_lz4';
+const METADATA_URL  = dataUrl('data/GEBCO_2024_metadata.json');
+const TILE_FOLDER   = dataUrl('data/GEBCO_2024_tile_lz4');
 
 // Vertical
 const DEFAULT_VERT_EXAG = 4;

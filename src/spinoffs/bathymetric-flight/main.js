@@ -7,8 +7,8 @@
  * ?imagery=nasa: NASA Blue Marble WMS draped on terrain.
  * Single-owner RAF loop.
  *
- * Launch: http://localhost/prism/programs/bathymetric-flight/
- *         http://localhost/prism/programs/bathymetric-flight/?imagery=nasa
+ * Launch: <PRISM root>/programs/bathymetric-flight/
+ *         <PRISM root>/programs/bathymetric-flight/?imagery=nasa
  *
  * @license MIT
  */
@@ -23,6 +23,7 @@ import { FlightNavigation } from './FlightNavigation.js';
 import { DesktopInput } from './DesktopInput.js';
 import { DebugObserver } from './DebugObserver.js';
 import { FeatureLabels, LabelCollider } from './FeatureLabels.js';
+import { dataUrl } from '../../utils/appUrls.js';
 import { SpyView } from './SpyView.js';
 import { XRFlight, DEFAULT_WORLD_SCALE } from './XRFlight.js';
 import { FlightBridge } from './FlightBridge.js';
@@ -341,13 +342,13 @@ let _shownSpeed = NaN;
 const labelCollider = new LabelCollider();
 const featureLabels = new FeatureLabels({
     kind: 'undersea',
-    dataUrl: '/prism/data/UnderseaFeatures/features.json',
-    detailsUrl: '/prism/data/UnderseaFeatures/details.json',
+    dataUrl: dataUrl('data/UnderseaFeatures/features.json'),
+    detailsUrl: dataUrl('data/UnderseaFeatures/details.json'),
     collider: labelCollider,
 });
 const placeLabels = new FeatureLabels({
     kind: 'places',
-    dataUrl: '/prism/data/PlaceLabels/places.json',
+    dataUrl: dataUrl('data/PlaceLabels/places.json'),
     collider: labelCollider,
 });
 // One info card at a time.
