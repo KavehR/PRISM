@@ -917,9 +917,11 @@ export function syncGlobalControls(app, dataset) {
         aptitudes.projections.map((p) => p.label)
     );
 
-    // Show/hide DEM-specific global controls (irrelevant for volumes).
-    // Also respects projection mode: Planar Detail only in planar, Sphere Detail only in spherical.
-    const isVolume = dataset.dataSpec === DataSpec.VOLUMETRIC_3D;
+    // Show DEM-specific global controls only for a DEM (Data Resolution also
+    // sets WMS overlay tile zoom). Planar Detail only in planar, Sphere Detail
+    // only in spherical.
+    const isDEM = dataset.dataSpec === DataSpec.DEM_TILED;
+    const isWMS = dataset.dataSpec === DataSpec.WMS_OVERLAY;
     const _showControl = (name, vis) => {
         const c = app.controlPanel.controls.get(name);
         if (c?.element) {
@@ -928,10 +930,10 @@ export function syncGlobalControls(app, dataset) {
         }
     };
     const planar = (app.currentProjection || 'planar') === 'planar';
-    _showControl('Data Resolution', !isVolume);
-    _showControl('Planar Detail', !isVolume && planar);
-    _showControl('Sphere Detail', !isVolume && !planar);
-    _showControl('GPU Atlas', !isVolume);
+    _showControl('Data Resolution', isDEM || isWMS);
+    _showControl('Planar Detail', isDEM && planar);
+    _showControl('Sphere Detail', isDEM && !planar);
+    _showControl('GPU Atlas', isDEM);
 
     // Reset per-axis resolution override on dataset switch so each
     // dataset starts at native resolution (sliders show schema default).

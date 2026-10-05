@@ -309,7 +309,7 @@
             "./src/rendering/renderers/VolumeRenderer.js":"./src/rendering/renderers/VolumeRenderer.js?v=36",
             "./src/ui/tools/LassoTool.js":                "./src/ui/tools/LassoTool.js?v=42",
             "./src/rendering/renderers/DEMTileRenderer.js":"./src/rendering/renderers/DEMTileRenderer.js?v=71",
-            "./src/ui/bridges/ControlBridges.js":           "./src/ui/bridges/ControlBridges.js?v=19",
+            "./src/ui/bridges/ControlBridges.js":           "./src/ui/bridges/ControlBridges.js?v=20",
             "./src/data/loaders/TrackingDataLoader.js":     "./src/data/loaders/TrackingDataLoader.js?v=6",
             "./src/data/import/csvColumnDetect.js":         "./src/data/import/csvColumnDetect.js?v=2",
             "./src/ui/components/ColumnBindingDialog.js":    "./src/ui/components/ColumnBindingDialog.js?v=1",
@@ -4576,14 +4576,14 @@
             });
 
             // Show only the detail control matching the active projection.
-            // When a VOLUMETRIC_3D dataset is active, all DEM detail controls
-            // stay hidden (syncGlobalControls hides them on dataset switch;
-            // this function must not re-show them on projection toggle).
+            // Unless a DEM is active, all DEM detail controls stay hidden
+            // (syncGlobalControls hides them on dataset switch; this function
+            // must not re-show them on projection toggle).
             function _syncProjectionDetailVisibility(mode) {
                 const cp = APP.controlPanel;
                 if (!cp) return;
                 const activeDs = APP.projectManager?.getActiveDataset?.();
-                const isVolume = activeDs?.dataSpec === DataSpec.VOLUMETRIC_3D;
+                const isDEM = activeDs?.dataSpec === DataSpec.DEM_TILED;
                 const show = (name, vis) => {
                     const c = cp.controls.get(name);
                     if (c?.element) {
@@ -4592,8 +4592,8 @@
                     }
                 };
                 const planar = mode === 'planar';
-                show('Planar Detail', planar && !isVolume);
-                show('Sphere Detail', !planar && !isVolume);
+                show('Planar Detail', planar && isDEM);
+                show('Sphere Detail', !planar && isDEM);
             }
             _syncProjectionDetailVisibility('planar');
 
