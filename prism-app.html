@@ -338,7 +338,7 @@
             "./src/app/CornerLabels.js":                    "./src/app/CornerLabels.js?v=4",
             "./src/app/AppInitializer.js":                  "./src/app/AppInitializer.js?v=8",
             "./src/app/LayerSync.js":                       "./src/app/LayerSync.js?v=21",
-            "./src/ui/panels/DataAnalysisPanel.js":          "./src/ui/panels/DataAnalysisPanel.js?v=12",
+            "./src/ui/panels/DataAnalysisPanel.js":          "./src/ui/panels/DataAnalysisPanel.js?v=13",
             "./src/data/loaders/TSLoader.js":               "./src/data/loaders/TSLoader.js?v=1",
             "./src/data/loaders/S102Loader.js":               "./src/data/loaders/S102Loader.js?v=1",
             "./src/data/loaders/S104Loader.js":               "./src/data/loaders/S104Loader.js?v=1",
@@ -356,6 +356,7 @@
             "./src/utils/GebcoDepth.js":                    "./src/utils/GebcoDepth.js?v=2",
             "./src/utils/altitude.js":                      "./src/utils/altitude.js?v=1",
             "./src/utils/CoordinateTransforms.js":          "./src/utils/CoordinateTransforms.js?v=2",
+            "./src/utils/depthMapping.js":                  "./src/utils/depthMapping.js?v=1",
             "./src/utils/EventBus.js":                      "./src/utils/EventBus.js?v=1",
             "./src/ui/TooltipManager.js":                    "./src/ui/TooltipManager.js?v=1",
             "./src/ui/TooltipDispatcher.js":                 "./src/ui/TooltipDispatcher.js?v=7",
@@ -441,7 +442,7 @@
         import { loadS104 } from './src/data/loaders/S104Loader.js';
         import { loadTSMetadata, loadTSPeriodBin } from './src/data/loaders/TSLoader.js';
         import { loadMEDSEAMetadata, MEDSEAFrameCache } from './src/data/loaders/MEDSEALoader.js';
-        import { depthToTexFrac } from './src/utils/depthMapping.js';
+        import { depthToTexFrac, volumeDepthKm } from './src/utils/depthMapping.js';
         import {
             WORLD_SIZE, DATA_EXTENTS, VOLUME_SCALE, SCENE_DEPTH_METERS, WORLD_Y_PER_METER, metersToWorldY, STACK_OFFSET_M,
             LEGACY_PLANAR_Y,
@@ -3439,6 +3440,10 @@
         const _statusLon = document.getElementById('status-lon');
         const _statusDepth = document.getElementById('status-depth');
 
+        // Depth of the hovered voxel, from the active volume's own depth levels
+        function _hoverDepthKm(w) {
+            return volumeDepthKm(APP.projectManager?.getDataset?.(APP.volumeRenderer?._activeDatasetId), w);
+        }
         function _updateStatusGeo(u, v, w, mouseEvent) {
             const vm = APP.viewportManager;
             const sr = vm?.sourceRegion;
@@ -3451,7 +3456,7 @@
                 lon = lonMin + u * (lonMax - lonMin);
                 lat = latMax - v * (latMax - latMin);
             }
-            const depthKm = -5 + w * 2815.5;
+            const depthKm = _hoverDepthKm(w);
             _statusLat.textContent = lat.toFixed(2) + '\u00b0';
             _statusLon.textContent = lon.toFixed(2) + '\u00b0';
             _statusDepth.textContent = depthKm.toFixed(1) + ' km';
@@ -3640,7 +3645,7 @@
                 lon = lonMin + u * (lonMax - lonMin);
                 lat = latMax - v * (latMax - latMin);
             }
-            const depthKm = -5 + w * 2815.5;
+            const depthKm = _hoverDepthKm(w);
             const dsName = ds?.name ?? 'Volume';
             // Sample gradient texture for header color
             let hdrColor = '#4fc3f7';

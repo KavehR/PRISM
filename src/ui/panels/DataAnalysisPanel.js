@@ -22,6 +22,8 @@ import { DataSpec } from '../../project/Dataset.js';
 import { projectManager, ProjectEvents } from '../../project/ProjectManager.js';
 import { createBridgeForDataset } from '../bridges/ControlBridges.js';
 import { ControlFactory } from '../components/ControlFactory.js';
+import { INNER_RADIUS } from '../../utils/CoordinateTransforms.js';
+import { volumeDepthKm } from '../../utils/depthMapping.js';
 
 // R4: dataset types that support the Sting Ray-Probe (volumetric 3D textures only).
 // DEM is deferred per Boss — probe fallback code retained but UI hidden.
@@ -29,12 +31,6 @@ const PROBE_SUPPORTED_SPECS = new Set([DataSpec.VOLUMETRIC_3D, DataSpec.TS_WATER
 
 // MHW eligibility: determined by source-specific marineHeatwave metadata on datasets,
 // not by DataSpec type alone. See DataAnalysisPanel._resolveMHWEligibility().
-
-// Volume constants (mirrored from VolumeRenderer.js to avoid cross-module import)
-const EARTH_RADIUS_KM = 6371.0;
-const MAX_DEPTH_KM = 2815.5;
-const INNER_RADIUS = (EARTH_RADIUS_KM - MAX_DEPTH_KM) / EARTH_RADIUS_KM;
-const DEPTH_MIN = -5;
 
 const log = createLogger('DataAnalysisPanel');
 
@@ -1283,21 +1279,23 @@ export class DataAnalysisPanel {
         const pos = worldPos || this._gizmoGroup?.position || this._selectedSting?.entry;
         if (!pos) return { lon: 0, lat: 0, depthKm: 0 };
 
+        // S8.2: resolve the selected sting's own dataset/slot so the label
+        // reflects that dataset's mesh scale and depth levels. Falls back to
+        // the active slot when no sting is selected (e.g. hover-mode readouts).
+        const selectedId = this._selectedSting?.volumeDatasetId;
+        const ds = APP.projectManager?.getDataset?.(selectedId || APP.volumeRenderer?._activeDatasetId);
+
         if (APP.currentProjection === 'spherical') {
             const r = pos.length();
-            const depthRaw = (1.0 - r) * EARTH_RADIUS_KM;
             return {
                 lon: (Math.atan2(pos.x, pos.z) * 180) / Math.PI,
                 lat: (Math.asin(Math.max(-1, Math.min(1, pos.y / r))) * 180) / Math.PI,
-                depthKm: depthRaw,
+                // Shell fraction (outer r = 1 holds the shallowest level, as
+                // in sampleShell) to the depth of that layer.
+                depthKm: volumeDepthKm(ds, (1.0 - r) / (1.0 - INNER_RADIUS)),
             };
         }
         // Planar: world → local → texture UV → geographic
-        // S8.2: resolve the mesh of the selected sting's own slot so the
-        // label reflects lon/lat relative to that dataset's specific
-        // mesh scale. Falls back to the active slot when no sting is
-        // selected (e.g. hover-mode readouts).
-        const selectedId = this._selectedSting?.volumeDatasetId;
         const slot = selectedId ? APP.volumeRenderer?._datasetSlots?.get?.(selectedId) : null;
         const mesh = slot?.meshPlanar || APP.volumeRenderer?.meshPlanar;
         if (!mesh) return { lon: 0, lat: 0, depthKm: 0 };
@@ -1314,12 +1312,12 @@ export class DataAnalysisPanel {
         const lonMax = APP.xToLon(sr.offsetX + sr.sizeX - 1);
         const latMax = APP.yToLat(sr.offsetY);
         const latMin = APP.yToLat(sr.offsetY + sr.sizeY - 1);
-        // Depth: w=0 → surface, w=1 → deepest; negative = above surface (atmosphere)
-        const depthRaw = DEPTH_MIN + w * MAX_DEPTH_KM;
+        // Depth of the layer at w (texture Z is in level space, like the
+        // ruler); negative = above the volume's surface level.
         return {
             lon: lonMin + u * (lonMax - lonMin),
             lat: latMax - v * (latMax - latMin),
-            depthKm: depthRaw,
+            depthKm: volumeDepthKm(ds, w),
         };
     }
 
@@ -1353,7 +1351,7 @@ export class DataAnalysisPanel {
                 value: -geo.depthKm, // elevation: positive = above surface, negative = below
                 fmt: (v) => {
                     if (v >= 0) return 'Altitude: ' + v.toFixed(1) + ' km';
-                    return 'Depth: ' + v.toFixed(1) + ' km';
+                    return 'Depth: ' + (-v).toFixed(1) + ' km';
                 },
                 bg: 'rgba(68,255,68,0.85)',
                 color: '#111',
