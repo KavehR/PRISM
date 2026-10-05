@@ -30,7 +30,7 @@ export function createGeoTectonicTooltipProvider(app, renderer) {
 
     return {
         id: 'geotectonic',
-        priority: 15,
+        priority: 16, // after SOS (15), so station hits win
 
         isActive() {
             return renderer.layers.size > 0;
