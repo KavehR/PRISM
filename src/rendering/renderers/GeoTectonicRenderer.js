@@ -1381,9 +1381,10 @@ export class GeoTectonicRenderer {
                         #include <clipping_planes_pars_vertex>
                         uniform float uSize;
                         void main() {
-                            vec4 mv = modelViewMatrix * vec4(position, 1.0);
+                            // <clipping_planes_vertex> reads mvPosition.
+                            vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
                             gl_PointSize = uSize;
-                            gl_Position = projectionMatrix * mv;
+                            gl_Position = projectionMatrix * mvPosition;
                             #include <clipping_planes_vertex>
                         }
                     `,
