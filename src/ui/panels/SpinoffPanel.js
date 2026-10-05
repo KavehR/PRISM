@@ -19,6 +19,7 @@ import { createBridgeForDataset } from '../bridges/ControlBridges.js';
 import { eventBus } from '../../utils/EventBus.js';
 import { createLogger } from '../../utils/Logger.js';
 import { SpinoffGenerator } from '../generators/SpinoffGenerator.js';
+import { DEPTH_BOUNDS_KM } from '../../utils/CoordinateTransforms.js';
 import { CLIP_CONTROL_LABELS } from '../../app/ClippingManager.js';
 import { DEFAULT_MENUS } from '../components/MenuBar.js';
 import { resolveFormatter } from '../Formatters.js';
@@ -1309,19 +1310,19 @@ export class SpinoffPanel {
                 {
                     key: `${dataset.id}_clip_top`,
                     label: 'Top Depth',
-                    min: -5,
-                    max: 2815,
+                    min: DEPTH_BOUNDS_KM.top,
+                    max: DEPTH_BOUNDS_KM.bottom,
                     step: 1,
-                    getValue: () => clip.topDepth ?? -5,
+                    getValue: () => clip.topDepth ?? DEPTH_BOUNDS_KM.top,
                     unit: ' km',
                 },
                 {
                     key: `${dataset.id}_clip_bottom`,
                     label: 'Bottom Depth',
-                    min: -5,
-                    max: 2815,
+                    min: DEPTH_BOUNDS_KM.top,
+                    max: DEPTH_BOUNDS_KM.bottom,
                     step: 1,
-                    getValue: () => clip.bottomDepth ?? 2815,
+                    getValue: () => clip.bottomDepth ?? DEPTH_BOUNDS_KM.bottom,
                     unit: ' km',
                 }
             );
@@ -1445,9 +1446,10 @@ export class SpinoffPanel {
             vals[4] = (90 - (clip.userSouth ?? -90)) / 180;
         }
 
-        // Depth
-        vals[2] = ((clip.topDepth ?? -5) + 5) / 2820;
-        vals[5] = ((clip.bottomDepth ?? 2815) + 5) / 2820;
+        // Depth (km, positive down) over the UU-P07 reference span
+        const { top, bottom } = DEPTH_BOUNDS_KM;
+        vals[2] = ((clip.topDepth ?? top) - top) / (bottom - top);
+        vals[5] = ((clip.bottomDepth ?? bottom) - top) / (bottom - top);
     }
 
     _syncClipToControlPanel(label, value) {

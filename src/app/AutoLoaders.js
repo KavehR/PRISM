@@ -16,6 +16,7 @@ import { loadS104 } from '../data/loaders/S104Loader.js';
 import { loadMEDSEAMetadata, MEDSEAFrameCache } from '../data/loaders/MEDSEALoader.js';
 import { PrismDialog } from '../ui/components/PrismDialog.js';
 import { createLogger } from '../utils/Logger.js';
+import { DEPTH_VALUES_KM } from '../utils/CoordinateTransforms.js';
 
 const log = createLogger('AutoLoaders');
 
@@ -331,11 +332,6 @@ export class AutoLoaders {
 
             document.getElementById('data-value').textContent = `sat_world.bin (${dims.x}x${dims.y}x${dims.z})`;
 
-            const UUP07_DEPTH_LEVELS_KM = [
-                5, 15, 27.5, 52.5, 90, 135, 185, 235, 285, 335, 385, 440, 500, 562.5, 627.5, 710, 810, 920, 1040, 1175,
-                1325, 1500, 1700, 1900, 2100, 2300, 2480, 2650, 2815.5,
-            ];
-
             const volumeDataset = new Dataset({
                 name: 'UU-P07 - Mantle Temperature Anomalies',
                 dataSpec: DataSpec.VOLUMETRIC_3D,
@@ -376,7 +372,7 @@ export class AutoLoaders {
                 volumeDataset.setGradientStopsCss(APP.defaultVolumeGradient);
             }
 
-            volumeDataset._depthLevels = UUP07_DEPTH_LEVELS_KM;
+            volumeDataset._depthLevels = [...DEPTH_VALUES_KM];
             volumeDataset._viewportGeo = { lon: [29, 37], lat: [32, 37] };
 
             projectManager.volumeDatasetId = volumeDataset.id;

@@ -10,14 +10,15 @@
 
 import { createLogger } from '../utils/Logger.js';
 import { PrismDialog } from '../ui/components/PrismDialog.js';
+import { DEPTH_BOUNDS_KM } from '../utils/CoordinateTransforms.js';
 
 const log = createLogger('ClippingManager');
 
-/** Depth range defaults — UU-P07 reference. Per-dataset ranges are tracked
- * on `this._activeDepthRange` and override these when an active dataset
- * carries its own `dataMetadata.bounds.depth`. */
-const DEPTH_MIN = -5;
-const DEPTH_MAX = 2815;
+/** Depth range defaults (km, positive down) — UU-P07 reference. Per-dataset
+ * ranges are tracked on `this._activeDepthRange` and override these when an
+ * active dataset carries its own `dataMetadata.bounds.depth`. */
+const DEPTH_MIN = DEPTH_BOUNDS_KM.top;
+const DEPTH_MAX = DEPTH_BOUNDS_KM.bottom;
 
 /** Re-usable full-window bucket for cases where a dataset has no valid state */
 const FULL_EXTENT = Object.freeze({
@@ -108,7 +109,7 @@ export class ClippingManager {
         // Per-dataset depth slider range. Populated by syncSlidersForDataset
         // from the active dataset's dataMetadata.bounds.depth, so a streamed
         // NCOM (~0..5 km) gets a 0..5 km depth slider while UU-P07 keeps its
-        // -5..2815 km range. Falls back to the module-level DEPTH_MIN/MAX
+        // 5..2815 km range. Falls back to the module-level DEPTH_MIN/MAX
         // constants when no active dataset advertises depth bounds.
         this._activeDepthRange = { min: DEPTH_MIN, max: DEPTH_MAX };
 

@@ -17,7 +17,7 @@ import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { createLogger } from '../../utils/Logger.js';
 import { depthToTexFrac } from '../../utils/depthMapping.js';
-import { GLOBE_R, LEGACY_PLANAR_Y } from '../../utils/CoordinateTransforms.js';
+import { GLOBE_R, LEGACY_PLANAR_Y, EARTH_RADIUS_KM } from '../../utils/CoordinateTransforms.js';
 import { loadShapefile } from '../../data/loaders/ShapefileLoader.js';
 
 const log = createLogger('GeoTectonicRenderer');
@@ -1499,8 +1499,8 @@ export class GeoTectonicRenderer {
                     if (isSeismicity) {
                         const depth = coord[2] || f.properties?.Depth || 0;
                         const mag = f.properties?.Magnitude || f.properties?.mag || 4;
-                        // Place at depth inside the globe (Earth R = 6371 km)
-                        const depthR = SPHERE_R * (1.0 - Math.abs(depth) / 6371);
+                        // Place at depth inside the globe
+                        const depthR = SPHERE_R * (1.0 - Math.abs(depth) / EARTH_RADIUS_KM);
                         const [x, y, z] = toSphere(coord[0], coord[1], depthR);
                         pointVerts.push(x, y, z);
                         const [r, gg, b] = _magnitudeToColor(mag);

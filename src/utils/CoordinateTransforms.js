@@ -4,7 +4,8 @@
  *
  * One place for the frame every renderer shares (no app dependency):
  * world Y per metre (Depth-Glue contract), planar stacking offsets, the
- * legacy absolute Y slots, globe radii and the viewport grid.
+ * legacy absolute Y slots, globe radii, the viewport grid, the Earth radius
+ * and the depth convention (km below sea level, positive down).
  *
  * Handles conversions between:
  * - Geographic coordinates (lon/lat/depth in degrees/km)
@@ -13,7 +14,7 @@
  * - Pixel/voxel coordinates (discrete grid indices)
  *
  * @maintainer AI-optimized - Key concepts:
- *   - Geographic: lon [-180, 180], lat [-90, 90], depth [negative km]
+ *   - Geographic: lon [-180, 180], lat [-90, 90], depth [km, positive down]
  *   - Normalized: [0, 1] range for GPU sampling
  *   - Cartesian: 3D vectors for Three.js scene
  *   - Spherical: radius, theta, phi for Earth shell rendering
@@ -33,10 +34,14 @@ export const MAX_DEPTH_KM = 2815.5; // Approximate CMB depth
 export const INNER_RADIUS = (EARTH_RADIUS_KM - MAX_DEPTH_KM) / EARTH_RADIUS_KM;
 
 /**
- * Depth range constants (in km, negative values below surface)
+ * Depth convention: km below sea level, positive down (sliders, ruler,
+ * readouts, depthToTexFrac). UU-P07 reference span: its levels run
+ * DEPTH_MIN → DEPTH_MAX; its dataset bounds and the depth clipping sliders
+ * stop at DEPTH_BOUNDS_KM.bottom.
  */
-export const DEPTH_MIN = -5.0; // Shallowest depth (km)
-export const DEPTH_MAX = -2815.5; // Deepest depth (km) - near core-mantle boundary
+export const DEPTH_MIN = 5.0; // Shallowest level (km)
+export const DEPTH_MAX = MAX_DEPTH_KM; // Deepest level (km), near the core-mantle boundary
+export const DEPTH_BOUNDS_KM = Object.freeze({ top: DEPTH_MIN, bottom: 2815 });
 
 /**
  * Sphere radius constants for spherical rendering mode
@@ -48,10 +53,10 @@ export const SPHERE_OUTER_RADIUS = 1.0;
  * Standard depth levels (in km, positive values)
  * Used for discrete depth slicing in volumetric data
  */
-export const DEPTH_VALUES_KM = [
+export const DEPTH_VALUES_KM = Object.freeze([
     5.0, 15.0, 27.5, 52.5, 90.0, 135.0, 185.0, 235.0, 285.0, 335.0, 385.0, 440.0, 500.0, 562.5, 627.5, 710.0, 810.0,
     920.0, 1040.0, 1175.0, 1325.0, 1500.0, 1700.0, 1900.0, 2100.0, 2300.0, 2480.0, 2650.0, 2815.5,
-];
+]);
 
 /**
  * Viewport grid: the planar data viewport moves on the UU-P07 0.5° grid,
@@ -198,8 +203,8 @@ export function normalizedToLat(norm) {
 
 /**
  * Convert depth to normalized [0, 1] coordinate
- * @param {number} depthKm - Depth in km (negative, e.g., -100 km)
- * @returns {number} Normalized depth [0, 1] where 0 = surface, 1 = bottom
+ * @param {number} depthKm - Depth in km, positive down (e.g., 100 km)
+ * @returns {number} Normalized depth [0, 1] where 0 = shallowest level, 1 = deepest
  */
 export function depthToNormalized(depthKm) {
     return (depthKm - DEPTH_MIN) / (DEPTH_MAX - DEPTH_MIN);
@@ -208,7 +213,7 @@ export function depthToNormalized(depthKm) {
 /**
  * Convert normalized coordinate to depth
  * @param {number} norm - Normalized depth [0, 1]
- * @returns {number} Depth in km (negative)
+ * @returns {number} Depth in km, positive down
  */
 export function normalizedToDepth(norm) {
     return DEPTH_MIN + norm * (DEPTH_MAX - DEPTH_MIN);
@@ -337,15 +342,15 @@ export function latToViewportNormalized(lat, sourceRegion, extents = DATA_EXTENT
  *
  * @param {number} lon - Longitude in degrees [-180, 180]
  * @param {number} lat - Latitude in degrees [-90, 90]
- * @param {number} depth - Depth in km (negative)
+ * @param {number} depth - Depth in km, positive down
  * @returns {Object} {x, y, z} in normalized Cartesian coordinates
  */
 export function sphericalToCartesian(lon, lat, depth) {
     const lonRad = (lon * Math.PI) / 180;
     const latRad = (lat * Math.PI) / 180;
 
-    // Calculate radius based on depth
-    const r = SPHERE_OUTER_RADIUS + (depth / DEPTH_MIN) * (SPHERE_INNER_RADIUS - SPHERE_OUTER_RADIUS);
+    // Radius at that depth (unit sphere = sea level)
+    const r = SPHERE_OUTER_RADIUS - depth / EARTH_RADIUS_KM;
 
     const x = r * Math.cos(latRad) * Math.sin(lonRad);
     const y = r * Math.sin(latRad);
@@ -360,16 +365,15 @@ export function sphericalToCartesian(lon, lat, depth) {
  * @param {number} x - X coordinate
  * @param {number} y - Y coordinate
  * @param {number} z - Z coordinate
- * @returns {Object} {lon, lat, depth} in degrees and km
+ * @returns {Object} {lon, lat, depth} in degrees and km (positive down)
  */
 export function cartesianToSpherical(x, y, z) {
     const r = Math.sqrt(x * x + y * y + z * z);
     const lon = (Math.atan2(x, z) * 180) / Math.PI;
     const lat = (Math.asin(y / r) * 180) / Math.PI;
 
-    // Calculate depth from radius
-    const depthNorm = (r - SPHERE_INNER_RADIUS) / (SPHERE_OUTER_RADIUS - SPHERE_INNER_RADIUS);
-    const depth = DEPTH_MIN * (1 - depthNorm);
+    // Depth below the unit sphere (sea level)
+    const depth = (SPHERE_OUTER_RADIUS - r) * EARTH_RADIUS_KM;
 
     return { lon, lat, depth };
 }
@@ -713,7 +717,7 @@ export function calculateValidTileBounds(metadata, zoom, maxZoom, tileSize = 256
 // Convert London (0°, 51.5°) at 100km depth to various coordinate systems
 const lon = 0;
 const lat = 51.5;
-const depth = -100;
+const depth = 100;
 
 // To normalized coordinates (for GPU sampling)
 const normLon = lonToNormalized(lon);       // 0.5
@@ -726,7 +730,7 @@ const y = latToY(lat);   // 77
 
 // To Cartesian coordinates (for Three.js)
 const cart = sphericalToCartesian(lon, lat, depth);
-console.log(cart); // {x: 0, y: 0.78, z: 0.62}
+console.log(cart); // {x: 0, y: 0.77, z: 0.61}
 
 // Calculate distance to Paris (2.35°, 48.86°)
 const dist = haversineDistance(0, 51.5, 2.35, 48.86);

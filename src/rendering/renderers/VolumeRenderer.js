@@ -39,6 +39,7 @@ import * as THREE from 'three';
 import { BaseRenderer, RendererState } from './BaseRenderer.js';
 import { eventBus } from '../../utils/EventBus.js';
 import { createLogger } from '../../utils/Logger.js';
+import { INNER_RADIUS } from '../../utils/CoordinateTransforms.js';
 
 const log = createLogger('VolumeRenderer');
 
@@ -47,11 +48,9 @@ const log = createLogger('VolumeRenderer');
 // ============================================================================
 
 /**
- * Earth parameters for spherical projection
+ * Earth parameters for spherical projection (defined in the scene-frame module)
  */
-export const EARTH_RADIUS_KM = 6371.0;
-export const MAX_DEPTH_KM = 2815.5;
-export const INNER_RADIUS = (EARTH_RADIUS_KM - MAX_DEPTH_KM) / EARTH_RADIUS_KM;
+export { EARTH_RADIUS_KM, MAX_DEPTH_KM, INNER_RADIUS } from '../../utils/CoordinateTransforms.js';
 
 /**
  * Render modes

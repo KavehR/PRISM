@@ -1,8 +1,8 @@
 /**
  * H12/H04 regression: the scene frame (world Y per metre, stacking offsets,
- * legacy planar Y slots, globe radii, viewport grid) lives in one module
- * with the values the renderers hand-placed before, and prism-app's APP
- * facades and live layers read it.
+ * legacy planar Y slots, globe radii, viewport grid, depth convention) lives
+ * in one module with the values the renderers hand-placed before, and
+ * prism-app's APP facades and live layers read it.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -52,6 +52,23 @@ test('frame constants keep their values', () => {
     expect(frame.WORLD_SIZE).toEqual({ x: 720, y: 360, z: 29 });
     expect(frame.DATA_EXTENTS).toEqual({ lonMin: -179.75, lonMax: 179.75, latMin: -89.75, latMax: 89.75 });
     expect(frame.MIN_VIEWPORT_CELLS * frame.LON_DEG_PER_PIXEL).toBe(4);
+});
+
+test('one depth convention: km, positive down, UU-P07 reference span', () => {
+    expect(frame.DEPTH_MIN).toBe(5);
+    expect(frame.DEPTH_MAX).toBe(2815.5);
+    expect(frame.DEPTH_BOUNDS_KM).toEqual({ top: 5, bottom: 2815 });
+    expect(frame.DEPTH_VALUES_KM).toEqual([
+        5, 15, 27.5, 52.5, 90, 135, 185, 235, 285, 335, 385, 440, 500, 562.5, 627.5, 710, 810, 920, 1040, 1175, 1325,
+        1500, 1700, 1900, 2100, 2300, 2480, 2650, 2815.5,
+    ]);
+    expect(frame.EARTH_RADIUS_KM).toBe(6371);
+    expect(frame.INNER_RADIUS).toBe((6371 - 2815.5) / 6371);
+    expect(frame.depthToNormalized(frame.DEPTH_MIN)).toBe(0);
+    expect(frame.normalizedToDepth(1)).toBe(frame.DEPTH_MAX);
+    const surface = frame.sphericalToCartesian(30, 45, 0);
+    expect(Math.hypot(surface.x, surface.y, surface.z)).toBeCloseTo(1, 12);
+    expect(frame.cartesianToSpherical(0, 0, 1 - 100 / 6371).depth).toBeCloseTo(100, 9);
 });
 
 test('globe radii and legacy Y slots are not hand-placed outside the module', () => {
