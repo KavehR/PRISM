@@ -6646,6 +6646,11 @@
                 orderedIds.forEach((id, i) => {
                     if (id === projectManager.gebcoDatasetId || id === projectManager.vggDatasetId) return;
                     const order = (total - i) * 100; // top=N*100, bottom=100
+                    const layer = APP.layers.get(id);
+                    if (layer) {
+                        layer.setRenderOrder(order);
+                        return;
+                    }
                     const root = idToRoot[id];
                     if (!root) return;
 

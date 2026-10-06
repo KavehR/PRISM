@@ -119,6 +119,26 @@ test('the global exaggeration reaches every layer', async ({ page }) => {
     ]);
 });
 
+test('Outliner order reaches the layers (top drawn last)', async ({ page }) => {
+    const wfs = await importDataset(page, OGC_DATASETS.wfs.a);
+    const wcs = await importDataset(page, OGC_DATASETS.wcs.b);
+    const orders = await page.evaluate(
+        async ([wfs, wcs]) => {
+            const { eventBus } = await import('./src/utils/EventBus.js');
+            const read = () => [APP.layers.get(wfs).renderer._group.renderOrder, APP.layers.get(wcs).root.renderOrder];
+            eventBus.emit('dataset:render-order', { orderedIds: [wcs, wfs] });
+            const first = read();
+            eventBus.emit('dataset:render-order', { orderedIds: [wfs, wcs] });
+            return [first, read()];
+        },
+        [wfs, wcs]
+    );
+    expect(orders).toEqual([
+        [100, 200],
+        [200, 100],
+    ]);
+});
+
 test('an SOS layer joins the timeline once observed and leaves it on removal', async ({ page }) => {
     const id = await importDataset(page, OGC_DATASETS.sos.a);
     await expect
