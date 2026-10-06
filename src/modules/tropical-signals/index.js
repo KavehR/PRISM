@@ -3,12 +3,48 @@
  */
 import { typeRegistry } from '../../types/TypeRegistry.js';
 import { PLANAR, elevationEntries } from '../../types/common.js';
-import { createTSBridge, createTSGroupBridge } from '../../ui/bridges/ControlBridges.js';
 
 const INTERPOLATION = [
     { value: 'nearest', label: 'Nearest' },
     { value: 'linear', label: 'Linear' },
 ];
+
+// Country folders show the country's flag (ISO 3166 alpha-2 codes).
+const COUNTRY_CODES = {
+    Italy: 'it',
+    Malta: 'mt',
+    Cyprus: 'cy',
+    Turkey: 'tr',
+    Spain: 'es',
+    France: 'fr',
+    Croatia: 'hr',
+    Greece: 'gr',
+    Egypt: 'eg',
+    Romania: 'ro',
+    Bulgaria: 'bg',
+    Lebanon: 'lb',
+    Israel: 'il',
+    Palestine: 'ps',
+    Libya: 'ly',
+    Tunisia: 'tn',
+    Algeria: 'dz',
+    Morocco: 'ma',
+    Albania: 'al',
+    Georgia: 'ge',
+    Russia: 'ru',
+    Ukraine: 'ua',
+};
+
+// The "Projections" ribbon sub-group.
+const RIBBON_ICON = { char: '\u{1F380}', color: '#ab47bc' };
+
+/** Flag emoji of a country (regional indicator pair), or undefined. */
+function flagIcon(country) {
+    const code = COUNTRY_CODES[country];
+    if (!code) return undefined;
+    const flag = String.fromCodePoint(...[...code.toUpperCase()].map((c) => 0x1f1e6 + c.charCodeAt(0) - 65));
+    return { char: flag, color: 'inherit' };
+}
 
 typeRegistry.register({
     id: 'ts-water-column',
@@ -59,12 +95,21 @@ typeRegistry.register({
         // Period entries; stations group by subgroup and country.
         tree(ds, rows) {
             if (!ds.tsMetadata?.hierarchy) return null;
+            const { country, subgroup } = ds.dataMetadata || {};
             return {
                 children: [...periodChildren(ds), ...rows],
                 expanded: !ds.dataMetadata?.ribbonStation,
-                country: ds.dataMetadata?.country,
-                subgroup: ds.dataMetadata?.subgroup,
+                country,
+                countryIcon: flagIcon(country),
+                subgroup,
+                subgroupIcon: subgroup ? RIBBON_ICON : undefined,
             };
+        },
+        // Period entry clicked — switch active period (pass datasetId for multi-station)
+        activate(d) {
+            if (d.isTSPeriod && d.periodIdx != null && window.APP?.setTSActivePeriod) {
+                window.APP.setTSActivePeriod(d.datasetId, d.periodIdx);
+            }
         },
     },
 });
@@ -92,4 +137,40 @@ function periodChildren(ds) {
     }
 
     return periodNodes;
+}
+
+/**
+ * Create a bridge for TS_WATER_COLUMN datasets (Tropical Signals).
+ */
+function createTSBridge(app, datasetId) {
+    return {
+        applyValue(controlId, value) {
+            switch (controlId) {
+                case 'ts_render_mode':
+                    if (app.setTSInterpolation) app.setTSInterpolation(value);
+                    break;
+                case 'ts_opacity':
+                    if (app._tsMaterial) app._tsMaterial.uniforms.opacity.value = value;
+                    break;
+                case 'ts_height_exag':
+                    if (app.setTSHeightExaggeration) app.setTSHeightExaggeration(value);
+                    break;
+            }
+        },
+    };
+}
+
+/**
+ * Fan-out bridge for a group of TS stations: the station registry is
+ * iterated directly via APP.applyTSValueAll.
+ */
+function createTSGroupBridge(app, childDatasets) {
+    const childIds = childDatasets.map((d) => d.id);
+    return {
+        applyValue(controlId, value) {
+            if (typeof app.applyTSValueAll === 'function') {
+                app.applyTSValueAll(childIds, controlId, value);
+            }
+        },
+    };
 }

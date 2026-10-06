@@ -318,7 +318,7 @@ export class OutlinerPanel {
                 font-size: 14px;
             }
 
-            /* Group and country-flag icons (type icons come from the type registrations) */
+            /* Group icons (dataset, child-node and country icons come from the type registrations) */
             #outliner-tree .dataspec-group::before {
                 content: '\\1F4C2';
                 color: #b0b0c0;
@@ -344,11 +344,6 @@ export class OutlinerPanel {
                 color: #66bb6a;
             }
 
-            #outliner-tree .dataspec-group-ribbon::before {
-                content: '\\1F380';
-                color: #ab47bc;
-            }
-
             #outliner-tree .dataspec-group-stream::before {
                 content: '\\1F4E1';
                 color: #4fc3f7;
@@ -358,51 +353,6 @@ export class OutlinerPanel {
                 content: '\\2693';
                 color: #4fc3f7;
             }
-
-            #outliner-tree .dataspec-flag-it::before {
-                content: '\\1F1EE\\1F1F9';
-            }
-            #outliner-tree .dataspec-flag-mt::before {
-                content: '\\1F1F2\\1F1F9';
-            }
-            #outliner-tree .dataspec-flag-cy::before {
-                content: '\\1F1E8\\1F1FE';
-            }
-            #outliner-tree .dataspec-flag-tr::before {
-                content: '\\1F1F9\\1F1F7';
-            }
-            #outliner-tree .dataspec-flag-es::before {
-                content: '\\1F1EA\\1F1F8';
-            }
-            #outliner-tree .dataspec-flag-fr::before {
-                content: '\\1F1EB\\1F1F7';
-            }
-            #outliner-tree .dataspec-flag-hr::before {
-                content: '\\1F1ED\\1F1F7';
-            }
-            #outliner-tree .dataspec-flag-gr::before {
-                content: '\\1F1EC\\1F1F7';
-            }
-            #outliner-tree .dataspec-flag-eg::before {
-                content: '\\1F1EA\\1F1EC';
-            }
-            #outliner-tree .dataspec-flag-ro::before {
-                content: '\\1F1F7\\1F1F4';
-            }
-            #outliner-tree .dataspec-flag-bg::before {
-                content: '\\1F1E7\\1F1EC';
-            }
-            #outliner-tree .dataspec-flag-lb::before { content: '\\1F1F1\\1F1E7'; }
-            #outliner-tree .dataspec-flag-il::before { content: '\\1F1EE\\1F1F1'; }
-            #outliner-tree .dataspec-flag-ps::before { content: '\\1F1F5\\1F1F8'; }
-            #outliner-tree .dataspec-flag-ly::before { content: '\\1F1F1\\1F1FE'; }
-            #outliner-tree .dataspec-flag-tn::before { content: '\\1F1F9\\1F1F3'; }
-            #outliner-tree .dataspec-flag-dz::before { content: '\\1F1E9\\1F1FF'; }
-            #outliner-tree .dataspec-flag-ma::before { content: '\\1F1F2\\1F1E6'; }
-            #outliner-tree .dataspec-flag-al::before { content: '\\1F1E6\\1F1F1'; }
-            #outliner-tree .dataspec-flag-ge::before { content: '\\1F1EC\\1F1EA'; }
-            #outliner-tree .dataspec-flag-ru::before { content: '\\1F1F7\\1F1FA'; }
-            #outliner-tree .dataspec-flag-ua::before { content: '\\1F1FA\\1F1E6'; }
 
             #outliner-tree .dataspec-group-kegg::before {
                 content: '\\1F9EC';
@@ -560,8 +510,8 @@ export class OutlinerPanel {
                 const d = data.node.data;
                 if (d.isMetadata) return false; // no icon for metadata lines
                 if (d.isGroup) return d.groupIcon ? `dataspec-group-${d.groupIcon}` : 'dataspec-group';
-                if (d.isSubgroup) return d.subgroupIcon ? `dataspec-group-${d.subgroupIcon}` : 'dataspec-group';
-                if (d.isCountryFolder) return d.countryCode ? `dataspec-flag-${d.countryCode}` : 'dataspec-group';
+                // Sub-group / country folders: the icon their type's tree gave, else a folder
+                if ((d.isSubgroup || d.isCountryFolder) && !d.treeIcon) return 'dataspec-group';
                 // Child nodes carry their icon; dataset nodes show their type's.
                 const icon = d.treeIcon || typeIcon(d.dataSpec);
                 return { html: `<span style="color: ${icon.color}">${icon.char}</span>` };
@@ -569,12 +519,7 @@ export class OutlinerPanel {
             activate: (event, data) => {
                 const node = data.node;
                 const d = node.data;
-                if (d.isTSPeriod && d.periodIdx != null) {
-                    // TS period clicked — switch active period (pass datasetId for multi-station)
-                    if (window.APP?.setTSActivePeriod) {
-                        window.APP.setTSActivePeriod(d.datasetId, d.periodIdx);
-                    }
-                } else if (d.isGroup || d.isSubgroup || d.isCountryFolder) {
+                if (d.isGroup || d.isSubgroup || d.isCountryFolder) {
                     // Group, sub-group, or country folder clicked — activate with resolved children
                     const childIds = self._resolveChildDatasetIds(node);
                     const groupKey = d.groupKey || d.subgroupKey || node.title;
@@ -953,6 +898,8 @@ export class OutlinerPanel {
             // Types that pivot their datasets into sub-group / country folders
             if (tree && 'subgroup' in tree) node._subgroup = tree.subgroup || null;
             if (tree && 'country' in tree) node._country = tree.country || null;
+            if (tree?.subgroupIcon) node._subgroupIcon = tree.subgroupIcon;
+            if (tree?.countryIcon) node._countryIcon = tree.countryIcon;
             return node;
         });
 
@@ -1013,7 +960,9 @@ export class OutlinerPanel {
             const newChildren = [];
             for (const child of grp.children) {
                 const sg = child._subgroup;
+                const sgIcon = child._subgroupIcon;
                 delete child._subgroup;
+                delete child._subgroupIcon;
                 if (sg) {
                     if (!subgroupMap[sg]) {
                         subgroupMap[sg] = {
@@ -1024,7 +973,7 @@ export class OutlinerPanel {
                             data: {
                                 isSubgroup: true,
                                 subgroupKey: `${grp.data.groupKey}/${sg}`,
-                                subgroupIcon: 'ribbon',
+                                treeIcon: sgIcon,
                             },
                             children: [],
                         };
@@ -1039,30 +988,6 @@ export class OutlinerPanel {
         }
 
         // Sub-group by country within groups that have country-tagged datasets
-        const COUNTRY_CODES = {
-            Italy: 'it',
-            Malta: 'mt',
-            Cyprus: 'cy',
-            Turkey: 'tr',
-            Spain: 'es',
-            France: 'fr',
-            Croatia: 'hr',
-            Greece: 'gr',
-            Egypt: 'eg',
-            Romania: 'ro',
-            Bulgaria: 'bg',
-            Lebanon: 'lb',
-            Israel: 'il',
-            Palestine: 'ps',
-            Libya: 'ly',
-            Tunisia: 'tn',
-            Algeria: 'dz',
-            Morocco: 'ma',
-            Albania: 'al',
-            Georgia: 'ge',
-            Russia: 'ru',
-            Ukraine: 'ua',
-        };
         const pivotCountries = (parent) => {
             if (!parent.children?.length) return;
             const hasCountry = parent.children.some((c) => c._country);
@@ -1072,7 +997,9 @@ export class OutlinerPanel {
             const newChildren = [];
             for (const child of parent.children) {
                 const country = child._country;
+                const countryIcon = child._countryIcon;
                 delete child._country;
+                delete child._countryIcon;
                 if (country) {
                     if (!countryMap[country]) {
                         countryMap[country] = {
@@ -1082,7 +1009,7 @@ export class OutlinerPanel {
                             folder: true,
                             data: {
                                 isCountryFolder: true,
-                                countryCode: COUNTRY_CODES[country] || null,
+                                treeIcon: countryIcon,
                                 groupKey: `${parent.data.groupKey || parent.data.subgroupKey || parent.key}/${country}`,
                             },
                             children: [],

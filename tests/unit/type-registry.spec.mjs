@@ -517,7 +517,13 @@ test('Outliner order, icons, child trees and rows come from the registrations', 
         [
             'CIESM Tropical Signals',
             null,
-            [['Italy', null, [['Station', '▥', [['Jan 2025', '\u{1F4C5}'], ['Feb 2025', '\u{1F4C5}'], P]]]]],
+            [
+                [
+                    'Italy',
+                    '\u{1F1EE}\u{1F1F9}',
+                    [['Station', '▥', [['Jan 2025', '\u{1F4C5}'], ['Feb 2025', '\u{1F4C5}'], P]]],
+                ],
+            ],
         ],
     ]);
     expect(r.expanded).toEqual([false, false, false, true, false, true, false, true]);

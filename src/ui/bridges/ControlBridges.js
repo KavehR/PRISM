@@ -521,48 +521,6 @@ export function createS111Bridge(app, datasetId) {
 }
 
 /**
- * Dispatcher: create the appropriate bridge for a dataset.
- * @param {Object} app - APP global object
- * @param {Object} dataset - Dataset instance
- * @returns {{ applyValue(controlId: string, value: any): void }}
- */
-/**
- * Create a bridge for TS_WATER_COLUMN datasets (Tropical Signals).
- */
-export function createTSBridge(app, datasetId) {
-    return {
-        applyValue(controlId, value) {
-            switch (controlId) {
-                case 'ts_render_mode':
-                    if (app.setTSInterpolation) app.setTSInterpolation(value);
-                    break;
-                case 'ts_opacity':
-                    if (app._tsMaterial) app._tsMaterial.uniforms.opacity.value = value;
-                    break;
-                case 'ts_height_exag':
-                    if (app.setTSHeightExaggeration) app.setTSHeightExaggeration(value);
-                    break;
-            }
-        },
-    };
-}
-
-/**
- * Fan-out bridge for a group of TS stations: the station registry is
- * iterated directly via APP.applyTSValueAll.
- */
-export function createTSGroupBridge(app, childDatasets) {
-    const childIds = childDatasets.map((d) => d.id);
-    return {
-        applyValue(controlId, value) {
-            if (typeof app.applyTSValueAll === 'function') {
-                app.applyTSValueAll(childIds, controlId, value);
-            }
-        },
-    };
-}
-
-/**
  * Merge control schemas from all children in a group into a union schema.
  * - Homogeneous groups (all same DataSpec): returns first child's schema with
  *   slider ranges widened to min-of-mins / max-of-maxes across children.
@@ -622,7 +580,8 @@ export function createGeoTectonicBridge(app, datasetId) {
 /**
  * Create a merged (fan-out) bridge that applies control values to children
  * in a group simultaneously.
- * - Homogeneous groups: fan-out to all children (TS uses applyTSValueAll).
+ * - Homogeneous groups: the type's groupBridge when it registers one, else
+ *   fan-out to all children.
  * - Heterogeneous groups: per-control routing — each controlId only fans out
  *   to children whose schema actually contains that control.
  * @param {Object} app - APP global object
@@ -726,6 +685,12 @@ function _wrapWithElevation(app, inner) {
     });
 }
 
+/**
+ * Dispatcher: create the appropriate bridge for a dataset (its type's bridge).
+ * @param {Object} app - APP global object
+ * @param {Object} dataset - Dataset instance
+ * @returns {{ applyValue(controlId: string, value: any): void }}
+ */
 export function createBridgeForDataset(app, dataset) {
     const create = typeRegistry.get(dataset.dataSpec)?.bridge;
     const inner = create ? create(app, dataset.id) : { applyValue() {} };
