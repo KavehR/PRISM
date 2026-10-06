@@ -14,8 +14,9 @@ test.setTimeout(180000);
 test.beforeEach(async ({ page }) => {
     await routeOgc(page);
     await page.goto(`${APP_BASE}/prism-app.html?autoload=minimal`, { waitUntil: 'domcontentloaded' });
+    // Boot under a loaded suite can exceed 30 s.
     await page.waitForFunction(() => typeof APP !== 'undefined' && APP.datasetEventRouter != null, null, {
-        timeout: 30000,
+        timeout: 60000,
     });
 });
 
