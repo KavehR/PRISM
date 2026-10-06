@@ -37,21 +37,31 @@ export class LayerList {
         layer.setProjection(mode);
         layer.setViewport(this.host.view());
         layer.setExaggeration(surface, depth);
-        layer.setVisible(dataset.visualization?.visible !== false && this._registers(dataset, mode));
+        this._show(dataset.id, dataset.visualization?.visible !== false, mode);
         return layer;
     }
 
     /** Switch every layer to `mode`, hiding those whose type does not register it. */
     setProjection(mode) {
         for (const [id, layer] of this._layers) {
-            const dataset = this._datasets.get(id);
             layer.setProjection(mode);
-            layer.setVisible(dataset.visualization?.visible !== false && this._registers(dataset, mode));
+            this._show(id, this._datasets.get(id).visualization?.visible !== false, mode);
         }
     }
 
-    _registers(dataset, mode) {
-        return (typeRegistry.get(dataset.dataSpec)?.projections || []).some((p) => p.value === mode);
+    /**
+     * Apply a dataset's eye state, within the projections its type registers.
+     * @returns {boolean} Whether the dataset has a layer
+     */
+    setVisible(datasetId, visible) {
+        if (!this._layers.has(datasetId)) return false;
+        this._show(datasetId, visible, this.host.projection());
+        return true;
+    }
+
+    _show(datasetId, visible, mode) {
+        const projections = typeRegistry.get(this._datasets.get(datasetId).dataSpec)?.projections || [];
+        this._layers.get(datasetId).setVisible(!!visible && projections.some((p) => p.value === mode));
     }
 
     /** @returns {Object|null} */

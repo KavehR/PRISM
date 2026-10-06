@@ -710,9 +710,7 @@ export class DatasetEventRouter {
         }
 
         // Dataset layers
-        const layer = APP.layers?.get(datasetId);
-        if (layer) {
-            layer.setVisible(visible);
+        if (APP.layers?.setVisible(datasetId, visible)) {
             log.info(`Layer visibility changed (${datasetId}):`, visible);
         }
 

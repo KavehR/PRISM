@@ -179,23 +179,40 @@ test('each check catches the probe broken for it', async ({ page }) => {
     expect(r.unclipped.every((p) => /drawn/.test(p))).toBe(true);
 });
 
-test('a layer shows only in the projections its type registers', async ({ page }) => {
+test('a layer shows only while its eye is on, in the projections its type registers', async ({ page }) => {
     await registerProbes(page);
     const r = await page.evaluate(async () => {
         const { LayerList } = await import('../../src/layers/LayerList.js');
         const { h, ds } = window.T;
         const list = new LayerList(h.host);
-        const layers = [list.create(ds('none', 'a')), list.create(ds('planar', 'b'))];
+        const datasets = [ds('none', 'a'), ds('planar', 'b')];
+        const layers = datasets.map((d) => list.create(d));
         const shown = () => layers.map((l) => l.shown);
+        const eye = (i, visible) => {
+            datasets[i].visualization.visible = visible; // as Dataset.setVisible
+            return list.setVisible(datasets[i].id, visible);
+        };
         const out = { planar: shown() };
+        h.state.projection = 'spherical';
         list.setProjection('spherical');
         out.spherical = shown();
+        eye(0, false);
+        eye(1, true);
+        out.toggledOnGlobe = shown();
+        h.state.projection = 'planar';
         list.setProjection('planar');
         out.back = shown();
+        out.noLayer = list.setVisible('no-such-dataset', true);
         list.clear();
         return out;
     });
-    expect(r).toEqual({ planar: [true, true], spherical: [true, false], back: [true, true] });
+    expect(r).toEqual({
+        planar: [true, true],
+        spherical: [true, false],
+        toggledOnGlobe: [false, false],
+        back: [false, true],
+        noLayer: false,
+    });
 });
 
 test('every type that creates layers has conformance fixtures', async ({ page }) => {
