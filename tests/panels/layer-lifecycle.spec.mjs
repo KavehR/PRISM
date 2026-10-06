@@ -139,6 +139,44 @@ test('Outliner order reaches the layers (top drawn last)', async ({ page }) => {
     ]);
 });
 
+test('Go to layer frames a layer from its bounds, on the plane and on the globe', async ({ page }) => {
+    const id = await importDataset(page, OGC_DATASETS.wfs.a); // lon 2..12, lat 40..46
+    const planar = await page.evaluate((id) => {
+        const nav = APP.navigationHelpers;
+        const { label, bounds: b } = nav.getDatasetGeoBounds(id);
+        nav.navigateToGeoBounds(b.west, b.east, b.south, b.north);
+        const v = APP.viewportManager.getSubRectDims();
+        const c = nav.getDataset3DCenter(id);
+        return {
+            label,
+            bounds: b,
+            viewHolds: v.lonMin <= b.west && v.lonMax >= b.east && v.latMin <= b.south && v.latMax >= b.north,
+            // the centre, read back through the view
+            lon: v.lonMin + (c.x / v.scaleX + 0.5) * (v.lonMax - v.lonMin),
+            lat: v.latMax - (c.z / v.scaleZ + 0.5) * (v.latMax - v.latMin),
+            y: c.y,
+            radius: nav.getDataset3DRadius(id),
+        };
+    }, id);
+    expect(planar).toMatchObject({ label: 'WFS a', bounds: { west: 2, east: 12, south: 40, north: 46 } });
+    expect(planar.viewHolds).toBe(true);
+    expect(planar.lon).toBeCloseTo(7, 6);
+    expect(planar.lat).toBeCloseTo(43, 6);
+    expect(planar.y).toBe(0);
+    expect(planar.radius).toBeGreaterThan(0.3);
+
+    await page.evaluate((id) => projectManager.setActiveDataset(id), id);
+    await setProjection(page, 'Spherical');
+    const globe = await page.evaluate((id) => {
+        const c = APP.navigationHelpers.getDataset3DCenter(id);
+        const r = c.length();
+        return { r, lat: (Math.asin(c.y / r) * 180) / Math.PI, lon: (Math.atan2(c.x, c.z) * 180) / Math.PI };
+    }, id);
+    expect(globe.r).toBeCloseTo(1.005, 6);
+    expect(globe.lat).toBeCloseTo(43, 6);
+    expect(globe.lon).toBeCloseTo(7, 6);
+});
+
 test('an SOS layer joins the timeline once observed and leaves it on removal', async ({ page }) => {
     const id = await importDataset(page, OGC_DATASETS.sos.a);
     await expect

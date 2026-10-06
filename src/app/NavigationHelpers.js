@@ -13,7 +13,9 @@ import * as THREE from 'three';
 import { DataSpec } from '../project/Dataset.js';
 import { typeRegistry } from '../types/TypeRegistry.js';
 import { ihoBoundsCenterOnSphere } from './IHOHelpers.js';
-import { LEGACY_PLANAR_Y } from '../utils/CoordinateTransforms.js';
+import { GLOBE_R, LEGACY_PLANAR_Y, lonLatToSphere, metersToWorldY } from '../utils/CoordinateTransforms.js';
+
+const MIN_FRAME_RADIUS = 0.05; // scene units; a point-like layer still gets a camera distance
 
 export class NavigationHelpers {
     constructor(APP) {
@@ -24,8 +26,42 @@ export class NavigationHelpers {
     // 3-D centre / radius queries
     // ================================================================
 
+    /**
+     * Scene centre and radius framing geographic bounds (+ `topM`/`bottomM`
+     * metres when given): placed in the current view on the plane, on the
+     * DEM globe in spherical.
+     * @returns {{center: THREE.Vector3, radius: number}}
+     */
+    boundsFrame(b) {
+        const APP = this.APP;
+        const lon = (b.west + b.east) / 2;
+        const lat = (b.south + b.north) / 2;
+        if (APP.currentProjection === 'spherical') {
+            const center = new THREE.Vector3(...lonLatToSphere(lon, lat, GLOBE_R.dem));
+            const spanDeg = Math.max((b.east - b.west) * Math.cos((lat * Math.PI) / 180), b.north - b.south);
+            return { center, radius: Math.max(MIN_FRAME_RADIUS, ((spanDeg / 2) * Math.PI * GLOBE_R.dem) / 180) };
+        }
+        const view = APP.viewportManager.getSubRectDims();
+        const lonR = view.lonMax - view.lonMin;
+        const latR = view.latMax - view.latMin;
+        const worldY = (m) =>
+            metersToWorldY(m) * (m >= 0 ? APP.elevationExaggerationSurface : APP.elevationExaggerationDepth);
+        const top = worldY(b.topM ?? 0);
+        const bottom = worldY(b.bottomM ?? 0);
+        const center = new THREE.Vector3(
+            ((lon - view.lonMin) / lonR - 0.5) * view.scaleX,
+            (top + bottom) / 2,
+            ((view.latMax - lat) / latR - 0.5) * view.scaleZ
+        );
+        const spanX = ((b.east - b.west) / lonR) * view.scaleX;
+        const spanZ = ((b.north - b.south) / latR) * view.scaleZ;
+        return { center, radius: Math.max(MIN_FRAME_RADIUS, Math.hypot(spanX, spanZ, top - bottom) / 2) };
+    }
+
     getDataset3DCenter(datasetId) {
         const APP = this.APP;
+        const layer = APP.layers?.get(datasetId);
+        if (layer) return this.boundsFrame(layer.getBounds()).center;
         const ds = APP.projectManager.getDataset(datasetId);
         if (ds?.dataSpec === DataSpec.VOLUMETRIC_3D) {
             const slot = APP.volumeRenderer?._datasetSlots?.get?.(datasetId);
@@ -66,6 +102,8 @@ export class NavigationHelpers {
 
     getDataset3DRadius(datasetId) {
         const APP = this.APP;
+        const layer = APP.layers?.get(datasetId);
+        if (layer) return this.boundsFrame(layer.getBounds()).radius;
         const ds = APP.projectManager.getDataset(datasetId);
         if (ds?.dataSpec === DataSpec.VOLUMETRIC_3D) {
             const slot = APP.volumeRenderer?._datasetSlots?.get?.(datasetId);
@@ -166,6 +204,10 @@ export class NavigationHelpers {
 
     getDatasetGeoBounds(datasetId) {
         const APP = this.APP;
+        const layer = APP.layers?.get(datasetId);
+        if (layer) {
+            return { label: APP.projectManager.getDataset(datasetId)?.name ?? '', bounds: layer.getBounds() };
+        }
         if (datasetId === APP.s111DatasetId && APP.s111Renderer.layers.length > 0) {
             let w = Infinity,
                 e = -Infinity,
