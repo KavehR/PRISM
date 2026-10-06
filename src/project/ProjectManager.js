@@ -11,7 +11,7 @@ import { Dataset, DataSpec } from './Dataset.js';
 import { DatasetHistoryManager } from './DatasetHistoryManager.js';
 import { createLogger } from '../utils/Logger.js';
 import { serializeRecipes, classifyOrigin } from './RecipeSerializer.js';
-import { saveEntry } from './DatasetEntries.js';
+import { packEntries, saveEntry, unpackEntries } from './DatasetEntries.js';
 // ZipContainer (bare 'fflate') is imported on demand in save/load/merge:
 // spin-off import maps do not map fflate, and they never save or open projects.
 
@@ -353,6 +353,8 @@ class ProjectManager {
         const { recipes, assetEntries } = serializeRecipes(this, {
             portable: options.portable === true,
         });
+        // Datasets whose type saves itself (DatasetEntries.js), embedded data as files.
+        const { entries, files: entryFiles } = packEntries(this.getAllDatasets().map(saveEntry).filter(Boolean));
 
         // Capture live camera/projection state
         const liveView = typeof this._onSerializeView === 'function' ? this._onSerializeView() : null;
@@ -378,8 +380,7 @@ class ProjectManager {
             prismVersion: PRISM_VERSION,
             metadata: { ...this.metadata },
             recipes,
-            // Datasets whose type saves itself (DatasetEntries.js).
-            entries: this.getAllDatasets().map(saveEntry).filter(Boolean),
+            entries,
             datasets: this.getAllDatasets().map((ds) => ds.serialize()),
             view: viewToSave,
             activeDatasetId: this.activeDatasetId,
@@ -387,7 +388,7 @@ class ProjectManager {
         if (Object.keys(extensions).length > 0) manifest.extensions = extensions;
 
         // Build ZIP with assets
-        const assetMap = {};
+        const assetMap = { ...entryFiles };
         for (const { key, data } of assetEntries) {
             assetMap[key] = data;
         }
@@ -497,7 +498,7 @@ class ProjectManager {
         this.newProject();
 
         // Entries are restored by the host after the recipes run.
-        manifest.entries = Array.isArray(manifest.entries) ? manifest.entries : [];
+        manifest.entries = Array.isArray(manifest.entries) ? unpackEntries(manifest.entries, assets) : [];
 
         // For v2 files with recipes: pre-deserialize only non-bundle
         // datasets (remote + import) so restore steps can find them.
@@ -592,9 +593,11 @@ class ProjectManager {
         const bytes = new Uint8Array(arrayBuffer);
 
         let data;
+        let files = {};
         if (isZipFile(bytes)) {
-            const { manifest } = readZip(bytes);
+            const { manifest, assets } = readZip(bytes);
             data = manifest;
+            files = assets;
         } else {
             data = JSON.parse(new TextDecoder().decode(arrayBuffer));
         }
@@ -609,7 +612,7 @@ class ProjectManager {
             throw new Error('Invalid project file: missing datasets array');
         }
 
-        const entries = [...(data.entries || [])];
+        const entries = unpackEntries(data.entries || [], files);
         let merged = 0;
         for (const dsData of this._takeEntries(data.datasets, entries)) {
             if (this.datasets.has(dsData.id)) {

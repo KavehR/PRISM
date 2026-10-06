@@ -146,7 +146,7 @@ test('prism-app facades and layers read the frame module', async ({ prismPage: p
             m2y: APP.metersToWorldY === f.metersToWorldY,
             coast: APP.coastlineRenderer.planarYOffset === f.metersToWorldY(1),
             coastHD: APP.coastlineTileRenderer.planarYOffset === f.metersToWorldY(2),
-            tracking: APP.trackingRenderer.yOffset === f.metersToWorldY(3),
+            tracking: APP.layers.get(projectManager.trackingDatasetId).renderer.yOffset === f.metersToWorldY(3),
             demR: APP.demRendererGEBCO.sphereRadius,
             grid: APP.WORLD_SIZE,
             ext: APP.DATA_EXTENTS,

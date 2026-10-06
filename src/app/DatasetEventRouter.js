@@ -360,14 +360,17 @@ export class DatasetEventRouter {
             return;
         }
 
-        // Yelkouan Tracking
-        if (dataset.id === APP.projectManager.trackingDatasetId) {
+        // Tracks: the arrows widget acts on this dataset
+        if (dataset.dataSpec === DataSpec.TRACKING_DATA) {
             const tr = dataset.trackingMetadata?.timeRange;
             if (tr?.max > 0) APP.timelinePanel.setTimeRange(tr);
-            APP.timelinePanel.setTitle('Timeline: Yelkouan Tracking');
+            APP.timelinePanel.setTitle(`Timeline: ${dataset.name}`);
             APP.timelinePanel.show();
             const toggle = this._ensureTrackingArrowToggle();
-            if (toggle) toggle.style.display = 'flex';
+            if (toggle) {
+                toggle.style.display = 'flex';
+                toggle.sync?.();
+            }
             return;
         }
 
@@ -693,20 +696,14 @@ export class DatasetEventRouter {
             log.info('vgg_smooth_Oct16 visibility changed:', visible);
         }
 
-        // Yelkouan Tracking
-        if (datasetId === projectManager.trackingDatasetId && APP.trackingRenderer) {
-            if (APP.trackingRenderer.root) {
-                APP.trackingRenderer.root.visible = visible;
+        // Tracks: the eye also shows or hides the timeline
+        if (volDs?.dataSpec === DataSpec.TRACKING_DATA && APP.timelinePanel) {
+            if (visible) {
+                APP.timelinePanel.setTitle('Timeline');
+                APP.timelinePanel.show();
+            } else {
+                APP.timelinePanel.hide();
             }
-            if (APP.timelinePanel) {
-                if (visible) {
-                    APP.timelinePanel.setTitle('Timeline');
-                    APP.timelinePanel.show();
-                } else {
-                    APP.timelinePanel.hide();
-                }
-            }
-            log.info('Yelkouan Tracking visibility changed:', visible);
         }
 
         // Dataset layers

@@ -38,6 +38,9 @@ const ARROW_VERTS = 4; // Arrow: shaft (2) + barb (2)
 const VERTS_PER_BIRD = ARROW_VERTS + ARROW_TRAIL_SEGS * 2; // 204
 const _DEG = Math.PI / 180;
 
+// Clip-plane distance that clips nothing (finite: three transforms the planes).
+const NO_CLIP = 1e6;
+
 /**
  * TrackingRenderer - GPS tracking visualization
  */
@@ -109,6 +112,16 @@ export class TrackingRenderer extends BaseRenderer {
         this._trailMesh = null; // LineSegments2 for fat trails
         this._trailMat = null; // LineMaterial for trail width
 
+        // Planar: every material clips at the frame edges (no data drawn
+        // outside the data viewport). Constants follow meshScale/projection.
+        this._clipPlanes = [
+            new THREE.Plane(new THREE.Vector3(1, 0, 0), 0),
+            new THREE.Plane(new THREE.Vector3(-1, 0, 0), 0),
+            new THREE.Plane(new THREE.Vector3(0, 0, 1), 0),
+            new THREE.Plane(new THREE.Vector3(0, 0, -1), 0),
+        ];
+        this._updateClipPlanes();
+
         log.info('TrackingRenderer created');
     }
 
@@ -125,19 +138,16 @@ export class TrackingRenderer extends BaseRenderer {
      * Load tracking data from CSV URL
      * @param {string} url - CSV file URL
      * @param {Object} [columnMapping] - Custom column mapping
+     * @param {Object} [importOptions] - qualityFlagColumns, qualityFilterEnabled, qualityFilterPattern
      * @returns {Promise<boolean>}
      */
-    async loadData(url, columnMapping = null) {
-        if (columnMapping) {
-            this.dataLoader.columnMapping = {
-                ...this.dataLoader.columnMapping,
-                ...columnMapping,
-            };
-        }
+    async loadData(url, columnMapping = null, importOptions = null) {
+        this._applyLoaderConfig(columnMapping, importOptions);
 
         if (this.dataLoaded) this._disposeVisualizations();
 
         const success = await this.dataLoader.load(url);
+        if (this.state === RendererState.DISPOSED) return false;
 
         if (success) {
             this.dataLoaded = true;
@@ -162,6 +172,7 @@ export class TrackingRenderer extends BaseRenderer {
         if (this.dataLoaded) this._disposeVisualizations();
 
         const success = await this.dataLoader.loadFromFile(file);
+        if (this.state === RendererState.DISPOSED) return false;
 
         if (success) {
             this.dataLoaded = true;
@@ -313,6 +324,7 @@ export class TrackingRenderer extends BaseRenderer {
             opacity: 0.8,
             depthWrite: false,
             depthTest: false,
+            clippingPlanes: this._clipPlanes,
         });
 
         const line = new THREE.Line(geometry, material);
@@ -337,6 +349,7 @@ export class TrackingRenderer extends BaseRenderer {
             depthWrite: false,
             depthTest: false,
             worldUnits: false,
+            clippingPlanes: this._clipPlanes,
         });
         line2Material.resolution.set(window.innerWidth, window.innerHeight);
 
@@ -391,6 +404,7 @@ export class TrackingRenderer extends BaseRenderer {
             depthWrite: false,
             depthTest: false,
             sizeAttenuation: false,
+            clippingPlanes: this._clipPlanes,
         });
 
         const points = new THREE.Points(geometry, material);
@@ -462,6 +476,28 @@ export class TrackingRenderer extends BaseRenderer {
      */
     setMeshScale(x, z) {
         this.meshScale = { x, z };
+        this._updateClipPlanes();
+    }
+
+    /** Clip at the planar frame (±meshScale/2); nothing clipped on the globe. */
+    _updateClipPlanes() {
+        const open = this.projection === 'spherical';
+        const hx = open ? NO_CLIP : this.meshScale.x / 2;
+        const hz = open ? NO_CLIP : this.meshScale.z / 2;
+        const [east, west, south, north] = this._clipPlanes;
+        east.constant = hx;
+        west.constant = hx;
+        south.constant = hz;
+        north.constant = hz;
+    }
+
+    /**
+     * @param {THREE.Vector3} p - Scene position
+     * @returns {boolean} Whether `p` lies in the data viewport (always on the globe)
+     */
+    inFrame(p) {
+        if (this.projection === 'spherical') return true;
+        return Math.abs(p.x) <= this.meshScale.x / 2 && Math.abs(p.z) <= this.meshScale.z / 2;
     }
 
     /**
@@ -478,6 +514,7 @@ export class TrackingRenderer extends BaseRenderer {
      */
     setProjection(mode) {
         this.projection = mode;
+        this._updateClipPlanes();
         if (this.dataLoaded) {
             this.updatePositions();
         }
@@ -617,7 +654,7 @@ export class TrackingRenderer extends BaseRenderer {
                 const lastRecord = records[numPoints - 1];
                 const pos = this._latLonToScene(lastRecord.lat, lastRecord.lon, lastRecord.alt);
                 markerData.marker.position.copy(pos);
-                markerData.marker.visible = true;
+                markerData.marker.visible = this.inFrame(pos);
 
                 // Rotate marker based on direction
                 const rotation = -lastRecord.direction * (Math.PI / 180);
@@ -695,7 +732,7 @@ export class TrackingRenderer extends BaseRenderer {
                 const lastRecord = records[numPoints - 1];
                 const pos = this._latLonToScene(lastRecord.lat, lastRecord.lon, lastRecord.alt);
                 markerData.marker.position.copy(pos);
-                markerData.marker.visible = true;
+                markerData.marker.visible = this.inFrame(pos);
 
                 const rotation = -lastRecord.direction * (Math.PI / 180);
                 markerData.element.style.transform = `rotate(${rotation}rad)`;
@@ -923,6 +960,16 @@ export class TrackingRenderer extends BaseRenderer {
         if (this.arrowMode) this._updateVisualization();
     }
 
+    /** @returns {{arrowMode: boolean, trailLength: number, arrowScale: number, trailWidth: number}} */
+    getArrowSettings() {
+        return {
+            arrowMode: this.arrowMode,
+            trailLength: this._trailLength,
+            arrowScale: this._arrowScale,
+            trailWidth: this._trailWidth,
+        };
+    }
+
     /**
      * Map a LineSegments vertex index to bird info (for tooltip).
      * Returns { key, individual, record, color, numPoints } or null.
@@ -1003,7 +1050,10 @@ export class TrackingRenderer extends BaseRenderer {
             transparent: true,
             depthWrite: false,
             depthTest: false,
+            clipping: true,
+            clippingPlanes: this._clipPlanes,
             vertexShader: `
+                #include <clipping_planes_pars_vertex>
                 attribute vec3 color;
                 attribute float alpha;
                 varying vec3 vColor;
@@ -1011,13 +1061,17 @@ export class TrackingRenderer extends BaseRenderer {
                 void main() {
                     vColor = color;
                     vAlpha = alpha;
-                    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+                    vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+                    gl_Position = projectionMatrix * mvPosition;
+                    #include <clipping_planes_vertex>
                 }
             `,
             fragmentShader: `
+                #include <clipping_planes_pars_fragment>
                 varying vec3 vColor;
                 varying float vAlpha;
                 void main() {
+                    #include <clipping_planes_fragment>
                     gl_FragColor = vec4(vColor, vAlpha);
                 }
             `,
@@ -1047,6 +1101,7 @@ export class TrackingRenderer extends BaseRenderer {
             linewidth: this._trailWidth,
             depthTest: false,
             depthWrite: false,
+            clippingPlanes: this._clipPlanes,
         });
         // Inject per-instance alpha into LineMaterial shader.
         // LineMaterial has NO #include <color_vertex> — it uses inline

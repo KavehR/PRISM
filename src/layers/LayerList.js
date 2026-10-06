@@ -7,6 +7,7 @@
  * on and its type registers the current projection. Removal disposes it.
  */
 import { typeRegistry } from '../types/TypeRegistry.js';
+import { declares } from './LayerContract.js';
 
 export class LayerList {
     /**
@@ -18,6 +19,7 @@ export class LayerList {
         this.host = host;
         this._layers = new Map(); // datasetId → layer
         this._datasets = new Map(); // datasetId → dataset
+        this._ticking = new Set(); // layers whose type declares `tick`
     }
 
     /**
@@ -26,12 +28,13 @@ export class LayerList {
      * @returns {Object|null} The layer, or null when the type has none
      */
     create(dataset) {
-        const createLayer = typeRegistry.get(dataset.dataSpec)?.createLayer;
-        if (!createLayer) return null;
+        const type = typeRegistry.get(dataset.dataSpec);
+        if (!type?.createLayer) return null;
         this.remove(dataset.id);
-        const layer = createLayer(dataset, this.host);
+        const layer = type.createLayer(dataset, this.host);
         this._layers.set(dataset.id, layer);
         this._datasets.set(dataset.id, dataset);
+        if (declares(type, 'tick', dataset)) this._ticking.add(layer);
         const mode = this.host.projection();
         const { surface, depth } = this.host.exaggeration();
         layer.setProjection(mode);
@@ -52,6 +55,11 @@ export class LayerList {
     /** Push the host's view ({lonMin, lonMax, latMin, latMax, scaleX, scaleZ}) to every layer. */
     setViewport(view) {
         for (const layer of this._layers.values()) layer.setViewport(view);
+    }
+
+    /** Per-frame work of the layers that declare it (render loop). */
+    tick() {
+        for (const layer of this._ticking) layer.tick();
     }
 
     /** Global surface (above sea level) and depth (below) exaggeration, to every layer. */
@@ -112,6 +120,7 @@ export class LayerList {
         if (!layer) return false;
         this._layers.delete(datasetId);
         this._datasets.delete(datasetId);
+        this._ticking.delete(layer);
         layer.dispose();
         return true;
     }

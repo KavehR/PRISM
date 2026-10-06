@@ -283,7 +283,8 @@ export function createVolumeBridge(app, datasetId) {
 }
 
 /**
- * Create a bridge for TRACKING_DATA datasets.
+ * Create a bridge for TRACKING_DATA datasets. Opacity reaches the dataset's
+ * layer (`app.layers`); a spin-off page has one tracking renderer instead.
  * @param {Object} app - APP global object
  * @param {string} datasetId
  * @returns {{ applyValue(controlId: string, value: any): void }}
@@ -293,14 +294,10 @@ export function createTrackingBridge(app, datasetId) {
         applyValue(controlId, value) {
             switch (controlId) {
                 case 'render_mode':
-                    if (app.trackingRenderer) {
-                        log.info('Tracking render mode:', value);
-                    }
+                    log.info('Tracking render mode:', value);
                     break;
                 case 'opacity':
-                    if (app.trackingRenderer) {
-                        app.trackingRenderer.setOpacity(value);
-                    }
+                    (app.layers ? app.layers.get(datasetId) : app.trackingRenderer)?.setOpacity(value);
                     break;
                 case 'time_range':
                     if (app.timelinePanel && Array.isArray(value)) {

@@ -84,6 +84,11 @@ export function setField(obj, path, value) {
     o[last] = value;
 }
 
+/** @returns {Object} The listed fields of `obj` that are set */
+export function pick(obj, keys) {
+    return Object.fromEntries(keys.filter((k) => obj?.[k] !== undefined).map((k) => [k, obj[k]]));
+}
+
 /**
  * save/restore (DatasetEntries) for a dataset read from a service: the
  * source is its location (dataSource), extent and description, and the
@@ -94,7 +99,6 @@ export function setField(obj, path, value) {
  * @param {Function} [mapBlock] - Final edit of the saved block (drop fetched data)
  */
 export function serviceEntry(blockKey, fields, mapBlock = (block) => block) {
-    const pick = (obj, keys) => Object.fromEntries(keys.filter((k) => obj?.[k] !== undefined).map((k) => [k, obj[k]]));
     return {
         save: (ds) => ({
             dataSource: { ...ds.dataSource },

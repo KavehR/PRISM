@@ -1,11 +1,14 @@
 /**
  * DatasetEntries.js - One save record per dataset, written and read by the
- * dataset's type: {type, id, name, source, state}.
+ * dataset's type: {type, id, name, source, state, assets?}.
  *
  * `source` says where the data comes from (the registration's `save`;
- * `restore` turns it back into Dataset options). `state` holds the dataset's
- * control values by control id plus `visible`; on restore they are replayed
- * through the type's bridge, so renderer and controls agree.
+ * `restore` turns it back into Dataset options). Data that exists only in
+ * memory (a local import) is embedded: `save(dataset, embed)` calls
+ * `embed(name, bytes)` and `restore` finds the bytes in `entry.assets[name]`;
+ * in a project file each asset is a file of the ZIP. `state` holds the
+ * dataset's control values by control id plus `visible`; on restore they are
+ * replayed through the type's bridge, so renderer and controls agree.
  */
 import { typeRegistry } from '../types/TypeRegistry.js';
 import { controlFields, getField, setField } from '../types/common.js';
@@ -26,7 +29,49 @@ export function saveEntry(dataset) {
         const value = getField(dataset, path);
         if (value !== undefined) state[id] = value;
     }
-    return { type: type.id, id: dataset.id, name: dataset.name, source: type.save(dataset), state };
+    const assets = {};
+    const source = type.save(dataset, (name, bytes) => {
+        assets[name] = bytes;
+    });
+    const entry = { type: type.id, id: dataset.id, name: dataset.name, source, state };
+    if (Object.keys(assets).length > 0) entry.assets = assets;
+    return entry;
+}
+
+/**
+ * Entries as a project file stores them: each asset becomes a ZIP file and
+ * the entry keeps its path.
+ * @param {Object[]} entries
+ * @returns {{entries: Object[], files: Object<string, Uint8Array>}}
+ */
+export function packEntries(entries) {
+    const files = {};
+    const packed = entries.map((entry) => {
+        if (!entry.assets) return entry;
+        const assets = {};
+        for (const [name, bytes] of Object.entries(entry.assets)) {
+            const path = `assets/entries/${entry.id}/${name}`;
+            files[path] = bytes;
+            assets[name] = path;
+        }
+        return { ...entry, assets };
+    });
+    return { entries: packed, files };
+}
+
+/**
+ * Entries read from a project file: asset paths replaced by the ZIP's files.
+ * @param {Object[]} entries
+ * @param {Object<string, Uint8Array>} [files] - ZIP files by path
+ * @returns {Object[]}
+ */
+export function unpackEntries(entries, files = {}) {
+    return entries.map((entry) => {
+        if (!entry.assets) return entry;
+        const assets = {};
+        for (const [name, path] of Object.entries(entry.assets)) if (files[path]) assets[name] = files[path];
+        return { ...entry, assets };
+    });
 }
 
 /**
@@ -39,7 +84,8 @@ export function saveEntry(dataset) {
 export function restoreEntry(entry, { projectManager, layers, bridgeFor }) {
     const type = typeRegistry.get(entry.type);
     if (typeof type?.restore !== 'function') throw new Error(`Type ${entry.type} does not restore datasets`);
-    const dataset = new Dataset(type.restore(structuredClone(entry)));
+    const { assets, ...rest } = entry;
+    const dataset = new Dataset(type.restore({ ...structuredClone(rest), assets }));
     const state = entry.state || {};
     dataset.visualization.visible = state.visible !== false;
     const fields = controlFields(type, dataset);

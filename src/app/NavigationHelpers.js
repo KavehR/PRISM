@@ -92,11 +92,6 @@ export class NavigationHelpers {
         if (APP.tsRenderer.stations[datasetId]?.mesh) {
             return APP.tsRenderer.stations[datasetId].mesh.position.clone();
         }
-        if (datasetId === APP.projectManager.trackingDatasetId) {
-            const tr = APP.trackingRenderer;
-            if (tr?._positionMesh) return new THREE.Vector3().setFromMatrixPosition(tr._positionMesh.matrixWorld);
-            return new THREE.Vector3(0, LEGACY_PLANAR_Y.volumeTop, 0);
-        }
         return null;
     }
 
@@ -243,9 +238,6 @@ export class NavigationHelpers {
                 label: `S-104 Water Level \u2014 ${s104Layers.length} layer(s)`,
                 bounds: { west: w, east: e, south: s, north: n },
             };
-        }
-        if (datasetId === APP.projectManager.trackingDatasetId) {
-            return { label: 'Yelkouan Tracking', bounds: { west: 10, east: 42, south: 30, north: 47 } };
         }
         if (APP.tsRenderer.stations[datasetId]?.meta) {
             const sm = APP.tsRenderer.stations[datasetId].meta;

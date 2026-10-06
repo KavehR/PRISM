@@ -271,6 +271,9 @@ export class Dataset {
         this.historyManager = null;
 
         // Runtime data (not serialized to project file)
+        // Data of a local import, read by the dataset's layer and embedded by
+        // its type when the project is saved (DatasetEntries.js).
+        this._localData = options.localData ?? null;
         this._volumeData = null; // Float32Array
         this._volumeTexture = null; // THREE.Data3DTexture (planar viewport subset)
         this._sphericalVolumeTexture = null; // THREE.Data3DTexture (full-world spherical)

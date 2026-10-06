@@ -3,7 +3,9 @@
  *
  * A type's registration may define `createLayer(dataset, host)`, returning an
  * independent layer per call. The host drives layers only through these
- * methods and never asks which type a layer is.
+ * methods and never asks which type a layer is. A layer whose data arrives
+ * later may expose `ready`, a promise of true once its data is drawn (false
+ * when it could not load); a host adding the dataset can await it.
  */
 
 /** Required on every layer. */

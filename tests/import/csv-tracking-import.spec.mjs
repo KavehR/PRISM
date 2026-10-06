@@ -11,6 +11,14 @@
  */
 import { test, expect } from '../fixtures/prism-app.fixture.mjs';
 
+/** In the page: the imported dataset of that name, and its layer's tracks renderer. */
+const IMPORTED = `
+    window.__imported = (name) => {
+        const ds = [...projectManager.datasets.values()].find((d) => d.name === name);
+        return { ds, tracks: ds && APP.layers.get(ds.id)?.renderer };
+    };
+`;
+
 const SYNTHETIC_CSV =
     'dataset,device_id,UTC_datetime,Latitude,Longitude,Altitude_m,speed_km_h,direction_deg\n' +
     'Italy,bird-001,2024-05-01T00:00:00Z,42.10,8.70,3,5,180\n' +
@@ -68,6 +76,7 @@ test.describe('Smart Importer V1 — CSV tracking binding', () => {
         const before = await page.evaluate(() => projectManager.trackingDatasetId);
         expect(before).not.toBeNull(); // Yelkouan auto-load
 
+        await page.evaluate(IMPORTED);
         const after = await page.evaluate(async (csvText) => {
             APP.dataImportPanel.show();
             const file = new File([csvText], 'imported-tracking.csv', { type: 'text/csv' });
@@ -76,19 +85,21 @@ test.describe('Smart Importer V1 — CSV tracking binding', () => {
             // Simulate the user clicking Import
             await APP.dataImportPanel._importSelected();
             // onImport is awaited inside _importSelected → results are applied
-            const ds = projectManager.getDataset(projectManager.trackingDatasetId);
+            const { ds, tracks } = window.__imported('imported-tracking');
             const inOutliner = !!document.querySelector('#outliner-panel')?.textContent.includes('imported-tracking');
             return {
                 datasetName: ds?.name || null,
                 source: ds?.dataSource?.path || null,
                 hasIndividuals: Object.keys(ds?.trackingMetadata?.individualColors || {}).length,
                 inOutliner,
-                rendererLoaded: !!APP.trackingRenderer?.dataLoaded,
-                recordCount: APP.trackingRenderer?.dataLoader?.allData?.length || 0,
+                rendererLoaded: !!tracks?.dataLoaded,
+                recordCount: tracks?.dataLoader?.allData?.length || 0,
+                yelkouan: projectManager.getDataset(projectManager.trackingDatasetId)?.name || null,
             };
         }, SYNTHETIC_CSV);
 
-        // The new dataset replaced the prior Yelkouan registration
+        // The import is a dataset of its own; Yelkouan stays
+        expect(after.yelkouan).toBe('Yelkouan Tracking');
         expect(after.datasetName).toBe('imported-tracking');
         expect(after.source).toMatch(/imported-tracking\.csv$/);
         expect(after.hasIndividuals).toBe(2); // bird-001 + bird-002
@@ -185,6 +196,7 @@ test.describe('Smart Importer V2 — XLSX tracking binding', () => {
     });
 
     test('XLSX end-to-end import: registers tracking dataset', async ({ prismPage: page }) => {
+        await page.evaluate(IMPORTED);
         const after = await page.evaluate(async () => {
             const XLSX = await import('xlsx');
             const wb = XLSX.utils.book_new();
@@ -203,13 +215,13 @@ test.describe('Smart Importer V2 — XLSX tracking binding', () => {
             await new Promise((r) => setTimeout(r, 800));
             await APP.dataImportPanel._importSelected();
 
-            const ds = projectManager.getDataset(projectManager.trackingDatasetId);
+            const { ds, tracks } = window.__imported('xlsx-import');
             const inOutliner = !!document.querySelector('#outliner-panel')?.textContent.includes('xlsx-import');
             return {
                 datasetName: ds?.name || null,
                 sourceType: ds?.dataSource?.type || null,
                 individuals: Object.keys(ds?.trackingMetadata?.individualColors || {}).length,
-                recordCount: APP.trackingRenderer?.dataLoader?.allData?.length || 0,
+                recordCount: tracks?.dataLoader?.allData?.length || 0,
                 inOutliner,
             };
         });
@@ -223,6 +235,7 @@ test.describe('Smart Importer V2 — XLSX tracking binding', () => {
     test('manual binding: bindable candidate → promoted via _applyBindingResult → import succeeds', async ({
         prismPage: page,
     }) => {
+        await page.evaluate(IMPORTED);
         const after = await page.evaluate(async () => {
             // CSV with Yelkouan-flavoured but renamed columns the heuristic
             // can't fully recognize — "recordedAt" isn't in the datetime list,
@@ -250,11 +263,11 @@ test.describe('Smart Importer V2 — XLSX tracking binding', () => {
             if (!applied) return { applied: false };
             await APP.dataImportPanel._importSelected();
 
-            const ds = projectManager.getDataset(projectManager.trackingDatasetId);
+            const { ds, tracks } = window.__imported('bind-me');
             return {
                 promotedFormat: cand.format,
                 datasetName: ds?.name || null,
-                recordCount: APP.trackingRenderer?.dataLoader?.allData?.length || 0,
+                recordCount: tracks?.dataLoader?.allData?.length || 0,
             };
         });
         expect(after.missingBindable).toBeUndefined();
@@ -264,6 +277,7 @@ test.describe('Smart Importer V2 — XLSX tracking binding', () => {
     });
 
     test('QF filtering: rows with non-good qf_position are dropped', async ({ prismPage: page }) => {
+        await page.evaluate(IMPORTED);
         const result = await page.evaluate(async () => {
             // 4 data rows: 2 good (QF=0 / empty), 2 bad (QF=3 / "bad")
             const csv =
@@ -279,11 +293,12 @@ test.describe('Smart Importer V2 — XLSX tracking binding', () => {
             await new Promise((r) => setTimeout(r, 300));
             await APP.dataImportPanel._importSelected();
 
-            const stats = APP.trackingRenderer.dataLoader.getStatistics();
+            const { tracks } = window.__imported('qf-filtered');
+            const stats = tracks.dataLoader.getStatistics();
             const qfDetected =
                 APP.dataImportPanel.candidates.find((c) => c.format === 'csv-tracking')?.qualityFlagColumns || [];
             return {
-                recordCount: APP.trackingRenderer.dataLoader.allData.length,
+                recordCount: tracks.dataLoader.allData.length,
                 qualityFiltered: stats.qualityFiltered,
                 qfDetected,
             };

@@ -587,18 +587,9 @@ export class OutlinerPanel {
                 if (d.isGroup || d.isSubgroup || d.isCountryFolder) {
                     const vis = self._getGroupVisibility(node);
                     $title.after(makeEye(vis, 'Toggle group visibility', () => self._toggleGroupVisibility(node)));
-                } else if (d.isCountry) {
-                    const vis = d.visible !== false;
-                    $title.after(
-                        makeEye(vis, 'Toggle country', () => self._toggleCountryVisibility(d.datasetId, d.country))
-                    );
-                } else if (d.isIndividual) {
-                    const vis = d.visible !== false;
-                    $title.after(
-                        makeEye(vis, 'Toggle individual', () =>
-                            self._toggleIndividualVisibility(d.datasetId, d.individualKey)
-                        )
-                    );
+                } else if (d.toggle && d.datasetId) {
+                    // Child node its type shows and hides (registration outliner.toggle)
+                    $title.after(makeEye(d.visible !== false, d.toggle, () => self._toggleChildNode(node)));
                     if (d.color) $span.find('.fancytree-icon').css('color', d.color);
                 } else if (d.isS111Tier) {
                     const vis = d.visible !== false;
@@ -1631,73 +1622,22 @@ export class OutlinerPanel {
     }
 
     /**
-     * Toggle visibility for all individuals in a country
-     * @param {string} datasetId
-     * @param {string} country
+     * Eye of a dataset's child node: its type shows or hides what the node
+     * stands for (registration outliner.toggle) and returns the new state,
+     * which the node and its children take.
+     * @param {Object} node - Fancytree node
      * @private
      */
-    _toggleCountryVisibility(datasetId, country) {
-        const trackingRenderer = window.APP && window.APP.trackingRenderer;
-        if (!trackingRenderer) return;
-
-        const dataLoader = trackingRenderer.getDataLoader();
-        if (!dataLoader) return;
-
-        // Determine current state: visible if ANY individual in country is visible
-        const individuals = dataLoader.dataByIndividual;
-        let anyVisible = false;
-        for (const key in individuals) {
-            if (key.startsWith(country + '_') && individuals[key].visible) {
-                anyVisible = true;
-                break;
-            }
-        }
-
-        const newVisible = !anyVisible;
-        dataLoader.setCountryVisible(country, newVisible);
-        trackingRenderer._updateVisualization();
-
-        // Update node data and re-render country + children
-        const countryNode = this.fancytree.getNodeByKey(`${datasetId}_country_${country}`);
-        if (countryNode) {
-            countryNode.data.visible = newVisible;
-            countryNode.visit((child) => {
-                child.data.visible = newVisible;
-            });
-            countryNode.render(true);
-            countryNode.visit((child) => child.render(true));
-        }
-
-        log.info(`Country visibility toggled: ${country} -> ${newVisible}`);
-    }
-
-    /**
-     * Toggle visibility for a single individual trajectory
-     * @param {string} datasetId
-     * @param {string} individualKey
-     * @private
-     */
-    _toggleIndividualVisibility(datasetId, individualKey) {
-        const trackingRenderer = window.APP && window.APP.trackingRenderer;
-        if (!trackingRenderer) return;
-
-        const dataLoader = trackingRenderer.getDataLoader();
-        if (!dataLoader) return;
-
-        const individual = dataLoader.dataByIndividual[individualKey];
-        if (!individual) return;
-
-        const newVisible = !individual.visible;
-        trackingRenderer.setIndividualVisible(individualKey, newVisible);
-
-        // Update node data and re-render
-        const node = this.fancytree.getNodeByKey(`${datasetId}_${individualKey}`);
-        if (node) {
-            node.data.visible = newVisible;
-            node.render(true);
-        }
-
-        log.info(`Individual visibility toggled: ${individualKey} -> ${newVisible}`);
+    _toggleChildNode(node) {
+        const d = node.data;
+        const type = typeRegistry.get(projectManager.getDataset(d.datasetId)?.dataSpec);
+        const visible = type?.outliner?.toggle?.(d);
+        if (typeof visible !== 'boolean') return;
+        node.visit((n) => {
+            n.data.visible = visible;
+        }, true);
+        node.visit((n) => n.render(true), true);
+        log.info(`${node.title} visibility toggled: ${visible}`);
     }
 
     /**

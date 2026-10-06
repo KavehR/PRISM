@@ -22,6 +22,7 @@ import { DataSpec } from '../../project/Dataset.js';
 import { typeRegistry } from '../../types/TypeRegistry.js';
 import { projectManager, ProjectEvents } from '../../project/ProjectManager.js';
 import { createBridgeForDataset } from '../bridges/ControlBridges.js';
+import { trackRenderers } from '../../layers/TrackLayer.js';
 import { ControlFactory } from '../components/ControlFactory.js';
 import { INNER_RADIUS } from '../../utils/CoordinateTransforms.js';
 import { volumeDepthKm } from '../../utils/depthMapping.js';
@@ -932,16 +933,23 @@ export class DataAnalysisPanel {
 
     _sampleTrackingAtMouse() {
         const APP = this.APP;
-        const tr = APP.trackingRenderer;
-        if (!tr?.dataLoaded) return null;
-
         this._raycaster.setFromCamera(this._mouse, APP.camera);
+        for (const tr of trackRenderers(APP)) {
+            if (!tr.dataLoaded || !tr.root?.visible) continue;
+            const result = this._sampleTracks(tr);
+            if (result) return result;
+        }
+        return null;
+    }
 
+    /** Hovered position of one tracks renderer (inside the data viewport), or null. */
+    _sampleTracks(tr) {
+        const APP = this.APP;
         // Arrow mode: raycast the shared LineSegments mesh
         if (tr.arrowMode && tr._arrowMesh?.visible) {
             this._raycaster.params.Line.threshold = 0.005 * APP.camera.position.length();
             const hits = this._raycaster.intersectObject(tr._arrowMesh, false);
-            if (hits.length > 0) {
+            if (hits.length > 0 && tr.inFrame(hits[0].point)) {
                 const info = tr.getArrowBirdInfo(hits[0].index);
                 if (info) {
                     const rec = info.record;
@@ -967,7 +975,7 @@ export class DataAnalysisPanel {
             const dotData = tr.positionDots[key];
             if (!dotData.points.visible) continue;
             const hits = this._raycaster.intersectObject(dotData.points, false);
-            if (hits.length > 0) {
+            if (hits.length > 0 && tr.inFrame(hits[0].point)) {
                 const individual = tr.dataLoader?.dataByIndividual?.[key];
                 const idx = hits[0].index;
                 const rec = individual?.records?.[idx];

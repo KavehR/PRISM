@@ -16,7 +16,7 @@ import * as THREE from 'three';
 import { LayerList } from '../../src/layers/LayerList.js';
 import { layerProblems } from '../../src/layers/LayerContract.js';
 import { typeRegistry } from '../../src/types/TypeRegistry.js';
-import { restoreEntry, saveEntry, savesItself } from '../../src/project/DatasetEntries.js';
+import { packEntries, restoreEntry, saveEntry, savesItself, unpackEntries } from '../../src/project/DatasetEntries.js';
 import { createBridgeForDataset } from '../../src/ui/bridges/ControlBridges.js';
 
 const SIZE = 128; // render target, px
@@ -42,6 +42,7 @@ export function makeView([lonMin, lonMax, latMin, latMax]) {
 export function createHarness() {
     const renderer = new THREE.WebGLRenderer({ antialias: false, alpha: true });
     renderer.setSize(SIZE, SIZE, false);
+    renderer.localClippingEnabled = true; // as the app (SceneFactory)
     const target = new THREE.WebGLRenderTarget(SIZE, SIZE);
     const scene = new THREE.Scene();
     // Top-down: screen right = +X (east), screen up = −Z (north).
@@ -59,6 +60,7 @@ export function createHarness() {
             register: (adapter) => adapters.add(adapter),
             unregister: (adapter) => adapters.delete(adapter),
             setTimeRange() {},
+            progress: () => 1, // at its end: data revealed over time is all shown
         },
         status() {},
     };
@@ -309,7 +311,9 @@ export async function checkSaveRestore(h, dataset, box) {
         list.clear();
         return ['the layer never drew in view'];
     }
-    const entry = JSON.parse(JSON.stringify(saveEntry(dataset)));
+    // Through a project file: JSON, embedded data as files.
+    const { entries, files } = packEntries([saveEntry(dataset)]);
+    const [entry] = unpackEntries(JSON.parse(JSON.stringify(entries)), files);
     list.remove(dataset.id);
     const restored = restoreEntry(entry, { projectManager, layers: list, bridgeFor });
     const problems = [];

@@ -18,7 +18,7 @@
 
 import { DataSpec } from './Dataset.js';
 import { typeRegistry } from '../types/TypeRegistry.js';
-import { savesItself } from './DatasetEntries.js';
+import { saveEntry, savesItself } from './DatasetEntries.js';
 
 /**
  * Resolve which bundleLoader key created a dataset, or null if it
@@ -238,6 +238,8 @@ export function estimateSize(projectManager, portable) {
 
     for (const ds of datasets) {
         bytes += 512; // per-dataset metadata overhead
+        // Data its type embeds (a local import), in either mode
+        for (const asset of Object.values(saveEntry(ds)?.assets || {})) bytes += asset.byteLength;
         const hasBinary = ds._volumeData || ds._streamedFrames?.length > 0;
 
         // Remote data: only in portable mode

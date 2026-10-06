@@ -1,6 +1,7 @@
 import { typeRegistry } from './TypeRegistry.js';
-import { PLANAR_SPHERICAL, elevationEntries, opacityControl } from './common.js';
+import { PLANAR_SPHERICAL, elevationEntries, opacityControl, pick } from './common.js';
 import { createTrackingBridge } from '../ui/bridges/ControlBridges.js';
+import { createTrackLayer, trackRendererOf } from '../layers/TrackLayer.js';
 import { createLogger } from '../utils/Logger.js';
 import {
     detectTrackingColumns,
@@ -35,8 +36,12 @@ typeRegistry.register({
     renderModes: RENDER_MODES,
     projections: PLANAR_SPHERICAL,
     supportsTimeline: true,
+    tick: true, // screen-space arrows follow the camera
     controls: tracksControls,
     bridge: createTrackingBridge,
+    createLayer: createTrackLayer,
+    save: saveTracks,
+    restore: restoreTracks,
     outliner: {
         order: 2,
         icon: { char: '✈', color: '#ff9f43' },
@@ -46,23 +51,83 @@ typeRegistry.register({
             return { children: [...trackingChildren(ds), ...rows], expanded: false, country: ds.dataMetadata?.country };
         },
         rows: trackingRows,
+        toggle: toggleTracks,
     },
     infoRows: trackingRows,
     rawData: trackingRawData,
 });
 
 function trackingRows(ds) {
-    const h = ds.trackingMetadata?.hierarchy;
+    const tm = ds.trackingMetadata;
+    const h = tm?.hierarchy;
     if (!h) return [];
-    return [
+    const rows = [
         ['Countries', Object.keys(h).length],
         ['Individuals', Object.values(h).reduce((sum, arr) => sum + arr.length, 0)],
     ];
+    if (tm.qualityFiltered > 0) rows.push(['QF-filtered rows', tm.qualityFiltered]);
+    return rows;
+}
+
+// The table of a local import travels in the project file: a CSV file as
+// its text, a sheet as its header + rows.
+const CSV_ASSET = 'tracks.csv';
+const TABLE_ASSET = 'tracks.json';
+
+/** Saved source: data location, import settings and what the Outliner shows before the data loads. */
+function saveTracks(ds, embed) {
+    const local = ds._localData;
+    if (local?.text != null) embed(CSV_ASSET, new TextEncoder().encode(local.text));
+    else if (local?.rows) embed(TABLE_ASSET, new TextEncoder().encode(JSON.stringify(local)));
+    return {
+        dataSource: { ...ds.dataSource },
+        dataMetadata: pick(ds.dataMetadata, ['bounds', 'description', 'group', 'country']),
+        trackingMetadata: pick(ds.trackingMetadata, [
+            'columnMapping',
+            'qualityFlagColumns',
+            'qualityFilterEnabled',
+            'hierarchy',
+            'individualColors',
+            'timeRange',
+            'qualityFiltered',
+        ]),
+    };
+}
+
+function restoreTracks({ id, name, type, source, assets }) {
+    const options = { id, name, dataSpec: type, ...source };
+    const text = (bytes) => new TextDecoder().decode(bytes);
+    if (assets?.[CSV_ASSET]) options.localData = { text: text(assets[CSV_ASSET]) };
+    else if (assets?.[TABLE_ASSET]) options.localData = JSON.parse(text(assets[TABLE_ASSET]));
+    return options;
+}
+
+/**
+ * Country / individual eye: flips those tracks on the dataset's renderer.
+ * @returns {boolean|null} The node's new visibility (null: nothing drawn yet)
+ */
+function toggleTracks(d) {
+    const renderer = trackRendererOf(window.APP, d.datasetId);
+    const loader = renderer?.getDataLoader();
+    if (!loader) return null;
+    if (d.isCountry) {
+        const prefix = d.country + '_';
+        const anyVisible = Object.entries(loader.dataByIndividual).some(
+            ([key, ind]) => key.startsWith(prefix) && ind.visible
+        );
+        loader.setCountryVisible(d.country, !anyVisible);
+        renderer.updatePositions();
+        return !anyVisible;
+    }
+    const individual = loader.dataByIndividual[d.individualKey];
+    if (!individual) return null;
+    renderer.setIndividualVisible(d.individualKey, !individual.visible);
+    return individual.visible;
 }
 
 /** Raw Data table: every GPS fix of every individual. */
-function trackingRawData(APP) {
-    const tr = APP.trackingRenderer;
+function trackingRawData(APP, ds) {
+    const tr = trackRendererOf(APP, ds?.id);
     if (!tr?.dataLoader?.dataByIndividual) return null;
     const individuals = tr.dataLoader.dataByIndividual;
 
@@ -144,6 +209,7 @@ function trackingChildren(ds) {
                 datasetId: ds.id,
                 individualKey: ind.key,
                 isIndividual: true,
+                toggle: 'Toggle individual', // eye → outliner.toggle
                 color: ind.color || colors[ind.key],
                 visible: true,
                 treeIcon: { char: '●', color: 'inherit' },
@@ -159,6 +225,7 @@ function trackingChildren(ds) {
                 datasetId: ds.id,
                 isCountry: true,
                 country: country,
+                toggle: 'Toggle country',
                 treeIcon: { char: '\u{1F4C1}', color: '#ff9f43' },
             },
             children: individualNodes,
@@ -172,9 +239,38 @@ function trackingChildren(ds) {
 // Import formats: CSV and XLSX trajectory tables
 // ============================================================================
 
-/** Tracking column map handed to the host, defaults filled in. */
+/** Tracking column map, defaults filled in. */
 function trackingColumnMap(c) {
     return { ...DEFAULT_TRACKING_COLUMN_MAP, ...c.columnMap };
+}
+
+/**
+ * Dataset options of an imported trajectory table; the dataset holds the
+ * table (`localData`) for its layer and for saving.
+ * @param {Object} c - Candidate
+ * @param {File} file
+ * @param {Object} localData - {text} of a CSV file, or {headers, rows} of a sheet
+ * @param {string} [sheetName]
+ */
+function trackDatasetOptions(c, file, localData, sheetName) {
+    const label = c.name || file.name;
+    const description = [`Imported from ${file.name}`];
+    if (sheetName) description.push(`sheet "${sheetName}"`);
+    return {
+        // Without the "(Sheet)" suffix of extra sheets and the extension
+        name: label.replace(/\s*\([^)]*\)\s*$/, '').replace(/\.(csv|xlsx?)$/i, ''),
+        dataSpec: 'tracks',
+        dataSource: { type: localData.rows ? 'xlsx' : 'csv', path: label },
+        // The Yelkouan group, applied to every import for now
+        dataMetadata: { description: description.join(', '), group: 'CIESM HMS' },
+        trackingMetadata: {
+            columnMapping: trackingColumnMap(c),
+            qualityFlagColumns: c.qualityFlagColumns || [],
+            qualityFilterEnabled: !!c.qualityFilterEnabled,
+        },
+        visualization: { visible: true },
+        localData,
+    };
 }
 
 /**
@@ -250,18 +346,11 @@ typeRegistry.registerImporter({
             c.description = 'Could not read CSV header';
         }
     },
-    // Loaded by the host app (needs APP.trackingRenderer + projectManager):
-    // the file + detected column map go to TrackingDataLoader.loadFromFile().
-    load(c) {
+    // The host adds the dataset; its layer parses the text with the column map.
+    async load(c) {
         if (c.format !== 'csv-tracking') return null;
-        return {
-            candidate: c,
-            format: 'csv-tracking',
-            file: c.files.csv,
-            columnMap: trackingColumnMap(c),
-            qualityFlagColumns: c.qualityFlagColumns || [],
-            qualityFilterEnabled: !!c.qualityFilterEnabled,
-        };
+        const file = c.files.csv;
+        return { candidate: c, format: c.format, dataset: trackDatasetOptions(c, file, { text: await file.text() }) };
     },
 });
 
@@ -361,9 +450,8 @@ typeRegistry.registerImporter({
             c.description = err.message ? `Parse error: ${err.message}` : 'Could not read workbook';
         }
     },
-    // Read the sheet's rows (cached on c._sheetRows by sniff so it is not
-    // re-parsed) and hand rows + headers to the host, which calls
-    // TrackingRenderer.loadFromRows(rows, headers, columnMap, options).
+    // The sheet's rows (cached on c._sheetRows by sniff so it is not
+    // re-parsed) become the dataset's table; its layer reads them.
     async load(c, ctx) {
         if (c.format !== 'xlsx-tracking') return null;
         const rowsRaw = c._sheetRows || (await readXlsxSheet(c, ctx));
@@ -371,17 +459,8 @@ typeRegistry.registerImporter({
             throw new Error(`Sheet "${c._sheetName}" has no data rows`);
         }
         const headers = rowsRaw[0].map((h) => String(h ?? '').trim());
-        return {
-            candidate: c,
-            format: 'xlsx-tracking',
-            rows: rowsRaw.slice(1),
-            headers,
-            columnMap: trackingColumnMap(c),
-            sheetName: c._sheetName,
-            file: c.files.xlsx,
-            qualityFlagColumns: c.qualityFlagColumns || [],
-            qualityFilterEnabled: !!c.qualityFilterEnabled,
-        };
+        const table = { headers, rows: rowsRaw.slice(1) };
+        return { candidate: c, format: c.format, dataset: trackDatasetOptions(c, c.files.xlsx, table, c._sheetName) };
     },
 });
 

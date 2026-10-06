@@ -1,9 +1,11 @@
 /**
  * TrackingTooltipProvider.js — Tooltip provider for GPS tracking data.
  *
- * Handles both normal mode (Points) and arrow mode (LineSegments).
- * Registers with TooltipDispatcher.
+ * Hovers every tracks layer (a spin-off page: its single renderer), in
+ * normal mode (Points) and arrow mode (LineSegments). Positions outside the
+ * data viewport are not hovered. Registers with TooltipDispatcher.
  */
+import { trackRenderers } from '../../layers/TrackLayer.js';
 
 /**
  * Create a tracking tooltip provider.
@@ -11,29 +13,18 @@
  * @returns {Object} Provider conforming to TooltipDispatcher contract
  */
 export function createTrackingTooltipProvider(app) {
-    let lastHoveredKey = null;
-    let lastHoveredIndex = -1;
+    const owner = new Map(); // hover target → its TrackingRenderer
 
-    function getVisiblePoints() {
-        const tr = app.trackingRenderer;
-        if (!tr?.dataLoaded || !tr.root?.visible) return [];
-        const pts = [];
-        for (const key in tr.positionDots) {
-            const d = tr.positionDots[key];
-            if (d.points.visible && d.geometry.drawRange.count > 0) {
-                d.points.userData.individualKey = key;
-                pts.push(d.points);
-            }
-        }
-        return pts;
+    function shown() {
+        return trackRenderers(app).filter((tr) => tr.dataLoaded && tr.root?.visible);
     }
 
-    function formatRecord(individualKey, pointIndex) {
-        const individual = app.trackingRenderer.dataLoader.dataByIndividual[individualKey];
+    function formatRecord(tr, individualKey, pointIndex) {
+        const individual = tr.dataLoader.dataByIndividual[individualKey];
         if (!individual || pointIndex >= individual.records.length) return null;
 
         const rec = individual.records[pointIndex];
-        const color = app.trackingRenderer.dataLoader.individualColors[individualKey] || '#4fc3f7';
+        const color = tr.dataLoader.individualColors[individualKey] || '#4fc3f7';
 
         let html = `
             <div style="color:${color}; font-weight:bold; margin-bottom:4px; font-size:13px;">
@@ -59,50 +50,44 @@ export function createTrackingTooltipProvider(app) {
         priority: 20,
 
         isActive() {
-            const tr = app.trackingRenderer;
-            return !!(tr?.dataLoaded && tr.root?.visible);
+            return shown().length > 0;
         },
 
         getTargets(raycaster, camDist) {
-            const tr = app.trackingRenderer;
-
-            // Arrow mode: raycast against LineSegments
-            if (tr?.arrowMode && tr._arrowMesh?.visible) {
-                raycaster.params.Line.threshold = 0.005 * camDist;
-                return [tr._arrowMesh];
+            owner.clear();
+            const targets = [];
+            for (const tr of shown()) {
+                // Arrow mode: the LineSegments of all arrows
+                if (tr.arrowMode && tr._arrowMesh?.visible) {
+                    raycaster.params.Line.threshold = 0.005 * camDist;
+                    owner.set(tr._arrowMesh, tr);
+                    targets.push(tr._arrowMesh);
+                    continue;
+                }
+                // Normal mode: each individual's Points
+                for (const key in tr.positionDots) {
+                    const d = tr.positionDots[key];
+                    if (d.points.visible && d.geometry.drawRange.count > 0) {
+                        raycaster.params.Points.threshold = 0.004 * camDist;
+                        d.points.userData.individualKey = key;
+                        owner.set(d.points, tr);
+                        targets.push(d.points);
+                    }
+                }
             }
-
-            // Normal mode: raycast against Points
-            const pts = getVisiblePoints();
-            if (pts.length > 0) {
-                raycaster.params.Points.threshold = 0.004 * camDist;
-            }
-            return pts;
+            return targets;
         },
 
-        onHit(hit, event) {
-            const tr = app.trackingRenderer;
-
-            // Arrow mode
-            if (tr?.arrowMode && tr._arrowMesh?.visible) {
+        onHit(hit) {
+            const tr = owner.get(hit.object);
+            if (!tr || !tr.inFrame(hit.point)) return null;
+            if (hit.object === tr._arrowMesh) {
                 const info = tr.getArrowBirdInfo(hit.index);
-                if (!info) return null;
-                lastHoveredKey = info.key;
-                lastHoveredIndex = info.recordIndex;
-                return formatRecord(info.key, info.recordIndex);
+                return info ? formatRecord(tr, info.key, info.recordIndex) : null;
             }
-
-            // Normal mode
-            const key = hit.object.userData.individualKey;
-            const idx = hit.index;
-            lastHoveredKey = key;
-            lastHoveredIndex = idx;
-            return formatRecord(key, idx);
+            return formatRecord(tr, hit.object.userData.individualKey, hit.index);
         },
 
-        onMiss() {
-            lastHoveredKey = null;
-            lastHoveredIndex = -1;
-        },
+        onMiss() {},
     };
 }
