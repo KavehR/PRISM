@@ -202,7 +202,7 @@ test.describe('Remote Data Stream — WMS adapter', () => {
                     firstName: postDatasets[postDatasets.length - 1]?.name,
                     firstLayerName: postDatasets[postDatasets.length - 1]?.wmsMetadata?.layerName,
                     firstBounds: postDatasets[postDatasets.length - 1]?.dataMetadata?.bounds,
-                    rendererExists: APP._wmsOverlays?.has(postDatasets[postDatasets.length - 1]?.id),
+                    rendererExists: APP.layers.has(postDatasets[postDatasets.length - 1]?.id),
                 };
             },
             { capsXml: BASIC_CAPS_XML }

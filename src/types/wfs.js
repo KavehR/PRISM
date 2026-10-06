@@ -1,6 +1,7 @@
 import { typeRegistry } from './TypeRegistry.js';
 import { PLANAR_SPHERICAL, elevationEntries, opacityControl } from './common.js';
 import { createWfsBridge } from '../ui/bridges/ControlBridges.js';
+import { createWfsLayer } from '../layers/WfsLayer.js';
 
 /** OGC WFS vector features (own entry until vector features absorb it). */
 typeRegistry.register({
@@ -34,5 +35,6 @@ typeRegistry.register({
         },
     ],
     bridge: createWfsBridge,
+    createLayer: createWfsLayer,
     outliner: { icon: { char: '□', color: '#ce93d8' } },
 });

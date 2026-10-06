@@ -1,0 +1,179 @@
+/**
+ * SosLayer.js - Layer of an OGC SOS stations dataset. At creation it fetches
+ * one GetObservation per station (3 at a time), writes the series and the
+ * time / value ranges back to the dataset, and joins the timeline, which
+ * recolours stations by their value at the scrubbed time.
+ */
+import { SOSStationRenderer } from '../rendering/renderers/SOSStationRenderer.js';
+import { parseObservations } from '../data/parsers/sos/OmObservationParser.js';
+import { createLogger } from '../utils/Logger.js';
+import { datasetBBox, datasetOpacity } from './common.js';
+
+const log = createLogger('SosLayer');
+
+const MAX_CONCURRENCY = 3; // same cap as the stream loaders
+
+/**
+ * @param {Object} dataset
+ * @param {Object} host - LayerList host; `timeline` {register, unregister,
+ *   setTimeRange} and `status(text, level)`
+ */
+export function createSosLayer(dataset, host) {
+    return new SosLayer(dataset, host);
+}
+
+function getObservationUrl(sm, stationId) {
+    const u = new URL(sm.serverUrl);
+    u.searchParams.set('SERVICE', 'SOS');
+    u.searchParams.set('VERSION', sm.version || '2.0.0');
+    u.searchParams.set('REQUEST', 'GetObservation');
+    u.searchParams.set('offering', sm.offeringId);
+    u.searchParams.set('observedProperty', sm.observedProperty);
+    if (stationId) u.searchParams.set('featureOfInterest', stationId);
+    // WaterML 2.0 when advertised, else the server's default. No
+    // temporalFilter: servers return the offering's phenomenonTime window.
+    const wml = (sm.responseFormats || []).find((f) => /waterml\/2\.0/i.test(f));
+    if (wml) u.searchParams.set('responseFormat', wml);
+    return u.toString();
+}
+
+class SosLayer {
+    constructor(dataset, host) {
+        this.host = host;
+        this.bbox = datasetBBox(dataset);
+        this.renderer = new SOSStationRenderer(host.scene, {
+            datasetId: dataset.id,
+            opacity: datasetOpacity(dataset, 0.92),
+            projection: host.projection(),
+        });
+        const stations = Array.isArray(dataset.sosMetadata?.stations) ? dataset.sosMetadata.stations : [];
+        this.renderer.setStations(stations);
+        this._abort = new AbortController();
+        this._load(dataset, stations).catch((err) => {
+            if (!this._disposed) log.warn(`SOS load failed for ${dataset.name}: ${err?.message || err}`);
+        });
+    }
+
+    _status(text, level) {
+        if (!this._disposed) this.host.status?.(text, level);
+    }
+
+    async _load(dataset, stations) {
+        const sm = dataset.sosMetadata;
+        if (stations.length === 0) {
+            this._status('SOS: no stations found for offering', 'warn');
+            return;
+        }
+        this._status(`SOS: fetching ${stations.length} stations...`, 'info');
+        let observed = 0;
+        let minT = Infinity;
+        let maxT = -Infinity;
+        let minV = Infinity;
+        let maxV = -Infinity;
+        let uom = '';
+
+        const fetchOne = async (station) => {
+            try {
+                const res = await fetch(getObservationUrl(sm, station.id), {
+                    headers: { Accept: 'application/xml, text/xml, */*' },
+                    signal: this._abort.signal,
+                });
+                if (!res.ok) throw new Error(`GetObservation HTTP ${res.status}`);
+                const series = [];
+                for (const obs of parseObservations(await res.text()).observations) {
+                    if (obs.uom && !uom) uom = obs.uom;
+                    for (const tv of obs.timeseries) series.push(tv);
+                }
+                series.sort((a, b) => a.time - b.time);
+                station.timeseries = series;
+                station.uom = uom;
+                for (const tv of series) {
+                    if (tv.time < minT) minT = tv.time;
+                    if (tv.time > maxT) maxT = tv.time;
+                    if (Number.isFinite(tv.value)) {
+                        if (tv.value < minV) minV = tv.value;
+                        if (tv.value > maxV) maxV = tv.value;
+                    }
+                }
+                observed++;
+            } catch (err) {
+                if (!this._disposed) log.warn(`SOS GetObservation failed for ${station.id}: ${err?.message || err}`);
+            }
+        };
+        const queue = stations.slice();
+        const workers = [];
+        for (let i = 0; i < MAX_CONCURRENCY; i++) {
+            workers.push(
+                (async () => {
+                    while (queue.length > 0 && !this._disposed) await fetchOne(queue.shift());
+                })()
+            );
+        }
+        await Promise.all(workers);
+        if (this._disposed) return;
+
+        if (!Number.isFinite(minT) || !Number.isFinite(maxT)) {
+            this._status(`SOS: parsed ${observed}/${stations.length} responses, no observations in window`, 'warn');
+            return;
+        }
+        if (!Number.isFinite(minV) || !Number.isFinite(maxV) || minV === maxV) {
+            // Degenerate value span: widen so the colormap has a range.
+            minV = 0;
+            maxV = 1;
+        }
+        sm.timeRange = { min: minT, max: maxT };
+        sm.valueRange = { min: minV, max: maxV };
+        sm.decodedAt = Date.now();
+        sm.stations = stations;
+        const r = this.renderer;
+        r.setStations(stations);
+        r.setTimeRange(minT, maxT);
+        r.setValueRange(minV, maxV);
+        r.setProgress(0);
+
+        this.host.timeline?.register(this);
+        if (maxT > 0) this.host.timeline?.setTimeRange({ min: minT, max: maxT });
+        this._status(`SOS ready: ${observed}/${stations.length} stations${uom ? ', unit=' + uom : ''}`, 'success');
+        log.info(
+            `SOS stations ready: ${dataset.name} (${observed}/${stations.length} observed, value=[${minV.toFixed(3)}, ${maxV.toFixed(3)}])`
+        );
+    }
+
+    /** Timeline: recolour stations by their value at `progress` (0..1). */
+    setProgress(progress) {
+        this.renderer.setProgress(progress);
+    }
+
+    setVisible(visible) {
+        this.renderer.setVisible(visible);
+    }
+
+    setProjection(mode) {
+        this.renderer.setProjection(mode);
+    }
+
+    setViewport(view) {
+        this.renderer.setViewport(view.scaleX, view.scaleZ, view.lonMin, view.lonMax, view.latMin, view.latMax);
+    }
+
+    setExaggeration() {}
+
+    setOpacity(opacity) {
+        this.renderer.setOpacity(opacity);
+    }
+
+    setRenderOrder(order) {
+        this.renderer._group.renderOrder = order;
+    }
+
+    getBounds() {
+        return { ...this.bbox };
+    }
+
+    dispose() {
+        this._disposed = true;
+        this._abort.abort();
+        this.host.timeline?.unregister(this);
+        this.renderer.dispose();
+    }
+}

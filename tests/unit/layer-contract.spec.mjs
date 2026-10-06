@@ -7,6 +7,7 @@
  */
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
+import { BOX, OGC_DATASETS, routeOgc } from '../helpers/ogc-fixtures.mjs';
 
 const HARNESS_URL = `${APP_BASE}/tests/unit/__layer-contract-harness.html`;
 const IMPORTS = {
@@ -17,7 +18,7 @@ const IMPORTS = {
 };
 
 /** Types that create layers → two sample datasets (a, b) and a view box holding both. */
-const FIXTURES = {};
+const FIXTURES = { ...OGC_DATASETS };
 
 test.beforeEach(async ({ page }) => {
     await page.route(HARNESS_URL, (route) =>
@@ -187,3 +188,25 @@ test('every type that creates layers has conformance fixtures', async ({ page })
     });
     expect(ids).toEqual(Object.keys(FIXTURES).sort());
 });
+
+for (const [typeId, fx] of Object.entries(FIXTURES)) {
+    test(`${typeId} layers conform`, async ({ page }) => {
+        await routeOgc(page);
+        const r = await page.evaluate(
+            async ({ fx, box }) => {
+                const { Dataset } = await import('../../src/project/Dataset.js');
+                const conf = await import('../helpers/layer-conformance.mjs');
+                const h = conf.createHarness();
+                const ds = (o) => new Dataset(structuredClone(o));
+                return {
+                    methods: [...conf.checkMethods(h, ds(fx.a)), ...conf.checkMethods(h, ds(fx.b))],
+                    pair: await conf.checkPair(h, ds(fx.a), ds(fx.b), box),
+                    addRemove: await conf.checkAddRemove(h, ds(fx.a), box),
+                    outOfView: await conf.checkOutOfView(h, ds(fx.a), box),
+                };
+            },
+            { fx, box: BOX }
+        );
+        expect(r).toEqual({ methods: [], pair: [], addRemove: [], outOfView: [] });
+    });
+}

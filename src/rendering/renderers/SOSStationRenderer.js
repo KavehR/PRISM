@@ -37,6 +37,7 @@ const DEFAULT_Y_SLOT = 0;
 const _SPHERE_R = GLOBE_R.sos;
 
 const DEFAULT_POINT_SIZE = 10;
+const IN_VIEW_EPS = 1e-4; // normalized viewport units, as WFS
 const DEFAULT_OPACITY = 0.92;
 const MISSING_GREY = new THREE.Color(0x666666);
 
@@ -120,6 +121,7 @@ export class SOSStationRenderer {
         this.projection = options.projection === 'spherical' ? 'spherical' : 'planar';
 
         this._stations = []; // [{ id, lat, lon, name, timeseries:[{time,value}], uom }]
+        this._planarIndex = []; // planar vertex → station index (stations in view)
         this._vp = null; // { scaleX, scaleZ, lonMin, lonMax, latMin, latMax }
         this._datasetVisible = true;
 
@@ -241,15 +243,26 @@ export class SOSStationRenderer {
 
     _uploadColors() {
         if (!this._stationColors) return;
-        const apply = (mesh) => {
-            if (!mesh) return;
-            const attr = mesh.geometry.getAttribute('color');
-            if (!attr) return;
-            attr.array.set(this._stationColors);
-            attr.needsUpdate = true;
-        };
-        apply(this._planarMesh);
-        apply(this._sphericalMesh);
+        const planar = this._planarMesh?.geometry.getAttribute('color');
+        if (planar) {
+            this._planarColors(planar.array);
+            planar.needsUpdate = true;
+        }
+        const sphere = this._sphericalMesh?.geometry.getAttribute('color');
+        if (sphere) {
+            sphere.array.set(this._stationColors);
+            sphere.needsUpdate = true;
+        }
+    }
+
+    /** Fill `out` with the colours of the planar mesh's stations, in vertex order. */
+    _planarColors(out) {
+        this._planarIndex.forEach((st, v) => {
+            out[v * 3] = this._stationColors[st * 3];
+            out[v * 3 + 1] = this._stationColors[st * 3 + 1];
+            out[v * 3 + 2] = this._stationColors[st * 3 + 2];
+        });
+        return out;
     }
 
     /**
@@ -259,7 +272,7 @@ export class SOSStationRenderer {
      * @param {number} vertexIndex
      */
     getStationData(vertexIndex) {
-        const st = this._stations[vertexIndex];
+        const st = this._stations[this.projection === 'planar' ? this._planarIndex[vertexIndex] : vertexIndex];
         if (!st) return null;
         const span = this._timeMax - this._timeMin;
         const t = this._timeMin + this._progress * (span > 0 ? span : 0);
@@ -294,33 +307,30 @@ export class SOSStationRenderer {
     }
 
     _rebuildPlanar() {
+        this._planarIndex = [];
         const vp = this._vp;
-        if (!vp) {
-            // No viewport yet — mesh is rebuilt by `setViewport`. We still
-            // need a placeholder geometry so _uploadColors doesn't hit a
-            // null attribute.
-            return;
-        }
-        const n = this._stations.length;
-        if (n === 0) return;
-
+        if (!vp) return; // no viewport yet: setViewport builds the mesh
         const lonRange = vp.lonMax - vp.lonMin;
         const latRange = vp.latMax - vp.latMin;
         if (lonRange <= 0 || latRange <= 0) return;
 
-        const positions = new Float32Array(n * 3);
-        const colors = new Float32Array(this._stationColors);
-        for (let i = 0; i < n; i++) {
+        // Only stations inside the data viewport; _planarIndex maps vertex → station.
+        const positions = [];
+        for (let i = 0; i < this._stations.length; i++) {
             const st = this._stations[i];
             const normX = (st.lon - vp.lonMin) / lonRange;
             const normY = (vp.latMax - st.lat) / latRange;
-            positions[i * 3] = (normX - 0.5) * vp.scaleX;
-            positions[i * 3 + 1] = 0;
-            positions[i * 3 + 2] = (normY - 0.5) * vp.scaleZ;
+            if (normX < -IN_VIEW_EPS || normX > 1 + IN_VIEW_EPS || normY < -IN_VIEW_EPS || normY > 1 + IN_VIEW_EPS) {
+                continue;
+            }
+            this._planarIndex.push(i);
+            positions.push((normX - 0.5) * vp.scaleX, 0, (normY - 0.5) * vp.scaleZ);
         }
+        const n = this._planarIndex.length;
+        if (n === 0) return;
         const geom = new THREE.BufferGeometry();
-        geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-        geom.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+        geom.setAttribute('position', new THREE.BufferAttribute(new Float32Array(positions), 3));
+        geom.setAttribute('color', new THREE.BufferAttribute(this._planarColors(new Float32Array(n * 3)), 3));
         const mesh = new THREE.Points(geom, this._pointMat);
         mesh.frustumCulled = false;
         mesh.position.y = this.yPosition;

@@ -187,8 +187,8 @@ test.describe('Remote Data Stream — WFS adapter', () => {
                     name: last?.name,
                     typeName: last?.wfsMetadata?.typeName,
                     bounds: last?.dataMetadata?.bounds,
-                    rendererExists: APP._wfsVectors?.has(last?.id),
-                    yPosition: APP._wfsVectors?.get(last?.id)?.yPosition,
+                    rendererExists: APP.layers.has(last?.id),
+                    yPosition: APP.layers.get(last?.id)?.renderer.yPosition,
                 };
             },
             { capsXml: BASIC_CAPS_XML }

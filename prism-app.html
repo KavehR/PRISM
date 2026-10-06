@@ -311,7 +311,7 @@
             "./src/rendering/renderers/DEMTileRenderer.js":"./src/rendering/renderers/DEMTileRenderer.js?v=74",
             "./src/rendering/TileAtlas.js":                 "./src/rendering/TileAtlas.js?v=1",
             "./src/workers/WorkerPool.js":                  "./src/workers/WorkerPool.js?v=1",
-            "./src/ui/bridges/ControlBridges.js":           "./src/ui/bridges/ControlBridges.js?v=25",
+            "./src/ui/bridges/ControlBridges.js":           "./src/ui/bridges/ControlBridges.js?v=26",
             "./src/data/loaders/TrackingDataLoader.js":     "./src/data/loaders/TrackingDataLoader.js?v=6",
             "./src/data/import/csvColumnDetect.js":         "./src/data/import/csvColumnDetect.js?v=2",
             "./src/ui/components/ColumnBindingDialog.js":    "./src/ui/components/ColumnBindingDialog.js?v=1",
@@ -335,7 +335,7 @@
             "./src/app/IHOHelpers.js":                      "./src/app/IHOHelpers.js?v=4",
             "./src/app/IHOSurfaceManager.js":               "./src/app/IHOSurfaceManager.js?v=3",
             "./src/app/NavigationHelpers.js":               "./src/app/NavigationHelpers.js?v=5",
-            "./src/app/DatasetEventRouter.js":              "./src/app/DatasetEventRouter.js?v=7",
+            "./src/app/DatasetEventRouter.js":              "./src/app/DatasetEventRouter.js?v=8",
             "./src/app/AutoLoaders.js":                     "./src/app/AutoLoaders.js?v=6",
             "./src/simulation/MantleDynamics.js":           "./src/simulation/MantleDynamics.js?v=21",
             "./src/app/CornerLabels.js":                    "./src/app/CornerLabels.js?v=4",
@@ -366,7 +366,7 @@
             "./src/ui/TooltipDispatcher.js":                 "./src/ui/TooltipDispatcher.js?v=7",
             "./src/ui/providers/TrackingTooltipProvider.js": "./src/ui/providers/TrackingTooltipProvider.js?v=1",
             "./src/ui/providers/S111TooltipProvider.js":     "./src/ui/providers/S111TooltipProvider.js?v=2",
-            "./src/ui/providers/SOSTooltipProvider.js":      "./src/ui/providers/SOSTooltipProvider.js?v=1",
+            "./src/ui/providers/SOSTooltipProvider.js":      "./src/ui/providers/SOSTooltipProvider.js?v=2",
             "./src/ui/panels/RemoteDataPanel.js":            "./src/ui/panels/RemoteDataPanel.js?v=40",
             "./src/data/adapters/ProtocolAdapter.js":        "./src/data/adapters/ProtocolAdapter.js?v=1",
             "./src/data/adapters/ERDDAPAdapter.js":          "./src/data/adapters/ERDDAPAdapter.js?v=2",
@@ -391,7 +391,7 @@
             "./src/rendering/renderers/WMSOverlayRenderer.js": "./src/rendering/renderers/WMSOverlayRenderer.js?v=6",
             "./src/rendering/renderers/WFSVectorRenderer.js":  "./src/rendering/renderers/WFSVectorRenderer.js?v=5",
             "./src/rendering/renderers/WCSCoverageRenderer.js":"./src/rendering/renderers/WCSCoverageRenderer.js?v=4",
-            "./src/rendering/renderers/SOSStationRenderer.js": "./src/rendering/renderers/SOSStationRenderer.js?v=4",
+            "./src/rendering/renderers/SOSStationRenderer.js": "./src/rendering/renderers/SOSStationRenderer.js?v=5",
             "./src/data/loaders/ERDDAPLoader.js":            "./src/data/loaders/ERDDAPLoader.js?v=2",
             "./src/data/loaders/ERDDAPStreamLoader.js":      "./src/data/loaders/ERDDAPStreamLoader.js?v=14",
             "./src/data/loaders/OPeNDAPStreamLoader.js":     "./src/data/loaders/OPeNDAPStreamLoader.js?v=3",
@@ -418,10 +418,16 @@
             "./src/types/vector-field.js":                  "./src/types/vector-field.js?v=6",
             "./src/types/vector-features.js":               "./src/types/vector-features.js?v=6",
             "./src/types/2d-field.js":                      "./src/types/2d-field.js?v=3",
-            "./src/types/wms.js":                           "./src/types/wms.js?v=5",
-            "./src/types/sos.js":                           "./src/types/sos.js?v=4",
-            "./src/types/wfs.js":                           "./src/types/wfs.js?v=5",
-            "./src/types/wcs.js":                           "./src/types/wcs.js?v=4",
+            "./src/types/wms.js":                           "./src/types/wms.js?v=6",
+            "./src/types/sos.js":                           "./src/types/sos.js?v=5",
+            "./src/types/wfs.js":                           "./src/types/wfs.js?v=6",
+            "./src/types/wcs.js":                           "./src/types/wcs.js?v=5",
+            "./src/layers/LayerList.js":                    "./src/layers/LayerList.js?v=1",
+            "./src/layers/common.js":                       "./src/layers/common.js?v=1",
+            "./src/layers/WmsLayer.js":                     "./src/layers/WmsLayer.js?v=1",
+            "./src/layers/WfsLayer.js":                     "./src/layers/WfsLayer.js?v=1",
+            "./src/layers/WcsLayer.js":                     "./src/layers/WcsLayer.js?v=1",
+            "./src/layers/SosLayer.js":                     "./src/layers/SosLayer.js?v=1",
             "./src/types/s102.js":                          "./src/types/s102.js?v=5",
             "./src/types/s104.js":                          "./src/types/s104.js?v=5",
             "./src/modules/iho/index.js":                   "./src/modules/iho/index.js?v=2",
@@ -520,12 +526,7 @@
         import { TrackingRenderer } from './src/rendering/renderers/TrackingRenderer.js';
         import { TSRenderer } from './src/rendering/renderers/TSRenderer.js';
         import { S111Renderer } from './src/rendering/renderers/S111Renderer.js';
-        import { WMSOverlayRenderer } from './src/rendering/renderers/WMSOverlayRenderer.js';
-        import { WFSVectorRenderer } from './src/rendering/renderers/WFSVectorRenderer.js';
-        import { WCSCoverageRenderer } from './src/rendering/renderers/WCSCoverageRenderer.js';
-        import { SOSStationRenderer } from './src/rendering/renderers/SOSStationRenderer.js';
-        import { decodeCoverage as decodeWcsCoverage } from './src/data/decoders/GeoTIFFDecoder.js';
-        import { parseObservations as parseSosObservations } from './src/data/parsers/sos/OmObservationParser.js';
+        import { LayerList } from './src/layers/LayerList.js';
         import { TooltipDispatcher } from './src/ui/TooltipDispatcher.js';
         import { createTrackingTooltipProvider } from './src/ui/providers/TrackingTooltipProvider.js';
         import { createS111TooltipProvider } from './src/ui/providers/S111TooltipProvider.js';
@@ -4144,75 +4145,46 @@
             };
         }
 
-        // Per-dataset WMS overlay registry. Populated on DATASET_IMPORTED for
-        // WMS_OVERLAY datasets (below) and drained on DATASET_REMOVED. The
-        // global `APP._updateWmsOverlays` fan-out is appended to every
-        // viewport-sync path (`updateCoastlines` + `updateDEMTrackingPosition`)
-        // so GetMap re-issues are debounced per-renderer but triggered by the
-        // same cadence as the existing layer-sync chain.
-        APP._wmsOverlays = new Map();
-        APP._updateWmsOverlays = () => {
-            if (!APP._wmsOverlays || APP._wmsOverlays.size === 0) return;
-            const vp = layerSync._computeViewportScale();
-            for (const renderer of APP._wmsOverlays.values()) {
-                renderer.setViewport(vp.scaleX, vp.scaleZ, vp.lonMin, vp.lonMax, vp.latMin, vp.latMax);
-                // Drape mode: sync composite bounds with the DEM's actual
-                // Live getter for DEM geographic coverage. Called at
-                // composite time (not cached) so it always reflects the
-                // DEM's actual _renderedZoom + planeSize + center.
-                if (renderer.onTileComposite && !renderer._getDrapeGeoBounds) {
-                    renderer._getDrapeGeoBounds = () =>
-                        _computeDemGeoBounds(APP.demRendererGEBCO || APP.demRendererVGG);
-                }
-            }
+        // Dataset layers (src/layers): one per dataset whose type registers
+        // createLayer. The fan-outs loop over them.
+        APP.layers = new LayerList({
+            get scene() {
+                return APP.scene;
+            },
+            projection: () => APP.currentProjection || 'planar',
+            view: () => viewportManager.getSubRectDims(),
+            exaggeration: () => ({ surface: APP.elevationExaggerationSurface, depth: APP.elevationExaggerationDepth }),
+            // The terrain a draped overlay paints on.
+            terrain: () => {
+                const dem = APP.demRendererGEBCO || APP.demRendererVGG;
+                return dem ? { renderer: dem, bounds: () => _computeDemGeoBounds(dem) } : null;
+            },
+            timeline: {
+                register: (adapter) => APP.timelineAnimator?.registerRenderer(adapter),
+                unregister: (adapter) => APP.timelineAnimator?.unregisterRenderer(adapter),
+                setTimeRange: (range) => APP.timelinePanel?.setTimeRange(range),
+            },
+            status: (text, level) => APP.remoteDataPanel?._setStatus?.(text, level),
+        });
+
+        /** Push the current view to every layer. */
+        const syncLayerViewports = () => {
+            if (APP.layers.size === 0) return;
+            const view = viewportManager.getSubRectDims();
+            for (const layer of APP.layers.values()) layer.setViewport(view);
         };
 
-        // Per-dataset WFS vector registry — sibling of `_wmsOverlays`. WFS
-        // features don't re-fetch on viewport change (the GeoJSON is
-        // cached at import time), but planar meshes re-project against
-        // the current viewport extent so they follow pan/zoom.
-        APP._wfsVectors = new Map();
-        APP._updateWfsVectors = () => {
-            if (!APP._wfsVectors || APP._wfsVectors.size === 0) return;
-            const vp = layerSync._computeViewportScale();
-            for (const renderer of APP._wfsVectors.values()) {
-                renderer.setViewport(vp.scaleX, vp.scaleZ, vp.lonMin, vp.lonMax, vp.latMin, vp.latMax);
+        /** Layers of one dataset type, for host code that still knows types. */
+        function* layersOfType(spec) {
+            for (const [id, layer] of APP.layers) {
+                if (projectManager.getDataset(id)?.dataSpec === spec) yield layer;
             }
-        };
-
-        // Per-dataset WCS coverage registry — sibling of `_wmsOverlays` +
-        // `_wfsVectors`. Decoded Float32 grid stays cached on the renderer;
-        // planar mesh re-positions against the current viewport, spherical
-        // mesh has absolute sphere coords baked in.
-        APP._wcsCoverages = new Map();
-        APP._updateWcsCoverages = () => {
-            if (!APP._wcsCoverages || APP._wcsCoverages.size === 0) return;
-            const vp = layerSync._computeViewportScale();
-            for (const renderer of APP._wcsCoverages.values()) {
-                renderer.setViewport(vp.scaleX, vp.scaleZ, vp.lonMin, vp.lonMax, vp.latMin, vp.latMax);
-            }
-        };
-
-        // Per-dataset SOS station registry — sibling of `_wcsCoverages`.
-        // Station timeseries are cached on the renderer; planar mesh
-        // re-positions on viewport change, spherical mesh is viewport-
-        // independent.
-        APP._sosStations = new Map();
-        APP._updateSosStations = () => {
-            if (!APP._sosStations || APP._sosStations.size === 0) return;
-            const vp = layerSync._computeViewportScale();
-            for (const renderer of APP._sosStations.values()) {
-                renderer.setViewport(vp.scaleX, vp.scaleZ, vp.lonMin, vp.lonMax, vp.latMin, vp.latMax);
-            }
-        };
+        }
 
         // Coastline + DEM + Tracking sync — delegated to shared LayerSync
         const updateCoastlines = () => {
             layerSync.updateCoastlines();
-            APP._updateWmsOverlays();
-            APP._updateWfsVectors();
-            APP._updateWcsCoverages();
-            APP._updateSosStations();
+            syncLayerViewports();
         };
 
         // Update mesh scale — delegated to ViewportManager
@@ -4393,18 +4365,7 @@
                 if (APP.demRendererGEBCO) APP.demRendererGEBCO.setProjection(mode);
                 if (APP.demRendererVGG) APP.demRendererVGG.setProjection(mode);
                 if (APP.trackingRenderer) APP.trackingRenderer.setProjection(mode);
-                if (APP._wmsOverlays) {
-                    for (const r of APP._wmsOverlays.values()) r.setProjection(mode);
-                }
-                if (APP._wfsVectors) {
-                    for (const r of APP._wfsVectors.values()) r.setProjection(mode);
-                }
-                if (APP._wcsCoverages) {
-                    for (const r of APP._wcsCoverages.values()) r.setProjection(mode);
-                }
-                if (APP._sosStations) {
-                    for (const r of APP._sosStations.values()) r.setProjection(mode);
-                }
+                for (const layer of APP.layers.values()) layer.setProjection(mode);
 
                 // Ground-plane orbit pivot: planar only
                 if (APP.controls) APP.controls.pivotOnGroundPlane = (mode === 'planar');
@@ -4505,10 +4466,8 @@
                 setZoom(APP.demRendererGEBCO, value);
                 setZoom(APP.demRendererVGG, value);
                 // Sync WMS overlay tile zoom with the global Data Resolution.
-                if (APP._wmsOverlays) {
-                    for (const wr of APP._wmsOverlays.values()) {
-                        wr.setDataResolution(value === 'auto' ? null : parseInt(value));
-                    }
+                for (const layer of layersOfType(DataSpec.WMS_OVERLAY)) {
+                    layer.renderer.setDataResolution(value === 'auto' ? null : parseInt(value));
                 }
                 if (APP.updateDEMTrackingPosition) APP.updateDEMTrackingPosition();
             });
@@ -5612,10 +5571,7 @@
          */
         const updateDEMTrackingPosition = () => {
             layerSync.updateDEMTrackingPosition();
-            APP._updateWmsOverlays();
-            APP._updateWfsVectors();
-            APP._updateWcsCoverages();
-            APP._updateSosStations();
+            syncLayerViewports();
         };
         APP.updateDEMTrackingPosition = updateDEMTrackingPosition;
         APP.updateClippingUniforms = updateClippingUniforms;
@@ -5646,11 +5602,11 @@
          *  shader can remap a stale overlay to the current mesh extent
          *  (geographic remapping eliminates zoom-transition flicker). */
         function _refreshDrapeOverlays(dem) {
-            if (!APP._wmsOverlays || APP._wmsOverlays.size === 0) return;
+            if (APP.layers.size === 0) return;
             const bounds = _computeDemGeoBounds(dem);
             if (!bounds) return;
-            for (const r of APP._wmsOverlays.values()) {
-                if (r.isDrapeMode) r.refreshFromDEM(bounds, !!dem._isSettled);
+            for (const layer of layersOfType(DataSpec.WMS_OVERLAY)) {
+                if (layer.renderer.isDrapeMode) layer.renderer.refreshFromDEM(bounds, !!dem._isSettled);
             }
         }
 
@@ -6197,15 +6153,8 @@
                         }
                     }
 
-                    // ── WMS / WFS / WCS / SOS per-dataset renderers ──
-                    for (const r of (APP._wmsOverlays?.values() || [])) r.dispose();
-                    APP._wmsOverlays?.clear();
-                    for (const r of (APP._wfsVectors?.values() || [])) r.dispose();
-                    APP._wfsVectors?.clear();
-                    for (const r of (APP._wcsCoverages?.values() || [])) r.dispose();
-                    APP._wcsCoverages?.clear();
-                    for (const r of (APP._sosStations?.values() || [])) r.dispose();
-                    APP._sosStations?.clear();
+                    // ── Dataset layers ────────────────────────────────
+                    APP.layers.clear();
 
                     // ── Data Analysis panel stings / gizmos ───────────
                     if (APP.dataAnalysisPanel) APP.dataAnalysisPanel.clearStings();
@@ -6359,91 +6308,13 @@
             datasetEventRouter.bindEvents();
             APP.datasetEventRouter = datasetEventRouter;
 
-            // ── WMS overlay lifecycle ──────────────────────────────────────
-            // Spawn a per-dataset WMSOverlayRenderer when the RemoteDataPanel
-            // imports a WMS layer. Fan-out (viewport sync, projection flip,
-            // visibility toggle, removal) mirrors the other renderer paths
-            // above but stays self-contained — no BaseRenderer inheritance.
+            // ── Dataset layers: created on import, disposed on removal ────
             eventBus.on(RemoteDataEvents.DATASET_IMPORTED, ({ dataset }) => {
-                if (dataset?.dataSpec !== DataSpec.WMS_OVERLAY) return;
-                const wm = dataset.wmsMetadata || {};
-                const bounds = dataset.dataMetadata?.bounds || {};
-                const bbox = {
-                    west: bounds.lon?.[0] ?? -180,
-                    east: bounds.lon?.[1] ?? 180,
-                    south: bounds.lat?.[0] ?? -90,
-                    north: bounds.lat?.[1] ?? 90,
-                };
-                const drape = !!wm.drapeOnTerrain;
-                const renderer = new WMSOverlayRenderer(APP.scene, {
-                    serverUrl: wm.serverUrl,
-                    layerName: wm.layerName,
-                    version: wm.version || '1.3.0',
-                    bbox,
-                    formats: wm.formats || [],
-                    activeStyle: wm.activeStyle || '',
-                    activeTime: wm.activeTime || '',
-                    activeElevation: wm.activeElevation || '',
-                    opacity: Number.isFinite(dataset.visualization?.opacity) ? dataset.visualization.opacity : 1.0,
-                    projection: APP.currentProjection || 'planar',
-                    tileMode: !!wm.tileMode,
-                    yPosition: 0,
-                    // CMEMS-imported overlays carry `dataSource.authContext`
-                    // so the renderer's GetMap fetch attaches HTTP Basic
-                    // auth via `credentialManager`. Anonymous WMS layers
-                    // leave this null and keep the legacy <img> load path.
-                    authContext: dataset.dataSource?.authContext || null,
-                });
-                if (drape) {
-                    // Drape mode: NO extra geometry. The WMS renderer is
-                    // purely a tile-fetcher + compositor. Its canvas texture
-                    // is pushed to the GEBCO DEM shader, which uses it as
-                    // a color source INSTEAD of the gradient ramp. The DEM
-                    // mesh (with its displacement) is the only geometry.
-                    renderer.planarMesh.visible = false;
-                    renderer.sphereMesh.visible = false;
-                    // Remove the meshes from the scene entirely — they're
-                    // never used in drape mode, avoiding z-fighting.
-                    APP.scene.remove(renderer.planarMesh);
-                    APP.scene.remove(renderer.sphereMesh);
-                    renderer.isDrapeMode = true;
-                    const dem = APP.demRendererGEBCO || APP.demRendererVGG;
-                    if (dem) {
-                        renderer.onTileComposite = (canvasTex, compositeBounds) => {
-                            const ds = projectManager.getDataset(dataset.id);
-                            const op = ds?.visualization?.opacity ?? 1.0;
-                            dem.setOverlayTexture(canvasTex, op, compositeBounds);
-                        };
-                    }
-                }
-                APP._wmsOverlays.set(dataset.id, renderer);
-                // Store _vp for drape overlays (needed by refreshFromDEM).
-                APP._updateWmsOverlays();
-                // Drape overlays: kick initial composite with current DEM
-                // bounds so the overlay appears immediately (the DEM-driven
-                // pipeline only fires on the next DEM render cycle).
-                if (drape) {
-                    const dem = APP.demRendererGEBCO || APP.demRendererVGG;
-                    const initBounds = dem ? _computeDemGeoBounds(dem) : null;
-                    if (initBounds) {
-                        dem.setMeshGeoBounds(initBounds);
-                        renderer.refreshFromDEM(initBounds);
-                    }
-                }
-                log.info(`WMS overlay registered: ${dataset.name} (${wm.layerName}, drape=${drape})`);
+                if (APP.layers.create(dataset)) log.info(`Layer created: ${dataset.name} (${dataset.dataSpec})`);
             });
 
             eventBus.on(ProjectEvents.DATASET_REMOVED, ({ datasetId }) => {
-                const renderer = APP._wmsOverlays?.get(datasetId);
-                if (!renderer) return;
-                // Clear DEM overlay texture if this was a drape-mode overlay.
-                if (renderer.onTileComposite) {
-                    const dem = APP.demRendererGEBCO || APP.demRendererVGG;
-                    if (dem) dem.setOverlayTexture(null);
-                }
-                renderer.dispose();
-                APP._wmsOverlays.delete(datasetId);
-                log.info(`WMS overlay disposed: ${datasetId}`);
+                if (APP.layers.remove(datasetId)) log.info(`Layer disposed: ${datasetId}`);
             });
 
             // ── Auth-failure retry ─────────────────────────────────────────
@@ -6463,15 +6334,12 @@
                             'Enter them again to keep streaming.',
                     })
                 );
-                if (!creds || !APP._wmsOverlays) return;
-                for (const r of APP._wmsOverlays.values()) {
-                    if (r.authContext?.serviceId === serviceId) r.forceRefresh();
+                if (!creds) return;
+                for (const layer of layersOfType(DataSpec.WMS_OVERLAY)) {
+                    if (layer.renderer.authContext?.serviceId === serviceId) layer.renderer.forceRefresh();
                 }
             });
 
-            // ── WFS vector lifecycle ───────────────────────────────────────
-            // Mirror of the WMS block above: spawn a per-dataset
-            // WFSVectorRenderer on import, kick the first GetFeature
             // ── GEO_TECTONIC (REST API) lifecycle ───────────────────────
             // REST adapter imports GeoJSON features → GeoTectonicRenderer.
             eventBus.on(RemoteDataEvents.DATASET_IMPORTED, ({ dataset }) => {
@@ -6746,302 +6614,6 @@
                 }
 
                 log.info(`Dataset switched to remote: ${dataset.name}`);
-            });
-
-            // fetch, and dispose on DATASET_REMOVED. No per-viewport
-            // refetch — the GeoJSON stays cached on the renderer.
-            eventBus.on(RemoteDataEvents.DATASET_IMPORTED, ({ dataset }) => {
-                if (dataset?.dataSpec !== DataSpec.WFS_VECTOR) return;
-                const wf = dataset.wfsMetadata || {};
-                const bounds = dataset.dataMetadata?.bounds || {};
-                const bbox = {
-                    west: bounds.lon?.[0] ?? -180,
-                    east: bounds.lon?.[1] ?? 180,
-                    south: bounds.lat?.[0] ?? -90,
-                    north: bounds.lat?.[1] ?? 90,
-                };
-                const renderer = new WFSVectorRenderer(APP.scene, {
-                    serverUrl: wf.serverUrl,
-                    typeName: wf.typeName,
-                    version: wf.version || '2.0.0',
-                    bbox,
-                    outputFormats: wf.outputFormats || [],
-                    opacity: Number.isFinite(dataset.visualization?.opacity) ? dataset.visualization.opacity : 1.0,
-                    color: Number.isFinite(wf.color) ? wf.color : 0xffd95a,
-                    pointSize: Number.isFinite(wf.pointSize) ? wf.pointSize : 6,
-                    projection: APP.currentProjection || 'planar',
-                });
-                APP._wfsVectors.set(dataset.id, renderer);
-                // Kick the first viewport sync so the planar mesh has a
-                // cached viewport when the GeoJSON arrives.
-                APP._updateWfsVectors();
-                // Fire the initial GetFeature fetch — renderer handles
-                // errors internally (logs + leaves empty meshes).
-                renderer.loadFeatures().then((info) => {
-                    // Cache the totals on the dataset so the Outliner can
-                    // surface feature count / truncation flags in metadata.
-                    dataset.wfsMetadata.featureCount = info.featureCount;
-                    dataset.wfsMetadata.truncated = info.truncated;
-                    APP._updateWfsVectors();
-                }).catch((err) => {
-                    log.warn(`WFS GetFeature failed for ${wf.typeName}: ${err?.message || err}`);
-                });
-                log.info(`WFS vector registered: ${dataset.name} (${wf.typeName})`);
-            });
-
-            eventBus.on(ProjectEvents.DATASET_REMOVED, ({ datasetId }) => {
-                const renderer = APP._wfsVectors?.get(datasetId);
-                if (!renderer) return;
-                renderer.dispose();
-                APP._wfsVectors.delete(datasetId);
-                log.info(`WFS vector disposed: ${datasetId}`);
-            });
-
-            // ── WCS coverage lifecycle ─────────────────────────────────────
-            // On import: create the renderer shell, fire GetCoverage, decode
-            // via GeoTIFFDecoder, hand the decoded grid to the renderer. The
-            // status line shows fetch → decode → ready progression. Decoded
-            // value range writes back to the dataset's wcsMetadata so the
-            // Outliner / gradient editor can surface it.
-            eventBus.on(RemoteDataEvents.DATASET_IMPORTED, ({ dataset }) => {
-                if (dataset?.dataSpec !== DataSpec.WCS_COVERAGE) return;
-                const wm = dataset.wcsMetadata || {};
-                const bbox = wm.bbox || {
-                    west: dataset.dataMetadata?.bounds?.lon?.[0] ?? -180,
-                    east: dataset.dataMetadata?.bounds?.lon?.[1] ?? 180,
-                    south: dataset.dataMetadata?.bounds?.lat?.[0] ?? -90,
-                    north: dataset.dataMetadata?.bounds?.lat?.[1] ?? 90,
-                };
-                const renderer = new WCSCoverageRenderer(APP.scene, {
-                    coverageId: wm.coverageId,
-                    bbox,
-                    opacity: Number.isFinite(dataset.visualization?.opacity) ? dataset.visualization.opacity : 0.95,
-                    projection: APP.currentProjection || 'planar',
-                });
-                APP._wcsCoverages.set(dataset.id, renderer);
-                APP._updateWcsCoverages();
-
-                // Kick the GetCoverage fetch + decode pipeline. WCS 2.x KVP
-                // subsetting is `SUBSET=axis(min,max)` with `Long`/`Lat`
-                // labels; CRS:84 on OUTPUTCRS forces lon-first output to
-                // match our bbox convention.
-                const buildGetCoverageUrl = () => {
-                    const u = new URL(wm.serverUrl);
-                    const params = u.searchParams;
-                    params.set('SERVICE', 'WCS');
-                    params.set('VERSION', wm.version || '2.0.1');
-                    params.set('REQUEST', 'GetCoverage');
-                    const v = wm.version || '2.0.1';
-                    if (v.startsWith('2')) {
-                        params.set('COVERAGEID', wm.coverageId);
-                        params.set('SUBSET', `Long(${bbox.west},${bbox.east})`);
-                        params.append('SUBSET', `Lat(${bbox.south},${bbox.north})`);
-                        params.set('FORMAT', 'image/tiff');
-                        params.set('OUTPUTCRS', 'http://www.opengis.net/def/crs/OGC/1.3/CRS84');
-                    } else {
-                        params.set('IDENTIFIER', wm.coverageId);
-                        params.set('BOUNDINGBOX', `${bbox.west},${bbox.south},${bbox.east},${bbox.north},urn:ogc:def:crs:OGC:1.3:CRS84`);
-                        params.set('FORMAT', 'image/tiff');
-                        params.set('GRIDBASECRS', 'urn:ogc:def:crs:OGC:1.3:CRS84');
-                    }
-                    return u.toString();
-                };
-
-                (async () => {
-                    try {
-                        const url = buildGetCoverageUrl();
-                        const res = await fetch(url, {
-                            headers: { Accept: 'image/tiff, application/octet-stream, */*' },
-                        });
-                        if (!res.ok) {
-                            const body = await res.text().catch(() => '');
-                            throw new Error(`GetCoverage HTTP ${res.status}: ${body.slice(0, 200)}`);
-                        }
-                        const buf = await res.arrayBuffer();
-                        const decoded = await decodeWcsCoverage(buf, { fallbackBbox: bbox });
-                        renderer.setCoverage(decoded);
-                        // Write back value range + bbox so control panel +
-                        // Outliner can surface the true extents.
-                        dataset.wcsMetadata.bbox = { ...decoded.bbox };
-                        dataset.wcsMetadata.nodataValue = decoded.nodataValue;
-                        dataset.wcsMetadata.valueRange = renderer.getValueRange();
-                        dataset.wcsMetadata.decodedAt = Date.now();
-                        APP._updateWcsCoverages();
-                        log.info(
-                            `WCS coverage ready: ${dataset.name} (${decoded.nLon}×${decoded.nLat}, range=[${dataset.wcsMetadata.valueRange.min.toFixed(3)}, ${dataset.wcsMetadata.valueRange.max.toFixed(3)}])`
-                        );
-                    } catch (err) {
-                        log.warn(`WCS GetCoverage failed for ${wm.coverageId}: ${err?.message || err}`);
-                    }
-                })();
-
-                log.info(`WCS coverage registered: ${dataset.name} (${wm.coverageId})`);
-            });
-
-            eventBus.on(ProjectEvents.DATASET_REMOVED, ({ datasetId }) => {
-                const renderer = APP._wcsCoverages?.get(datasetId);
-                if (!renderer) return;
-                renderer.dispose();
-                APP._wcsCoverages.delete(datasetId);
-                log.info(`WCS coverage disposed: ${datasetId}`);
-            });
-
-            // SOS station lifecycle — spawn renderer, fan out one
-            // GetObservation per station (concurrency-capped), populate
-            // per-station timeseries, seed the renderer, wire the timeline.
-            eventBus.on(RemoteDataEvents.DATASET_IMPORTED, ({ dataset }) => {
-                if (dataset?.dataSpec !== DataSpec.SOS_STATIONS) return;
-                const sm = dataset.sosMetadata || {};
-                const stations = Array.isArray(sm.stations) ? sm.stations : [];
-                const renderer = new SOSStationRenderer(APP.scene, {
-                    datasetId: dataset.id,
-                    opacity: Number.isFinite(dataset.visualization?.opacity) ? dataset.visualization.opacity : 0.92,
-                    projection: APP.currentProjection || 'planar',
-                });
-                APP._sosStations.set(dataset.id, renderer);
-                renderer.setStations(stations);
-                APP._updateSosStations();
-
-                const buildGetObservationUrl = (stationId) => {
-                    const u = new URL(sm.serverUrl);
-                    u.searchParams.set('SERVICE', 'SOS');
-                    u.searchParams.set('VERSION', sm.version || '2.0.0');
-                    u.searchParams.set('REQUEST', 'GetObservation');
-                    u.searchParams.set('offering', sm.offeringId);
-                    u.searchParams.set('observedProperty', sm.observedProperty);
-                    if (stationId) u.searchParams.set('featureOfInterest', stationId);
-                    // Prefer WaterML 2.0 when advertised; otherwise let
-                    // the server pick its default.
-                    const wm = (sm.responseFormats || []).find((f) => /waterml\/2\.0/i.test(f));
-                    if (wm) u.searchParams.set('responseFormat', wm);
-                    // v1 leaves temporalFilter off — servers then return
-                    // the offering's advertised phenomenonTime window.
-                    // (Binary-search probes are deferred to v2.)
-                    return u.toString();
-                };
-
-                (async () => {
-                    if (stations.length === 0) {
-                        APP.remoteDataPanel?._setStatus?.('SOS: no stations found for offering', 'warn');
-                        return;
-                    }
-                    APP.remoteDataPanel?._setStatus?.(`SOS: fetching ${stations.length} stations...`, 'info');
-                    let observed = 0;
-                    let minT = Infinity;
-                    let maxT = -Infinity;
-                    let minV = Infinity;
-                    let maxV = -Infinity;
-                    let uom = '';
-
-                    const fetchOne = async (station) => {
-                        try {
-                            const url = buildGetObservationUrl(station.id);
-                            const res = await fetch(url, {
-                                headers: { Accept: 'application/xml, text/xml, */*' },
-                            });
-                            if (!res.ok) {
-                                throw new Error(`GetObservation HTTP ${res.status}`);
-                            }
-                            const xml = await res.text();
-                            const parsed = parseSosObservations(xml);
-                            const series = [];
-                            for (const obs of parsed.observations) {
-                                if (obs.uom && !uom) uom = obs.uom;
-                                for (const tv of obs.timeseries) series.push(tv);
-                            }
-                            series.sort((a, b) => a.time - b.time);
-                            station.timeseries = series;
-                            station.uom = uom;
-                            for (const tv of series) {
-                                if (tv.time < minT) minT = tv.time;
-                                if (tv.time > maxT) maxT = tv.time;
-                                if (Number.isFinite(tv.value)) {
-                                    if (tv.value < minV) minV = tv.value;
-                                    if (tv.value > maxV) maxV = tv.value;
-                                }
-                            }
-                            observed++;
-                        } catch (err) {
-                            log.warn(`SOS GetObservation failed for ${station.id}: ${err?.message || err}`);
-                        }
-                    };
-
-                    // Concurrency=3 — same cap the stream loaders use.
-                    const queue = stations.slice();
-                    const workers = [];
-                    const MAX_CONCURRENCY = 3;
-                    for (let i = 0; i < MAX_CONCURRENCY; i++) {
-                        workers.push((async () => {
-                            while (queue.length > 0) {
-                                const st = queue.shift();
-                                await fetchOne(st);
-                            }
-                        })());
-                    }
-                    await Promise.all(workers);
-
-                    if (!Number.isFinite(minT) || !Number.isFinite(maxT)) {
-                        APP.remoteDataPanel?._setStatus?.(
-                            `SOS: parsed ${observed}/${stations.length} responses, no observations in window`,
-                            'warn'
-                        );
-                        return;
-                    }
-                    if (!Number.isFinite(minV) || !Number.isFinite(maxV) || minV === maxV) {
-                        // Value-space degenerate — widen so colormap has
-                        // a non-zero span (LUT falls back to midpoint).
-                        minV = 0;
-                        maxV = 1;
-                    }
-                    dataset.sosMetadata.timeRange = { min: minT, max: maxT };
-                    dataset.sosMetadata.valueRange = { min: minV, max: maxV };
-                    dataset.sosMetadata.decodedAt = Date.now();
-                    dataset.sosMetadata.stations = stations;
-                    renderer.setStations(stations);
-                    renderer.setTimeRange(minT, maxT);
-                    renderer.setValueRange(minV, maxV);
-                    renderer.setProgress(0);
-                    APP._updateSosStations();
-
-                    // Register a timeline adapter so the scrubber can
-                    // update station colours in real time.
-                    if (APP.timelineAnimator) {
-                        const adapter = {
-                            setProgress(progress) {
-                                const r = APP._sosStations?.get(dataset.id);
-                                if (r) r.setProgress(progress);
-                            },
-                        };
-                        APP._sosTimelineAdapters = APP._sosTimelineAdapters || new Map();
-                        APP._sosTimelineAdapters.set(dataset.id, adapter);
-                        APP.timelineAnimator.registerRenderer(adapter);
-                    }
-                    if (APP.timelinePanel && maxT > 0) {
-                        APP.timelinePanel.setTimeRange({ min: minT, max: maxT });
-                    }
-                    APP.remoteDataPanel?._setStatus?.(
-                        `SOS ready: ${observed}/${stations.length} stations${uom ? ', unit=' + uom : ''}`,
-                        'success'
-                    );
-                    log.info(
-                        `SOS stations ready: ${dataset.name} (${observed}/${stations.length} observed, value=[${minV.toFixed(3)}, ${maxV.toFixed(3)}])`
-                    );
-                })();
-
-                log.info(`SOS stations registered: ${dataset.name} (offering=${sm.offeringId})`);
-            });
-
-            eventBus.on(ProjectEvents.DATASET_REMOVED, ({ datasetId }) => {
-                const renderer = APP._sosStations?.get(datasetId);
-                if (!renderer) return;
-                renderer.dispose();
-                APP._sosStations.delete(datasetId);
-                const adapter = APP._sosTimelineAdapters?.get(datasetId);
-                if (adapter && APP.timelineAnimator) {
-                    APP.timelineAnimator.unregisterRenderer(adapter);
-                    APP._sosTimelineAdapters.delete(datasetId);
-                }
-                log.info(`SOS stations disposed: ${datasetId}`);
             });
 
             // Listen for dataset render order changes (Outliner drag-and-drop)

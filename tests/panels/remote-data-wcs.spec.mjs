@@ -201,8 +201,8 @@ test.describe('Remote Data Stream — WCS adapter', () => {
                     name: last?.name,
                     coverageId: last?.wcsMetadata?.coverageId,
                     bounds: last?.dataMetadata?.bounds,
-                    rendererExists: APP._wcsCoverages?.has(last?.id),
-                    yPosition: APP._wcsCoverages?.get(last?.id)?.yPosition,
+                    rendererExists: APP.layers.has(last?.id),
+                    yPosition: APP.layers.get(last?.id)?.renderer.yPosition,
                 };
             },
             { capsXml: BASIC_CAPS_XML }

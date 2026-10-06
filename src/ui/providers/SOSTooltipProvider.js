@@ -9,6 +9,8 @@
  * @license MIT
  */
 
+const SOS = 'sos'; // type id
+
 function _formatTime(ms) {
     if (!Number.isFinite(ms)) return '—';
     try {
@@ -38,8 +40,13 @@ export function createSOSTooltipProvider(app) {
     let lastDatasetId = null;
     let lastVertex = -1;
 
+    /** datasetId → SOSStationRenderer of every SOS layer. */
     function _getRenderers() {
-        return app._sosStations instanceof Map ? app._sosStations : null;
+        const map = new Map();
+        for (const [id, layer] of app.layers ?? []) {
+            if (app.projectManager?.getDataset?.(id)?.dataSpec === SOS) map.set(id, layer.renderer);
+        }
+        return map;
     }
 
     function _getLabel(datasetId) {

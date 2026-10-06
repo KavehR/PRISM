@@ -186,7 +186,8 @@ test('aptitudes come from the registrations', async ({ page }) => {
     });
     expect(r.table).toEqual(APTITUDES);
     expect(r.keys).toEqual(['projections', 'renderModes', 'supportsClipping', 'supportsLasso', 'supportsTimeline']);
-    expect(r.timeline).toEqual([true, true, true]);
+    // A WMS time dimension is the Time dropdown, not the timeline (K09.a).
+    expect(r.timeline).toEqual([true, false, true]);
 });
 
 // Control schemas moved from Dataset.js; ids per type for a plain dataset.

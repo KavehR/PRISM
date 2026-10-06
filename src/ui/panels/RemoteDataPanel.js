@@ -5659,10 +5659,10 @@ export class RemoteDataPanel {
     }
 
     /**
-     * Import a WCS coverage as a Dataset. The actual GetCoverage fetch +
-     * GeoTIFFDecoder decode happen in prism-app.html's DATASET_IMPORTED
-     * handler (it needs access to the scene + APP._wcsCoverages registry);
-     * this method only constructs the Dataset shell + emits the event.
+     * Import a WCS coverage as a Dataset. The GetCoverage fetch + GeoTIFF
+     * decode happen in the dataset's layer (src/layers/WcsLayer.js), created
+     * by prism-app.html's DATASET_IMPORTED handler; this method only
+     * constructs the Dataset shell + emits the event.
      * Sibling of `_importWmsDataset` / `_importWfsDataset` — bypasses the
      * numeric stream path.
      * @private
@@ -5726,9 +5726,9 @@ export class RemoteDataPanel {
     /**
      * Import an SOS offering as a station-points Dataset. The actual
      * GetObservation fan-out (one request per station) happens in
-     * prism-app.html's DATASET_IMPORTED handler — it needs access to the
-     * APP._sosStations registry + the SOSStationRenderer. This method
-     * only constructs the Dataset shell + emits the event. Sibling of
+     * the dataset's layer (src/layers/SosLayer.js), created by
+     * prism-app.html's DATASET_IMPORTED handler. This method only
+     * constructs the Dataset shell + emits the event. Sibling of
      * `_importWcsDataset` — bypasses the numeric stream path.
      * @private
      */

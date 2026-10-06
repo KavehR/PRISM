@@ -1,6 +1,7 @@
 import { typeRegistry } from './TypeRegistry.js';
 import { PLANAR_SPHERICAL, elevationEntries, opacityControl } from './common.js';
 import { createWcsBridge } from '../ui/bridges/ControlBridges.js';
+import { createWcsLayer } from '../layers/WcsLayer.js';
 
 /** OGC WCS gridded coverage (own entry until the 2-D field absorbs it). */
 typeRegistry.register({
@@ -24,4 +25,5 @@ typeRegistry.register({
         },
     ],
     bridge: createWcsBridge,
+    createLayer: createWcsLayer,
 });

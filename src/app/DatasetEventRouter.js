@@ -670,9 +670,9 @@ export class DatasetEventRouter {
             APP.demRendererGEBCO.setVisible(visible);
             if (visible && APP.currentProjection !== 'spherical') APP.demRendererGEBCO.renderTiles();
             // If a WMS drape is visible, restore overlay at stored opacity
-            if (visible && APP._wmsOverlays) {
-                for (const [wmsId, wmsR] of APP._wmsOverlays) {
-                    if (wmsR.onTileComposite && wmsR._datasetVisible !== false) {
+            if (visible) {
+                for (const [wmsId, layer] of APP.layers ?? []) {
+                    if (layer.drapeTerrain && layer.shown) {
                         const wmsDs = projectManager.getDataset(wmsId);
                         const storedOpacity = wmsDs?.visualization?.opacity ?? 1.0;
                         APP.demRendererGEBCO.setOverlayTexture(
@@ -709,58 +709,11 @@ export class DatasetEventRouter {
             log.info('Yelkouan Tracking visibility changed:', visible);
         }
 
-        // WMS overlays
-        const wmsRenderer = APP._wmsOverlays?.get(datasetId);
-        if (wmsRenderer) {
-            if (wmsRenderer.onTileComposite) {
-                // Drape mode: no own geometry. Toggle the DEM overlay texture.
-                wmsRenderer._datasetVisible = visible;
-                const dem = APP.demRendererGEBCO || APP.demRendererVGG;
-                if (dem) {
-                    if (visible) {
-                        // Drape visible: the overlay blend in the fragment
-                        // shader replaces the gradient color at 100% opacity.
-                        // The user's chosen shading model (Lambert, Blinn-Phong)
-                        // stays active — lighting applies on top of the overlay
-                        // color, preserving displacement and surface brightness.
-                        // Restore overlay at the dataset's stored opacity
-                        const wmsDs = projectManager.getDataset(datasetId);
-                        const storedOpacity = wmsDs?.visualization?.opacity ?? 1.0;
-                        dem.setOverlayTexture(dem.planeMaterial?.uniforms?.overlayTexture?.value, storedOpacity);
-                        wmsRenderer.forceRefresh();
-                    } else {
-                        // Drape hidden: zero opacity but keep cached texture
-                        // so unhide restores instantly (no tile-fetch flash).
-                        const cachedTex = dem.planeMaterial?.uniforms?.overlayTexture?.value;
-                        dem.setOverlayTexture(cachedTex, 0.0);
-                    }
-                }
-            } else {
-                // Independent mode: toggle own mesh visibility.
-                wmsRenderer.setVisible(visible);
-            }
-            log.info(`WMS overlay visibility changed (${datasetId}):`, visible);
-        }
-
-        // WFS vectors
-        const wfsRenderer = APP._wfsVectors?.get(datasetId);
-        if (wfsRenderer) {
-            wfsRenderer.setVisible(visible);
-            log.info(`WFS vector visibility changed (${datasetId}):`, visible);
-        }
-
-        // WCS coverages
-        const wcsRenderer = APP._wcsCoverages?.get(datasetId);
-        if (wcsRenderer) {
-            wcsRenderer.setVisible(visible);
-            log.info(`WCS coverage visibility changed (${datasetId}):`, visible);
-        }
-
-        // SOS stations
-        const sosRenderer = APP._sosStations?.get(datasetId);
-        if (sosRenderer) {
-            sosRenderer.setVisible(visible);
-            log.info(`SOS stations visibility changed (${datasetId}):`, visible);
+        // Dataset layers
+        const layer = APP.layers?.get(datasetId);
+        if (layer) {
+            layer.setVisible(visible);
+            log.info(`Layer visibility changed (${datasetId}):`, visible);
         }
 
         // GEO_TECTONIC layers

@@ -1,6 +1,7 @@
 import { typeRegistry } from './TypeRegistry.js';
 import { PLANAR_SPHERICAL, elevationEntries, opacityControl } from './common.js';
 import { createSosBridge } from '../ui/bridges/ControlBridges.js';
+import { createSosLayer } from '../layers/SosLayer.js';
 
 /** OGC SOS sensor stations with per-station time series. */
 typeRegistry.register({
@@ -25,4 +26,5 @@ typeRegistry.register({
         },
     ],
     bridge: createSosBridge,
+    createLayer: createSosLayer,
 });

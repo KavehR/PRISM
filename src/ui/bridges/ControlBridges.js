@@ -38,12 +38,10 @@ export function createDEMBridge(app, datasetId) {
                     if (dem.setOpacity) dem.setOpacity(value);
                     // Coupled opacity: if a WMS drape is visible on this DEM,
                     // sync the overlay opacity to match.
-                    if (app._wmsOverlays) {
-                        for (const [, wmsR] of app._wmsOverlays) {
-                            if (wmsR.onTileComposite && wmsR._datasetVisible !== false) {
-                                dem.setOverlayTexture(dem.planeMaterial?.uniforms?.overlayTexture?.value, value);
-                                break;
-                            }
+                    for (const layer of app.layers?.values() ?? []) {
+                        if (layer.drapeTerrain && layer.shown) {
+                            dem.setOverlayTexture(dem.planeMaterial?.uniforms?.overlayTexture?.value, value);
+                            break;
                         }
                     }
                     break;
@@ -334,23 +332,18 @@ export function createCoastlineBridge(app, datasetId) {
 
 /**
  * Create a bridge for WMS_OVERLAY datasets. Routes schema control changes
- * (opacity, style, time, elevation) to the per-dataset WMSOverlayRenderer
- * tracked in `app._wmsOverlays`.
+ * (opacity, style, time, elevation) to the dataset's layer (`app.layers`).
  */
 export function createWmsBridge(app, datasetId) {
     return {
         applyValue(controlId, value) {
-            const renderer = app._wmsOverlays?.get(datasetId);
-            if (!renderer) return;
+            const layer = app.layers?.get(datasetId);
+            if (!layer) return;
             // Drape mode: shading controls route to the host DEM renderer.
-            const dem = renderer.onTileComposite ? app.demRendererGEBCO || app.demRendererVGG : null;
+            const dem = layer.drapeTerrain;
             switch (controlId) {
                 case 'opacity': {
-                    if (dem) {
-                        dem.setOverlayTexture(dem.planeMaterial?.uniforms?.overlayTexture?.value, value);
-                    } else {
-                        renderer.setOpacity(value);
-                    }
+                    layer.setOpacity(value);
                     // Persist so visibility round-trip + onTileComposite read it back
                     const ds = app.projectManager?.getDataset(datasetId);
                     if (ds?.visualization) ds.visualization.opacity = value;
@@ -369,13 +362,13 @@ export function createWmsBridge(app, datasetId) {
                     if (dem) dem._setShadingUniform('uAmbient', value);
                     break;
                 case 'wms_style':
-                    renderer.setStyle(value);
+                    layer.renderer.setStyle(value);
                     break;
                 case 'wms_time':
-                    renderer.setTime(value);
+                    layer.renderer.setTime(value);
                     break;
                 case 'wms_elevation':
-                    renderer.setElevation(value);
+                    layer.renderer.setElevation(value);
                     break;
             }
         },
@@ -384,23 +377,22 @@ export function createWmsBridge(app, datasetId) {
 
 /**
  * Create a bridge for WFS_VECTOR datasets. Routes schema control changes
- * (opacity, color, point size) to the per-dataset WFSVectorRenderer
- * tracked in `app._wfsVectors`.
+ * (opacity, color, point size) to the dataset's layer (`app.layers`).
  */
 export function createWfsBridge(app, datasetId) {
     return {
         applyValue(controlId, value) {
-            const renderer = app._wfsVectors?.get(datasetId);
-            if (!renderer) return;
+            const layer = app.layers?.get(datasetId);
+            if (!layer) return;
             switch (controlId) {
                 case 'opacity':
-                    renderer.setOpacity(value);
+                    layer.setOpacity(value);
                     break;
                 case 'wfs_color':
-                    renderer.setColor(value);
+                    layer.renderer.setColor(value);
                     break;
                 case 'wfs_point_size':
-                    renderer.setPointSize(value);
+                    layer.renderer.setPointSize(value);
                     break;
             }
         },
@@ -409,20 +401,19 @@ export function createWfsBridge(app, datasetId) {
 
 /**
  * Create a bridge for WCS_COVERAGE datasets. Routes opacity + elevation
- * exaggeration to the per-dataset WCSCoverageRenderer tracked in
- * `app._wcsCoverages`.
+ * exaggeration to the dataset's layer (`app.layers`).
  */
 export function createWcsBridge(app, datasetId) {
     return {
         applyValue(controlId, value) {
-            const renderer = app._wcsCoverages?.get(datasetId);
-            if (!renderer) return;
+            const layer = app.layers?.get(datasetId);
+            if (!layer) return;
             switch (controlId) {
                 case 'opacity':
-                    renderer.setOpacity(value);
+                    layer.setOpacity(value);
                     break;
                 case 'wcs_elevation_exaggeration':
-                    renderer.setElevationExaggeration(value);
+                    layer.renderer.setElevationExaggeration(value);
                     break;
             }
         },
@@ -431,19 +422,19 @@ export function createWcsBridge(app, datasetId) {
 
 /**
  * Create a bridge for SOS_STATIONS datasets. Routes opacity + point size
- * to the per-dataset SOSStationRenderer tracked in `app._sosStations`.
+ * to the dataset's layer (`app.layers`).
  */
 export function createSosBridge(app, datasetId) {
     return {
         applyValue(controlId, value) {
-            const renderer = app._sosStations?.get(datasetId);
-            if (!renderer) return;
+            const layer = app.layers?.get(datasetId);
+            if (!layer) return;
             switch (controlId) {
                 case 'opacity':
-                    renderer.setOpacity(value);
+                    layer.setOpacity(value);
                     break;
                 case 'sos_point_size':
-                    renderer.setPointSize(value);
+                    layer.renderer.setPointSize(value);
                     break;
             }
         },

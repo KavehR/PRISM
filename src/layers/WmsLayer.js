@@ -1,0 +1,132 @@
+/**
+ * WmsLayer.js - Layer of an OGC WMS overlay dataset. Server-rendered map
+ * tiles go on the renderer's own plane / sphere segment or, draped, into the
+ * host terrain's overlay texture (no geometry of its own).
+ */
+import * as THREE from 'three';
+import { WMSOverlayRenderer } from '../rendering/renderers/WMSOverlayRenderer.js';
+import { datasetBBox, datasetOpacity } from './common.js';
+
+/**
+ * @param {Object} dataset
+ * @param {Object} host - LayerList host; `terrain()` → {renderer, bounds()} | null
+ */
+export function createWmsLayer(dataset, host) {
+    return new WmsLayer(dataset, host);
+}
+
+class WmsLayer {
+    constructor(dataset, host) {
+        const wm = dataset.wmsMetadata || {};
+        this.dataset = dataset;
+        this.shown = true;
+        this.root = new THREE.Group(); // carries the render order
+        this.root.name = `wms-layer:${dataset.id}`;
+        host.scene.add(this.root);
+        this.scene = host.scene;
+        this.renderer = new WMSOverlayRenderer(this.root, {
+            serverUrl: wm.serverUrl,
+            layerName: wm.layerName,
+            version: wm.version || '1.3.0',
+            bbox: datasetBBox(dataset),
+            formats: wm.formats || [],
+            activeStyle: wm.activeStyle || '',
+            activeTime: wm.activeTime || '',
+            activeElevation: wm.activeElevation || '',
+            opacity: datasetOpacity(dataset, 1.0),
+            projection: host.projection(),
+            tileMode: !!wm.tileMode,
+            yPosition: 0,
+            // CMEMS overlays: GetMap authenticates through credentialManager.
+            authContext: dataset.dataSource?.authContext || null,
+        });
+
+        this.draped = !!wm.drapeOnTerrain;
+        this.terrain = this.draped ? host.terrain?.() || null : null;
+        if (this.draped) {
+            const r = this.renderer;
+            r.planarMesh.visible = false;
+            r.sphereMesh.visible = false;
+            this.root.remove(r.planarMesh);
+            this.root.remove(r.sphereMesh);
+            r.isDrapeMode = true;
+            if (this.terrain) {
+                const dem = this.terrain.renderer;
+                r.onTileComposite = (tex, bounds) => dem.setOverlayTexture(tex, this._drapeOpacity(), bounds);
+                // Live: the terrain's rendered coverage at composite time.
+                r._getDrapeGeoBounds = () => host.terrain?.()?.bounds() ?? null;
+            }
+        }
+    }
+
+    /** The terrain renderer this overlay is draped on, or null. */
+    get drapeTerrain() {
+        return this.renderer.onTileComposite ? this.terrain.renderer : null;
+    }
+
+    _drapeOpacity() {
+        return this.shown ? datasetOpacity(this.dataset, 1.0) : 0;
+    }
+
+    /** Re-apply the drape opacity, keeping the cached texture (no tile-fetch flash). */
+    _applyDrapeOpacity(opacity) {
+        const dem = this.drapeTerrain;
+        if (dem) dem.setOverlayTexture(dem.planeMaterial?.uniforms?.overlayTexture?.value, opacity);
+    }
+
+    setVisible(visible) {
+        this.shown = !!visible;
+        if (!this.draped) {
+            this.renderer.setVisible(visible);
+            this._reclip();
+            return;
+        }
+        this.renderer._datasetVisible = this.shown;
+        this._applyDrapeOpacity(this._drapeOpacity());
+        if (this.shown && this.drapeTerrain) this.renderer.forceRefresh();
+    }
+
+    setProjection(mode) {
+        this.renderer.setProjection(mode);
+        this._reclip();
+    }
+
+    /** setVisible / setProjection re-show the plane; re-clip so one out of view stays hidden. */
+    _reclip() {
+        this.renderer._updatePlanarPlacement();
+    }
+
+    setViewport(view) {
+        this.renderer.setViewport(view.scaleX, view.scaleZ, view.lonMin, view.lonMax, view.latMin, view.latMax);
+        if (this.drapeTerrain && !this._composited) {
+            // First composite now rather than on the terrain's next render.
+            this._composited = true;
+            const bounds = this.terrain.bounds();
+            if (bounds) {
+                this.terrain.renderer.setMeshGeoBounds(bounds);
+                this.renderer.refreshFromDEM(bounds);
+            }
+        }
+    }
+
+    setExaggeration() {}
+
+    setOpacity(opacity) {
+        if (this.draped) this._applyDrapeOpacity(this.shown ? opacity : 0);
+        else this.renderer.setOpacity(opacity);
+    }
+
+    setRenderOrder(order) {
+        this.root.renderOrder = order;
+    }
+
+    getBounds() {
+        return { ...this.renderer.bbox };
+    }
+
+    dispose() {
+        this.drapeTerrain?.setOverlayTexture(null);
+        this.renderer.dispose();
+        this.scene.remove(this.root);
+    }
+}
