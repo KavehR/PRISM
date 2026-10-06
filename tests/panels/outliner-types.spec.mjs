@@ -37,3 +37,39 @@ test('dataset and child-node icons render from the registrations', async ({ pris
         tsPeriod: ['\u{1F4C5}', 'rgb(255, 112, 67)'],
     });
 });
+
+test('clicks: dataset node selects it, TS period switches period, other child nodes select nothing', async ({
+    prismPage: page,
+}) => {
+    await page.waitForFunction(() => !!window.APP?.tsDatasetId, null, { timeout: 60000 });
+    const r = await page.evaluate(async () => {
+        const tree = APP.outlinerPanel.fancytree;
+        const pm = projectManager;
+        const periods = [];
+        const realSet = APP.setTSActivePeriod;
+        APP.setTSActivePeriod = (id, idx) => periods.push([id === APP.tsDatasetId, idx]);
+        const click = async (key) => {
+            const node = tree.getNodeByKey(key);
+            await node.makeVisible({ noAnimation: true, noEvents: true });
+            node.setActive(false);
+            node.setActive(true);
+        };
+        try {
+            pm.setActiveDataset(pm.gebcoDatasetId);
+            await click(pm.volumeDatasetId);
+            const afterDataset = pm.activeDatasetId === pm.volumeDatasetId;
+            const ts = pm.getDataset(APP.tsDatasetId);
+            const code = Object.keys(ts.tsMetadata.hierarchy)[0];
+            await click(`${APP.tsDatasetId}_ts_period_${code}`);
+            const country = Object.keys(pm.getDataset(pm.trackingDatasetId).trackingMetadata.hierarchy)[0];
+            await click(`${pm.trackingDatasetId}_country_${country}`);
+            return { afterDataset, periods, stillVolume: pm.activeDatasetId === pm.volumeDatasetId };
+        } finally {
+            APP.setTSActivePeriod = realSet;
+        }
+    });
+    expect(r.afterDataset).toBe(true);
+    expect(r.periods.length).toBe(1);
+    expect(r.periods[0][0]).toBe(true);
+    expect(r.stillVolume).toBe(true);
+});

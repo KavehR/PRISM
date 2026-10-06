@@ -49,14 +49,24 @@ test('MGS.2a example registers a Metagenome dataset with controls', async ({ pag
     const state = await page.evaluate(async () => {
         const { DataSpec } = await import('./src/project/Dataset.js');
         const { createBridgeForDataset } = await import('./src/ui/bridges/ControlBridges.js');
+        const { eventBus } = await import('./src/utils/EventBus.js');
         const ds = window.APP.projectManager.getActiveDataset();
         createBridgeForDataset(window.APP, ds).applyValue('links_opacity', 0.33);
+        // Clicking a MetaDAG sample in the Outliner selects it in the 3-D view
+        const selected = [];
+        eventBus.on('metadag:node:selected', (e) => selected.push([e.nodeType, e.name]));
+        let sample = null;
+        window.APP.outlinerPanel.fancytree.visit((n) => {
+            if (!sample && n.data.isMetaDAGSample) sample = n;
+        });
+        sample.setActive();
         return {
             metagenome: ds.dataSpec === DataSpec.METAGENOME,
             inOutliner: document.querySelector('#outliner-panel').textContent.includes(ds.name),
             outlinerNodes: document.querySelectorAll('#outliner-panel .fancytree-node').length,
             hasControl: window.APP.controlPanel.element.textContent.includes('Reactions opacity'),
             linksOpacity: window.APP.mcSettings.links_opacity,
+            selected,
         };
     });
     expect(state.metagenome).toBe(true);
@@ -64,5 +74,6 @@ test('MGS.2a example registers a Metagenome dataset with controls', async ({ pag
     expect(state.outlinerNodes).toBeGreaterThan(1);
     expect(state.hasControl).toBe(true);
     expect(state.linksOpacity).toBe(0.33);
+    expect(state.selected).toEqual([['sample', 'Korean_pan_pathways']]);
     expect(filterKnownErrors(errors)).toEqual([]);
 });

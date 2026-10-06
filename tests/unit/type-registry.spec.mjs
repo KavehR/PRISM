@@ -628,6 +628,30 @@ test('Import Data scans, sniffs and loads through the registered importers', asy
     ]);
 });
 
+test('Metacube nodes select through the module registration', async ({ page }) => {
+    const seen = await page.evaluate(async () => {
+        await import('../../src/project/Dataset.js');
+        await import('../../src/modules/metacube/index.js');
+        const { typeRegistry } = await import('../../src/types/TypeRegistry.js');
+        const { eventBus } = await import('../../src/utils/EventBus.js');
+        const out = [];
+        eventBus.on('kegg:node:selected', (e) => out.push(['kegg', e.keggType, e.keggId, e.name]));
+        eventBus.on('metadag:node:selected', (e) => out.push(['metadag', e.nodeType, e.nodeKey, e.name]));
+        const kegg = typeRegistry.get('kegg-network').outliner;
+        kegg.activate({ datasetId: 'k', keggId: 'c1', isKEGGCategory: true }, { title: 'Cat' });
+        kegg.activate({ datasetId: 'k', keggId: 'C1', isKEGGCompound: true }, { title: 'C1 Water' });
+        typeRegistry
+            .get('metagenome')
+            .outliner.activate({ datasetId: 'm', metadagKey: 'r1', metadagType: 'reaction' }, { title: 'R1' });
+        return out;
+    });
+    expect(seen).toEqual([
+        ['kegg', 'category', 'c1', 'Cat'],
+        ['kegg', 'compound', 'C1', 'C1 Water'],
+        ['metadag', 'reaction', 'r1', 'R1'],
+    ]);
+});
+
 test('Data Info shows the type label', async ({ page }) => {
     const text = await page.evaluate(async () => {
         const { Dataset } = await import('../../src/project/Dataset.js');

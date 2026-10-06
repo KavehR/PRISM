@@ -569,24 +569,7 @@ export class OutlinerPanel {
             activate: (event, data) => {
                 const node = data.node;
                 const d = node.data;
-                if (d.isMetaDAGSample || d.isMetaDAGPathway || d.isMetaDAGReaction || d.isMetaDAGItem) {
-                    // MetaDAG node clicked — emit selection event
-                    eventBus.emit('metadag:node:selected', {
-                        datasetId: d.datasetId,
-                        nodeKey: d.metadagKey,
-                        nodeType: d.metadagType,
-                        name: node.title,
-                    });
-                } else if (d.isKEGGCategory || d.isKEGGPathway || d.isKEGGCompound) {
-                    // KEGG node clicked — emit selection event for cross-view highlighting
-                    eventBus.emit('kegg:node:selected', {
-                        datasetId: d.datasetId,
-                        keggId: d.keggId,
-                        keggType: d.isKEGGCategory ? 'category'
-                            : d.isKEGGPathway ? 'pathway' : 'compound',
-                        name: node.title,
-                    });
-                } else if (d.isTSPeriod && d.periodIdx != null) {
+                if (d.isTSPeriod && d.periodIdx != null) {
                     // TS period clicked — switch active period (pass datasetId for multi-station)
                     if (window.APP?.setTSActivePeriod) {
                         window.APP.setTSActivePeriod(d.datasetId, d.periodIdx);
@@ -596,24 +579,13 @@ export class OutlinerPanel {
                     const childIds = self._resolveChildDatasetIds(node);
                     const groupKey = d.groupKey || d.subgroupKey || node.title;
                     projectManager.setActiveGroup(groupKey, childIds);
-                } else if (
-                    d.datasetId &&
-                    !d.isMetadata &&
-                    !d.isCountry &&
-                    !d.isIndividual &&
-                    !d.isS111Tier &&
-                    !d.isS111Period &&
-                    !d.isS111Layer &&
-                    !d.isTSPeriod &&
-                    !d.isKEGGCategory &&
-                    !d.isKEGGPathway &&
-                    !d.isKEGGCompound &&
-                    !d.isMetaDAGSample &&
-                    !d.isMetaDAGPathway &&
-                    !d.isMetaDAGReaction &&
-                    !d.isMetaDAGItem
-                ) {
+                } else if (d.datasetId && d.dataSpec) {
+                    // Dataset node
                     self._onDatasetSelected(d.datasetId);
+                } else if (d.datasetId) {
+                    // Child node of a dataset: its type may react (registration outliner.activate)
+                    const type = typeRegistry.get(projectManager.getDataset(d.datasetId)?.dataSpec);
+                    type?.outliner?.activate?.(d, node);
                 }
             },
             dblclick: (event, data) => {
