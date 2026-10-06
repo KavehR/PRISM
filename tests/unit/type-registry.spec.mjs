@@ -576,6 +576,58 @@ test('Data Info rows, Raw Data tables and probe support come from the registrati
     });
 });
 
+test('Import Data scans, sniffs and loads through the registered importers', async ({ page }) => {
+    const r = await page.evaluate(async () => {
+        await import('../../src/project/Dataset.js');
+        await import('../../src/modules/iho/index.js');
+        const { typeRegistry } = await import('../../src/types/TypeRegistry.js');
+        const { DataImportPanel } = await import('../../src/ui/panels/DataImportPanel.js');
+        const f = (name, text = 'x') => new File([text], name);
+        const csv = 'dataset,device_id,UTC_datetime,Latitude,Longitude\n' + 'Y,A,2024-01-01 00:00:00,43.1,7.2\n';
+        const s104 = { format: 's104', grid: { nLon: 2, nLat: 3 }, time: { steps: 4 }, height: { min: -1, max: 2 } };
+        const files = [
+            f('a.nc'),
+            f('102XX.h5'),
+            f('roads.shp'),
+            f('roads.dbf'),
+            f('birds.csv', csv),
+            f('s104_x.json', JSON.stringify(s104)),
+            f('s104_x.bin'),
+        ];
+        const results = [];
+        const panel = new DataImportPanel(document.body, { onImport: (res) => results.push(...res) });
+        panel._scanFiles(new Map(files.map((file) => [file.name, file])));
+        // Sniffing runs in candidate order; the CSV is the last one sniffed.
+        for (let i = 0; i < 50 && panel.candidates.some((c) => /pending|sniffing/.test(c.format + c.type)); i++) {
+            await new Promise((res) => setTimeout(res, 20));
+        }
+        const candidates = panel.candidates.map((c) => [c.importer, c.format, c.type, !!c.checked, !!c.disabled]);
+        await panel._importSelected();
+        return {
+            order: typeRegistry
+                .importers()
+                .sort((a, b) => a.order - b.order)
+                .map((i) => i.id),
+            candidates,
+            s104: panel.candidates.find((c) => c.format === 's104')?.description,
+            results: results.map((x) => [x.format, x.candidate.name]),
+        };
+    });
+    expect(r.order).toEqual(['iho-intermediate', 'hdf5', 'netcdf', 'csv', 'shapefile', 'geopackage', 'xlsx']);
+    expect(r.candidates).toEqual([
+        ['iho-intermediate', 's104', 'S-104 Water Level', false, false],
+        ['hdf5', 'hdf5', 'S-102 Bathymetry (HDF5)', false, true],
+        ['netcdf', 'netcdf', 'NetCDF', false, true],
+        ['csv', 'csv-tracking', 'CSV — Tracking', true, false],
+        ['shapefile', 'shapefile', 'Shapefile (no .prj)', true, false],
+    ]);
+    expect(r.s104).toBe('2x3, 4 steps, height [-1.0, 2.0]m');
+    expect(r.results).toEqual([
+        ['csv-tracking', 'birds.csv'],
+        ['shapefile', 'roads'],
+    ]);
+});
+
 test('Data Info shows the type label', async ({ page }) => {
     const text = await page.evaluate(async () => {
         const { Dataset } = await import('../../src/project/Dataset.js');

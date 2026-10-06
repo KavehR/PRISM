@@ -10,6 +10,7 @@ export class TypeRegistry {
     constructor() {
         this._types = new Map(); // id → registration
         this._aliases = new Map(); // alias → id
+        this._importers = new Map(); // id → importer
     }
 
     /**
@@ -48,6 +49,31 @@ export class TypeRegistry {
     /** @returns {Object[]} All registrations, in registration order */
     all() {
         return [...this._types.values()];
+    }
+
+    /**
+     * A file-import format (Import Data panel). scan(fileMap) returns the
+     * candidates it recognises; sniff(candidate, ctx) may read the file to
+     * refine them; load(candidate, ctx) returns the result handed to the
+     * host, or null when the candidate is not importable as it stands.
+     * @param {{id: string, scan: Function, sniff?: Function, load?: Function}} def
+     * @returns {Object} The importer
+     */
+    registerImporter(def) {
+        if (!def?.id || typeof def.scan !== 'function') throw new Error('Importer needs an id and scan()');
+        if (this._importers.has(def.id)) throw new Error(`Importer already registered: ${def.id}`);
+        this._importers.set(def.id, def);
+        return def;
+    }
+
+    /** @returns {Object|null} */
+    importer(id) {
+        return this._importers.get(id) || null;
+    }
+
+    /** @returns {Object[]} All importers, in registration order */
+    importers() {
+        return [...this._importers.values()];
     }
 }
 

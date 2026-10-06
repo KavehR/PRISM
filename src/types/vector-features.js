@@ -1,6 +1,9 @@
 import { typeRegistry } from './TypeRegistry.js';
 import { PLANAR_SPHERICAL } from './common.js';
 import { createGeoTectonicBridge } from '../ui/bridges/ControlBridges.js';
+import { createLogger } from '../utils/Logger.js';
+
+const log = createLogger('VectorImport');
 
 /** Vector features: points, lines, polygons (shapefile, GeoPackage, GeoJSON, REST). */
 typeRegistry.register({
@@ -114,3 +117,110 @@ function vectorFeaturesRawData(APP) {
     }
     return { columns, rows, threshold: null };
 }
+
+// ============================================================================
+// Import formats: ESRI Shapefile, OGC GeoPackage
+// ============================================================================
+
+/**
+ * ESRI Shapefile (.shp + .dbf + .prj) — vector geoscience data.
+ * Groups companion files (.dbf, .prj) with the main .shp.
+ */
+typeRegistry.registerImporter({
+    id: 'shapefile',
+    order: 4,
+    scan(fileMap) {
+        const candidates = [];
+        for (const [path, file] of fileMap) {
+            if (!/\.shp$/i.test(path)) continue;
+            const basePath = path.replace(/\.shp$/i, '');
+            const baseName = file.name.replace(/\.shp$/i, '');
+            const dbf = fileMap.get(basePath + '.dbf') || fileMap.get(basePath + '.DBF');
+            const prj = fileMap.get(basePath + '.prj') || fileMap.get(basePath + '.PRJ');
+            candidates.push({
+                id: 'shp:' + path,
+                name: baseName,
+                type: 'Shapefile' + (prj ? '' : ' (no .prj)'),
+                description: `${(file.size / 1024).toFixed(0)} KB` + (dbf ? ' + .dbf' : '') + (prj ? ' + .prj' : ''),
+                icon: '\u{1F5FA}', // world map emoji
+                files: { shp: file, dbf: dbf || null, prj: prj || null },
+                checked: true,
+                format: 'shapefile',
+            });
+        }
+        return candidates;
+    },
+    load: (c) => ({ candidate: c, format: 'shapefile', name: c.name, files: c.files }),
+});
+
+/**
+ * OGC GeoPackage (.gpkg) — SQLite-based vector/raster container.
+ * One `gpkg-pending` stub per file; sniff() reads its layers and fans out
+ * one candidate per layer.
+ */
+typeRegistry.registerImporter({
+    id: 'geopackage',
+    order: 5,
+    scan(fileMap) {
+        const candidates = [];
+        for (const [path, file] of fileMap) {
+            if (!/\.gpkg$/i.test(path)) continue;
+            candidates.push({
+                id: 'gpkg:' + path,
+                name: file.name,
+                type: 'GeoPackage — scanning…',
+                description: `${(file.size / (1024 * 1024)).toFixed(1)} MB`,
+                icon: '\u{1F4E6}', // package emoji
+                files: { gpkg: file },
+                checked: false,
+                format: 'gpkg-pending',
+            });
+        }
+        return candidates;
+    },
+    async sniff(c, ctx) {
+        try {
+            const { listGpkgLayers } = await import('../data/loaders/GeoPackageLoader.js');
+            const layers = await listGpkgLayers(c.files.gpkg);
+            if (layers.length === 0) {
+                c.type = 'GeoPackage (no vector layers)';
+                c.disabled = true;
+                return;
+            }
+            // Replace stub with first layer, add rest to appendAfter
+            const first = layers[0];
+            c.format = 'geopackage';
+            c.type = `GeoPackage — ${first.geomType}`;
+            c.name = first.name;
+            c.description = `${first.featureCount} features, SRS ${first.srsId}`;
+            c.checked = true;
+            c._gpkgLayerName = first.name;
+            c.id = `gpkg:${c.files.gpkg.name}#${first.name}`;
+
+            for (let i = 1; i < layers.length; i++) {
+                const l = layers[i];
+                ctx.appendAfter.push({
+                    id: `gpkg:${c.files.gpkg.name}#${l.name}`,
+                    name: l.name,
+                    type: `GeoPackage — ${l.geomType}`,
+                    description: `${l.featureCount} features, SRS ${l.srsId}`,
+                    icon: '\u{1F4E6}',
+                    files: { gpkg: c.files.gpkg },
+                    checked: false,
+                    format: 'geopackage',
+                    _gpkgLayerName: l.name,
+                });
+            }
+            log.info(`GeoPackage "${c.files.gpkg.name}": ${layers.length} layers found`);
+        } catch (err) {
+            log.warn(`GeoPackage sniff failed for ${c.name}:`, err.message);
+            c.type = 'GeoPackage (error)';
+            c.disabled = true;
+        }
+    },
+    load(c) {
+        if (c.format !== 'geopackage') return null;
+        const layerName = c._gpkgLayerName || c.name;
+        return { candidate: c, format: 'geopackage', name: layerName, file: c.files.gpkg, layerName };
+    },
+});

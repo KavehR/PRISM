@@ -1,232 +1,21 @@
 /**
  * DataImportPanel.js — Folder-based data import with format discovery.
  *
- * Scans a user-selected folder for recognized geospatial file formats,
- * presents candidates with checkboxes, and imports selected datasets
- * into the PRISM scene.
- *
- * Supported formats (extensible via SCANNERS):
- *   - S-102 Bathymetric Surface (.json + .bin pair from s102_convert.py)
- *   - HDF5 (.h5, .H5) — S-100 family raw files
- *   - NetCDF (.nc, .grd)
- *   - NRRD (.nrrd)
- *   - GeoTIFF (.tif, .tiff)
- *   - CSV trajectories (tracking binding)
+ * Scans a user-selected folder with every registered importer
+ * (typeRegistry.registerImporter: core types and modules), presents the
+ * candidates with checkboxes, and hands the selected, loaded datasets to the
+ * host (onImport).
  *
  * @license MIT
  */
 
 import { createLogger } from '../../utils/Logger.js';
-import { loadS102 } from '../../data/loaders/S102Loader.js';
-import { loadS104 } from '../../data/loaders/S104Loader.js';
-import { loadS111 } from '../../data/loaders/S111Loader.js';
-import { listGpkgLayers } from '../../data/loaders/GeoPackageLoader.js';
+import { typeRegistry } from '../../types/TypeRegistry.js';
 import { PrismDialog } from '../components/PrismDialog.js';
 import { ColumnBindingDialog } from '../components/ColumnBindingDialog.js';
-import {
-    detectTrackingColumns,
-    detectTrackingColumnsFromHeaders,
-    DEFAULT_TRACKING_COLUMN_MAP,
-} from '../../data/import/csvColumnDetect.js';
+import { detectTrackingColumnsFromHeaders } from '../../data/import/csvColumnDetect.js';
 
 const log = createLogger('DataImportPanel');
-
-// Bytes to read from the head of a CSV for header sniffing. Enough to
-// cover a header line and 1-2 data rows even with wide schemas.
-const CSV_SNIFF_BYTES = 4096;
-
-// XLSX files above this threshold get a warning log before being parsed —
-// SheetJS fully reads into memory, so very large workbooks can OOM the tab.
-const XLSX_SIZE_WARN_BYTES = 20 * 1024 * 1024;
-
-// How many rows to pull into the preview table shown in the binding dialog.
-const PREVIEW_ROWS = 5;
-
-/**
- * Format scanners: each returns an array of candidate objects from a FileList.
- * A candidate: { id, name, type, description, files: {}, checked: true }
- */
-const SCANNERS = {
-    /**
-     * PRISM intermediate format: .json (with format field) + paired .bin
-     * Detects S-102, S-111, S-104 converted datasets.
-     */
-    prism: (fileMap) => {
-        const FORMAT_INFO = {
-            s102: { type: 'S-102 Bathymetry', icon: '\u{1F30A}' }, // 🌊
-            s111: { type: 'S-111 Surface Current', icon: '\u{1F300}' }, // 🌀
-            s104: { type: 'S-104 Water Level', icon: '\u{1F30A}' }, // 🌊
-        };
-        const candidates = [];
-        for (const [path, file] of fileMap) {
-            if (!path.endsWith('.json')) continue;
-            const binPath = path.replace('.json', '.bin');
-            const binFile = fileMap.get(binPath);
-            if (!binFile) continue;
-            // Format will be validated async; use filename hint for initial type
-            const name = file.name.replace('.json', '');
-            let hintFormat = 's102';
-            if (name.startsWith('s111')) hintFormat = 's111';
-            else if (name.startsWith('s104')) hintFormat = 's104';
-            const info = FORMAT_INFO[hintFormat] || { type: 'Unknown', icon: '\u{1F4C4}' };
-            candidates.push({
-                id: hintFormat + ':' + path,
-                name,
-                type: info.type,
-                description: `${file.name} + .bin`,
-                icon: info.icon,
-                files: { json: file, bin: binFile },
-                checked: hintFormat === 's102', // S-102 auto-checked, others unchecked
-                format: hintFormat,
-            });
-        }
-        return candidates;
-    },
-
-    /**
-     * Raw HDF5 files (S-100 family: S-102, S-104, S-111)
-     */
-    hdf5: (fileMap) => {
-        const candidates = [];
-        for (const [path, file] of fileMap) {
-            if (!/\.h5$/i.test(path)) continue;
-            let type = 'HDF5 Data';
-            const name = file.name;
-            if (/^102/.test(name)) type = 'S-102 Bathymetry (HDF5)';
-            else if (/^104/.test(name)) type = 'S-104 Water Level (HDF5)';
-            else if (/^111/.test(name)) type = 'S-111 Surface Current (HDF5)';
-            candidates.push({
-                id: 'hdf5:' + path,
-                name,
-                type,
-                description: `${(file.size / 1024).toFixed(0)} KB \u2014 requires conversion (use tools/s102_convert.py)`,
-                icon: '\u{1F4CA}', // 📊
-                files: { h5: file },
-                checked: false,
-                format: 'hdf5',
-                disabled: true, // not yet importable — needs h5wasm or server-side conversion
-            });
-        }
-        return candidates;
-    },
-
-    /**
-     * NetCDF (.nc, .grd)
-     */
-    netcdf: (fileMap) => {
-        const candidates = [];
-        for (const [path, file] of fileMap) {
-            if (!/\.(nc|grd)$/i.test(path)) continue;
-            candidates.push({
-                id: 'nc:' + path,
-                name: file.name,
-                type: 'NetCDF',
-                description: `${(file.size / 1024).toFixed(0)} KB`,
-                icon: '\u{1F310}', // 🌐
-                files: { nc: file },
-                checked: false,
-                format: 'netcdf',
-                disabled: true,
-            });
-        }
-        return candidates;
-    },
-
-    /**
-     * CSV — tracking trajectory binding (V1).
-     * Stub candidates only; _validateCandidates() reads the header + first
-     * row and runs detectTrackingColumns() to classify each file.
-     */
-    csv: (fileMap) => {
-        const candidates = [];
-        for (const [path, file] of fileMap) {
-            if (!/\.csv$/i.test(path)) continue;
-            candidates.push({
-                id: 'csv:' + path,
-                name: file.name,
-                type: 'CSV — sniffing…',
-                description: `${(file.size / 1024).toFixed(0)} KB`,
-                icon: '\u{1F4C4}', // 📄
-                files: { csv: file },
-                checked: false,
-                format: 'csv-pending',
-            });
-        }
-        return candidates;
-    },
-
-    /**
-     * ESRI Shapefile (.shp + .dbf + .prj) — vector geoscience data.
-     * Groups companion files (.dbf, .prj, .shx) with the main .shp.
-     */
-    shapefile: (fileMap) => {
-        const candidates = [];
-        for (const [path, file] of fileMap) {
-            if (!/\.shp$/i.test(path)) continue;
-            const basePath = path.replace(/\.shp$/i, '');
-            const baseName = file.name.replace(/\.shp$/i, '');
-            const dbf = fileMap.get(basePath + '.dbf') || fileMap.get(basePath + '.DBF');
-            const prj = fileMap.get(basePath + '.prj') || fileMap.get(basePath + '.PRJ');
-            candidates.push({
-                id: 'shp:' + path,
-                name: baseName,
-                type: 'Shapefile' + (prj ? '' : ' (no .prj)'),
-                description: `${(file.size / 1024).toFixed(0)} KB` + (dbf ? ' + .dbf' : '') + (prj ? ' + .prj' : ''),
-                icon: '\u{1F5FA}', // world map emoji
-                files: { shp: file, dbf: dbf || null, prj: prj || null },
-                checked: true,
-                format: 'shapefile',
-            });
-        }
-        return candidates;
-    },
-
-    /**
-     * OGC GeoPackage (.gpkg) — SQLite-based vector/raster container.
-     * Emits one `gpkg-pending` stub per file; the validation pass reads
-     * layers via listGpkgLayers() and fans out one candidate per layer.
-     */
-    geopackage: (fileMap) => {
-        const candidates = [];
-        for (const [path, file] of fileMap) {
-            if (!/\.gpkg$/i.test(path)) continue;
-            candidates.push({
-                id: 'gpkg:' + path,
-                name: file.name,
-                type: 'GeoPackage — scanning\u2026',
-                description: `${(file.size / (1024 * 1024)).toFixed(1)} MB`,
-                icon: '\u{1F4E6}', // package emoji
-                files: { gpkg: file },
-                checked: false,
-                format: 'gpkg-pending',
-            });
-        }
-        return candidates;
-    },
-
-    /**
-     * XLS / XLSX — V2: real scanner. Emits one `xlsx-pending` stub per
-     * file; the validation pass reads the workbook via SheetJS and fans
-     * each sheet out into its own candidate (id: `xlsx:file.xlsx#SheetName`).
-     */
-    xlsx: (fileMap) => {
-        const candidates = [];
-        for (const [path, file] of fileMap) {
-            if (!/\.xlsx?$/i.test(path)) continue;
-            candidates.push({
-                id: 'xlsx:' + path,
-                name: file.name,
-                type: 'XLSX — sniffing…',
-                description: `${(file.size / 1024).toFixed(0)} KB`,
-                icon: '\u{1F4D1}', // 📑
-                files: { xlsx: file },
-                checked: false,
-                format: 'xlsx-pending',
-            });
-        }
-        return candidates;
-    },
-};
 
 export class DataImportPanel {
     /**
@@ -460,76 +249,36 @@ export class DataImportPanel {
     }
 
     _scanFiles(fileMap) {
-        // Run all scanners
+        // Every registered importer scans the files (in importer order)
         this.candidates = [];
-        for (const [scannerName, scanner] of Object.entries(SCANNERS)) {
+        const importers = typeRegistry.importers().sort((a, b) => (a.order ?? 99) - (b.order ?? 99));
+        for (const importer of importers) {
             try {
-                const found = scanner(fileMap);
+                const found = importer.scan(fileMap);
+                for (const c of found) c.importer = importer.id;
                 this.candidates.push(...found);
             } catch (err) {
-                log.warn(`Scanner ${scannerName} failed:`, err);
+                log.warn(`Scanner ${importer.id} failed:`, err);
             }
         }
 
-        // Async: validate S-102 JSON files (check format field)
+        // Async: importers read the files to refine their candidates
         this._validateCandidates().then(() => this._renderCandidates());
 
         log.info(`Scanned ${fileMap.size} files, found ${this.candidates.length} candidates`);
     }
 
     async _validateCandidates() {
-        // Two-phase so xlsx siblings (one per extra sheet) can join the list
-        // without invalidating the primary pass's iterator.
+        // Two-phase so siblings (one per extra sheet / layer) can join the
+        // list without invalidating the primary pass's iterator.
         const appendAfter = [];
+        const ctx = { appendAfter, xlsx: () => this._ensureXLSX() };
         for (const c of this.candidates) {
-            if (c.format === 'csv-pending') {
-                await this._sniffCsvCandidate(c);
-                continue;
-            }
-            if (c.format === 'xlsx-pending') {
-                await this._sniffXlsxCandidate(c, appendAfter);
-                continue;
-            }
-            if (c.format === 'gpkg-pending') {
-                await this._sniffGpkgCandidate(c, appendAfter);
-                continue;
-            }
-            if (!c.files.json) continue;
-            try {
-                const text = await c.files.json.text();
-                const meta = JSON.parse(text);
-                if (!meta.format) {
-                    c.disabled = true;
-                    c.type = 'JSON (unknown)';
-                    continue;
-                }
-
-                c.format = meta.format;
-                c._meta = meta;
-
-                if (meta.format === 's102') {
-                    c.type = 'S-102 Bathymetry';
-                    c.description =
-                        `${meta.grid.nLon}x${meta.grid.nLat}, ` +
-                        `depth [${meta.depth.min.toFixed(1)}, ${meta.depth.max.toFixed(1)}]m, ` +
-                        `${(meta.depth.coverage * 100).toFixed(0)}% coverage`;
-                    c.checked = true;
-                } else if (meta.format === 's111') {
-                    c.type = 'S-111 Surface Current';
-                    c.icon = '\u{1F300}';
-                    c.description =
-                        `${meta.grid.nLon}x${meta.grid.nLat}, ${meta.time.steps} steps, ` +
-                        `max ${meta.speed.max.toFixed(1)} m/s`;
-                } else if (meta.format === 's104') {
-                    c.type = 'S-104 Water Level';
-                    c.description =
-                        `${meta.grid.nLon}x${meta.grid.nLat}, ${meta.time.steps} steps, ` +
-                        `height [${meta.height.min.toFixed(1)}, ${meta.height.max.toFixed(1)}]m`;
-                }
-            } catch {
-                c.checked = false;
-                c.disabled = true;
-            }
+            const importer = typeRegistry.importer(c.importer);
+            if (!importer?.sniff) continue;
+            const before = appendAfter.length;
+            await importer.sniff(c, ctx);
+            for (let i = before; i < appendAfter.length; i++) appendAfter[i].importer = importer.id;
         }
 
         if (appendAfter.length > 0) {
@@ -549,236 +298,6 @@ export class DataImportPanel {
             this._xlsxMod = await import('xlsx');
         }
         return this._xlsxMod;
-    }
-
-    /**
-     * Sniff an XLSX candidate: parse the workbook, fan out one candidate
-     * per sheet. Each sheet runs through detectTrackingColumnsFromHeaders;
-     * recognized sheets become `xlsx-tracking`, others land as bindable
-     * (manual column picker) unless the header row is missing entirely.
-     *
-     * The original `xlsx-pending` candidate is mutated to represent the
-     * first sheet. Additional sheets are pushed to `appendAfter`.
-     * @private
-     */
-    async _sniffGpkgCandidate(c, appendAfter) {
-        try {
-            const layers = await listGpkgLayers(c.files.gpkg);
-            if (layers.length === 0) {
-                c.type = 'GeoPackage (no vector layers)';
-                c.disabled = true;
-                return;
-            }
-            // Replace stub with first layer, add rest to appendAfter
-            const first = layers[0];
-            c.format = 'geopackage';
-            c.type = `GeoPackage \u2014 ${first.geomType}`;
-            c.name = first.name;
-            c.description = `${first.featureCount} features, SRS ${first.srsId}`;
-            c.checked = true;
-            c._gpkgLayerName = first.name;
-            c.id = `gpkg:${c.files.gpkg.name}#${first.name}`;
-
-            for (let i = 1; i < layers.length; i++) {
-                const l = layers[i];
-                appendAfter.push({
-                    id: `gpkg:${c.files.gpkg.name}#${l.name}`,
-                    name: l.name,
-                    type: `GeoPackage \u2014 ${l.geomType}`,
-                    description: `${l.featureCount} features, SRS ${l.srsId}`,
-                    icon: '\u{1F4E6}',
-                    files: { gpkg: c.files.gpkg },
-                    checked: false,
-                    format: 'geopackage',
-                    _gpkgLayerName: l.name,
-                });
-            }
-            log.info(`GeoPackage "${c.files.gpkg.name}": ${layers.length} layers found`);
-        } catch (err) {
-            log.warn(`GeoPackage sniff failed for ${c.name}:`, err.message);
-            c.type = 'GeoPackage (error)';
-            c.disabled = true;
-        }
-    }
-
-    async _sniffXlsxCandidate(c, appendAfter) {
-        try {
-            const file = c.files.xlsx;
-            if (file.size > XLSX_SIZE_WARN_BYTES) {
-                log.warn(
-                    `Large XLSX file (${(file.size / 1024 / 1024).toFixed(1)} MB) — ` +
-                        `parsing into memory; watch for tab OOM on low-memory machines.`
-                );
-            }
-            const XLSX = await this._ensureXLSX();
-            const buf = await file.arrayBuffer();
-            const wb = XLSX.read(buf, { type: 'array', cellDates: true });
-            const sheetNames = wb.SheetNames || [];
-            if (sheetNames.length === 0) {
-                c.format = 'xlsx-other';
-                c.type = 'XLSX (empty workbook)';
-                c.disabled = true;
-                c.checked = false;
-                c.description = 'No sheets found in workbook';
-                return;
-            }
-            for (let i = 0; i < sheetNames.length; i++) {
-                const sheetName = sheetNames[i];
-                const sheet = wb.Sheets[sheetName];
-                const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '', blankrows: false });
-                // Target candidate: mutate the first one in-place, create
-                // siblings for sheets 2..N.
-                const target =
-                    i === 0
-                        ? c
-                        : {
-                              id: `${c.id}#${sheetName}`,
-                              name: `${c.name} (${sheetName})`,
-                              files: { xlsx: file },
-                              icon: '\u{1F4D1}',
-                              checked: false,
-                          };
-                target._sheetName = sheetName;
-                target._sheetRows = rows; // cached for import — avoids re-parse
-                this._applyXlsxSheetDetection(target, rows, sheetName);
-                if (i > 0) appendAfter.push(target);
-            }
-        } catch (err) {
-            log.warn(`XLSX sniff failed for ${c.name}:`, err);
-            c.format = 'xlsx-other';
-            c.type = 'XLSX (unreadable)';
-            c.disabled = true;
-            c.checked = false;
-            c.description = err.message ? `Parse error: ${err.message}` : 'Could not read workbook';
-        }
-    }
-
-    /**
-     * Populate detection fields on a per-sheet candidate. Shared by
-     * _sniffXlsxCandidate for both sheet 0 (in-place) and sibling sheets.
-     * @private
-     */
-    _applyXlsxSheetDetection(target, rows, sheetName) {
-        if (!rows || rows.length === 0) {
-            target.format = 'xlsx-other';
-            target.type = `XLSX — ${sheetName} (empty)`;
-            target.disabled = true;
-            target.checked = false;
-            target.description = 'Sheet has no rows';
-            return;
-        }
-        const rawHeaders = rows[0].map((h) => String(h ?? '').trim());
-        const headers = rawHeaders.filter((h) => h.length > 0);
-        if (headers.length < 2) {
-            target.format = 'xlsx-bindable';
-            target.needsBinding = true;
-            target.type = `XLSX — ${sheetName}`;
-            target.disabled = false;
-            target.checked = false;
-            target.headerPreview = headers;
-            target._previewRows = rows.slice(1, 1 + PREVIEW_ROWS);
-            target.description = 'No header row detected — click "Bind columns…" to pick manually';
-            target._detection = { kind: 'unknown', reason: 'No header row', qualityFlagColumns: [] };
-            return;
-        }
-
-        const detection = detectTrackingColumnsFromHeaders(headers);
-        target._detection = detection;
-        target.headerPreview = headers;
-        target._previewRows = rows.slice(1, 1 + PREVIEW_ROWS);
-        target.qualityFlagColumns = detection.qualityFlagColumns || [];
-
-        const dataRowCount = rows.length - 1;
-        if (detection.kind === 'tracking') {
-            target.format = 'xlsx-tracking';
-            target.type = 'XLSX — Tracking';
-            target.icon = '\u{1F426}'; // 🐦
-            target.columnMap = detection.columnMap;
-            target.qualityFilterEnabled = target.qualityFlagColumns.length > 0;
-            target.checked = true;
-            target.disabled = false;
-            const qfBit = target.qualityFlagColumns.length
-                ? `, QF: ${target.qualityFlagColumns.slice(0, 3).join('/')}`
-                : '';
-            target.description = `${sheetName}: ${dataRowCount} rows, ${headers.length} columns${qfBit}`;
-        } else {
-            target.format = 'xlsx-bindable';
-            target.needsBinding = true;
-            target.type = `XLSX — ${sheetName} (bind columns)`;
-            target.disabled = false;
-            target.checked = false;
-            target.description = detection.reason
-                ? `${detection.reason} — click "Bind columns…" to pick manually`
-                : 'Schema unrecognized — click "Bind columns…" to pick manually';
-        }
-    }
-
-    /**
-     * Sniff a CSV candidate: read the head, run column detection, fill in
-     * type / description / columnMap / preview. Tracking-eligible CSVs
-     * become enabled candidates with format='csv-tracking'; unrecognized
-     * schemas land disabled with a V2 manual-binding note.
-     * @private
-     */
-    async _sniffCsvCandidate(c) {
-        try {
-            const file = c.files.csv;
-            const head = await file.slice(0, CSV_SNIFF_BYTES).text();
-            const detection = detectTrackingColumns(head);
-
-            c._detection = detection;
-            c.headerPreview = detection.headers || [];
-            c.qualityFlagColumns = detection.qualityFlagColumns || [];
-
-            // Grab a preview slice — first 5 data rows after header — for
-            // the binding dialog's preview table. Keeps parsing trivial
-            // (reuse the same delimiter + splitter the loader uses).
-            c._previewRows = this._extractCsvPreview(head, detection);
-
-            if (detection.kind === 'tracking') {
-                c.format = 'csv-tracking';
-                c.type = 'CSV — Tracking';
-                c.icon = '\u{1F426}'; // 🐦
-                c.columnMap = detection.columnMap;
-                c.checked = true;
-                c.qualityFilterEnabled = c.qualityFlagColumns.length > 0;
-                const sizeKB = (file.size / 1024).toFixed(0);
-                const cols = detection.headers.length;
-                const qfBit = c.qualityFlagColumns.length ? `, QF: ${c.qualityFlagColumns.slice(0, 3).join('/')}` : '';
-                c.description = `${sizeKB} KB, ${cols} columns, delimiter "${detection.delimiter}"${qfBit}`;
-            } else {
-                c.format = 'csv-bindable';
-                c.needsBinding = true;
-                c.type = 'CSV — bind columns';
-                c.disabled = false;
-                c.checked = false;
-                c.description = detection.reason
-                    ? `${detection.reason} — click "Bind columns…" to pick manually`
-                    : 'Schema unrecognized — click "Bind columns…" to pick manually';
-            }
-        } catch (err) {
-            log.warn(`CSV sniff failed for ${c.name}:`, err);
-            c.format = 'csv-other';
-            c.type = 'CSV (unreadable)';
-            c.disabled = true;
-            c.checked = false;
-            c.description = 'Could not read CSV header';
-        }
-    }
-
-    /**
-     * Pull the first 5 non-header rows out of the CSV head for the binding
-     * dialog's preview table. Uses the same delimiter the detector picked,
-     * and the same simple `split` scheme as TrackingDataLoader — good
-     * enough for preview, not a full RFC 4180 parser.
-     * @private
-     */
-    _extractCsvPreview(csvHead, detection) {
-        if (!detection || !detection.delimiter) return [];
-        const lines = csvHead.split(/\r?\n/).filter((l) => l.trim().length > 0);
-        return lines
-            .slice(1, 1 + PREVIEW_ROWS)
-            .map((ln) => ln.split(detection.delimiter).map((v) => v.replace(/^"|"$/g, '').trim()));
     }
 
     _renderCandidates() {
@@ -977,23 +496,6 @@ export class DataImportPanel {
     }
 
     /**
-     * Read an XLSX sheet on demand. Fallback for the rare case where the
-     * sniff pass didn't cache _sheetRows (e.g. a bound candidate that was
-     * manually promoted from a format we didn't pre-read). Uses the same
-     * SheetJS options as the sniff path.
-     * @private
-     */
-    async _readXlsxSheet(c) {
-        const file = c.files.xlsx;
-        const XLSX = await this._ensureXLSX();
-        const buf = await file.arrayBuffer();
-        const wb = XLSX.read(buf, { type: 'array', cellDates: true });
-        const sheetName = c._sheetName || wb.SheetNames[0];
-        const sheet = wb.Sheets[sheetName];
-        return XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '', blankrows: false });
-    }
-
-    /**
      * Open the Column Binding dialog for a candidate whose schema the
      * detector couldn't auto-recognize. Resolves to `true` if the user
      * confirmed (candidate is promoted to a tracking-ready state) or
@@ -1065,69 +567,12 @@ export class DataImportPanel {
 
         const results = [];
         const errors = [];
+        // Each importer loads its candidates; null = not importable as it stands.
+        const ctx = { xlsx: () => this._ensureXLSX() };
         for (const c of selected) {
             try {
-                if (c.format === 's102') {
-                    const result = await loadS102({ jsonFile: c.files.json, binFile: c.files.bin });
-                    results.push({ candidate: c, ...result });
-                } else if (c.format === 's104') {
-                    const result = await loadS104({ jsonFile: c.files.json, binFile: c.files.bin });
-                    results.push({ candidate: c, ...result });
-                } else if (c.format === 's111') {
-                    const result = await loadS111({ jsonFile: c.files.json, binFile: c.files.bin });
-                    results.push({ candidate: c, ...result });
-                } else if (c.format === 'csv-tracking') {
-                    // CSV-tracking is loaded by the host app (needs APP.trackingRenderer +
-                    // projectManager). Pass the file + detected column map through to
-                    // onImport, which routes it to TrackingDataLoader.loadFromFile().
-                    const columnMap = { ...DEFAULT_TRACKING_COLUMN_MAP, ...c.columnMap };
-                    results.push({
-                        candidate: c,
-                        format: 'csv-tracking',
-                        file: c.files.csv,
-                        columnMap,
-                        qualityFlagColumns: c.qualityFlagColumns || [],
-                        qualityFilterEnabled: !!c.qualityFilterEnabled,
-                    });
-                } else if (c.format === 'shapefile') {
-                    results.push({
-                        candidate: c,
-                        format: 'shapefile',
-                        name: c.name,
-                        files: c.files,
-                    });
-                } else if (c.format === 'geopackage') {
-                    results.push({
-                        candidate: c,
-                        format: 'geopackage',
-                        name: c._gpkgLayerName || c.name,
-                        file: c.files.gpkg,
-                        layerName: c._gpkgLayerName || c.name,
-                    });
-                } else if (c.format === 'xlsx-tracking') {
-                    // XLSX-tracking: read the sheet's rows via SheetJS (cached on
-                    // c._sheetRows from the sniff pass so we don't re-parse), then
-                    // hand rows+headers to the host. Host will call
-                    // TrackingRenderer.loadFromRows(rows, headers, columnMap, options).
-                    const rowsRaw = c._sheetRows || (await this._readXlsxSheet(c));
-                    if (!rowsRaw || rowsRaw.length < 2) {
-                        throw new Error(`Sheet "${c._sheetName}" has no data rows`);
-                    }
-                    const headers = rowsRaw[0].map((h) => String(h ?? '').trim());
-                    const dataRows = rowsRaw.slice(1);
-                    const columnMap = { ...DEFAULT_TRACKING_COLUMN_MAP, ...c.columnMap };
-                    results.push({
-                        candidate: c,
-                        format: 'xlsx-tracking',
-                        rows: dataRows,
-                        headers,
-                        columnMap,
-                        sheetName: c._sheetName,
-                        file: c.files.xlsx,
-                        qualityFlagColumns: c.qualityFlagColumns || [],
-                        qualityFilterEnabled: !!c.qualityFilterEnabled,
-                    });
-                } else {
+                const result = await typeRegistry.importer(c.importer)?.load?.(c, ctx);
+                if (!result) {
                     // Never skip a ticked candidate silently.
                     throw new Error(
                         c.needsBinding
@@ -1135,6 +580,7 @@ export class DataImportPanel {
                             : `no importer for format "${c.format}" yet`
                     );
                 }
+                results.push(result);
                 log.info(`Imported: ${c.name}`);
             } catch (err) {
                 log.error(`Failed to import ${c.name}:`, err);

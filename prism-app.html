@@ -315,7 +315,7 @@
             "./src/data/loaders/TrackingDataLoader.js":     "./src/data/loaders/TrackingDataLoader.js?v=6",
             "./src/data/import/csvColumnDetect.js":         "./src/data/import/csvColumnDetect.js?v=2",
             "./src/ui/components/ColumnBindingDialog.js":    "./src/ui/components/ColumnBindingDialog.js?v=1",
-            "./src/ui/panels/DataImportPanel.js":            "./src/ui/panels/DataImportPanel.js?v=7",
+            "./src/ui/panels/DataImportPanel.js":            "./src/ui/panels/DataImportPanel.js?v=8",
             "./src/ui/DockManager.js":                       "./src/ui/DockManager.js?v=9",
             "./src/ui/mixins/DockablePanelMixin.js":        "./src/ui/mixins/DockablePanelMixin.js?v=11",
             "./src/ui/panels/TimelinePanel.js":             "./src/ui/panels/TimelinePanel.js?v=7",
@@ -410,15 +410,15 @@
             "./src/ui/components/MenuBar.js":                  "./src/ui/components/MenuBar.js?v=5",
             "./src/ui/examples/RecipeRunner.js":               "./src/ui/examples/RecipeRunner.js?v=5",
             "./src/project/RecipeSerializer.js":            "./src/project/RecipeSerializer.js?v=1",
-            "./src/types/TypeRegistry.js":                  "./src/types/TypeRegistry.js?v=1",
-            "./src/types/coreTypes.js":                     "./src/types/coreTypes.js?v=1",
+            "./src/types/TypeRegistry.js":                  "./src/types/TypeRegistry.js?v=2",
+            "./src/types/coreTypes.js":                     "./src/types/coreTypes.js?v=2",
             "./src/types/common.js":                        "./src/types/common.js?v=2",
             "./src/types/volume.js":                        "./src/types/volume.js?v=6",
             "./src/types/dem.js":                           "./src/types/dem.js?v=6",
-            "./src/types/tracks.js":                        "./src/types/tracks.js?v=6",
+            "./src/types/tracks.js":                        "./src/types/tracks.js?v=7",
             "./src/types/coastlines.js":                    "./src/types/coastlines.js?v=5",
             "./src/types/vector-field.js":                  "./src/types/vector-field.js?v=6",
-            "./src/types/vector-features.js":               "./src/types/vector-features.js?v=5",
+            "./src/types/vector-features.js":               "./src/types/vector-features.js?v=6",
             "./src/types/2d-field.js":                      "./src/types/2d-field.js?v=3",
             "./src/types/wms.js":                           "./src/types/wms.js?v=5",
             "./src/types/sos.js":                           "./src/types/sos.js?v=4",
@@ -426,6 +426,7 @@
             "./src/types/wcs.js":                           "./src/types/wcs.js?v=4",
             "./src/types/s102.js":                          "./src/types/s102.js?v=5",
             "./src/types/s104.js":                          "./src/types/s104.js?v=5",
+            "./src/modules/iho/index.js":                   "./src/modules/iho/index.js?v=1",
             "./src/modules/tropical-signals/index.js":      "./src/modules/tropical-signals/index.js?v=6"
         }
     }
@@ -498,6 +499,7 @@
         import { Dataset, DataSpec, DatasetEvents } from './src/project/Dataset.js';
 
         // Dataset type modules
+        import './src/modules/iho/index.js';
         import './src/modules/tropical-signals/index.js';
 
         // PRISM Data
