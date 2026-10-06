@@ -7,7 +7,6 @@
  * @license MIT
  */
 
-import * as THREE from 'three';
 import { createLogger } from '../utils/Logger.js';
 import { STACK_OFFSET_M, LEGACY_PLANAR_Y } from '../utils/CoordinateTransforms.js';
 
@@ -80,9 +79,6 @@ export class LayerSync {
         if (APP.coastlineTileRenderer) {
             APP.coastlineTileRenderer.setViewport(lonMin, lonMax, latMin, latMax);
             APP.coastlineTileRenderer.setMeshScale(scaleX, scaleZ);
-        }
-        if (APP.geoTectonicRenderer) {
-            APP.geoTectonicRenderer.setViewport(lonMin, lonMax, latMin, latMax, new THREE.Vector3(scaleX, 1, scaleZ));
         }
     }
 

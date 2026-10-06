@@ -28,7 +28,8 @@ test('non-seismicity point layers compile with viewport clipping', async ({ pris
                 },
             ],
         });
-        const layer = APP.geoTectonicRenderer.layers.get(name);
+        const ds = [...projectManager.datasets.values()].find((d) => d.name === name);
+        const layer = APP.layers.get(ds.id).renderer.layers.get(name);
         APP.renderer.render(APP.scene, APP.camera);
         return {
             seismicity: !!layer?.style?.seismicity,

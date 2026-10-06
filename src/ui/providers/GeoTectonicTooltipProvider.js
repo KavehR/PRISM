@@ -11,29 +11,40 @@
  */
 
 import { eventBus } from '../../utils/EventBus.js';
+import { vectorFeatureLayers } from '../../layers/VectorFeaturesLayer.js';
 import * as THREE from 'three';
 
 const SKIP_FIELDS = new Set(['Id', 'FID_1', 'Rowid_', 'Rowid_1', 'Rowid_12', 'Shape_Leng', 'SHAPE_len', 'Shape_Leng']);
 const _v3 = new THREE.Vector3();
 
 /**
- * Create a geo-tectonic tooltip provider.
+ * The GeoTectonicRenderers of the vector-features layers shown now.
+ * @returns {Object[]}
+ */
+function shownRenderers(app) {
+    return vectorFeatureLayers(app)
+        .map((l) => l.renderer)
+        .filter((r) => r?.layers.size > 0 && (r._projection === 'planar' ? r.groupPlanar : r.groupSpherical).visible);
+}
+
+/**
+ * Create a geo-tectonic tooltip provider over every vector-features layer.
  * @param {Object} app - APP global
- * @param {import('../../rendering/renderers/GeoTectonicRenderer.js').GeoTectonicRenderer} renderer
  * @returns {Object} Provider conforming to TooltipDispatcher contract
  */
-export function createGeoTectonicTooltipProvider(app, renderer) {
+export function createGeoTectonicTooltipProvider(app) {
     let lastHit = null;
     const PICK_PAD = 3; // extra CSS pixels around the rendered dot
     const PICK_MIN = 6; // minimum pick radius in CSS pixels
     const LINE_SCREEN_MAX = 20; // max CSS-pixel distance for line hits
+    const owner = new Map(); // raycast target → its renderer
 
     return {
         id: 'geotectonic',
         priority: 16, // after SOS (15), so station hits win
 
         isActive() {
-            return renderer.layers.size > 0;
+            return shownRenderers(app).length > 0;
         },
 
         /**
@@ -42,7 +53,6 @@ export function createGeoTectonicTooltipProvider(app, renderer) {
          * within a per-point pick radius derived from rendered dot size.
          */
         onScreenPick(event, camera, rect) {
-            const pfx = renderer._projection === 'planar' ? 'mesh' : 'sphere';
             let bestDist = Infinity;
             let bestLayer = null;
             let bestFeatureIdx = -1;
@@ -57,9 +67,13 @@ export function createGeoTectonicTooltipProvider(app, renderer) {
             // Ensure camera matrices are current (may have moved since last render)
             camera.updateMatrixWorld();
 
-            for (const layer of renderer.layers.values()) {
+            // Every shown layer's points
+            const shown = shownRenderers(app).flatMap((renderer) =>
+                [...renderer.layers.values()].map((layer) => ({ renderer, layer }))
+            );
+            for (const { renderer, layer } of shown) {
                 if (!layer.visible) continue;
-                const mesh = layer[pfx + 'Points'];
+                const mesh = layer[(renderer._projection === 'planar' ? 'mesh' : 'sphere') + 'Points'];
                 if (!mesh || !mesh.visible) continue;
                 const pos = mesh.geometry.attributes.position;
                 if (!pos) continue;
@@ -113,14 +127,26 @@ export function createGeoTectonicTooltipProvider(app, renderer) {
         },
 
         getTargets(raycaster, camDist) {
-            const s = renderer.groupPlanar.scale;
+            owner.clear();
+            const renderers = shownRenderers(app);
+            if (renderers.length === 0) return [];
+            // Every layer shares the view, so one group scale sets the threshold.
+            const s = renderers[0].groupPlanar.scale;
             const avgSc = Math.max(1e-6, (s.x + s.z) / 2);
             raycaster.params.Line.threshold = (0.008 * camDist) / avgSc;
-            return renderer.getRaycastTargets().map((t) => t.mesh);
+            const targets = [];
+            for (const renderer of renderers) {
+                for (const { mesh } of renderer.getRaycastTargets()) {
+                    owner.set(mesh, renderer);
+                    targets.push(mesh);
+                }
+            }
+            return targets;
         },
 
         onHit(hit, event) {
-            if (!renderer.isPointInViewport(hit.point)) return null;
+            const renderer = owner.get(hit.object);
+            if (!renderer || !renderer.isPointInViewport(hit.point)) return null;
             // Screen-space distance guard: geometry lives in lon/lat local
             // space where the group transform makes the 3D threshold
             // (degrees) much coarser than screen pixels. Project the
@@ -129,8 +155,8 @@ export function createGeoTectonicTooltipProvider(app, renderer) {
             const cam = app.camera;
             const rect = app.renderer.domElement.getBoundingClientRect();
             _v3.copy(hit.point).project(cam);
-            const sx = (1 + _v3.x) * rect.width / 2;
-            const sy = (1 - _v3.y) * rect.height / 2;
+            const sx = ((1 + _v3.x) * rect.width) / 2;
+            const sy = ((1 - _v3.y) * rect.height) / 2;
             const mouseX = event.clientX - rect.left;
             const mouseY = event.clientY - rect.top;
             if ((sx - mouseX) ** 2 + (sy - mouseY) ** 2 > LINE_SCREEN_MAX ** 2) return null;

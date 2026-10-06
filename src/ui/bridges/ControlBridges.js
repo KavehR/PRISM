@@ -552,16 +552,11 @@ export function mergeGroupSchemas(childDatasets) {
     return Array.from(seen.values());
 }
 
+/** Create a bridge for vector-features datasets: the colour reaches the dataset's layer. */
 export function createGeoTectonicBridge(app, datasetId) {
     return {
         applyValue(controlId, value) {
-            if (controlId === 'layer_color') {
-                const layerName = app._geoTectonicLayerMap?.[datasetId];
-                if (layerName && app.geoTectonicRenderer) {
-                    const hex = typeof value === 'string' ? parseInt(value.replace('#', ''), 16) : value;
-                    app.geoTectonicRenderer.setLayerColor(layerName, hex);
-                }
-            }
+            if (controlId === 'layer_color') app.layers?.get(datasetId)?.setColor?.(value);
         },
     };
 }

@@ -9,6 +9,7 @@ import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
 import { BOX, OGC_DATASETS, routeOgc } from '../helpers/ogc-fixtures.mjs';
 import { TRACK_DATASETS, routeTracks } from '../helpers/track-fixtures.mjs';
+import { VECTOR_DATASETS } from '../helpers/vector-fixtures.mjs';
 
 const HARNESS_URL = `${APP_BASE}/tests/unit/__layer-contract-harness.html`;
 const IMPORTS = {
@@ -19,7 +20,7 @@ const IMPORTS = {
 };
 
 /** Types that create layers → two sample datasets (a, b) and a view box holding both. */
-const FIXTURES = { ...OGC_DATASETS, ...TRACK_DATASETS };
+const FIXTURES = { ...OGC_DATASETS, ...TRACK_DATASETS, ...VECTOR_DATASETS };
 
 test.beforeEach(async ({ page }) => {
     await page.route(HARNESS_URL, (route) =>

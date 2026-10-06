@@ -73,69 +73,43 @@ export class AutoLoaders {
     async loadGeoTectonic() {
         const APP = this.APP;
         const BASE = 'data/Mascle/Sauvegarde SIG 20octobre2011/Bd_Geologique_2010/';
-        const geoTectonicRenderer = APP.geoTectonicRenderer;
         const viewportManager = APP.viewportManager;
         const projectManager = APP.projectManager;
         log.info('Auto-loading Mascle geo-tectonic layers...');
         APP.loading.show('Loading Mascle Geo-Tectonic Map...');
 
-        geoTectonicRenderer.addToScene(APP.scene);
-        geoTectonicRenderer.setProjection(APP.currentProjection || 'planar');
-
-        if (viewportManager) {
-            const { scaleX, scaleZ, lonRange, latRange } = viewportManager.getSubRectDims();
-            const center = viewportManager.getStableGeoCenter();
-            geoTectonicRenderer.setViewport(
-                center.lon - lonRange / 2,
-                center.lon + lonRange / 2,
-                center.lat - latRange / 2,
-                center.lat + latRange / 2,
-                new THREE.Vector3(scaleX, 1, scaleZ)
-            );
-        }
-
-        APP._geoTectonicLayerMap = {};
         let loaded = 0;
         const allLayerNames = Object.values(MASCLE_LAYERS).flat();
         const total = allLayerNames.length;
 
+        // One dataset and layer per shapefile; each is listed once drawn.
         for (const [category, names] of Object.entries(MASCLE_LAYERS)) {
             for (const name of names) {
-                try {
-                    APP.loading.update(`Geo-tectonic: ${name} (${loaded + 1}/${total})`);
-                    const layer = await geoTectonicRenderer.loadLayer(name, {
-                        shp: BASE + name + '.shp',
-                        dbf: BASE + name + '.dbf',
-                        prj: BASE + name + '.prj',
-                    });
-
-                    const dsId = 'mascle-' + name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
-                    const dsMeta = {
+                APP.loading.update(`Geo-tectonic: ${name} (${loaded + 1}/${total})`);
+                const ds = new Dataset({
+                    id: 'mascle-' + name.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+                    name,
+                    dataSpec: DataSpec.GEO_TECTONIC,
+                    dataSource: { type: 'local', path: BASE + name + '.shp' },
+                    dataMetadata: {
                         group: 'CIESM Geosciences',
                         subgroup: category,
-                        description: `${layer.data.features.length} features — ${layer.data.geomType}`,
-                        bounds: layer.data.bbox,
-                        layerColor: '#' + (layer.style.color || 0x888888).toString(16).padStart(6, '0'),
-                    };
-                    if (layer.style.seismicity) dsMeta.colorQuantified = true;
-                    const ds = new Dataset({
-                        id: dsId,
-                        name: layer.style.label || name,
-                        dataSpec: DataSpec.GEO_TECTONIC,
-                        dataSource: { type: 'local', path: BASE + name + '.shp' },
-                        dataMetadata: dsMeta,
-                    });
-                    projectManager.addDataset(ds);
-                    APP._geoTectonicLayerMap[dsId] = name;
-                    loaded++;
-                } catch (e) {
-                    log.warn(`Geo-tectonic layer "${name}" failed:`, e.message);
+                        geoTectonicLayer: name,
+                        // Earthquake catalogues: magnitude colours, revealed over time
+                        colorQuantified: category === 'Seismicity',
+                    },
+                });
+                if (!(await APP.layers.create(ds).ready)) {
+                    APP.layers.remove(ds.id);
+                    log.warn(`Geo-tectonic layer "${name}" failed to load`);
+                    continue;
                 }
+                projectManager.addDataset(ds);
+                loaded++;
             }
         }
 
         log.info(`Geo-tectonic: loaded ${loaded}/${total} layers in ${Object.keys(MASCLE_LAYERS).length} categories`);
-        geoTectonicRenderer.drapeOnDEM();
 
         APP.navigationHelpers?.navigateToGeoBounds(-6, 42, 28, 47);
         setTimeout(() => {

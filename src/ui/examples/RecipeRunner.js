@@ -48,6 +48,7 @@
  */
 
 import * as THREE from 'three';
+import { Dataset, DataSpec } from '../../project/Dataset.js';
 import { createLogger } from '../../utils/Logger.js';
 
 const log = createLogger('RecipeRunner');
@@ -569,39 +570,25 @@ async function fileGeojson(APP, step) {
             return;
         }
 
-        // Find the pre-deserialized dataset from the manifest
+        // The pre-deserialized dataset from the manifest, or a new one
         const pm = APP.projectManager;
-        const ds = pm?.getAllDatasets().find((d) => d.id === datasetId || d.name === name);
-
-        // Feed to GeoTectonicRenderer
-        const gtr = APP.geoTectonicRenderer;
-        if (gtr) {
-            if (!gtr.groupPlanar.parent) {
-                gtr.addToScene(APP.scene);
-                gtr.setProjection(APP.currentProjection || 'planar');
-            }
-            if (APP.viewportManager && !gtr._viewport) {
-                const { scaleX, scaleZ, lonRange, latRange } = APP.viewportManager.getSubRectDims();
-                const center = APP.viewportManager.getStableGeoCenter();
-                gtr.setViewport(
-                    center.lon - lonRange / 2,
-                    center.lon + lonRange / 2,
-                    center.lat - latRange / 2,
-                    center.lat + latRange / 2,
-                    new THREE.Vector3(scaleX, 1, scaleZ)
-                );
-            }
-            const layerName =
-                step.layerName || ds?.dataMetadata?.geoTectonicLayer || name || `GeoJSON (${features.length})`;
-            await gtr.loadLayerFromData(layerName, { geomType: 'Point', features });
-            APP._geoTectonicLayerMap = APP._geoTectonicLayerMap || {};
-            if (ds) {
-                APP._geoTectonicLayerMap[ds.id] = layerName;
-                ds._geoJsonFeatures = features;
-            }
-            // Wire up the timeline dot-reveal + volume ripple adapter
-            APP._ensureGeoTectonicTimelineAdapter?.();
+        const layerName = step.layerName || name || `GeoJSON (${features.length})`;
+        const ds =
+            pm?.getAllDatasets().find((d) => d.id === datasetId || d.name === name) ||
+            new Dataset({
+                id: datasetId,
+                name: name || layerName,
+                dataSpec: step.dataSpec || DataSpec.GEO_TECTONIC,
+                dataSource: { type: 'file', format: 'geojson', path: filename || '' },
+            });
+        ds.dataMetadata.geoTectonicLayer ||= layerName;
+        // Its layer draws the features
+        ds._geoJsonFeatures = features;
+        if (!(await APP.layers.create(ds).ready)) {
+            log.warn(`file.geojson: "${name}" did not load`);
+            return;
         }
+        if (!pm.getDataset(ds.id)) pm.addDataset(ds);
         log.info(`file.geojson loaded: ${name} (${features.length} features)`);
     } catch (err) {
         log.warn(`file.geojson failed for "${name}":`, err.message || err);

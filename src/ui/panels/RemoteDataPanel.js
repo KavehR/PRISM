@@ -5616,8 +5616,7 @@ export class RemoteDataPanel {
                 reconfDs.dataSource = { type: 'remote' };
                 reconfDs.dataMetadata.description = `${features.length} features from ${serverUrl}`;
                 reconfDs.dataMetadata.remoteQuery = remoteQuery;
-                reconfDs._restFeatures = features;
-                reconfDs._restGeomType = 'Point';
+                reconfDs._geoJsonFeatures = features;
                 reconfDs._isReconfigure = true;
 
                 eventBus.emit(RemoteDataEvents.DATASET_IMPORTED, { dataset: reconfDs, schema: null });
@@ -5636,9 +5635,8 @@ export class RemoteDataPanel {
                     },
                 });
 
-                // Attach features for the DATASET_IMPORTED handler
-                dataset._restFeatures = features;
-                dataset._restGeomType = 'Point';
+                // The dataset's layer draws these; Convert-to-Static exports them.
+                dataset._geoJsonFeatures = features;
 
                 eventBus.emit(RemoteDataEvents.DATASET_IMPORTED, { dataset, schema: null });
                 if (this.onImport) this.onImport(dataset, null);

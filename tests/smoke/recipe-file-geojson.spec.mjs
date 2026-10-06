@@ -24,7 +24,8 @@ test('file.geojson step loads its layer after New Project', async ({ prismPage: 
             _assetData: new TextEncoder().encode(JSON.stringify(fc)),
         };
         await runExample(APP, { recipes: [step] });
-        return APP.geoTectonicRenderer.layers.get('F08 quakes')?.data?.features?.length ?? 0;
+        const ds = [...projectManager.datasets.values()].find((d) => d.name === 'F08 quakes');
+        return APP.layers.get(ds?.id)?.renderer?.layers.get('F08 quakes')?.data?.features?.length ?? 0;
     });
     expect(r).toBe(2);
 });

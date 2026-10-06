@@ -1,6 +1,7 @@
 import { typeRegistry } from './TypeRegistry.js';
 import { PLANAR_SPHERICAL } from './common.js';
 import { createGeoTectonicBridge } from '../ui/bridges/ControlBridges.js';
+import { createVectorFeaturesLayer, vectorFeaturesLayerOf } from '../layers/VectorFeaturesLayer.js';
 import { createLogger } from '../utils/Logger.js';
 
 const log = createLogger('VectorImport');
@@ -15,6 +16,7 @@ typeRegistry.register({
     supportsTimeline: (ds) => !!ds.dataMetadata?.colorQuantified,
     controls: vectorFeaturesControls,
     bridge: createGeoTectonicBridge,
+    createLayer: createVectorFeaturesLayer,
     // Colour-quantified layers show the seismicity ramp.
     loadGradient(app, ds) {
         if (!ds.dataMetadata?.colorQuantified) return false;
@@ -45,9 +47,9 @@ function vectorFeaturesControls(ds) {
     ];
 }
 
-/** Raw Data table: every feature of every loaded layer (lines/polygons at their centroid). */
-function vectorFeaturesRawData(APP) {
-    const gtr = APP.geoTectonicRenderer;
+/** Raw Data table: every feature of the dataset (lines/polygons at their centroid). */
+function vectorFeaturesRawData(APP, ds) {
+    const gtr = vectorFeaturesLayerOf(APP, ds?.id)?.renderer;
     if (!gtr?.layers?.size) return null;
 
     // Collect all property keys across all features
@@ -150,8 +152,33 @@ typeRegistry.registerImporter({
         }
         return candidates;
     },
-    load: (c) => ({ candidate: c, format: 'shapefile', name: c.name, files: c.files }),
+    // The dataset holds the files (its layer parses them; saving embeds them).
+    async load(c) {
+        const { shp, dbf, prj } = c.files;
+        const localData = {
+            shp: await shp.arrayBuffer(),
+            dbf: dbf ? await dbf.arrayBuffer() : null,
+            prj: prj ? await prj.text() : null,
+        };
+        const source = { type: 'file', format: 'shapefile', path: shp.name };
+        return {
+            candidate: c,
+            format: 'shapefile',
+            dataset: importedFeatures(c.name, source, localData, 'Imported Shapefiles'),
+        };
+    },
 });
+
+/** Dataset options of an imported vector layer; the dataset holds its data (`localData`). */
+function importedFeatures(name, dataSource, localData, group) {
+    return {
+        name,
+        dataSpec: 'vector-features',
+        dataSource,
+        dataMetadata: { group, geoTectonicLayer: name },
+        localData,
+    };
+}
 
 /**
  * OGC GeoPackage (.gpkg) — SQLite-based vector/raster container.
@@ -218,9 +245,17 @@ typeRegistry.registerImporter({
             c.disabled = true;
         }
     },
-    load(c) {
+    // The dataset holds the layer's features (parsed here; saving embeds them).
+    async load(c) {
         if (c.format !== 'geopackage') return null;
         const layerName = c._gpkgLayerName || c.name;
-        return { candidate: c, format: 'geopackage', name: layerName, file: c.files.gpkg, layerName };
+        const { loadGpkgLayer } = await import('../data/loaders/GeoPackageLoader.js');
+        const data = await loadGpkgLayer(c.files.gpkg, layerName);
+        const source = { type: 'file', format: 'geopackage', file: c.files.gpkg.name, layer: layerName };
+        return {
+            candidate: c,
+            format: 'geopackage',
+            dataset: importedFeatures(layerName, source, data, 'Imported GeoPackages'),
+        };
     },
 });

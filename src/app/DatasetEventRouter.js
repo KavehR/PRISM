@@ -387,7 +387,7 @@ export class DatasetEventRouter {
 
         // GeoTectonic seismicity (earthquake progressive reveal)
         if (dataset.dataSpec === DataSpec.GEO_TECTONIC && dataset.dataMetadata?.colorQuantified) {
-            const tr = APP._geoTectonicTimeRange;
+            const tr = dataset.dataMetadata.timeRange;
             if (tr) APP.timelinePanel.setTimeRange(tr);
             APP.timelinePanel.setTitle(`Timeline: ${dataset.name}`);
             APP.timelinePanel.show();
@@ -709,14 +709,6 @@ export class DatasetEventRouter {
         // Dataset layers
         if (APP.layers?.setVisible(datasetId, visible)) {
             log.info(`Layer visibility changed (${datasetId}):`, visible);
-        }
-
-        // GEO_TECTONIC layers
-        if (volDs?.dataSpec === DataSpec.GEO_TECTONIC && APP.geoTectonicRenderer) {
-            const layerName = APP._geoTectonicLayerMap?.[datasetId];
-            if (layerName) {
-                APP.geoTectonicRenderer.setLayerVisible(layerName, visible);
-            }
         }
 
         // S-111 Surface Currents
