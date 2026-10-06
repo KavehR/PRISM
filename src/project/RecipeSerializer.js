@@ -11,10 +11,14 @@
  *
  * After all data steps, visibility overrides are emitted for any
  * dataset whose visibility differs from its creation default.
+ *
+ * Datasets whose type saves itself are not recipe steps: they travel as
+ * entries (DatasetEntries.js).
  */
 
 import { DataSpec } from './Dataset.js';
 import { typeRegistry } from '../types/TypeRegistry.js';
+import { savesItself } from './DatasetEntries.js';
 
 /**
  * Resolve which bundleLoader key created a dataset, or null if it
@@ -130,7 +134,7 @@ export function classifyOrigin(dataset) {
  * @returns {{ recipes: Array, assetEntries: Array<{key:string, data:Uint8Array}> }}
  */
 export function serializeRecipes(projectManager, options = {}) {
-    const datasets = projectManager.getAllDatasets();
+    const datasets = projectManager.getAllDatasets().filter((ds) => !savesItself(ds));
     const recipes = [];
     const assetEntries = [];
     const emittedBundles = new Set();

@@ -280,6 +280,7 @@ export class WCSCoverageRenderer {
         this.coverageId = options.coverageId || '';
         this.bbox = options.bbox || { west: -180, east: 180, south: -90, north: 90 };
         this.opacity = Number.isFinite(options.opacity) ? options.opacity : DEFAULT_OPACITY;
+        this.exaggeration = 1; // relief multiplier, kept for meshes built later
         this.yPosition = Number.isFinite(options.yPosition) ? options.yPosition : DEFAULT_Y_SLOT;
         this.projection = options.projection === 'spherical' ? 'spherical' : 'planar';
 
@@ -385,7 +386,7 @@ export class WCSCoverageRenderer {
                 rampTexture: { value: this._gradientTexture },
                 elevMin: { value: this._elevMin },
                 elevMax: { value: this._elevMax },
-                rescaleY: { value: DEFAULT_RESCALE_Y },
+                rescaleY: { value: DEFAULT_RESCALE_Y * this.exaggeration },
                 noDataValue: { value: this._nodataValue },
                 texSize: { value: new THREE.Vector2(this._nLon, this._nLat) },
                 alphaMultiplier: { value: this.opacity },
@@ -429,7 +430,7 @@ export class WCSCoverageRenderer {
                 rampTexture: { value: this._gradientTexture },
                 elevMin: { value: this._elevMin },
                 elevMax: { value: this._elevMax },
-                rescaleY: { value: DEFAULT_RESCALE_Y * 0.00025 },
+                rescaleY: { value: DEFAULT_RESCALE_Y * 0.00025 * this.exaggeration },
                 noDataValue: { value: this._nodataValue },
                 texSize: { value: new THREE.Vector2(this._nLon, this._nLat) },
                 alphaMultiplier: { value: this.opacity },
@@ -547,6 +548,7 @@ export class WCSCoverageRenderer {
     setElevationExaggeration(multiplier) {
         const m = Number(multiplier);
         if (!Number.isFinite(m)) return;
+        this.exaggeration = m;
         if (this._planarMaterial) this._planarMaterial.uniforms.rescaleY.value = DEFAULT_RESCALE_Y * m;
         if (this._sphereMaterial) this._sphereMaterial.uniforms.rescaleY.value = DEFAULT_RESCALE_Y * 0.00025 * m;
     }

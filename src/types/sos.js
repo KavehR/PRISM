@@ -1,5 +1,5 @@
 import { typeRegistry } from './TypeRegistry.js';
-import { PLANAR_SPHERICAL, elevationEntries, opacityControl } from './common.js';
+import { PLANAR_SPHERICAL, elevationEntries, opacityControl, serviceEntry } from './common.js';
 import { createSosBridge } from '../ui/bridges/ControlBridges.js';
 import { createSosLayer } from '../layers/SosLayer.js';
 
@@ -27,4 +27,10 @@ typeRegistry.register({
     ],
     bridge: createSosBridge,
     createLayer: createSosLayer,
+    // Station series are fetched again on restore.
+    ...serviceEntry(
+        'sosMetadata',
+        ['serverUrl', 'offeringId', 'observedProperty', 'version', 'responseFormats', 'bbox', 'stations'],
+        (block) => ({ ...block, stations: (block.stations || []).map(({ timeseries, uom, ...station }) => station) })
+    ),
 });

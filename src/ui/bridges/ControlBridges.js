@@ -8,6 +8,7 @@
  */
 
 import { typeRegistry } from '../../types/TypeRegistry.js';
+import { controlFields, setField } from '../../types/common.js';
 import { createLogger } from '../../utils/Logger.js';
 
 const log = createLogger('ControlBridges');
@@ -683,9 +684,21 @@ function _wrapWithElevation(app, inner) {
  * @returns {{ applyValue(controlId: string, value: any): void }}
  */
 export function createBridgeForDataset(app, dataset) {
-    const create = typeRegistry.get(dataset.dataSpec)?.bridge;
-    const inner = create ? create(app, dataset.id) : { applyValue() {} };
-    return _wrapWithElevation(app, inner);
+    const type = typeRegistry.get(dataset.dataSpec);
+    const inner = type?.bridge ? type.bridge(app, dataset.id) : { applyValue() {} };
+    return _wrapWithElevation(app, type?.save ? _keepingValues(inner, type, dataset) : inner);
+}
+
+/** A type that saves itself keeps each applied control value on the dataset, where saving reads it. */
+function _keepingValues(inner, type, dataset) {
+    const fields = controlFields(type, dataset);
+    return wrapBridge(inner, {
+        applyValue(controlId, value) {
+            const path = fields.get(controlId);
+            if (path) setField(dataset, path, value);
+            inner.applyValue(controlId, value);
+        },
+    });
 }
 
 /** Global control rows a type can show (registration `globalControls`). */

@@ -1,5 +1,5 @@
 import { typeRegistry } from './TypeRegistry.js';
-import { PLANAR_SPHERICAL, elevationEntries, opacityControl } from './common.js';
+import { PLANAR_SPHERICAL, elevationEntries, opacityControl, serviceEntry } from './common.js';
 import { createWmsBridge } from '../ui/bridges/ControlBridges.js';
 import { createWmsLayer } from '../layers/WmsLayer.js';
 
@@ -13,6 +13,16 @@ typeRegistry.register({
     controls: wmsControls,
     bridge: createWmsBridge,
     createLayer: createWmsLayer,
+    ...serviceEntry('wmsMetadata', [
+        'serverUrl',
+        'layerName',
+        'version',
+        'styles',
+        'dimensions',
+        'formats',
+        'tileMode',
+        'drapeOnTerrain',
+    ]),
     // Data Resolution also sets the WMS tile zoom.
     globalControls: ['Data Resolution'],
     outliner: { icon: { char: '□', color: '#ce93d8' } },

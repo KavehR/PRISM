@@ -11,6 +11,7 @@ import { Dataset, DataSpec } from './Dataset.js';
 import { DatasetHistoryManager } from './DatasetHistoryManager.js';
 import { createLogger } from '../utils/Logger.js';
 import { serializeRecipes, classifyOrigin } from './RecipeSerializer.js';
+import { saveEntry } from './DatasetEntries.js';
 // ZipContainer (bare 'fflate') is imported on demand in save/load/merge:
 // spin-off import maps do not map fflate, and they never save or open projects.
 
@@ -377,6 +378,8 @@ class ProjectManager {
             prismVersion: PRISM_VERSION,
             metadata: { ...this.metadata },
             recipes,
+            // Datasets whose type saves itself (DatasetEntries.js).
+            entries: this.getAllDatasets().map(saveEntry).filter(Boolean),
             datasets: this.getAllDatasets().map((ds) => ds.serialize()),
             view: viewToSave,
             activeDatasetId: this.activeDatasetId,
@@ -493,6 +496,9 @@ class ProjectManager {
 
         this.newProject();
 
+        // Entries are restored by the host after the recipes run.
+        manifest.entries = Array.isArray(manifest.entries) ? manifest.entries : [];
+
         // For v2 files with recipes: pre-deserialize only non-bundle
         // datasets (remote + import) so restore steps can find them.
         // Bundle datasets are fully recreated by bundle.* recipe steps;
@@ -505,12 +511,16 @@ class ProjectManager {
                     const tmp = Dataset.deserialize(dsData);
                     return classifyOrigin(tmp) !== 'bundle';
                 });
-                if (nonBundle.length > 0) {
-                    await this.deserialize({ ...manifest, datasets: nonBundle });
+                const rest = this._takeEntries(nonBundle, manifest.entries);
+                if (rest.length > 0) {
+                    await this.deserialize({ ...manifest, datasets: rest });
                 }
             } else {
                 // No recipes — v1-style: deserialize everything
-                await this.deserialize(manifest);
+                await this.deserialize({
+                    ...manifest,
+                    datasets: this._takeEntries(manifest.datasets, manifest.entries),
+                });
             }
         }
 
@@ -551,7 +561,8 @@ class ProjectManager {
         }
 
         this.newProject();
-        await this.deserialize(data);
+        data.entries = [];
+        await this.deserialize({ ...data, datasets: this._takeEntries(data.datasets, data.entries) });
 
         this.filePath = fileName;
         this.isDirty = false;
@@ -570,7 +581,8 @@ class ProjectManager {
      * Merge datasets from a project file into the current project.
      * Additive — does NOT clear the scene or reset metadata.
      * @param {File} file - The .prism file to merge from
-     * @returns {Promise<{merged: number}>} Count of merged datasets
+     * @returns {Promise<{merged: number, entries: Object[]}>} Count of merged
+     *   datasets; entries for the host to restore (DatasetEntries.js)
      */
     async mergeProject(file) {
         log.info(`Merging project: ${file.name}`);
@@ -597,8 +609,9 @@ class ProjectManager {
             throw new Error('Invalid project file: missing datasets array');
         }
 
+        const entries = [...(data.entries || [])];
         let merged = 0;
-        for (const dsData of data.datasets) {
+        for (const dsData of this._takeEntries(data.datasets, entries)) {
             if (this.datasets.has(dsData.id)) {
                 log.info(`Skipping duplicate dataset: ${dsData.name || dsData.id}`);
                 continue;
@@ -618,7 +631,25 @@ class ProjectManager {
 
         this._markDirty();
         log.info(`Merged ${merged} dataset(s) from ${file.name}`);
-        return { merged };
+        return { merged, entries: entries.filter((e) => !this.datasets.has(e.id)) };
+    }
+
+    /**
+     * Datasets whose type saves itself join `entries` (older files keep them
+     * only as serialized datasets); returns the others.
+     * @private
+     * @param {Object[]} datasets - Serialized datasets
+     * @param {Object[]} entries - Entries already in the file; extended in place
+     * @returns {Object[]}
+     */
+    _takeEntries(datasets, entries) {
+        const have = new Set(entries.map((e) => e.id));
+        return datasets.filter((dsData) => {
+            if (have.has(dsData.id)) return false;
+            const entry = saveEntry(Dataset.deserialize(dsData));
+            if (entry) entries.push(entry);
+            return !entry;
+        });
     }
 
     /**

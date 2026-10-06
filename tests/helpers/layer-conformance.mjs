@@ -8,12 +8,16 @@
  *   checkAddRemove  (K03) add then remove, also mid-load, restores the scene,
  *                   renderer.info.memory and the host's timeline adapters
  *   checkOutOfView  (K06) nothing is drawn outside the data viewport
+ *   checkSaveRestore (K04) a saved entry, restored, draws what the dataset
+ *                   drew, its control values replayed through the bridge
  * Each check resolves to a list of problems; empty means the layer conforms.
  */
 import * as THREE from 'three';
 import { LayerList } from '../../src/layers/LayerList.js';
 import { layerProblems } from '../../src/layers/LayerContract.js';
 import { typeRegistry } from '../../src/types/TypeRegistry.js';
+import { restoreEntry, saveEntry, savesItself } from '../../src/project/DatasetEntries.js';
+import { createBridgeForDataset } from '../../src/ui/bridges/ControlBridges.js';
 
 const SIZE = 128; // render target, px
 const FRAME_CAMERA = { x: 0, z: 0, extent: 3 }; // the planar frame spans ±1
@@ -275,6 +279,42 @@ export async function checkOutOfView(h, dataset, box) {
         const n = litCount(h.render(cam));
         if (n) problems.push(`view missing the data, after setVisible + setProjection: ${n} px drawn`);
     }
+    list.clear();
+    return problems;
+}
+
+/**
+ * K04 (types that save themselves): set the opacity control, save the
+ * dataset's entry, remove it, restore the entry; the layer must draw the same.
+ */
+export async function checkSaveRestore(h, dataset, box) {
+    if (!savesItself(dataset)) return [];
+    h.state.view = makeView(box);
+    const list = new LayerList(h.host);
+    const datasets = new Map();
+    const projectManager = { addDataset: (ds) => datasets.set(ds.id, ds), getDataset: (id) => datasets.get(id) };
+    const bridgeFor = (ds) => createBridgeForDataset({ layers: list, projectManager }, ds);
+    list.create(dataset);
+    projectManager.addDataset(dataset);
+    if (
+        typeRegistry
+            .get(dataset.dataSpec)
+            .controls(dataset)
+            .some((c) => c.id === 'opacity')
+    ) {
+        bridgeFor(dataset).applyValue('opacity', 0.6);
+    }
+    const before = await settled(h);
+    if (!before) {
+        list.clear();
+        return ['the layer never drew in view'];
+    }
+    const entry = JSON.parse(JSON.stringify(saveEntry(dataset)));
+    list.remove(dataset.id);
+    const restored = restoreEntry(entry, { projectManager, layers: list, bridgeFor });
+    const problems = [];
+    if (restored.id !== dataset.id || restored.name !== dataset.name) problems.push('restored id or name differs');
+    if (!same(await settled(h), before)) problems.push('the restored layer draws differently');
     list.clear();
     return problems;
 }

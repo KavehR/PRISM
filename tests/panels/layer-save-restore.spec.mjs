@@ -1,0 +1,115 @@
+/**
+ * K04 / F13 for the OGC layers: a saved project brings WMS, WFS, WCS and SOS
+ * layers back with the user's control values and visibility (they used to
+ * reload as datasets without a layer); files saved before entries existed
+ * bring them back too.
+ */
+import fs from 'node:fs';
+import { test, expect } from '@playwright/test';
+import { APP_BASE } from '../helpers/app-base.mjs';
+import { OGC_DATASETS, routeOgc } from '../helpers/ogc-fixtures.mjs';
+
+test.setTimeout(180000);
+
+test.beforeEach(async ({ page }) => {
+    await routeOgc(page);
+    await page.goto(`${APP_BASE}/prism-app.html?autoload=minimal`, { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => typeof APP !== 'undefined' && APP.datasetEventRouter != null, null, {
+        timeout: 30000,
+    });
+});
+
+/** Import the four OGC layers, set non-default controls, save; returns the file. */
+async function saveProject(page) {
+    await page.evaluate(async (all) => {
+        const { Dataset } = await import('./src/project/Dataset.js');
+        const { eventBus } = await import('./src/utils/EventBus.js');
+        const { RemoteDataEvents } = await import('./src/ui/panels/RemoteDataPanel.js');
+        const { createBridgeForDataset } = await import('./src/ui/bridges/ControlBridges.js');
+        const add = (options) => {
+            const dataset = new Dataset(structuredClone(options));
+            eventBus.emit(RemoteDataEvents.DATASET_IMPORTED, { dataset, schema: null });
+            projectManager.addDataset(dataset);
+            return createBridgeForDataset(APP, dataset);
+        };
+        add(all.wms.b).applyValue('opacity', 0.5);
+        const wfs = add(all.wfs.a);
+        wfs.applyValue('wfs_color', 0x33cc66);
+        wfs.applyValue('wfs_point_size', 12);
+        add(all.wcs.a).applyValue('wcs_elevation_exaggeration', 3);
+        add(all.sos.b).applyValue('sos_point_size', 20);
+        [...projectManager.datasets.values()].find((d) => d.dataSpec === 'sos').setVisible(false);
+    }, OGC_DATASETS);
+    const download = page.waitForEvent('download');
+    await page.evaluate(() => {
+        window.showSaveFilePicker = undefined;
+        return projectManager.saveProject('k04-ogc');
+    });
+    return fs.readFileSync(await (await download).path());
+}
+
+/** New Project, then File > Open the given bytes. */
+async function reopen(page, buffer) {
+    await page.evaluate(() => {
+        projectManager.newProject();
+        projectManager.isDirty = false;
+    });
+    expect(await page.evaluate(() => APP.layers.size)).toBe(0);
+    const chooser = page.waitForEvent('filechooser');
+    await page.keyboard.press('Control+o');
+    await (await chooser).setFiles({ name: 'k04-ogc.prism', mimeType: 'application/zip', buffer });
+    await expect.poll(() => page.evaluate(() => APP.layers.size), { timeout: 60000 }).toBe(4);
+}
+
+/** Restored values, read from the live layers. */
+function readBack(page) {
+    return page.evaluate(async () => {
+        const byType = (t) => [...projectManager.datasets.values()].find((d) => d.dataSpec === t);
+        const layer = (t) => APP.layers.get(byType(t).id);
+        const wcs = layer('wcs').renderer;
+        await new Promise((resolve) => {
+            const t0 = performance.now();
+            const tick = () =>
+                wcs._planarMaterial || performance.now() - t0 > 30000 ? resolve() : setTimeout(tick, 100);
+            tick();
+        });
+        return {
+            names: ['wms', 'wfs', 'wcs', 'sos'].map((t) => byType(t).name),
+            wmsOpacity: layer('wms').renderer.planarMaterial.opacity,
+            wfs: [layer('wfs').renderer.color, layer('wfs').renderer.pointSize],
+            wcsRelief: wcs._planarMaterial?.uniforms.rescaleY.value,
+            sos: [layer('sos').renderer.pointSize, byType('sos').visualization.visible],
+            sosShown: layer('sos').renderer._group.visible,
+        };
+    });
+}
+
+const EXPECTED = {
+    names: ['WMS b', 'WFS a', 'WCS a', 'SOS b'],
+    wmsOpacity: 0.5,
+    wfs: [0x33cc66, 12],
+    wcsRelief: 0.06,
+    sos: [20, false],
+    sosShown: false,
+};
+
+test('a saved project brings OGC layers back with their control values', async ({ page }) => {
+    const buffer = await saveProject(page);
+    await reopen(page, buffer);
+    const r = await readBack(page);
+    expect(r).toEqual({ ...EXPECTED, wcsRelief: expect.closeTo(EXPECTED.wcsRelief, 9) });
+});
+
+test('a project saved before entries existed brings its OGC layers back', async ({ page }) => {
+    const saved = await saveProject(page);
+    // The same file as an older PRISM wrote it: datasets, no entries.
+    const older = await page.evaluate(async (bytes) => {
+        const { readZip, createZip } = await import('./src/project/ZipContainer.js');
+        const { manifest, assets } = readZip(new Uint8Array(bytes));
+        delete manifest.entries;
+        return Array.from(createZip(manifest, assets));
+    }, Array.from(saved));
+    await reopen(page, Buffer.from(older));
+    const r = await readBack(page);
+    expect(r).toEqual({ ...EXPECTED, wcsRelief: expect.closeTo(EXPECTED.wcsRelief, 9) });
+});

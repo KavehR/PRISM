@@ -1,8 +1,8 @@
 /**
  * Layer contract (D3, K01–K09). Every type that creates layers passes the
  * conformance checks of tests/helpers/layer-conformance.mjs: methods (incl.
- * capabilities declared ⇔ implemented), pair (K01), add/remove (K03) and
- * out-of-view (K06). The checks themselves are proven on a probe layer and
+ * capabilities declared ⇔ implemented), pair (K01), add/remove (K03),
+ * out-of-view (K06) and, for types that save themselves, save/restore (K04). The checks themselves are proven on a probe layer and
  * on one broken variant per check.
  */
 import { test, expect } from '@playwright/test';
@@ -244,10 +244,11 @@ for (const [typeId, fx] of Object.entries(FIXTURES)) {
                     pair: await conf.checkPair(h, ds(fx.a), ds(fx.b), box),
                     addRemove: await conf.checkAddRemove(h, ds(fx.a), box),
                     outOfView: await conf.checkOutOfView(h, ds(fx.a), box),
+                    saveRestore: await conf.checkSaveRestore(h, ds(fx.b), box),
                 };
             },
             { fx, box: BOX }
         );
-        expect(r).toEqual({ methods: [], pair: [], addRemove: [], outOfView: [] });
+        expect(r).toEqual({ methods: [], pair: [], addRemove: [], outOfView: [], saveRestore: [] });
     });
 }

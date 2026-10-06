@@ -1,5 +1,5 @@
 import { typeRegistry } from './TypeRegistry.js';
-import { PLANAR_SPHERICAL, elevationEntries, opacityControl } from './common.js';
+import { PLANAR_SPHERICAL, elevationEntries, opacityControl, serviceEntry } from './common.js';
 import { createWfsBridge } from '../ui/bridges/ControlBridges.js';
 import { createWfsLayer } from '../layers/WfsLayer.js';
 
@@ -36,5 +36,6 @@ typeRegistry.register({
     ],
     bridge: createWfsBridge,
     createLayer: createWfsLayer,
+    ...serviceEntry('wfsMetadata', ['serverUrl', 'typeName', 'version', 'outputFormats']),
     outliner: { icon: { char: '□', color: '#ce93d8' } },
 });

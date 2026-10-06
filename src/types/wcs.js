@@ -1,5 +1,5 @@
 import { typeRegistry } from './TypeRegistry.js';
-import { PLANAR_SPHERICAL, elevationEntries, opacityControl } from './common.js';
+import { PLANAR_SPHERICAL, elevationEntries, opacityControl, serviceEntry } from './common.js';
 import { createWcsBridge } from '../ui/bridges/ControlBridges.js';
 import { createWcsLayer } from '../layers/WcsLayer.js';
 
@@ -26,4 +26,5 @@ typeRegistry.register({
     ],
     bridge: createWcsBridge,
     createLayer: createWcsLayer,
+    ...serviceEntry('wcsMetadata', ['serverUrl', 'coverageId', 'version', 'formats', 'bbox']),
 });
