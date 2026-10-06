@@ -3,7 +3,8 @@
  * registers createLayer (contract: LayerContract.js).
  *
  * A new layer starts from the host's current projection, view, exaggeration
- * and the dataset's visibility. Removal disposes the layer.
+ * and the dataset's visibility. A layer shows only while its dataset's eye is
+ * on and its type registers the current projection. Removal disposes it.
  */
 import { typeRegistry } from '../types/TypeRegistry.js';
 
@@ -16,6 +17,7 @@ export class LayerList {
     constructor(host) {
         this.host = host;
         this._layers = new Map(); // datasetId → layer
+        this._datasets = new Map(); // datasetId → dataset
     }
 
     /**
@@ -29,12 +31,27 @@ export class LayerList {
         this.remove(dataset.id);
         const layer = createLayer(dataset, this.host);
         this._layers.set(dataset.id, layer);
+        this._datasets.set(dataset.id, dataset);
+        const mode = this.host.projection();
         const { surface, depth } = this.host.exaggeration();
-        layer.setProjection(this.host.projection());
+        layer.setProjection(mode);
         layer.setViewport(this.host.view());
         layer.setExaggeration(surface, depth);
-        layer.setVisible(dataset.visualization?.visible !== false);
+        layer.setVisible(dataset.visualization?.visible !== false && this._registers(dataset, mode));
         return layer;
+    }
+
+    /** Switch every layer to `mode`, hiding those whose type does not register it. */
+    setProjection(mode) {
+        for (const [id, layer] of this._layers) {
+            const dataset = this._datasets.get(id);
+            layer.setProjection(mode);
+            layer.setVisible(dataset.visualization?.visible !== false && this._registers(dataset, mode));
+        }
+    }
+
+    _registers(dataset, mode) {
+        return (typeRegistry.get(dataset.dataSpec)?.projections || []).some((p) => p.value === mode);
     }
 
     /** @returns {Object|null} */
@@ -74,6 +91,7 @@ export class LayerList {
         const layer = this._layers.get(datasetId);
         if (!layer) return false;
         this._layers.delete(datasetId);
+        this._datasets.delete(datasetId);
         layer.dispose();
         return true;
     }

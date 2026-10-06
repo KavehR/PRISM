@@ -115,10 +115,15 @@ async function registerProbes(page) {
             }
         }
 
-        for (const flaw of ['none', 'leak', 'shared', 'unclipped', 'undeclared', 'overdeclared', 'missing']) {
+        const planar = { value: 'planar', label: 'Planar' };
+        const spherical = { value: 'spherical', label: 'Spherical' };
+        const flaws = ['none', 'leak', 'shared', 'unclipped', 'undeclared', 'overdeclared', 'missing', 'planar'];
+        for (const flaw of flaws) {
             typeRegistry.register({
                 id: `probe-${flaw}`,
                 label: `Probe (${flaw})`,
+                // 'planar': a type that registers no globe projection
+                projections: flaw === 'planar' ? [planar] : [planar, spherical],
                 createLayer: (dataset, host) => new ProbeLayer(dataset, host, flaw),
                 ...(flaw === 'overdeclared' ? { supportsTimeline: true } : {}),
             });
@@ -172,6 +177,25 @@ test('each check catches the probe broken for it', async ({ page }) => {
     expect(r.leak[0]).toMatch(/^after removal: geometries \d+ → \d+$/);
     expect(r.unclipped.length).toBeGreaterThan(0);
     expect(r.unclipped.every((p) => /drawn/.test(p))).toBe(true);
+});
+
+test('a layer shows only in the projections its type registers', async ({ page }) => {
+    await registerProbes(page);
+    const r = await page.evaluate(async () => {
+        const { LayerList } = await import('../../src/layers/LayerList.js');
+        const { h, ds } = window.T;
+        const list = new LayerList(h.host);
+        const layers = [list.create(ds('none', 'a')), list.create(ds('planar', 'b'))];
+        const shown = () => layers.map((l) => l.shown);
+        const out = { planar: shown() };
+        list.setProjection('spherical');
+        out.spherical = shown();
+        list.setProjection('planar');
+        out.back = shown();
+        list.clear();
+        return out;
+    });
+    expect(r).toEqual({ planar: [true, true], spherical: [true, false], back: [true, true] });
 });
 
 test('every type that creates layers has conformance fixtures', async ({ page }) => {

@@ -422,7 +422,7 @@
             "./src/types/sos.js":                           "./src/types/sos.js?v=5",
             "./src/types/wfs.js":                           "./src/types/wfs.js?v=6",
             "./src/types/wcs.js":                           "./src/types/wcs.js?v=5",
-            "./src/layers/LayerList.js":                    "./src/layers/LayerList.js?v=1",
+            "./src/layers/LayerList.js":                    "./src/layers/LayerList.js?v=2",
             "./src/layers/common.js":                       "./src/layers/common.js?v=1",
             "./src/layers/WmsLayer.js":                     "./src/layers/WmsLayer.js?v=1",
             "./src/layers/WfsLayer.js":                     "./src/layers/WfsLayer.js?v=1",
@@ -4365,7 +4365,7 @@
                 if (APP.demRendererGEBCO) APP.demRendererGEBCO.setProjection(mode);
                 if (APP.demRendererVGG) APP.demRendererVGG.setProjection(mode);
                 if (APP.trackingRenderer) APP.trackingRenderer.setProjection(mode);
-                for (const layer of APP.layers.values()) layer.setProjection(mode);
+                APP.layers.setProjection(mode);
 
                 // Ground-plane orbit pivot: planar only
                 if (APP.controls) APP.controls.pivotOnGroundPlane = (mode === 'planar');
