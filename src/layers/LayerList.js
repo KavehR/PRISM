@@ -54,6 +54,11 @@ export class LayerList {
         for (const layer of this._layers.values()) layer.setViewport(view);
     }
 
+    /** Global surface (above sea level) and depth (below) exaggeration, to every layer. */
+    setExaggeration(surface, depth) {
+        for (const layer of this._layers.values()) layer.setExaggeration(surface, depth);
+    }
+
     /**
      * Apply a dataset's eye state, within the projections its type registers.
      * @returns {boolean} Whether the dataset has a layer

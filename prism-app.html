@@ -422,7 +422,7 @@
             "./src/types/sos.js":                           "./src/types/sos.js?v=5",
             "./src/types/wfs.js":                           "./src/types/wfs.js?v=6",
             "./src/types/wcs.js":                           "./src/types/wcs.js?v=5",
-            "./src/layers/LayerList.js":                    "./src/layers/LayerList.js?v=4",
+            "./src/layers/LayerList.js":                    "./src/layers/LayerList.js?v=5",
             "./src/layers/common.js":                       "./src/layers/common.js?v=1",
             "./src/layers/WmsLayer.js":                     "./src/layers/WmsLayer.js?v=1",
             "./src/layers/WfsLayer.js":                     "./src/layers/WfsLayer.js?v=1",
@@ -783,6 +783,7 @@
             APP.geoTectonicRenderer?.drapeOnDEM?.();
             APP.geoTectonicRenderer?.setSeismicityExaggeration?.(d);
             APP._updateDepthRulerPositions?.();
+            APP.layers?.setExaggeration(s, d);
         }
 
         APP.setSurfaceExaggeration = (mult) => {

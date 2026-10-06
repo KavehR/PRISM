@@ -103,6 +103,22 @@ test('one view change pushes one view to each layer; other syncs push none', asy
     expect(calls.lonMin).toBe(calls.hostLonMin);
 });
 
+test('the global exaggeration reaches every layer', async ({ page }) => {
+    const id = await importDataset(page, OGC_DATASETS.wfs.a);
+    const seen = await page.evaluate((id) => {
+        const layer = APP.layers.get(id);
+        const calls = [];
+        layer.setExaggeration = (surface, depth) => calls.push([surface, depth]);
+        APP.setSurfaceExaggeration(200);
+        APP.setDepthExaggeration(400);
+        return calls;
+    }, id);
+    expect(seen).toEqual([
+        [200, 250],
+        [200, 400],
+    ]);
+});
+
 test('an SOS layer joins the timeline once observed and leaves it on removal', async ({ page }) => {
     const id = await importDataset(page, OGC_DATASETS.sos.a);
     await expect
