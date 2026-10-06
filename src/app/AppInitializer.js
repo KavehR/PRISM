@@ -20,6 +20,7 @@ import { projectManager, ProjectEvents } from '../project/ProjectManager.js';
 import { Dataset, DataSpec, DatasetEvents } from '../project/Dataset.js';
 import { typeRegistry } from '../types/TypeRegistry.js';
 import '../modules/tropical-signals/index.js';
+import { s111DatasetOptions } from '../modules/iho/s111.js';
 import { GradientManager } from './GradientManager.js';
 import { CLIP_CONTROL_LABELS } from './ClippingManager.js';
 import { STACK_OFFSET_M, LEGACY_PLANAR_Y } from '../utils/CoordinateTransforms.js';
@@ -407,7 +408,8 @@ export class AppInitializer {
                     speed: null,
                     direction: null,
                     candidate: { name: l.candidateName },
-                }))
+                })),
+                s111DatasetOptions(s111.layers)
             );
             log.info(`S-111 loaded: ${s111.layers.length} layers`);
         } catch (e) {
@@ -433,7 +435,7 @@ export class AppInitializer {
 
         try {
             await this._loadIHOShaders();
-            const { loadS102 } = await import('../data/loaders/S102Loader.js');
+            const { loadS102 } = await import('../modules/iho/S102Loader.js');
             const result = await loadS102({ jsonUrl });
             this._visualizeS102(result.meta, result.data);
             log.info('S-102 loaded');
@@ -534,7 +536,7 @@ export class AppInitializer {
 
         try {
             await this._loadIHOShaders();
-            const { loadS104 } = await import('../data/loaders/S104Loader.js');
+            const { loadS104 } = await import('../modules/iho/S104Loader.js');
             const gradTex = this._createWaterLevelGradientTexture();
 
             for (const f of files) {

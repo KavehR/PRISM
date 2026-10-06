@@ -84,13 +84,13 @@ typeRegistry.registerImporter({
         const files = { jsonFile: c.files.json, binFile: c.files.bin };
         let result;
         if (c.format === 's102') {
-            const { loadS102 } = await import('../../data/loaders/S102Loader.js');
+            const { loadS102 } = await import('./S102Loader.js');
             result = await loadS102(files);
         } else if (c.format === 's104') {
-            const { loadS104 } = await import('../../data/loaders/S104Loader.js');
+            const { loadS104 } = await import('./S104Loader.js');
             result = await loadS104(files);
         } else if (c.format === 's111') {
-            const { loadS111 } = await import('../../data/loaders/S111Loader.js');
+            const { loadS111 } = await import('./S111Loader.js');
             result = await loadS111(files);
         } else {
             return null;

@@ -265,10 +265,10 @@ export class SpinoffGenerator {
             modulePaths.push(`${P}ui/providers/S111TooltipProvider.js`);
         }
         if (this._has(config, DataSpec.S102_BATHYMETRY)) {
-            modulePaths.push(`${P}data/loaders/S102Loader.js`);
+            modulePaths.push(`${P}modules/iho/S102Loader.js`);
         }
         if (this._has(config, DataSpec.S104_WATER_LEVEL)) {
-            modulePaths.push(`${P}data/loaders/S104Loader.js`);
+            modulePaths.push(`${P}modules/iho/S104Loader.js`);
         }
         if (this._has(config, DataSpec.TS_WATER_COLUMN)) {
             modulePaths.push(`${P}rendering/renderers/TSRenderer.js`);

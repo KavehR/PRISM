@@ -12,13 +12,7 @@
 import * as THREE from 'three';
 import { Dataset, DataSpec } from '../project/Dataset.js';
 import { createLogger } from '../utils/Logger.js';
-import {
-    createGradientAdapter,
-    makeIHOSphereGeom,
-    IHO_SPHERE_R,
-    createBathyGradientTexture,
-    createWaterLevelGradientTexture,
-} from './IHOHelpers.js';
+import { createGradientAdapter, makeIHOSphereGeom, IHO_SPHERE_R } from './IHOHelpers.js';
 
 const log = createLogger('IHOSurfaceManager');
 const DEG_TO_RAD = Math.PI / 180;
@@ -112,7 +106,12 @@ export class IHOSurfaceManager {
     // S-102 Bathymetry
     // ====================================================================
 
-    visualizeS102(meta, data) {
+    /**
+     * @param {Object} meta
+     * @param {Float32Array} data
+     * @param {Function} ramp - Builds the colour-ramp texture (first surface only)
+     */
+    visualizeS102(meta, data, ramp) {
         const APP = this.APP;
         const { nLon, nLat } = meta.grid;
         const noData = meta.noDataValue;
@@ -144,7 +143,7 @@ export class IHOSurfaceManager {
         elevTex.wrapT = THREE.ClampToEdgeWrapping;
         elevTex.needsUpdate = true;
 
-        if (!this._s102GradientTex) this._s102GradientTex = createBathyGradientTexture();
+        if (!this._s102GradientTex) this._s102GradientTex = ramp();
 
         this._s102Material = new THREE.ShaderMaterial({
             uniforms: {
@@ -306,7 +305,13 @@ export class IHOSurfaceManager {
         return this._s104Layers;
     }
 
-    visualizeS104(meta, data, candidateName) {
+    /**
+     * @param {Object} meta
+     * @param {Float32Array} data - All height frames
+     * @param {string} candidateName
+     * @param {Function} ramp - Builds the colour-ramp texture (first layer only)
+     */
+    visualizeS104(meta, data, candidateName, ramp) {
         const APP = this.APP;
         const { nLon, nLat } = meta.grid;
         const steps = meta.time.steps;
@@ -318,7 +323,7 @@ export class IHOSurfaceManager {
 
         log.info(`Visualizing S-104: ${nLon}×${nLat}, ${steps} steps, height [${hMin}, ${hMax}]m — ${candidateName}`);
 
-        if (!this._s104GradientTex) this._s104GradientTex = createWaterLevelGradientTexture();
+        if (!this._s104GradientTex) this._s104GradientTex = ramp();
 
         const frame0 = new Float32Array(frameSize);
         frame0.set(data.subarray(0, frameSize));

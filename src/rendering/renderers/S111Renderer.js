@@ -22,9 +22,6 @@ import { S111SmokeLayer } from './S111SmokeLayer.js';
 
 const log = createLogger('S111Renderer');
 
-// ── Organization lookup for IHO country codes ──
-const _S111_ORG_MAP = { FR: 'SHOM', GB: 'UKHO', US: 'NOAA', DE: 'BSH', NO: 'NHS', JP: 'JHOD' };
-
 /**
  * Valid cells of one step from a layer's 2-D speed/direction frames (the
  * surface slice for 3-D streams). Same validity rule as the arrows: no-data
@@ -972,9 +969,6 @@ export class S111Renderer {
 
         redraw();
 
-        // Parse filename for Outliner grouping
-        const parsed = S111Renderer._parseFilename(candidateName || '');
-
         const layerObj = {
             mesh: lines,
             steps,
@@ -997,7 +991,8 @@ export class S111Renderer {
             currentStep: 0,
             layerIndex,
             candidateName: candidateName || '',
-            parsed,
+            // Hover labels { areaCode, period, org }, set by importers that know the file naming
+            labels: {},
             meta,
             // User-intent visibility (distinct from `mesh.visible`, which
             // the mode toggle drives). Callers go through
@@ -1061,14 +1056,14 @@ export class S111Renderer {
                     step: currentStep,
                     totalSteps: steps,
                     time: stepTime,
-                    areaCode: parsed.areaCode,
-                    period: parsed.periodLabel,
-                    org: parsed.org,
+                    areaCode: layerObj.labels.areaCode,
+                    period: layerObj.labels.period,
+                    org: layerObj.labels.org,
                 };
             },
         };
         self._layers.push(layerObj);
-        log.info(`S-111 layer added: ${count} arrows, ${steps} steps (${parsed.tierKey}/${parsed.periodKey})`);
+        log.info(`S-111 layer added: ${count} arrows, ${steps} steps (${candidateName || 'unnamed'})`);
         return layerObj;
     }
 
@@ -1084,7 +1079,6 @@ export class S111Renderer {
         const steps = meta.time.steps;
         const { west, east, south, north } = meta.bounds;
         const nDepth = extras3D ? extras3D.depthAxis?.length || 1 : 1;
-        const parsed = S111Renderer._parseFilename(candidateName || '');
         const layerIndex = self._nextLayerIndex++;
 
         // Dummy mesh — empty group, never rendered
@@ -1107,7 +1101,8 @@ export class S111Renderer {
             currentStep: 0,
             layerIndex,
             candidateName: candidateName || '',
-            parsed,
+            // Hover labels { areaCode, period, org }, set by importers that know the file naming
+            labels: {},
             meta,
             _userVisible: false,
             opacity: 1,
@@ -1186,38 +1181,6 @@ export class S111Renderer {
             `S-111 geo bounds: lon [${geoW.toFixed(3)}, ${geoE.toFixed(3)}], lat [${geoS.toFixed(3)}, ${geoN.toFixed(3)}]`
         );
 
-        // ── Derive year & organization from first layer ──
-        const firstParsed = this._layers[0]?.parsed || {};
-        const dataYear = firstParsed.year || '';
-        const dataOrg = firstParsed.org || '';
-
-        // ── Build Outliner hierarchy: flat (one group per period, no tier nesting) ──
-        // Structure: { s111: { label: "S-111 Surface Currents", periods: { jun1_4: { label, layers[] } } } }
-        const hierarchy = {};
-        const tierKey = 's111';
-        const tierLabel = 'S-111 Surface Currents';
-        hierarchy[tierKey] = { label: tierLabel, periods: {} };
-
-        for (const layer of this._layers) {
-            const { periodKey, periodLabel, areaCode } = layer.parsed;
-            const pk = periodKey;
-            if (!hierarchy[tierKey].periods[pk]) {
-                // Enriched label: "Jun 1-4 (N) 2025 (SHOM)"  — count filled in by Outliner
-                hierarchy[tierKey].periods[pk] = {
-                    label: periodLabel,
-                    year: dataYear,
-                    org: dataOrg,
-                    layers: [],
-                };
-            }
-            hierarchy[tierKey].periods[pk].layers.push({
-                layerIndex: layer.layerIndex,
-                name: layer.candidateName,
-                areaCode,
-                visible: layer.mesh.visible,
-            });
-        }
-
         // ── Compute time range from first/last timestamps across all layers ──
         let timeMin = Infinity,
             timeMax = -Infinity;
@@ -1238,26 +1201,28 @@ export class S111Renderer {
         }
 
         // ── Create Dataset in ProjectManager ──
+        // Names, group and the Outliner hierarchy come from the importer
+        // (IHO S-111: modules/iho/s111.js s111DatasetOptions).
         const s111Dataset = new Dataset({
-            name: opts.name || 'S-111 Surface Currents',
+            name: opts.name || 'Surface Currents',
             dataSpec: DataSpec.S111_CURRENT,
             dataSource: {
-                type: opts.sourceType || 'iho-s111',
-                basePath: opts.basePath || 'data/IHO/converted/',
+                type: opts.sourceType || 'file',
+                basePath: opts.basePath || '',
                 files: this._layers.map((l) => l.candidateName),
             },
             dataMetadata: {
-                group: opts.group || 'IHO S-111',
-                description: opts.description || `${this._layers.length} layers, Brittany coast`,
+                group: opts.group,
+                description: opts.description || `${this._layers.length} layers`,
                 bounds: { lon: [geoW, geoE], lat: [geoS, geoN] },
             },
             visualization: { visible: opts.visible !== undefined ? opts.visible : false, projection: 'planar' },
             s111Metadata: {
-                hierarchy,
+                hierarchy: opts.hierarchy || {},
                 timeRange: { min: isFinite(timeMin) ? timeMin : 0, max: isFinite(timeMax) ? timeMax : 0 },
                 layerCount: this._layers.length,
-                year: dataYear,
-                org: dataOrg,
+                year: opts.year || '',
+                org: opts.org || '',
             },
         });
         projectManager.addDataset(s111Dataset);
@@ -1355,70 +1320,5 @@ export class S111Renderer {
                 }
             },
         };
-    }
-
-    // ── Static helpers ──
-
-    /**
-     * Parse S-111 filename for Outliner grouping.
-     * Filename: s111_111FR00_YYYYMMDD_YYYYMMDD_AREACODE_dcf2
-     * Period: multi-day ranges (Jun 1-4, 5-8, 9-12), single-day = daily within period
-     * Organization derived from IHO country code in filename (111FR00 = SHOM, France)
-     */
-    static _parseFilename(candidateName) {
-        // e.g. "s111_111FR00_20250601_20250604_3GHINB00_dcf2"
-        if (!candidateName || candidateName.split('_').length < 5) {
-            return {
-                periodKey: 'unknown',
-                periodLabel: 'Unknown',
-                areaCode: '',
-                startDate: '',
-                endDate: '',
-                year: '',
-                org: '',
-            };
-        }
-        const parts = candidateName.split('_');
-        // parts: [s111, 111FR00, startDate, endDate, areaCode, dcf2]
-        const producerCode = parts[1] || ''; // e.g. "111FR00"
-        const startDate = parts[2] || '';
-        const endDate = parts[3] || '';
-        const areaCode = parts[4] || '';
-
-        // Extract country code (2 letters after "111") and map to organization
-        const countryCode = producerCode.slice(3, 5);
-        const org = _S111_ORG_MAP[countryCode] || countryCode || '';
-
-        // Extract year from startDate
-        const year = startDate.slice(0, 4) || '';
-
-        // Determine date period — use the end date to group multi-day forecasts
-        let periodKey, periodLabel;
-        if (endDate <= '20250604') {
-            periodKey = 'jun1_4';
-            periodLabel = 'Jun 1-4';
-        } else if (endDate <= '20250608') {
-            periodKey = 'jun5_8';
-            periodLabel = 'Jun 5-8';
-        } else {
-            periodKey = 'jun9_12';
-            periodLabel = 'Jun 9-12';
-        }
-        // Single-day files (start == end) belong to the period containing that date
-        if (startDate === endDate) {
-            const day = parseInt(startDate.slice(6, 8));
-            if (day <= 4) {
-                periodKey = 'jun1_4';
-                periodLabel = 'Jun 1-4';
-            } else if (day <= 8) {
-                periodKey = 'jun5_8';
-                periodLabel = 'Jun 5-8';
-            } else {
-                periodKey = 'jun9_12';
-                periodLabel = 'Jun 9-12';
-            }
-        }
-
-        return { periodKey, periodLabel, areaCode, startDate, endDate, year, org };
     }
 }
