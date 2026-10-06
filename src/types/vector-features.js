@@ -1,5 +1,5 @@
 import { typeRegistry } from './TypeRegistry.js';
-import { PLANAR_SPHERICAL } from './common.js';
+import { PLANAR_SPHERICAL, pick } from './common.js';
 import { createGeoTectonicBridge } from '../ui/bridges/ControlBridges.js';
 import { createVectorFeaturesLayer, vectorFeaturesLayerOf } from '../layers/VectorFeaturesLayer.js';
 import { createLogger } from '../utils/Logger.js';
@@ -17,6 +17,8 @@ typeRegistry.register({
     controls: vectorFeaturesControls,
     bridge: createGeoTectonicBridge,
     createLayer: createVectorFeaturesLayer,
+    save: saveVectorFeatures,
+    restore: restoreVectorFeatures,
     // Colour-quantified layers show the seismicity ramp.
     loadGradient(app, ds) {
         if (!ds.dataMetadata?.colorQuantified) return false;
@@ -27,6 +29,70 @@ typeRegistry.register({
     },
     rawData: vectorFeaturesRawData,
 });
+
+// What a project file embeds: an imported shapefile's own files, else the features.
+const SHP = 'layer.shp';
+const DBF = 'layer.dbf';
+const PRJ = 'layer.prj';
+const FEATURES = 'features.json';
+
+/**
+ * Whether the dataset's features travel in the project file: imports and
+ * static copies always, remote data in a portable save; bundled files and a
+ * GeoJSON saved to the user's disk are read again from where they are.
+ */
+function embedsFeatures(ds, portable) {
+    const src = ds.dataSource || {};
+    if (src.type === 'remote') return portable;
+    if (src.type === 'file') return src.format !== 'geojson' || !!src.embedded;
+    return false;
+}
+
+/** Saved source: data location (or embedded data), the metadata drawn from it and its query. */
+function saveVectorFeatures(ds, embed, { portable } = {}) {
+    if (embedsFeatures(ds, portable)) {
+        const local = ds._localData;
+        if (local?.shp) {
+            embed(SHP, new Uint8Array(local.shp));
+            if (local.dbf) embed(DBF, new Uint8Array(local.dbf));
+            if (local.prj) embed(PRJ, new TextEncoder().encode(local.prj));
+        } else {
+            const features = local?.features || ds._geoJsonFeatures;
+            const json = features && JSON.stringify({ geomType: local?.geomType, features });
+            if (json) embed(FEATURES, new TextEncoder().encode(json));
+        }
+    }
+    return {
+        dataSource: { ...ds.dataSource },
+        dataMetadata: pick(ds.dataMetadata, [
+            'group',
+            'subgroup',
+            'description',
+            'bounds',
+            'layerColor',
+            'colorQuantified',
+            'geoTectonicLayer',
+            'timeRange',
+            'remoteQuery',
+        ]),
+    };
+}
+
+function restoreVectorFeatures({ id, name, type, source, assets }) {
+    const options = { id, name, dataSpec: type, ...source };
+    const text = (bytes) => new TextDecoder().decode(bytes);
+    const buffer = (bytes) => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+    if (assets?.[SHP]) {
+        options.localData = {
+            shp: buffer(assets[SHP]),
+            dbf: assets[DBF] ? buffer(assets[DBF]) : null,
+            prj: assets[PRJ] ? text(assets[PRJ]) : null,
+        };
+    } else if (assets?.[FEATURES]) {
+        options.localData = JSON.parse(text(assets[FEATURES]));
+    }
+    return options;
+}
 
 function vectorFeaturesControls(ds) {
     const meta = ds.dataMetadata;

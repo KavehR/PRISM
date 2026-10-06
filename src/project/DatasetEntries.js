@@ -4,9 +4,10 @@
  *
  * `source` says where the data comes from (the registration's `save`;
  * `restore` turns it back into Dataset options). Data that exists only in
- * memory (a local import) is embedded: `save(dataset, embed)` calls
- * `embed(name, bytes)` and `restore` finds the bytes in `entry.assets[name]`;
- * in a project file each asset is a file of the ZIP. `state` holds the
+ * memory (a local import) is embedded: `save(dataset, embed, {portable})`
+ * calls `embed(name, bytes)` and `restore` finds the bytes in
+ * `entry.assets[name]`; in a project file each asset is a file of the ZIP.
+ * A portable save also embeds data read from remote services. `state` holds the
  * dataset's control values by control id plus `visible`; on restore they are
  * replayed through the type's bridge, so renderer and controls agree.
  */
@@ -20,8 +21,12 @@ export function savesItself(dataset) {
     return typeof type?.save === 'function' && typeof type?.restore === 'function';
 }
 
-/** @returns {Object|null} The dataset's entry, or null when its type does not save itself */
-export function saveEntry(dataset) {
+/**
+ * @param {Object} dataset
+ * @param {{portable?: boolean}} [options]
+ * @returns {Object|null} The dataset's entry, or null when its type does not save itself
+ */
+export function saveEntry(dataset, options = {}) {
     if (!savesItself(dataset)) return null;
     const type = typeRegistry.get(dataset.dataSpec);
     const state = { visible: dataset.visualization?.visible !== false };
@@ -30,9 +35,13 @@ export function saveEntry(dataset) {
         if (value !== undefined) state[id] = value;
     }
     const assets = {};
-    const source = type.save(dataset, (name, bytes) => {
-        assets[name] = bytes;
-    });
+    const source = type.save(
+        dataset,
+        (name, bytes) => {
+            assets[name] = bytes;
+        },
+        { portable: options.portable === true }
+    );
     const entry = { type: type.id, id: dataset.id, name: dataset.name, source, state };
     if (Object.keys(assets).length > 0) entry.assets = assets;
     return entry;

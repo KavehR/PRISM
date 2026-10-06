@@ -924,9 +924,13 @@ export class GeoTectonicRenderer {
         for (const k of ['meshLines', 'sphereLines']) {
             if (layer[k]?.material) layer[k].material.color.copy(c);
         }
-        // Points
+        // Points: shader uColor on the plane, PointsMaterial on the globe
+        // (earthquakes keep their magnitude colours)
         for (const k of ['meshPoints', 'spherePoints']) {
-            if (layer[k]?.material && !layer[k].material.vertexColors) layer[k].material.color.copy(c);
+            const mat = layer[k]?.material;
+            if (!mat || mat.vertexColors) continue;
+            if (mat.uniforms?.uColor) mat.uniforms.uColor.value.copy(c);
+            else mat.color?.copy(c);
         }
         // Fills
         if (layer.style.fill != null) layer.style.fill = hexColor;

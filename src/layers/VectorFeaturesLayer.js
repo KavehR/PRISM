@@ -2,10 +2,11 @@
  * VectorFeaturesLayer.js - Layer of a vector-features dataset (points,
  * lines, polygons): its own GeoTectonicRenderer drawing the dataset's
  * features. They come from the dataset (`_localData` of a local import:
- * {shp, dbf, prj} files or {geomType, features}; `_geoJsonFeatures`
- * fetched from a service) or from its bundled source (a GeoPackage layer
- * at dataSource.file, a shapefile at dataSource.path). Colour-quantified
- * layers (earthquakes) reveal their points with the timeline.
+ * {shp, dbf, prj} files or {geomType, features}; `_geoJsonFeatures` already
+ * fetched) or from where it points: a REST query (dataMetadata.remoteQuery),
+ * a GeoJSON on the user's disk (host.localGeoJson), a bundled GeoPackage
+ * layer or shapefile. Colour-quantified layers (earthquakes) reveal their
+ * points with the timeline.
  */
 import { dataUrl } from '../utils/appUrls.js';
 import { createLogger } from '../utils/Logger.js';
@@ -15,7 +16,8 @@ const log = createLogger('VectorFeaturesLayer');
 /**
  * @param {Object} dataset
  * @param {Object} host - LayerList host; `app` for the renderer's terrain
- *   drape and quake depths, `timeline` {register, unregister, progress}
+ *   drape and quake depths, `timeline` {register, unregister, progress},
+ *   `localGeoJson(datasetId, filename)` → features of a file on the user's disk
  */
 export function createVectorFeaturesLayer(dataset, host) {
     return new VectorFeaturesLayer(dataset, host);
@@ -105,25 +107,37 @@ class VectorFeaturesLayer {
         const name = this.layerName;
         const local = ds._localData;
         if (local?.shp) return r.loadLayer(name, { shp: local.shp, dbf: local.dbf, prj: local.prj });
-        if (local?.features) return r.loadLayerFromData(name, local);
-        if (ds._geoJsonFeatures?.length) {
-            return r.loadLayerFromData(name, {
-                geomType: geomTypeOf(ds._geoJsonFeatures),
-                features: ds._geoJsonFeatures,
-            });
-        }
         const src = ds.dataSource || {};
-        if (src.type === 'geopackage' && src.file && src.layer) {
-            const res = await fetch(dataUrl(src.file));
-            if (!res.ok) throw new Error(`HTTP ${res.status} for ${src.file}`);
-            const buf = await res.arrayBuffer();
-            const { loadGpkgLayer } = await import('../data/loaders/GeoPackageLoader.js');
-            return r.loadLayerFromData(name, await loadGpkgLayer(buf, src.layer));
-        }
-        if (/\.shp$/i.test(src.path || '')) {
+        if (src.type === 'local' && /\.shp$/i.test(src.path || '')) {
             const base = dataUrl(src.path.replace(/\.shp$/i, ''));
             return r.loadLayer(name, { shp: base + '.shp', dbf: base + '.dbf', prj: base + '.prj' });
         }
+        const data = await this._readData();
+        if (this._disposed || !data?.features?.length) return null;
+        return r.loadLayerFromData(name, { ...data, geomType: data.geomType || geomTypeOf(data.features) });
+    }
+
+    /**
+     * Features from where the dataset keeps them: in memory, a REST query,
+     * a GeoJSON on the user's disk, a bundled GeoPackage.
+     * @returns {Promise<{features: Object[], geomType?: string, bbox?: Object}|null>}
+     */
+    async _readData() {
+        const ds = this.dataset;
+        if (ds._localData?.features) return ds._localData;
+        if (ds._geoJsonFeatures?.length) return { features: ds._geoJsonFeatures };
+        const src = ds.dataSource || {};
+        const query = ds.dataMetadata?.remoteQuery;
+        if (src.type === 'remote' && query?.type === 'rest-api') {
+            // Kept for Convert to Static
+            ds._geoJsonFeatures = await fetchRestFeatures(query);
+            return { features: ds._geoJsonFeatures };
+        }
+        if (src.type === 'file' && src.format === 'geojson' && src.path) {
+            const features = await this.host.localGeoJson?.(ds.id, src.path);
+            return features ? { features } : null;
+        }
+        if (src.type === 'geopackage' && src.file && src.layer) return readGpkgLayer(dataUrl(src.file), src.layer);
         return null;
     }
 
@@ -192,6 +206,40 @@ class VectorFeaturesLayer {
         r.dispose();
         this.renderer = null;
     }
+}
+
+/** GeoJSON features of a REST query (its requests merged), e.g. an earthquake catalogue. */
+async function fetchRestFeatures(query) {
+    const url = query.endpoint ? `${query.baseUrl}/${query.endpoint}` : query.baseUrl;
+    const seen = new Set();
+    const features = [];
+    for (const { params } of query.requests || []) {
+        const res = await fetch(`${url}?${new URLSearchParams({ format: 'geojson', ...params })}`);
+        if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
+        for (const f of (await res.json()).features || []) {
+            if (query.mergeStrategy === 'dedupe-by-id') {
+                const id = f.id || f.properties?.code;
+                if (id && seen.has(id)) continue;
+                if (id) seen.add(id);
+            }
+            features.push(f);
+        }
+    }
+    return features;
+}
+
+// GeoPackages can be hundreds of MB: one layer is read at a time.
+let gpkgQueue = Promise.resolve();
+
+function readGpkgLayer(url, layer) {
+    const job = gpkgQueue.then(async () => {
+        const res = await fetch(url);
+        if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
+        const { loadGpkgLayer } = await import('../data/loaders/GeoPackageLoader.js');
+        return loadGpkgLayer(await res.arrayBuffer(), layer);
+    });
+    gpkgQueue = job.catch(() => {});
+    return job;
 }
 
 const MIN_SPAN_DEG = 0.1; // a single point still has an area to frame

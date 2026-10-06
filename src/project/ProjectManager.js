@@ -354,7 +354,12 @@ class ProjectManager {
             portable: options.portable === true,
         });
         // Datasets whose type saves itself (DatasetEntries.js), embedded data as files.
-        const { entries, files: entryFiles } = packEntries(this.getAllDatasets().map(saveEntry).filter(Boolean));
+        const portable = options.portable === true;
+        const { entries, files: entryFiles } = packEntries(
+            this.getAllDatasets()
+                .map((ds) => saveEntry(ds, { portable }))
+                .filter(Boolean)
+        );
 
         // Capture live camera/projection state
         const liveView = typeof this._onSerializeView === 'function' ? this._onSerializeView() : null;
@@ -512,7 +517,7 @@ class ProjectManager {
                     const tmp = Dataset.deserialize(dsData);
                     return classifyOrigin(tmp) !== 'bundle';
                 });
-                const rest = this._takeEntries(nonBundle, manifest.entries);
+                const rest = this._takeEntries(nonBundle, manifest.entries, recipeRestored(manifest.recipes));
                 if (rest.length > 0) {
                     await this.deserialize({ ...manifest, datasets: rest });
                 }
@@ -643,12 +648,15 @@ class ProjectManager {
      * @private
      * @param {Object[]} datasets - Serialized datasets
      * @param {Object[]} entries - Entries already in the file; extended in place
+     * @param {Set<string>} [keep] - Ids/names that stay datasets (an older
+     *   file's recipe restores them with their data)
      * @returns {Object[]}
      */
-    _takeEntries(datasets, entries) {
+    _takeEntries(datasets, entries, keep = new Set()) {
         const have = new Set(entries.map((e) => e.id));
         return datasets.filter((dsData) => {
             if (have.has(dsData.id)) return false;
+            if (keep.has(dsData.id) || keep.has(dsData.name)) return true;
             const entry = saveEntry(Dataset.deserialize(dsData));
             if (entry) entries.push(entry);
             return !entry;
@@ -849,6 +857,26 @@ class ProjectManager {
 }
 
 // Singleton instance
+/**
+ * Datasets an older file's recipe steps restore with their data (local
+ * GeoJSON, embedded imports or streams): their ids and names.
+ * @param {Object[]} [recipes]
+ * @returns {Set<string>}
+ */
+function recipeRestored(recipes) {
+    const keep = new Set();
+    for (const step of recipes || []) {
+        const withData =
+            step.step === 'file.geojson' ||
+            step.step === 'import.restore' ||
+            (step.step === 'remote.restore' && (step.assetKey || step.assetFrames));
+        if (!withData) continue;
+        if (step.datasetId) keep.add(step.datasetId);
+        if (step.name) keep.add(step.name);
+    }
+    return keep;
+}
+
 export const projectManager = new ProjectManager();
 
 // Re-export DataSpec for convenience

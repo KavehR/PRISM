@@ -5607,6 +5607,8 @@ export class RemoteDataPanel {
             }
 
             const remoteQuery = adapter.buildRemoteQuery(param, param.isCustom ? this._collectRestQueryValues() : null);
+            // The layer fetches `${baseUrl}/${endpoint}` again when a project reopens.
+            remoteQuery.endpoint = endpointId;
 
             // Reconfigure path: update the existing dataset in-place
             const reconfDs = this._restReconfigureDataset;

@@ -238,8 +238,8 @@ export function estimateSize(projectManager, portable) {
 
     for (const ds of datasets) {
         bytes += 512; // per-dataset metadata overhead
-        // Data its type embeds (a local import), in either mode
-        for (const asset of Object.values(saveEntry(ds)?.assets || {})) bytes += asset.byteLength;
+        // Data its type embeds (local imports; remote data when portable)
+        for (const asset of Object.values(saveEntry(ds, { portable })?.assets || {})) bytes += asset.byteLength;
         const hasBinary = ds._volumeData || ds._streamedFrames?.length > 0;
 
         // Remote data: only in portable mode
