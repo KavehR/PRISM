@@ -82,6 +82,27 @@ test('an imported layer follows eye, projection and viewport, and removal frees 
     expect(removed).toEqual({ layer: false, inScene: false });
 });
 
+test('one view change pushes one view to each layer; other syncs push none', async ({ page }) => {
+    const id = await importDataset(page, OGC_DATASETS.wfs.b);
+    const calls = await page.evaluate((id) => {
+        const layer = APP.layers.get(id);
+        const views = [];
+        const setViewport = layer.setViewport.bind(layer);
+        layer.setViewport = (view) => {
+            views.push(view);
+            setViewport(view);
+        };
+        APP.viewportManager.setViewportFromGeo(15, 35, 35, 50);
+        APP.viewportManager.recreateTexture();
+        const onChange = views.length;
+        APP.updateDEMTrackingPosition();
+        const host = APP.viewportManager.getSubRectDims();
+        return { onChange, afterDemSync: views.length, lonMin: views[0]?.lonMin, hostLonMin: host.lonMin };
+    }, id);
+    expect(calls).toMatchObject({ onChange: 1, afterDemSync: 1 });
+    expect(calls.lonMin).toBe(calls.hostLonMin);
+});
+
 test('an SOS layer joins the timeline once observed and leaves it on removal', async ({ page }) => {
     const id = await importDataset(page, OGC_DATASETS.sos.a);
     await expect

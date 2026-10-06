@@ -49,6 +49,11 @@ export class LayerList {
         }
     }
 
+    /** Push the host's view ({lonMin, lonMax, latMin, latMax, scaleX, scaleZ}) to every layer. */
+    setViewport(view) {
+        for (const layer of this._layers.values()) layer.setViewport(view);
+    }
+
     /**
      * Apply a dataset's eye state, within the projections its type registers.
      * @returns {boolean} Whether the dataset has a layer

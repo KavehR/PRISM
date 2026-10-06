@@ -422,7 +422,7 @@
             "./src/types/sos.js":                           "./src/types/sos.js?v=5",
             "./src/types/wfs.js":                           "./src/types/wfs.js?v=6",
             "./src/types/wcs.js":                           "./src/types/wcs.js?v=5",
-            "./src/layers/LayerList.js":                    "./src/layers/LayerList.js?v=3",
+            "./src/layers/LayerList.js":                    "./src/layers/LayerList.js?v=4",
             "./src/layers/common.js":                       "./src/layers/common.js?v=1",
             "./src/layers/WmsLayer.js":                     "./src/layers/WmsLayer.js?v=1",
             "./src/layers/WfsLayer.js":                     "./src/layers/WfsLayer.js?v=1",
@@ -2910,6 +2910,8 @@
             updateCornerLabels();
             updateCoastlines(); // also syncs GeoTectonic via LayerSync
             updateDEMTrackingPosition();
+            // One view per change, the same for every layer (getSubRectDims rule).
+            if (APP.layers?.size > 0) APP.layers.setViewport(viewportManager.getSubRectDims());
             // Debounce heavier IHO/TS position updates (don't need 60fps)
             clearTimeout(_ihoSyncTimer);
             _ihoSyncTimer = setTimeout(() => {
@@ -4167,13 +4169,6 @@
             status: (text, level) => APP.remoteDataPanel?._setStatus?.(text, level),
         });
 
-        /** Push the current view to every layer. */
-        const syncLayerViewports = () => {
-            if (APP.layers.size === 0) return;
-            const view = viewportManager.getSubRectDims();
-            for (const layer of APP.layers.values()) layer.setViewport(view);
-        };
-
         /** Layers of one dataset type, for host code that still knows types. */
         function* layersOfType(spec) {
             for (const [id, layer] of APP.layers) {
@@ -4182,10 +4177,7 @@
         }
 
         // Coastline + DEM + Tracking sync — delegated to shared LayerSync
-        const updateCoastlines = () => {
-            layerSync.updateCoastlines();
-            syncLayerViewports();
-        };
+        const updateCoastlines = () => layerSync.updateCoastlines();
 
         // Update mesh scale — delegated to ViewportManager
         const updateMeshScale = () => viewportManager.updateMeshScale();
@@ -5569,10 +5561,7 @@
          * Calculate and apply position offset for DEM/Tracking renderers
          * to align with the current volume viewport
          */
-        const updateDEMTrackingPosition = () => {
-            layerSync.updateDEMTrackingPosition();
-            syncLayerViewports();
-        };
+        const updateDEMTrackingPosition = () => layerSync.updateDEMTrackingPosition();
         APP.updateDEMTrackingPosition = updateDEMTrackingPosition;
         APP.updateClippingUniforms = updateClippingUniforms;
         // APP.xToLon and APP.yToLat are set by ViewportManager constructor
