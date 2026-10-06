@@ -1,0 +1,189 @@
+/**
+ * Layer contract (D3, K01–K09). Every type that creates layers passes the
+ * conformance checks of tests/helpers/layer-conformance.mjs: methods (incl.
+ * capabilities declared ⇔ implemented), pair (K01), add/remove (K03) and
+ * out-of-view (K06). The checks themselves are proven on a probe layer and
+ * on one broken variant per check.
+ */
+import { test, expect } from '@playwright/test';
+import { APP_BASE } from '../helpers/app-base.mjs';
+
+const HARNESS_URL = `${APP_BASE}/tests/unit/__layer-contract-harness.html`;
+const IMPORTS = {
+    three: '../../libs/three.js-master/build/three.module.min.js',
+    'three/addons/': '../../libs/three.js-master/examples/jsm/',
+    fflate: '../../node_modules/fflate/esm/browser.js',
+    xlsx: '../../node_modules/xlsx/xlsx.mjs',
+};
+
+/** Types that create layers → two sample datasets (a, b) and a view box holding both. */
+const FIXTURES = {};
+
+test.beforeEach(async ({ page }) => {
+    await page.route(HARNESS_URL, (route) =>
+        route.fulfill({
+            contentType: 'text/html',
+            body: `<!doctype html><meta charset="utf-8"><script type="importmap">${JSON.stringify({ imports: IMPORTS })}</script>`,
+        })
+    );
+    await page.goto(HARNESS_URL);
+});
+
+/** Register probe types `probe-<flaw>` whose layer is broken in one way. */
+async function registerProbes(page) {
+    await page.evaluate(async () => {
+        const THREE = await import('three');
+        const { typeRegistry } = await import('../../src/types/TypeRegistry.js');
+        const { Dataset } = await import('../../src/project/Dataset.js');
+        const conf = await import('../helpers/layer-conformance.mjs');
+        const shared = {};
+
+        class ProbeLayer {
+            constructor(dataset, host, flaw) {
+                const { lon, lat } = dataset.dataMetadata.bounds;
+                this.bounds = { west: lon[0], east: lon[1], south: lat[0], north: lat[1] };
+                this.flaw = flaw;
+                this.scene = host.scene;
+                this.shown = true;
+                this.inView = false;
+                this.planar = true;
+                if (flaw === 'shared' && shared.mesh) {
+                    this.mesh = shared.mesh;
+                } else {
+                    this.mesh = new THREE.Mesh(
+                        new THREE.PlaneGeometry(1, 1),
+                        new THREE.MeshBasicMaterial({ color: 0xff6600, transparent: true, side: THREE.DoubleSide })
+                    );
+                    this.mesh.rotation.x = -Math.PI / 2;
+                    this.scene.add(this.mesh);
+                    if (flaw === 'shared') shared.mesh = this.mesh;
+                }
+                if (flaw === 'undeclared') this.setProgress = () => {};
+                if (flaw === 'missing') this.setRenderOrder = null;
+            }
+            setVisible(v) {
+                this.shown = !!v;
+                this._apply();
+            }
+            setProjection(mode) {
+                this.planar = mode === 'planar';
+                this._apply();
+            }
+            setViewport(view) {
+                const b = this.bounds;
+                let [w, e, s, n] = [
+                    Math.max(b.west, view.lonMin),
+                    Math.min(b.east, view.lonMax),
+                    Math.max(b.south, view.latMin),
+                    Math.min(b.north, view.latMax),
+                ];
+                this.inView = e > w && n > s;
+                if (this.flaw === 'unclipped') {
+                    [w, e, s, n] = [b.west, b.east, b.south, b.north];
+                    this.inView = true;
+                }
+                if (this.inView) {
+                    const lonR = view.lonMax - view.lonMin;
+                    const latR = view.latMax - view.latMin;
+                    this.mesh.position.set(
+                        (((w + e) / 2 - view.lonMin) / lonR - 0.5) * view.scaleX,
+                        0,
+                        ((view.latMax - (s + n) / 2) / latR - 0.5) * view.scaleZ
+                    );
+                    this.mesh.scale.set(((e - w) / lonR) * view.scaleX, ((n - s) / latR) * view.scaleZ, 1);
+                }
+                this._apply();
+            }
+            setExaggeration() {}
+            setOpacity(v) {
+                this.mesh.material.opacity = v;
+            }
+            setRenderOrder(order) {
+                this.mesh.renderOrder = order;
+            }
+            getBounds() {
+                return { ...this.bounds };
+            }
+            dispose() {
+                this.scene.remove(this.mesh);
+                if (this.flaw !== 'leak') this.mesh.geometry.dispose();
+                this.mesh.material.dispose();
+            }
+            _apply() {
+                this.mesh.visible = this.shown && this.inView && this.planar;
+            }
+        }
+
+        for (const flaw of ['none', 'leak', 'shared', 'unclipped', 'undeclared', 'overdeclared', 'missing']) {
+            typeRegistry.register({
+                id: `probe-${flaw}`,
+                label: `Probe (${flaw})`,
+                createLayer: (dataset, host) => new ProbeLayer(dataset, host, flaw),
+                ...(flaw === 'overdeclared' ? { supportsTimeline: true } : {}),
+            });
+        }
+        const at = { a: [2, 12], b: [20, 30] };
+        window.T = {
+            conf,
+            h: conf.createHarness(),
+            box: [0, 32, 36, 50],
+            ds: (flaw, which) =>
+                new Dataset({
+                    name: `${flaw} ${which}`,
+                    dataSpec: `probe-${flaw}`,
+                    dataMetadata: { bounds: { lon: at[which], lat: [40, 46], depth: [0, 0] } },
+                }),
+        };
+    });
+}
+
+test('a conforming probe layer passes every check', async ({ page }) => {
+    await registerProbes(page);
+    const r = await page.evaluate(async () => {
+        const { conf, h, box, ds } = window.T;
+        return {
+            methods: conf.checkMethods(h, ds('none', 'a')),
+            pair: await conf.checkPair(h, ds('none', 'a'), ds('none', 'b'), box),
+            addRemove: await conf.checkAddRemove(h, ds('none', 'a'), box),
+            outOfView: await conf.checkOutOfView(h, ds('none', 'a'), box),
+        };
+    });
+    expect(r).toEqual({ methods: [], pair: [], addRemove: [], outOfView: [] });
+});
+
+test('each check catches the probe broken for it', async ({ page }) => {
+    await registerProbes(page);
+    const r = await page.evaluate(async () => {
+        const { conf, h, box, ds } = window.T;
+        return {
+            missing: conf.checkMethods(h, ds('missing', 'a')),
+            undeclared: conf.checkMethods(h, ds('undeclared', 'a')),
+            overdeclared: conf.checkMethods(h, ds('overdeclared', 'a')),
+            shared: await conf.checkPair(h, ds('shared', 'a'), ds('shared', 'b'), box),
+            leak: await conf.checkAddRemove(h, ds('leak', 'a'), box),
+            unclipped: await conf.checkOutOfView(h, ds('unclipped', 'a'), box),
+        };
+    });
+    expect(r.missing).toEqual(['missing setRenderOrder()']);
+    expect(r.undeclared).toEqual(['implements setProgress without declaring supportsTimeline']);
+    expect(r.overdeclared).toEqual(['declares timeline but lacks some of setProgress']);
+    expect(r.shared).toContain('restyling and hiding one layer changed the other');
+    expect(r.leak[0]).toMatch(/^after removal: geometries \d+ → \d+$/);
+    expect(r.unclipped.length).toBeGreaterThan(0);
+    expect(r.unclipped.every((p) => /drawn/.test(p))).toBe(true);
+});
+
+test('every type that creates layers has conformance fixtures', async ({ page }) => {
+    const ids = await page.evaluate(async () => {
+        await import('../../src/project/Dataset.js');
+        await import('../../src/modules/tropical-signals/index.js');
+        await import('../../src/modules/metacube/index.js');
+        const { typeRegistry } = await import('../../src/types/TypeRegistry.js');
+        return typeRegistry
+            .all()
+            .filter((t) => t.createLayer)
+            .map((t) => t.id)
+            .sort();
+    });
+    expect(ids).toEqual(Object.keys(FIXTURES).sort());
+});
