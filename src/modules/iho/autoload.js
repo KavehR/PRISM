@@ -4,7 +4,7 @@
  */
 import { Dataset } from '../../project/Dataset.js';
 import { createLogger } from '../../utils/Logger.js';
-import { s111DatasetOptions } from './s111.js';
+import { s111Dataset } from './s111.js';
 import { s102Dataset, s104Dataset } from './surfaces.js';
 
 const log = createLogger('IHOAutoLoad');
@@ -20,48 +20,16 @@ export async function loadIHO(APP, ihoConfig) {
     const s111Files = ihoConfig?.s111 || [];
     const s104Files = ihoConfig?.s104 || [];
     const s102Name = ihoConfig?.s102 === undefined ? 's102_bathy' : ihoConfig.s102;
-    const s111Renderer = APP.s111Renderer;
     log.info(`Auto-loading IHO S-100: ${s111Files.length} S-111, ${s102Name ? 1 : 0} S-102, ${s104Files.length} S-104`);
     APP.loading.show('Loading IHO S-100 datasets...');
 
-    // S-111 Surface Currents (load in parallel batches of 10)
+    // S-111 Surface Currents: a vector field whose layer reads the files
     if (s111Files.length) {
         try {
-            s111Renderer.clearLayers();
             APP.loading.update('Loading S-111 surface currents...');
-            const BATCH = 10;
-            for (let i = 0; i < s111Files.length; i += BATCH) {
-                const batch = s111Files.slice(i, i + BATCH);
-                const results = await Promise.all(
-                    batch.map(async (f) => {
-                        const [meta, buf] = await Promise.all([
-                            fetch(BASE + f + '.json').then((r) => r.json()),
-                            fetch(BASE + f + '.bin').then((r) => r.arrayBuffer()),
-                        ]);
-                        const f32 = new Float32Array(buf);
-                        const frameSize = meta.grid.nLon * meta.grid.nLat;
-                        const steps = meta.time.steps;
-                        return {
-                            meta,
-                            speed: f32.subarray(0, steps * frameSize),
-                            direction: f32.subarray(steps * frameSize),
-                            name: f,
-                        };
-                    })
-                );
-                for (const r of results) s111Renderer.visualize(r.meta, r.speed, r.direction, r.name);
-            }
-            s111Renderer.finalizeImport(
-                s111Renderer.layers.map((l) => ({
-                    meta: l.meta,
-                    speed: null,
-                    direction: null,
-                    candidate: { name: l.candidateName },
-                })),
-                s111DatasetOptions(s111Renderer.layers)
-            );
-            APP.navigationHelpers?.updateGoToBar();
-            log.info(`S-111 auto-loaded: ${s111Renderer.layers.length} layers`);
+            const dataSource = { type: 'grid-files', format: 's111', files: s111Files.map((f) => BASE + f + '.json') };
+            await addLayerDataset(APP, s111Dataset(s111Files, { dataSource }));
+            log.info(`S-111 auto-loaded: ${s111Files.length} grids`);
         } catch (e) {
             log.warn('S-111 autoload failed:', e.message, e);
         }

@@ -4,6 +4,7 @@
  */
 import { typeRegistry } from '../../types/TypeRegistry.js';
 import { s102Dataset, s104Dataset } from './surfaces.js';
+import { s111Dataset } from './s111.js';
 
 /**
  * PRISM intermediate format from tools/s100_convert.py / s102_convert.py:
@@ -82,10 +83,9 @@ typeRegistry.registerImporter({
         }
     },
     // S-102: a 2-D field dataset holding its grid (saving embeds it);
-    // S-104: one grid per file, combined below.
+    // S-104 and S-111: one grid per file, combined below.
     async load(c) {
         const files = { jsonFile: c.files.json, binFile: c.files.bin };
-        let result;
         if (c.format === 's102') {
             const { loadS102 } = await import('./S102Loader.js');
             const { meta, data } = await loadS102(files);
@@ -103,23 +103,34 @@ typeRegistry.registerImporter({
             return { candidate: c, format: 's104', grid: { name: c.name, meta, data } };
         } else if (c.format === 's111') {
             const { loadS111 } = await import('./S111Loader.js');
-            result = await loadS111(files);
-        } else {
-            return null;
+            const { meta, speed, direction } = await loadS111(files);
+            return { candidate: c, format: 's111', grid: { name: c.name, meta, speed, direction } };
         }
-        return { candidate: c, ...result };
+        return null;
     },
-    // The S-104 files of one import are one dataset with a grid each.
+    // The S-104 files of one import are one dataset with a grid each; so are the S-111 files.
     combine(results) {
-        const grids = results.filter((r) => r.format === 's104').map((r) => r.grid);
-        if (grids.length === 0) return results;
-        const dataset = s104Dataset(grids, {
-            dataSource: { type: 'file', format: 's104', files: grids.map((g) => g.name) },
-            localData: { tiles: grids.map(({ meta, data }) => ({ meta, data })) },
-            visible: true,
-        });
-        const first = results.find((r) => r.format === 's104');
-        return [...results.filter((r) => r.format !== 's104'), { candidate: first.candidate, format: 's104', dataset }];
+        const out = results.filter((r) => r.format !== 's104' && r.format !== 's111');
+        const s104 = results.filter((r) => r.format === 's104').map((r) => r.grid);
+        if (s104.length) {
+            const dataset = s104Dataset(s104, {
+                dataSource: { type: 'file', format: 's104', files: s104.map((g) => g.name) },
+                localData: { tiles: s104.map(({ meta, data }) => ({ meta, data })) },
+                visible: true,
+            });
+            out.push({ candidate: results.find((r) => r.format === 's104').candidate, format: 's104', dataset });
+        }
+        const s111 = results.filter((r) => r.format === 's111').map((r) => r.grid);
+        if (s111.length) {
+            const names = s111.map((g) => g.name);
+            const dataset = s111Dataset(names, {
+                dataSource: { type: 'file', format: 's111', files: names },
+                localData: { grids: s111 },
+                visible: true,
+            });
+            out.push({ candidate: results.find((r) => r.format === 's111').candidate, format: 's111', dataset });
+        }
+        return out;
     },
 });
 

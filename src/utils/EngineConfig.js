@@ -54,6 +54,9 @@ export const MEMORY_CAPS = Object.freeze({
     // ANGLE/D3D11 + RTX 5080: 512x512x1057 (1057 MB) succeeds, 512x512x1321
     // (1321 MB) returns INVALID_OPERATION. Held slightly under that.
     atlasResourceBytes: 1000 * 1024 * 1024,
+    // Vector-field arrows (12 vertices per cell): a column with more cells
+    // draws arrows on its surface only; particles and smoke keep every depth.
+    vectorArrowCells: 1_000_000,
 });
 
 /** Decode workers: one per hardware thread (4 when unknown), at most MAX_WORKERS. */

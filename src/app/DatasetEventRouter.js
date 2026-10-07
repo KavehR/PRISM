@@ -5,8 +5,6 @@
  *   - ACTIVE_DATASET_CHANGED  → texture swap, controls rebuild, timeline sync
  *   - ACTIVE_GROUP_CHANGED    → merged controls, composite timeline, MHW
  *   - VISIBILITY_CHANGED      → per-renderer show/hide dispatch
- *   - s111:visibility:changed → S-111 sub-layer toggles
- *   - DATASET_REMOVED         → streamed-currents cleanup
  *
  * All state accessed through the constructor-injected APP reference.
  *
@@ -70,12 +68,6 @@ export class DatasetEventRouter {
 
         eventBus.on(DatasetEvents.VISIBILITY_CHANGED, ({ datasetId, visible }) =>
             this._onVisibilityChanged(datasetId, visible)
-        );
-
-        eventBus.on('s111:visibility:changed', (e) => this._onS111SubVisibility(e));
-
-        eventBus.on(ProjectEvents.DATASET_REMOVED, ({ datasetId, dataset }) =>
-            this._onStreamedCurrentsRemoved(datasetId, dataset)
         );
     }
 
@@ -235,7 +227,7 @@ export class DatasetEventRouter {
                 APP.timelineAnimator?.registerRenderer(va);
                 adapters.push(va);
             }
-            // S111 currents adapter is registered persistently — no action needed
+            // Vector-field layers are on the timeline already (their own registration)
         }
         if (adapters.length > 0) {
             APP._groupTimelineAdapters = adapters;
@@ -286,45 +278,13 @@ export class DatasetEventRouter {
             return;
         }
 
-        // S-111 / Currents dataset
-        if (dataset.id === APP.s111DatasetId) {
-            const tr = dataset.s111Metadata?.timeRange;
-            if (tr?.max > 0) APP.timelinePanel.setTimeRange(tr);
-            const s111HasHier = Object.keys(dataset.s111Metadata?.hierarchy || {}).length > 0;
-            if (s111HasHier) {
-                APP.s111Renderer.setTimelineTitle();
-            } else {
-                APP.timelinePanel.setTitle(`Timeline: ${dataset.name}`);
-            }
-            APP.timelinePanel.show();
-            const trailSl = this._ensureS111TrailSlider();
-            if (trailSl) trailSl.style.display = 'flex';
-            const ptg = this._ensureS111ParticleToggle();
-            if (ptg) ptg.style.display = 'flex';
-            const smk = this._ensureS111SmokeToggle();
-            if (smk) smk.style.display = 'flex';
-            const phy = this._ensureS111PhysicsToggles();
-            if (phy) phy.style.display = 'flex';
-            APP.dockManager?.recalculateLayout();
-            this._registerGroupSiblingAdapters(dataset);
-            return;
-        }
-
-        // Streamed currents (Phase C1)
+        // Vector fields (currents): the display widgets act on this dataset
         if (dataset.dataSpec === DataSpec.S111_CURRENT) {
             const tr = dataset.s111Metadata?.timeRange;
             if (tr?.max > 0) APP.timelinePanel.setTimeRange(tr);
-            APP.timelinePanel.setTitle(`Timeline: Currents \u2014 ${dataset.name}`);
+            APP.timelinePanel.setTitle(`Timeline: ${dataset.name}`);
             APP.timelinePanel.show();
-            const trailSlider = this._ensureS111TrailSlider();
-            if (trailSlider) trailSlider.style.display = 'flex';
-            const ptg = this._ensureS111ParticleToggle();
-            if (ptg) ptg.style.display = 'flex';
-            const smk2 = this._ensureS111SmokeToggle();
-            if (smk2) smk2.style.display = 'flex';
-            const phy2 = this._ensureS111PhysicsToggles();
-            if (phy2) phy2.style.display = 'flex';
-            APP.dockManager?.recalculateLayout();
+            this._showVectorFieldWidgets();
             this._registerGroupSiblingAdapters(dataset);
             return;
         }
@@ -397,6 +357,21 @@ export class DatasetEventRouter {
         // Generic
         APP.timelinePanel.setTitle(`Timeline: ${dataset.name}`);
         APP.timelinePanel.show();
+    }
+
+    /** Show the vector-field display widgets (Arrow Size … physics), synced to their targets. */
+    _showVectorFieldWidgets() {
+        for (const ensure of [
+            this._ensureS111TrailSlider,
+            this._ensureS111ParticleToggle,
+            this._ensureS111SmokeToggle,
+            this._ensureS111PhysicsToggles,
+        ]) {
+            const el = ensure?.();
+            if (el) el.style.display = 'flex';
+        }
+        this.APP._syncVectorFieldWidgets?.();
+        this.APP.dockManager?.recalculateLayout();
     }
 
     syncTimelineForGroup(groupKey, childIds) {
@@ -516,7 +491,7 @@ export class DatasetEventRouter {
                     }
                     if (ds.dataSpec === DataSpec.S111_CURRENT) hasCurrents = true;
                 }
-                // S111 adapter is registered persistently — included automatically
+                // Vector-field layers are on the timeline already (their own registration)
                 APP._groupTimelineAdapters = adapters.length > 0 ? adapters : null;
 
                 APP.timelinePanel.setTimeRange({ min: tMin, max: tMax });
@@ -524,18 +499,8 @@ export class DatasetEventRouter {
                 APP.timelinePanel.setTitle(`Timeline: ${groupKey} \u2014 ${visCount} layers synced`);
                 APP.timelinePanel.show();
 
-                // Show S111 widgets if currents are in the group
-                if (hasCurrents) {
-                    const trailSlider = this._ensureS111TrailSlider();
-                    if (trailSlider) trailSlider.style.display = 'flex';
-                    const ptg2 = this._ensureS111ParticleToggle();
-                    if (ptg2) ptg2.style.display = 'flex';
-                    const smk3 = this._ensureS111SmokeToggle();
-                    if (smk3) smk3.style.display = 'flex';
-                    const phy3 = this._ensureS111PhysicsToggles();
-                    if (phy3) phy3.style.display = 'flex';
-                    APP.dockManager?.recalculateLayout();
-                }
+                // The display widgets act on the group's vector fields
+                if (hasCurrents) this._showVectorFieldWidgets();
 
                 log.info(`Group timeline sync: ${adapters.length} adapters for "${groupKey}"`);
                 return;
@@ -709,52 +674,17 @@ export class DatasetEventRouter {
             log.info(`Layer visibility changed (${datasetId}):`, visible);
         }
 
-        // S-111 Surface Currents
-        const s111Ds = volDs?.dataSpec === DataSpec.S111_CURRENT ? volDs : null;
-        const s111Renderer = APP.s111Renderer;
-        if (s111Ds && s111Renderer.layers.length > 0) {
-            const hier = s111Ds.s111Metadata?.hierarchy;
-            const hasHier = hier && Object.keys(hier).length > 0;
-            if (hasHier) {
-                for (const tk in hier) {
-                    for (const pk in hier[tk].periods) {
-                        for (const li of hier[tk].periods[pk].layers) {
-                            const layer = s111Renderer.findLayer(li.layerIndex);
-                            if (!layer) continue;
-                            const v = visible && li.visible !== false;
-                            s111Renderer._applyLayerVisibility(layer, v);
-                        }
-                    }
-                }
+        // Vector fields: the eye also shows or hides the timeline
+        if (volDs?.dataSpec === DataSpec.S111_CURRENT && APP.timelinePanel) {
+            if (visible) {
+                const tr = volDs.s111Metadata?.timeRange;
+                if (tr?.max > 0) APP.timelinePanel.setTimeRange(tr);
+                APP.timelinePanel.setTitle(`Timeline: ${volDs.name}`);
+                APP.timelinePanel.show();
             } else {
-                // Flat dataset (no hierarchy) — toggle only this dataset's layers
-                const indices = s111Ds.s111Metadata?.layerIndices;
-                if (indices) {
-                    for (const idx of indices) {
-                        const layer = s111Renderer.findLayer(idx);
-                        if (layer) s111Renderer._applyLayerVisibility(layer, visible);
-                    }
-                } else if (datasetId === APP.s111DatasetId) {
-                    // Legacy fallback — toggle all layers
-                    for (const layer of s111Renderer.layers) s111Renderer._applyLayerVisibility(layer, visible);
-                }
+                APP.timelinePanel.setTitle('Timeline');
+                APP.timelinePanel.hide();
             }
-            if (APP.timelinePanel) {
-                if (visible) {
-                    const tr = s111Ds.s111Metadata?.timeRange;
-                    if (tr?.max > 0) APP.timelinePanel.setTimeRange(tr);
-                    if (hasHier && datasetId === APP.s111DatasetId) {
-                        s111Renderer.setTimelineTitle();
-                    } else {
-                        APP.timelinePanel.setTitle(`Timeline: ${s111Ds.name}`);
-                    }
-                    APP.timelinePanel.show();
-                } else {
-                    APP.timelinePanel.setTitle('Timeline');
-                    APP.timelinePanel.hide();
-                }
-            }
-            log.info(`S-111 visibility changed (${s111Ds.name}):`, visible);
         }
 
         // 2-D fields over time: the eye also shows or hides the timeline
@@ -789,57 +719,5 @@ export class DatasetEventRouter {
             log.info(`TS ${st.meta.station.name} visibility:`, visible);
         }
         APP.requestRender?.();
-    }
-
-    _onS111SubVisibility({ datasetId, tierKey, periodKey, layerIndex, visible }) {
-        const APP = this.APP;
-        const s111Renderer = APP.s111Renderer;
-
-        if (layerIndex !== undefined) {
-            const layer = s111Renderer.findLayer(layerIndex);
-            if (layer) s111Renderer._applyLayerVisibility(layer, visible);
-        } else {
-            const ds = APP.projectManager.getDataset(datasetId);
-            if (!ds) return;
-            const hier = ds.s111Metadata.hierarchy;
-            for (const tk in hier) {
-                for (const pk in hier[tk].periods) {
-                    for (const layerInfo of hier[tk].periods[pk].layers) {
-                        const layer = s111Renderer.findLayer(layerInfo.layerIndex);
-                        if (layer) s111Renderer._applyLayerVisibility(layer, layerInfo.visible !== false);
-                    }
-                }
-            }
-        }
-        s111Renderer.setTimelineTitle();
-    }
-
-    _onStreamedCurrentsRemoved(datasetId, dataset) {
-        const APP = this.APP;
-        const streamed = APP._streamedCurrentsDatasetIds;
-        if (!streamed?.has(datasetId)) return;
-        streamed.delete(datasetId);
-
-        const s111Renderer = APP.s111Renderer;
-        const hier = dataset?.s111Metadata?.hierarchy;
-        if (hier) {
-            for (const tk in hier) {
-                for (const pk in hier[tk].periods) {
-                    for (const li of hier[tk].periods[pk].layers) {
-                        if (Number.isFinite(li.layerIndex)) {
-                            s111Renderer.removeLayerByIndex(li.layerIndex);
-                        }
-                    }
-                }
-            }
-        }
-
-        const hasIHO = APP.s111DatasetId && APP.projectManager.getDataset(APP.s111DatasetId);
-        if (!hasIHO && streamed.size === 0 && APP.timelinePanel) {
-            const s111Slider = document.getElementById('s111-trail-slider');
-            if (s111Slider) s111Slider.style.display = 'none';
-        }
-
-        log.info(`Streamed currents dataset cleaned up: ${dataset?.name || datasetId}`);
     }
 }

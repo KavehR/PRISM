@@ -419,17 +419,16 @@ export function createSosBridge(app, datasetId) {
 }
 
 /**
- * Create a bridge for S-111 current datasets (MEDSEA currents, streamed currents).
+ * Create a bridge for vector-field datasets (IHO S-111, MEDSEA and streamed currents).
  */
 export function createS111Bridge(app, datasetId) {
     return {
         applyValue(controlId, value) {
+            const layer = app.layers?.get(datasetId);
             switch (controlId) {
-                case 'opacity': {
-                    const s111 = app.s111Renderer;
-                    s111?.setOpacity(value, s111.layersForDataset(app.projectManager?.getDataset(datasetId)));
+                case 'opacity':
+                    layer?.setOpacity(value);
                     break;
-                }
                 case 'exaggeration_surface':
                     if (app._elevationAllSync && typeof app.setSurfaceExaggeration === 'function') {
                         app.setSurfaceExaggeration(value);
@@ -445,8 +444,8 @@ export function createS111Bridge(app, datasetId) {
                     }
                     break;
                 case 'color_ramp':
-                    if (app.s111GradientAdapter && typeof app.loadGradientForDEM === 'function') {
-                        app.loadGradientForDEM(app.s111GradientAdapter);
+                    if (layer?.gradient && typeof app.loadGradientForDEM === 'function') {
+                        app.loadGradientForDEM(layer.gradient);
                     }
                     break;
             }

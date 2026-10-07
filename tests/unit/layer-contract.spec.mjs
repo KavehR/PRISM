@@ -11,6 +11,7 @@ import { BOX, OGC_DATASETS, routeOgc } from '../helpers/ogc-fixtures.mjs';
 import { TRACK_DATASETS, routeTracks } from '../helpers/track-fixtures.mjs';
 import { VECTOR_DATASETS } from '../helpers/vector-fixtures.mjs';
 import { LOCAL_FIELD } from '../helpers/field-fixtures.mjs';
+import { CURRENTS } from '../helpers/currents-fixtures.mjs';
 
 const HARNESS_URL = `${APP_BASE}/tests/unit/__layer-contract-harness.html`;
 const IMPORTS = {
@@ -29,6 +30,7 @@ const FIXTURES = {
     ...TRACK_DATASETS,
     'vector-features': { a: wfs.a, b: VECTOR_DATASETS['vector-features'].b },
     '2d-field': { a: wcs.a, b: LOCAL_FIELD },
+    'vector-field': CURRENTS,
 };
 
 test.beforeEach(async ({ page }) => {

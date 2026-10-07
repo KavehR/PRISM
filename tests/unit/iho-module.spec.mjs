@@ -8,7 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
-import { parseS111Filename, s111DatasetOptions } from '../../src/modules/iho/s111.js';
+import { parseS111Filename, s111Dataset } from '../../src/modules/iho/s111.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const HARNESS_URL = `${APP_BASE}/tests/unit/__iho-module-harness.html`;
@@ -37,32 +37,32 @@ test('S-111 file names give period, area, agency and year', () => {
     expect(parseS111Filename('Currents (thetao)').periodKey).toBe('unknown');
 });
 
-test('IHO S-111 dataset options group layers by period and label them', () => {
-    const layer = (name, i) => ({ candidateName: name, layerIndex: i, mesh: { visible: true } });
-    const layers = [
-        layer('s111_111FR00_20250601_20250604_A1_dcf2', 0),
-        layer('s111_111FR00_20250605_20250608_A2_dcf2', 1),
-        layer('s111_111FR00_20250602_20250602_A3_dcf2', 2),
+test('IHO S-111 files are one vector field, grids in folders by period', () => {
+    const names = [
+        's111_111FR00_20250601_20250604_A1_dcf2',
+        's111_111FR00_20250605_20250608_A2_dcf2',
+        's111_111FR00_20250602_20250602_A3_dcf2',
     ];
-    const opts = s111DatasetOptions(layers, { visible: true });
+    const dataSource = { type: 'grid-files', format: 's111', files: names.map((n) => `${n}.json`) };
+    const opts = s111Dataset(names, { dataSource, visible: true });
     expect(opts).toMatchObject({
         name: 'S-111 Surface Currents',
-        sourceType: 'iho-s111',
-        basePath: 'data/IHO/converted/',
-        group: 'IHO S-111',
-        description: '3 layers, Brittany coast',
-        year: '2025',
-        org: 'SHOM',
-        visible: true,
+        dataSpec: 'vector-field',
+        dataSource,
+        dataMetadata: { group: 'IHO S-111', description: '3 layers, Brittany coast' },
+        s111Metadata: { year: '2025', org: 'SHOM', layerCount: 3 },
+        visualization: { visible: true },
     });
-    const periods = opts.hierarchy.s111.periods;
-    expect(opts.hierarchy.s111.label).toBe('S-111 Surface Currents');
+    const { hierarchy } = opts.s111Metadata;
+    const periods = hierarchy.s111.periods;
+    expect(hierarchy.s111.label).toBe('S-111 Surface Currents');
     expect(Object.keys(periods)).toEqual(['jun1_4', 'jun5_8']);
-    expect(periods.jun1_4.layers.map((l) => [l.layerIndex, l.areaCode])).toEqual([
-        [0, 'A1'],
-        [2, 'A3'],
+    // Grid i is file i, its eye on; the period gives the hover label
+    expect(periods.jun1_4.layers.map((l) => [l.layerIndex, l.areaCode, l.visible])).toEqual([
+        [0, 'A1', true],
+        [2, 'A3', true],
     ]);
-    expect(layers[1].labels).toEqual({ areaCode: 'A2', period: 'Jun 5-8', org: 'SHOM' });
+    expect(periods.jun5_8).toMatchObject({ label: 'Jun 5-8', org: 'SHOM' });
 });
 
 test('core code never imports a module', () => {
@@ -75,7 +75,7 @@ test('core code never imports a module', () => {
     expect(offenders).toEqual([]);
 });
 
-test('S-111 finalizeImport without IHO options names nothing IHO; IHO ramps', async ({ page }) => {
+test('vector-field hover labels come from its hierarchy, none without one; IHO ramps', async ({ page }) => {
     await page.route(HARNESS_URL, (route) =>
         route.fulfill({
             contentType: 'text/html',
@@ -84,32 +84,50 @@ test('S-111 finalizeImport without IHO options names nothing IHO; IHO ramps', as
     );
     await page.goto(HARNESS_URL);
     const r = await page.evaluate(async () => {
-        const { S111Renderer } = await import('../../src/rendering/renderers/S111Renderer.js');
-        const { projectManager } = await import('../../src/project/ProjectManager.js');
+        const THREE = await import('three');
+        const { Dataset } = await import('../../src/project/Dataset.js');
+        const { createVectorFieldLayer } = await import('../../src/layers/VectorFieldLayer.js');
         const ramps = await import('../../src/modules/iho/ramps.js');
-        const s111 = new S111Renderer({});
-        s111._layers.push({
-            geoBounds: { west: 0, east: 1, south: 40, north: 41 },
-            meta: { time: {} },
-            candidateName: 'Currents',
-            mesh: { visible: true },
-        });
-        s111._applyLayerVisibility = () => {};
-        s111.finalizeImport([]);
-        const ds = projectManager.getAllDatasets()[0];
+        const host = {
+            scene: new THREE.Scene(),
+            projection: () => 'planar',
+            view: () => ({ lonMin: -10, lonMax: 10, latMin: 30, latMax: 50, scaleX: 2, scaleZ: 2 }),
+        };
+        const grid = {
+            name: 'g',
+            meta: {
+                grid: { nLon: 2, nLat: 2 },
+                time: { steps: 1, first: null },
+                bounds: { west: 0, east: 1, south: 40, north: 41 },
+                speed: { max: 1 },
+                noDataValue: -9999,
+            },
+            speed: new Float32Array(4).fill(0.5),
+            direction: new Float32Array(4).fill(90),
+        };
+        const labelsOf = async (s111Metadata) => {
+            const ds = new Dataset({
+                name: 'Currents',
+                dataSpec: 'vector-field',
+                localData: { grids: [grid] },
+                s111Metadata,
+            });
+            const layer = createVectorFieldLayer(ds, host);
+            await layer.ready;
+            const labels = layer.renderer.layers[0].labels;
+            layer.dispose();
+            return labels;
+        };
+        const period = { label: 'Jun 1-4', org: 'SHOM', layers: [{ layerIndex: 0, areaCode: 'A1' }] };
         return {
-            name: ds.name,
-            group: ds.dataMetadata.group ?? null,
-            description: ds.dataMetadata.description,
-            hierarchy: ds.s111Metadata.hierarchy,
+            plain: await labelsOf({}),
+            iho: await labelsOf({ hierarchy: { s111: { label: 'S-111', periods: { p: period } } } }),
             ramps: [ramps.BATHY_STOPS.length, ramps.WATER_LEVEL_STOPS.length],
         };
     });
     expect(r).toEqual({
-        name: 'Surface Currents',
-        group: null,
-        description: '1 layers',
-        hierarchy: {},
+        plain: {},
+        iho: { areaCode: 'A1', period: 'Jun 1-4', org: 'SHOM' },
         ramps: [10, 6],
     });
 });

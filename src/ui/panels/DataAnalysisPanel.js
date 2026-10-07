@@ -24,6 +24,7 @@ import { projectManager, ProjectEvents } from '../../project/ProjectManager.js';
 import { createBridgeForDataset } from '../bridges/ControlBridges.js';
 import { trackRenderers } from '../../layers/TrackLayer.js';
 import { fieldLayers } from '../../layers/FieldLayer.js';
+import { vectorFieldGrids } from '../../layers/VectorFieldLayer.js';
 import { ControlFactory } from '../components/ControlFactory.js';
 import { INNER_RADIUS } from '../../utils/CoordinateTransforms.js';
 import { volumeDepthKm } from '../../utils/depthMapping.js';
@@ -812,8 +813,8 @@ export class DataAnalysisPanel {
 
     _sampleS111AtMouse() {
         const APP = this.APP;
-        const renderer = APP.s111Renderer;
-        if (!renderer?.layers?.length) return null;
+        const grids = vectorFieldGrids(APP);
+        if (!grids.length) return null;
 
         this._raycaster.setFromCamera(this._mouse, APP.camera);
 
@@ -821,7 +822,7 @@ export class DataAnalysisPanel {
         const camDist = APP.camera.position.length();
         this._raycaster.params.Line.threshold = 0.005 * camDist;
 
-        for (const layer of renderer.layers) {
+        for (const layer of grids) {
             if (!layer.mesh.visible) continue;
 
             const hits = this._raycaster.intersectObject(layer.mesh, false);

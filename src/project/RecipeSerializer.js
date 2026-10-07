@@ -66,13 +66,15 @@ export function resolveBundleKey(dataset) {
             return 'tracking';
 
         case DataSpec.S111_CURRENT: {
-            if (src.type === 'cmems-currents') {
-                const bp = src.basePath || '';
-                if (/3mo/i.test(bp)) return 'medseaCurrents3mo';
-                if (/hires/i.test(bp)) return 'medseaCurrentsHiRes';
+            const p = [src.basePath, ...(Array.isArray(src.files) ? src.files : [])].join(' ');
+            if (/MEDSEA/i.test(p)) {
+                if (/3mo/i.test(p)) return 'medseaCurrents3mo';
+                if (/hires/i.test(p)) return 'medseaCurrentsHiRes';
                 return 'medseaCurrents';
             }
-            return 'ihoS111';
+            // The bundled IHO S-111 files (older files: type iho-s111); streams and imports are not bundles
+            const bundled = src.type === 'iho-s111' || (src.type === 'grid-files' && src.format === 's111');
+            return bundled ? 'ihoS111' : null;
         }
         case DataSpec.OVERLAY_2D:
             // Older files: their IHO surfaces come back with the IHO bundle

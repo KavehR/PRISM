@@ -1,13 +1,13 @@
 /**
- * F04 regression: particle advection on a 2-D S-111 layer writes the new
+ * F04 regression: particle advection on a 2-D vector field writes the new
  * latitude. A stray `lat` reference threw every frame, and since animate()
  * advects before rendering, the 3-D view stopped redrawing.
  */
 import { test, expect } from '../fixtures/prism-app.fixture.mjs';
 
 test('2-D particle layer advects without error', async ({ prismPage: page }) => {
-    const r = await page.evaluate(() => {
-        const s111 = APP.s111Renderer;
+    const r = await page.evaluate(async () => {
+        const { Dataset } = await import('./src/project/Dataset.js');
         const nLon = 3,
             nLat = 3;
         const meta = {
@@ -19,11 +19,16 @@ test('2-D particle layer advects without error', async ({ prismPage: page }) => 
         };
         const speed = new Float32Array(nLon * nLat).fill(0.5);
         const direction = new Float32Array(nLon * nLat).fill(45);
-        const layer = s111.visualize(meta, speed, direction, 'F04_TEST');
-        s111._applyLayerVisibility(layer, true);
-        s111.setParticleMode(true);
+        const ds = new Dataset({
+            name: 'F04',
+            dataSpec: 'vector-field',
+            localData: { grids: [{ name: 'F04_TEST', meta, speed, direction }] },
+        });
+        const layer = APP.layers.create(ds);
+        await layer.ready;
+        layer.setDisplay({ flow: 'particles' });
 
-        const p = layer.particles;
+        const p = layer.renderer.layers[0].particles;
         const before = Float32Array.from(p._positions);
         let error = null;
         try {
@@ -36,8 +41,7 @@ test('2-D particle layer advects without error', async ({ prismPage: page }) => 
             if (p._positions[i * 2 + 1] !== before[i * 2 + 1]) latMoved++;
         }
 
-        s111.setParticleMode(false);
-        s111.removeLayerByIndex(layer.layerIndex);
+        APP.layers.remove(ds.id);
         return { error, latMoved, count: p.particleCount };
     });
     expect(r.error).toBeNull();

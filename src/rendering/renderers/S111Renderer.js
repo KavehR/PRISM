@@ -12,8 +12,6 @@
 import * as THREE from 'three';
 import { createLogger } from '../../utils/Logger.js';
 import { GLOBE_R, STACK_OFFSET_M } from '../../utils/CoordinateTransforms.js';
-import { projectManager } from '../../project/ProjectManager.js';
-import { Dataset, DataSpec } from '../../project/Dataset.js';
 import { createS111LineMaterial } from './S111LineMaterial.js';
 import { S111ParticleLayer } from './S111ParticleLayer.js';
 import { S111ParticleLayer3D } from './S111ParticleLayer3D.js';
@@ -56,12 +54,10 @@ export class S111Renderer {
      *     nothing is drawn outside it;
      *   planarY(m), globeR(m) — world Y and globe radius of a signed altitude in metres;
      *   camera?(), canvas?() — screen-space arrow size (a fixed share of the frame without them);
-     *   seabedAt?(lon, lat) — seabed depth in metres (Infinity: unknown), culls what lies below;
-     *   app? — host app of the dataset bookkeeping (finalizeImport, setTimelineTitle, …)
+     *   seabedAt?(lon, lat) — seabed depth in metres (Infinity: unknown), culls what lies below
      */
     constructor(ctx) {
         this._ctx = ctx;
-        this._app = ctx.app ?? {};
         this._layers = [];
         this._projA = new THREE.Vector3();
         this._projB = new THREE.Vector3();
@@ -305,23 +301,10 @@ export class S111Renderer {
 
     // ── Layer management ──
 
-    /**
-     * Remove all S-111 layers from the scene and clean up resources.
-     */
+    /** Remove every layer from the scene and free its GPU objects. */
     clearLayers() {
         for (const layer of this._layers) this._disposeLayer(layer);
         this._layers.length = 0;
-        document.getElementById('goto-layer-bar')?.remove();
-        // Remove dataset from ProjectManager
-        if (this._app.s111DatasetId) {
-            projectManager.removeDataset(this._app.s111DatasetId);
-            this._app.s111DatasetId = null;
-        }
-        // Unregister from TimelineAnimator
-        if (this._app._s111TimelineAdapter) {
-            this._app.timelineAnimator?.unregisterRenderer(this._app._s111TimelineAdapter);
-            this._app._s111TimelineAdapter = null;
-        }
     }
 
     /**
@@ -462,32 +445,6 @@ export class S111Renderer {
     }
 
     /**
-     * Layers of one S-111 dataset, routed like the visibility handler
-     * (DatasetEventRouter._onVisibilityChanged): hierarchy, else flat
-     * layerIndices, else every layer for the legacy single dataset.
-     * @param {Object} dataset
-     * @returns {Object[]}
-     */
-    layersForDataset(dataset) {
-        const md = dataset?.s111Metadata;
-        const hier = md?.hierarchy;
-        let indices;
-        if (hier && Object.keys(hier).length > 0) {
-            indices = [];
-            for (const tk in hier) {
-                for (const pk in hier[tk].periods) {
-                    for (const li of hier[tk].periods[pk].layers) indices.push(li.layerIndex);
-                }
-            }
-        } else if (md?.layerIndices) {
-            indices = md.layerIndices;
-        } else {
-            return dataset && dataset.id === this._app.s111DatasetId ? [...this._layers] : [];
-        }
-        return this._layers.filter((l) => indices.includes(l.layerIndex));
-    }
-
-    /**
      * Rendering → Opacity for the given layers (default: all): arrows,
      * particles and smoke.
      * @param {number} value 0..1
@@ -592,8 +549,10 @@ export class S111Renderer {
      * @param {Float32Array} direction   — surface-slab direction (compass, degrees)
      * @param {string} candidateName
      * @param {{speed3D: Float32Array, direction3D: Float32Array, depthAxis: number[]} | null} [extras3D]
+     * @param {{surfaceArrows?: boolean}} [opts] - surfaceArrows: arrows on the surface slab
+     *   only, the column (extras3D) left to particles and smoke
      */
-    visualize(meta, speed, direction, candidateName, extras3D = null) {
+    visualize(meta, speed, direction, candidateName, extras3D = null, { surfaceArrows = false } = {}) {
         const self = this;
 
         const { nLon, nLat } = meta.grid;
@@ -609,10 +568,11 @@ export class S111Renderer {
         // the axis degenerates to a single surface slab (nDepth=1,
         // depthAxis=[0]) so the unified loop collapses to the original
         // arrow field with no overhead.
-        const nDepth = extras3D ? extras3D.depthAxis?.length || meta.grid.nDepth || 1 : 1;
-        const depthAxis = extras3D?.depthAxis || [0];
-        const sourceSpeed = extras3D?.speed3D || speed;
-        const sourceDirection = extras3D?.direction3D || direction;
+        const column = extras3D && !surfaceArrows ? extras3D : null;
+        const nDepth = column ? column.depthAxis?.length || meta.grid.nDepth || 1 : 1;
+        const depthAxis = column?.depthAxis || [0];
+        const sourceSpeed = column?.speed3D || speed;
+        const sourceDirection = column?.direction3D || direction;
         const cellsPerSlice = nLon * nLat;
         const frameSize = nDepth * cellsPerSlice;
 
@@ -1137,148 +1097,5 @@ export class S111Renderer {
         self._layers.push(layerObj);
         log.info(`S-111 particle-only layer added: ${nLon}x${nLat}x${nDepth}, ${steps} steps`);
         return layerObj;
-    }
-
-    // ── Timeline integration ──
-
-    /**
-     * Build and set the Timeline header title from S-111 dataset metadata.
-     * "Timeline: IHO -- S-111 Surface Currents -- Jun 1-4 (N) 2025 (SHOM)"
-     */
-    setTimelineTitle() {
-        if (!this._app.timelinePanel || !this._app.s111DatasetId) return;
-        const ds = projectManager.getDataset(this._app.s111DatasetId);
-        if (!ds) return;
-        const meta = ds.s111Metadata;
-        const hier = meta.hierarchy;
-        // Find the first tier label (should be "S-111 Surface Currents")
-        const tierKey = Object.keys(hier)[0];
-        const tier = hier[tierKey];
-        const tierLabel = tier?.label || 'S-111';
-        // Find visible period(s) for context — pick the first visible one
-        let periodCtx = '';
-        for (const pk in tier?.periods || {}) {
-            const p = tier.periods[pk];
-            if (p.layers.some((l) => l.visible !== false)) {
-                const count = p.layers.filter((l) => l.visible !== false).length;
-                periodCtx = `${p.label} (${count})${p.year ? ' ' + p.year : ''}${p.org ? ' (' + p.org + ')' : ''}`;
-                break;
-            }
-        }
-        const parts = ['Timeline: IHO', tierLabel];
-        if (periodCtx) parts.push(periodCtx);
-        this._app.timelinePanel.setTitle(parts.join(' \u2013 '));
-    }
-
-    /**
-     * Finalize S-111 import: build Outliner hierarchy, register timeline, create dataset.
-     * NOTE: Caller is responsible for updating the Go-to bar after this returns.
-     */
-    finalizeImport(results, opts = {}) {
-        if (this._layers.length === 0) return;
-
-        // Compute combined geographic bounds
-        let geoW = Infinity,
-            geoE = -Infinity,
-            geoS = Infinity,
-            geoN = -Infinity;
-        for (const l of this._layers) {
-            geoW = Math.min(geoW, l.geoBounds.west);
-            geoE = Math.max(geoE, l.geoBounds.east);
-            geoS = Math.min(geoS, l.geoBounds.south);
-            geoN = Math.max(geoN, l.geoBounds.north);
-        }
-        log.info(
-            `S-111 geo bounds: lon [${geoW.toFixed(3)}, ${geoE.toFixed(3)}], lat [${geoS.toFixed(3)}, ${geoN.toFixed(3)}]`
-        );
-
-        // ── Compute time range from first/last timestamps across all layers ──
-        let timeMin = Infinity,
-            timeMax = -Infinity;
-        for (const layer of this._layers) {
-            if (layer.meta.time.first) {
-                // Parse ISO-ish format: "20250601T000000Z"
-                const t = Date.parse(
-                    layer.meta.time.first.replace(/(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z/, '$1-$2-$3T$4:$5:$6Z')
-                );
-                if (!isNaN(t)) timeMin = Math.min(timeMin, t);
-            }
-            if (layer.meta.time.last) {
-                const t = Date.parse(
-                    layer.meta.time.last.replace(/(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z/, '$1-$2-$3T$4:$5:$6Z')
-                );
-                if (!isNaN(t)) timeMax = Math.max(timeMax, t);
-            }
-        }
-
-        // ── Create Dataset in ProjectManager ──
-        // Names, group and the Outliner hierarchy come from the importer
-        // (IHO S-111: modules/iho/s111.js s111DatasetOptions).
-        const s111Dataset = new Dataset({
-            name: opts.name || 'Surface Currents',
-            dataSpec: DataSpec.S111_CURRENT,
-            dataSource: {
-                type: opts.sourceType || 'file',
-                basePath: opts.basePath || '',
-                files: this._layers.map((l) => l.candidateName),
-            },
-            dataMetadata: {
-                group: opts.group,
-                description: opts.description || `${this._layers.length} layers`,
-                bounds: { lon: [geoW, geoE], lat: [geoS, geoN] },
-            },
-            visualization: { visible: opts.visible !== undefined ? opts.visible : false, projection: 'planar' },
-            s111Metadata: {
-                hierarchy: opts.hierarchy || {},
-                timeRange: { min: isFinite(timeMin) ? timeMin : 0, max: isFinite(timeMax) ? timeMax : 0 },
-                layerCount: this._layers.length,
-                year: opts.year || '',
-                org: opts.org || '',
-            },
-        });
-        projectManager.addDataset(s111Dataset);
-        this._app.s111DatasetId = s111Dataset.id;
-
-        // IHO S-100 starts hidden by default — hide all S-111 meshes
-        // (route through _applyLayerVisibility so _userVisible stays
-        // consistent). Callers can override via opts.visible = true.
-        const startVisible = opts.visible !== undefined ? opts.visible : false;
-        for (const layer of this._layers) this._applyLayerVisibility(layer, startVisible);
-
-        // ── Timeline integration ──
-        if (this._app.timelineAnimator) {
-            this._app._s111TimelineAdapter = this._createTimelineAdapter();
-            this._app.timelineAnimator.registerRenderer(this._app._s111TimelineAdapter);
-        }
-        if (this._app.timelinePanel && s111Dataset.s111Metadata.timeRange.max > 0) {
-            this._app.timelinePanel.setTimeRange(s111Dataset.s111Metadata.timeRange);
-            this.setTimelineTitle();
-            // DOM widget for the Motion Trails slider is owned by
-            // prism-app.html — it needs to mount for streamed-currents
-            // sessions too (not just IHO auto-load), so `_ensureS111TrailSlider()`
-            // lives next to `_ensureTrackingArrowToggle()`.
-            this._app._ensureS111TrailSlider?.();
-        }
-
-        log.info(`S-111 import complete: ${this._layers.length} layers, dataset ${s111Dataset.id}`);
-    }
-
-    // ── Private helpers ──
-
-    /**
-     * Create a timeline adapter that implements setProgress() for TimelineAnimator.
-     * Maps 0-1 progress to time steps across all visible layers.
-     */
-    _createTimelineAdapter() {
-        const self = this;
-        return {
-            setProgress(progress) {
-                for (const layer of self._layers) {
-                    if (!layer.mesh.visible) continue;
-                    const step = Math.min(Math.floor(progress * layer.steps), layer.steps - 1);
-                    layer.setStep(step);
-                }
-            },
-        };
     }
 }

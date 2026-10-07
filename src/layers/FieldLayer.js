@@ -17,7 +17,7 @@ import { FieldSurface, loadFieldShaders, noDataFloor } from '../rendering/render
 import { GLOBE_Y_PER_METER, WORLD_Y_PER_METER } from '../utils/CoordinateTransforms.js';
 import { dataUrl } from '../utils/appUrls.js';
 import { createLogger } from '../utils/Logger.js';
-import { datasetBBox, datasetOpacity } from './common.js';
+import { currentTiles, datasetBBox, datasetOpacity, parseTime, rampColour, stepAt } from './common.js';
 
 const log = createLogger('FieldLayer');
 
@@ -158,24 +158,12 @@ class FieldLayer {
     _showTime(progress) {
         const tr = this.dataset.fieldMetadata.timeRange;
         const t = tr.min + Math.min(1, Math.max(0, progress)) * (tr.max - tr.min);
-        const areas = new Map();
-        for (const tile of this.tiles) {
-            const key = areaKey(tile.bounds);
-            if (!areas.has(key)) areas.set(key, []);
-            areas.get(key).push(tile);
+        const current = currentTiles(this.tiles, t);
+        for (const x of this.tiles) {
+            x.onNow = current.has(x);
+            if (x.onNow && Number.isFinite(x.startMs)) this._setStep(x, stepAt(x, t));
         }
-        for (const tiles of areas.values()) {
-            const timed = tiles.filter((x) => x.visible && Number.isFinite(x.startMs));
-            // The latest period started by t, else the earliest
-            let pick = null;
-            for (const x of timed) if (x.startMs <= t && (!pick || x.startMs > pick.startMs)) pick = x;
-            if (!pick) for (const x of timed) if (!pick || x.startMs < pick.startMs) pick = x;
-            for (const x of tiles) {
-                x.onNow = !Number.isFinite(x.startMs) || x === pick;
-                if (x === pick) this._setStep(x, stepAt(x, t));
-            }
-            for (const x of tiles) if (x.step < 0) this._setStep(x, 0);
-        }
+        for (const x of this.tiles) if (x.step < 0) this._setStep(x, 0);
         this._applyShown();
     }
 
@@ -359,26 +347,6 @@ function rampAdapter(onChange) {
     };
 }
 
-/** [r, g, b] of the ramp at t (0..1), linear between stops. */
-function rampColour(stops, t) {
-    if (!stops.length) return [128, 128, 128];
-    let lo = stops[0];
-    let hi = stops[stops.length - 1];
-    for (let i = 0; i < stops.length - 1; i++) {
-        if (t >= stops[i].position && t <= stops[i + 1].position) {
-            lo = stops[i];
-            hi = stops[i + 1];
-            break;
-        }
-    }
-    const span = hi.position - lo.position;
-    const f = span > 0 ? (t - lo.position) / span : 0;
-    const rgb = (hex) => [1, 3, 5].map((k) => parseInt(hex.slice(k, k + 2), 16));
-    const a = rgb(lo.color);
-    const b = rgb(hi.color);
-    return a.map((x, k) => Math.round(x + (b[k] - x) * f));
-}
-
 /**
  * GetCoverage URL. WCS 2.x subsets with `SUBSET=axis(min,max)` (Long/Lat);
  * CRS84 output keeps lon-first order, matching our bbox convention.
@@ -485,26 +453,6 @@ function gridOf(meta, data, name) {
     };
 }
 
-/** Frame of a timed grid at time t: the last frame that started by t. */
-function stepAt(tile, t) {
-    if (tile.times) {
-        let step = 0;
-        while (step + 1 < tile.steps && tile.times[step + 1] <= t) step++;
-        return step;
-    }
-    const dt = tile.steps > 1 ? (tile.endMs - tile.startMs) / (tile.steps - 1) : 0;
-    const step = dt > 0 ? Math.floor((t - tile.startMs) / dt + 1e-6) : 0;
-    return Math.min(tile.steps - 1, Math.max(0, step));
-}
-
-/** Epoch ms of an ISO 8601 time, basic (20251201T000000Z) or extended form. */
-function parseTime(t) {
-    if (typeof t === 'number') return t;
-    if (typeof t !== 'string') return NaN;
-    const m = t.match(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/);
-    return m ? Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]) : Date.parse(t);
-}
-
 /** Range of the valid values of all grids; NaN cells become no-data. */
 function valueRange(grids) {
     let min = Infinity;
@@ -523,9 +471,4 @@ function valueRange(grids) {
     }
     if (!(max >= min)) return { min: 0, max: 1 };
     return max > min ? { min, max } : { min, max: min + 1 };
-}
-
-/** Tiles over the same area are one place at different times. */
-function areaKey(b) {
-    return [b.west, b.east, b.south, b.north].map((v) => v.toFixed(5)).join(',');
 }

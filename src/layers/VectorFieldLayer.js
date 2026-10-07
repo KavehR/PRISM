@@ -1,0 +1,445 @@
+/**
+ * VectorFieldLayer.js - Layer of a vector-field dataset: currents (speed and
+ * compass direction) on lat × lon grids — one per file or stream, possibly
+ * over depth and time — drawn by the layer's own S111Renderer as arrows,
+ * particles or smoke. The grids are the dataset's own (`_localData.grids`: an
+ * import, a stream or a project file's copy) or the PRISM grid files it
+ * points to (dataSource.files: .json + .bin). On the timeline each area shows
+ * the grid whose period holds the time, at that time's step. How it draws
+ * (arrows, particles, smoke, physics) is the dataset's: s111Metadata.display.
+ */
+import * as THREE from 'three';
+import { S111Renderer } from '../rendering/renderers/S111Renderer.js';
+import { GLOBE_R, GLOBE_Y_PER_METER, metersToWorldY } from '../utils/CoordinateTransforms.js';
+import { MEMORY_CAPS } from '../utils/EngineConfig.js';
+import { dataUrl } from '../utils/appUrls.js';
+import { createLogger } from '../utils/Logger.js';
+import { currentTiles, datasetBBox, datasetOpacity, parseTime, rampColour, stepAt } from './common.js';
+
+const log = createLogger('VectorFieldLayer');
+
+const FILE_BATCH = 10; // grid files read at once
+
+/** How a vector field draws unless its dataset says otherwise (s111Metadata.display). */
+export const DEFAULT_DISPLAY = Object.freeze({
+    arrows: true, // arrows shown, alone or with particles / smoke
+    arrowScale: 1, // × 15 px
+    trail: 1, // arrow trail length, × 20 px
+    flow: 'none', // 'none' | 'particles' | 'smoke'
+    particles: Object.freeze({ count: 1500, trailPct: 100, dt: null }), // dt null: from the grid
+    smoke: Object.freeze({ count: 20000, pointSize: 5, colorMode: 0, trailPct: 0 }),
+    physics: Object.freeze({
+        verticalDrift: false,
+        vorticity: false,
+        extendedTrails: false,
+        diffusion: false,
+        kh: 30,
+        vhRatio: 1 / 6,
+        bathySteering: false,
+    }),
+});
+
+/** Colour ramp of current speed, slow to fast (the arrows' default). */
+export const SPEED_STOPS = Object.freeze([
+    { position: 0, color: '#0000ff' },
+    { position: 0.25, color: '#00ffff' },
+    { position: 0.5, color: '#00ff00' },
+    { position: 0.75, color: '#ffff00' },
+    { position: 1, color: '#ff0000' },
+]);
+
+/**
+ * @param {Object} dataset
+ * @param {Object} host - LayerList host; `timeline` {register, unregister,
+ *   progress}, `camera()` and `canvas()` size the arrows, `requestRender()`
+ *   keeps frames coming while particles or smoke flow, `app` its seabed sampler
+ */
+export function createVectorFieldLayer(dataset, host) {
+    return new VectorFieldLayer(dataset, host);
+}
+
+/** @returns {Object[]} The vector-field layers among the app's layers */
+export function vectorFieldLayers(app) {
+    return app?.layers ? [...app.layers.values()].filter((l) => l instanceof VectorFieldLayer) : [];
+}
+
+/** @returns {Object|null} The vector-field layer of that dataset */
+export function vectorFieldLayerOf(app, datasetId) {
+    const layer = app?.layers?.get(datasetId);
+    return layer instanceof VectorFieldLayer ? layer : null;
+}
+
+/**
+ * Grids drawn by the app's vector fields (hover, probe): each layer's, or the
+ * single renderer's of a spin-off page (no layer list).
+ * @returns {Object[]} S111Renderer layers (mesh, getArrowData, …)
+ */
+export function vectorFieldGrids(app) {
+    if (!app?.layers) return app?.s111Renderer?.layers ?? [];
+    return vectorFieldLayers(app).flatMap((l) => l.renderer.layers);
+}
+
+/**
+ * A vector-field grid from PRISM grid-file metadata and values: speed frames,
+ * then direction frames (compass degrees), then — when the metadata lists
+ * depths — the speed and direction of the whole column, frame by frame.
+ * @param {string} name
+ * @param {Object} meta - {grid: {nLon, nLat, nDepth?}, bounds, time: {steps, first, last}, speed: {max}, noDataValue, depths?}
+ * @param {Float32Array} values
+ */
+export function currentsGrid(name, meta, values) {
+    const n = meta.time.steps * meta.grid.nLon * meta.grid.nLat;
+    const grid = { name, meta, speed: values.subarray(0, n), direction: values.subarray(n, 2 * n) };
+    if ((meta.grid.nDepth || 1) > 1 && meta.depths?.length > 1) {
+        const column = meta.grid.nDepth * n;
+        grid.speed3D = values.subarray(2 * n, 2 * n + column);
+        grid.direction3D = values.subarray(2 * n + column, 2 * n + 2 * column);
+    }
+    return grid;
+}
+
+/** A grid's values in the grid-file layout (currentsGrid reads them back). */
+export function currentsValues(grid) {
+    const parts = [grid.speed, grid.direction, grid.speed3D, grid.direction3D].filter(Boolean);
+    const out = new Float32Array(parts.reduce((n, p) => n + p.length, 0));
+    let offset = 0;
+    for (const p of parts) {
+        out.set(p, offset);
+        offset += p.length;
+    }
+    return out;
+}
+
+class VectorFieldLayer {
+    constructor(dataset, host) {
+        this.dataset = dataset;
+        this.host = host;
+        this.root = new THREE.Group(); // carries the render order
+        this.root.name = `vector-field-layer:${dataset.id}`;
+        host.scene.add(this.root);
+        this._abort = new AbortController();
+        this._grids = []; // {grid, bounds, startMs, endMs, steps, times, visible, onNow}
+        this._visible = true;
+        this._mode = host.projection();
+        this._view = null;
+        this._exag = { surface: 1, depth: 1 };
+        this._opacity = datasetOpacity(dataset, 1);
+        this._progress = host.timeline?.progress?.() ?? 0;
+        const exagAt = (m) => (m >= 0 ? this._exag.surface : this._exag.depth);
+        this.renderer = new S111Renderer({
+            scene: this.root,
+            projection: () => this._mode,
+            view: () => this._view ?? host.view(),
+            planarY: (m) => metersToWorldY(m) * exagAt(m),
+            globeR: (m) => GLOBE_R.dem + m * GLOBE_Y_PER_METER * exagAt(m),
+            camera: () => host.camera?.(),
+            canvas: () => host.canvas?.(),
+            seabedAt: host.app?.sampleGebcoDepthAt ? (lon, lat) => host.app.sampleGebcoDepthAt(lon, lat) : undefined,
+        });
+        this.gradient = this._speedRamp();
+        /** Resolves true once the grids are drawn, false when they could not load. */
+        this.ready = this._load().catch((err) => {
+            if (!this._disposed) log.warn(`Grids of ${dataset.name} did not load: ${err?.message || err}`);
+            return false;
+        });
+    }
+
+    async _load() {
+        const grids = await this._readGrids();
+        if (this._disposed || !grids?.length) return false;
+        const ds = this.dataset;
+        const md = ds.s111Metadata;
+        const labels = gridLabels(md.hierarchy);
+        const eyes = gridEyes(md.hierarchy);
+        const r = this.renderer;
+        for (const [i, g] of grids.entries()) {
+            const { nLon, nLat } = g.meta.grid;
+            const column = g.speed3D
+                ? { speed3D: g.speed3D, direction3D: g.direction3D, depthAxis: g.meta.depths }
+                : null;
+            const cells = nLon * nLat * (column ? column.depthAxis.length : 1);
+            const obj = r.visualize(g.meta, g.speed, g.direction, g.name, column, {
+                surfaceArrows: cells > MEMORY_CAPS.vectorArrowCells,
+            });
+            obj.labels = labels[i] || {};
+            const t = g.meta.time || {};
+            this._grids.push({
+                grid: obj,
+                bounds: { ...obj.geoBounds },
+                steps: obj.steps,
+                times: Array.isArray(t.times) ? t.times : null,
+                startMs: Array.isArray(t.times) ? t.times[0] : parseTime(t.first),
+                endMs: Array.isArray(t.times) ? t.times[obj.steps - 1] : parseTime(t.last),
+                visible: eyes[i] !== false,
+                onNow: true,
+            });
+        }
+
+        // What the Outliner, Go to layer and the timeline read
+        const b = this.getBounds();
+        ds.dataMetadata.bounds = { ...ds.dataMetadata.bounds, lon: [b.west, b.east], lat: [b.south, b.north] };
+        md.layerCount = this._grids.length;
+        if (!(md.timeRange?.max > md.timeRange?.min)) {
+            const starts = this._grids.map((g) => g.startMs).filter(Number.isFinite);
+            const ends = this._grids.map((g) => g.endMs).filter(Number.isFinite);
+            if (starts.length && ends.length) md.timeRange = { min: Math.min(...starts), max: Math.max(...ends) };
+        }
+
+        this._applyRamp();
+        this._applyDisplay();
+        r.setOpacity(this._opacity);
+        this._showTime();
+        this.host.timeline?.register(this);
+        return true;
+    }
+
+    /** @returns {Promise<Object[]|null>} The grids, from the dataset or its files */
+    async _readGrids() {
+        const local = this.dataset._localData?.grids;
+        if (local?.length) return local;
+        const files = gridFiles(this.dataset.dataSource || {});
+        if (!files.length) return null;
+        const grids = [];
+        for (let i = 0; i < files.length; i += FILE_BATCH) {
+            const batch = files.slice(i, i + FILE_BATCH).map((path) => readGridFile(path, this._abort.signal));
+            grids.push(...(await Promise.all(batch)));
+            if (this._disposed) return null;
+        }
+        return grids;
+    }
+
+    /** Timeline: each area shows the grid whose period holds the time, at that step. */
+    setProgress(progress) {
+        this._progress = progress;
+        this._showTime();
+    }
+
+    /** Which grids show (eye, grid eye, time mosaic) and at which step. */
+    _showTime() {
+        const tr = this.dataset.s111Metadata.timeRange;
+        const p = Math.min(1, Math.max(0, this._progress));
+        const t = tr ? tr.min + p * (tr.max - tr.min) : NaN;
+        const current = currentTiles(this._grids, t);
+        for (const g of this._grids) {
+            g.onNow = current.has(g);
+            const shown = this._visible && g.visible && g.onNow;
+            const wasShown = g.grid._userVisible;
+            this.renderer._applyLayerVisibility(g.grid, shown);
+            if (!shown) continue;
+            // Grids without times play their own steps across the timeline
+            const step =
+                Number.isFinite(g.startMs) && Number.isFinite(t)
+                    ? stepAt(g, t)
+                    : Math.min(Math.floor(p * g.steps), g.steps - 1);
+            if (step !== g.grid.currentStep) g.grid.setStep(step);
+            else if (!wasShown) g.grid.reposition(); // drawn for the current view
+        }
+    }
+
+    /**
+     * Outliner eyes of some grids (by index, = hierarchy layerIndex).
+     * @param {number[]} indices
+     * @param {boolean} visible
+     */
+    setGridsVisible(indices, visible) {
+        for (const i of indices) if (this._grids[i]) this._grids[i].visible = !!visible;
+        this._showTime();
+    }
+
+    /** Current display settings (DEFAULT_DISPLAY overlaid with the dataset's). */
+    get display() {
+        const own = this.dataset.s111Metadata.display || {};
+        return {
+            ...DEFAULT_DISPLAY,
+            ...own,
+            particles: { ...DEFAULT_DISPLAY.particles, ...own.particles },
+            smoke: { ...DEFAULT_DISPLAY.smoke, ...own.smoke },
+            physics: { ...DEFAULT_DISPLAY.physics, ...own.physics },
+        };
+    }
+
+    /**
+     * Change display settings (timeline header): kept on the dataset, applied
+     * to the drawing.
+     * @param {Object} patch - Fields of DEFAULT_DISPLAY; particles / smoke / physics partial
+     */
+    setDisplay(patch) {
+        const md = this.dataset.s111Metadata;
+        const own = md.display || {};
+        const next = { ...own, ...patch };
+        for (const k of ['particles', 'smoke', 'physics']) if (patch[k]) next[k] = { ...own[k], ...patch[k] };
+        md.display = next;
+        this._applyDisplay(patch);
+    }
+
+    _applyDisplay(patch = null) {
+        const d = this.display;
+        const r = this.renderer;
+        const has = (k) => !patch || k in patch;
+        if (has('particles')) {
+            const { count, trailPct, dt } = d.particles;
+            r.setParticleOptions({ particleCount: count, trailPct, ...(Number.isFinite(dt) && { dt }) });
+        }
+        if (has('smoke')) r.setSmokeOptions({ ...d.smoke });
+        if (has('physics')) {
+            const ph = d.physics;
+            r.setVerticalDrift(ph.verticalDrift);
+            r.setVorticityColor(ph.vorticity);
+            r.setExtendedTrails(ph.extendedTrails);
+            r.setDiffusion(ph.diffusion);
+            r.setDiffusionKh(ph.kh);
+            r.setDiffusionVHRatio(ph.vhRatio);
+            r.setBathySteering(ph.bathySteering);
+        }
+        if (has('arrowScale')) r.arrowScale = d.arrowScale;
+        if (has('trail')) r.trailMultiplier = d.trail;
+        if (has('flow')) {
+            r.setParticleMode(d.flow === 'particles');
+            r.setSmokeMode(d.flow === 'smoke');
+        }
+        if (has('arrows')) r.setShowArrows(d.arrows);
+        r.updatePositions();
+    }
+
+    /**
+     * Colour ramp the gradient editor drives, for a field with a speed
+     * scale (s111Metadata.speedScale, m/s); without one each grid colours by
+     * its own peak and there is none.
+     */
+    _speedRamp() {
+        const md = this.dataset.s111Metadata;
+        if (!(md.speedScale > 0)) return null;
+        const layer = this;
+        return {
+            gradientStops: (md.gradientStops?.length ? md.gradientStops : SPEED_STOPS).map((s) => ({ ...s })),
+            settings: { normMin: 0, normMax: md.speedScale, title: 'Current Speed', unit: 'm/s' },
+            setGradientStops(stops) {
+                this.gradientStops = stops;
+                md.gradientStops = stops.map((s) => ({ ...s }));
+                layer._applyRamp();
+            },
+        };
+    }
+
+    _applyRamp() {
+        const md = this.dataset.s111Metadata;
+        const stops = md.gradientStops?.length ? md.gradientStops : SPEED_STOPS;
+        if (this.gradient) this.gradient.gradientStops = stops.map((s) => ({ ...s }));
+        const lut = new Float32Array(256 * 3);
+        for (let i = 0; i < 256; i++) {
+            const [cr, cg, cb] = rampColour(stops, i / 255);
+            lut[i * 3] = cr / 255;
+            lut[i * 3 + 1] = cg / 255;
+            lut[i * 3 + 2] = cb / 255;
+        }
+        this.renderer.setGradientLUT(lut);
+        this.renderer.gradientNormMax = md.speedScale > 0 ? md.speedScale : null;
+        this.renderer.updatePositions();
+    }
+
+    /** Raw Data: valid cells of the shown grids at their step (3-D: surface slice). */
+    cells() {
+        return this._grids.filter((g) => g.grid._userVisible).flatMap((g) => g.grid.getCells());
+    }
+
+    /** Per frame: screen-space arrows follow the camera; particles and smoke flow. */
+    tick() {
+        const r = this.renderer;
+        if (!this._grids.some((g) => g.grid._userVisible)) return;
+        r.updatePositions();
+        r.advectParticles();
+        r.advectSmoke();
+        if (r.particleMode || r.smokeMode) this.host.requestRender?.();
+    }
+
+    setVisible(visible) {
+        this._visible = !!visible;
+        this._showTime();
+    }
+
+    setProjection(mode) {
+        this._mode = mode;
+        this.renderer.updatePositions();
+    }
+
+    setViewport(view) {
+        this._view = view;
+        this.renderer.updatePositions();
+    }
+
+    setExaggeration(surface, depth) {
+        this._exag = { surface, depth };
+        this.renderer.updatePositions();
+    }
+
+    setOpacity(opacity) {
+        this._opacity = opacity;
+        this.renderer.setOpacity(opacity);
+    }
+
+    setRenderOrder(order) {
+        this.root.renderOrder = order;
+    }
+
+    getBounds() {
+        if (!this._grids.length) return datasetBBox(this.dataset);
+        const boxes = this._grids.map((g) => g.bounds);
+        return {
+            west: Math.min(...boxes.map((b) => b.west)),
+            east: Math.max(...boxes.map((b) => b.east)),
+            south: Math.min(...boxes.map((b) => b.south)),
+            north: Math.max(...boxes.map((b) => b.north)),
+        };
+    }
+
+    dispose() {
+        this._disposed = true;
+        this._abort.abort();
+        this.host.timeline?.unregister(this);
+        this.renderer.clearLayers();
+        this._grids = [];
+        this.host.scene.remove(this.root);
+    }
+}
+
+/** Grid files a dataset points to: PRISM .json + .bin pairs (older IHO files: basePath + names). */
+function gridFiles(src) {
+    if (src.type === 'grid-files' && Array.isArray(src.files)) return src.files;
+    if (src.basePath && Array.isArray(src.files)) return src.files.map((f) => `${src.basePath}${f}.json`);
+    return [];
+}
+
+async function readGridFile(path, signal) {
+    const res = await fetch(dataUrl(path), { signal });
+    if (!res.ok) throw new Error(`HTTP ${res.status} for ${path}`);
+    const meta = await res.json();
+    const binPath = path.replace(/\.json$/i, '.bin');
+    const bin = await fetch(dataUrl(binPath), { signal });
+    if (!bin.ok) throw new Error(`HTTP ${bin.status} for ${binPath}`);
+    const name = path.slice(path.lastIndexOf('/') + 1).replace(/\.json$/i, '');
+    return currentsGrid(name, meta, new Float32Array(await bin.arrayBuffer()));
+}
+
+/** Hover labels per grid index from the hierarchy: area, period, producer. */
+function gridLabels(hierarchy) {
+    const labels = [];
+    for (const tier of Object.values(hierarchy || {})) {
+        for (const period of Object.values(tier.periods || {})) {
+            for (const l of period.layers || []) {
+                labels[l.layerIndex] = { areaCode: l.areaCode, period: period.label, org: period.org };
+            }
+        }
+    }
+    return labels;
+}
+
+/** Outliner eye per grid index from the hierarchy (absent: shown). */
+function gridEyes(hierarchy) {
+    const eyes = [];
+    for (const tier of Object.values(hierarchy || {})) {
+        for (const period of Object.values(tier.periods || {})) {
+            for (const l of period.layers || []) eyes[l.layerIndex] = l.visible !== false;
+        }
+    }
+    return eyes;
+}

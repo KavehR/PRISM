@@ -1,14 +1,13 @@
 /**
- * F16e regression: the Raw Data table lists an S-111 dataset's values —
- * its visible layers, current time step, surface slice for 3-D streams.
+ * F16e regression: the Raw Data table lists a vector-field dataset's values —
+ * its shown grids, current time step, surface slice for 3-D streams.
  * It used to read a renderer field that never existed and showed nothing.
  */
 import { test, expect } from '../fixtures/prism-app.fixture.mjs';
 
 test('Raw Data lists S-111 cells of the current step (surface slice)', async ({ prismPage: page }) => {
     const r = await page.evaluate(async () => {
-        const { Dataset, DataSpec } = await import('./src/project/Dataset.js');
-        const s111 = APP.s111Renderer;
+        const { Dataset } = await import('./src/project/Dataset.js');
         const panel = APP.rawDataPanel;
         const nLon = 3,
             nLat = 3,
@@ -26,18 +25,24 @@ test('Raw Data lists S-111 cells of the current step (surface slice)', async ({ 
             bounds: { west: 18, east: 19, south: 34, north: 35 },
             speed: { max: 1 },
             noDataValue: -9999,
+            depths: [0, 50],
         };
-        const layer = s111.visualize(meta, speed, direction, 'F16E', {
+        const grid = {
+            name: 'F16E',
+            meta,
+            speed,
+            direction,
             speed3D: new Float32Array(steps * 2 * cells).fill(0.5),
             direction3D: new Float32Array(steps * 2 * cells).fill(90),
-            depthAxis: [0, 50],
-        });
+        };
         const ds = new Dataset({
             name: 'F16e currents',
-            dataSpec: DataSpec.S111_CURRENT,
-            s111Metadata: { layerIndices: [layer.layerIndex] },
+            dataSpec: 'vector-field',
+            localData: { grids: [grid] },
             visualization: { visible: true },
         });
+        await APP.layers.create(ds).ready;
+        const layer = APP.layers.get(ds.id).renderer.layers[0];
         projectManager.addDataset(ds);
         projectManager.setActiveDataset(ds.id);
         panel.show();

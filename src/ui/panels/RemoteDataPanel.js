@@ -3051,10 +3051,9 @@ export class RemoteDataPanel {
     // ───────────────────────────────────────────────────────────────────
 
     /**
-     * Stream surface currents (paired u + v) and hand off to S111Renderer
-     * as animated arrows. One griddap GET per time-frame, combining both
-     * variables. Multi-frame timelines scrub via S111Renderer's native
-     * step-based animation (`layer.setStep`).
+     * Stream surface currents (paired u + v) into a vector-field dataset
+     * (arrows, particles or smoke). One griddap GET per time-frame, combining
+     * both variables; the dataset's layer plays the frames on the timeline.
      *
      * Scope (C1): surface only (depth[0]), planar projection. Spherical and
      * full-column currents are deferred to later phases.
@@ -3235,11 +3234,6 @@ export class RemoteDataPanel {
      * @private
      */
     async _fetchCurrentsFramesForStream() {
-        const APP = (typeof window !== 'undefined' && window.APP) || null;
-        if (!APP || !APP.s111Renderer) {
-            this._setStatus('S-111 renderer not available', 'error');
-            return null;
-        }
         if (this._streaming) return null;
         if (!this._currentsPair) {
             this._setStatus('Currents pair not detected on this dataset', 'error');
@@ -3424,7 +3418,7 @@ export class RemoteDataPanel {
      * @param {Array<Object>} frames
      * @param {{latAscending: boolean}} opts
      * @param {{id: string, title?: string}} ds - the source dataset meta
-     * @returns {Object} derived state consumed by `_renderCurrentsLayer`
+     * @returns {Object} derived state consumed by `_currentsGrid`
      * @private
      */
 
@@ -3675,18 +3669,13 @@ export class RemoteDataPanel {
     }
 
     /**
-     * Push an S-111 arrow layer for derived currents state.
-     * @param {Object} derived - state from `_buildCurrentsDerivedState` or
-     *   `_buildCurrents3DDerivedState`. When the 3D derived state is passed,
-     *   `extras3D` is handed to `S111Renderer.visualize` so particle-mode
-     *   can render a 3D sampler while arrows stay on the surface slab.
-     * @returns {Object|null} the new layer, or null on failure
+     * The vector-field grid of derived currents state: speed and direction
+     * frames, and the whole column for a 3-D stream (particles and smoke
+     * sample it; arrows stack at its depths).
+     * @param {Object} derived - from `_buildCurrentsDerivedState` or `_buildCurrents3DDerivedState`
      * @private
      */
-    _renderCurrentsLayer(derived) {
-        const APP = window.APP;
-        const s111Renderer = APP?.s111Renderer;
-        if (!s111Renderer) return null;
+    _currentsGrid(derived) {
         const {
             nLat,
             nLon,
@@ -3708,84 +3697,69 @@ export class RemoteDataPanel {
             sourceName,
             is3D,
         } = derived;
-        const extras3D = is3D ? { speed3D, direction3D, depthAxis } : null;
-        return s111Renderer.visualize(
-            {
-                grid: { nLon, nLat, nDepth: nDepth || 1 },
-                is3D: !!is3D,
-                depthAxis: depthAxis || null,
-                time: {
-                    steps,
-                    first: firstISOCompact,
-                    last: lastISOCompact,
-                    intervalSeconds,
-                },
-                bounds: { west: lonMin, east: lonMax, south: latMin, north: latMax },
-                speed: { max: maxSpeed || 1 },
-                // S-111 renderer's no-data gate is `spd <= noData + 1`
-                // (rejects the -9999 sentinel the derived-state builders
-                // stamp on land / NaN cells) plus a sub-threshold floor
-                // of 1e-4 m/s (0.1 mm/s) to catch the exact `u=v=0`
-                // zeros NCOM ships for below-seabed cells. Real deep
-                // thermohaline flow is ≥ 1 mm/s, so legitimate slow
-                // currents stay visible.
-                noDataValue: -9999,
-            },
-            speedAll,
-            dirAll,
-            sourceName,
-            extras3D
-        );
+        const meta = {
+            grid: { nLon, nLat, nDepth: is3D ? nDepth : 1 },
+            time: { steps, first: firstISOCompact, last: lastISOCompact, intervalSeconds },
+            bounds: { west: lonMin, east: lonMax, south: latMin, north: latMax },
+            speed: { max: maxSpeed || 1 },
+            // The arrows' no-data gate is `spd <= noData + 1` (the -9999 the
+            // derived state stamps on land / NaN cells) plus a 1e-4 m/s floor
+            // for the exact u = v = 0 NCOM ships below the seabed; real deep
+            // flow is >= 1 mm/s.
+            noDataValue: -9999,
+            ...(is3D && { depths: depthAxis }),
+        };
+        return { name: sourceName, meta, speed: speedAll, direction: dirAll, ...(is3D && { speed3D, direction3D }) };
     }
 
     /**
-     * Assemble a multi-frame currents stream into the speed/direction
-     * arrays S111Renderer consumes, build a Dataset of dataSpec
-     * S111_CURRENT under the "Remote Streams" group, and wire the
-     * timeline adapter. The arrow mesh lives in APP.s111Renderer.layers
-     * alongside any IHO S-111 layers; the Dataset owns a minimal
-     * tier/period/layer hierarchy pointing at its own layerIndex so the
-     * Outliner can render sub-nodes and visibility toggles.
+     * s111Metadata of a currents stream: one tier → one period → one grid,
+     * so the Outliner gives the stream its own eye; its time range.
+     * @private
+     */
+    _currentsMetadata(derived) {
+        const { firstMs, lastMs, regionLabel, sourceName, is3D, nDepth } = derived;
+        const year = new Date(firstMs).getUTCFullYear().toString();
+        const label =
+            new Date(firstMs).toISOString().slice(0, 10) + ' \u2192 ' + new Date(lastMs).toISOString().slice(0, 10);
+        return {
+            hierarchy: {
+                currents: {
+                    label: is3D ? `Currents (3D, ${nDepth} depths)` : 'Currents',
+                    periods: {
+                        stream: {
+                            label,
+                            year,
+                            org: 'Stream',
+                            layers: [{ layerIndex: 0, name: sourceName, areaCode: regionLabel, visible: true }],
+                        },
+                    },
+                },
+            },
+            timeRange: { min: firstMs, max: lastMs },
+            layerCount: 1,
+            year,
+            org: 'Stream',
+        };
+    }
+
+    /**
+     * A multi-frame currents stream becomes a vector-field dataset under the
+     * "Remote Streams" group, holding its grid; its layer draws it.
      * @param {Array<Object>} frames
      * @param {{latAscending: boolean, is3D?: boolean}} opts
      * @private
      */
     _finalizeCurrentsStream(frames, opts) {
-        const APP = window.APP;
-        const s111Renderer = APP?.s111Renderer;
-        if (!s111Renderer || !frames?.length) return;
+        if (!frames?.length) return;
 
         const param = this._selectedParameter;
         const ds = this._selectedDataset;
         const derived = opts?.is3D
             ? this._buildCurrents3DDerivedState(frames, opts, ds)
             : this._buildCurrentsDerivedState(frames, opts, ds);
-        const {
-            latMin,
-            latMax,
-            lonMin,
-            lonMax,
-            firstMs,
-            lastMs,
-            regionLabel,
-            sourceName,
-            nLat,
-            nLon,
-            steps,
-            maxSpeed,
-        } = derived;
-        const newLayer = this._renderCurrentsLayer(derived);
-        if (newLayer) s111Renderer._applyLayerVisibility(newLayer, true);
-
-        // Minimal hierarchy so OutlinerPanel renders a sub-tree for this
-        // dataset (same code path as IHO S-111). One tier → one period →
-        // one layer, keyed by layerIndex so visibility toggles land on
-        // the right mesh via the s111:visibility:changed handler.
-        const tierKey = 'currents';
-        const periodKey = 'stream';
-        const timePeriodLabel =
-            new Date(firstMs).toISOString().slice(0, 10) + ' → ' + new Date(lastMs).toISOString().slice(0, 10);
-        const datasetName = `${ds.title || ds.id} — Currents (${regionLabel})`;
+        const { latMin, latMax, lonMin, lonMax, regionLabel, nLat, nLon, steps, maxSpeed } = derived;
+        const datasetName = `${ds.title || ds.id} \u2014 Currents (${regionLabel})`;
 
         const currentsDs = new Dataset({
             name: datasetName,
@@ -3810,78 +3784,20 @@ export class RemoteDataPanel {
                 currentsMode: derived.is3D ? '3D' : 'surface',
                 ...(derived.is3D ? { currentsDepthAxis: derived.depthAxis } : {}),
             },
-            visualization: { visible: true, projection: 'planar' },
-            s111Metadata: {
-                hierarchy: {
-                    [tierKey]: {
-                        label: derived.is3D ? `Currents (3D, ${derived.nDepth} depths)` : 'Currents',
-                        periods: {
-                            [periodKey]: {
-                                label: timePeriodLabel,
-                                year: new Date(firstMs).getUTCFullYear().toString(),
-                                org: 'Stream',
-                                layers: [
-                                    {
-                                        layerIndex: newLayer?.layerIndex ?? 0,
-                                        name: sourceName,
-                                        areaCode: regionLabel,
-                                        visible: true,
-                                    },
-                                ],
-                            },
-                        },
-                    },
-                },
-                timeRange: { min: firstMs, max: lastMs },
-                layerCount: 1,
-                year: new Date(firstMs).getUTCFullYear().toString(),
-                org: 'Stream',
+            visualization: {
+                visible: true,
+                projection: (typeof window !== 'undefined' && window.APP?.currentProjection) || 'planar',
+                opacity: 1,
             },
+            s111Metadata: this._currentsMetadata(derived),
+            localData: { grids: [this._currentsGrid(derived)] },
         });
-
-        if (APP.projectManager) {
-            APP.projectManager.addDataset(currentsDs);
-        }
-
-        // Track the streamed currents dataset on APP for cross-module access
-        // (visibility handler, timeline sync). Multiple concurrent streams
-        // can coexist — keep them in a Set.
-        if (!APP._streamedCurrentsDatasetIds) {
-            APP._streamedCurrentsDatasetIds = new Set();
-        }
-        APP._streamedCurrentsDatasetIds.add(currentsDs.id);
-
-        // Timeline: register the S-111 adapter with TimelineAnimator if it
-        // isn't already (IHO S-111 auto-load does this on finalize, but a
-        // session with no IHO data reaches here without it). The adapter
-        // scrubs ALL visible S-111 layers, so one registration covers both
-        // IHO + streamed currents.
-        if (APP.timelineAnimator && !APP._s111TimelineAdapter) {
-            APP._s111TimelineAdapter = s111Renderer._createTimelineAdapter();
-            APP.timelineAnimator.registerRenderer(APP._s111TimelineAdapter);
-        }
-        if (APP.timelinePanel && steps > 1) {
-            APP.timelinePanel.setTimeRange({ min: firstMs, max: lastMs });
-            APP.timelinePanel.setTitle(`Timeline: Currents — ${datasetName}`);
-            APP.timelinePanel.show();
-        }
-
-        // Activate the new dataset (fires ACTIVE_DATASET_CHANGED → go-to bar,
-        // gradient sync, etc.). Per-dataset volumetric texture swap doesn't
-        // apply here because S111_CURRENT has no volumetric slot.
-        if (APP.projectManager?.setActiveDataset) {
-            APP.projectManager.setActiveDataset(currentsDs.id);
-        }
-
-        // Bring arrows into the current viewport — viewport may have moved
-        // since visualize() first ran refreshScale() with stale bounds.
-        s111Renderer.updatePositions();
 
         eventBus.emit(RemoteDataEvents.DATASET_IMPORTED, { dataset: currentsDs, schema: null });
         if (this.onImport) this.onImport(currentsDs, null);
 
         log.info(
-            `Currents stream complete: ${steps} frames, ${nLat}×${nLon} grid, maxSpeed=${maxSpeed.toFixed(2)} m/s`
+            `Currents stream complete: ${steps} frames, ${nLat}\u00d7${nLon} grid, maxSpeed=${maxSpeed.toFixed(2)} m/s`
         );
     }
 
@@ -4951,11 +4867,9 @@ export class RemoteDataPanel {
         }
         if (diff.isSubset) {
             if (isCurrents) {
-                // Currents can't narrow Float32Array frames in place (arrays
-                // live in S111Renderer's visualize closure and are not
-                // indexable post-hoc), so we re-stream the narrower query
-                // quietly into the SAME Dataset instance — no dialog, same
-                // ID, Outliner tree stays put.
+                // Currents re-stream the narrower query quietly into the
+                // SAME Dataset instance — no dialog, same ID, Outliner tree
+                // stays put.
                 const ok = await this._applyCurrentsSubsetInPlace(dataset, newQ);
                 if (ok) {
                     this._setStatus(`Applied subset to ${dataset.name}`, 'success');
@@ -5046,12 +4960,6 @@ export class RemoteDataPanel {
      */
     async _applyCurrentsSubsetInPlace(dataset, newQ) {
         const APP = typeof window !== 'undefined' ? window.APP : null;
-        const s111Renderer = APP?.s111Renderer;
-        if (!s111Renderer) {
-            this._setStatus('S-111 renderer not available', 'error');
-            return false;
-        }
-
         const result = await this._fetchCurrentsFramesForStream();
         if (!result) return false; // fetch failed — status already set
 
@@ -5059,45 +4967,10 @@ export class RemoteDataPanel {
         const derived = result.is3D
             ? this._buildCurrents3DDerivedState(result.frames, { latAscending: result.latAscending }, ds)
             : this._buildCurrentsDerivedState(result.frames, { latAscending: result.latAscending }, ds);
+        const { latMin, latMax, lonMin, lonMax, regionLabel } = derived;
 
-        // Capture existing layer indices before pushing the new layer so we
-        // can remove them cleanly afterwards (and no collision — the new
-        // layer gets a fresh monotonic layerIndex from S111Renderer).
-        const oldLayerIndices = [];
-        const hier = dataset.s111Metadata?.hierarchy;
-        if (hier) {
-            for (const tk in hier) {
-                for (const pk in hier[tk].periods) {
-                    for (const li of hier[tk].periods[pk].layers) {
-                        if (Number.isFinite(li.layerIndex)) oldLayerIndices.push(li.layerIndex);
-                    }
-                }
-            }
-        }
-
-        const newLayer = this._renderCurrentsLayer(derived);
-        if (!newLayer) {
-            this._setStatus('Currents render failed', 'error');
-            return false;
-        }
-        s111Renderer._applyLayerVisibility(newLayer, true);
-
-        // Retire the old layer(s) AFTER the new one is mounted so the
-        // scene never has zero S-111 meshes mid-swap.
-        for (const idx of oldLayerIndices) s111Renderer.removeLayerByIndex(idx);
-
-        // Update dataset metadata in place — same ID, new underlying data.
-        const { latMin, latMax, lonMin, lonMax, firstMs, lastMs, regionLabel, sourceName } = derived;
-
-        const tierKey = 'currents';
-        const periodKey = 'stream';
-        const timePeriodLabel =
-            new Date(firstMs).toISOString().slice(0, 10) + ' → ' + new Date(lastMs).toISOString().slice(0, 10);
-
-        // Preserve the "Prefix — Currents (...)" naming convention from
-        // _finalizeCurrentsStream; re-derive from the fresh region label.
-        dataset.name = `${ds.title || ds.id} — Currents (${regionLabel})`;
-
+        // Same dataset (id, Outliner node), new grid: the name follows the region
+        dataset.name = `${ds.title || ds.id} \u2014 Currents (${regionLabel})`;
         dataset.dataMetadata = {
             ...(dataset.dataMetadata || {}),
             bounds: { lon: [lonMin, lonMax], lat: [latMin, latMax] },
@@ -5105,38 +4978,15 @@ export class RemoteDataPanel {
             currentsMode: derived.is3D ? '3D' : 'surface',
             ...(derived.is3D ? { currentsDepthAxis: derived.depthAxis } : { currentsDepthAxis: undefined }),
         };
-
-        dataset.s111Metadata = {
-            ...(dataset.s111Metadata || {}),
-            hierarchy: {
-                [tierKey]: {
-                    label: derived.is3D ? `Currents (3D, ${derived.nDepth} depths)` : 'Currents',
-                    periods: {
-                        [periodKey]: {
-                            label: timePeriodLabel,
-                            year: new Date(firstMs).getUTCFullYear().toString(),
-                            org: 'Stream',
-                            layers: [
-                                {
-                                    layerIndex: newLayer.layerIndex,
-                                    name: sourceName,
-                                    areaCode: regionLabel,
-                                    visible: true,
-                                },
-                            ],
-                        },
-                    },
-                },
-            },
-            timeRange: { min: firstMs, max: lastMs },
-            layerCount: 1,
-            year: new Date(firstMs).getUTCFullYear().toString(),
-            org: 'Stream',
-        };
+        dataset.s111Metadata = { ...(dataset.s111Metadata || {}), ...this._currentsMetadata(derived) };
+        dataset._localData = { grids: [this._currentsGrid(derived)] };
 
         // Keep clipping bounds in sync with the new geographic extent.
         if (!dataset.clipping) dataset.clipping = {};
         dataset.clipping.geo = { west: lonMin, east: lonMax, south: latMin, north: latMax };
+
+        // Its layer is made again from the new grid
+        eventBus.emit(RemoteDataEvents.DATASET_IMPORTED, { dataset, schema: null });
 
         // Refresh UI: Outliner tree, timeline range + title, any downstream
         // global-control bridges for the active dataset.
@@ -5145,16 +4995,13 @@ export class RemoteDataPanel {
         } catch (_) {
             /* swallow */
         }
-        if (APP.projectManager?.activeDatasetId === dataset.id) {
+        if (APP?.projectManager?.activeDatasetId === dataset.id) {
             try {
                 syncGlobalControls(APP, dataset);
             } catch (err) {
                 log.warn('syncGlobalControls after currents subset apply failed:', err);
             }
         }
-
-        // Eagerly re-sync viewport so arrows mount at the correct pos.
-        s111Renderer.updatePositions();
 
         log.info(`Currents subset applied in place: ${dataset.name}`);
         return true;

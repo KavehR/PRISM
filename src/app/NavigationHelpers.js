@@ -12,7 +12,7 @@
 import * as THREE from 'three';
 import { DataSpec } from '../project/Dataset.js';
 import { typeRegistry } from '../types/TypeRegistry.js';
-import { GLOBE_R, LEGACY_PLANAR_Y, lonLatToSphere, metersToWorldY } from '../utils/CoordinateTransforms.js';
+import { GLOBE_R, lonLatToSphere, metersToWorldY } from '../utils/CoordinateTransforms.js';
 
 const MIN_FRAME_RADIUS = 0.05; // scene units; a point-like layer still gets a camera distance
 
@@ -67,9 +67,6 @@ export class NavigationHelpers {
             const m = slot?.meshPlanar || APP.volumeRenderer?.meshPlanar;
             return m ? new THREE.Vector3().setFromMatrixPosition(m.matrixWorld) : null;
         }
-        if (datasetId === APP.s111DatasetId && APP.s111Renderer.layers.length > 0) {
-            return new THREE.Vector3(0, LEGACY_PLANAR_Y.volumeTop, 0);
-        }
         if (APP.tsRenderer.stations[datasetId]?.mesh) {
             return APP.tsRenderer.stations[datasetId].mesh.position.clone();
         }
@@ -90,9 +87,6 @@ export class NavigationHelpers {
         if (APP.tsRenderer.stations[datasetId]?.mesh) {
             const m = APP.tsRenderer.stations[datasetId].mesh;
             return Math.max(m.scale.x, m.scale.y, m.scale.z) * 0.6;
-        }
-        if (datasetId === APP.s111DatasetId) {
-            return 0.15;
         }
         return 0.5;
     }
@@ -157,7 +151,6 @@ export class NavigationHelpers {
         APP.layerSync.updateCoastlines();
         if (APP._updateDepthRulerPositions) APP._updateDepthRulerPositions();
         setTimeout(() => {
-            APP.s111Renderer.updatePositions();
             APP.tsRenderer.updatePositions();
             APP.layerSync.updateCoastlines();
         }, 150);
@@ -178,33 +171,11 @@ export class NavigationHelpers {
         if (layer) {
             return { label: APP.projectManager.getDataset(datasetId)?.name ?? '', bounds: layer.getBounds() };
         }
-        if (datasetId === APP.s111DatasetId && APP.s111Renderer.layers.length > 0) {
-            let w = Infinity,
-                e = -Infinity,
-                s = Infinity,
-                n = -Infinity;
-            for (const l of APP.s111Renderer.layers) {
-                w = Math.min(w, l.geoBounds.west);
-                e = Math.max(e, l.geoBounds.east);
-                s = Math.min(s, l.geoBounds.south);
-                n = Math.max(n, l.geoBounds.north);
-            }
-            return {
-                label: `S-111 Currents \u2014 ${APP.s111Renderer.layers.length} layer(s)`,
-                bounds: { west: w, east: e, south: s, north: n },
-            };
-        }
         if (APP.tsRenderer.stations[datasetId]?.meta) {
             const sm = APP.tsRenderer.stations[datasetId].meta;
             const lon = sm.station.lon,
                 lat = sm.station.lat;
             return { label: sm.station.name, bounds: { west: lon - 1, east: lon + 1, south: lat - 1, north: lat + 1 } };
-        }
-        const ds = APP.projectManager.getDataset(datasetId);
-        if (ds?.dataSpec === DataSpec.S111_CURRENT && ds.dataMetadata?.bounds?.lon && ds.dataMetadata?.bounds?.lat) {
-            const [west, east] = ds.dataMetadata.bounds.lon;
-            const [south, north] = ds.dataMetadata.bounds.lat;
-            return { label: ds.name, bounds: { west, east, south, north } };
         }
         return null;
     }

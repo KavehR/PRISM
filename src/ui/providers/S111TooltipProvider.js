@@ -1,7 +1,8 @@
 /**
- * S111TooltipProvider.js — Tooltip provider for S-111 surface current arrows.
+ * S111TooltipProvider.js — Tooltip provider for vector-field arrows (S-111,
+ * MEDSEA and streamed currents).
  *
- * Raycasts visible S-111 layer meshes, formats speed/direction/time/position.
+ * Raycasts the shown arrow meshes, formats speed/direction/time/position.
  * Supports 200ms live-refresh for updating values during timeline animation.
  * Registers with TooltipDispatcher.
  */
@@ -40,22 +41,20 @@ function formatDir(deg) {
 /**
  * Create an S-111 tooltip provider.
  * @param {Object} app - APP global object
- * @param {Object} s111Renderer - S111Renderer instance
+ * @param {() => Object[]} grids - The S111Renderer layers drawn now (every vector field's)
  * @returns {Object} Provider conforming to TooltipDispatcher contract
  */
-export function createS111TooltipProvider(app, s111Renderer) {
-    let lastLayerIdx = -1;
+export function createS111TooltipProvider(app, grids) {
+    let lastGrid = null;
     let lastHitVertex = -1;
+    const byMesh = new Map();
 
     function getVisibleMeshes() {
-        const meshes = [];
-        for (const layer of s111Renderer.layers) {
-            if (layer.mesh.visible) {
-                layer.mesh.userData._s111LayerIdx = layer.layerIndex;
-                meshes.push(layer.mesh);
-            }
+        byMesh.clear();
+        for (const grid of grids()) {
+            if (grid.mesh.visible) byMesh.set(grid.mesh, grid);
         }
-        return meshes;
+        return [...byMesh.keys()];
     }
 
     function formatHit(layer, vertexIndex) {
@@ -93,7 +92,7 @@ export function createS111TooltipProvider(app, s111Renderer) {
         priority: 10,
 
         isActive() {
-            return s111Renderer.layers.length > 0;
+            return grids().length > 0;
         },
 
         getTargets(raycaster, camDist) {
@@ -102,26 +101,23 @@ export function createS111TooltipProvider(app, s111Renderer) {
         },
 
         onHit(hit, _event) {
-            const layerIdx = hit.object.userData._s111LayerIdx;
-            const layer = s111Renderer.layers.find((l) => l.layerIndex === layerIdx);
-            if (!layer) return null;
+            const grid = byMesh.get(hit.object);
+            if (!grid) return null;
 
-            lastLayerIdx = layerIdx;
+            lastGrid = grid;
             lastHitVertex = hit.index;
-            return formatHit(layer, hit.index);
+            return formatHit(grid, hit.index);
         },
 
         onMiss() {
-            lastLayerIdx = -1;
+            lastGrid = null;
             lastHitVertex = -1;
         },
 
         /** Live-refresh: return updated HTML for the same cell during animation. */
         onRefresh() {
-            if (lastHitVertex < 0) return null;
-            const layer = s111Renderer.layers.find((l) => l.layerIndex === lastLayerIdx);
-            if (!layer) return null;
-            return formatHit(layer, lastHitVertex);
+            if (lastHitVertex < 0 || !lastGrid?.mesh.visible) return null;
+            return formatHit(lastGrid, lastHitVertex);
         },
     };
 }

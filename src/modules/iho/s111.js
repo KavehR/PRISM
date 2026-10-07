@@ -1,6 +1,6 @@
 /**
- * IHO S-111 file naming and the dataset options IHO S-111 imports hand to
- * S111Renderer.finalizeImport: layers grouped by forecast period, producer
+ * IHO S-111 file naming and the dataset of IHO S-111 files: a vector field
+ * whose grids (one per file) are grouped by forecast period, with producer
  * agency and year read from the file names.
  */
 
@@ -71,43 +71,41 @@ export function parseS111Filename(candidateName) {
 }
 
 /**
- * Read the IHO S-111 file names of `layers`: label each layer for the hover
- * tooltip (area, period, agency) and return the options for
- * S111Renderer.finalizeImport — the Outliner hierarchy (one group per
- * period, no tier nesting), year and agency of the first file, and the IHO
- * dataset names. `opts` override any of them.
- * @param {Object[]} layers - S111Renderer.layers
- * @param {Object} [opts]
+ * Outliner hierarchy of IHO S-111 files (one group per forecast period, no
+ * tier nesting): grid i is file i, its eye on.
+ * @param {string[]} names - File names (no extension), in grid order
+ * @returns {{hierarchy: Object, year: string, org: string}}
  */
-export function s111DatasetOptions(layers, opts = {}) {
-    const parsed = layers.map((layer) => parseS111Filename(layer.candidateName || ''));
+export function s111Hierarchy(names) {
+    const parsed = names.map((name) => parseS111Filename(name || ''));
     const year = parsed[0]?.year || '';
     const org = parsed[0]?.org || '';
-
-    // Structure: { s111: { label: "S-111 Surface Currents", periods: { jun1_4: { label, layers[] } } } }
+    // { s111: { label: "S-111 Surface Currents", periods: { jun1_4: { label, layers[] } } } }
     const periods = {};
-    layers.forEach((layer, i) => {
+    names.forEach((name, i) => {
         const { periodKey, periodLabel, areaCode } = parsed[i];
-        layer.labels = { areaCode, period: periodLabel, org: parsed[i].org };
         // Enriched label: "Jun 1-4 (N) 2025 (SHOM)" — count filled in by the Outliner
-        if (!periods[periodKey]) periods[periodKey] = { label: periodLabel, year, org, layers: [] };
-        periods[periodKey].layers.push({
-            layerIndex: layer.layerIndex,
-            name: layer.candidateName,
-            areaCode,
-            visible: layer.mesh.visible,
-        });
+        if (!periods[periodKey]) periods[periodKey] = { label: periodLabel, year, org: parsed[i].org, layers: [] };
+        periods[periodKey].layers.push({ layerIndex: i, name, areaCode, visible: true });
     });
+    return { hierarchy: { s111: { label: 'S-111 Surface Currents', periods } }, year, org };
+}
 
+/**
+ * Dataset options of IHO S-111 surface currents: a vector field, one grid
+ * per file, in folders by forecast period.
+ * @param {string[]} names - File names (no extension), in grid order
+ * @param {{name?: string, dataSource: Object, localData?: Object, visible?: boolean}} opts
+ */
+export function s111Dataset(names, { name, dataSource, localData, visible = false }) {
+    const { hierarchy, year, org } = s111Hierarchy(names);
     return {
-        name: 'S-111 Surface Currents',
-        sourceType: 'iho-s111',
-        basePath: 'data/IHO/converted/',
-        group: 'IHO S-111',
-        description: `${layers.length} layers, Brittany coast`,
-        hierarchy: { s111: { label: 'S-111 Surface Currents', periods } },
-        year,
-        org,
-        ...opts,
+        name: name || 'S-111 Surface Currents',
+        dataSpec: 'vector-field',
+        dataSource,
+        dataMetadata: { group: 'IHO S-111', description: `${names.length} layers, Brittany coast` },
+        s111Metadata: { hierarchy, year, org, layerCount: names.length },
+        visualization: { visible, opacity: 1 },
+        ...(localData && { localData }),
     };
 }

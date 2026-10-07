@@ -21,6 +21,7 @@ test('engine budgets keep their values', () => {
         demTexturePx: 4096,
         demTileCache: { deviceMemoryShare: 0.25, defaultDeviceMemoryGB: 4, minTiles: 200, maxTiles: 4000 },
         atlasResourceBytes: 1000 * MiB,
+        vectorArrowCells: 1_000_000,
     });
     expect(cfg.MAX_WORKERS).toBe(16);
     expect(cfg.PLAYBACK_DURATION_S).toBe(45);

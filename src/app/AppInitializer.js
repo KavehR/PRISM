@@ -20,7 +20,7 @@ import { projectManager, ProjectEvents } from '../project/ProjectManager.js';
 import { Dataset, DataSpec, DatasetEvents } from '../project/Dataset.js';
 import { typeRegistry } from '../types/TypeRegistry.js';
 import '../modules/tropical-signals/index.js';
-import { s111DatasetOptions } from '../modules/iho/s111.js';
+import { s111Dataset } from '../modules/iho/s111.js';
 import { GradientManager } from './GradientManager.js';
 import { CLIP_CONTROL_LABELS } from './ClippingManager.js';
 import { GLOBE_R, STACK_OFFSET_M, LEGACY_PLANAR_Y } from '../utils/CoordinateTransforms.js';
@@ -34,6 +34,11 @@ const log = createLogger('AppInitializer');
 
 // Globe radius per metre of depth of the currents in the legacy frame (no exaggeration)
 const LEGACY_GLOBE_PER_METER = 5e-6;
+
+/** ISO 8601 of an IHO time stamp (20250601T000000Z → 2025-06-01T00:00:00Z). */
+function isoTime(t) {
+    return String(t || '').replace(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/, '$1-$2-$3T$4:$5:$6Z');
+}
 
 /** A 2-D field read from IHO files of `format` ('s102', 's104'). */
 function isIhoSurface(d, format) {
@@ -410,14 +415,16 @@ export class AppInitializer {
             camera: () => APP.camera,
             canvas: () => APP.renderer?.domElement,
             seabedAt: APP.sampleGebcoDepthAt,
-            app: APP,
         });
         APP.s111Renderer = s111;
 
         const ds = s111Datasets[0];
         const src = ds.dataSource || {};
-        const basePath = this._dataUrl(src.basePath || 'data/IHO/converted/');
-        const files = src.files || [];
+        // Grid files: .json paths, or (older pages) names under basePath
+        const files =
+            src.type === 'grid-files'
+                ? src.files || []
+                : (src.files || []).map((f) => `${src.basePath || 'data/IHO/converted/'}${f}.json`);
 
         if (files.length === 0) {
             log.warn('S-111: no files in dataSource');
@@ -425,26 +432,52 @@ export class AppInitializer {
         }
 
         try {
-            s111.clearLayers();
-            for (const f of files) {
+            const names = [];
+            let min = Infinity;
+            let max = -Infinity;
+            for (const path of files) {
                 const [meta, buf] = await Promise.all([
-                    fetch(basePath + f + '.json').then((r) => r.json()),
-                    fetch(basePath + f + '.bin').then((r) => r.arrayBuffer()),
+                    fetch(this._dataUrl(path)).then((r) => r.json()),
+                    fetch(this._dataUrl(path.replace(/\.json$/i, '.bin'))).then((r) => r.arrayBuffer()),
                 ]);
                 const f32 = new Float32Array(buf);
-                const frameSize = meta.grid.nLon * meta.grid.nLat;
-                const steps = meta.time.steps;
-                s111.visualize(meta, f32.subarray(0, steps * frameSize), f32.subarray(steps * frameSize), f);
+                const n = meta.time.steps * meta.grid.nLon * meta.grid.nLat;
+                const name = path.slice(path.lastIndexOf('/') + 1).replace(/\.json$/i, '');
+                s111.visualize(meta, f32.subarray(0, n), f32.subarray(n, 2 * n), name);
+                names.push(name);
+                min = Math.min(min, Date.parse(isoTime(meta.time.first)));
+                max = Math.max(max, Date.parse(isoTime(meta.time.last)));
             }
-            s111.finalizeImport(
-                s111.layers.map((l) => ({
-                    meta: l.meta,
-                    speed: null,
-                    direction: null,
-                    candidate: { name: l.candidateName },
-                })),
-                s111DatasetOptions(s111.layers)
-            );
+            const options = s111Dataset(names, { dataSource: src });
+            // Hover labels from the file names (grid i = file i)
+            for (const tier of Object.values(options.s111Metadata.hierarchy)) {
+                for (const period of Object.values(tier.periods)) {
+                    for (const l of period.layers) {
+                        s111.layers[l.layerIndex].labels = {
+                            areaCode: l.areaCode,
+                            period: period.label,
+                            org: period.org,
+                        };
+                    }
+                }
+            }
+            const timeRange = max > min ? { min, max } : { min: 0, max: 0 };
+            const dataset = new Dataset({ ...options, s111Metadata: { ...options.s111Metadata, timeRange } });
+            projectManager.addDataset(dataset);
+            APP.s111DatasetId = dataset.id;
+            // Each shown file plays its own steps across the timeline
+            APP.timelineAnimator?.registerRenderer({
+                setProgress(progress) {
+                    for (const layer of s111.layers) {
+                        if (layer.mesh.visible)
+                            layer.setStep(Math.min(Math.floor(progress * layer.steps), layer.steps - 1));
+                    }
+                },
+            });
+            if (APP.timelinePanel && timeRange.max > 0) {
+                APP.timelinePanel.setTimeRange(timeRange);
+                APP.timelinePanel.setTitle(`Timeline: ${dataset.name}`);
+            }
             log.info(`S-111 loaded: ${s111.layers.length} layers`);
         } catch (e) {
             log.error('S-111 init failed:', e);
@@ -1040,7 +1073,7 @@ export class AppInitializer {
                 if (visible) {
                     for (const layer of s111.layers) layer.mesh.visible = true;
                     if (APP.timelinePanel) {
-                        s111.setTimelineTitle();
+                        APP.timelinePanel.setTitle(`Timeline: ${projectManager.getDataset(datasetId)?.name}`);
                         APP.timelinePanel.show();
                     }
                 } else {

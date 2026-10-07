@@ -88,12 +88,12 @@ test.describe('Remote Data Stream — Currents (u, v)', () => {
         await page.evaluate(() => APP.erddapPanel.hide());
     });
 
-    test('_finalizeCurrentsStream builds a dataset + S-111 layer with speed/direction derived from (u, v)', async ({
+    test('_finalizeCurrentsStream builds a vector-field dataset with speed/direction derived from (u, v)', async ({
         prismPage: page,
     }) => {
         await page.evaluate(() => APP.erddapPanel.show());
 
-        const result = await page.evaluate(() => {
+        const result = await page.evaluate(async () => {
             const panel = APP.erddapPanel;
             // Seed required state (normally populated by the cascade).
             panel._selectedServer = 'http://test.example/erddap';
@@ -136,19 +136,22 @@ test.describe('Remote Data Stream — Currents (u, v)', () => {
             const t0 = Date.UTC(2012, 0, 1);
             const frames = [mkFrame(t0, 0.5, 0.0), mkFrame(t0 + 3600_000, 0.0, 0.5)];
 
-            const layersBefore = APP.s111Renderer.layers.length;
             const dsCountBefore = APP.projectManager.getAllDatasets().length;
 
             panel._finalizeCurrentsStream(frames, { latAscending: true });
 
-            const layersAfter = APP.s111Renderer.layers.length;
-            const newLayer = APP.s111Renderer.layers[layersAfter - 1];
             const newDataset = APP.projectManager
                 .getAllDatasets()
                 .find(
                     (d) =>
                         d.dataSource?.type === 'erddap-stream-currents' && d.dataSource?.datasetId === 'TEST_CURRENTS'
                 );
+            // The dataset's layer draws its one grid
+            const vectorField = APP.layers.get(newDataset.id);
+            await vectorField.ready;
+            APP.viewportManager.setViewportFromGeo(20, 50, 25, 45); // the grid in view (hover reads in-frame cells)
+            vectorField.setViewport(APP.viewportManager.getSubRectDims());
+            const newLayer = vectorField.renderer.layers[0];
 
             // Sample a middle cell from each step via the layer's getArrowData.
             // vPerArrow = 12 per cell; cell (1,1) starts at vertex index 4*12.
@@ -159,7 +162,7 @@ test.describe('Remote Data Stream — Currents (u, v)', () => {
             const step1 = newLayer.getArrowData(midCellVertex);
 
             return {
-                layersAdded: layersAfter - layersBefore,
+                layersAdded: vectorField.renderer.layers.length,
                 datasetsAdded: APP.projectManager.getAllDatasets().length - dsCountBefore,
                 lastLayerVisible: newLayer?.mesh.visible,
                 layerSteps: newLayer?.steps,

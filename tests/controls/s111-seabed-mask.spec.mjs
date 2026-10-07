@@ -7,7 +7,7 @@
  * floor stays as a fallback when GEBCO isn't in coverage or is opted
  * out via APP.seabedMaskingEnabled.
  *
- * We synthesise the S-111 layer directly against s111Renderer.visualize()
+ * We synthesise a vector-field dataset (its layer draws the grid)
  * — no ERDDAP round-trip, no auto-loaded fixture — so the test stays
  * fast and hermetic. The GEBCO renderer is stubbed via APP.sampleGebcoDepthAt
  * so we control exactly what seabed depth the cull sees.
@@ -16,10 +16,11 @@ import { test, expect } from '../fixtures/prism-app.fixture.mjs';
 
 // Build a synthetic 3D S-111 layer: 2×2 horizontal grid, `depthAxis`
 // slices at the given metres-below-sea-level depths, 1 timeline step, all
-// cells carrying a uniform 0.5 m/s current at 45°. Returns the `layer`
-// returned by s111Renderer.visualize.
+// cells carrying a uniform 0.5 m/s current at 45°. Returns, per cell,
+// whether the dataset layer's arrow block is zeroed.
 function buildLayerInPage(page, { depthAxis }) {
-    return page.evaluate((depthAxisArr) => {
+    return page.evaluate(async (depthAxisArr) => {
+        const { Dataset } = await import('./src/project/Dataset.js');
         const nLon = 2,
             nLat = 2,
             nDepth = depthAxisArr.length,
@@ -43,13 +44,19 @@ function buildLayerInPage(page, { depthAxis }) {
             bounds,
             speed: { max: 1.0 },
             noDataValue: -9999,
+            depths: depthAxisArr,
         };
 
-        const layer = APP.s111Renderer.visualize(meta, surfSpeed, surfDir, 'SEABED_TEST', {
-            speed3D,
-            direction3D,
-            depthAxis: depthAxisArr,
+        const ds = new Dataset({
+            name: 'SEABED_TEST',
+            dataSpec: 'vector-field',
+            localData: {
+                grids: [{ name: 'SEABED_TEST', meta, speed: surfSpeed, direction: surfDir, speed3D, direction3D }],
+            },
         });
+        const vectorField = APP.layers.create(ds);
+        await vectorField.ready;
+        const layer = vectorField.renderer.layers[0];
 
         const positions = layer.mesh.geometry.attributes.position.array;
         const vPerArrow = layer.vPerArrow;
@@ -74,7 +81,7 @@ function buildLayerInPage(page, { depthAxis }) {
             }
         }
 
-        APP.s111Renderer.removeLayerByIndex(layer.layerIndex);
+        APP.layers.remove(ds.id);
         return cells;
     }, depthAxis);
 }
