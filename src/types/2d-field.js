@@ -1,11 +1,97 @@
 import { typeRegistry } from './TypeRegistry.js';
-import { PLANAR_SPHERICAL } from './common.js';
+import { PLANAR_SPHERICAL, colorRampControl, elevationEntries, opacityControl, pick } from './common.js';
+import { createFieldBridge } from '../ui/bridges/ControlBridges.js';
+import { createFieldLayer, fieldLayerOf, isTimed } from '../layers/FieldLayer.js';
 
-/** 2-D scalar field (lat × lon grid, optional time frames). */
+const FIELD_ICON = { char: '□', color: '#ce93d8' };
+
+const RELIEF_CHOICES = [
+    { value: 'height', label: 'Height (m)' },
+    { value: 'depth', label: 'Depth (m)' },
+    { value: 'flat', label: 'Flat' },
+];
+
+/** 2-D scalar field: lat × lon grids (one or several tiles), optional frames over time. */
 typeRegistry.register({
     id: '2d-field',
     label: '2-D Field',
     aliases: ['2D Overlay'],
+    renderModes: [{ value: 'surface', label: 'Surface' }],
     projections: PLANAR_SPHERICAL,
-    outliner: { order: 4, icon: { char: '□', color: '#ce93d8' } },
+    supportsTimeline: isTimed,
+    controls: fieldControls,
+    bridge: createFieldBridge,
+    createLayer: createFieldLayer,
+    save: saveField,
+    restore: restoreField,
+    // The layer's ramp.
+    loadGradient(app, ds) {
+        const layer = fieldLayerOf(app, ds.id);
+        if (!layer || typeof app.loadGradientForDEM !== 'function') return false;
+        app.loadGradientForDEM(layer.gradient);
+        return true;
+    },
+    // A source may name its own icon (dataMetadata.icon).
+    outliner: { order: 4, icon: (ds) => ds?.dataMetadata?.icon || FIELD_ICON },
 });
+
+function fieldControls() {
+    return [
+        ...elevationEntries(),
+        opacityControl(1.0),
+        {
+            id: 'relief',
+            label: 'Relief',
+            type: 'dropdown',
+            group: 'Rendering',
+            valueKey: 'fieldMetadata.relief',
+            options: { choices: [...RELIEF_CHOICES] },
+            lockable: true,
+            default: 'flat',
+        },
+        // The ramp's stops travel with the dataset's source (fieldMetadata).
+        colorRampControl(null),
+    ];
+}
+
+// What a project file embeds per grid: its metadata and values.
+const gridMeta = (i) => `grid-${i}.json`;
+const gridValues = (i) => `grid-${i}.bin`;
+
+/**
+ * Whether the grids travel in the project file: a local import's always,
+ * remote data in a portable save; grid files are read again from where they are.
+ */
+function embedsGrids(ds, portable) {
+    if (!ds._localData?.tiles?.length) return false;
+    return ds.dataSource?.type !== 'remote' || portable;
+}
+
+/** Saved source: data location (or embedded grids), relief, ramp and what the layer drew from the data. */
+function saveField(ds, embed, { portable } = {}) {
+    if (embedsGrids(ds, portable)) {
+        ds._localData.tiles.forEach((t, i) => {
+            embed(gridMeta(i), new TextEncoder().encode(JSON.stringify(t.meta)));
+            embed(gridValues(i), new Uint8Array(t.data.buffer, t.data.byteOffset, t.data.byteLength));
+        });
+    }
+    return {
+        dataSource: { ...ds.dataSource },
+        dataMetadata: pick(ds.dataMetadata, ['bounds', 'description', 'group', 'unit', 'icon', 'remoteQuery']),
+        fieldMetadata: pick(ds.fieldMetadata, ['relief', 'gradientStops', 'valueRange', 'timeRange', 'tiles']),
+    };
+}
+
+function restoreField({ id, name, type, source, assets }) {
+    const options = { id, name, dataSpec: type, ...source };
+    const tiles = [];
+    for (let i = 0; assets?.[gridMeta(i)] && assets[gridValues(i)]; i++) {
+        const bytes = assets[gridValues(i)];
+        tiles.push({
+            meta: JSON.parse(new TextDecoder().decode(assets[gridMeta(i)])),
+            data: new Float32Array(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)),
+        });
+    }
+    if (tiles.length) options.localData = { tiles };
+    return options;
+}

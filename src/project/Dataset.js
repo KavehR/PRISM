@@ -257,6 +257,17 @@ export class Dataset {
             ...options.wcsMetadata,
         };
 
+        // 2-D field metadata (2d-field type): what the values mean vertically
+        // and how they are coloured. Its layer writes valueRange and tiles.
+        this.fieldMetadata = {
+            relief: 'flat', // 'height' (metres up) | 'depth' (metres down) | 'flat'
+            gradientStops: [], // [{ position, color }]; empty = the type's default ramp
+            valueRange: null, // { min, max } of the raw values
+            timeRange: null, // { min, max } epoch ms when the grids are frames over time
+            tiles: null, // [{ name, group?, visible, bounds }] per grid
+            ...options.fieldMetadata,
+        };
+
         // Comparison settings for curtain comparison
         this.comparison = {
             enabled: false,
@@ -681,6 +692,7 @@ export class Dataset {
             wmsMetadata: { ...this.wmsMetadata },
             wfsMetadata: { ...this.wfsMetadata },
             wcsMetadata: { ...this.wcsMetadata },
+            fieldMetadata: { ...this.fieldMetadata },
             sosMetadata: { ...this.sosMetadata },
             comparison: { ...this.comparison },
             history: this.historyManager ? this.historyManager.serialize() : null,
@@ -773,6 +785,7 @@ export class Dataset {
             wmsMetadata: data.wmsMetadata,
             wfsMetadata: data.wfsMetadata,
             wcsMetadata: data.wcsMetadata,
+            fieldMetadata: data.fieldMetadata,
             sosMetadata: data.sosMetadata,
             comparison: data.comparison,
         });

@@ -111,6 +111,13 @@ export function metersToWorldY(altitudeMetres) {
 }
 
 /**
+ * Globe radius units per metre of altitude (unit sphere = sea level), before
+ * exaggeration. The same factor as the plane, as prism-app gives the DEM globe
+ * (setBaseRescales), so surfaces on the globe keep the planar proportions.
+ */
+export const GLOBE_Y_PER_METER = WORLD_Y_PER_METER;
+
+/**
  * Planar stacking offsets, metres above sea level: thin layers sit just
  * above the surface they overlay so they win the depth test without a
  * visible lift.
@@ -149,6 +156,7 @@ export const LEGACY_PLANAR_Y = Object.freeze({
  */
 export const GLOBE_R = Object.freeze({
     dem: 1.005, // GEBCO/VGG globe
+    field: 1.005, // 2-D field surfaces, flush with the DEM globe
     iho: 1.005, // S-102/S-104 surfaces, flush with the DEM globe
     wms: 1.006,
     wfs: 1.007,

@@ -395,6 +395,30 @@ export function createWcsBridge(app, datasetId) {
 }
 
 /**
+ * Create a bridge for 2-D field datasets. Routes opacity, relief and the
+ * gradient editor to the dataset's layer (`app.layers`).
+ */
+export function createFieldBridge(app, datasetId) {
+    return {
+        applyValue(controlId, value) {
+            const layer = app.layers?.get(datasetId);
+            if (!layer) return;
+            switch (controlId) {
+                case 'opacity':
+                    layer.setOpacity(value);
+                    break;
+                case 'relief':
+                    layer.setRelief(value);
+                    break;
+                case 'color_ramp':
+                    if (typeof app.loadGradientForDEM === 'function') app.loadGradientForDEM(layer.gradient);
+                    break;
+            }
+        },
+    };
+}
+
+/**
  * Create a bridge for SOS_STATIONS datasets. Routes opacity + point size
  * to the dataset's layer (`app.layers`).
  */

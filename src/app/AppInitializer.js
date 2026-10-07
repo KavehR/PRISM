@@ -32,6 +32,17 @@ import { createS111TooltipProvider } from '../ui/providers/S111TooltipProvider.j
 
 const log = createLogger('AppInitializer');
 
+// Vertical uniforms of the IHO surface shaders: values drawn as heights at one scale.
+function legacyLift(rescale) {
+    return {
+        valueSign: { value: 1 },
+        rescaleUp: { value: rescale },
+        rescaleDown: { value: rescale },
+        uvOffset: { value: new THREE.Vector2(0, 0) },
+        uvScale: { value: new THREE.Vector2(1, 1) },
+    };
+}
+
 export class AppInitializer {
     /**
      * @param {Object} APP - Global APP state
@@ -464,7 +475,7 @@ export class AppInitializer {
                 rampTexture: { value: gradTex },
                 elevMin: { value: meta.depth.min },
                 elevMax: { value: meta.depth.max },
-                rescaleY: { value: 0.02 },
+                ...legacyLift(0.02),
                 noDataValue: { value: noData },
                 texSize: { value: new THREE.Vector2(nLon, nLat) },
                 alphaMultiplier: { value: 1.0 },
@@ -507,7 +518,8 @@ export class AppInitializer {
         this._s102Mesh.position.z = (z1 + z2) / 2;
         this._s102Mesh.scale.set(w, h, w);
         if (this._s102Material && w > 0) {
-            this._s102Material.uniforms.rescaleY.value = this._ihoMatchedRescaleY(w);
+            const u = this._s102Material.uniforms;
+            u.rescaleUp.value = u.rescaleDown.value = this._ihoMatchedRescaleY(w);
         }
     }
 
@@ -586,7 +598,7 @@ export class AppInitializer {
                 rampTexture: { value: gradTex },
                 elevMin: { value: meta.height.min },
                 elevMax: { value: meta.height.max },
-                rescaleY: { value: 0.02 },
+                ...legacyLift(0.02),
                 noDataValue: { value: noData },
                 texSize: { value: new THREE.Vector2(nLon, nLat) },
                 alphaMultiplier: { value: 0.85 },
@@ -686,8 +698,8 @@ export class AppInitializer {
     async _loadIHOShaders() {
         if (this._ihoVert) return;
         const [vert, frag] = await Promise.all([
-            fetch(codeUrl('src/rendering/shaders/iho/surface.vert.glsl')).then((r) => r.text()),
-            fetch(codeUrl('src/rendering/shaders/iho/surface.frag.glsl')).then((r) => r.text()),
+            fetch(codeUrl('src/rendering/shaders/iho/surface.vert.glsl?v=2')).then((r) => r.text()),
+            fetch(codeUrl('src/rendering/shaders/iho/surface.frag.glsl?v=2')).then((r) => r.text()),
         ]);
         this._ihoVert = vert;
         this._ihoFrag = frag;

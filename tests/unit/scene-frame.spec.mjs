@@ -24,6 +24,7 @@ test('frame constants keep their values', () => {
     expect(frame.WORLD_Y_PER_METER).toBe(0.5 / 6_000_000);
     expect(frame.metersToWorldY(-5000)).toBe(-5000 * frame.WORLD_Y_PER_METER);
     expect(frame.metersToWorldY(undefined)).toBe(0);
+    expect(frame.GLOBE_Y_PER_METER).toBe(frame.WORLD_Y_PER_METER);
     expect(frame.STACK_OFFSET_M).toEqual({ dem: 0.5, vgg: 1, coast: 1, coastHD: 2, s111: 2, tracking: 3 });
     expect(frame.LEGACY_PLANAR_Y).toEqual({
         volumeTop: 0.25,
@@ -39,6 +40,7 @@ test('frame constants keep their values', () => {
     });
     expect(frame.GLOBE_R).toEqual({
         dem: 1.005,
+        field: 1.005,
         iho: 1.005,
         wms: 1.006,
         wfs: 1.007,

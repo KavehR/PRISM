@@ -93,8 +93,8 @@ test('spin-off boot reads data under _basePath or the data root, shaders from th
     expect(r.noBase).toBe(r.dataUrl);
     expect(r.noBase).toBe(`${root}data/coastlines.json`);
     expect(r.fetched).toEqual([
-        `${root}src/rendering/shaders/iho/surface.vert.glsl`,
-        `${root}src/rendering/shaders/iho/surface.frag.glsl`,
+        `${root}src/rendering/shaders/iho/surface.vert.glsl?v=2`,
+        `${root}src/rendering/shaders/iho/surface.frag.glsl?v=2`,
     ]);
 });
 

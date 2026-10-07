@@ -10,6 +10,7 @@ import { APP_BASE } from '../helpers/app-base.mjs';
 import { BOX, OGC_DATASETS, routeOgc } from '../helpers/ogc-fixtures.mjs';
 import { TRACK_DATASETS, routeTracks } from '../helpers/track-fixtures.mjs';
 import { VECTOR_DATASETS } from '../helpers/vector-fixtures.mjs';
+import { FIELD_DATASETS, routeFields } from '../helpers/field-fixtures.mjs';
 
 const HARNESS_URL = `${APP_BASE}/tests/unit/__layer-contract-harness.html`;
 const IMPORTS = {
@@ -26,6 +27,7 @@ const FIXTURES = {
     ...OGC_LAYERS,
     ...TRACK_DATASETS,
     'vector-features': { a: wfs.a, b: VECTOR_DATASETS['vector-features'].b },
+    ...FIELD_DATASETS,
 };
 
 test.beforeEach(async ({ page }) => {
@@ -242,6 +244,7 @@ for (const [typeId, fx] of Object.entries(FIXTURES)) {
     test(`${typeId} layers conform`, async ({ page }) => {
         await routeOgc(page);
         await routeTracks(page);
+        await routeFields(page);
         const r = await page.evaluate(
             async ({ fx, box }) => {
                 const { Dataset } = await import('../../src/project/Dataset.js');

@@ -55,9 +55,9 @@ export class IHOSurfaceManager {
     async ensureShaders() {
         if (this._vertShader) return;
         const [vert, frag, sphereVert] = await Promise.all([
-            fetch('src/rendering/shaders/iho/surface.vert.glsl').then((r) => r.text()),
-            fetch('src/rendering/shaders/iho/surface.frag.glsl').then((r) => r.text()),
-            fetch('src/rendering/shaders/iho/surface-sphere.vert.glsl').then((r) => r.text()),
+            fetch('src/rendering/shaders/iho/surface.vert.glsl?v=2').then((r) => r.text()),
+            fetch('src/rendering/shaders/iho/surface.frag.glsl?v=2').then((r) => r.text()),
+            fetch('src/rendering/shaders/iho/surface-sphere.vert.glsl?v=2').then((r) => r.text()),
         ]);
         this._vertShader = vert;
         this._fragShader = frag;
@@ -96,9 +96,9 @@ export class IHOSurfaceManager {
         this.updateS102Position();
         this.updateS104Positions();
         const sRY = this._sphericalRescaleY();
-        if (this._s102SphereMaterial) this._s102SphereMaterial.uniforms.rescaleY.value = sRY;
+        if (this._s102SphereMaterial) setLegacyLift(this._s102SphereMaterial, sRY);
         for (const layer of this._s104Layers) {
-            if (layer.sphereMaterial) layer.sphereMaterial.uniforms.rescaleY.value = sRY;
+            if (layer.sphereMaterial) setLegacyLift(layer.sphereMaterial, sRY);
         }
     }
 
@@ -151,7 +151,7 @@ export class IHOSurfaceManager {
                 rampTexture: { value: this._s102GradientTex },
                 elevMin: { value: meta.depth.min },
                 elevMax: { value: meta.depth.max },
-                rescaleY: { value: 0.02 },
+                ...legacyLift(0.02),
                 noDataValue: { value: noData },
                 texSize: { value: new THREE.Vector2(nLon, nLat) },
                 alphaMultiplier: { value: 1.0 },
@@ -185,7 +185,7 @@ export class IHOSurfaceManager {
                 rampTexture: { value: this._s102GradientTex },
                 elevMin: { value: meta.depth.min },
                 elevMax: { value: meta.depth.max },
-                rescaleY: { value: this._sphericalRescaleY() },
+                ...legacyLift(this._sphericalRescaleY()),
                 noDataValue: { value: noData },
                 texSize: { value: new THREE.Vector2(nLon, nLat) },
                 alphaMultiplier: { value: 1.0 },
@@ -236,7 +236,7 @@ export class IHOSurfaceManager {
         this._s102Mesh.position.z = (z1 + z2) / 2;
         this._s102Mesh.scale.set(w, h, w);
         if (this._s102Material && w > 0) {
-            this._s102Material.uniforms.rescaleY.value = this._matchedRescaleY(w, this.APP.elevationExaggerationDepth);
+            setLegacyLift(this._s102Material, this._matchedRescaleY(w, this.APP.elevationExaggerationDepth));
         }
     }
 
@@ -340,7 +340,7 @@ export class IHOSurfaceManager {
                 rampTexture: { value: this._s104GradientTex },
                 elevMin: { value: hMin },
                 elevMax: { value: hMax },
-                rescaleY: { value: 0.02 },
+                ...legacyLift(0.02),
                 noDataValue: { value: noData },
                 texSize: { value: new THREE.Vector2(nLon, nLat) },
                 alphaMultiplier: { value: 0.85 },
@@ -368,7 +368,7 @@ export class IHOSurfaceManager {
                 rampTexture: { value: this._s104GradientTex },
                 elevMin: { value: hMin },
                 elevMax: { value: hMax },
-                rescaleY: { value: this._sphericalRescaleY() },
+                ...legacyLift(this._sphericalRescaleY()),
                 noDataValue: { value: noData },
                 texSize: { value: new THREE.Vector2(nLon, nLat) },
                 alphaMultiplier: { value: 0.85 },
@@ -419,7 +419,7 @@ export class IHOSurfaceManager {
                 mesh.position.z = (z1 + z2) / 2;
                 mesh.scale.set(w, h, w);
                 if (material && w > 0) {
-                    material.uniforms.rescaleY.value = self._matchedRescaleY(w, APP.elevationExaggerationSurface);
+                    setLegacyLift(material, self._matchedRescaleY(w, APP.elevationExaggerationSurface));
                 }
             },
             setStep(step) {
@@ -561,6 +561,22 @@ export class IHOSurfaceManager {
 // ============================================================================
 // Module-private helpers
 // ============================================================================
+
+// Vertical uniforms of the surface shaders: values drawn as heights at one scale.
+function legacyLift(rescale) {
+    return {
+        valueSign: { value: 1 },
+        rescaleUp: { value: rescale },
+        rescaleDown: { value: rescale },
+        uvOffset: { value: new THREE.Vector2(0, 0) },
+        uvScale: { value: new THREE.Vector2(1, 1) },
+    };
+}
+
+function setLegacyLift(material, rescale) {
+    material.uniforms.rescaleUp.value = rescale;
+    material.uniforms.rescaleDown.value = rescale;
+}
 
 function _parseTimestamp(ts) {
     const m = ts.match(/(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z/);

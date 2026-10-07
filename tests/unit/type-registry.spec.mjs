@@ -144,7 +144,7 @@ const APTITUDES = {
     coastlines: [['lines:Lines'], PS, false, false, false],
     'vector-field': [['arrows:Vector Arrows'], PS, false, false, true],
     'vector-features': [[], PS, false, false, false],
-    '2d-field': [[], PS, false, false, false],
+    '2d-field': [['surface:Surface'], PS, false, false, false],
     wms: [['overlay:Raster Overlay'], PS, false, false, false],
     sos: [['points:Station Points'], PS, false, false, true],
     wcs: [['coverage:Gridded Coverage'], PS, false, false, false],
@@ -181,13 +181,14 @@ test('aptitudes come from the registrations', async ({ page }) => {
             streamed,
             new Dataset({ dataSpec: 'wms', wmsMetadata: { dimensions: { time: { values: ['2025-01-01'] } } } }),
             new Dataset({ dataSpec: 'vector-features', dataMetadata: { colorQuantified: true } }),
+            new Dataset({ dataSpec: '2d-field', fieldMetadata: { timeRange: { min: 0, max: 1 } } }),
         ].map((ds) => ds.getVisualizationAptitudes().supportsTimeline);
         return { table, keys: [...keys].sort(), timeline };
     });
     expect(r.table).toEqual(APTITUDES);
     expect(r.keys).toEqual(['projections', 'renderModes', 'supportsClipping', 'supportsLasso', 'supportsTimeline']);
     // A WMS time dimension is the Time dropdown, not the timeline (K09.a).
-    expect(r.timeline).toEqual([true, false, true]);
+    expect(r.timeline).toEqual([true, false, true, true]);
 });
 
 // Control schemas moved from Dataset.js; ids per type for a plain dataset.
@@ -233,7 +234,7 @@ const CONTROL_IDS = {
     coastlines: [...EXAG, 'opacity'],
     'vector-field': [...EXAG, 'color_ramp', 'opacity'],
     'vector-features': ['layer_color'],
-    '2d-field': [],
+    '2d-field': [...EXAG, 'opacity', 'relief', 'color_ramp'],
     wms: [...EXAG, 'opacity'],
     sos: [...EXAG, 'opacity', 'sos_point_size'],
     wcs: [...EXAG, 'opacity', 'wcs_elevation_exaggeration'],
@@ -342,7 +343,7 @@ test('bridges dispatch through the registrations', async ({ page }) => {
         ['coast', 0.4],
         [2, 'ts_opacity', 0.5],
     ]);
-    expect(r.withoutBridge).toEqual(['2d-field']);
+    expect(r.withoutBridge).toEqual([]);
 });
 
 test('global rows and gradient editor follow the registrations', async ({ page }) => {

@@ -1,7 +1,9 @@
 uniform sampler2D elevationMap;
-uniform float elevMin;
+uniform float elevMin;     // colour range, in heights (values × valueSign)
 uniform float elevMax;
-uniform float rescaleY;
+uniform float valueSign;   // +1: values are heights (up), -1: depths (down)
+uniform float rescaleUp;   // radius units per metre above 0 (0 = flat)
+uniform float rescaleDown; // radius units per metre below 0
 uniform float noDataValue;
 uniform vec2 texSize;
 uniform float sphereRadius;
@@ -26,41 +28,34 @@ vec3 uvToSphereDir(vec2 tc) {
     return vec3(cLat * sLon, sLat, cLat * cLon);
 }
 
+// Height (metres, up) → radial offset.
+float lift(float h) {
+    return h >= 0.0 ? h * rescaleUp : h * rescaleDown;
+}
+
+float liftAt(vec2 tc, float fallback) {
+    float v = texture2D(elevationMap, tc).r;
+    if (v < noDataValue + 1.0) v = fallback;
+    return lift(clamp(v * valueSign, elevMin, elevMax));
+}
+
 void main() {
     vUv = uv;
     float elev = texture2D(elevationMap, uv).r;
     bool isNoData = elev < (noDataValue + 1.0);
-    float clamped = clamp(elev, elevMin, elevMax);
-    vElevation = isNoData ? -1.0 : (clamped - elevMin) / (elevMax - elevMin);
+    float clamped = clamp(elev * valueSign, elevMin, elevMax);
+    vElevation = isNoData ? -1.0 : (clamped - elevMin) / max(1e-6, elevMax - elevMin);
 
     vec3 dir = normalize(position);
-    vec3 pos = position + dir * (isNoData ? 0.0 : clamped * rescaleY);
+    vec3 pos = position + dir * (isNoData ? 0.0 : lift(clamped));
 
     // Neighbor samples for displaced normal (same pattern as DEMTileRenderer).
     float dx = 1.0 / texSize.x;
     float dy = 1.0 / texSize.y;
-    float l = texture2D(elevationMap, uv - vec2(dx, 0.0)).r;
-    float r = texture2D(elevationMap, uv + vec2(dx, 0.0)).r;
-    float u_ = texture2D(elevationMap, uv - vec2(0.0, dy)).r;
-    float d = texture2D(elevationMap, uv + vec2(0.0, dy)).r;
-    if (l < noDataValue + 1.0) l = elev;
-    if (r < noDataValue + 1.0) r = elev;
-    if (u_ < noDataValue + 1.0) u_ = elev;
-    if (d < noDataValue + 1.0) d = elev;
-    float lv = clamp(l, elevMin, elevMax);
-    float rv = clamp(r, elevMin, elevMax);
-    float uv_ = clamp(u_, elevMin, elevMax);
-    float dv_ = clamp(d, elevMin, elevMax);
-
-    vec3 dirL = uvToSphereDir(uv - vec2(dx, 0.0));
-    vec3 dirR = uvToSphereDir(uv + vec2(dx, 0.0));
-    vec3 dirU = uvToSphereDir(uv - vec2(0.0, dy));
-    vec3 dirD = uvToSphereDir(uv + vec2(0.0, dy));
-
-    vec3 posL = dirL * (sphereRadius + lv * rescaleY);
-    vec3 posR = dirR * (sphereRadius + rv * rescaleY);
-    vec3 posU = dirU * (sphereRadius + uv_ * rescaleY);
-    vec3 posD = dirD * (sphereRadius + dv_ * rescaleY);
+    vec3 posL = uvToSphereDir(uv - vec2(dx, 0.0)) * (sphereRadius + liftAt(uv - vec2(dx, 0.0), elev));
+    vec3 posR = uvToSphereDir(uv + vec2(dx, 0.0)) * (sphereRadius + liftAt(uv + vec2(dx, 0.0), elev));
+    vec3 posU = uvToSphereDir(uv - vec2(0.0, dy)) * (sphereRadius + liftAt(uv - vec2(0.0, dy), elev));
+    vec3 posD = uvToSphereDir(uv + vec2(0.0, dy)) * (sphereRadius + liftAt(uv + vec2(0.0, dy), elev));
 
     vec3 tangent = posR - posL;
     vec3 bitangent = posD - posU;
