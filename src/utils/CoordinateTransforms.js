@@ -157,7 +157,6 @@ export const LEGACY_PLANAR_Y = Object.freeze({
 export const GLOBE_R = Object.freeze({
     dem: 1.005, // GEBCO/VGG globe
     field: 1.005, // 2-D field surfaces, flush with the DEM globe
-    iho: 1.005, // S-102/S-104 surfaces, flush with the DEM globe
     wms: 1.006,
     wfs: 1.007,
     wcs: 1.008,

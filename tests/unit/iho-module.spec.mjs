@@ -102,7 +102,7 @@ test('S-111 finalizeImport without IHO options names nothing IHO; IHO ramps', as
             group: ds.dataMetadata.group ?? null,
             description: ds.dataMetadata.description,
             hierarchy: ds.s111Metadata.hierarchy,
-            ramps: [ramps.BATHY_STOPS.length, ramps.createWaterLevelGradientTexture().image.width],
+            ramps: [ramps.BATHY_STOPS.length, ramps.WATER_LEVEL_STOPS.length],
         };
     });
     expect(r).toEqual({
@@ -110,13 +110,11 @@ test('S-111 finalizeImport without IHO options names nothing IHO; IHO ramps', as
         group: null,
         description: '1 layers',
         hierarchy: {},
-        ramps: [10, 256],
+        ramps: [10, 6],
     });
 });
 
-test('IHO surfaces: S-102 is a 2-D field saved by its type; the other IHO parts keep their own bundle steps', async ({
-    page,
-}) => {
+test('IHO surfaces are 2-D fields saved by their type; S-111 keeps its own bundle step', async ({ page }) => {
     await page.route(HARNESS_URL, (route) =>
         route.fulfill({
             contentType: 'text/html',
@@ -139,11 +137,15 @@ test('IHO surfaces: S-102 is a 2-D field saved by its type; the other IHO parts 
         const skipped = added.length;
         await loadIHO(app, { basePath: 'data/IHO/converted/', s111: [], s104: [], s102Description: 'Here' });
         const [s102] = added;
+        // S-104: the bundled files' metadata gives grids, periods and times
+        const names = ['2GGIO000', '2GHIN000'].map((a) => `s104_104FR00_20251201-20251205_${a}_Pred`);
+        await loadIHO(app, { basePath: '../../data/IHO/converted/', s111: [], s102: null, s104: names });
+        const [, s104] = added;
 
         const datasets = [
             new Dataset({ name: 'Currents', dataSpec: 'vector-field', dataSource: { type: 'iho-s111' } }),
-            new Dataset({ name: 'Tides', dataSpec: 's104', dataSource: { type: 'iho-s104', files: ['a'] } }),
             s102,
+            s104,
         ];
         const { recipes } = serializeRecipes({ getAllDatasets: () => datasets });
         const older = Dataset.deserialize({
@@ -163,6 +165,15 @@ test('IHO surfaces: S-102 is a 2-D field saved by its type; the other IHO parts 
                 icon: s102.dataMetadata.icon.char,
                 visible: s102.visualization.visible,
             },
+            s104: {
+                type: s104.dataSpec,
+                files: s104.dataSource.files.length,
+                tiles: s104.fieldMetadata.tiles,
+                timeRange: s104.fieldMetadata.timeRange,
+                relief: s104.fieldMetadata.relief,
+                group: s104.dataMetadata.group,
+                opacity: s104.visualization.opacity,
+            },
             bundles: recipes.filter((x) => x.step.startsWith('bundle.')).map((x) => x.step),
             olderType: older.dataSpec,
             olderOrigin: classifyOrigin(older),
@@ -178,8 +189,20 @@ test('IHO surfaces: S-102 is a 2-D field saved by its type; the other IHO parts 
         icon: '⚓',
         visible: false,
     });
-    // bundle.iho (all three parts) would bring S-102 back twice beside its entry
-    expect(r.bundles).toEqual(['bundle.ihoS111', 'bundle.ihoS104']);
+    expect(r.s104).toEqual({
+        type: '2d-field',
+        files: 2,
+        tiles: [
+            { name: '2GGIO000', group: 'Dec 1-5' },
+            { name: '2GHIN000', group: 'Dec 1-5' },
+        ],
+        timeRange: { min: Date.UTC(2025, 11, 1), max: Date.UTC(2025, 11, 4, 23) },
+        relief: 'height',
+        group: 'IHO S-104',
+        opacity: 0.7,
+    });
+    // bundle.iho (all three parts) would bring the surfaces back twice beside their entries
+    expect(r.bundles).toEqual(['bundle.ihoS111']);
     // An older file's S-102 is a 2-D field restored by its file's bundle.iho step
     expect(r.olderType).toBe('2d-field');
     expect(r.olderOrigin).toBe('bundle');

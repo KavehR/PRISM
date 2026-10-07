@@ -535,16 +535,18 @@ export class AppInitializer {
     async initS104Surface() {
         const APP = this.APP;
         const config = this.config;
-        const s104Datasets = (config.datasets || []).filter(
-            (d) => d.included && d.dataSpec === DataSpec.S104_WATER_LEVEL
-        );
+        const s104Datasets = this._ihoSurfaces('s104');
         if (s104Datasets.length === 0) return;
 
         this._s104Layers = [];
         const ds = s104Datasets[0];
         const src = ds.dataSource || {};
-        const basePath = this._dataUrl(src.basePath || 'data/IHO/converted/');
         const files = src.files || [];
+        // Grid files are paths; older pages list names under basePath
+        const jsonUrl = (f) =>
+            src.type === 'grid-files'
+                ? this._dataUrl(f)
+                : this._dataUrl(src.basePath || 'data/IHO/converted/') + f + '.json';
 
         if (files.length === 0) {
             log.warn('S-104: no files in dataSource');
@@ -557,7 +559,7 @@ export class AppInitializer {
             const gradTex = this._createWaterLevelGradientTexture();
 
             for (const f of files) {
-                const result = await loadS104({ jsonUrl: basePath + f + '.json' });
+                const result = await loadS104({ jsonUrl: jsonUrl(f) });
                 this._visualizeS104Layer(result.meta, result.data, f, gradTex);
             }
 
@@ -1254,7 +1256,7 @@ export class AppInitializer {
         const hasVolume = this._has(DataSpec.VOLUMETRIC_3D);
         const hasS111 = this._has(DataSpec.S111_CURRENT);
         const hasS102 = this._ihoSurfaces('s102').length > 0;
-        const hasS104 = this._has(DataSpec.S104_WATER_LEVEL);
+        const hasS104 = this._ihoSurfaces('s104').length > 0;
         const hasTS = this._has(DataSpec.TS_WATER_COLUMN);
         const needsTimeline = hasTracking || hasS111 || hasS104 || hasTS;
 

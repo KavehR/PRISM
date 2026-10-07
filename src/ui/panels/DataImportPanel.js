@@ -607,7 +607,7 @@ export class DataImportPanel {
 
         if (this.onImport && results.length > 0) {
             // Await so callers (and tests) can rely on post-import state
-            await this.onImport(results);
+            await this.onImport(combineResults(results));
         }
     }
 
@@ -632,6 +632,17 @@ export class DataImportPanel {
         else this.show();
         return this.visible;
     }
+}
+
+/** Results as their importers combine them (registration `combine`); the others unchanged. */
+function combineResults(results) {
+    const out = results.filter((r) => !typeRegistry.importer(r.candidate?.importer)?.combine);
+    for (const importer of typeRegistry.importers()) {
+        if (!importer.combine) continue;
+        const own = results.filter((r) => r.candidate?.importer === importer.id);
+        if (own.length) out.push(...importer.combine(own));
+    }
+    return out;
 }
 
 export default DataImportPanel;

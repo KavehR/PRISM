@@ -16,18 +16,15 @@ import { getProjectionOptions } from '../helpers/app-helpers.mjs';
 import { filterKnownErrors } from '../helpers/known-errors.mjs';
 
 /** Activate a dataset and reveal it in the Outliner (IHO S-100 starts hidden). */
-async function activateAndShow(page, which) {
-    await page.evaluate((which) => {
-        // S-102: the 2-D field of the IHO S-102 group; S-104: its slot
-        const id =
-            which === 's104DatasetId'
-                ? APP.s104DatasetId
-                : projectManager.getAllDatasets().find((d) => d.dataMetadata?.group === 'IHO S-102')?.id;
+async function activateAndShow(page, group) {
+    await page.evaluate((group) => {
+        // The 2-D field of the IHO group
+        const id = projectManager.getAllDatasets().find((d) => d.dataMetadata?.group === group)?.id;
         if (!id) return;
         projectManager.setActiveDataset(id);
         const ds = projectManager.getDataset(id);
         if (ds) ds.setVisible(true);
-    }, which);
+    }, group);
     await page.waitForTimeout(400);
 }
 
@@ -37,6 +34,20 @@ async function s102State(page) {
         const ds = projectManager.getAllDatasets().find((d) => d.dataMetadata?.group === 'IHO S-102');
         const surface = APP.layers.get(ds?.id)?.tiles[0]?.surface;
         return { planar: surface?.planar.visible, sphere: surface?.sphere.visible, mode: APP.currentProjection };
+    });
+}
+
+/** S-104 grids drawn now (one per area at the timeline's time), per projection. */
+async function s104State(page) {
+    return page.evaluate(() => {
+        const ds = projectManager.getAllDatasets().find((d) => d.dataMetadata?.group === 'IHO S-104');
+        const tiles = APP.layers.get(ds?.id)?.tiles || [];
+        const areas = new Set(tiles.map((t) => JSON.stringify(t.bounds)));
+        return {
+            areas: areas.size,
+            planar: tiles.filter((t) => t.surface.planar.visible).length,
+            sphere: tiles.filter((t) => t.surface.sphere.visible).length,
+        };
     });
 }
 
@@ -62,15 +73,16 @@ test.describe.serial('IHO S-102 / S-104 — spherical projection', () => {
     test.beforeEach(async ({ prismPage: page }) => {
         await page.waitForFunction(
             () =>
-                APP.s104DatasetId != null &&
-                projectManager.getAllDatasets().some((d) => d.dataMetadata?.group === 'IHO S-102'),
+                ['IHO S-102', 'IHO S-104'].every((group) =>
+                    projectManager.getAllDatasets().some((d) => d.dataMetadata?.group === group)
+                ),
             null,
             { timeout: 90000 }
         );
     });
 
     test('S-102: aptitudes + sphere mesh + vertex radii', async ({ prismPage: page }) => {
-        await activateAndShow(page, 's102DatasetId');
+        await activateAndShow(page, 'IHO S-102');
 
         const options = await getProjectionOptions(page);
         expect(options).toEqual(expect.arrayContaining(['Planar', 'Spherical']));
@@ -97,19 +109,21 @@ test.describe.serial('IHO S-102 / S-104 — spherical projection', () => {
     });
 
     test('S-104: aptitudes + every layer has a sphere mesh', async ({ prismPage: page }) => {
-        await activateAndShow(page, 's104DatasetId');
+        await activateAndShow(page, 'IHO S-104');
 
         const options = await getProjectionOptions(page);
         expect(options).toEqual(expect.arrayContaining(['Planar', 'Spherical']));
 
-        const allHaveSphere = await page.evaluate(
-            () => APP._s104Layers.length > 0 && APP._s104Layers.every((l) => l.sphereMesh && l.sphereMesh.isMesh)
-        );
+        const allHaveSphere = await page.evaluate(() => {
+            const ds = projectManager.getAllDatasets().find((d) => d.dataMetadata?.group === 'IHO S-104');
+            const tiles = APP.layers.get(ds?.id)?.tiles || [];
+            return tiles.length > 0 && tiles.every((t) => t.surface.sphere?.isMesh);
+        });
         expect(allHaveSphere).toBe(true);
     });
 
     test('S-102: switching projections swaps planar/sphere visibility', async ({ prismPage: page }) => {
-        await activateAndShow(page, 's102DatasetId');
+        await activateAndShow(page, 'IHO S-102');
 
         const planarState = await s102State(page);
         expect(planarState.mode).toBe('planar');
@@ -129,33 +143,20 @@ test.describe.serial('IHO S-102 / S-104 — spherical projection', () => {
         expect(backState.sphere).toBe(false);
     });
 
-    test('S-104: switching projections swaps planar/sphere visibility across all layers', async ({
+    test('S-104: switching projections swaps planar/sphere visibility of the grids shown', async ({
         prismPage: page,
     }) => {
-        await activateAndShow(page, 's104DatasetId');
+        await activateAndShow(page, 'IHO S-104');
 
-        const planarState = await page.evaluate(() => ({
-            anyPlanar: APP._s104Layers.some((l) => l.mesh.visible),
-            anySphere: APP._s104Layers.some((l) => l.sphereMesh.visible),
-        }));
-        expect(planarState.anyPlanar).toBe(true);
-        expect(planarState.anySphere).toBe(false);
+        const planarState = await s104State(page);
+        expect(planarState.areas).toBe(3);
+        expect(planarState).toMatchObject({ planar: 3, sphere: 0 });
 
         await setProjection(page, 'spherical');
-        const sphericalState = await page.evaluate(() => ({
-            anyPlanar: APP._s104Layers.some((l) => l.mesh.visible),
-            allSphere: APP._s104Layers.every((l) => l.sphereMesh.visible),
-        }));
-        expect(sphericalState.anyPlanar).toBe(false);
-        expect(sphericalState.allSphere).toBe(true);
+        expect(await s104State(page)).toMatchObject({ planar: 0, sphere: 3 });
 
         await setProjection(page, 'planar');
-        const backState = await page.evaluate(() => ({
-            allPlanar: APP._s104Layers.every((l) => l.mesh.visible),
-            anySphere: APP._s104Layers.some((l) => l.sphereMesh.visible),
-        }));
-        expect(backState.allPlanar).toBe(true);
-        expect(backState.anySphere).toBe(false);
+        expect(await s104State(page)).toMatchObject({ planar: 3, sphere: 0 });
     });
 
     test('no console errors through a full projection cycle with S-102 + S-104 visible', async ({
@@ -163,8 +164,8 @@ test.describe.serial('IHO S-102 / S-104 — spherical projection', () => {
     }) => {
         const errorsBefore = page._prismConsoleErrors.length;
 
-        await activateAndShow(page, 's102DatasetId');
-        await activateAndShow(page, 's104DatasetId');
+        await activateAndShow(page, 'IHO S-102');
+        await activateAndShow(page, 'IHO S-104');
         await setProjection(page, 'spherical');
         await setProjection(page, 'planar');
         await setProjection(page, 'spherical');
@@ -175,7 +176,7 @@ test.describe.serial('IHO S-102 / S-104 — spherical projection', () => {
     });
 
     test('a removed S-102 stays hidden across projection switches', async ({ prismPage: page }) => {
-        await activateAndShow(page, 's102DatasetId');
+        await activateAndShow(page, 'IHO S-102');
         page.once('dialog', (dialog) => dialog.accept()); // Outliner's remove confirm()
         const id = await page.evaluate(() => {
             const ds = projectManager.getAllDatasets().find((d) => d.dataMetadata?.group === 'IHO S-102');

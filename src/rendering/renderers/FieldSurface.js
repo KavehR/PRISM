@@ -6,9 +6,8 @@
  * data viewport.
  */
 import * as THREE from 'three';
-import { makeIHOSphereGeom } from '../../app/IHOHelpers.js';
 import { codeUrl } from '../../utils/appUrls.js';
-import { GLOBE_R } from '../../utils/CoordinateTransforms.js';
+import { GLOBE_R, lonLatToSphere } from '../../utils/CoordinateTransforms.js';
 
 const DEG_TO_RAD = Math.PI / 180;
 const MAX_SEGS = 512; // vertices per side at most: the shaders sample the texture per vertex
@@ -86,7 +85,7 @@ export class FieldSurface {
             latStart: { value: south * DEG_TO_RAD },
             latLength: { value: (north - south) * DEG_TO_RAD },
         });
-        const sphereGeom = makeIHOSphereGeom(west, east, south, north, wSegs, hSegs, GLOBE_R.field);
+        const sphereGeom = sphereSegmentGeometry(west, east, south, north, wSegs, hSegs, GLOBE_R.field);
         this.sphere = new THREE.Mesh(sphereGeom, this.sphereMaterial);
 
         for (const mesh of [this.planar, this.sphere]) {
@@ -186,4 +185,43 @@ export class FieldSurface {
         }
         this.texture.dispose();
     }
+}
+
+/**
+ * Sphere-segment geometry over a geographic box: vertices on the globe of
+ * radius `radius`, UVs as the plane's (u west → east, v south → north).
+ */
+export function sphereSegmentGeometry(west, east, south, north, wSegs, hSegs, radius) {
+    const nVW = wSegs + 1;
+    const nVH = hSegs + 1;
+    const count = nVW * nVH;
+    const positions = new Float32Array(count * 3);
+    const uvs = new Float32Array(count * 2);
+    for (let j = 0; j < nVH; j++) {
+        const v = j / hSegs;
+        const lat = south + v * (north - south);
+        for (let i = 0; i < nVW; i++) {
+            const u = i / wSegs;
+            const idx = j * nVW + i;
+            lonLatToSphere(west + u * (east - west), lat, radius, positions, idx * 3);
+            uvs[idx * 2] = u;
+            uvs[idx * 2 + 1] = v;
+        }
+    }
+    const IndexArray = count > 65535 ? Uint32Array : Uint16Array;
+    const indices = new IndexArray(wSegs * hSegs * 6);
+    let io = 0;
+    for (let j = 0; j < hSegs; j++) {
+        for (let i = 0; i < wSegs; i++) {
+            const a = j * nVW + i;
+            const c = a + nVW;
+            indices.set([a, c, a + 1, a + 1, c, c + 1], io);
+            io += 6;
+        }
+    }
+    const geom = new THREE.BufferGeometry();
+    geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geom.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    geom.setIndex(new THREE.BufferAttribute(indices, 1));
+    return geom;
 }

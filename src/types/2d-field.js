@@ -15,7 +15,7 @@ const RELIEF_CHOICES = [
 typeRegistry.register({
     id: '2d-field',
     label: '2-D Field',
-    aliases: ['2D Overlay', 's102', 'S-102 Bathymetry'],
+    aliases: ['2D Overlay', 's102', 'S-102 Bathymetry', 's104', 'S-104 Water Level'],
     renderModes: [{ value: 'surface', label: 'Surface' }],
     projections: PLANAR_SPHERICAL,
     supportsTimeline: isTimed,
@@ -31,9 +31,71 @@ typeRegistry.register({
         app.loadGradientForDEM(layer.gradient);
         return true;
     },
-    // A source may name its own icon (dataMetadata.icon).
-    outliner: { order: 4, icon: (ds) => ds?.dataMetadata?.icon || FIELD_ICON },
+    outliner: {
+        order: 4,
+        // A source may name its own icon (dataMetadata.icon).
+        icon: (ds) => ds?.dataMetadata?.icon || FIELD_ICON,
+        // Several grids: one node each, in folders by their group (e.g. a period).
+        tree(ds, rows) {
+            const tiles = ds.fieldMetadata?.tiles;
+            if (!(tiles?.length > 1)) return null;
+            return { children: [...tileNodes(ds, tiles), ...rows], expanded: false };
+        },
+        toggle: toggleTiles,
+    },
 });
+
+/** Outliner nodes of a dataset's grids, grouped by `group`. */
+function tileNodes(ds, tiles) {
+    const leaf = (t, i) => ({
+        title: t.name || `Grid ${i + 1}`,
+        key: `${ds.id}_tile_${i}`,
+        data: {
+            datasetId: ds.id,
+            tileIndex: i,
+            toggle: 'Toggle grid', // eye → outliner.toggle
+            visible: t.visible !== false,
+            treeIcon: { char: '▦', color: 'inherit' },
+        },
+    });
+    const groups = new Map();
+    const loose = [];
+    tiles.forEach((t, i) => {
+        if (t.group === undefined) return loose.push(leaf(t, i));
+        if (!groups.has(t.group)) groups.set(t.group, []);
+        groups.get(t.group).push(leaf(t, i));
+    });
+    const folders = [...groups].map(([group, children]) => ({
+        title: `${group} (${children.length})`,
+        key: `${ds.id}_tiles_${group}`,
+        folder: true,
+        expanded: false,
+        data: {
+            datasetId: ds.id,
+            tileGroup: group,
+            toggle: 'Toggle group',
+            visible: children.some((c) => c.data.visible),
+            treeIcon: { char: '\u{1F4C1}', color: '#81d4fa' },
+        },
+        children,
+    }));
+    return [...folders, ...loose];
+}
+
+/**
+ * Eye of a grid or of a group of grids: flips them on the dataset's layer.
+ * @returns {boolean|null} The node's new visibility (null: nothing drawn yet)
+ */
+function toggleTiles(d) {
+    const layer = fieldLayerOf(window.APP, d.datasetId);
+    const tiles = layer?.dataset.fieldMetadata.tiles;
+    if (!tiles?.length) return null;
+    const indices =
+        d.tileGroup === undefined ? [d.tileIndex] : tiles.flatMap((t, i) => (t.group === d.tileGroup ? [i] : []));
+    const visible = !indices.some((i) => tiles[i].visible !== false);
+    for (const i of indices) layer.setTileVisible(i, visible);
+    return visible;
+}
 
 function fieldControls() {
     return [

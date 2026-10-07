@@ -12,7 +12,6 @@
 import * as THREE from 'three';
 import { DataSpec } from '../project/Dataset.js';
 import { typeRegistry } from '../types/TypeRegistry.js';
-import { ihoBoundsCenterOnSphere } from './IHOHelpers.js';
 import { GLOBE_R, LEGACY_PLANAR_Y, lonLatToSphere, metersToWorldY } from '../utils/CoordinateTransforms.js';
 
 const MIN_FRAME_RADIUS = 0.05; // scene units; a point-like layer still gets a camera distance
@@ -68,17 +67,6 @@ export class NavigationHelpers {
             const m = slot?.meshPlanar || APP.volumeRenderer?.meshPlanar;
             return m ? new THREE.Vector3().setFromMatrixPosition(m.matrixWorld) : null;
         }
-        const s104Layers = APP.ihoSurfaceManager.s104Layers;
-        if (datasetId === APP.s104DatasetId && s104Layers.length > 0) {
-            if (APP.currentProjection === 'spherical') {
-                const p = new THREE.Vector3();
-                for (const l of s104Layers) p.add(ihoBoundsCenterOnSphere(l.geoBounds));
-                return p.divideScalar(s104Layers.length);
-            }
-            const p = new THREE.Vector3();
-            for (const l of s104Layers) p.add(l.mesh.position);
-            return p.divideScalar(s104Layers.length);
-        }
         if (datasetId === APP.s111DatasetId && APP.s111Renderer.layers.length > 0) {
             return new THREE.Vector3(0, LEGACY_PLANAR_Y.volumeTop, 0);
         }
@@ -103,7 +91,7 @@ export class NavigationHelpers {
             const m = APP.tsRenderer.stations[datasetId].mesh;
             return Math.max(m.scale.x, m.scale.y, m.scale.z) * 0.6;
         }
-        if (datasetId === APP.s111DatasetId || datasetId === APP.s104DatasetId) {
+        if (datasetId === APP.s111DatasetId) {
             return 0.15;
         }
         return 0.5;
@@ -170,7 +158,6 @@ export class NavigationHelpers {
         if (APP._updateDepthRulerPositions) APP._updateDepthRulerPositions();
         setTimeout(() => {
             APP.s111Renderer.updatePositions();
-            APP.ihoSurfaceManager.updateS104Positions();
             APP.tsRenderer.updatePositions();
             APP.layerSync.updateCoastlines();
         }, 150);
@@ -204,23 +191,6 @@ export class NavigationHelpers {
             }
             return {
                 label: `S-111 Currents \u2014 ${APP.s111Renderer.layers.length} layer(s)`,
-                bounds: { west: w, east: e, south: s, north: n },
-            };
-        }
-        const s104Layers = APP.ihoSurfaceManager.s104Layers;
-        if (datasetId === APP.s104DatasetId && s104Layers.length > 0) {
-            let w = Infinity,
-                e = -Infinity,
-                s = Infinity,
-                n = -Infinity;
-            for (const l of s104Layers) {
-                w = Math.min(w, l.geoBounds.west);
-                e = Math.max(e, l.geoBounds.east);
-                s = Math.min(s, l.geoBounds.south);
-                n = Math.max(n, l.geoBounds.north);
-            }
-            return {
-                label: `S-104 Water Level \u2014 ${s104Layers.length} layer(s)`,
                 bounds: { west: w, east: e, south: s, north: n },
             };
         }

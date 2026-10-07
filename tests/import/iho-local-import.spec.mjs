@@ -1,8 +1,8 @@
 /**
  * F12 regression: local S-102 / S-104 (.json + .bin) imports register a
- * visible Dataset (S-102: a 2-D field layer per import; S-104: one slot,
- * replaced), and a ticked candidate without an importer is reported
- * instead of skipped.
+ * visible 2-D field (S-102: one per file; S-104: one per import, a grid per
+ * file), and a ticked candidate without an importer is reported instead of
+ * skipped.
  */
 import { test, expect } from '../fixtures/prism-app.fixture.mjs';
 
@@ -57,7 +57,10 @@ test.describe('Local IHO import (F12)', () => {
         await importPairs(page, [{ name: 's102_local_test', meta, values }]);
         await importPairs(page, [{ name: 's102_local_two', meta, values }]);
         const r = await page.evaluate(() => {
-            const fields = projectManager.getAllDatasets().filter((d) => d.dataSpec === '2d-field');
+            // Local files only: the bundled IHO surfaces load beside them
+            const fields = projectManager
+                .getAllDatasets()
+                .filter((d) => d.dataSpec === '2d-field' && d.dataSource.type === 'file');
             const ds = fields.find((d) => d.name === 's102_local_test');
             const layer = APP.layers.get(ds?.id);
             return {
@@ -81,7 +84,7 @@ test.describe('Local IHO import (F12)', () => {
         await expectInOutliner(page, r.id);
     });
 
-    test('local S-104 files become one dataset with one layer each', async ({ prismPage: page }) => {
+    test('local S-104 files become one 2-D field with a grid each', async ({ prismPage: page }) => {
         const meta = {
             format: 's104',
             bounds: BOUNDS,
@@ -98,24 +101,33 @@ test.describe('Local IHO import (F12)', () => {
             names
         );
         const r = await page.evaluate(() => {
-            const ds = projectManager.getDataset(APP.s104DatasetId);
-            const layers = APP.ihoSurfaceManager.s104Layers;
+            const fields = projectManager
+                .getAllDatasets()
+                .filter((d) => d.dataMetadata?.group === 'IHO S-104' && d.dataSource.type === 'file');
+            const ds = fields[0];
+            const layer = APP.layers.get(ds?.id);
             return {
-                datasets: projectManager.getAllDatasets().filter((d) => d.dataSpec === ds?.dataSpec).length,
-                layers: layers.length,
+                datasets: fields.length,
+                id: ds?.id,
+                grids: layer?.tiles.map((t) => t.name),
+                timeRange: ds?.fieldMetadata.timeRange,
+                relief: ds?.fieldMetadata.relief,
                 visible: ds?.visualization.visible,
-                source: ds?.dataSource.type,
-                meshesVisible: layers.every((l) => l.mesh.visible),
+                source: `${ds?.dataSource.type}/${ds?.dataSource.format}`,
+                // Same area, same period: one grid shows at a time
+                shown: layer?.tiles.filter((t) => t.surface.planar.visible).length,
             };
         });
-        expect(r).toEqual({
+        expect(r).toMatchObject({
             datasets: 1,
-            layers: 2,
+            grids: ['s104_local_a', 's104_local_b'],
+            timeRange: { min: Date.UTC(2025, 11, 1, 0), max: Date.UTC(2025, 11, 1, 1) },
+            relief: 'height',
             visible: true,
-            source: 'file',
-            meshesVisible: true,
+            source: 'file/s104',
+            shown: 1,
         });
-        await expectInOutliner(page, await page.evaluate(() => APP.s104DatasetId));
+        await expectInOutliner(page, r.id);
     });
 
     test('a ticked candidate without an importer is reported', async ({ prismPage: page }) => {

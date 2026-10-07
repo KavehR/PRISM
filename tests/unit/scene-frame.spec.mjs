@@ -41,7 +41,6 @@ test('frame constants keep their values', () => {
     expect(frame.GLOBE_R).toEqual({
         dem: 1.005,
         field: 1.005,
-        iho: 1.005,
         wms: 1.006,
         wfs: 1.007,
         wcs: 1.008,
@@ -113,7 +112,15 @@ test('globe radii and legacy Y slots are not hand-placed outside the module', ()
 
 test('spherical layers sit on their globe radii', async ({ prismPage: page }) => {
     test.setTimeout(180000);
-    await page.waitForFunction(() => APP._s102SphereMesh, null, { timeout: 120000 });
+    // The bundled S-102: a 2-D field (IHO S-102 group) on the field radius
+    await page.waitForFunction(
+        () => {
+            const ds = projectManager.getAllDatasets().find((d) => d.dataMetadata?.group === 'IHO S-102');
+            return APP.layers.get(ds?.id)?.tiles.length > 0;
+        },
+        null,
+        { timeout: 120000 }
+    );
     const pageErrors = [];
     page.on('pageerror', (e) => pageErrors.push(e.message));
     const r = await page.evaluate(async () => {
@@ -128,10 +135,11 @@ test('spherical layers sit on their globe radii', async ({ prismPage: page }) =>
             return Math.hypot(p[0], p[1], p[2]);
         };
         const coastLine = APP.coastlineRenderer.groupSpherical?.children.find((c) => c.geometry?.attributes?.position);
+        const s102 = projectManager.getAllDatasets().find((d) => d.dataMetadata?.group === 'IHO S-102');
         return {
             projection: APP.currentProjection,
             coast: coastLine ? radius(coastLine.geometry) : null,
-            s102: radius(APP._s102SphereMesh.geometry),
+            s102: radius(APP.layers.get(s102.id).tiles[0].surface.sphere.geometry),
         };
     });
     expect(r.projection).toBe('spherical');

@@ -329,12 +329,10 @@ export class DatasetEventRouter {
             return;
         }
 
-        // S-104 Water Level
-        if (dataset.id === APP.s104DatasetId) {
-            const tr = dataset.s104Metadata?.timeRange;
-            if (tr?.max > 0) APP.timelinePanel.setTimeRange(tr);
-            const s104Layers = APP.ihoSurfaceManager.s104Layers;
-            APP.timelinePanel.setTitle(`Timeline: IHO \u2013 S-104 Water Level \u2013 ${s104Layers.length} layer(s)`);
+        // 2-D fields whose grids are frames over time (e.g. S-104 water levels)
+        if (dataset.dataSpec === DataSpec.OVERLAY_2D) {
+            APP.timelinePanel.setTimeRange(dataset.fieldMetadata.timeRange);
+            APP.timelinePanel.setTitle(`Timeline: ${dataset.name}`);
             APP.timelinePanel.show();
             return;
         }
@@ -759,22 +757,10 @@ export class DatasetEventRouter {
             log.info(`S-111 visibility changed (${s111Ds.name}):`, visible);
         }
 
-        // S-104 Water Level
-        const s104Layers = APP.ihoSurfaceManager.s104Layers;
-        if (datasetId === APP.s104DatasetId && s104Layers.length > 0) {
-            const isSpherical = APP.currentProjection === 'spherical';
-            for (const layer of s104Layers) {
-                layer.mesh.visible = visible && !isSpherical;
-                if (layer.sphereMesh) layer.sphereMesh.visible = visible && isSpherical;
-            }
-            if (APP.timelinePanel) {
-                if (visible) {
-                    APP.timelinePanel.show();
-                } else {
-                    APP.timelinePanel.hide();
-                }
-            }
-            log.info('S-104 visibility changed:', visible);
+        // 2-D fields over time: the eye also shows or hides the timeline
+        if (volDs?.dataSpec === DataSpec.OVERLAY_2D && volDs.getVisualizationAptitudes().supportsTimeline) {
+            if (visible) APP.timelinePanel?.show();
+            else APP.timelinePanel?.hide();
         }
 
         // TS Water Column (any station)

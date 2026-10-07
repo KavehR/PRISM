@@ -440,38 +440,6 @@ export function createSosBridge(app, datasetId) {
 }
 
 /**
- * Create a bridge for S-104 IHO surface datasets.
- * Uses the gradient adapter on APP that mimics DEMTileRenderer's gradient API.
- */
-export function createIHOSurfaceBridge(app, datasetId) {
-    return {
-        applyValue(controlId, value) {
-            switch (controlId) {
-                case 'exaggeration_surface':
-                    if (app._elevationAllSync && typeof app.setSurfaceExaggeration === 'function') {
-                        app.setSurfaceExaggeration(value);
-                    } else if (typeof app.setIHOElevationExaggeration === 'function') {
-                        app.setIHOElevationExaggeration();
-                    }
-                    break;
-                case 'exaggeration_depth':
-                    if (app._elevationAllSync && typeof app.setDepthExaggeration === 'function') {
-                        app.setDepthExaggeration(value);
-                    } else if (typeof app.setIHOElevationExaggeration === 'function') {
-                        app.setIHOElevationExaggeration();
-                    }
-                    break;
-                case 'color_ramp':
-                    if (app.s104GradientAdapter && typeof app.loadGradientForDEM === 'function') {
-                        app.loadGradientForDEM(app.s104GradientAdapter);
-                    }
-                    break;
-            }
-        },
-    };
-}
-
-/**
  * Create a bridge for S-111 current datasets (MEDSEA currents, streamed currents).
  */
 export function createS111Bridge(app, datasetId) {

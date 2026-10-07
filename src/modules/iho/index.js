@@ -3,7 +3,7 @@
  * level, S-111 surface currents). Rendering stays in the core types.
  */
 import { typeRegistry } from '../../types/TypeRegistry.js';
-import { s102Dataset } from './surfaces.js';
+import { s102Dataset, s104Dataset } from './surfaces.js';
 
 /**
  * PRISM intermediate format from tools/s100_convert.py / s102_convert.py:
@@ -81,7 +81,8 @@ typeRegistry.registerImporter({
             c.disabled = true;
         }
     },
-    // S-102: a 2-D field dataset holding its grid (saving embeds it).
+    // S-102: a 2-D field dataset holding its grid (saving embeds it);
+    // S-104: one grid per file, combined below.
     async load(c) {
         const files = { jsonFile: c.files.json, binFile: c.files.bin };
         let result;
@@ -98,7 +99,8 @@ typeRegistry.registerImporter({
             return { candidate: c, format: 's102', dataset };
         } else if (c.format === 's104') {
             const { loadS104 } = await import('./S104Loader.js');
-            result = await loadS104(files);
+            const { meta, data } = await loadS104(files);
+            return { candidate: c, format: 's104', grid: { name: c.name, meta, data } };
         } else if (c.format === 's111') {
             const { loadS111 } = await import('./S111Loader.js');
             result = await loadS111(files);
@@ -106,6 +108,18 @@ typeRegistry.registerImporter({
             return null;
         }
         return { candidate: c, ...result };
+    },
+    // The S-104 files of one import are one dataset with a grid each.
+    combine(results) {
+        const grids = results.filter((r) => r.format === 's104').map((r) => r.grid);
+        if (grids.length === 0) return results;
+        const dataset = s104Dataset(grids, {
+            dataSource: { type: 'file', format: 's104', files: grids.map((g) => g.name) },
+            localData: { tiles: grids.map(({ meta, data }) => ({ meta, data })) },
+            visible: true,
+        });
+        const first = results.find((r) => r.format === 's104');
+        return [...results.filter((r) => r.format !== 's104'), { candidate: first.candidate, format: 's104', dataset }];
     },
 });
 

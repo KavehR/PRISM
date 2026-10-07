@@ -56,7 +56,7 @@ export class SpinoffGenerator {
         return config.datasets.some((d) => d.included && typeRegistry.resolve(d.dataSpec) === spec);
     }
 
-    /** A 2-D field read from IHO files of `format` ('s102'; older configs: source type 'iho-s102') is included. */
+    /** A 2-D field read from IHO files of `format` ('s102', 's104'; older configs: source type 'iho-<format>') is included. */
     _hasIhoSurface(config, format) {
         return config.datasets.some((d) => {
             const src = d.dataSource || {};
@@ -276,7 +276,7 @@ export class SpinoffGenerator {
         if (this._hasIhoSurface(config, 's102')) {
             modulePaths.push(`${P}modules/iho/S102Loader.js`);
         }
-        if (this._has(config, DataSpec.S104_WATER_LEVEL)) {
+        if (this._hasIhoSurface(config, 's104')) {
             modulePaths.push(`${P}modules/iho/S104Loader.js`);
         }
         if (this._has(config, DataSpec.TS_WATER_COLUMN)) {
@@ -287,7 +287,7 @@ export class SpinoffGenerator {
         const needsTimeline =
             this._has(config, DataSpec.TRACKING_DATA) ||
             this._has(config, DataSpec.S111_CURRENT) ||
-            this._has(config, DataSpec.S104_WATER_LEVEL) ||
+            this._hasIhoSurface(config, 's104') ||
             this._has(config, DataSpec.TS_WATER_COLUMN);
         if (needsTimeline) {
             modulePaths.push(`${P}ui/panels/TimelinePanel.js`);

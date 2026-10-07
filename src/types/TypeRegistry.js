@@ -55,8 +55,10 @@ export class TypeRegistry {
      * A file-import format (Import Data panel). scan(fileMap) returns the
      * candidates it recognises; sniff(candidate, ctx) may read the file to
      * refine them; load(candidate, ctx) returns the result handed to the
-     * host, or null when the candidate is not importable as it stands.
-     * @param {{id: string, scan: Function, sniff?: Function, load?: Function}} def
+     * host, or null when the candidate is not importable as it stands;
+     * combine(results) may merge the results of one import (several files,
+     * one dataset).
+     * @param {{id: string, scan: Function, sniff?: Function, load?: Function, combine?: Function}} def
      * @returns {Object} The importer
      */
     registerImporter(def) {

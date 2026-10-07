@@ -514,7 +514,6 @@ export class DataAnalysisPanel {
             this._sampleVolumeAtMouse() ||
             this._sampleDEMAtMouse() ||
             this._sampleFieldAtMouse() ||
-            this._sampleS104AtMouse() ||
             this._sampleS111AtMouse() ||
             this._sampleTrackingAtMouse();
         if (result && result.samples.length > 0) {
@@ -804,49 +803,6 @@ export class DataAnalysisPanel {
             dataType: layer.dataset.name,
             ...(hit.steps && { extra: `Step ${hit.step + 1}/${hit.steps}` }),
         };
-    }
-
-    /* ================================================================
-     * S-104 Water Level Sampling (CPU-side, from current-frame elevationMap)
-     * Returns {samples, unit, dataType, extra} with height in meters.
-     * ================================================================ */
-
-    _sampleS104AtMouse() {
-        const APP = this.APP;
-        const layers = APP._s104Layers;
-        if (!layers || layers.length === 0) return null;
-
-        this._raycaster.setFromCamera(this._mouse, APP.camera);
-
-        for (const layer of layers) {
-            // Use whichever twin mesh is visible for the current projection.
-            const mesh = layer.mesh.visible ? layer.mesh : layer.sphereMesh?.visible ? layer.sphereMesh : null;
-            if (!mesh) continue;
-
-            const hits = this._raycaster.intersectObject(mesh, false);
-            if (hits.length === 0) continue;
-
-            const uv = hits[0].uv;
-            if (!uv) continue;
-
-            const data = layer.elevTex.image.data;
-            const w = layer.meta.grid.nLon;
-            const h = layer.meta.grid.nLat;
-            const col = Math.max(0, Math.min(w - 1, Math.floor(uv.x * w)));
-            const row = Math.max(0, Math.min(h - 1, Math.floor((1 - uv.y) * h)));
-            const height = data[row * w + col];
-
-            const noData = layer.meta.noDataValue ?? -9999;
-            if (isNaN(height) || height <= noData + 1) continue;
-
-            return {
-                samples: [{ depth: 0, value: height, norm: 0, u: uv.x, v: uv.y, w: 0 }],
-                unit: 'm',
-                dataType: 'S-104',
-                extra: `Step ${layer.currentStep + 1}/${layer.steps}`,
-            };
-        }
-        return null;
     }
 
     /* ================================================================

@@ -11,7 +11,6 @@
  * the time, at that time's frame.
  */
 import * as THREE from 'three';
-import { createGradientAdapter } from '../app/IHOHelpers.js';
 import { FieldSurface, loadFieldShaders } from '../rendering/renderers/FieldSurface.js';
 import { GLOBE_Y_PER_METER, WORLD_Y_PER_METER } from '../utils/CoordinateTransforms.js';
 import { dataUrl } from '../utils/appUrls.js';
@@ -72,14 +71,10 @@ class FieldLayer {
 
         // The gradient editor drives this ramp; the stops stay on the dataset.
         const fm = dataset.fieldMetadata;
-        this.gradient = createGradientAdapter(DEFAULT_FIELD_STOPS, 0, 1, () =>
-            this.tiles.map((t) => t.surface.planarMaterial)
-        );
-        const setStops = this.gradient.setGradientStops.bind(this.gradient);
-        this.gradient.setGradientStops = (stops) => {
-            setStops(stops);
+        this.gradient = rampAdapter((texture, stops) => {
+            for (const t of this.tiles) t.surface.setRamp(texture);
             fm.gradientStops = stops.map((s) => ({ ...s }));
-        };
+        });
         this.gradient.setGradientStops(fm.gradientStops?.length ? fm.gradientStops : DEFAULT_FIELD_STOPS);
         this._applyColours();
 
@@ -101,7 +96,7 @@ class FieldLayer {
         grids.forEach((g, i) => {
             const saved = fm.tiles?.[i] || {};
             const frame = g.steps > 1 ? new Float32Array(g.frameSize) : g.data.subarray(0, g.frameSize);
-            const surface = new FieldSurface(this.root, shaders, g, this.gradient._rampTex, frame);
+            const surface = new FieldSurface(this.root, shaders, g, this.gradient.texture, frame);
             this.tiles.push({
                 ...g,
                 name: saved.name ?? g.name,
@@ -328,9 +323,51 @@ class FieldLayer {
         if (this.setProgress) this.host.timeline?.unregister(this);
         for (const t of this.tiles) t.surface.dispose();
         this.tiles = [];
-        this.gradient._rampTex?.dispose();
+        this.gradient.texture?.dispose();
         this.host.scene.remove(this.root);
     }
+}
+
+/**
+ * A colour ramp the gradient editor drives as it drives a DEM renderer
+ * (gradientStops, settings {normMin, normMax, title, unit}, setGradientStops):
+ * each change makes a 256 × 1 texture, handed to `onChange(texture, stops)`.
+ */
+function rampAdapter(onChange) {
+    return {
+        gradientStops: [],
+        settings: { normMin: 0, normMax: 1 },
+        texture: null,
+        setGradientStops(stops) {
+            this.gradientStops = stops;
+            const data = new Uint8Array(256 * 4);
+            for (let i = 0; i < 256; i++) data.set([...rampColour(stops, i / 255), 255], i * 4);
+            this.texture?.dispose();
+            this.texture = new THREE.DataTexture(data, 256, 1, THREE.RGBAFormat);
+            this.texture.needsUpdate = true;
+            onChange(this.texture, stops);
+        },
+    };
+}
+
+/** [r, g, b] of the ramp at t (0..1), linear between stops. */
+function rampColour(stops, t) {
+    if (!stops.length) return [128, 128, 128];
+    let lo = stops[0];
+    let hi = stops[stops.length - 1];
+    for (let i = 0; i < stops.length - 1; i++) {
+        if (t >= stops[i].position && t <= stops[i + 1].position) {
+            lo = stops[i];
+            hi = stops[i + 1];
+            break;
+        }
+    }
+    const span = hi.position - lo.position;
+    const f = span > 0 ? (t - lo.position) / span : 0;
+    const rgb = (hex) => [1, 3, 5].map((k) => parseInt(hex.slice(k, k + 2), 16));
+    const a = rgb(lo.color);
+    const b = rgb(hi.color);
+    return a.map((x, k) => Math.round(x + (b[k] - x) * f));
 }
 
 /** Grid files a dataset points to: PRISM .json + .bin pairs (older files: S-102 jsonUrl, S-104 basePath + names). */

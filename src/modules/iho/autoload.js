@@ -4,10 +4,8 @@
  */
 import { Dataset } from '../../project/Dataset.js';
 import { createLogger } from '../../utils/Logger.js';
-import { loadS104 } from './S104Loader.js';
 import { s111DatasetOptions } from './s111.js';
-import { createWaterLevelGradientTexture } from './ramps.js';
-import { s102Dataset } from './surfaces.js';
+import { s102Dataset, s104Dataset } from './surfaces.js';
 
 const log = createLogger('IHOAutoLoad');
 
@@ -23,7 +21,6 @@ export async function loadIHO(APP, ihoConfig) {
     const s104Files = ihoConfig?.s104 || [];
     const s102Name = ihoConfig?.s102 === undefined ? 's102_bathy' : ihoConfig.s102;
     const s111Renderer = APP.s111Renderer;
-    const ihoMgr = APP.ihoSurfaceManager;
     log.info(`Auto-loading IHO S-100: ${s111Files.length} S-111, ${s102Name ? 1 : 0} S-102, ${s104Files.length} S-104`);
     APP.loading.show('Loading IHO S-100 datasets...');
 
@@ -85,17 +82,16 @@ export async function loadIHO(APP, ihoConfig) {
         }
     }
 
-    // S-104 Water Level
+    // S-104 Water Level: one 2-D field, one grid per file (the layer reads them)
     if (s104Files.length) {
         try {
             APP.loading.update('Loading S-104 water level...');
-            ihoMgr.clearS104Layers();
-            for (const f of s104Files) {
-                const result = await loadS104({ jsonUrl: BASE + f + '.json' });
-                ihoMgr.visualizeS104(result.meta, result.data, f, createWaterLevelGradientTexture);
-            }
-            ihoMgr.finalizeS104Import();
-            log.info(`S-104 auto-loaded: ${ihoMgr.s104Layers.length} layers`);
+            const files = await Promise.all(
+                s104Files.map(async (f) => ({ name: f, meta: await (await fetch(BASE + f + '.json')).json() }))
+            );
+            const dataSource = { type: 'grid-files', format: 's104', files: s104Files.map((f) => BASE + f + '.json') };
+            await addLayerDataset(APP, s104Dataset(files, { dataSource }));
+            log.info(`S-104 auto-loaded: ${files.length} grids`);
         } catch (e) {
             log.warn('S-104 autoload failed:', e.message, e);
         }
