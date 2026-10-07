@@ -3,7 +3,8 @@
  * compass direction) on lat × lon grids — one per file or stream, possibly
  * over depth and time — drawn by the layer's own S111Renderer as arrows,
  * particles or smoke. The grids are the dataset's own (`_localData.grids`: an
- * import, a stream or a project file's copy) or the PRISM grid files it
+ * import, a stream or a project file's copy), a gridded service request
+ * (dataSource.request, see RemoteCurrentsLoader) or the PRISM grid files it
  * points to (dataSource.files: .json + .bin). On the timeline each area shows
  * the grid whose period holds the time, at that time's step. How it draws
  * (arrows, particles, smoke, physics) is the dataset's: s111Metadata.display.
@@ -87,7 +88,7 @@ export function vectorFieldGrids(app) {
  * @param {Object} meta - {grid: {nLon, nLat, nDepth?}, bounds, time: {steps, first, last}, speed: {max}, noDataValue, depths?}
  * @param {Float32Array} values
  */
-export function currentsGrid(name, meta, values) {
+export function gridFromValues(name, meta, values) {
     const n = meta.time.steps * meta.grid.nLon * meta.grid.nLat;
     const grid = { name, meta, speed: values.subarray(0, n), direction: values.subarray(n, 2 * n) };
     if ((meta.grid.nDepth || 1) > 1 && meta.depths?.length > 1) {
@@ -98,8 +99,8 @@ export function currentsGrid(name, meta, values) {
     return grid;
 }
 
-/** A grid's values in the grid-file layout (currentsGrid reads them back). */
-export function currentsValues(grid) {
+/** A grid's values in the grid-file layout (gridFromValues reads them back). */
+export function gridToValues(grid) {
     const parts = [grid.speed, grid.direction, grid.speed3D, grid.direction3D].filter(Boolean);
     const out = new Float32Array(parts.reduce((n, p) => n + p.length, 0));
     let offset = 0;
@@ -193,11 +194,19 @@ class VectorFieldLayer {
         return true;
     }
 
-    /** @returns {Promise<Object[]|null>} The grids, from the dataset or its files */
+    /** @returns {Promise<Object[]|null>} The grids, from the dataset, its service or its files */
     async _readGrids() {
         const local = this.dataset._localData?.grids;
         if (local?.length) return local;
-        const files = gridFiles(this.dataset.dataSource || {});
+        const src = this.dataset.dataSource || {};
+        if (src.request) {
+            const { fetchRemoteCurrents } = await import('../data/loaders/RemoteCurrentsLoader.js');
+            const grid = await fetchRemoteCurrents(src.request, { signal: this._abort.signal });
+            // Kept for a portable save
+            this.dataset._localData = { grids: [{ name: src.request.datasetId, ...grid }] };
+            return this.dataset._localData.grids;
+        }
+        const files = gridFiles(src);
         if (!files.length) return null;
         const grids = [];
         for (let i = 0; i < files.length; i += FILE_BATCH) {
@@ -417,7 +426,7 @@ async function readGridFile(path, signal) {
     const bin = await fetch(dataUrl(binPath), { signal });
     if (!bin.ok) throw new Error(`HTTP ${bin.status} for ${binPath}`);
     const name = path.slice(path.lastIndexOf('/') + 1).replace(/\.json$/i, '');
-    return currentsGrid(name, meta, new Float32Array(await bin.arrayBuffer()));
+    return gridFromValues(name, meta, new Float32Array(await bin.arrayBuffer()));
 }
 
 /** Hover labels per grid index from the hierarchy: area, period, producer. */

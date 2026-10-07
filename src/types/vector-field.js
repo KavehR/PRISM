@@ -1,7 +1,12 @@
 import { typeRegistry } from './TypeRegistry.js';
-import { PLANAR_SPHERICAL, elevationEntries, opacityControl, colorRampControl } from './common.js';
+import { PLANAR_SPHERICAL, elevationEntries, opacityControl, colorRampControl, pick } from './common.js';
 import { createS111Bridge } from '../ui/bridges/ControlBridges.js';
-import { createVectorFieldLayer, vectorFieldLayerOf } from '../layers/VectorFieldLayer.js';
+import {
+    createVectorFieldLayer,
+    gridFromValues,
+    gridToValues,
+    vectorFieldLayerOf,
+} from '../layers/VectorFieldLayer.js';
 
 /** 2-D vector field over time (IHO S-111, MEDSEA and streamed u/v currents). */
 typeRegistry.register({
@@ -12,9 +17,12 @@ typeRegistry.register({
     projections: PLANAR_SPHERICAL,
     supportsTimeline: true,
     tick: true, // screen-space arrows, particle and smoke flow
-    controls: () => [...elevationEntries(), colorRampControl('s111Metadata.gradientStops'), opacityControl(1.0)],
+    // The ramp's stops travel with the dataset's source (s111Metadata).
+    controls: () => [...elevationEntries(), colorRampControl(null), opacityControl(1.0)],
     bridge: createS111Bridge,
     createLayer: createVectorFieldLayer,
+    save: saveVectorField,
+    restore: restoreVectorField,
     // The layer's speed ramp (fields with a speed scale)
     loadGradient(app, ds) {
         const ramp = vectorFieldLayerOf(app, ds.id)?.gradient;
@@ -33,6 +41,65 @@ typeRegistry.register({
     },
     rawData: vectorFieldRawData,
 });
+
+// What a project file embeds per grid: its name and metadata, and its values
+const gridMeta = (i) => `grid-${i}.json`;
+const gridValues = (i) => `grid-${i}.bin`;
+
+/**
+ * Whether the grids travel in the project file: an import's always, a
+ * stream's in a portable save; grid files are read again from where they are.
+ */
+function embedsGrids(ds, portable) {
+    if (!ds._localData?.grids?.length) return false;
+    return !ds.dataSource?.request || portable;
+}
+
+/** Saved source: grid files, service request or embedded grids; the hierarchy with its eyes; how it draws. */
+function saveVectorField(ds, embed, { portable } = {}) {
+    if (embedsGrids(ds, portable)) {
+        ds._localData.grids.forEach((g, i) => {
+            embed(gridMeta(i), new TextEncoder().encode(JSON.stringify({ name: g.name, meta: g.meta })));
+            const values = gridToValues(g);
+            embed(gridValues(i), new Uint8Array(values.buffer, values.byteOffset, values.byteLength));
+        });
+    }
+    return {
+        dataSource: { ...ds.dataSource },
+        dataMetadata: pick(ds.dataMetadata, [
+            'bounds',
+            'description',
+            'group',
+            'unit',
+            'remoteQuery',
+            'currentsMode',
+            'currentsDepthAxis',
+        ]),
+        s111Metadata: pick(ds.s111Metadata, [
+            'hierarchy',
+            'timeRange',
+            'year',
+            'org',
+            'layerCount',
+            'display',
+            'speedScale',
+            'gradientStops',
+        ]),
+    };
+}
+
+function restoreVectorField({ id, name, type, source, assets }) {
+    const options = { id, name, dataSpec: type, ...source };
+    const grids = [];
+    for (let i = 0; assets?.[gridMeta(i)] && assets[gridValues(i)]; i++) {
+        const { name: gridName, meta } = JSON.parse(new TextDecoder().decode(assets[gridMeta(i)]));
+        const bytes = assets[gridValues(i)];
+        const values = new Float32Array(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+        grids.push(gridFromValues(gridName, meta, values));
+    }
+    if (grids.length) options.localData = { grids };
+    return options;
+}
 
 /** Raw Data table: cells of the shown grids at their step (3-D: surface slice). */
 function vectorFieldRawData(APP, dataset) {

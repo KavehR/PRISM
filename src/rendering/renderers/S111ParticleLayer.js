@@ -6,7 +6,7 @@
  * Per-cell velocity is sampled via bilinear interpolation off the parent
  * S-111 layer's `speed` + `direction` arrays (each advection step converts
  * (speed, compass-dir) back to (u, v) via the same convention used in
- * RemoteDataPanel._buildCurrentsDerivedState).
+ * RemoteCurrentsLoader.currentsFromFrames).
  *
  * Coordinate model: particles store (lon, lat). Both planar and spherical
  * projections share that state; the per-frame mesh rebuild projects to the

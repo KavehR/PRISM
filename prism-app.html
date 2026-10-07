@@ -366,7 +366,7 @@
             "./src/ui/providers/TrackingTooltipProvider.js": "./src/ui/providers/TrackingTooltipProvider.js?v=2",
             "./src/ui/providers/S111TooltipProvider.js":     "./src/ui/providers/S111TooltipProvider.js?v=3",
             "./src/ui/providers/SOSTooltipProvider.js":      "./src/ui/providers/SOSTooltipProvider.js?v=2",
-            "./src/ui/panels/RemoteDataPanel.js":            "./src/ui/panels/RemoteDataPanel.js?v=46",
+            "./src/ui/panels/RemoteDataPanel.js":            "./src/ui/panels/RemoteDataPanel.js?v=47",
             "./src/data/adapters/ProtocolAdapter.js":        "./src/data/adapters/ProtocolAdapter.js?v=1",
             "./src/data/adapters/ERDDAPAdapter.js":          "./src/data/adapters/ERDDAPAdapter.js?v=2",
             "./src/data/adapters/ERDDAPCanonicalInfo.js":    "./src/data/adapters/ERDDAPCanonicalInfo.js?v=2",
@@ -401,7 +401,7 @@
             "./src/data/cache/ERDDAPResponseCache.js":       "./src/data/cache/ERDDAPResponseCache.js?v=2",
             "./src/rendering/renderers/S111Renderer.js":        "./src/rendering/renderers/S111Renderer.js?v=18",
             "./src/rendering/renderers/S111LineMaterial.js":    "./src/rendering/renderers/S111LineMaterial.js?v=1",
-            "./src/rendering/renderers/S111ParticleLayer.js":   "./src/rendering/renderers/S111ParticleLayer.js?v=9",
+            "./src/rendering/renderers/S111ParticleLayer.js":   "./src/rendering/renderers/S111ParticleLayer.js?v=10",
             "./src/rendering/renderers/S111ParticleLayer3D.js": "./src/rendering/renderers/S111ParticleLayer3D.js?v=10",
             "./src/rendering/renderers/S111SmokeLayer.js": "./src/rendering/renderers/S111SmokeLayer.js?v=5",
             "./src/rendering/renderers/CoastlineRenderer.js":       "./src/rendering/renderers/CoastlineRenderer.js?v=4",
@@ -416,14 +416,15 @@
             "./src/types/dem.js":                           "./src/types/dem.js?v=6",
             "./src/types/tracks.js":                        "./src/types/tracks.js?v=8",
             "./src/types/coastlines.js":                    "./src/types/coastlines.js?v=5",
-            "./src/types/vector-field.js":                  "./src/types/vector-field.js?v=7",
+            "./src/types/vector-field.js":                  "./src/types/vector-field.js?v=8",
             "./src/types/vector-features.js":               "./src/types/vector-features.js?v=9",
             "./src/types/2d-field.js":                      "./src/types/2d-field.js?v=7",
             "./src/types/wms.js":                           "./src/types/wms.js?v=7",
             "./src/types/sos.js":                           "./src/types/sos.js?v=6",
             "./src/layers/LayerList.js":                    "./src/layers/LayerList.js?v=6",
             "./src/layers/LayerContract.js":                "./src/layers/LayerContract.js?v=1",
-            "./src/layers/VectorFieldLayer.js":             "./src/layers/VectorFieldLayer.js?v=1",
+            "./src/layers/VectorFieldLayer.js":             "./src/layers/VectorFieldLayer.js?v=2",
+            "./src/data/loaders/RemoteCurrentsLoader.js":   "./src/data/loaders/RemoteCurrentsLoader.js?v=1",
             "./src/layers/common.js":                       "./src/layers/common.js?v=2",
             "./src/layers/WmsLayer.js":                     "./src/layers/WmsLayer.js?v=1",
             "./src/layers/SosLayer.js":                     "./src/layers/SosLayer.js?v=1",
@@ -1417,8 +1418,8 @@
                         await autoLoadIHO(cfg.iho || { basePath: 'data/IHO/converted/' });
                         APP._ihoAutoLoaded = true;
                     },
-                    // The IHO part that does not save itself (project files
-                    // written since the IHO surfaces do): S-111 currents.
+                    // Older project files: their bundled S-111 currents (since
+                    // saved by their type, like the IHO surfaces).
                     ihoS111: async () => {
                         if (APP._ihoS111Loaded) return;
                         const cfg = APP._autoloadCfg?.iho || { basePath: 'data/IHO/converted/' };

@@ -136,9 +136,8 @@ test.describe('Remote Data Stream — Currents (u, v)', () => {
             const t0 = Date.UTC(2012, 0, 1);
             const frames = [mkFrame(t0, 0.5, 0.0), mkFrame(t0 + 3600_000, 0.0, 0.5)];
 
-            const dsCountBefore = APP.projectManager.getAllDatasets().length;
-
-            panel._finalizeCurrentsStream(frames, { latAscending: true });
+            const { currentsFromFrames } = await import('./src/data/loaders/RemoteCurrentsLoader.js');
+            panel._finalizeCurrentsStream(currentsFromFrames(frames, { latAscending: true }), null);
 
             const newDataset = APP.projectManager
                 .getAllDatasets()
@@ -163,7 +162,10 @@ test.describe('Remote Data Stream — Currents (u, v)', () => {
 
             return {
                 layersAdded: vectorField.renderer.layers.length,
-                datasetsAdded: APP.projectManager.getAllDatasets().length - dsCountBefore,
+                // Its own datasets only: the boot keeps adding others meanwhile
+                datasetsAdded: APP.projectManager
+                    .getAllDatasets()
+                    .filter((d) => d.dataSource?.datasetId === 'TEST_CURRENTS').length,
                 lastLayerVisible: newLayer?.mesh.visible,
                 layerSteps: newLayer?.steps,
                 datasetName: newDataset?.name,

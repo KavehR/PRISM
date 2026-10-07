@@ -132,7 +132,7 @@ test('vector-field hover labels come from its hierarchy, none without one; IHO r
     });
 });
 
-test('IHO surfaces are 2-D fields saved by their type; S-111 keeps its own bundle step', async ({ page }) => {
+test('IHO surfaces and currents are saved by their types, not bundle steps', async ({ page }) => {
     await page.route(HARNESS_URL, (route) =>
         route.fulfill({
             contentType: 'text/html',
@@ -219,8 +219,8 @@ test('IHO surfaces are 2-D fields saved by their type; S-111 keeps its own bundl
         group: 'IHO S-104',
         opacity: 0.7,
     });
-    // bundle.iho (all three parts) would bring the surfaces back twice beside their entries
-    expect(r.bundles).toEqual(['bundle.ihoS111']);
+    // bundle.iho (all three parts) would bring them back twice beside their entries
+    expect(r.bundles).toEqual([]);
     // An older file's S-102 is a 2-D field restored by its file's bundle.iho step
     expect(r.olderType).toBe('2d-field');
     expect(r.olderOrigin).toBe('bundle');
