@@ -440,8 +440,8 @@ export function createSosBridge(app, datasetId) {
 }
 
 /**
- * Create a bridge for S-102/S-104 IHO surface datasets.
- * Uses gradient adapter objects on APP that mimic DEMTileRenderer's gradient API.
+ * Create a bridge for S-104 IHO surface datasets.
+ * Uses the gradient adapter on APP that mimics DEMTileRenderer's gradient API.
  */
 export function createIHOSurfaceBridge(app, datasetId) {
     return {
@@ -461,13 +461,11 @@ export function createIHOSurfaceBridge(app, datasetId) {
                         app.setIHOElevationExaggeration();
                     }
                     break;
-                case 'color_ramp': {
-                    const adapter = datasetId === app.s102DatasetId ? app.s102GradientAdapter : app.s104GradientAdapter;
-                    if (adapter && typeof app.loadGradientForDEM === 'function') {
-                        app.loadGradientForDEM(adapter);
+                case 'color_ramp':
+                    if (app.s104GradientAdapter && typeof app.loadGradientForDEM === 'function') {
+                        app.loadGradientForDEM(app.s104GradientAdapter);
                     }
                     break;
-                }
             }
         },
     };

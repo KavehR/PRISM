@@ -1,48 +1,23 @@
 /**
- * Default colour ramps for IHO S-102 bathymetry and S-104 water level
- * surfaces (256 x 1 RGBA textures). The IHO callers hand them to
- * IHOSurfaceManager.
+ * Default colour ramps for IHO S-102 bathymetry (stops for the 2-D field)
+ * and S-104 water level surfaces (256 x 1 RGBA texture for
+ * IHOSurfaceManager).
  */
 import * as THREE from 'three';
 
-/** Bathymetry gradient texture (deep blue → shallow cyan → land brown). */
-export function createBathyGradientTexture() {
-    const W = 256;
-    const d = new Uint8Array(W * 4);
-    const S = [
-        [0.0, 10, 20, 60],
-        [0.15, 20, 50, 120],
-        [0.3, 30, 80, 160],
-        [0.45, 50, 120, 190],
-        [0.55, 80, 160, 210],
-        [0.65, 120, 195, 225],
-        [0.72, 180, 220, 200],
-        [0.8, 200, 195, 140],
-        [0.9, 180, 160, 100],
-        [1.0, 150, 130, 80],
-    ];
-    for (let i = 0; i < W; i++) {
-        const t = i / (W - 1);
-        let a = S[0],
-            b = S[S.length - 1];
-        for (let j = 0; j < S.length - 1; j++) {
-            if (t >= S[j][0] && t <= S[j + 1][0]) {
-                a = S[j];
-                b = S[j + 1];
-                break;
-            }
-        }
-        const f = b[0] === a[0] ? 0 : (t - a[0]) / (b[0] - a[0]);
-        const p = i * 4;
-        d[p] = Math.round(a[1] + (b[1] - a[1]) * f);
-        d[p + 1] = Math.round(a[2] + (b[2] - a[2]) * f);
-        d[p + 2] = Math.round(a[3] + (b[3] - a[3]) * f);
-        d[p + 3] = 255;
-    }
-    const tex = new THREE.DataTexture(d, W, 1, THREE.RGBAFormat);
-    tex.needsUpdate = true;
-    return tex;
-}
+/** Bathymetry ramp, deep to land: navy → cyan → sand → brown. */
+export const BATHY_STOPS = Object.freeze([
+    { position: 0.0, color: '#0a143c' },
+    { position: 0.15, color: '#143278' },
+    { position: 0.3, color: '#1e50a0' },
+    { position: 0.45, color: '#3278be' },
+    { position: 0.55, color: '#50a0d2' },
+    { position: 0.65, color: '#78c3e1' },
+    { position: 0.72, color: '#b4dcc8' },
+    { position: 0.8, color: '#c8c38c' },
+    { position: 0.9, color: '#b4a064' },
+    { position: 1.0, color: '#968250' },
+]);
 
 /** Water level gradient texture (dark blue → light blue). */
 export function createWaterLevelGradientTexture() {

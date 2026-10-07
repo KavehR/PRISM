@@ -23,6 +23,7 @@ import { typeRegistry } from '../../types/TypeRegistry.js';
 import { projectManager, ProjectEvents } from '../../project/ProjectManager.js';
 import { createBridgeForDataset } from '../bridges/ControlBridges.js';
 import { trackRenderers } from '../../layers/TrackLayer.js';
+import { fieldLayers } from '../../layers/FieldLayer.js';
 import { ControlFactory } from '../components/ControlFactory.js';
 import { INNER_RADIUS } from '../../utils/CoordinateTransforms.js';
 import { volumeDepthKm } from '../../utils/depthMapping.js';
@@ -512,7 +513,7 @@ export class DataAnalysisPanel {
         const result =
             this._sampleVolumeAtMouse() ||
             this._sampleDEMAtMouse() ||
-            this._sampleS102AtMouse() ||
+            this._sampleFieldAtMouse() ||
             this._sampleS104AtMouse() ||
             this._sampleS111AtMouse() ||
             this._sampleTrackingAtMouse();
@@ -783,43 +784,25 @@ export class DataAnalysisPanel {
     }
 
     /* ================================================================
-     * S-102 Bathymetry Sampling (CPU-side, from ShaderMaterial elevationMap)
-     * Returns {samples, unit, dataType} with depth in meters.
+     * 2-D Field Sampling (CPU-side, the nearest field layer's grid)
+     * Returns {samples, unit, dataType, extra?}: heights in metres when
+     * the field has relief, else its values.
      * ================================================================ */
 
-    _sampleS102AtMouse() {
-        const APP = this.APP;
-        // Pick whichever mesh is currently visible (planar or sphere) — UVs
-        // are identical across twins (u=west→east, v=south→north) so the
-        // elevation lookup below doesn't care which one we raycast.
-        const mesh = APP._s102Mesh?.visible ? APP._s102Mesh : APP._s102SphereMesh?.visible ? APP._s102SphereMesh : null;
-        if (!mesh) return null;
-
-        const mat = APP._s102Material;
-        const elevTex = mat?.uniforms?.elevationMap?.value;
-        if (!elevTex?.image?.data) return null;
-
-        this._raycaster.setFromCamera(this._mouse, APP.camera);
-        const hits = this._raycaster.intersectObject(mesh, false);
-        if (hits.length === 0) return null;
-
-        const uv = hits[0].uv;
-        if (!uv) return null;
-
-        const data = elevTex.image.data;
-        const w = elevTex.image.width;
-        const h = elevTex.image.height;
-        const col = Math.max(0, Math.min(w - 1, Math.floor(uv.x * w)));
-        const row = Math.max(0, Math.min(h - 1, Math.floor((1 - uv.y) * h)));
-        const elevation = data[row * w + col];
-
-        const noData = mat.uniforms.noDataValue?.value ?? -9999;
-        if (isNaN(elevation) || elevation <= noData + 1) return null;
-
+    _sampleFieldAtMouse() {
+        this._raycaster.setFromCamera(this._mouse, this.APP.camera);
+        let best = null;
+        for (const layer of fieldLayers(this.APP)) {
+            const hit = layer.pick(this._raycaster);
+            if (hit && (!best || hit.distance < best.hit.distance)) best = { layer, hit };
+        }
+        if (!best) return null;
+        const { layer, hit } = best;
         return {
-            samples: [{ depth: 0, value: elevation, norm: 0, u: uv.x, v: uv.y, w: 0 }],
-            unit: 'm',
-            dataType: 'S-102',
+            samples: [{ depth: 0, value: hit.value, norm: 0, u: hit.u, v: hit.v, w: 0 }],
+            unit: hit.unit,
+            dataType: layer.dataset.name,
+            ...(hit.steps && { extra: `Step ${hit.step + 1}/${hit.steps}` }),
         };
     }
 

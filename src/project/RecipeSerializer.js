@@ -72,11 +72,13 @@ export function resolveBundleKey(dataset) {
                 if (/hires/i.test(bp)) return 'medseaCurrentsHiRes';
                 return 'medseaCurrents';
             }
-            return 'iho';
+            return 'ihoS111';
         }
-        case DataSpec.S102_BATHYMETRY:
         case DataSpec.S104_WATER_LEVEL:
-            return 'iho';
+            return 'ihoS104';
+        case DataSpec.OVERLAY_2D:
+            // Older files: their IHO S-102 surfaces come back with the IHO bundle
+            return src.type === 'iho-s102' || src.format === 's102' ? 'iho' : null;
 
         case DataSpec.TS_WATER_COLUMN:
             return 'tropicalSignals';
@@ -374,7 +376,6 @@ export function reconcileVizState(projectManager, savedDatasets) {
 
         // IHO metadata (gradient stops, layer state)
         if (saved.s111Metadata) Object.assign(ds.s111Metadata, saved.s111Metadata);
-        if (saved.s102Metadata) Object.assign(ds.s102Metadata, saved.s102Metadata);
         if (saved.s104Metadata) Object.assign(ds.s104Metadata, saved.s104Metadata);
 
         // TS metadata

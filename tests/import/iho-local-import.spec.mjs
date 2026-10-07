@@ -1,7 +1,8 @@
 /**
  * F12 regression: local S-102 / S-104 (.json + .bin) imports register a
- * visible Dataset that replaces the current one (one slot each), and a
- * ticked candidate without an importer is reported instead of skipped.
+ * visible Dataset (S-102: a 2-D field layer per import; S-104: one slot,
+ * replaced), and a ticked candidate without an importer is reported
+ * instead of skipped.
  */
 import { test, expect } from '../fixtures/prism-app.fixture.mjs';
 
@@ -32,19 +33,19 @@ async function importPairs(page, pairs, tick = []) {
  * and IHO anchor groups holding one dataset are flattened into the group
  * node, so look for any node bound to the dataset id.
  */
-async function expectInOutliner(page, idField) {
-    const bound = (f) => {
+async function expectInOutliner(page, datasetId) {
+    const bound = (id) => {
         let found = false;
         APP.outlinerPanel.fancytree.visit((n) => {
-            if (n.data?.datasetId === APP[f]) found = true;
+            if (n.data?.datasetId === id) found = true;
         });
         return found;
     };
-    await expect.poll(() => page.evaluate(bound, idField), { timeout: 5000 }).toBe(true);
+    await expect.poll(() => page.evaluate(bound, datasetId), { timeout: 5000 }).toBe(true);
 }
 
 test.describe('Local IHO import (F12)', () => {
-    test('local S-102 replaces the current one and shows in the Outliner', async ({ prismPage: page }) => {
+    test('each local S-102 becomes a 2-D field layer and shows in the Outliner', async ({ prismPage: page }) => {
         const meta = {
             format: 's102',
             bounds: BOUNDS,
@@ -54,25 +55,30 @@ test.describe('Local IHO import (F12)', () => {
         };
         const values = Array.from({ length: 12 }, (_, i) => i + 1);
         await importPairs(page, [{ name: 's102_local_test', meta, values }]);
+        await importPairs(page, [{ name: 's102_local_two', meta, values }]);
         const r = await page.evaluate(() => {
-            const ds = projectManager.getDataset(APP.s102DatasetId);
-            const all = projectManager.getAllDatasets().filter((d) => d.dataSpec === ds?.dataSpec);
+            const fields = projectManager.getAllDatasets().filter((d) => d.dataSpec === '2d-field');
+            const ds = fields.find((d) => d.name === 's102_local_test');
+            const layer = APP.layers.get(ds?.id);
             return {
-                count: all.length,
-                name: ds?.name,
+                names: fields.map((d) => d.name).sort(),
+                id: ds?.id,
                 visible: ds?.visualization.visible,
-                source: ds?.dataSource.type,
-                meshVisible: APP.ihoSurfaceManager._s102Mesh?.visible,
+                source: `${ds?.dataSource.type}/${ds?.dataSource.format}`,
+                relief: ds?.fieldMetadata.relief,
+                group: ds?.dataMetadata.group,
+                shown: layer?.tiles.map((t) => t.surface.planar.visible || t.surface.sphere.visible),
             };
         });
-        expect(r).toEqual({
-            count: 1,
-            name: 's102_local_test',
+        expect(r).toMatchObject({
+            names: ['s102_local_test', 's102_local_two'],
             visible: true,
-            source: 'file',
-            meshVisible: true,
+            source: 'file/s102',
+            relief: 'depth',
+            group: 'IHO S-102',
+            shown: [true],
         });
-        await expectInOutliner(page, 's102DatasetId');
+        await expectInOutliner(page, r.id);
     });
 
     test('local S-104 files become one dataset with one layer each', async ({ prismPage: page }) => {
@@ -109,7 +115,7 @@ test.describe('Local IHO import (F12)', () => {
             source: 'file',
             meshesVisible: true,
         });
-        await expectInOutliner(page, 's104DatasetId');
+        await expectInOutliner(page, await page.evaluate(() => APP.s104DatasetId));
     });
 
     test('a ticked candidate without an importer is reported', async ({ prismPage: page }) => {

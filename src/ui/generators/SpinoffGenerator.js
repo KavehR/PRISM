@@ -56,6 +56,15 @@ export class SpinoffGenerator {
         return config.datasets.some((d) => d.included && typeRegistry.resolve(d.dataSpec) === spec);
     }
 
+    /** A 2-D field read from IHO files of `format` ('s102'; older configs: source type 'iho-s102') is included. */
+    _hasIhoSurface(config, format) {
+        return config.datasets.some((d) => {
+            const src = d.dataSource || {};
+            const ihoFile = src.format === format || src.type === `iho-${format}`;
+            return d.included && ihoFile && typeRegistry.resolve(d.dataSpec) === DataSpec.OVERLAY_2D;
+        });
+    }
+
     _included(config) {
         return config.datasets.filter((d) => d.included);
     }
@@ -264,7 +273,7 @@ export class SpinoffGenerator {
             modulePaths.push(`${P}rendering/renderers/S111Renderer.js`);
             modulePaths.push(`${P}ui/providers/S111TooltipProvider.js`);
         }
-        if (this._has(config, DataSpec.S102_BATHYMETRY)) {
+        if (this._hasIhoSurface(config, 's102')) {
             modulePaths.push(`${P}modules/iho/S102Loader.js`);
         }
         if (this._has(config, DataSpec.S104_WATER_LEVEL)) {

@@ -32,6 +32,12 @@ import { createS111TooltipProvider } from '../ui/providers/S111TooltipProvider.j
 
 const log = createLogger('AppInitializer');
 
+/** A 2-D field read from IHO files of `format` ('s102', 's104'). */
+function isIhoSurface(d, format) {
+    const src = d.dataSource || {};
+    return d.dataSpec === DataSpec.OVERLAY_2D && (src.format === format || src.type === `iho-${format}`);
+}
+
 // Vertical uniforms of the IHO surface shaders: values drawn as heights at one scale.
 function legacyLift(rescale) {
     return {
@@ -435,14 +441,13 @@ export class AppInitializer {
     async initS102Surface() {
         const APP = this.APP;
         const config = this.config;
-        const s102Datasets = (config.datasets || []).filter(
-            (d) => d.included && d.dataSpec === DataSpec.S102_BATHYMETRY
-        );
+        const s102Datasets = this._ihoSurfaces('s102');
         if (s102Datasets.length === 0) return;
 
         const ds = s102Datasets[0];
         const src = ds.dataSource || {};
-        const jsonUrl = this._dataUrl(src.jsonUrl || 'data/IHO/converted/s102_bathy.json');
+        const file = (src.type === 'grid-files' && src.files?.[0]) || src.jsonUrl;
+        const jsonUrl = this._dataUrl(file || 'data/IHO/converted/s102_bathy.json');
 
         try {
             await this._loadIHOShaders();
@@ -1248,7 +1253,7 @@ export class AppInitializer {
         const hasTracking = this._has(DataSpec.TRACKING_DATA);
         const hasVolume = this._has(DataSpec.VOLUMETRIC_3D);
         const hasS111 = this._has(DataSpec.S111_CURRENT);
-        const hasS102 = this._has(DataSpec.S102_BATHYMETRY);
+        const hasS102 = this._ihoSurfaces('s102').length > 0;
         const hasS104 = this._has(DataSpec.S104_WATER_LEVEL);
         const hasTS = this._has(DataSpec.TS_WATER_COLUMN);
         const needsTimeline = hasTracking || hasS111 || hasS104 || hasTS;
@@ -1397,5 +1402,10 @@ export class AppInitializer {
 
     _has(spec) {
         return (this.config.datasets || []).some((d) => d.included && d.dataSpec === spec);
+    }
+
+    /** Included 2-D fields read from IHO files of `format` (older pages: source type 'iho-<format>'). */
+    _ihoSurfaces(format) {
+        return (this.config.datasets || []).filter((d) => d.included && isIhoSurface(d, format));
     }
 }

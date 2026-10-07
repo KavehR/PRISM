@@ -3,6 +3,7 @@
  * level, S-111 surface currents). Rendering stays in the core types.
  */
 import { typeRegistry } from '../../types/TypeRegistry.js';
+import { s102Dataset } from './surfaces.js';
 
 /**
  * PRISM intermediate format from tools/s100_convert.py / s102_convert.py:
@@ -80,12 +81,21 @@ typeRegistry.registerImporter({
             c.disabled = true;
         }
     },
+    // S-102: a 2-D field dataset holding its grid (saving embeds it).
     async load(c) {
         const files = { jsonFile: c.files.json, binFile: c.files.bin };
         let result;
         if (c.format === 's102') {
             const { loadS102 } = await import('./S102Loader.js');
-            result = await loadS102(files);
+            const { meta, data } = await loadS102(files);
+            const dataset = s102Dataset({
+                name: c.name,
+                description: `${meta.grid.nLon}×${meta.grid.nLat}`,
+                dataSource: { type: 'file', format: 's102', files: [c.files.json.name, c.files.bin.name] },
+                localData: { tiles: [{ meta, data }] },
+                visible: true,
+            });
+            return { candidate: c, format: 's102', dataset };
         } else if (c.format === 's104') {
             const { loadS104 } = await import('./S104Loader.js');
             result = await loadS104(files);

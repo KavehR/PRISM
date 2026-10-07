@@ -759,17 +759,8 @@ export class DatasetEventRouter {
             log.info(`S-111 visibility changed (${s111Ds.name}):`, visible);
         }
 
-        // S-102 Bathymetry
-        const ihoMgr = APP.ihoSurfaceManager;
-        if (datasetId === APP.s102DatasetId && ihoMgr._s102Mesh) {
-            const isSpherical = APP.currentProjection === 'spherical';
-            ihoMgr._s102Mesh.visible = visible && !isSpherical;
-            if (ihoMgr._s102SphereMesh) ihoMgr._s102SphereMesh.visible = visible && isSpherical;
-            log.info('S-102 visibility changed:', visible);
-        }
-
         // S-104 Water Level
-        const s104Layers = ihoMgr.s104Layers;
+        const s104Layers = APP.ihoSurfaceManager.s104Layers;
         if (datasetId === APP.s104DatasetId && s104Layers.length > 0) {
             const isSpherical = APP.currentProjection === 'spherical';
             for (const layer of s104Layers) {

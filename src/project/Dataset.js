@@ -23,7 +23,6 @@ export const DataSpec = {
     TRACKING_DATA: 'tracks',
     COASTLINES: 'coastlines',
     S111_CURRENT: 'vector-field',
-    S102_BATHYMETRY: 's102',
     S104_WATER_LEVEL: 's104',
     TS_WATER_COLUMN: 'ts-water-column', // module: tropical-signals
     WMS_OVERLAY: 'wms',
@@ -161,13 +160,6 @@ export class Dataset {
             timeRange: { min: 0, max: 0 },
             layerCount: 0,
             ...options.s111Metadata,
-        };
-
-        // S-102 bathymetry metadata
-        this.s102Metadata = {
-            bounds: null, // { west, east, south, north }
-            depth: null, // { min, max, mean }
-            ...options.s102Metadata,
         };
 
         // S-104 water level metadata
@@ -686,7 +678,6 @@ export class Dataset {
             tileMetadata: { ...this.tileMetadata },
             trackingMetadata: { ...this.trackingMetadata },
             s111Metadata: { ...this.s111Metadata },
-            s102Metadata: { ...this.s102Metadata },
             s104Metadata: { ...this.s104Metadata },
             tsMetadata: { ...this.tsMetadata },
             wmsMetadata: { ...this.wmsMetadata },
@@ -779,7 +770,6 @@ export class Dataset {
             tileMetadata: data.tileMetadata,
             trackingMetadata: data.trackingMetadata,
             s111Metadata: data.s111Metadata,
-            s102Metadata: data.s102Metadata,
             s104Metadata: data.s104Metadata,
             tsMetadata: data.tsMetadata,
             wmsMetadata: data.wmsMetadata,

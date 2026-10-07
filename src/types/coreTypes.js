@@ -13,7 +13,6 @@ import './2d-field.js';
 import './wms.js';
 import './sos.js';
 import './wcs.js';
-import './s102.js';
 import './s104.js';
 
 /** NetCDF (.nc, .grd): listed but not importable yet. */

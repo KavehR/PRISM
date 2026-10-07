@@ -15,7 +15,7 @@ const RELIEF_CHOICES = [
 typeRegistry.register({
     id: '2d-field',
     label: '2-D Field',
-    aliases: ['2D Overlay'],
+    aliases: ['2D Overlay', 's102', 'S-102 Bathymetry'],
     renderModes: [{ value: 'surface', label: 'Surface' }],
     projections: PLANAR_SPHERICAL,
     supportsTimeline: isTimed,

@@ -75,7 +75,7 @@ test('core code never imports a module', () => {
     expect(offenders).toEqual([]);
 });
 
-test('S-111 finalizeImport without IHO options names nothing IHO; ramps build 256-wide textures', async ({ page }) => {
+test('S-111 finalizeImport without IHO options names nothing IHO; IHO ramps', async ({ page }) => {
     await page.route(HARNESS_URL, (route) =>
         route.fulfill({
             contentType: 'text/html',
@@ -102,10 +102,7 @@ test('S-111 finalizeImport without IHO options names nothing IHO; ramps build 25
             group: ds.dataMetadata.group ?? null,
             description: ds.dataMetadata.description,
             hierarchy: ds.s111Metadata.hierarchy,
-            ramps: [
-                ramps.createBathyGradientTexture().image.width,
-                ramps.createWaterLevelGradientTexture().image.width,
-            ],
+            ramps: [ramps.BATHY_STOPS.length, ramps.createWaterLevelGradientTexture().image.width],
         };
     });
     expect(r).toEqual({
@@ -113,6 +110,77 @@ test('S-111 finalizeImport without IHO options names nothing IHO; ramps build 25
         group: null,
         description: '1 layers',
         hierarchy: {},
-        ramps: [256, 256],
+        ramps: [10, 256],
     });
+});
+
+test('IHO surfaces: S-102 is a 2-D field saved by its type; the other IHO parts keep their own bundle steps', async ({
+    page,
+}) => {
+    await page.route(HARNESS_URL, (route) =>
+        route.fulfill({
+            contentType: 'text/html',
+            body: `<!doctype html><meta charset="utf-8"><script type="importmap">${JSON.stringify({ imports: IMPORTS })}</script>`,
+        })
+    );
+    await page.goto(HARNESS_URL);
+    const r = await page.evaluate(async () => {
+        const { Dataset } = await import('../../src/project/Dataset.js');
+        const { serializeRecipes, classifyOrigin } = await import('../../src/project/RecipeSerializer.js');
+        const { loadIHO } = await import('../../src/modules/iho/autoload.js');
+        // Auto-load with a stub app: the S-102 dataset its layer would draw
+        const added = [];
+        const app = {
+            loading: { show() {}, update() {}, hide() {} },
+            layers: { create: () => ({ ready: Promise.resolve(true) }), remove() {} },
+            projectManager: { addDataset: (ds) => added.push(ds) },
+        };
+        await loadIHO(app, { s111: [], s102: null, s104: [] });
+        const skipped = added.length;
+        await loadIHO(app, { basePath: 'data/IHO/converted/', s111: [], s104: [], s102Description: 'Here' });
+        const [s102] = added;
+
+        const datasets = [
+            new Dataset({ name: 'Currents', dataSpec: 'vector-field', dataSource: { type: 'iho-s111' } }),
+            new Dataset({ name: 'Tides', dataSpec: 's104', dataSource: { type: 'iho-s104', files: ['a'] } }),
+            s102,
+        ];
+        const { recipes } = serializeRecipes({ getAllDatasets: () => datasets });
+        const older = Dataset.deserialize({
+            id: 'old',
+            name: 'S-102 Bathymetry',
+            dataSpec: 'S-102 Bathymetry',
+            dataSource: { type: 'iho-s102', jsonUrl: 'data/IHO/converted/s102_bathy.json' },
+        });
+        return {
+            skipped,
+            s102: {
+                type: s102.dataSpec,
+                source: s102.dataSource,
+                relief: s102.fieldMetadata.relief,
+                group: s102.dataMetadata.group,
+                description: s102.dataMetadata.description,
+                icon: s102.dataMetadata.icon.char,
+                visible: s102.visualization.visible,
+            },
+            bundles: recipes.filter((x) => x.step.startsWith('bundle.')).map((x) => x.step),
+            olderType: older.dataSpec,
+            olderOrigin: classifyOrigin(older),
+        };
+    });
+    expect(r.skipped).toBe(0);
+    expect(r.s102).toEqual({
+        type: '2d-field',
+        source: { type: 'grid-files', format: 's102', files: ['data/IHO/converted/s102_bathy.json'] },
+        relief: 'depth',
+        group: 'IHO S-102',
+        description: 'Here',
+        icon: '⚓',
+        visible: false,
+    });
+    // bundle.iho (all three parts) would bring S-102 back twice beside its entry
+    expect(r.bundles).toEqual(['bundle.ihoS111', 'bundle.ihoS104']);
+    // An older file's S-102 is a 2-D field restored by its file's bundle.iho step
+    expect(r.olderType).toBe('2d-field');
+    expect(r.olderOrigin).toBe('bundle');
 });

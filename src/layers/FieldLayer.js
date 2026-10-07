@@ -120,6 +120,9 @@ class FieldLayer {
         }));
         const b = this.getBounds();
         ds.dataMetadata.bounds = { ...ds.dataMetadata.bounds, lon: [b.west, b.east], lat: [b.south, b.north] };
+        const [first] = this.tiles;
+        ds.dataMetadata.description ||=
+            this.tiles.length > 1 ? `${this.tiles.length} grids` : `${first.nLon}×${first.nLat}`;
 
         this._applyColours();
         this._applyLift();
@@ -235,17 +238,19 @@ class FieldLayer {
     }
 
     /**
-     * Value under the pointer (Data Analysis probe).
+     * Value under the pointer (Data Analysis probe): the nearest shown tile hit.
      * @param {THREE.Raycaster} raycaster
-     * @returns {{value: number, unit: string, step?: number, steps?: number}|null} Heights in
-     *   metres when the field has relief, else the raw value
+     * @returns {{value: number, unit: string, distance: number, u: number, v: number,
+     *   step?: number, steps?: number}|null} Heights in metres when the field has relief,
+     *   else the raw value; u, v across the grid
      */
     pick(raycaster) {
+        let best = null;
         for (const t of this.tiles) {
             const mesh = t.surface.shownMesh;
             if (!mesh) continue;
             const hit = raycaster.intersectObject(mesh, false)[0];
-            if (!hit?.uv) continue;
+            if (!hit?.uv || (best && hit.distance >= best.distance)) continue;
             let { x: u, y: v } = hit.uv;
             if (mesh === t.surface.planar) {
                 const w = t.surface.planarMaterial.uniforms;
@@ -258,13 +263,16 @@ class FieldLayer {
             if (!(raw > t.noData + 1)) continue;
             const relief = this.dataset.fieldMetadata.relief;
             const metres = relief === 'height' || relief === 'depth';
-            return {
+            best = {
                 value: relief === 'depth' ? -raw : raw,
                 unit: metres ? 'm' : this.dataset.dataMetadata?.unit || '',
+                distance: hit.distance,
+                u,
+                v,
                 ...(t.steps > 1 && { step: t.step, steps: t.steps }),
             };
         }
-        return null;
+        return best;
     }
 
     /** @returns {number} Bytes of the layer's value textures */

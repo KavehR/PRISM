@@ -68,14 +68,7 @@ export class NavigationHelpers {
             const m = slot?.meshPlanar || APP.volumeRenderer?.meshPlanar;
             return m ? new THREE.Vector3().setFromMatrixPosition(m.matrixWorld) : null;
         }
-        const mgr = APP.ihoSurfaceManager;
-        if (datasetId === APP.s102DatasetId && mgr._s102Mesh) {
-            if (APP.currentProjection === 'spherical' && mgr._s102Meta?.bounds) {
-                return ihoBoundsCenterOnSphere(mgr._s102Meta.bounds);
-            }
-            return mgr._s102Mesh.position.clone();
-        }
-        const s104Layers = mgr.s104Layers;
+        const s104Layers = APP.ihoSurfaceManager.s104Layers;
         if (datasetId === APP.s104DatasetId && s104Layers.length > 0) {
             if (APP.currentProjection === 'spherical') {
                 const p = new THREE.Vector3();
@@ -104,10 +97,6 @@ export class NavigationHelpers {
             const slot = APP.volumeRenderer?._datasetSlots?.get?.(datasetId);
             const m = slot?.meshPlanar || APP.volumeRenderer?.meshPlanar;
             if (!m) return 0.5;
-            return Math.max(m.scale.x, m.scale.y, m.scale.z) * 0.5;
-        }
-        if (datasetId === APP.s102DatasetId && APP.ihoSurfaceManager._s102Mesh) {
-            const m = APP.ihoSurfaceManager._s102Mesh;
             return Math.max(m.scale.x, m.scale.y, m.scale.z) * 0.5;
         }
         if (APP.tsRenderer.stations[datasetId]?.mesh) {
@@ -181,7 +170,6 @@ export class NavigationHelpers {
         if (APP._updateDepthRulerPositions) APP._updateDepthRulerPositions();
         setTimeout(() => {
             APP.s111Renderer.updatePositions();
-            APP.ihoSurfaceManager.updateS102Position();
             APP.ihoSurfaceManager.updateS104Positions();
             APP.tsRenderer.updatePositions();
             APP.layerSync.updateCoastlines();
@@ -218,9 +206,6 @@ export class NavigationHelpers {
                 label: `S-111 Currents \u2014 ${APP.s111Renderer.layers.length} layer(s)`,
                 bounds: { west: w, east: e, south: s, north: n },
             };
-        }
-        if (datasetId === APP.s102DatasetId && APP.ihoSurfaceManager._s102Meta) {
-            return { label: 'S-102 Bathymetry', bounds: APP.ihoSurfaceManager._s102Meta.bounds };
         }
         const s104Layers = APP.ihoSurfaceManager.s104Layers;
         if (datasetId === APP.s104DatasetId && s104Layers.length > 0) {

@@ -117,6 +117,8 @@ test('Examples: bundleLoaders surface + vggDem idempotent', async ({ page }) => 
         'coastlinesGebco',
         'geoTectonic',
         'iho',
+        'ihoS104',
+        'ihoS111',
         'maloGSA',
         'maloSqualus',
         'medsea',
