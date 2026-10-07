@@ -1,26 +1,28 @@
 /**
- * S111Renderer.js — IHO S-111 Surface Current Visualization
+ * S111Renderer.js — Vector field drawing (IHO S-111, MEDSEA and streamed
+ * u/v currents): animated arrows with motion trails, or particle / smoke
+ * flow, for a set of grids — its "layers", one per file or stream.
  *
- * Extracted from prism-app.html (Operation UX Shield Phase 5, H8).
- * Manages animated vector arrows, motion trails, coordinate mapping,
- * timeline integration, and tooltip for S-111 current data.
- *
- * Coordinate helpers (lonToSceneX, latToSceneZ, refreshScale) are
- * public — used by S-102 and S-104 positioning code.
- *
- * @param {Object} app - The APP global object (dependency injection)
+ * Where and how it draws comes from a context (constructor): a dataset's
+ * layer gives its own view, projection and vertical rule; the spin-off boot
+ * gives its legacy frame. The coordinate helpers (lonToSceneX, latToSceneZ,
+ * refreshScale) are public: the spin-off boot places S-102/S-104 with them.
  */
 
 import * as THREE from 'three';
 import { createLogger } from '../../utils/Logger.js';
-import { GLOBE_R, STACK_OFFSET_M, LEGACY_PLANAR_Y } from '../../utils/CoordinateTransforms.js';
+import { GLOBE_R, STACK_OFFSET_M } from '../../utils/CoordinateTransforms.js';
 import { projectManager } from '../../project/ProjectManager.js';
 import { Dataset, DataSpec } from '../../project/Dataset.js';
+import { createS111LineMaterial } from './S111LineMaterial.js';
 import { S111ParticleLayer } from './S111ParticleLayer.js';
 import { S111ParticleLayer3D } from './S111ParticleLayer3D.js';
 import { S111SmokeLayer } from './S111SmokeLayer.js';
 
 const log = createLogger('S111Renderer');
+
+const NO_CLIP = 1e6; // clip-plane constant on the globe (nothing clipped)
+const FALLBACK_FRAME_PX = 400; // arrow sizing without a camera: the frame spans this many pixels
 
 /**
  * Valid cells of one step from a layer's 2-D speed/direction frames (the
@@ -46,11 +48,30 @@ function _surfaceCells(meta, speed, direction, step) {
 }
 
 export class S111Renderer {
-    constructor(app) {
-        this._app = app;
+    /**
+     * @param {Object} ctx - Where and how the grids are drawn:
+     *   scene — Object3D holding the meshes;
+     *   projection() — 'planar' | 'spherical';
+     *   view() — {lonMin, lonMax, latMin, latMax, scaleX, scaleZ}: planar placement,
+     *     nothing is drawn outside it;
+     *   planarY(m), globeR(m) — world Y and globe radius of a signed altitude in metres;
+     *   camera?(), canvas?() — screen-space arrow size (a fixed share of the frame without them);
+     *   seabedAt?(lon, lat) — seabed depth in metres (Infinity: unknown), culls what lies below;
+     *   app? — host app of the dataset bookkeeping (finalizeImport, setTimelineTitle, …)
+     */
+    constructor(ctx) {
+        this._ctx = ctx;
+        this._app = ctx.app ?? {};
         this._layers = [];
         this._projA = new THREE.Vector3();
         this._projB = new THREE.Vector3();
+        // Planar frame edges (east, west, south, north); every material clips at them.
+        this.clipPlanes = [
+            new THREE.Plane(new THREE.Vector3(1, 0, 0), NO_CLIP),
+            new THREE.Plane(new THREE.Vector3(-1, 0, 0), NO_CLIP),
+            new THREE.Plane(new THREE.Vector3(0, 0, 1), NO_CLIP),
+            new THREE.Plane(new THREE.Vector3(0, 0, -1), NO_CLIP),
+        ];
         this._trailMultiplier = 1.0; // 1.0 = 20px default, user-adjustable up to 10x
         this._arrowScale = 1.0; // arrow size multiplier (1.0 = 15px screen-space)
         this._cachedScale = null;
@@ -216,32 +237,70 @@ export class S111Renderer {
         this._arrowScale = Math.max(0.1, Math.min(10, v));
     }
 
-    // ── Coordinate mapping (public — used by S-102, S-104) ──
+    // ── Frame (from the context) ──
+
+    /** Object3D holding the meshes. */
+    get scene() {
+        return this._ctx.scene;
+    }
+
+    /** 'planar' | 'spherical' */
+    get projection() {
+        return this._ctx.projection();
+    }
+
+    /** Seabed depth sampler (metres below sea level, Infinity unknown), or null. */
+    get seabedAt() {
+        return this._ctx.seabedAt || null;
+    }
+
+    /** World Y at `depthM` metres below sea level; the surface (0) sits on the stacking offset. */
+    planarDepthY(depthM) {
+        return depthM > 0 ? this._ctx.planarY(-depthM) : this._ctx.planarY(STACK_OFFSET_M.s111);
+    }
+
+    /** Globe radius at `depthM` metres below sea level; the surface (0) sits on the stacking radius. */
+    globeDepthR(depthM) {
+        return depthM > 0 ? this._ctx.globeR(-depthM) : GLOBE_R.s111;
+    }
+
+    /** Whether (lon, lat) lies in the view (always on the globe). */
+    inFrame(lon, lat) {
+        if (this.projection === 'spherical') return true;
+        const v = this._cachedScale || this._ctx.view();
+        return lon >= v.lonMin && lon <= v.lonMax && lat >= v.latMin && lat <= v.latMax;
+    }
+
+    // ── Coordinate mapping (public — the spin-off boot places S-102/S-104 with it) ──
 
     /**
-     * Refresh the cached viewport + scale for planar coordinate mapping.
-     * Called at the start of each redraw batch.
+     * Take the context's current view for the coordinate mapping and the
+     * clip planes (planar frame; open on the globe). Called at the start of
+     * each redraw batch.
      */
     refreshScale() {
-        this._cachedScale = this._getScale();
+        const v = this._ctx.view();
+        this._cachedScale = v;
+        const open = this.projection === 'spherical';
+        const hx = open ? NO_CLIP : v.scaleX / 2;
+        const hz = open ? NO_CLIP : v.scaleZ / 2;
+        const [east, west, south, north] = this.clipPlanes;
+        east.constant = hx;
+        west.constant = hx;
+        south.constant = hz;
+        north.constant = hz;
     }
 
-    /**
-     * Convert longitude to scene X coordinate (planar projection).
-     * Uses CoastlineRenderer's viewport pipeline for exact alignment.
-     */
+    /** Longitude to scene X (planar). */
     lonToSceneX(lon) {
-        const { scaleX, vp } = this._cachedScale || this._getScale();
-        return ((lon - vp.lonMin) / (vp.lonMax - vp.lonMin) - 0.5) * scaleX;
+        const v = this._cachedScale || this._ctx.view();
+        return ((lon - v.lonMin) / (v.lonMax - v.lonMin) - 0.5) * v.scaleX;
     }
 
-    /**
-     * Convert latitude to scene Z coordinate (planar projection).
-     * Uses CoastlineRenderer's viewport pipeline for exact alignment.
-     */
+    /** Latitude to scene Z (planar; north is −Z). */
     latToSceneZ(lat) {
-        const { scaleZ, vp } = this._cachedScale || this._getScale();
-        return ((vp.latMax - lat) / (vp.latMax - vp.latMin) - 0.5) * scaleZ;
+        const v = this._cachedScale || this._ctx.view();
+        return ((v.latMax - lat) / (v.latMax - v.latMin) - 0.5) * v.scaleZ;
     }
 
     // ── Layer management ──
@@ -250,15 +309,7 @@ export class S111Renderer {
      * Remove all S-111 layers from the scene and clean up resources.
      */
     clearLayers() {
-        for (const layer of this._layers) {
-            this._app.scene.remove(layer.mesh);
-            layer.mesh.geometry?.dispose();
-            layer.mesh.material?.dispose();
-            layer.particles?.dispose();
-            layer.particles = null;
-            layer.smoke?.dispose();
-            layer.smoke = null;
-        }
+        for (const layer of this._layers) this._disposeLayer(layer);
         this._layers.length = 0;
         document.getElementById('goto-layer-bar')?.remove();
         // Remove dataset from ProjectManager
@@ -296,16 +347,20 @@ export class S111Renderer {
     removeLayerByIndex(layerIdx) {
         const i = this._layers.findIndex((l) => l.layerIndex === layerIdx);
         if (i === -1) return false;
-        const layer = this._layers[i];
-        this._app.scene.remove(layer.mesh);
+        this._disposeLayer(this._layers[i]);
+        this._layers.splice(i, 1);
+        return true;
+    }
+
+    /** Free a layer's meshes and its particle / smoke companions. */
+    _disposeLayer(layer) {
+        this.scene.remove(layer.mesh);
         layer.mesh.geometry?.dispose();
         layer.mesh.material?.dispose();
         layer.particles?.dispose();
         layer.particles = null;
         layer.smoke?.dispose();
         layer.smoke = null;
-        this._layers.splice(i, 1);
-        return true;
     }
 
     /**
@@ -568,58 +623,44 @@ export class S111Renderer {
         const lats = new Float32Array(nLat);
         for (let c = 0; c < nLon; c++) lons[c] = west + (c / Math.max(nLon - 1, 1)) * (east - west);
         for (let r = 0; r < nLat; r++) lats[r] = south + (r / Math.max(nLat - 1, 1)) * (north - south);
-        // S8 sea-level datum: surface arrows sit at 2 m above sea level
-        // (bias for draw order above coastlines). Deeper arrows sit at
-        // `-depth[z]` metres below sea level. Both get the same
-        // `× WORLD_Y_PER_METER × elevationExaggeration` Depth-Glue
-        // factor applied inside `redraw()`, so the arrow field tracks
-        // the global slider the same way DEM/volumes/S-102/S-104 do.
-        // `metersToWorldY` is the raw conversion — consumers apply the
-        // exag themselves.
+        // Surface arrows sit on the stacking offset above sea level, deeper
+        // slices at their depth, both through the context's vertical rule
+        // (planarDepthY / globeDepthR), re-read at every redraw.
 
         const count = frameSize; // total cells = nDepth × nLat × nLon
         const TRAIL_SEGS = 4; // number of fading trail segments behind each arrow
         const vPerArrow = 4 + TRAIL_SEGS * 2; // arrow (shaft+barb) + trail pairs
         const positions = new Float32Array(count * vPerArrow * 3);
 
-        // Precompute sphere positions + tangent vectors for spherical projection.
-        // Same convention as lonLatToSphere (CoordinateTransforms.js), inline
-        // because the tangent frame reuses the same sines and cosines:
-        //   x = R*cos(lat)*sin(lon), y = R*sin(lat), z = R*cos(lat)*cos(lon)
-        // For 3D data we bake a per-depth radius into each cell's sphere
-        // coords so spherical arrows stack as concentric shells (same
-        // pre-magnified scale constant S111ParticleLayer3D uses — 5e-6
-        // so 5000 m maps to a visible 0.025 radius delta).
-        const S111_SPHERE_R = GLOBE_R.s111; // above coastlines and tracking
-        const SPH_DEPTH_SCALE = 5e-6;
+        // Unit-sphere direction + tangent frame per cell for the globe; each
+        // depth slice scales the direction by its radius at redraw. Same
+        // convention as lonLatToSphere (CoordinateTransforms.js), inline
+        // because the tangent frame reuses the sines and cosines:
+        //   x = cos(lat)*sin(lon), y = sin(lat), z = cos(lat)*cos(lon)
         const _DEG = Math.PI / 180;
-        const _sphPos = new Float32Array(count * 3);
-        const _sphE = new Float32Array(count * 3); // east tangent
-        const _sphN = new Float32Array(count * 3); // north tangent
-        for (let z = 0; z < nDepth; z++) {
-            const Rz = S111_SPHERE_R - (depthAxis[z] || 0) * SPH_DEPTH_SCALE;
-            const sliceBase = z * cellsPerSlice;
-            for (let r = 0; r < nLat; r++) {
-                for (let c = 0; c < nLon; c++) {
-                    const si = (sliceBase + r * nLon + c) * 3;
-                    const latR = lats[r] * _DEG;
-                    const lonR = lons[c] * _DEG;
-                    const cLat = Math.cos(latR),
-                        sLat = Math.sin(latR);
-                    const cLon = Math.cos(lonR),
-                        sLon = Math.sin(lonR);
-                    _sphPos[si] = Rz * cLat * sLon;
-                    _sphPos[si + 1] = Rz * sLat;
-                    _sphPos[si + 2] = Rz * cLat * cLon;
-                    // East tangent: d/dlon (normalized) = (cos(lon), 0, -sin(lon))
-                    _sphE[si] = cLon;
-                    _sphE[si + 1] = 0;
-                    _sphE[si + 2] = -sLon;
-                    // North tangent: d/dlat (normalized) = (-sin(lat)*sin(lon), cos(lat), -sin(lat)*cos(lon))
-                    _sphN[si] = -sLat * sLon;
-                    _sphN[si + 1] = cLat;
-                    _sphN[si + 2] = -sLat * cLon;
-                }
+        const _sphDir = new Float32Array(cellsPerSlice * 3);
+        const _sphE = new Float32Array(cellsPerSlice * 3); // east tangent
+        const _sphN = new Float32Array(cellsPerSlice * 3); // north tangent
+        for (let r = 0; r < nLat; r++) {
+            for (let c = 0; c < nLon; c++) {
+                const si = (r * nLon + c) * 3;
+                const latR = lats[r] * _DEG;
+                const lonR = lons[c] * _DEG;
+                const cLat = Math.cos(latR),
+                    sLat = Math.sin(latR);
+                const cLon = Math.cos(lonR),
+                    sLon = Math.sin(lonR);
+                _sphDir[si] = cLat * sLon;
+                _sphDir[si + 1] = sLat;
+                _sphDir[si + 2] = cLat * cLon;
+                // East tangent: d/dlon (normalized) = (cos(lon), 0, -sin(lon))
+                _sphE[si] = cLon;
+                _sphE[si + 1] = 0;
+                _sphE[si + 2] = -sLon;
+                // North tangent: d/dlat (normalized) = (-sin(lat)*sin(lon), cos(lat), -sin(lat)*cos(lon))
+                _sphN[si] = -sLat * sLon;
+                _sphN[si + 1] = cLat;
+                _sphN[si + 2] = -sLat * cLon;
             }
         }
         const colors = new Float32Array(count * vPerArrow * 3);
@@ -640,67 +681,37 @@ export class S111Renderer {
         geom.setAttribute('color', new THREE.BufferAttribute(colors, 3));
         geom.setAttribute('alpha', new THREE.BufferAttribute(alphas, 1));
 
-        const mat = new THREE.ShaderMaterial({
-            transparent: true,
-            depthWrite: false,
-            depthTest: false,
-            uniforms: { uOpacity: { value: 1.0 } },
-            vertexShader: `
-                attribute vec3 color;
-                attribute float alpha;
-                varying vec3 vColor;
-                varying float vAlpha;
-                void main() {
-                    vColor = color;
-                    vAlpha = alpha;
-                    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-                }
-            `,
-            fragmentShader: `
-                uniform float uOpacity;
-                varying vec3 vColor;
-                varying float vAlpha;
-                void main() {
-                    gl_FragColor = vec4(vColor, vAlpha * uOpacity);
-                }
-            `,
-        });
+        const mat = createS111LineMaterial(1.0, self.clipPlanes);
         const lines = new THREE.LineSegments(geom, mat);
         const layerIndex = self._nextLayerIndex++;
         lines.name = 's111-currents-' + layerIndex;
         lines.renderOrder = 999; // render on top of all other datasets
         lines.visible = false; // IHO S-100 starts hidden
-        self._app.scene.add(lines);
+        self.scene.add(lines);
 
         let currentStep = 0;
 
         // Redraw arrows using CURRENT viewport mapping (called on every step + viewport change)
         function redraw() {
-            const isSpherical = self._app.currentProjection === 'spherical';
-            if (!isSpherical) self.refreshScale(); // cache viewport + scale for planar
+            const isSpherical = self.projection === 'spherical';
+            self.refreshScale(); // view for the planar mapping + clip planes
 
-            // Recompute the arrow-plane Y each redraw so the field tracks
-            // the Elevation > Exaggeration slider. 2 m above sea level ×
-            // `WORLD_Y_PER_METER × elevationExaggeration` keeps arrows
-            // pinned to the same metres→world-Y mapping DEM + volumes use
-            // (planar Depth-Glue).
-            const worldYPerM = self._app.WORLD_Y_PER_METER || 0;
-            const exag = Number.isFinite(self._app.elevationExaggeration) ? self._app.elevationExaggeration : 1;
-            // Surface-reference Y for camera-distance calc (below). Per-cell
-            // Y varies by depth in the z loop.
-            const surfaceY = worldYPerM
-                ? STACK_OFFSET_M.s111 * worldYPerM * exag
-                : (self._app.coastlineRenderer?.planarYOffset ?? LEGACY_PLANAR_Y.coast);
+            // Surface Y re-read each redraw so the field follows the
+            // exaggeration; per-slice Y / radius vary by depth in the z loop.
+            const surfaceY = self.planarDepthY(0);
 
             // Fixed 15px screen-space arrow size — use distance to ARROW grid center
-            const cam = self._app.camera;
-            const canvas = self._app.renderer.domElement;
+            const cam = self._ctx.camera?.();
+            const canvas = self._ctx.canvas?.();
             let worldPerPx;
-            if (cam.isOrthographicCamera) {
+            if (!cam || !canvas?.clientHeight) {
+                const v = self._cachedScale;
+                worldPerPx = Math.max(v.scaleX, v.scaleZ) / FALLBACK_FRAME_PX;
+            } else if (cam.isOrthographicCamera) {
                 worldPerPx = (cam.right - cam.left) / (cam.zoom * canvas.clientWidth);
             } else if (isSpherical) {
                 const midIdx = (Math.floor(nLat / 2) * nLon + Math.floor(nLon / 2)) * 3;
-                self._projA.set(_sphPos[midIdx], _sphPos[midIdx + 1], _sphPos[midIdx + 2]);
+                self._projA.set(_sphDir[midIdx], _sphDir[midIdx + 1], _sphDir[midIdx + 2]).multiplyScalar(GLOBE_R.s111);
                 const dist = cam.position.distanceTo(self._projA);
                 worldPerPx = (2 * dist * Math.tan((cam.fov * Math.PI) / 360)) / canvas.clientHeight;
             } else {
@@ -718,11 +729,11 @@ export class S111Renderer {
             // floor). Precompute once per redraw since seabed(lon,lat) is
             // constant across the depth stack. Only build the table for 3D
             // layers — a 2D surface slab never has arrows below the seabed.
-            // APP.sampleGebcoDepthAt returns Infinity when GEBCO isn't in
-            // coverage / masking is off, so `zDepth > seabedM` is naturally
+            // The sampler returns Infinity when GEBCO isn't in coverage /
+            // masking is off, so `zDepth > seabedM` is naturally
             // false there and the legacy sub-threshold floor still catches
             // NCOM's u=v=0 below-bottom cells.
-            const sampleSeabed = self._app.sampleGebcoDepthAt;
+            const sampleSeabed = self.seabedAt;
             const seabedByCell = sampleSeabed && nDepth > 1 ? new Float32Array(cellsPerSlice) : null;
             if (seabedByCell) {
                 for (let r = 0; r < nLat; r++) {
@@ -759,12 +770,10 @@ export class S111Renderer {
 
             for (let z = 0; z < nDepth; z++) {
                 const zDepth = depthAxis[z] || 0;
-                // Surface (z=0): 2 m above sea level for draw-order bias
-                // above coastlines. Deeper layers: −depth metres below
-                // sea level. Both scale with `× WORLD_Y_PER_METER × exag`
-                // (Depth-Glue). For 2D source layers nDepth=1 and
-                // zDepth=0, so the field sits at the old surface Y.
-                const zYLayer = z === 0 ? surfaceY : -zDepth * worldYPerM * exag;
+                // Surface (z=0) on the stacking offset, deeper slices at
+                // their depth (2-D layers: one slice at the surface).
+                const zYLayer = z === 0 ? surfaceY : self.planarDepthY(zDepth);
+                const zR = z === 0 ? GLOBE_R.s111 : self.globeDepthR(zDepth);
                 const sliceBase = z * cellsPerSlice;
                 for (let row = 0; row < nLat; row++) {
                     for (let col = 0; col < nLon; col++) {
@@ -802,10 +811,10 @@ export class S111Renderer {
 
                         if (isSpherical) {
                             // ── Spherical: arrows on sphere surface via tangent plane ──
-                            const si = idx * 3;
-                            const px = _sphPos[si],
-                                py = _sphPos[si + 1],
-                                pz = _sphPos[si + 2];
+                            const si = (row * nLon + col) * 3;
+                            const px = _sphDir[si] * zR,
+                                py = _sphDir[si + 1] * zR,
+                                pz = _sphDir[si + 2] * zR;
                             const ex = _sphE[si],
                                 ey = _sphE[si + 1],
                                 ez = _sphE[si + 2];
@@ -880,10 +889,10 @@ export class S111Renderer {
                         // Curved trail segments
                         if (isSpherical) {
                             // ── Spherical trails ──
-                            const si = idx * 3;
-                            const px = _sphPos[si],
-                                py = _sphPos[si + 1],
-                                pz = _sphPos[si + 2];
+                            const si = (row * nLon + col) * 3;
+                            const px = _sphDir[si] * zR,
+                                py = _sphDir[si + 1] * zR,
+                                pz = _sphDir[si + 2] * zR;
                             const ex = _sphE[si],
                                 ey = _sphE[si + 1],
                                 ez = _sphE[si + 2];
@@ -1034,6 +1043,8 @@ export class S111Renderer {
                 const row = Math.floor(inSlice / nLon);
                 const col = inSlice % nLon;
                 if (z >= nDepth || row >= nLat || col >= nLon) return null;
+                // Nothing outside the data viewport, hover included
+                if (!self.inFrame(lons[col], lats[row])) return null;
                 const offset = currentStep * frameSize;
                 const spd = sourceSpeed[offset + cellIdx];
                 const dir = sourceDirection[offset + cellIdx];
@@ -1253,57 +1264,6 @@ export class S111Renderer {
     }
 
     // ── Private helpers ──
-
-    /**
-     * Get current viewport bounds (lon/lat) from CoastlineRenderer or sourceRegion fallback.
-     * EXACT same pipeline as CoastlineRenderer._geoToNormalized.
-     */
-    _getViewport() {
-        // Use CoastlineRenderer's viewport if available (exact same bounds it uses)
-        const cv = this._app.coastlineRenderer?.viewport;
-        if (cv) return { lonMin: cv.lonMin, lonMax: cv.lonMax, latMin: cv.latMin, latMax: cv.latMax };
-        // Fallback: compute from sourceRegion
-        const { sourceRegion: sr, viewportSize: vs } = this._app.viewportManager;
-        const ws = this._app.WORLD_SIZE;
-        return {
-            lonMin: (sr.offsetX / ws.x) * 360 - 180,
-            lonMax: ((sr.offsetX + vs.x) / ws.x) * 360 - 180,
-            latMax: 90 - (sr.offsetY / ws.y) * 180,
-            latMin: 90 - ((sr.offsetY + vs.y) / ws.y) * 180,
-        };
-    }
-
-    /**
-     * Compute scale factors for aspect-ratio-correct planar coordinate mapping.
-     */
-    _getScale() {
-        const vp = this._getViewport();
-        // Use ViewportManager.getSubRectDims() — the single source of truth
-        // for aspect-preserved scene scale. Previous code read from
-        // volumeRenderer.meshPlanar.scale which falls back to 1×1 when no
-        // volume is loaded, while DEM/coastlines/corner-labels use gridSize=2.
-        const vm = this._app.viewportManager;
-        if (vm) {
-            const sub = vm.getSubRectDims();
-            return { scaleX: sub.scaleX, scaleZ: sub.scaleZ, vp };
-        }
-        // Fallback (pre-boot): fit against VOLUME_SCALE
-        const msX = this._app.VOLUME_SCALE?.x || 1;
-        const msZ = this._app.VOLUME_SCALE?.z || 1;
-        const lonRange = vp.lonMax - vp.lonMin;
-        const latRange = vp.latMax - vp.latMin;
-        const geoAspect = lonRange / latRange;
-        const meshAspect = msX / msZ;
-        let scaleX, scaleZ;
-        if (geoAspect > meshAspect) {
-            scaleX = msX;
-            scaleZ = scaleX / geoAspect;
-        } else {
-            scaleZ = msZ;
-            scaleX = scaleZ * geoAspect;
-        }
-        return { scaleX, scaleZ, vp };
-    }
 
     /**
      * Create a timeline adapter that implements setProgress() for TimelineAnimator.

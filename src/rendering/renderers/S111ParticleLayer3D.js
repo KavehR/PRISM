@@ -12,19 +12,9 @@
  * no `water_w`, so honest physics is horizontal-only. Reconstructing w via
  * `∇·(u,v)` is deferred — see project_data_streams_c3.md.
  *
- * Scene projection:
- *   PLANAR    — y = -depth × WORLD_Y_PER_METER × elevationExaggeration.
- *               Joins the Depth-Glue invariant so a −5000 m particle lands
- *               at the same world-Y as a DEM at −5000 m and a volume slot
- *               at −5000 m at every multiplier. Note: `APP.metersToWorldY`
- *               is the raw metres→world-Y conversion and does NOT apply
- *               the exag — consumers multiply themselves (same pattern as
- *               DEM rescaleY and ViewportManager.updateMeshScale).
- *   SPHERICAL — R = S111_SPHERE_R - depth × SPH_DEPTH_SCALE. The scale
- *               constant is an aesthetic pre-magnified default tuned so
- *               5000 m maps to a visible shell (flagged for C3-E review).
- *               Spherical is intentionally outside the planar glue
- *               contract (per the convention in CLAUDE.md).
+ * Scene projection: the parent renderer's vertical rule (planarDepthY /
+ * globeDepthR), the one the arrows use, so a −5000 m particle lands where
+ * −5000 m of a DEM or volume does.
  *
  * Arrow-mode compat: the parent layer's surface (z=0) speed/direction arrays
  * drive the arrow renderer untouched. `speed3D`/`direction3D` live only on
@@ -35,12 +25,12 @@
 
 import * as THREE from 'three';
 import { createLogger } from '../../utils/Logger.js';
-import { GLOBE_R, lonLatToSphere } from '../../utils/CoordinateTransforms.js';
+import { lonLatToSphere } from '../../utils/CoordinateTransforms.js';
+import { createS111LineMaterial } from './S111LineMaterial.js';
 
 const log = createLogger('S111ParticleLayer3D');
 
 const _DEG = Math.PI / 180;
-const S111_SPHERE_R = GLOBE_R.s111;
 const M_PER_DEGREE_LAT = 111320;
 const MAX_AGE_FRAMES = 180;
 
@@ -53,9 +43,6 @@ function _randn() {
     } while (s >= 1 || s === 0);
     return u * Math.sqrt((-2 * Math.log(s)) / s);
 }
-// Aesthetic: 5000 m maps to ~0.025 radius delta — a visible shell above the
-// globe surface. Tune at C3-E once Kaveh reviews.
-const SPH_DEPTH_SCALE = 5e-6;
 
 export class S111ParticleLayer3D {
     /**
@@ -67,7 +54,6 @@ export class S111ParticleLayer3D {
     constructor(parent, layer, options = {}) {
         this._parent = parent;
         this._layer = layer;
-        this._app = parent._app;
 
         this._nLon = layer.meta.grid.nLon;
         this._nLat = layer.meta.grid.nLat;
@@ -158,37 +144,13 @@ export class S111ParticleLayer3D {
         geom.setAttribute('color', new THREE.BufferAttribute(this._colors, 3));
         geom.setAttribute('alpha', new THREE.BufferAttribute(this._alphas, 1));
 
-        const mat = new THREE.ShaderMaterial({
-            transparent: true,
-            depthWrite: false,
-            depthTest: false, // always render on top of volume raymarcher
-            uniforms: { uOpacity: { value: this._layer.opacity ?? 1 } },
-            vertexShader: `
-                attribute vec3 color;
-                attribute float alpha;
-                varying vec3 vColor;
-                varying float vAlpha;
-                void main() {
-                    vColor = color;
-                    vAlpha = alpha;
-                    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-                }
-            `,
-            fragmentShader: `
-                uniform float uOpacity;
-                varying vec3 vColor;
-                varying float vAlpha;
-                void main() {
-                    gl_FragColor = vec4(vColor, vAlpha * uOpacity);
-                }
-            `,
-        });
+        const mat = createS111LineMaterial(this._layer.opacity ?? 1, this._parent.clipPlanes);
 
         const lines = new THREE.LineSegments(geom, mat);
         lines.name = 's111-particles3d-' + this._layer.layerIndex;
         lines.renderOrder = 999;
         lines.visible = false;
-        this._app.scene.add(lines);
+        this._parent.scene.add(lines);
 
         this._mesh = lines;
         this._geom = geom;
@@ -217,11 +179,10 @@ export class S111ParticleLayer3D {
         // don't over-concentrate in deep basins. If all 3 re-rolls still
         // miss (pathological bounds vs. a steep trench edge), fall back
         // to 90% of seabed depth.
-        const app = this._app;
-        const maskOn = () => app.seabedMaskingEnabled !== false && typeof app.sampleGebcoDepthAt === 'function';
+        const seabedAt = this._parent.seabedAt;
         const clampDepthToSeabed = () => {
-            if (!maskOn()) return;
-            const seabedM = app.sampleGebcoDepthAt(lon, lat);
+            if (!seabedAt) return;
+            const seabedM = seabedAt(lon, lat);
             if (!isFinite(seabedM) || depth <= seabedM) return;
             for (let tries = 0; tries < 3; tries++) {
                 depthIdx = Math.floor(Math.random() * this._nDepth);
@@ -319,8 +280,8 @@ export class S111ParticleLayer3D {
         // still runs up to N × 60 Hz if we call it per-tick per-particle —
         // the per-particle cache invalidates only when the particle moves
         // more than ~1 GEBCO cell (15 arcsec ≈ 0.00417°).
-        const app = this._app;
-        if (app.seabedMaskingEnabled !== false && typeof app.sampleGebcoDepthAt === 'function') {
+        const seabedAt = this._parent.seabedAt;
+        if (seabedAt) {
             const GEBCO_CELL_DEG = 1 / 240; // 15 arcsec
             let seabedM;
             if (particleIdx != null && this._seabedCache) {
@@ -328,11 +289,11 @@ export class S111ParticleLayer3D {
                 if (last && Math.abs(lon - last.lon) < GEBCO_CELL_DEG && Math.abs(lat - last.lat) < GEBCO_CELL_DEG) {
                     seabedM = last.seabed;
                 } else {
-                    seabedM = app.sampleGebcoDepthAt(lon, lat);
+                    seabedM = seabedAt(lon, lat);
                     this._seabedCache[particleIdx] = { lon, lat, seabed: seabedM };
                 }
             } else {
-                seabedM = app.sampleGebcoDepthAt(lon, lat);
+                seabedM = seabedAt(lon, lat);
             }
             if (isFinite(seabedM) && depth > seabedM) return { u: 0, v: 0 };
         }
@@ -597,7 +558,7 @@ export class S111ParticleLayer3D {
             // Bathymetric steering: GEBCO gradient pushes particles away
             // from coastlines and the seabed (topographic β-effect)
             if (doBathySteering) {
-                const gebco = this._app.sampleGebcoDepthAt;
+                const gebco = this._parent.seabedAt;
                 if (gebco) {
                     const sb = gebco(newLon, newLat);
                     if (isFinite(sb) && sb > 0) {
@@ -648,7 +609,7 @@ export class S111ParticleLayer3D {
                     continue;
                 }
                 if (newDepth > ceiling) newDepth = ceiling * 0.95;
-                const gebcoSample = this._app.sampleGebcoDepthAt;
+                const gebcoSample = this._parent.seabedAt;
                 if (gebcoSample) {
                     const seabed = gebcoSample(newLon, newLat);
                     if (isFinite(seabed) && seabed > 0 && newDepth > seabed * 0.95) {
@@ -704,24 +665,17 @@ export class S111ParticleLayer3D {
         const maxSpeed = this._maxSpeed;
         const vPerPart = 2 * T;
 
-        const isSpherical = this._app.currentProjection === 'spherical';
-        if (!isSpherical) this._parent.refreshScale();
-        // Planar Depth-Glue: every 3D dataset that maps metres → world-Y
-        // multiplies by `WORLD_Y_PER_METER × elevationExaggeration` so
-        // −5000 m on a particle sits at the same world-Y as −5000 m on a
-        // DEM or volume slot at every slider multiplier. `metersToWorldY`
-        // is the raw conversion (no exag) — consumers apply the exag.
-        const worldYPerM = this._app.WORLD_Y_PER_METER || 0;
-        const exag = Number.isFinite(this._app.elevationExaggeration) ? this._app.elevationExaggeration : 1;
-        const planarYPerM = worldYPerM * exag;
+        const parent = this._parent;
+        const isSpherical = parent.projection === 'spherical';
+        parent.refreshScale();
 
         const projectInto = (lon, lat, depth, out, off) => {
             if (isSpherical) {
-                lonLatToSphere(lon, lat, S111_SPHERE_R - depth * SPH_DEPTH_SCALE, out, off);
+                lonLatToSphere(lon, lat, parent.globeDepthR(depth), out, off);
             } else {
-                out[off] = this._parent.lonToSceneX(lon);
-                out[off + 1] = -depth * planarYPerM;
-                out[off + 2] = this._parent.latToSceneZ(lat);
+                out[off] = parent.lonToSceneX(lon);
+                out[off + 1] = parent.planarDepthY(depth);
+                out[off + 2] = parent.latToSceneZ(lat);
             }
         };
 
@@ -789,7 +743,7 @@ export class S111ParticleLayer3D {
 
     _disposeMesh() {
         if (this._mesh) {
-            this._app.scene.remove(this._mesh);
+            this._parent.scene.remove(this._mesh);
             this._mesh = null;
         }
         this._geom?.dispose();

@@ -17,12 +17,12 @@
 
 import * as THREE from 'three';
 import { createLogger } from '../../utils/Logger.js';
-import { GLOBE_R, STACK_OFFSET_M, LEGACY_PLANAR_Y, lonLatToSphere } from '../../utils/CoordinateTransforms.js';
+import { lonLatToSphere } from '../../utils/CoordinateTransforms.js';
+import { createS111LineMaterial } from './S111LineMaterial.js';
 
 const log = createLogger('S111SmokeLayer');
 
 const _DEG = Math.PI / 180;
-const S111_SPHERE_R = GLOBE_R.s111;
 const M_PER_DEGREE_LAT = 111320;
 const MAX_AGE_FRAMES = 300; // longer than particle mode — slow fade
 
@@ -51,7 +51,6 @@ export class S111SmokeLayer {
     constructor(parent, layer, options = {}) {
         this._parent = parent;
         this._layer = layer;
-        this._app = parent._app;
 
         this._nLon = layer.meta.grid.nLon;
         this._nLat = layer.meta.grid.nLat;
@@ -156,11 +155,14 @@ export class S111SmokeLayer {
             depthWrite: false,
             depthTest: false, // always render on top of volume raymarcher
             blending: THREE.AdditiveBlending,
+            clipping: true,
+            clippingPlanes: this._parent.clipPlanes,
             uniforms: {
                 uPointSize: { value: this.pointSize },
                 uOpacity: { value: this._layer.opacity ?? 1 },
             },
             vertexShader: /* glsl */ `
+                #include <clipping_planes_pars_vertex>
                 attribute vec3 color;
                 attribute float alpha;
                 uniform float uPointSize;
@@ -169,16 +171,19 @@ export class S111SmokeLayer {
                 void main() {
                     vColor = color;
                     vAlpha = alpha;
-                    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-                    gl_Position = projectionMatrix * mvPos;
-                    gl_PointSize = uPointSize * (1.0 / max(-mvPos.z, 0.01));
+                    vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+                    gl_Position = projectionMatrix * mvPosition;
+                    gl_PointSize = uPointSize * (1.0 / max(-mvPosition.z, 0.01));
+                    #include <clipping_planes_vertex>
                 }
             `,
             fragmentShader: /* glsl */ `
+                #include <clipping_planes_pars_fragment>
                 uniform float uOpacity;
                 varying vec3 vColor;
                 varying float vAlpha;
                 void main() {
+                    #include <clipping_planes_fragment>
                     float r = length(gl_PointCoord - 0.5) * 2.0;
                     if (r > 1.0) discard;
                     float soft = exp(-r * r * 3.0);
@@ -192,7 +197,7 @@ export class S111SmokeLayer {
         points.name = 's111-smoke-' + this._layer.layerIndex;
         points.renderOrder = 998;
         points.visible = false;
-        this._app.scene.add(points);
+        this._parent.scene.add(points);
 
         this._mesh = points;
         this._geom = geom;
@@ -451,7 +456,7 @@ export class S111SmokeLayer {
         const doBathySteering = this._parent._bathySteering;
         const doVertical = this._parent._verticalDrift && this._is3D;
         const maxDepth = this._depthAxis ? this._depthAxis[this._nDepth - 1] : 0;
-        const gebcoSample = this._app.sampleGebcoDepthAt;
+        const gebcoSample = this._parent.seabedAt;
         const doDiffusion = this._parent._diffusion;
         const Kh = this._parent._diffusionKh;
         const vhRatio = this._parent._diffusionVHRatio;
@@ -633,11 +638,9 @@ export class S111SmokeLayer {
         const maxSpeed = this._maxSpeed;
         const mode = this.colorMode;
 
-        const isSpherical = this._app.currentProjection === 'spherical';
-        if (!isSpherical) this._parent.refreshScale();
-
-        const worldYPerM = this._app.WORLD_Y_PER_METER || 0;
-        const exag = Number.isFinite(this._app.elevationExaggeration) ? this._app.elevationExaggeration : 1;
+        const parent = this._parent;
+        const isSpherical = parent.projection === 'spherical';
+        parent.refreshScale();
 
         for (let i = 0; i < N; i++) {
             const lon = this._positions[i * 2];
@@ -647,18 +650,11 @@ export class S111SmokeLayer {
 
             // Project
             if (isSpherical) {
-                const SPH_DEPTH_SCALE = 5e-6;
-                lonLatToSphere(lon, lat, S111_SPHERE_R - depth * SPH_DEPTH_SCALE, verts, off);
+                lonLatToSphere(lon, lat, parent.globeDepthR(depth), verts, off);
             } else {
-                const yPos =
-                    depth > 0
-                        ? -depth * worldYPerM * exag
-                        : worldYPerM
-                          ? STACK_OFFSET_M.s111 * worldYPerM * exag
-                          : LEGACY_PLANAR_Y.coast;
-                verts[off] = this._parent.lonToSceneX(lon);
-                verts[off + 1] = yPos;
-                verts[off + 2] = this._parent.latToSceneZ(lat);
+                verts[off] = parent.lonToSceneX(lon);
+                verts[off + 1] = parent.planarDepthY(depth);
+                verts[off + 2] = parent.latToSceneZ(lat);
             }
 
             // Velocity for color
@@ -749,37 +745,13 @@ export class S111SmokeLayer {
         geom.setAttribute('color', new THREE.BufferAttribute(this._trailColors, 3));
         geom.setAttribute('alpha', new THREE.BufferAttribute(this._trailAlphas, 1));
 
-        const mat = new THREE.ShaderMaterial({
-            transparent: true,
-            depthWrite: false,
-            depthTest: false,
-            uniforms: { uOpacity: { value: this._layer.opacity ?? 1 } },
-            vertexShader: `
-                attribute vec3 color;
-                attribute float alpha;
-                varying vec3 vColor;
-                varying float vAlpha;
-                void main() {
-                    vColor = color;
-                    vAlpha = alpha;
-                    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-                }
-            `,
-            fragmentShader: `
-                uniform float uOpacity;
-                varying vec3 vColor;
-                varying float vAlpha;
-                void main() {
-                    gl_FragColor = vec4(vColor, vAlpha * uOpacity);
-                }
-            `,
-        });
+        const mat = createS111LineMaterial(this._layer.opacity ?? 1, this._parent.clipPlanes);
 
         const lines = new THREE.LineSegments(geom, mat);
         lines.name = 's111-smoke-trail-' + this._layer.layerIndex;
         lines.renderOrder = 997;
         lines.visible = !!this._mesh?.visible;
-        this._app.scene.add(lines);
+        this._parent.scene.add(lines);
 
         this._trailMesh = lines;
         this._trailGeom = geom;
@@ -795,10 +767,8 @@ export class S111SmokeLayer {
         const alphas = this._trailAlphas;
         const ring = this._trailRing;
         const vPer = 2 * T;
-        const isSpherical = this._app.currentProjection === 'spherical';
-        const worldYPerM = this._app.WORLD_Y_PER_METER || 0;
-        const exag = Number.isFinite(this._app.elevationExaggeration) ? this._app.elevationExaggeration : 1;
-        const SPH = 5e-6;
+        const parent = this._parent;
+        const isSpherical = parent.projection === 'spherical';
 
         for (let i = 0; i < N; i++) {
             const lon = this._positions[i * 2];
@@ -824,27 +794,15 @@ export class S111SmokeLayer {
                 const seg = partBase + t * 6;
 
                 if (isSpherical) {
-                    lonLatToSphere(prevLon, prevLat, S111_SPHERE_R - prevDepth * SPH, verts, seg);
-                    lonLatToSphere(tLon, tLat, S111_SPHERE_R - tDepth * SPH, verts, seg + 3);
+                    lonLatToSphere(prevLon, prevLat, parent.globeDepthR(prevDepth), verts, seg);
+                    lonLatToSphere(tLon, tLat, parent.globeDepthR(tDepth), verts, seg + 3);
                 } else {
-                    const yPrev =
-                        prevDepth > 0
-                            ? -prevDepth * worldYPerM * exag
-                            : worldYPerM
-                              ? STACK_OFFSET_M.s111 * worldYPerM * exag
-                              : LEGACY_PLANAR_Y.coast;
-                    verts[seg] = this._parent.lonToSceneX(prevLon);
-                    verts[seg + 1] = yPrev;
-                    verts[seg + 2] = this._parent.latToSceneZ(prevLat);
-                    const yT =
-                        tDepth > 0
-                            ? -tDepth * worldYPerM * exag
-                            : worldYPerM
-                              ? STACK_OFFSET_M.s111 * worldYPerM * exag
-                              : LEGACY_PLANAR_Y.coast;
-                    verts[seg + 3] = this._parent.lonToSceneX(tLon);
-                    verts[seg + 4] = yT;
-                    verts[seg + 5] = this._parent.latToSceneZ(tLat);
+                    verts[seg] = parent.lonToSceneX(prevLon);
+                    verts[seg + 1] = parent.planarDepthY(prevDepth);
+                    verts[seg + 2] = parent.latToSceneZ(prevLat);
+                    verts[seg + 3] = parent.lonToSceneX(tLon);
+                    verts[seg + 4] = parent.planarDepthY(tDepth);
+                    verts[seg + 5] = parent.latToSceneZ(tLat);
                 }
 
                 colors[seg] = r;
@@ -874,7 +832,7 @@ export class S111SmokeLayer {
 
     _disposeTrailMesh() {
         if (this._trailMesh) {
-            this._app.scene.remove(this._trailMesh);
+            this._parent.scene.remove(this._trailMesh);
             this._trailMesh = null;
         }
         this._trailGeom?.dispose();
@@ -915,7 +873,7 @@ export class S111SmokeLayer {
 
     _disposeMesh() {
         if (this._mesh) {
-            this._app.scene.remove(this._mesh);
+            this._parent.scene.remove(this._mesh);
             this._mesh = null;
         }
         this._geom?.dispose();

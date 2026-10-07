@@ -11,7 +11,7 @@
 
 /** Metres. Any dataset whose |altitude| on either bound stays below this
  *  is treated as "sea-level-adjacent" and inherits the global
- *  `APP.elevationExaggeration`. */
+ *  surface / depth exaggeration. */
 export const SHALLOW_ALTITUDE_CUTOFF_M = 50_000;
 
 /**

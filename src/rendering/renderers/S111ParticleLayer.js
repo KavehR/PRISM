@@ -11,7 +11,7 @@
  * Coordinate model: particles store (lon, lat). Both planar and spherical
  * projections share that state; the per-frame mesh rebuild projects to the
  * active scene via S111Renderer.lonToSceneX/latToSceneZ (planar) or a local
- * sphere projection (matching S111Renderer's _sphPos convention).
+ * sphere projection (lonLatToSphere, the arrows' convention).
  *
  * Respawn: a particle re-seeds at a random grid cell when it (a) exits the
  * bbox, (b) lands on a noData cell, or (c) reaches MAX_AGE frames.
@@ -24,12 +24,12 @@
 
 import * as THREE from 'three';
 import { createLogger } from '../../utils/Logger.js';
-import { GLOBE_R, STACK_OFFSET_M, LEGACY_PLANAR_Y, lonLatToSphere } from '../../utils/CoordinateTransforms.js';
+import { lonLatToSphere } from '../../utils/CoordinateTransforms.js';
+import { createS111LineMaterial } from './S111LineMaterial.js';
 
 const log = createLogger('S111ParticleLayer');
 
 const _DEG = Math.PI / 180;
-const S111_SPHERE_R = GLOBE_R.s111; // match the arrow-mesh sphere radius
 const M_PER_DEGREE_LAT = 111320;
 const MAX_AGE_FRAMES = 180; // ~3 s at 60 fps before a forced respawn
 
@@ -46,7 +46,6 @@ export class S111ParticleLayer {
     constructor(parent, layer, options = {}) {
         this._parent = parent;
         this._layer = layer;
-        this._app = parent._app;
 
         this._nLon = layer.meta.grid.nLon;
         this._nLat = layer.meta.grid.nLat;
@@ -130,37 +129,13 @@ export class S111ParticleLayer {
         geom.setAttribute('color', new THREE.BufferAttribute(this._colors, 3));
         geom.setAttribute('alpha', new THREE.BufferAttribute(this._alphas, 1));
 
-        const mat = new THREE.ShaderMaterial({
-            transparent: true,
-            depthWrite: false,
-            depthTest: false, // always render on top of volume raymarcher
-            uniforms: { uOpacity: { value: this._layer.opacity ?? 1 } },
-            vertexShader: `
-                attribute vec3 color;
-                attribute float alpha;
-                varying vec3 vColor;
-                varying float vAlpha;
-                void main() {
-                    vColor = color;
-                    vAlpha = alpha;
-                    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-                }
-            `,
-            fragmentShader: `
-                uniform float uOpacity;
-                varying vec3 vColor;
-                varying float vAlpha;
-                void main() {
-                    gl_FragColor = vec4(vColor, vAlpha * uOpacity);
-                }
-            `,
-        });
+        const mat = createS111LineMaterial(this._layer.opacity ?? 1, this._parent.clipPlanes);
 
         const lines = new THREE.LineSegments(geom, mat);
         lines.name = 's111-particles-' + this._layer.layerIndex;
         lines.renderOrder = 999;
         lines.visible = false; // parent toggles per-frame based on user intent
-        this._app.scene.add(lines);
+        this._parent.scene.add(lines);
 
         this._mesh = lines;
         this._geom = geom;
@@ -333,7 +308,7 @@ export class S111ParticleLayer {
         const ages = this._ages;
         const trails = this._trails;
         const doBathySteering = this._parent._bathySteering;
-        const gebcoSample = this._app.sampleGebcoDepthAt;
+        const gebcoSample = this._parent.seabedAt;
 
         // Trail stride: shift ring every N frames for longer trails
         this._trailFrameCount++;
@@ -429,27 +404,18 @@ export class S111ParticleLayer {
         const maxSpeed = this._maxSpeed;
         const vPerPart = 2 * T;
 
-        const isSpherical = this._app.currentProjection === 'spherical';
-        if (!isSpherical) this._parent.refreshScale();
-        // Planar Depth-Glue: 2 m × WORLD_Y_PER_METER × elevationExaggeration
-        // tracks the global slider so surface particles sit at the same
-        // world-Y as DEM / volumes / S-102 / S-104 at every multiplier.
-        // `metersToWorldY` is the raw conversion (no exag) — consumers
-        // apply the exag themselves, matching DEM rescaleY and
-        // ViewportManager.updateMeshScale.
-        const worldYPerM = this._app.WORLD_Y_PER_METER || 0;
-        const exag = Number.isFinite(this._app.elevationExaggeration) ? this._app.elevationExaggeration : 1;
-        const yLayer = worldYPerM
-            ? STACK_OFFSET_M.s111 * worldYPerM * exag
-            : (this._app.coastlineRenderer?.planarYOffset ?? LEGACY_PLANAR_Y.coast);
+        const isSpherical = this._parent.projection === 'spherical';
+        this._parent.refreshScale();
+        // Surface particles sit where the surface arrows do (re-read per
+        // frame: they follow the exaggeration).
+        const yLayer = this._parent.planarDepthY(0);
+        const sphereR = this._parent.globeDepthR(0);
 
         // Project a (lon, lat) into world coords, writing x/y/z at the given
-        // offset inside `verts`. Uses inline math for spherical (avoids the
-        // per-cell _sphPos cache inside S111Renderer.visualize since we
-        // don't know the cell row/col ahead of time for particle positions).
+        // offset inside `verts`.
         const projectInto = (lon, lat, out, off) => {
             if (isSpherical) {
-                lonLatToSphere(lon, lat, S111_SPHERE_R, out, off);
+                lonLatToSphere(lon, lat, sphereR, out, off);
             } else {
                 out[off] = this._parent.lonToSceneX(lon);
                 out[off + 1] = yLayer;
@@ -521,7 +487,7 @@ export class S111ParticleLayer {
     /** Drop the current mesh (used by setParticleCount / setTrailLength / dispose). */
     _disposeMesh() {
         if (this._mesh) {
-            this._app.scene.remove(this._mesh);
+            this._parent.scene.remove(this._mesh);
             this._mesh = null;
         }
         this._geom?.dispose();

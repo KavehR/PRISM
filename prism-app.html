@@ -337,7 +337,7 @@
             "./src/app/AutoLoaders.js":                     "./src/app/AutoLoaders.js?v=7",
             "./src/simulation/MantleDynamics.js":           "./src/simulation/MantleDynamics.js?v=21",
             "./src/app/CornerLabels.js":                    "./src/app/CornerLabels.js?v=4",
-            "./src/app/AppInitializer.js":                  "./src/app/AppInitializer.js?v=15",
+            "./src/app/AppInitializer.js":                  "./src/app/AppInitializer.js?v=16",
             "./src/app/LayerSync.js":                       "./src/app/LayerSync.js?v=22",
             "./src/ui/panels/DataAnalysisPanel.js":          "./src/ui/panels/DataAnalysisPanel.js?v=17",
             "./src/data/loaders/TSLoader.js":               "./src/data/loaders/TSLoader.js?v=1",
@@ -355,7 +355,7 @@
             "./src/ui/panels/RawDataPanel.js":               "./src/ui/panels/RawDataPanel.js?v=4",
             "./src/utils/PrismStorage.js":                  "./src/utils/PrismStorage.js?v=1",
             "./src/utils/GebcoDepth.js":                    "./src/utils/GebcoDepth.js?v=2",
-            "./src/utils/altitude.js":                      "./src/utils/altitude.js?v=1",
+            "./src/utils/altitude.js":                      "./src/utils/altitude.js?v=2",
             "./src/utils/CoordinateTransforms.js":          "./src/utils/CoordinateTransforms.js?v=6",
             "./src/utils/depthMapping.js":                  "./src/utils/depthMapping.js?v=1",
             "./src/utils/EngineConfig.js":                  "./src/utils/EngineConfig.js?v=1",
@@ -399,10 +399,11 @@
             "./src/data/parsers/dap/DASParser.js":           "./src/data/parsers/dap/DASParser.js?v=2",
             "./src/data/parsers/thredds/ThreddsCatalogParser.js": "./src/data/parsers/thredds/ThreddsCatalogParser.js?v=1",
             "./src/data/cache/ERDDAPResponseCache.js":       "./src/data/cache/ERDDAPResponseCache.js?v=2",
-            "./src/rendering/renderers/S111Renderer.js":        "./src/rendering/renderers/S111Renderer.js?v=16",
-            "./src/rendering/renderers/S111ParticleLayer.js":   "./src/rendering/renderers/S111ParticleLayer.js?v=8",
-            "./src/rendering/renderers/S111ParticleLayer3D.js": "./src/rendering/renderers/S111ParticleLayer3D.js?v=9",
-            "./src/rendering/renderers/S111SmokeLayer.js": "./src/rendering/renderers/S111SmokeLayer.js?v=4",
+            "./src/rendering/renderers/S111Renderer.js":        "./src/rendering/renderers/S111Renderer.js?v=17",
+            "./src/rendering/renderers/S111LineMaterial.js":    "./src/rendering/renderers/S111LineMaterial.js?v=1",
+            "./src/rendering/renderers/S111ParticleLayer.js":   "./src/rendering/renderers/S111ParticleLayer.js?v=9",
+            "./src/rendering/renderers/S111ParticleLayer3D.js": "./src/rendering/renderers/S111ParticleLayer3D.js?v=10",
+            "./src/rendering/renderers/S111SmokeLayer.js": "./src/rendering/renderers/S111SmokeLayer.js?v=5",
             "./src/rendering/renderers/CoastlineRenderer.js":       "./src/rendering/renderers/CoastlineRenderer.js?v=4",
             "./src/rendering/renderers/CoastlineTileRenderer.js":   "./src/rendering/renderers/CoastlineTileRenderer.js?v=10",
             "./src/ui/components/MenuBar.js":                  "./src/ui/components/MenuBar.js?v=5",
@@ -478,7 +479,7 @@
         import { PLAYBACK_DURATION_S } from './src/utils/EngineConfig.js';
         import {
             WORLD_SIZE, DATA_EXTENTS, VOLUME_SCALE, SCENE_DEPTH_METERS, WORLD_Y_PER_METER, metersToWorldY, STACK_OFFSET_M,
-            LEGACY_PLANAR_Y,
+            LEGACY_PLANAR_Y, GLOBE_R, GLOBE_Y_PER_METER,
         } from './src/utils/CoordinateTransforms.js';
         import { DockManager } from './src/ui/DockManager.js';
         import { applyDockableBehavior } from './src/ui/mixins/DockablePanelMixin.js';
@@ -764,14 +765,12 @@
         // checkbox is checked (default).
         APP.elevationExaggerationSurface = 103;
         APP.elevationExaggerationDepth = 250;
-        APP.elevationExaggeration = 250; // legacy compat (max of surface/depth)
         APP._elevationAllSync = true; // "(all sync)" checkbox state
         APP._exagSyncing = false;
 
         function _fanOutElevationExaggeration() {
             const s = APP.elevationExaggerationSurface;
             const d = APP.elevationExaggerationDepth;
-            APP.elevationExaggeration = Math.max(s, d); // legacy compat
             APP.viewportManager?.updateMeshScale?.();
             APP.demRendererGEBCO?.setElevationExaggeration?.(s, d);
             APP.demRendererVGG?.setElevationExaggeration?.(s, d);
@@ -1887,7 +1886,21 @@
 
         // S-111 SURFACE CURRENT RENDERER (extracted to S111Renderer.js — Phase 5 H8)
         // ====================================================================
-        const s111Renderer = new S111Renderer(APP);
+        // Metres above (+) / below (-) sea level, through the shared vertical rule
+        const _exagAt = (m) => (m >= 0 ? APP.elevationExaggerationSurface : APP.elevationExaggerationDepth);
+        const s111Renderer = new S111Renderer({
+            get scene() {
+                return APP.scene;
+            },
+            projection: () => APP.currentProjection || 'planar',
+            view: () => APP.viewportManager.getSubRectDims(),
+            planarY: (m) => metersToWorldY(m) * _exagAt(m),
+            globeR: (m) => GLOBE_R.dem + m * GLOBE_Y_PER_METER * _exagAt(m),
+            camera: () => APP.camera,
+            canvas: () => APP.renderer?.domElement,
+            seabedAt: (lon, lat) => APP.sampleGebcoDepthAt(lon, lat),
+            app: APP,
+        });
         APP.s111Renderer = s111Renderer;
 
         // (clearS111Layers, updateS111Positions → s111Renderer.clearLayers(), s111Renderer.updatePositions())

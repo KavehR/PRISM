@@ -23,7 +23,7 @@ import '../modules/tropical-signals/index.js';
 import { s111DatasetOptions } from '../modules/iho/s111.js';
 import { GradientManager } from './GradientManager.js';
 import { CLIP_CONTROL_LABELS } from './ClippingManager.js';
-import { STACK_OFFSET_M, LEGACY_PLANAR_Y } from '../utils/CoordinateTransforms.js';
+import { GLOBE_R, STACK_OFFSET_M, LEGACY_PLANAR_Y } from '../utils/CoordinateTransforms.js';
 import { PLAYBACK_DURATION_S } from '../utils/EngineConfig.js';
 import { codeUrl, dataUrl } from '../utils/appUrls.js';
 import { TooltipDispatcher } from '../ui/TooltipDispatcher.js';
@@ -31,6 +31,9 @@ import { createTrackingTooltipProvider } from '../ui/providers/TrackingTooltipPr
 import { createS111TooltipProvider } from '../ui/providers/S111TooltipProvider.js';
 
 const log = createLogger('AppInitializer');
+
+// Globe radius per metre of depth of the currents in the legacy frame (no exaggeration)
+const LEGACY_GLOBE_PER_METER = 5e-6;
 
 /** A 2-D field read from IHO files of `format` ('s102', 's104'). */
 function isIhoSurface(d, format) {
@@ -394,7 +397,21 @@ export class AppInitializer {
         if (s111Datasets.length === 0) return;
 
         const { S111Renderer } = await import('../rendering/renderers/S111Renderer.js');
-        const s111 = new S111Renderer(APP);
+        // The spin-off's legacy frame: absolute planar slot, no vertical rule
+        const vm = this.vm;
+        const s111 = new S111Renderer({
+            get scene() {
+                return APP.scene;
+            },
+            projection: () => APP.currentProjection || 'planar',
+            view: () => vm.getSubRectDims(),
+            planarY: (m) => (m >= 0 ? (APP.coastlineRenderer?.planarYOffset ?? LEGACY_PLANAR_Y.coast) : 0),
+            globeR: (m) => GLOBE_R.s111 + m * LEGACY_GLOBE_PER_METER,
+            camera: () => APP.camera,
+            canvas: () => APP.renderer?.domElement,
+            seabedAt: APP.sampleGebcoDepthAt,
+            app: APP,
+        });
         APP.s111Renderer = s111;
 
         const ds = s111Datasets[0];
