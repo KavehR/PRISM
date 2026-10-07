@@ -1,6 +1,6 @@
 /**
  * GeoTIFFDecoder.js — decode a GetCoverage TIFF response into a Float32
- * elevation grid + geographic bounds the WCSCoverageRenderer consumes.
+ * grid + geographic bounds for the 2-D field layer (WCS coverages).
  *
  * Wraps the vendored geotiff.js UMD bundle (libs/geotiff/geotiff.min.js)
  * which exposes `window.GeoTIFF` with `fromArrayBuffer(buf)` + per-image
@@ -176,7 +176,8 @@ function _extractGdalNoData(image) {
  * @param {{west, south, east, north}} [opts.fallbackBbox] — used when the
  *   TIFF lacks georeferencing (caller passes the SUBSET bbox that was
  *   requested from GetCoverage).
- * @returns {Promise<{ data: Float32Array, nLon: number, nLat: number, bbox: {west, south, east, north}, nodataValue: number, resolution: [number, number] }>}
+ * @returns {Promise<{ data: Float32Array, nLon: number, nLat: number, bbox: {west, south, east, north}, nodataValue: number, resolution: [number, number], northUp: boolean }>}
+ *   `data` rows are in file order: north first when `northUp`.
  */
 export async function decodeCoverage(arrayBuffer, opts = {}) {
     if (!(arrayBuffer instanceof ArrayBuffer)) {
@@ -240,7 +241,22 @@ export async function decodeCoverage(arrayBuffer, opts = {}) {
         bbox,
         nodataValue,
         resolution,
+        northUp: _isNorthUp(image),
     };
+}
+
+/**
+ * Whether the first raster row is the northern edge: a negative y resolution
+ * (geotiff.js), or no georeferencing (TIFF rows run top to bottom).
+ * @private
+ */
+function _isNorthUp(image) {
+    try {
+        const dy = image.getResolution()?.[1];
+        return !(Number.isFinite(dy) && dy > 0);
+    } catch {
+        return true;
+    }
 }
 
 export { NODATA_SENTINEL };

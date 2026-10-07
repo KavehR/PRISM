@@ -37,7 +37,7 @@ async function saveProject(page) {
         const wfs = add(all.wfs.a);
         wfs.applyValue('wfs_color', 0x33cc66);
         wfs.applyValue('wfs_point_size', 12);
-        add(all.wcs.a).applyValue('wcs_elevation_exaggeration', 3);
+        add(all.wcs.a).applyValue('relief', 'depth');
         add(all.sos.b).applyValue('sos_point_size', 20);
         [...projectManager.datasets.values()].find((d) => d.dataSpec === 'sos').setVisible(false);
     }, OGC_DATASETS);
@@ -67,22 +67,24 @@ function readBack(page) {
     return page.evaluate(async () => {
         const byType = (t) => [...projectManager.datasets.values()].find((d) => d.dataSpec === t);
         const layer = (t) => APP.layers.get(byType(t).id);
-        const wcs = layer('wcs').renderer;
+        // WCS coverages are 2-D fields
+        const wcs = layer('2d-field');
         // WFS feature types are vector features
         const wfs = layer('vector-features');
         await new Promise((resolve) => {
             const t0 = performance.now();
             const tick = () =>
-                (wcs._planarMaterial && wfs.style) || performance.now() - t0 > 30000
-                    ? resolve()
-                    : setTimeout(tick, 100);
+                (wcs.tiles.length && wfs.style) || performance.now() - t0 > 30000 ? resolve() : setTimeout(tick, 100);
             tick();
         });
         return {
-            names: ['wms', 'vector-features', 'wcs', 'sos'].map((t) => byType(t).name),
+            names: ['wms', 'vector-features', '2d-field', 'sos'].map((t) => byType(t).name),
             wmsOpacity: layer('wms').renderer.planarMaterial.opacity,
             wfs: [wfs.style?.color, wfs.style?.pointSize],
-            wcsRelief: wcs._planarMaterial?.uniforms.rescaleY.value,
+            wcsRelief: [
+                byType('2d-field').fieldMetadata.relief,
+                wcs.tiles[0]?.surface.planarMaterial.uniforms.valueSign.value,
+            ],
             sos: [layer('sos').renderer.pointSize, byType('sos').visualization.visible],
             sosShown: layer('sos').renderer._group.visible,
         };
@@ -93,7 +95,7 @@ const EXPECTED = {
     names: ['WMS b', 'WFS a', 'WCS a', 'SOS b'],
     wmsOpacity: 0.5,
     wfs: [0x33cc66, 12],
-    wcsRelief: 0.06,
+    wcsRelief: ['depth', -1],
     sos: [20, false],
     sosShown: false,
 };
@@ -102,7 +104,7 @@ test('a saved project brings OGC layers back with their control values', async (
     const buffer = await saveProject(page);
     await reopen(page, buffer);
     const r = await readBack(page);
-    expect(r).toEqual({ ...EXPECTED, wcsRelief: expect.closeTo(EXPECTED.wcsRelief, 9) });
+    expect(r).toEqual(EXPECTED);
 });
 
 test('a project saved before entries existed brings its OGC layers back', async ({ page }) => {
@@ -116,5 +118,5 @@ test('a project saved before entries existed brings its OGC layers back', async 
     }, Array.from(saved));
     await reopen(page, Buffer.from(older));
     const r = await readBack(page);
-    expect(r).toEqual({ ...EXPECTED, wcsRelief: expect.closeTo(EXPECTED.wcsRelief, 9) });
+    expect(r).toEqual(EXPECTED);
 });

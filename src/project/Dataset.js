@@ -25,7 +25,6 @@ export const DataSpec = {
     S111_CURRENT: 'vector-field',
     TS_WATER_COLUMN: 'ts-water-column', // module: tropical-signals
     WMS_OVERLAY: 'wms',
-    WCS_COVERAGE: 'wcs',
     SOS_STATIONS: 'sos',
     OVERLAY_2D: '2d-field',
     GEO_TECTONIC: 'vector-features',
@@ -224,19 +223,16 @@ export class Dataset {
             ...options.sosMetadata,
         };
 
-        // WCS coverage metadata (for WCS_COVERAGE type). `valueRange`/`bbox`
-        // are filled in AFTER GeoTIFFDecoder completes; the renderer reads
-        // `elevationExaggeration` + the dataset's gradient stops for display.
+        // OGC WCS coverage a 2-D field reads (its layer fills in the decoded
+        // bbox and no-data value).
         this.wcsMetadata = {
             serverUrl: '',
             coverageId: '',
             version: '2.0.1',
             formats: [],
-            bbox: null, // { west, south, east, north } — set post-decode
+            bbox: null, // { west, south, east, north }
             nodataValue: null,
-            valueRange: null, // { min, max } — set post-decode
             decodedAt: 0,
-            elevationExaggeration: 1.0,
             ...options.wcsMetadata,
         };
 

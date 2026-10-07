@@ -144,7 +144,7 @@ export class WCSAdapter extends ProtocolAdapter {
     /**
      * Return a synthetic single-entry "parameter" list describing the
      * selected coverage. The panel's WCS import path detects this shape
-     * via `param.spec === DataSpec.WCS_COVERAGE`.
+     * via `param.wcsCoverage`.
      */
     async fetchParameters(serverUrl, coverageId) {
         const index = this._coverageIndex.get(serverUrl);

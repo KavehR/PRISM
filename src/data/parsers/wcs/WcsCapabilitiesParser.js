@@ -2,7 +2,7 @@
  * WcsCapabilitiesParser.js — OGC WCS GetCapabilities XML parser.
  *
  * Supports WCS 2.0.1 (default) and 1.1.2 (fallback). Emits a uniform shape
- * the RemoteDataPanel cascade + WCSCoverageRenderer can consume:
+ * the RemoteDataPanel cascade can consume:
  *
  *   { version, service, coverages, formats }
  *

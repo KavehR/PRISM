@@ -27,7 +27,8 @@ const OLD_TO_ID = {
     'SOS Stations': 'sos',
     'WFS Vector': 'vector-features',
     wfs: 'vector-features',
-    'WCS Coverage': 'wcs',
+    'WCS Coverage': '2d-field',
+    wcs: '2d-field',
     'S-102 Bathymetry': '2d-field',
     s102: '2d-field',
     'S-104 Water Level': '2d-field',
@@ -149,7 +150,6 @@ const APTITUDES = {
     '2d-field': [['surface:Surface'], PS, false, false, false],
     wms: [['overlay:Raster Overlay'], PS, false, false, false],
     sos: [['points:Station Points'], PS, false, false, true],
-    wcs: [['coverage:Gridded Coverage'], PS, false, false, false],
     'ts-water-column': [['nearest:Nearest', 'linear:Linear'], ['planar:Planar'], false, false, true],
     'kegg-network': [[], [], false, false, false],
     metagenome: [[], [], false, false, false],
@@ -237,7 +237,6 @@ const CONTROL_IDS = {
     '2d-field': [...EXAG, 'opacity', 'relief', 'color_ramp'],
     wms: [...EXAG, 'opacity'],
     sos: [...EXAG, 'opacity', 'sos_point_size'],
-    wcs: [...EXAG, 'opacity', 'wcs_elevation_exaggeration'],
     'ts-water-column': [...EXAG, 'ts_render_mode', 'ts_opacity', 'ts_height_exag'],
     'kegg-network': ['compound_opacity', 'pipe_opacity', 'grid_opacity', 'scale_x', 'scale_y', 'scale_z'],
     metagenome: [
@@ -298,7 +297,7 @@ test('control schemas come from the registrations', async ({ page }) => {
     expect(r.wmsElevation).toBe('10 m');
     expect(r.quantified).toBe(0);
     expect(r.wfsFeatures).toEqual([...EXAG, 'opacity', 'wfs_color', 'wfs_point_size']);
-    expect(r.opacity).toEqual([0.8, 0.95, 0.92]);
+    expect(r.opacity).toEqual([0.8, 1, 0.92]);
     expect(r.unknown).toEqual([]);
 });
 

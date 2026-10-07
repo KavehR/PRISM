@@ -3,8 +3,8 @@
  *
  * WCS is a gridded-coverage service — GetCoverage returns a binary raster
  * blob (GeoTIFF most commonly). The adapter parses GetCapabilities into a
- * flat coverage list and the panel's WCS import path creates a
- * DataSpec.WCS_COVERAGE Dataset without touching the numeric stream
+ * flat coverage list and the panel's WCS import path creates a 2-D field
+ * Dataset (reading its coverage) without touching the numeric stream
  * loaders. These tests exercise registry wiring, preset list, the
  * stubbed capabilities cascade, and the numeric-loader bypass. The actual
  * GetCoverage decode (GeoTIFFDecoder) is covered by its own unit spec.
@@ -149,7 +149,7 @@ test.describe('Remote Data Stream — WCS adapter', () => {
         await page.evaluate(() => APP.remoteDataPanel.hide());
     });
 
-    test('importing a WCS coverage registers a WCS_COVERAGE dataset', async ({ prismPage: page }) => {
+    test('importing a WCS coverage registers a 2-D field dataset', async ({ prismPage: page }) => {
         const outcome = await page.evaluate(
             async ({ capsXml }) => {
                 const panel = APP.remoteDataPanel;
@@ -171,10 +171,12 @@ test.describe('Remote Data Stream — WCS adapter', () => {
                 panel._paramSection.select.value = 'nurc__Arc_Sample';
                 panel._onParameterChanged();
 
-                const { DataSpec } = await import('./src/project/Dataset.js');
-                const preCount = [...APP.projectManager.datasets.values()].filter(
-                    (d) => d.dataSpec === DataSpec.WCS_COVERAGE
-                ).length;
+                // WCS coverages are 2-D fields reading their coverage
+                const coverages = () =>
+                    [...APP.projectManager.datasets.values()].filter(
+                        (d) => d.dataSpec === '2d-field' && d.wcsMetadata?.coverageId
+                    );
+                const preCount = coverages().length;
 
                 // Stub window.fetch so the GetCoverage call triggered by the
                 // DATASET_IMPORTED handler resolves without network; we
@@ -191,9 +193,7 @@ test.describe('Remote Data Stream — WCS adapter', () => {
                 // warning about the empty TIFF but won't affect test state.
                 window.fetch = origFetch;
 
-                const postDatasets = [...APP.projectManager.datasets.values()].filter(
-                    (d) => d.dataSpec === DataSpec.WCS_COVERAGE
-                );
+                const postDatasets = coverages();
                 const last = postDatasets[postDatasets.length - 1];
                 return {
                     preCount,
@@ -202,7 +202,7 @@ test.describe('Remote Data Stream — WCS adapter', () => {
                     coverageId: last?.wcsMetadata?.coverageId,
                     bounds: last?.dataMetadata?.bounds,
                     rendererExists: APP.layers.has(last?.id),
-                    yPosition: APP.layers.get(last?.id)?.renderer.yPosition,
+                    relief: last?.fieldMetadata.relief,
                 };
             },
             { capsXml: BASIC_CAPS_XML }
@@ -216,7 +216,7 @@ test.describe('Remote Data Stream — WCS adapter', () => {
         expect(outcome.bounds.lat[0]).toBeCloseTo(-90);
         expect(outcome.bounds.lat[1]).toBeCloseTo(90);
         expect(outcome.rendererExists).toBe(true);
-        expect(outcome.yPosition).toBe(0); // F09: sea level, like WMS
+        expect(outcome.relief).toBe('height'); // heights in metres from sea level (F09, K07)
 
         await page.evaluate(() => APP.remoteDataPanel.hide());
     });

@@ -11,11 +11,11 @@ const RELIEF_CHOICES = [
     { value: 'flat', label: 'Flat' },
 ];
 
-/** 2-D scalar field: lat × lon grids (one or several tiles), optional frames over time. */
+/** 2-D scalar field: lat × lon grids (one or several tiles), optional frames over time (IHO S-102/S-104, OGC WCS, imports). */
 typeRegistry.register({
     id: '2d-field',
     label: '2-D Field',
-    aliases: ['2D Overlay', 's102', 'S-102 Bathymetry', 's104', 'S-104 Water Level'],
+    aliases: ['2D Overlay', 's102', 'S-102 Bathymetry', 's104', 'S-104 Water Level', 'wcs', 'WCS Coverage'],
     renderModes: [{ value: 'surface', label: 'Surface' }],
     projections: PLANAR_SPHERICAL,
     supportsTimeline: isTimed,
@@ -129,7 +129,10 @@ function embedsGrids(ds, portable) {
     return ds.dataSource?.type !== 'remote' || portable;
 }
 
-/** Saved source: data location (or embedded grids), relief, ramp and what the layer drew from the data. */
+/**
+ * Saved source: data location (grid files, WCS coverage) or embedded grids,
+ * relief, ramp and what the layer drew from the data.
+ */
 function saveField(ds, embed, { portable } = {}) {
     if (embedsGrids(ds, portable)) {
         ds._localData.tiles.forEach((t, i) => {
@@ -137,8 +140,10 @@ function saveField(ds, embed, { portable } = {}) {
             embed(gridValues(i), new Uint8Array(t.data.buffer, t.data.byteOffset, t.data.byteLength));
         });
     }
+    const wm = ds.wcsMetadata;
     return {
         dataSource: { ...ds.dataSource },
+        ...(wm?.serverUrl && { wcsMetadata: pick(wm, ['serverUrl', 'coverageId', 'version', 'formats', 'bbox']) }),
         dataMetadata: pick(ds.dataMetadata, ['bounds', 'description', 'group', 'unit', 'icon', 'remoteQuery']),
         fieldMetadata: pick(ds.fieldMetadata, ['relief', 'gradientStops', 'valueRange', 'timeRange', 'tiles']),
     };

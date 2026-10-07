@@ -3,14 +3,15 @@
  * lon (one or several tiles, each possibly a series of frames over time),
  * drawn as coloured relief surfaces (FieldSurface). The grids are the
  * dataset's own (`_localData.tiles`: a local import or a project file's
- * copy) or the grid files it points to (dataSource.files: PRISM .json +
- * .bin pairs). Relief follows fieldMetadata.relief: 'height' (values are
+ * copy), an OGC WCS coverage (wcsMetadata) or the grid files it points to
+ * (dataSource.files: PRISM .json + .bin pairs). Relief follows fieldMetadata.relief: 'height' (values are
  * metres up), 'depth' (metres down) or 'flat', through the shared vertical
  * rule: metres × WORLD_Y_PER_METER × surface (above 0) or depth (below 0)
  * exaggeration. On the timeline each area shows the tile whose period holds
  * the time, at that time's frame.
  */
 import * as THREE from 'three';
+import { decodeCoverage } from '../data/decoders/GeoTIFFDecoder.js';
 import { FieldSurface, loadFieldShaders } from '../rendering/renderers/FieldSurface.js';
 import { GLOBE_Y_PER_METER, WORLD_Y_PER_METER } from '../utils/CoordinateTransforms.js';
 import { dataUrl } from '../utils/appUrls.js';
@@ -137,6 +138,8 @@ class FieldLayer {
     async _readGrids() {
         const local = this.dataset._localData;
         if (local?.tiles?.length) return local.tiles.map((t, i) => gridOf(t.meta, t.data, t.name ?? `Grid ${i + 1}`));
+        const wm = this.dataset.wcsMetadata;
+        if (wm?.serverUrl && wm.coverageId) return [await readCoverage(this.dataset, this._abort.signal)];
         const files = gridFiles(this.dataset.dataSource || {});
         if (!files.length) return null;
         return Promise.all(files.map((path) => readGridFile(path, this._abort.signal)));
@@ -368,6 +371,64 @@ function rampColour(stops, t) {
     const a = rgb(lo.color);
     const b = rgb(hi.color);
     return a.map((x, k) => Math.round(x + (b[k] - x) * f));
+}
+
+/**
+ * GetCoverage URL. WCS 2.x subsets with `SUBSET=axis(min,max)` (Long/Lat);
+ * CRS84 output keeps lon-first order, matching our bbox convention.
+ */
+function getCoverageUrl(wm, bbox) {
+    const u = new URL(wm.serverUrl);
+    const params = u.searchParams;
+    const v = wm.version || '2.0.1';
+    params.set('SERVICE', 'WCS');
+    params.set('VERSION', v);
+    params.set('REQUEST', 'GetCoverage');
+    if (v.startsWith('2')) {
+        params.set('COVERAGEID', wm.coverageId);
+        params.set('SUBSET', `Long(${bbox.west},${bbox.east})`);
+        params.append('SUBSET', `Lat(${bbox.south},${bbox.north})`);
+        params.set('FORMAT', 'image/tiff');
+        params.set('OUTPUTCRS', 'http://www.opengis.net/def/crs/OGC/1.3/CRS84');
+    } else {
+        params.set('IDENTIFIER', wm.coverageId);
+        params.set(
+            'BOUNDINGBOX',
+            `${bbox.west},${bbox.south},${bbox.east},${bbox.north},urn:ogc:def:crs:OGC:1.3:CRS84`
+        );
+        params.set('FORMAT', 'image/tiff');
+        params.set('GRIDBASECRS', 'urn:ogc:def:crs:OGC:1.3:CRS84');
+    }
+    return u.toString();
+}
+
+/** A WCS coverage (GetCoverage as GeoTIFF) as a grid; the decoded extent goes back to wcsMetadata. */
+async function readCoverage(dataset, signal) {
+    const wm = dataset.wcsMetadata;
+    const bbox = wm.bbox || datasetBBox(dataset);
+    const res = await fetch(getCoverageUrl(wm, bbox), {
+        headers: { Accept: 'image/tiff, application/octet-stream, */*' },
+        signal,
+    });
+    if (!res.ok) {
+        const body = await res.text().catch(() => '');
+        throw new Error(`GetCoverage HTTP ${res.status}: ${body.slice(0, 200)}`);
+    }
+    const decoded = await decodeCoverage(await res.arrayBuffer(), { fallbackBbox: bbox });
+    const { nLon, nLat } = decoded;
+    // Grids run south → north; a GeoTIFF's rows usually start at the north edge
+    const data = decoded.northUp ? flipRows(decoded.data, nLon, nLat) : decoded.data;
+    wm.bbox = { ...decoded.bbox };
+    wm.nodataValue = decoded.nodataValue;
+    wm.decodedAt = Date.now();
+    const meta = { grid: { nLon, nLat }, bounds: decoded.bbox, noDataValue: decoded.nodataValue };
+    return gridOf(meta, data, wm.coverageId);
+}
+
+function flipRows(data, nLon, nLat) {
+    const out = new Float32Array(data.length);
+    for (let y = 0; y < nLat; y++) out.set(data.subarray((nLat - 1 - y) * nLon, (nLat - y) * nLon), y * nLon);
+    return out;
 }
 
 /** Grid files a dataset points to: PRISM .json + .bin pairs (older files: S-102 jsonUrl, S-104 basePath + names). */

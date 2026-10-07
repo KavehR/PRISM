@@ -10,7 +10,7 @@ import { APP_BASE } from '../helpers/app-base.mjs';
 import { BOX, OGC_DATASETS, routeOgc } from '../helpers/ogc-fixtures.mjs';
 import { TRACK_DATASETS, routeTracks } from '../helpers/track-fixtures.mjs';
 import { VECTOR_DATASETS } from '../helpers/vector-fixtures.mjs';
-import { FIELD_DATASETS, routeFields } from '../helpers/field-fixtures.mjs';
+import { LOCAL_FIELD } from '../helpers/field-fixtures.mjs';
 
 const HARNESS_URL = `${APP_BASE}/tests/unit/__layer-contract-harness.html`;
 const IMPORTS = {
@@ -21,13 +21,14 @@ const IMPORTS = {
 };
 
 /** Types that create layers → two sample datasets (a, b) and a view box holding both. */
-// WFS feature types are vector features: a from the fake WFS server, b a local import.
-const { wfs, ...OGC_LAYERS } = OGC_DATASETS;
+// WFS feature types are vector features, WCS coverages 2-D fields: a from
+// the fake OGC server, b a local import.
+const { wfs, wcs, ...OGC_LAYERS } = OGC_DATASETS;
 const FIXTURES = {
     ...OGC_LAYERS,
     ...TRACK_DATASETS,
     'vector-features': { a: wfs.a, b: VECTOR_DATASETS['vector-features'].b },
-    ...FIELD_DATASETS,
+    '2d-field': { a: wcs.a, b: LOCAL_FIELD },
 };
 
 test.beforeEach(async ({ page }) => {
@@ -244,7 +245,6 @@ for (const [typeId, fx] of Object.entries(FIXTURES)) {
     test(`${typeId} layers conform`, async ({ page }) => {
         await routeOgc(page);
         await routeTracks(page);
-        await routeFields(page);
         const r = await page.evaluate(
             async ({ fx, box }) => {
                 const { Dataset } = await import('../../src/project/Dataset.js');

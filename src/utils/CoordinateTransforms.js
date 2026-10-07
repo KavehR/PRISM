@@ -159,7 +159,6 @@ export const GLOBE_R = Object.freeze({
     field: 1.005, // 2-D field surfaces, flush with the DEM globe
     wms: 1.006,
     wfs: 1.007,
-    wcs: 1.008,
     sos: 1.009,
     coast: 1.01,
     geotectonic: 1.012,

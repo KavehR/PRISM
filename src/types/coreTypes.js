@@ -12,7 +12,6 @@ import './vector-features.js';
 import './2d-field.js';
 import './wms.js';
 import './sos.js';
-import './wcs.js';
 
 /** NetCDF (.nc, .grd): listed but not importable yet. */
 typeRegistry.registerImporter({

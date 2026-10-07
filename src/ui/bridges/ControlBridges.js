@@ -374,27 +374,6 @@ export function createWmsBridge(app, datasetId) {
 }
 
 /**
- * Create a bridge for WCS_COVERAGE datasets. Routes opacity + elevation
- * exaggeration to the dataset's layer (`app.layers`).
- */
-export function createWcsBridge(app, datasetId) {
-    return {
-        applyValue(controlId, value) {
-            const layer = app.layers?.get(datasetId);
-            if (!layer) return;
-            switch (controlId) {
-                case 'opacity':
-                    layer.setOpacity(value);
-                    break;
-                case 'wcs_elevation_exaggeration':
-                    layer.renderer.setElevationExaggeration(value);
-                    break;
-            }
-        },
-    };
-}
-
-/**
  * Create a bridge for 2-D field datasets. Routes opacity, relief and the
  * gradient editor to the dataset's layer (`app.layers`).
  */

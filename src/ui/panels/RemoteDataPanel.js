@@ -882,8 +882,8 @@ export class RemoteDataPanel {
 
         // WCS branch: the "parameter" wraps a coverage. Value range is
         // unknown until GetCoverage + GeoTIFFDecoder complete, so seed a
-        // dummy sub-range and unblock Import — the post-decode pipeline
-        // fills in the real range on the dataset's wcsMetadata.
+        // dummy sub-range and unblock Import — the dataset's layer finds the
+        // real range when it decodes the coverage.
         if (this._isWcsAdapter()) {
             this._selectedParameter = this._parameters.find((p) => p.id === id) || null;
             this._valueSubRange = { min: 0, max: 1 };
@@ -5659,10 +5659,11 @@ export class RemoteDataPanel {
     }
 
     /**
-     * Import a WCS coverage as a Dataset. The GetCoverage fetch + GeoTIFF
-     * decode happen in the dataset's layer (src/layers/WcsLayer.js), created
-     * by prism-app.html's DATASET_IMPORTED handler; this method only
-     * constructs the Dataset shell + emits the event.
+     * Import a WCS coverage as a 2-D field Dataset. The GetCoverage fetch +
+     * GeoTIFF decode happen in the dataset's layer (src/layers/FieldLayer.js),
+     * created by prism-app.html's DATASET_IMPORTED handler; this method only
+     * constructs the Dataset shell + emits the event. Relief starts as
+     * heights in metres (elevation coverages).
      * Sibling of `_importWmsDataset` / `_importWfsDataset` — bypasses the
      * numeric stream path.
      * @private
@@ -5678,7 +5679,7 @@ export class RemoteDataPanel {
 
         const dataset = new Dataset({
             name: cov.title || param.id,
-            dataSpec: DataSpec.WCS_COVERAGE,
+            dataSpec: DataSpec.OVERLAY_2D,
             dataSource: {
                 type: 'wcs',
                 path: param.wcsServerUrl || this._selectedServer || '',
@@ -5703,11 +5704,8 @@ export class RemoteDataPanel {
                 version: param.wcsVersion || '2.0.1',
                 formats: param.wcsFormats || [],
                 bbox: { ...bbox },
-                nodataValue: null,
-                valueRange: null,
-                decodedAt: 0,
-                elevationExaggeration: 1.0,
             },
+            fieldMetadata: { relief: 'height' },
             visualization: {
                 visible: true,
                 projection: (typeof window !== 'undefined' && window.APP?.currentProjection) || 'planar',
