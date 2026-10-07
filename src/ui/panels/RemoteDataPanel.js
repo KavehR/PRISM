@@ -23,6 +23,7 @@ import { CMEMSAdapter } from '../../data/adapters/CMEMSAdapter.js';
 import { RESTAdapter } from '../../data/adapters/RESTAdapter.js';
 import { ERDDAPStreamLoader, runWithConcurrency } from '../../data/loaders/ERDDAPStreamLoader.js';
 import { OPeNDAPStreamLoader } from '../../data/loaders/OPeNDAPStreamLoader.js';
+import { fetchRemoteGrid } from '../../data/loaders/RemoteGridLoader.js';
 import { Dataset, DataSpec } from '../../project/Dataset.js';
 import { PrismDialog } from '../components/PrismDialog.js';
 import { CredentialDialog } from '../components/CredentialDialog.js';
@@ -84,11 +85,21 @@ const CURRENTS_V_NAMES = ['water_v', 'v', 'northward_sea_water_velocity', 'vo'];
  * this helper.
  */
 function _createStreamLoader(adapter, options) {
+    return _streamLoaderKind(adapter) === 'opendap'
+        ? new OPeNDAPStreamLoader(options)
+        : new ERDDAPStreamLoader(options);
+}
+
+/** 'opendap' for DAP2 adapters (OPeNDAP, THREDDS), else 'erddap'. */
+function _streamLoaderKind(adapter) {
     const ids = adapter?.protocols;
-    if (Array.isArray(ids) && (ids.includes('opendap') || ids.includes('dap') || ids.includes('dap2'))) {
-        return new OPeNDAPStreamLoader(options);
-    }
-    return new ERDDAPStreamLoader(options);
+    const dap = Array.isArray(ids) && (ids.includes('opendap') || ids.includes('dap') || ids.includes('dap2'));
+    return dap ? 'opendap' : 'erddap';
+}
+
+/** Units of heights in metres (a 2-D field of them gets relief). */
+function _isMetres(unit) {
+    return /^(m|meters?|metres?)$/i.test(String(unit || '').trim());
 }
 
 /**
@@ -3049,6 +3060,157 @@ export class RemoteDataPanel {
      * full-column currents are deferred to later phases.
      * @private
      */
+    /**
+     * Stream a 2-D grid (lat × lon, one frame per time step of the range)
+     * into a new 2-D field dataset. The dataset holds the grid and the
+     * request that read it (a project saves the request; portable: the grid).
+     * @private
+     */
+    async _streamSurfaceDataset() {
+        const fetched = await this._fetchSurfaceGrid();
+        if (!fetched) return; // status already set
+        const { request, tile } = fetched;
+        const param = this._selectedParameter;
+        const unit = param.units || '';
+        const { west, east, south, north } = tile.meta.bounds;
+        const times = tile.meta.time?.times;
+        const info = this._adapter.getLastDatasetInfo ? this._adapter.getLastDatasetInfo() : null;
+        const dataset = new Dataset({
+            name: this._selectedDataset.title || this._selectedDataset.id,
+            dataSpec: DataSpec.OVERLAY_2D,
+            dataSource: { type: 'remote', format: 'grid', request },
+            dataMetadata: {
+                description: info?.globalAttributes?.title || '',
+                unit,
+                group: 'Remote Streams',
+                bounds: { lon: [west, east], lat: [south, north] },
+                remoteQuery: this._buildRemoteQuery(),
+            },
+            fieldMetadata: {
+                // Heights in metres follow the shared vertical rule; other values lie flat
+                relief: _isMetres(unit) ? 'height' : 'flat',
+                timeRange: times ? { min: times[0], max: times[times.length - 1] } : null,
+            },
+            visualization: {
+                visible: true,
+                projection: (typeof window !== 'undefined' && window.APP?.currentProjection) || 'planar',
+                opacity: 1,
+            },
+            localData: { tiles: [tile] },
+        });
+        eventBus.emit(RemoteDataEvents.DATASET_IMPORTED, { dataset, schema: null });
+        if (this.onImport) this.onImport(dataset, null);
+        this._setStatus(`Surface stream complete: ${dataset.name}`, 'success');
+    }
+
+    /**
+     * Read the selected 2-D variable over the extents, a frame per time step
+     * of the range, through the request a dataset can keep (RemoteGridLoader).
+     * Reports its own status; null when it failed or was cancelled.
+     * @returns {Promise<{request: Object, tile: {meta: Object, data: Float32Array}}|null>}
+     * @private
+     */
+    async _fetchSurfaceGrid() {
+        if (this._streaming) return null;
+        const gapCheck = this._validateTimeRangeForStream();
+        if (!gapCheck.ok) {
+            PrismDialog.showWarning('Time Range in Gap', gapCheck.reason);
+            this._setStatus('Stream aborted — time range in gap', 'error');
+            return null;
+        }
+        this._streaming = true;
+        this._showStreamingUI(true);
+        const controller = new AbortController();
+        this._streamLoader = { abort: () => controller.abort() };
+        try {
+            const serverUrl = this._selectedServer;
+            const datasetId = this._selectedDataset.id;
+            const variable = this._selectedParameter.id;
+            const ev = this._extentValues || {};
+            const lat = ev.lat || this._extents.lat;
+            const lon = ev.lon || this._extents.lon;
+            const axes = this._canonicalInfo?.axes || {};
+            const timeAxis = this._loaderOptions().timeAxis;
+            const frames = this._extents.time
+                ? await this._resolveTimeFrameList(
+                      _createStreamLoader(this._adapter, this._loaderOptions()),
+                      serverUrl,
+                      datasetId
+                  )
+                : [{ iso: null }];
+            const loader = _streamLoaderKind(this._adapter);
+            const request = {
+                loader,
+                serverUrl,
+                datasetId,
+                variable,
+                times: frames.map((f) => f.iso),
+                lat: { min: lat.min, max: lat.max },
+                lon: { min: lon.min, max: lon.max },
+                strides: { lat: this._strides.lat, lon: this._strides.lon },
+                latAscending: axes.lat ? axes.lat.ascending : true,
+                lonAscending: axes.lon ? axes.lon.ascending : true,
+                ...(timeAxis && { timeAxis }),
+                // DAP2 serves packed values; ERDDAP unpacks them server-side
+                ...(loader === 'opendap' && { cf: this._cfUnpack(variable) }),
+            };
+            this._setStatus(`Streaming ${frames.length} surface frame(s)...`, 'info');
+            const tile = await fetchRemoteGrid(request, {
+                signal: controller.signal,
+                onFrame: (done, total) => {
+                    this._progressBar.style.width = `${Math.round((done / total) * 100)}%`;
+                    this._setStatus(`Streaming ${done}/${total} surface frame(s)...`, 'info');
+                },
+            });
+            return { request, tile };
+        } catch (err) {
+            if (err.name === 'AbortError') {
+                this._setStatus('Stream cancelled', 'info');
+            } else if (err.budgetBytes && err.estimatedBytes) {
+                this._setStatus('Stream aborted — extent too large', 'error');
+                PrismDialog.showWarning('Surface Subset Too Large', err.message);
+            } else {
+                log.error('Surface stream failed:', err);
+                this._setStatus(`Stream failed: ${err.message}`, 'error');
+                PrismDialog.showError(
+                    'Stream Error',
+                    err.message || 'Stream failed with an unknown error.',
+                    this._formatErrorDetails(err)
+                );
+            }
+            return null;
+        } finally {
+            this._streaming = false;
+            this._streamLoader = null;
+            this._showStreamingUI(false);
+        }
+    }
+
+    /**
+     * Subset-apply path for a streamed 2-D field: the narrower query's grid
+     * replaces the dataset's own (same id); its layer is made again.
+     * @returns {Promise<boolean>} false when the fetch failed (status set)
+     * @private
+     */
+    async _applyFieldSubsetInPlace(dataset, newQ) {
+        const fetched = await this._fetchSurfaceGrid();
+        if (!fetched) return false;
+        const { request, tile } = fetched;
+        const { west, east, south, north } = tile.meta.bounds;
+        const times = tile.meta.time?.times;
+        dataset._localData = { tiles: [tile] };
+        dataset.dataSource = { ...dataset.dataSource, request };
+        dataset.dataMetadata.remoteQuery = newQ;
+        dataset.dataMetadata.bounds = { ...dataset.dataMetadata.bounds, lon: [west, east], lat: [south, north] };
+        Object.assign(dataset.fieldMetadata, {
+            timeRange: times ? { min: times[0], max: times[times.length - 1] } : null,
+            valueRange: null,
+            tiles: null,
+        });
+        eventBus.emit(RemoteDataEvents.DATASET_IMPORTED, { dataset, schema: null });
+        return true;
+    }
+
     async _streamCurrentsDataset() {
         const result = await this._fetchCurrentsFramesForStream();
         if (!result) return; // fetch aborted/failed — status already set
@@ -3275,9 +3437,13 @@ export class RemoteDataPanel {
      * @private
      */
     _currentsCFUnpack() {
+        return this._cfUnpack(this._currentsPair?.u?.id);
+    }
+
+    /** CF scale_factor / add_offset / _FillValue of a variable (identity when absent). @private */
+    _cfUnpack(name) {
         const dasVars = this._canonicalInfo?.variables;
-        const uName = this._currentsPair?.u?.id;
-        const attrs = (uName && dasVars?.[uName]) || {};
+        const attrs = (name && dasVars?.[name]) || {};
         const scale = Number.isFinite(attrs.scale_factor) ? attrs.scale_factor : 1;
         const offset = Number.isFinite(attrs.add_offset) ? attrs.add_offset : 0;
         const fill = Number.isFinite(attrs._FillValue)
@@ -4774,6 +4940,15 @@ export class RemoteDataPanel {
         const diff = this._diffRemoteQuery(newQ, origQ);
         const isCurrents = dataset.dataSpec === DataSpec.S111_CURRENT;
 
+        if (diff.isSubset && dataset.dataSpec === DataSpec.OVERLAY_2D) {
+            // A 2-D field holds its grids: fetch the narrower query into the same dataset
+            if (await this._applyFieldSubsetInPlace(dataset, newQ)) {
+                this._setStatus(`Applied subset to ${dataset.name}`, 'success');
+                this._exitReaccessMode();
+                this.hide();
+            }
+            return;
+        }
         if (diff.isSubset) {
             if (isCurrents) {
                 // Currents can't narrow Float32Array frames in place (arrays
@@ -4831,6 +5006,8 @@ export class RemoteDataPanel {
             const streamKind = this._isStreamable();
             if (streamKind === 'currents') {
                 await this._streamCurrentsDataset();
+            } else if (streamKind === 'surface') {
+                await this._streamSurfaceDataset();
             } else {
                 await this._streamVolumeDataset();
             }
@@ -5237,7 +5414,11 @@ export class RemoteDataPanel {
             void this._streamCurrentsDataset();
             return;
         }
-        // Future: streamKind === 'surface' would call _streamSurfaceDataset()
+        // 2-D grid (lat × lon, frames over time) → 2-D field
+        if (streamKind === 'surface') {
+            void this._streamSurfaceDataset();
+            return;
+        }
 
         const info = this._adapter.getLastDatasetInfo ? this._adapter.getLastDatasetInfo() : null;
         if (!info) {

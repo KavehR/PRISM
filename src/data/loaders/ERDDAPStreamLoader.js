@@ -352,7 +352,8 @@ export class ERDDAPStreamLoader {
         lonAscending = true,
     }) {
         const base = serverUrl.replace(/\/$/, '');
-        const t = `[(${timeISO}):1:(${timeISO})]`;
+        // A grid without a time axis (e.g. bathymetry) has no time bracket
+        const t = timeISO ? `[(${timeISO}):1:(${timeISO})]` : '';
         const [latStart, latEnd] = latAscending ? [latMin, latMax] : [latMax, latMin];
         const [lonStart, lonEnd] = lonAscending ? [lonMin, lonMax] : [lonMax, lonMin];
         const lat = `[(${latStart}):${latStride}:(${latEnd})]`;
@@ -949,6 +950,7 @@ export class ERDDAPStreamLoader {
 
     /**
      * Fetch a single 2D surface (no depth dimension). One request total.
+     * Missing cells are NaN.
      * @returns {Promise<{values: Float32Array, nLat: number, nLon: number, lats: number[], lons: number[]}>}
      */
     async fetchSurface(args) {
@@ -957,7 +959,7 @@ export class ERDDAPStreamLoader {
         log.info('Fetching 2D surface:', url);
         const res = await this._fetchWithRetry(url, ctrl.signal);
         const json = await res.json();
-        return this._parseSlice(json, args.variable);
+        return this._parseSlice(json, args.variable, NaN);
     }
 
     // ───────────────────────────────────────────────────────────────────
@@ -1203,7 +1205,7 @@ export class ERDDAPStreamLoader {
      *
      * @private
      */
-    _parseSlice(json, variable) {
+    _parseSlice(json, variable, missing = 0) {
         const table = json?.table;
         if (!table || !Array.isArray(table.rows) || !Array.isArray(table.columnNames)) {
             throw new Error('Invalid griddap JSON: missing table.rows or table.columnNames');
@@ -1236,11 +1238,12 @@ export class ERDDAPStreamLoader {
         for (const row of table.rows) {
             const lat = Number(row[idxLat]);
             const lon = Number(row[idxLon]);
-            const v = Number(row[idxVar]);
+            // ERDDAP writes NaN cells as null (Number(null) would be 0)
+            const v = row[idxVar] === null ? NaN : Number(row[idxVar]);
             const i = latSet.get(lat);
             const j = lonSet.get(lon);
-            // NaN/fill values become 0 — the DVR shader treats 0 as transparent
-            values[i * nLon + j] = Number.isFinite(v) ? v : 0;
+            // NaN/fill values become `missing` — 0 for the DVR shader, which treats 0 as transparent
+            values[i * nLon + j] = Number.isFinite(v) ? v : missing;
         }
 
         return { values, lats, lons, nLat, nLon };

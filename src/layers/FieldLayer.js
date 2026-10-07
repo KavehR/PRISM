@@ -3,7 +3,8 @@
  * lon (one or several tiles, each possibly a series of frames over time),
  * drawn as coloured relief surfaces (FieldSurface). The grids are the
  * dataset's own (`_localData.tiles`: a local import or a project file's
- * copy), an OGC WCS coverage (wcsMetadata) or the grid files it points to
+ * copy), an OGC WCS coverage (wcsMetadata), a gridded service request
+ * (dataSource.request, see RemoteGridLoader) or the grid files it points to
  * (dataSource.files: PRISM .json + .bin pairs). Relief follows fieldMetadata.relief: 'height' (values are
  * metres up), 'depth' (metres down) or 'flat', through the shared vertical
  * rule: metres × WORLD_Y_PER_METER × surface (above 0) or depth (below 0)
@@ -12,7 +13,7 @@
  */
 import * as THREE from 'three';
 import { decodeCoverage } from '../data/decoders/GeoTIFFDecoder.js';
-import { FieldSurface, loadFieldShaders } from '../rendering/renderers/FieldSurface.js';
+import { FieldSurface, loadFieldShaders, noDataFloor } from '../rendering/renderers/FieldSurface.js';
 import { GLOBE_Y_PER_METER, WORLD_Y_PER_METER } from '../utils/CoordinateTransforms.js';
 import { dataUrl } from '../utils/appUrls.js';
 import { createLogger } from '../utils/Logger.js';
@@ -140,7 +141,15 @@ class FieldLayer {
         if (local?.tiles?.length) return local.tiles.map((t, i) => gridOf(t.meta, t.data, t.name ?? `Grid ${i + 1}`));
         const wm = this.dataset.wcsMetadata;
         if (wm?.serverUrl && wm.coverageId) return [await readCoverage(this.dataset, this._abort.signal)];
-        const files = gridFiles(this.dataset.dataSource || {});
+        const src = this.dataset.dataSource || {};
+        if (src.type === 'remote' && src.request) {
+            const { fetchRemoteGrid } = await import('../data/loaders/RemoteGridLoader.js');
+            const tile = await fetchRemoteGrid(src.request, { signal: this._abort.signal });
+            // Kept for a portable save
+            this.dataset._localData = { tiles: [tile] };
+            return [gridOf(tile.meta, tile.data, src.request.variable)];
+        }
+        const files = gridFiles(src);
         if (!files.length) return null;
         return Promise.all(files.map((path) => readGridFile(path, this._abort.signal)));
     }
@@ -163,10 +172,7 @@ class FieldLayer {
             if (!pick) for (const x of timed) if (!pick || x.startMs < pick.startMs) pick = x;
             for (const x of tiles) {
                 x.onNow = !Number.isFinite(x.startMs) || x === pick;
-                if (x !== pick) continue;
-                const dt = x.steps > 1 ? (x.endMs - x.startMs) / (x.steps - 1) : 0;
-                const step = dt > 0 ? Math.floor((t - x.startMs) / dt + 1e-6) : 0;
-                this._setStep(x, Math.min(x.steps - 1, Math.max(0, step)));
+                if (x === pick) this._setStep(x, stepAt(x, t));
             }
             for (const x of tiles) if (x.step < 0) this._setStep(x, 0);
         }
@@ -258,7 +264,7 @@ class FieldLayer {
             const col = Math.min(t.nLon - 1, Math.max(0, Math.floor(u * t.nLon)));
             const row = Math.min(t.nLat - 1, Math.max(0, Math.floor(v * t.nLat)));
             const raw = t.surface.frame[row * t.nLon + col];
-            if (!(raw > t.noData + 1)) continue;
+            if (!(raw >= noDataFloor(t.noData))) continue;
             const relief = this.dataset.fieldMetadata.relief;
             const metres = relief === 'height' || relief === 'depth';
             best = {
@@ -472,9 +478,23 @@ function gridOf(meta, data, name) {
         data,
         frameSize,
         steps,
-        startMs: parseTime(meta.time?.first),
-        endMs: parseTime(meta.time?.last),
+        // Frame times: listed, or evenly spaced from first to last
+        times: Array.isArray(meta.time?.times) ? meta.time.times : null,
+        startMs: Array.isArray(meta.time?.times) ? meta.time.times[0] : parseTime(meta.time?.first),
+        endMs: Array.isArray(meta.time?.times) ? meta.time.times[steps - 1] : parseTime(meta.time?.last),
     };
+}
+
+/** Frame of a timed grid at time t: the last frame that started by t. */
+function stepAt(tile, t) {
+    if (tile.times) {
+        let step = 0;
+        while (step + 1 < tile.steps && tile.times[step + 1] <= t) step++;
+        return step;
+    }
+    const dt = tile.steps > 1 ? (tile.endMs - tile.startMs) / (tile.steps - 1) : 0;
+    const step = dt > 0 ? Math.floor((t - tile.startMs) / dt + 1e-6) : 0;
+    return Math.min(tile.steps - 1, Math.max(0, step));
 }
 
 /** Epoch ms of an ISO 8601 time, basic (20251201T000000Z) or extended form. */
@@ -491,7 +511,7 @@ function valueRange(grids) {
     let max = -Infinity;
     for (const g of grids) {
         const d = g.data;
-        const floor = g.noData + 1;
+        const floor = noDataFloor(g.noData);
         for (let i = 0; i < d.length; i++) {
             const v = d[i];
             if (v !== v) d[i] = g.noData;

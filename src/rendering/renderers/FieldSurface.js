@@ -15,6 +15,14 @@ const SHADER_VERSION = 2; // browsers cache fetched files: bump with every shade
 
 let shaderSources = null;
 
+/**
+ * Values below this are no-data: the grid's no-data value plus a margin that
+ * still separates it in float32 when it is huge (e.g. -3.4e38).
+ */
+export function noDataFloor(noData) {
+    return noData + 1 + Math.abs(noData) * 1e-6;
+}
+
 /** @returns {Promise<{vert: string, sphereVert: string, frag: string}>} The surface shaders, fetched once per page */
 export function loadFieldShaders() {
     if (!shaderSources) {
@@ -54,7 +62,7 @@ export class FieldSurface {
             elevMin: { value: 0 },
             elevMax: { value: 1 },
             valueSign: { value: 1 },
-            noDataValue: { value: grid.noData },
+            noDataValue: { value: noDataFloor(grid.noData) - 1 }, // the shaders test v < noDataValue + 1
             texSize: { value: new THREE.Vector2(nLon, nLat) },
             alphaMultiplier: { value: 1 },
         };

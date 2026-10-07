@@ -171,7 +171,8 @@ export class OPeNDAPStreamLoader {
                       latIdxStart, latIdxEnd, latStride,
                       lonIdxStart, lonIdxEnd, lonStride }) {
         const base = String(datasetId).replace(/\/$/, '');
-        const t = `[${timeIdx}:1:${timeIdx}]`;
+        // A grid without a time axis has no time bracket
+        const t = timeIdx == null ? '' : `[${timeIdx}:1:${timeIdx}]`;
         const lat = `[${latIdxStart}:${latStride}:${latIdxEnd}]`;
         const lon = `[${lonIdxStart}:${lonStride}:${lonIdxEnd}]`;
         return `${base}.ascii?${encodeURIComponent(variable)}${t}${lat}${lon}`;
@@ -311,7 +312,7 @@ export class OPeNDAPStreamLoader {
      */
     async fetchSurface({ serverUrl, datasetId, variable, timeISO,
                         latMin, latMax, lonMin, lonMax, latStride, lonStride }) {
-        const timeIdx = await this._resolveTimeIndex(datasetId, timeISO);
+        const timeIdx = timeISO == null ? null : await this._resolveTimeIndex(datasetId, timeISO);
         const latCoord = await this.fetchCoordinate(serverUrl, datasetId, 'lat');
         const lonCoord = await this.fetchCoordinate(serverUrl, datasetId, 'lon');
         const latRange = _indexRangeForPhysical(latCoord, latMin, latMax);
