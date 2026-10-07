@@ -11,7 +11,7 @@
 
 import { createLogger } from '../../utils/Logger.js';
 import { eventBus } from '../../utils/EventBus.js';
-import { DataSpec, DatasetEvents } from '../../project/Dataset.js';
+import { DataSpec } from '../../project/Dataset.js';
 import { typeRegistry } from '../../types/TypeRegistry.js';
 import { projectManager, ProjectEvents } from '../../project/ProjectManager.js';
 import { PrismDialog } from '../components/PrismDialog.js';
@@ -66,8 +66,6 @@ export class RawDataPanel {
         this._sortDir = 0;              // 0=none, 1=asc, -1=desc
         this._checkedCols = new Set();  // column keys selected for export
         this._selectedRows = new Set(); // row indices selected for export
-        this._lastRefreshedId = null;   // guards DATA_LOADED from disrupting table
-        this._lastDataRef = null;       // texture data reference for drift detection
 
         // Virtual scroll state
         this._startIdx = 0;
@@ -221,30 +219,10 @@ export class RawDataPanel {
 
     _bindEvents() {
         eventBus.on(ProjectEvents.ACTIVE_DATASET_CHANGED, () => {
-            this._lastRefreshedId = null; // new selection — allow full refresh
-            this._lastDataRef = null;
             if (this.visible) this._refresh();
         });
         eventBus.on(ProjectEvents.ACTIVE_GROUP_CHANGED, () => {
-            this._lastRefreshedId = null;
-            this._lastDataRef = null;
             if (this.visible) this._refresh();
-        });
-        // Deferred refresh: data may arrive after selection (async loads,
-        // texture swap by DatasetEventRouter). Skips only when the same
-        // dataset has rows AND the underlying data source is unchanged —
-        // avoids disrupting sort/selection on true no-op duplicates while
-        // allowing refresh when setVolumeData replaces the texture.
-        eventBus.on(DatasetEvents.DATA_LOADED, ({ datasetId }) => {
-            if (!this.visible) return;
-            const pm = this.APP.projectManager;
-            if (datasetId !== _targetDatasetId(pm)) return;
-            if (this._lastRefreshedId === datasetId && this._rows.length > 0) {
-                const ds = pm.getDataset(datasetId);
-                const texData = ds?.getPlanarVolumeTexture?.()?.image?.data;
-                if (texData && texData === this._lastDataRef) return;
-            }
-            this._refresh();
         });
     }
 
@@ -260,17 +238,11 @@ export class RawDataPanel {
             this._columns = [];
             this._rows = [];
             this._threshold = null;
-            this._lastRefreshedId = null;
-            this._lastDataRef = null;
             this._renderEmpty(
                 groupOfMany ? 'Select one layer of this group to see its values' : 'No data available for this dataset'
             );
             return;
         }
-        this._lastRefreshedId = _targetDatasetId(pm);
-        // Capture texture data reference for drift detection on next DATA_LOADED
-        const ds = this._lastRefreshedId ? pm?.getDataset(this._lastRefreshedId) : null;
-        this._lastDataRef = ds?.getPlanarVolumeTexture?.()?.image?.data ?? null;
 
         this._columns = result.columns;
         this._rows = result.rows;
@@ -292,6 +264,8 @@ export class RawDataPanel {
         this._checkedCols = new Set(this._columns.map(c => c.key));
 
         // Update title
+        const targetId = _targetDatasetId(pm);
+        const ds = targetId ? pm?.getDataset(targetId) : null;
         this._titleEl.textContent = ds ? `Raw Data \u2014 ${ds.name}` : 'Raw Data';
 
         this._rowCountEl.textContent = `${this._rows.length.toLocaleString()} rows`;
@@ -557,15 +531,19 @@ export class RawDataPanel {
         const ds = targetId ? pm.getDataset(targetId) : null;
         if (!ds || ds.dataSpec !== DataSpec.VOLUMETRIC_3D) return;
 
-        const volR = this.APP.volumeRenderer;
-        const volTex = (volR?._activeDatasetId === ds.id)
-            ? volR.volumeTexture
-            : ds.getPlanarVolumeTexture?.();
+        // The volume's own texture (a world grid: the cells in view), as extracted
+        const layer = this.APP.layers?.get(ds.id);
+        const volTex = layer?.planarTex;
         if (!volTex?.image?.data) return;
         const data = volTex.image.data;
         const W = volTex.image.width, H = volTex.image.height, D = volTex.image.depth;
         const meta = ds.dataMetadata || {};
-        const bounds = meta.bounds || { lon: [-180, 180], lat: [-90, 90], depth: [0, 2815] };
+        const box = layer.textureBox;
+        const bounds = {
+            ...(meta.bounds || { depth: [0, 2815] }),
+            lon: [box.west, box.east],
+            lat: [box.south, box.north],
+        };
         const vr = meta.valueRange || { min: -400, max: 400 };
 
         if (key === 'value') {

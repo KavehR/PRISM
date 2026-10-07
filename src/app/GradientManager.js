@@ -10,13 +10,15 @@
 
 import * as THREE from 'three';
 import { createLogger } from '../utils/Logger.js';
+import {
+    DEFAULT_VOLUME_GRADIENT,
+    GRADIENT_WIDTH,
+    gradientPixels,
+    gradientRanges,
+    gradientTexture,
+} from '../utils/gradientRamp.js';
 
 const log = createLogger('GradientManager');
-
-const GRADIENT_WIDTH = 256;
-
-const DEFAULT_VOLUME_GRADIENT =
-    'linear-gradient(90deg, rgb(0,0,179) 0%, rgb(128,102,255) 14%, rgb(102,204,230) 29%, rgb(179,255,230) 43%, rgb(255,242,153) 57%, rgb(255,153,77) 71%, rgb(255,26,0) 100%)';
 
 export class GradientManager {
     /**
@@ -57,6 +59,7 @@ export class GradientManager {
     constructor(APP) {
         this.APP = APP;
         this.grapick = null;
+        this._datasetTextures = new WeakMap(); // dataset → ramp texture, on pages without layers
 
         APP.activeGradientMode = 'volume';
         APP.activeDEMRenderer = null;
@@ -85,52 +88,16 @@ export class GradientManager {
         const handlers = this.grapick.getHandlers();
         if (!handlers || handlers.length === 0) return target || APP.gradientTexture;
 
-        const sorted = handlers.slice().sort((a, b) => a.getPosition() - b.getPosition());
-        const data = new Uint8Array(GRADIENT_WIDTH * 4);
-
         // When selectedRange ≠ actualRange, each texel i → rawValue (over
-        // actualRange) → gradient position (over selectedRange). When they
-        // match (or no active dataset), the mapping collapses to pos =
-        // (i / 255) * 100 so legacy datasets render unchanged.
-        const ranges = this._resolveGradientRanges();
-
-        for (let i = 0; i < GRADIENT_WIDTH; i++) {
-            const pos = this._texelIndexToGradientPos(i, ranges);
-            let color;
-
-            if (pos <= sorted[0].getPosition()) {
-                color = sorted[0].getColor();
-            } else if (pos >= sorted[sorted.length - 1].getPosition()) {
-                color = sorted[sorted.length - 1].getColor();
-            } else {
-                for (let j = 0; j < sorted.length - 1; j++) {
-                    const p1 = sorted[j].getPosition();
-                    const p2 = sorted[j + 1].getPosition();
-                    if (pos >= p1 && pos <= p2) {
-                        const t = (pos - p1) / (p2 - p1);
-                        const c1 = new THREE.Color(sorted[j].getColor());
-                        const c2 = new THREE.Color(sorted[j + 1].getColor());
-                        color = '#' + new THREE.Color().lerpColors(c1, c2, t).getHexString();
-                        break;
-                    }
-                }
-            }
-
-            const c = new THREE.Color(color);
-            data[i * 4] = Math.floor(c.r * 255);
-            data[i * 4 + 1] = Math.floor(c.g * 255);
-            data[i * 4 + 2] = Math.floor(c.b * 255);
-            data[i * 4 + 3] = 255;
-        }
+        // actualRange) → gradient position (over selectedRange); when they
+        // match (or no active dataset) legacy datasets render unchanged.
+        const stops = handlers.map((h) => ({ position: h.getPosition(), color: h.getColor() }));
+        const data = gradientPixels(stops, this._resolveGradientRanges());
 
         // Pick the texture to write into: explicit target > APP.gradientTexture > fresh.
         let out = target || APP.gradientTexture;
         if (!out) {
-            out = new THREE.DataTexture(data, GRADIENT_WIDTH, 1, THREE.RGBAFormat);
-            out.minFilter = THREE.LinearFilter;
-            out.magFilter = THREE.LinearFilter;
-            out.wrapS = THREE.ClampToEdgeWrapping;
-            out.wrapT = THREE.ClampToEdgeWrapping;
+            out = gradientTexture(data);
             APP.gradientTexture = out;
             log.info('Created new gradient texture');
         } else {
@@ -165,53 +132,25 @@ export class GradientManager {
      * @private
      */
     _resolveGradientRanges() {
-        const ds = this._resolveActiveVolumeDataset();
-        if (!ds) return null;
-        const vr = ds.dataMetadata?.valueRange;
-        if (!vr || !Number.isFinite(vr.min) || !Number.isFinite(vr.max)) return null;
-        const ar = ds.dataMetadata?.actualRange;
-        const actualMin = Number.isFinite(ar?.min) ? ar.min : vr.min;
-        const actualMax = Number.isFinite(ar?.max) ? ar.max : vr.max;
-        return { selectedMin: vr.min, selectedMax: vr.max, actualMin, actualMax };
+        return gradientRanges(this._resolveActiveVolumeDataset());
     }
 
     /**
-     * Map a gradient-texture texel index (0..GRADIENT_WIDTH-1) to the
-     * stop-sampling position (0..100). Values outside [selectedMin,
-     * selectedMax] clamp to endpoints.
-     * @private
-     */
-    _texelIndexToGradientPos(i, ranges) {
-        const dataNorm = i / (GRADIENT_WIDTH - 1);
-        if (!ranges) return dataNorm * 100;
-        const { selectedMin, selectedMax, actualMin, actualMax } = ranges;
-        const selSpan = selectedMax - selectedMin;
-        if (!(selSpan > 1e-9)) return 50;
-        const rawVal = dataNorm * (actualMax - actualMin) + actualMin;
-        const pos = ((rawVal - selectedMin) / selSpan) * 100;
-        return Math.max(0, Math.min(100, pos));
-    }
-
-    /**
-     * Lazily create a blank per-dataset gradient DataTexture if missing
-     * (Session 10). The texture is attached to the dataset so subsequent
-     * `createGradientTexture(ds._gradientTexture)` writes land in it.
+     * The ramp texture a volume draws with: its layer's, else (a page
+     * without layers) one kept here per dataset.
      * @param {Object} dataset — Dataset instance
      * @returns {THREE.DataTexture}
      * @private
      */
     _ensureDatasetGradientTexture(dataset) {
         if (!dataset) return null;
-        let tex = dataset.getGradientTexture?.();
-        if (tex) return tex;
-        const blank = new Uint8Array(GRADIENT_WIDTH * 4);
-        tex = new THREE.DataTexture(blank, GRADIENT_WIDTH, 1, THREE.RGBAFormat);
-        tex.minFilter = THREE.LinearFilter;
-        tex.magFilter = THREE.LinearFilter;
-        tex.wrapS = THREE.ClampToEdgeWrapping;
-        tex.wrapT = THREE.ClampToEdgeWrapping;
-        tex.needsUpdate = true;
-        dataset.setGradientTexture?.(tex);
+        const layerTex = this.APP.layers?.get?.(dataset.id)?.gradientTexture;
+        if (layerTex) return layerTex;
+        let tex = this._datasetTextures.get(dataset);
+        if (!tex) {
+            tex = gradientTexture(new Uint8Array(GRADIENT_WIDTH * 4));
+            this._datasetTextures.set(dataset, tex);
+        }
         return tex;
     }
 
@@ -518,7 +457,7 @@ export class GradientManager {
         // dataset owns an independent ramp — switching datasets restores
         // whichever curve the user last left, byte-identical.
         const ds = APP._activeVolumeDataset;
-        const target = ds?.getGradientTexture?.() || APP.gradientTexture;
+        const target = (ds && this._ensureDatasetGradientTexture(ds)) || APP.gradientTexture;
         const updatedTexture = this.createGradientTexture(target);
         if (ds) {
             ds.setGradientStopsCss?.(this.grapick?.getValue?.() || null);

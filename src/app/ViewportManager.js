@@ -42,13 +42,9 @@ export class ViewportManager {
         this.moveSpeed = APP.moveSpeed ?? 0.5;
         this._zoomCenter = APP._zoomCenter ?? null;
 
-        // ── Volume world data (normalized Float32Array, previously APP.worldData) ──
-        this._worldData = null;
-
-        // ── Tier 2: ViewportWorker (off-main-thread extraction) ──
-        this._viewportWorker = null;
-        this._workerSeq = 0;
-        this._pendingExtractDims = null;
+        // ── Volume world data of a spin-off page (normalized Float32Array) ──
+        // prism-app's volumes are layers: each extracts its own window.
+        this.worldData = null;
 
         // ── Tier 3: Budget-aware zoom throttle ──
         this._prevFrameStart = 0;
@@ -80,97 +76,11 @@ export class ViewportManager {
         this.onViewportChanged = null;
     }
 
-    // ── worldData getter/setter — lazy-syncs with ViewportWorker ──
-    // The setter marks data as needing sync; the actual transfer to the
-    // worker happens on the first _requestWorkerExtract call. This
-    // handles callers that assign an empty array then fill it in-place
-    // (e.g. AppInitializer) — the worker always gets populated data.
-    get worldData() {
-        return this._worldData;
-    }
-    set worldData(val) {
-        this._worldData = val;
-        this._workerNeedsData = true;
-        if (!val && this._viewportWorker) {
-            this._viewportWorker.postMessage({ type: 'clear' });
-            this._workerNeedsData = false;
-        }
-    }
-
-    // ====================================================================
-    // TIER 2: VIEWPORT WORKER (off-main-thread extraction)
-    // ====================================================================
-
-    initViewportWorker() {
-        try {
-            this._viewportWorker = new Worker('src/workers/viewportWorker.js');
-            this._viewportWorker.onmessage = (e) => this._onWorkerMessage(e.data);
-            this._viewportWorker.onerror = () => {
-                log.warn('ViewportWorker failed, falling back to main-thread extraction');
-                this._viewportWorker = null;
-            };
-            if (this._worldData) this._sendWorldDataToWorker();
-            log.info('ViewportWorker initialized');
-        } catch (err) {
-            log.warn('ViewportWorker unavailable:', err.message);
-        }
-    }
-
-    _sendWorldDataToWorker() {
-        if (!this._viewportWorker || !this._worldData) return;
-        const copy = this._worldData.buffer.slice(0);
-        this._viewportWorker.postMessage(
-            {
-                type: 'setWorldData',
-                buffer: copy,
-                worldW: this.APP.WORLD_SIZE.x,
-                worldH: this.APP.WORLD_SIZE.y,
-            },
-            [copy]
-        );
-    }
-
-    /** True when the active volume slot has pre-loaded regional data that
-     *  must not be overwritten by worldData extraction. */
+    /** True when the active volume slot has its own regional texture (spin-off pages). */
     _isActiveSlotRegional() {
         const vr = this.APP.volumeRenderer;
         const slot = vr?._datasetSlots?.get(vr?._activeDatasetId);
         return slot?.viewportGeo != null;
-    }
-
-    _requestWorkerExtract() {
-        // Lazy sync: send worldData to worker on first extract after change.
-        // postMessage ordering guarantees the worker processes setWorldData
-        // before the extract request that follows it.
-        if (this._workerNeedsData) {
-            this._sendWorldDataToWorker();
-            this._workerNeedsData = false;
-        }
-        const seq = ++this._workerSeq;
-        const { offsetX, offsetY, offsetZ, sizeX, sizeY, sizeZ } = this.sourceRegion;
-        this._viewportWorker.postMessage({
-            type: 'extract',
-            offsetX,
-            offsetY,
-            offsetZ,
-            sizeX,
-            sizeY,
-            sizeZ,
-            seq,
-        });
-        this._pendingExtractDims = { sizeX, sizeY, sizeZ, seq };
-    }
-
-    _onWorkerMessage(msg) {
-        if (msg.type === 'extracted') {
-            const pending = this._pendingExtractDims;
-            if (!pending || msg.seq !== pending.seq) return;
-            if (this._isActiveSlotRegional()) return; // don't overwrite regional textures
-            const viewportData = new Float32Array(msg.buffer);
-            if (this.APP.volumeRenderer) {
-                this.APP.volumeRenderer.createPlanarTexture(viewportData, pending.sizeX, pending.sizeY, pending.sizeZ);
-            }
-        }
     }
 
     // ====================================================================
@@ -526,33 +436,16 @@ export class ViewportManager {
      * arrives (1-2 frames later, imperceptible during zoom).
      */
     recreateTexture() {
-        // Volume texture extraction — only when worldData + renderer exist
+        // Spin-off pages: the volume texture of the world data under the view
         if (this.worldData && this.APP.volumeRenderer) {
-            // Skip the expensive extraction + GPU upload when no volume is
-            // visible. The 4.2MB copy + 16MB texture upload was consuming
-            // the entire 16.67ms frame budget even when UU-P07 was hidden.
-            // Mark texture stale so it rebuilds when a volume becomes visible.
-            //
-            // Also skip when the ACTIVE dataset is regional (has viewportGeo):
-            // regional volumes have pre-loaded textures that must NOT be
-            // overwritten with worldData. createPlanarTexture routes through
-            // setVolumeTexture → setDatasetTexture(_activeDatasetId), so it
-            // would destroy the MEDSEA slot's texture with sat_world data.
+            // Skip the extraction + GPU upload while no volume is visible
+            // (marked stale, rebuilt when one shows). Regional volumes keep
+            // their own textures.
             if (!this._isActiveSlotRegional() && this._anyVolumeVisible()) {
                 const res = this.getTextureResolution();
-                // Skip worker when resolution override is active — the
-                // subsampled main-thread extraction is fast (fewer elements)
-                // and avoids having to modify the worker protocol.
-                if (this._viewportWorker && !this.hasResolutionOverride()) {
-                    this._requestWorkerExtract();
-                } else {
-                    // Invalidate any in-flight worker result so it can't
-                    // overwrite this main-thread texture with full-res data.
-                    this._pendingExtractDims = null;
-                    const viewportData = this.extractViewportData();
-                    if (viewportData) {
-                        this.APP.volumeRenderer.createPlanarTexture(viewportData, res.x, res.y, res.z);
-                    }
+                const viewportData = this.extractViewportData();
+                if (viewportData) {
+                    this.APP.volumeRenderer.createPlanarTexture(viewportData, res.x, res.y, res.z);
                 }
                 this._volumeTextureStale = false;
             } else {
@@ -575,120 +468,25 @@ export class ViewportManager {
     // ====================================================================
 
     /**
-     * Scale + position the volume mesh so its altitude range sits in the
-     * world's new sea-level-anchored Y axis (Operation Sea Level Datum, S8).
-     *
-     * The X/Z scale still derives from the viewport's geographic aspect
-     * ratio (unchanged). The mesh's depth axis (local Z, world Y after
-     * the PI/2 X-rotation) AND its world-Y position now both derive from
-     * the active dataset's `dataMetadata.bounds.depth = [topAltM, bottomAltM]`:
-     *   scale-on-depth-axis = |topAlt - bottomAlt| * WORLD_Y_PER_METER
-     *   position.y          = midAlt               * WORLD_Y_PER_METER
-     * so the mesh's top lands at Y=topAlt*k and bottom at Y=bottomAlt*k.
-     * UU-P07 ([-5000, -2815000] m) sits entirely below Y=0 with its
-     * top at -5 km; NCOM ([0, -5000] m) is a thin slab hugging Y=0.
+     * Spin-off pages: scale + position the volume mesh so its altitude range
+     * sits on the sea-level-anchored Y axis (metres × WORLD_Y_PER_METER ×
+     * surface or depth exaggeration) and its X/Z span fills the view.
+     * prism-app's volumes are layers and place themselves.
      */
     updateMeshScale() {
         const APP = this.APP;
-        if (!APP.volumeRenderer) return;
+        const mesh = APP.volumeRenderer?.meshPlanar;
+        if (!this.worldData || !mesh) return;
 
-        const { scaleX, scaleZ, lonRange, latRange } = this.getSubRectDims();
-        const stableCenter = this.getStableGeoCenter();
-
-        // Sub-pixel pan compensation: the texture is centered on the
-        // integer-quantized grid (offsetX + sizeX/2) but the mesh and all
-        // other layers track stableCenter (which includes fractionalOffset).
-        // Shift the mesh so the texture content aligns with stableCenter.
+        const { scaleX, scaleZ } = this.getSubRectDims();
+        // Sub-pixel pan: the texture is centred on the integer grid, the view on stableCenter
         const csX = this._continuousSizeX;
         const csY = this._continuousSizeY;
         const shiftX = csX > 0 ? (-this.fractionalOffsetX / csX) * scaleX : 0;
         const shiftZ = csY > 0 ? (-this.fractionalOffsetY / csY) * scaleZ : 0;
-
-        // Unified elevation exaggeration. Every volumetric slot uses the
-        // global surface/depth exag sliders from the Elevation folder.
-        // Positive altitudes get surfExag, negative get depthExag.
         const surfExag = Number.isFinite(APP.elevationExaggerationSurface) ? APP.elevationExaggerationSurface : 1;
         const depthExag = Number.isFinite(APP.elevationExaggerationDepth) ? APP.elevationExaggerationDepth : 1;
 
-        // S8.2 slot pool: every registered volumetric dataset gets its
-        // X/Z scale from the shared viewport aspect, but its local-Z
-        // depth scale + world-Y position from its OWN altBounds. So
-        // Spakman's 2820 km mantle and NCOM's 5 km slab coexist with
-        // accurate sea-level anchoring. Falls back to the active-dataset
-        // path when there are no registered slots yet (e.g. pre-boot).
-        //
-        // Regional/streamed volumes (slot.viewportGeo) keep their mesh
-        // pinned to a fixed geographic extent — they scale and translate
-        // relative to the current viewport instead of filling it, so
-        // panning/zooming moves them correctly like DEM/coastlines.
-        const slots = APP.volumeRenderer._datasetSlots;
-        if (slots && slots.size > 0) {
-            for (const slot of slots.values()) {
-                if (!slot.meshPlanar) continue;
-                const alt = slot.altBounds || this._depthAltBoundsForActiveDataset();
-                const topExag = alt.topM >= 0 ? surfExag : depthExag;
-                const botExag = alt.bottomM >= 0 ? surfExag : depthExag;
-                const topWorld = alt.topM * APP.WORLD_Y_PER_METER * topExag;
-                const botWorld = alt.bottomM * APP.WORLD_Y_PER_METER * botExag;
-                const depthScale = Math.abs(topWorld - botWorld);
-                // Visual gap: when topM < 0 the linear gap from sea level
-                // is sub-pixel for deep volumes (5 km / 2820 km ≈ 0.18%).
-                // Ensure a minimum visible gap of 0.8% of mesh height so
-                // the volume visibly starts below the surface/coastline.
-                const linearGap = alt.topM < 0 ? Math.abs(topWorld) : 0;
-                const minGap = depthScale * 0.008;
-                const extraGap = linearGap < minGap ? minGap - linearGap : 0;
-                const midWorldY = (topWorld + botWorld) / 2 - extraGap;
-
-                // Store for depth ruler alignment (same shift)
-                slot._visualGapOffset = extraGap;
-
-                const vg = slot.viewportGeo;
-                if (vg?.lon && vg?.lat && lonRange > 0 && latRange > 0) {
-                    // Regional volume: position within the viewport
-                    const slotLonRange = vg.lon[1] - vg.lon[0];
-                    const slotLatRange = vg.lat[1] - vg.lat[0];
-                    const slotCenterLon = (vg.lon[0] + vg.lon[1]) / 2;
-                    const slotCenterLat = (vg.lat[0] + vg.lat[1]) / 2;
-                    const sx = (slotLonRange / lonRange) * scaleX;
-                    const sz = (slotLatRange / latRange) * scaleZ;
-                    const px = ((slotCenterLon - stableCenter.lon) / lonRange) * scaleX;
-                    const pz = ((stableCenter.lat - slotCenterLat) / latRange) * scaleZ;
-                    slot.meshPlanar.scale.set(sx, sz, depthScale || APP.VOLUME_SCALE.y);
-                    slot.meshPlanar.position.set(px, midWorldY, pz);
-                } else {
-                    // Full-viewport volume (e.g. UU-P07): fill the viewport.
-                    // shiftX/Z aligns the integer-quantized texture content
-                    // with the sub-pixel stableCenter that other layers use.
-                    slot.meshPlanar.scale.set(scaleX, scaleZ, depthScale || APP.VOLUME_SCALE.y);
-                    slot.meshPlanar.position.set(shiftX, midWorldY, shiftZ);
-                }
-
-                // Spherical: update depth radii + geo bounds.
-                // Use raw Earth proportions — planar exaggeration does NOT apply
-                // to the spherical shell (the 44% thickness is already visible).
-                const ms = slot.materialSpherical;
-                if (ms) {
-                    const EARTH_R_M = 6_371_000;
-                    const oR = 1.0 + (alt.topM / EARTH_R_M);
-                    const iR = 1.0 + (alt.bottomM / EARTH_R_M);
-                    ms.uniforms.outerRadius.value = oR;
-                    ms.uniforms.innerRadius.value = iR;
-                    if (vg?.lon && vg?.lat) {
-                        const DEG = Math.PI / 180;
-                        ms.uniforms.geoLonMin.value = vg.lon[0] * DEG;
-                        ms.uniforms.geoLonMax.value = vg.lon[1] * DEG;
-                        ms.uniforms.geoLatMin.value = vg.lat[0] * DEG;
-                        ms.uniforms.geoLatMax.value = vg.lat[1] * DEG;
-                    }
-                }
-            }
-            return;
-        }
-
-        // Legacy fallback — pre-S8.2 call sites still expect scaling
-        // through the top-level meshPlanar pointer.
-        if (!APP.volumeRenderer.meshPlanar) return;
         const alt = this._depthAltBoundsForActiveDataset();
         const topExag = alt.topM >= 0 ? surfExag : depthExag;
         const botExag = alt.bottomM >= 0 ? surfExag : depthExag;
@@ -696,8 +494,8 @@ export class ViewportManager {
         const botWorld = alt.bottomM * APP.WORLD_Y_PER_METER * botExag;
         const depthScale = Math.abs(topWorld - botWorld);
         const midWorldY = (topWorld + botWorld) / 2;
-        APP.volumeRenderer.meshPlanar.scale.set(scaleX, scaleZ, depthScale || APP.VOLUME_SCALE.y);
-        APP.volumeRenderer.meshPlanar.position.set(shiftX, midWorldY, shiftZ);
+        mesh.scale.set(scaleX, scaleZ, depthScale || APP.VOLUME_SCALE.y);
+        mesh.position.set(shiftX, midWorldY, shiftZ);
     }
 
     /**
@@ -727,18 +525,6 @@ export class ViewportManager {
         if (!Number.isFinite(depth[0]) || !Number.isFinite(depth[1])) return fallback;
 
         return { topM: depth[0], bottomM: depth[1] };
-    }
-
-    /**
-     * @deprecated S8: kept as a thin wrapper so any lingering caller still
-     * resolves to the post-altitude scale. Prefer `updateMeshScale()` which
-     * now handles both scale and position in one pass.
-     */
-    _depthScaleForActiveDataset() {
-        const APP = this.APP;
-        const alt = this._depthAltBoundsForActiveDataset();
-        const span = Math.abs(alt.topM - alt.bottomM) * APP.WORLD_Y_PER_METER;
-        return span || APP.VOLUME_SCALE.y;
     }
 
     // ====================================================================
@@ -961,20 +747,11 @@ export class ViewportManager {
 
         if (needsUpdate) {
             const _regional = this._isActiveSlotRegional();
-            if (overBudget && this._anyVolumeVisible()) {
-                // Tier 3: frame budget exceeded — skip the expensive
-                // main-thread extraction, but if a worker is available
-                // fire the request anyway: the worker runs off-thread
-                // and its response will upload the texture between
-                // animation frames, keeping the volume data fresh
-                // during sustained panning.
-                // Skip entirely for regional slots — their textures are immutable.
-                // Also skip worker when resolution override is active (same
-                // as recreateTexture — subsampled main-thread path is used).
-                if (!_regional && this._viewportWorker && !this.hasResolutionOverride()) {
-                    this._requestWorkerExtract();
-                    this._volumeTextureStale = false;
-                } else if (!_regional) {
+            if (overBudget && this.worldData && this._anyVolumeVisible()) {
+                // Tier 3: frame budget exceeded — skip the main-thread
+                // extraction until the keys are released (regional slots
+                // keep their own textures).
+                if (!_regional) {
                     this._budgetSkippedTexture = true;
                     this._volumeTextureStale = true;
                 }

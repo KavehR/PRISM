@@ -169,12 +169,9 @@ export class ClippingManager {
     }
 
     /**
-     * Compute the lon/lat normalization bounds for a specific dataset.
-     * Planar: prefers the dataset's own `_viewportGeo` (the lon/lat envelope
-     * the slot's texture was built against) so each slot's clipping works in
-     * ITS texture coordinate system. Falls back to the current active
-     * viewport when a dataset has no stored envelope (legacy path).
-     * Spherical: always full-globe (shader samples the whole sphere).
+     * Lon/lat frame of a dataset's clipping: planar, the box its layer draws
+     * (a volume: its own box, or the cells in view for a world grid), else
+     * the view; spherical, the whole globe.
      *
      * @param {Object} dataset
      * @returns {{lonMin:number, lonMax:number, latMin:number, latMax:number}}
@@ -185,19 +182,8 @@ export class ClippingManager {
         if (APP.currentProjection !== 'planar') {
             return { lonMin: -180, lonMax: 180, latMin: -90, latMax: 90 };
         }
-        const vg = dataset?._viewportGeo;
-        // Only use _viewportGeo for REGIONAL datasets (fixed geo extent).
-        // Full-viewport datasets (e.g. UU-P07) have their texture re-extracted
-        // on every viewport change, so their bounds ARE the current viewport.
-        const isRegional = vg?.lon && vg?.lat && dataset?.id !== APP.projectManager?.volumeDatasetId;
-        if (isRegional) {
-            return {
-                lonMin: Math.min(vg.lon[0], vg.lon[1]),
-                lonMax: Math.max(vg.lon[0], vg.lon[1]),
-                latMin: Math.min(vg.lat[0], vg.lat[1]),
-                latMax: Math.max(vg.lat[0], vg.lat[1]),
-            };
-        }
+        const box = dataset && APP.layers?.get(dataset.id)?.textureBox;
+        if (box) return { lonMin: box.west, lonMax: box.east, latMin: box.south, latMax: box.north };
         return {
             lonMin: this.vm.xToLon(this.vm.sourceRegion.offsetX),
             lonMax: this.vm.xToLon(this.vm.sourceRegion.offsetX + this.vm.sourceRegion.sizeX - 1),
@@ -312,83 +298,28 @@ export class ClippingManager {
         };
     }
 
-    /**
-     * Write a bucket's 6 normalized [0,1] values into `out`, using the
-     * DATASET's own lon/lat/depth bounds for normalization — so every slot
-     * sees clipping in its OWN texture coordinate system.
-     *
-     * @param {Object} bucket — {west,east,south,north,topDepth,bottomDepth}
-     * @param {Object} dataset
-     * @param {number[]} out — length 6 array to fill
-     * @private
-     */
-    _normalizeBucketForSlot(bucket, dataset, out) {
-        const lb = this._datasetLonLatBounds(dataset);
-        const db = this._datasetDepthBounds(dataset);
-        const lonRange = lb.lonMax - lb.lonMin || 1;
-        const latRange = lb.latMax - lb.latMin || 1;
-
-        if (this.APP.currentProjection === 'planar') {
-            out[0] = Math.max(0, Math.min(1, (bucket.west - lb.lonMin) / lonRange));
-            out[3] = Math.max(0, Math.min(1, (bucket.east - lb.lonMin) / lonRange));
-            out[1] = Math.max(0, Math.min(1, (lb.latMax - bucket.north) / latRange));
-            out[4] = Math.max(0, Math.min(1, (lb.latMax - bucket.south) / latRange));
-        } else {
-            out[0] = (bucket.west + 180) / 360;
-            out[3] = (bucket.east + 180) / 360;
-            out[1] = (90 - bucket.north) / 180;
-            out[4] = (90 - bucket.south) / 180;
-        }
-        out[2] = Math.max(0, Math.min(1, (bucket.topDepth - db.min) / db.range));
-        out[5] = Math.max(0, Math.min(1, (bucket.bottomDepth - db.min) / db.range));
-    }
-
     // ====================================================================
     // UNIFORM PROPAGATION
     // ====================================================================
 
     /**
-     * Propagate clipping values to every renderer's per-slot uniform.
-     * Three routing paths (Session 11):
+     * Push each clipping layer its box (degrees, km down); the layer clips
+     * in its own frame. Three routing paths (Session 11):
      *   1. CURTAIN      — reference clips one way, follower the mirrored
      *                     opposite (_updateUniformsCurtain preserved).
-     *   2. SYNCED       — dataset.clipping.allSync === true: normalize the
-     *                     SHARED APP.clipping bucket against the slot's own
-     *                     texture bounds and write into slot.clipValues.
-     *   3. INDEPENDENT  — dataset.clipping.allSync === false: normalize the
-     *                     DATASET's own bucket against the slot's bounds.
+     *   2. SYNCED       — dataset.clipping.allSync === true: the SHARED
+     *                     APP.clipping box (depth stays the dataset's).
+     *   3. INDEPENDENT  — dataset.clipping.allSync === false: the DATASET's
+     *                     own box.
      */
     updateUniforms() {
         if (this.curtain.active) {
             this._updateUniformsCurtain();
             return;
         }
-        const APP = this.APP;
-        const pm = APP.projectManager;
-
-        if (APP.volumeRenderer) {
-            const slots = APP.volumeRenderer._datasetSlots;
-            if (slots && slots.size > 0) {
-                for (const [datasetId, slot] of slots) {
-                    const dataset = pm?.getDataset?.(datasetId) || null;
-                    const bucket = this._bucketForDataset(dataset);
-                    this._normalizeBucketForSlot(bucket, dataset, slot.clipValues);
-                    if (slot.materialPlanar) {
-                        slot.materialPlanar.uniforms.clippingValues.value = slot.clipValues;
-                    }
-                    if (slot.materialSpherical) {
-                        slot.materialSpherical.uniforms.clippingValues.value = slot.clipValues;
-                    }
-                }
-            } else {
-                // Legacy bootstrap window — no slots registered yet. Fall
-                // back to the pre-S11 pattern so tests that touch the
-                // renderer before a dataset activates still see sane values.
-                const vvals = APP.clipping.values;
-                [APP.volumeRenderer.materialPlanar, APP.volumeRenderer.materialSpherical].forEach((mat) => {
-                    if (mat?.uniforms?.clippingValues) mat.uniforms.clippingValues.value = vvals;
-                });
-            }
+        const pm = this.APP.projectManager;
+        for (const [datasetId, layer] of this.APP.layers?.declaring('clipping') || []) {
+            layer.setClipping(this._bucketForDataset(pm?.getDataset?.(datasetId) || null));
         }
 
         // DEM renderers — absolute geographic bounds, per-dataset bucket.
@@ -450,7 +381,7 @@ export class ClippingManager {
     // Rendering:
     //   - A (reference) clips [vpLow, divider] on curtain axis; full on others.
     //   - B (follower)  clips [divider, vpHigh] on curtain axis; full on others.
-    //   - Both normalize against their OWN viewports (per-slot _viewportGeo).
+    //   - Each layer clips in its own frame (its box).
     //   - Non-participants read curtain.preSnapshot as the synced bucket so
     //     their pre-curtain window survives (see _bucketForDataset).
     //
@@ -592,28 +523,17 @@ export class ClippingManager {
         const pm = APP.projectManager;
         const c = this.curtain;
 
-        if (APP.volumeRenderer) {
-            const slots = APP.volumeRenderer._datasetSlots;
-            if (slots && slots.size > 0) {
-                for (const [datasetId, slot] of slots) {
-                    const dataset = pm?.getDataset?.(datasetId) || null;
-                    let bucket;
-                    if (datasetId === c.referenceId) {
-                        bucket = this._buildCurtainBucket('A', dataset);
-                    } else if (datasetId === c.followerId) {
-                        bucket = this._buildCurtainBucket('B', dataset);
-                    } else {
-                        bucket = this._bucketForDataset(dataset);
-                    }
-                    this._normalizeBucketForSlot(bucket, dataset, slot.clipValues);
-                    if (slot.materialPlanar) {
-                        slot.materialPlanar.uniforms.clippingValues.value = slot.clipValues;
-                    }
-                    if (slot.materialSpherical) {
-                        slot.materialSpherical.uniforms.clippingValues.value = slot.clipValues;
-                    }
-                }
+        for (const [datasetId, layer] of APP.layers?.declaring('clipping') || []) {
+            const dataset = pm?.getDataset?.(datasetId) || null;
+            let bucket;
+            if (datasetId === c.referenceId) {
+                bucket = this._buildCurtainBucket('A', dataset);
+            } else if (datasetId === c.followerId) {
+                bucket = this._buildCurtainBucket('B', dataset);
+            } else {
+                bucket = this._bucketForDataset(dataset);
             }
+            layer.setClipping(bucket);
         }
 
         // DEMs: participants clip to their curtain bucket's geographic

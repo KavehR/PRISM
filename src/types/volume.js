@@ -1,6 +1,7 @@
 import { typeRegistry } from './TypeRegistry.js';
 import { PLANAR_SPHERICAL, elevationEntries, opacityControl, colorRampControl } from './common.js';
 import { createVolumeBridge } from '../ui/bridges/ControlBridges.js';
+import { createVolumeLayer, isTimed, volumeLayerOf } from '../layers/VolumeLayer.js';
 import { formatDepthRange } from '../utils/altitude.js';
 
 const RENDER_MODES = [
@@ -20,10 +21,11 @@ typeRegistry.register({
     projections: PLANAR_SPHERICAL,
     supportsClipping: true,
     supportsLasso: true,
-    // Streamed volumes with more than one time frame (RemoteDataPanel._finalizeStream).
-    supportsTimeline: (ds) => !!ds._streamedTimeRange,
+    // Frames over a time span (streams, MEDSEA series)
+    supportsTimeline: isTimed,
     controls: volumeControls,
     bridge: createVolumeBridge,
+    createLayer: createVolumeLayer,
     // The gradient editor shows this volume's own ramp.
     loadGradient(app, ds) {
         if (typeof app.switchVolumeGradient === 'function') app.switchVolumeGradient(ds);
@@ -47,20 +49,18 @@ function volumeRows(ds) {
     return rows;
 }
 
-/** Raw Data table: one row per voxel of the dataset's planar texture. */
+/** Raw Data table: one row per voxel of the dataset's planar texture (a world grid: the cells in view). */
 function volumeRawData(APP, dataset) {
-    const vr = APP.volumeRenderer;
-    // Use renderer texture when renderer is tracking THIS dataset (has
-    // current viewport data). Otherwise use dataset's own stored texture.
-    // Never fall back to a renderer alias that belongs to another dataset.
-    const volTex = vr?._activeDatasetId === dataset.id ? vr.volumeTexture : dataset.getPlanarVolumeTexture?.();
+    const layer = volumeLayerOf(APP, dataset.id);
+    const volTex = layer?.planarTex;
     if (!volTex?.image?.data) return null;
     const data = volTex.image.data;
     const W = volTex.image.width;
     const H = volTex.image.height;
     const D = volTex.image.depth;
     const meta = dataset.dataMetadata || {};
-    const bounds = meta.bounds || { lon: [-180, 180], lat: [-90, 90], depth: [0, 2815] };
+    const box = layer.textureBox;
+    const bounds = { ...(meta.bounds || { depth: [0, 2815] }), lon: [box.west, box.east], lat: [box.south, box.north] };
     const valRange = meta.valueRange || { min: -400, max: 400 };
     const unit = meta.unit || 'K';
 
@@ -97,10 +97,10 @@ function volumeRawData(APP, dataset) {
         }
     }
 
-    // Threshold: use renderer material only when it belongs to this dataset
-    const mat = vr?._activeDatasetId === dataset.id ? vr.materialPlanar || vr.material : null;
-    const rangeMin = mat?.uniforms?.rangeMin?.value ?? dataset.visualization?.thresholdMin ?? 0;
-    const rangeMax = mat?.uniforms?.rangeMax?.value ?? dataset.visualization?.thresholdMax ?? 1;
+    // Threshold: this dataset's own material
+    const mat = layer.slot.materialPlanar;
+    const rangeMin = mat.uniforms.rangeMin.value ?? dataset.visualization?.thresholdMin ?? 0;
+    const rangeMax = mat.uniforms.rangeMax.value ?? dataset.visualization?.thresholdMax ?? 1;
 
     return { columns, rows, threshold: { min: rangeMin, max: rangeMax, key: 'value', vr: valRange } };
 }

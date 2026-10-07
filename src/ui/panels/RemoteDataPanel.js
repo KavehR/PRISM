@@ -9,7 +9,6 @@
  * @license MIT
  */
 
-import * as THREE from 'three';
 import { eventBus } from '../../utils/EventBus.js';
 import { createLogger } from '../../utils/Logger.js';
 import { ERDDAPAdapter } from '../../data/adapters/ERDDAPAdapter.js';
@@ -234,7 +233,6 @@ export class RemoteDataPanel {
         this._strides = { lat: 4, lon: 4, depth: 1 };
         this._streamLoader = null;
         this._streaming = false;
-        this._streamState = null; // { dataset, texture, array, dims }
 
         // Re-access mode (Outliner dblclick on a streamed dataset).
         // `_reaccessDataset` is the live Dataset being reconfigured;
@@ -254,10 +252,6 @@ export class RemoteDataPanel {
         // Concurrency for multi-frame timelines. 4 × ~1.1 s post-fetch throttle
         // ≈ 1.1 req/s sustained — ceiling of NCEI's "2–4 concurrent OK, ~1 req/s".
         this._concurrentFrameRequests = 4;
-        // S9: client-side progressive-upload chunk count for frame 0. 8 slices
-        // per chunk → ~5 visual updates for a 40-depth NCOM volume (~80 ms),
-        // matching pre-S9's perceived slice-by-slice UX.
-        this._progressiveUploadChunks = 8;
 
         // Snap-to-viewport: when enabled, lat/lon extent sliders track
         // the 3D viewport's geographic bounds in real time during pan/zoom.
@@ -2762,16 +2756,9 @@ export class RemoteDataPanel {
     // ───────────────────────────────────────────────────────────────────
 
     /**
-     * Stream the full 3D volume into a detached Float32Array / Data3DTexture,
-     * without touching the currently-rendered volume. Only on _finalizeStream()
-     * do we hand the completed texture over to the VolumeRenderer — so any
-     * active dataset (e.g. Prof. Spakman's UU-P07) stays intact during the
-     * stream and cannot be clobbered by a partially-filled blue texture.
-     *
-     * S7: a stream can now span multiple timestamps. Single-instant picks
-     * (start === end) still produce one frame; ranges produce up to
-     * MAX_TIME_FRAMES detached textures wired to a TimelineAnimator adapter
-     * so the timeline panel can scrub through them.
+     * Stream the full 3D volume into Float32Arrays, one per time frame
+     * (single-instant picks: one frame; ranges: up to MAX_TIME_FRAMES), then
+     * hand them to a new dataset whose layer draws them (_finalizeStream).
      */
     async _streamVolumeDataset() {
         const APP = (typeof window !== 'undefined' && window.APP) || null;
@@ -2947,11 +2934,7 @@ export class RemoteDataPanel {
     /**
      * Stream one time-frame's whole volume in a single request (S9). Returns
      * a frame record whose `planarArray` holds the fully-processed (lat-flipped
-     * + value-normalised) voxel data, and whose `planarTexture` is a detached
-     * zero-filled Data3DTexture placeholder — the progressive-upload pass in
-     * `_finalizeStream` chunks the data into the texture's `image.data`
-     * after the dataset activates, giving the visible fill effect without
-     * clobbering the active volume during the network fetch.
+     * + value-normalised) voxel data.
      *
      * Returns `null` if the stream aborted before the volume arrived.
      *
@@ -3028,20 +3011,7 @@ export class RemoteDataPanel {
 
         const { nLon, nLat, nDepth, lats, lons, depths } = volumeInfo;
 
-        // Build the detached Data3DTexture. Commit 1 fills it immediately;
-        // commit 2's progressive-upload pass will swap in a zero-filled
-        // placeholder for frame 0 and chunk-copy `processedArray` into it
-        // over rAF for the visual-fill effect.
-        const texture = new THREE.Data3DTexture(processedArray, nLon, nLat, nDepth);
-        texture.format = THREE.RedFormat;
-        texture.type = THREE.FloatType;
-        texture.minFilter = THREE.LinearFilter;
-        texture.magFilter = THREE.LinearFilter;
-        texture.unpackAlignment = 1;
-        texture.needsUpdate = true;
-
         return {
-            planarTexture: texture,
             planarArray: processedArray,
             lats,
             lons,
@@ -3621,18 +3591,10 @@ export class RemoteDataPanel {
     }
 
     /**
-     * After streaming completes: attach the fully-populated planar + spherical
-     * textures to a new Dataset, reposition the viewport/mesh onto the streamed
-     * bounds, then register + activate the Dataset. The ACTIVE_DATASET_CHANGED
-     * handler in prism-app.html performs the actual texture swap into
-     * VolumeRenderer — _finalizeStream never touches the live renderer's
-     * texture slots, so any previously-active dataset (e.g. Prof. Spakman's
-     * UU-P07) keeps its own textures intact.
-     *
-     * S7: `frames` is always an array of length ≥ 1. Frame 0 supplies the
-     * initial texture / data array binding; frames.length > 1 wires a
-     * TimelineAnimator adapter that swaps planar textures via
-     * VolumeRenderer.setVolumeTexture without rebuilding the renderer.
+     * After streaming completes: a new dataset holds the frames (values
+     * 0..1 over the selected value range) and their times; its layer draws
+     * them, filling the first frame in over a few frames. The DATASET_IMPORTED
+     * handler makes the layer; onImport adds and selects the dataset.
      *
      * @param {Object} param  — selected ERDDAP parameter descriptor
      * @param {Array<Object>} frames — output of _streamOneFrame, length ≥ 1
@@ -3640,23 +3602,8 @@ export class RemoteDataPanel {
     _finalizeStream(param, frames) {
         if (!frames?.length) return;
         const frame0 = frames[0];
-        if (!frame0?.planarTexture) return;
+        if (!frame0?.planarArray) return;
 
-        // Anchor _streamState on frame 0 for downstream helpers
-        // (_buildSphericalTextureFromStream reads .array / .lats / .lons).
-        this._streamState = {
-            texture: frame0.planarTexture,
-            array: frame0.planarArray,
-            nLon: frame0.nLon,
-            nLat: frame0.nLat,
-            nDepth: frame0.nDepth,
-            lats: frame0.lats,
-            lons: frame0.lons,
-            latAscending: frame0.latAscending,
-            dimsLocked: true,
-        };
-
-        const s = this._streamState;
         const ds = this._selectedDataset;
         const actualRange = this._resolveActualRange();
         const sub = this._valueSubRange || { min: actualRange.min, max: actualRange.max };
@@ -3673,8 +3620,8 @@ export class RemoteDataPanel {
         // oceanographic convention); altitude is positive-upward, so
         // altitude = -depth. Units in the source file may be metres (NCOM,
         // HYCOM) or already kilometres; normalise to metres before flipping
-        // sign so ViewportManager places the mesh correctly against the
-        // sea-level datum.
+        // sign so the layer places the mesh correctly against the sea-level
+        // datum.
         const depthUnits = (this._canonicalInfo?.axes?.depth?.units || '').toLowerCase().trim();
         const depthMinRaw = this._extentValues?.depth?.min ?? this._extents.depth?.min ?? 0;
         const depthMaxRaw = this._extentValues?.depth?.max ?? this._extents.depth?.max ?? 0;
@@ -3684,6 +3631,8 @@ export class RemoteDataPanel {
         // → most negative altitude).
         const topAltM = -Math.min(depthMinRaw, depthMaxRaw) * kmToM;
         const bottomAltM = -Math.max(depthMinRaw, depthMaxRaw) * kmToM;
+        const timeRange =
+            frames.length > 1 ? { min: frames[0].timeMs, max: frames[frames.length - 1].timeMs } : undefined;
 
         const dataset = new Dataset({
             name: `${ds.title || ds.id} — ${param.longName || param.id}`,
@@ -3699,7 +3648,7 @@ export class RemoteDataPanel {
                 strides: { ...this._strides },
             },
             dataMetadata: {
-                dimensions: { x: s.nLon, y: s.nLat, z: s.nDepth },
+                dimensions: { x: frame0.nLon, y: frame0.nLat, z: frame0.nDepth },
                 bounds: {
                     lon: [lonMin, lonMax],
                     lat: [latMin, latMax],
@@ -3712,13 +3661,15 @@ export class RemoteDataPanel {
                 unit: param.units || '',
                 description: `Streamed from ${this._selectedServer}`,
                 group: 'Remote Streams',
+                // Frames over time play on the timeline
+                ...(timeRange && { timeRange }),
                 // Verbatim cascade snapshot — marks the dataset as
                 // remote-origin + seeds OutlinerPanel's re-access path.
                 remoteQuery: this._buildRemoteQuery(),
             },
             visualization: {
                 visible: true,
-                projection: 'planar',
+                projection: (typeof window !== 'undefined' && window.APP?.currentProjection) || 'planar',
                 renderMode: 'iso',
                 thresholdMin: 0.0,
                 thresholdMax: 1.0,
@@ -3726,120 +3677,18 @@ export class RemoteDataPanel {
                 lighting: 1.0,
                 raySteps: 300,
             },
+            localData: {
+                frames: frames.map((f) => ({ data: f.planarArray, timeMs: f.timeMs })),
+                // The first frame fills in over a few frames
+                reveal: true,
+            },
         });
-
-        const APP = window.APP;
-
-        // Build the spherical Data3DTexture by embedding the streamed region
-        // into a full-world WORLD_SIZE grid. Cells outside the streamed box
-        // stay zero (transparent in the DVR shader), so switching to spherical
-        // projection shows the streamed region positioned on the globe rather
-        // than the previous dataset's stale texture. Returns a detached
-        // texture — we park it on the Dataset, not on the renderer.
-        const sphericalTex = this._buildSphericalTextureFromStream();
-
-        // S9 commit 2: swap frame 0's ready-filled texture for a ZERO-filled
-        // placeholder. The dataset activates with the empty slab, then
-        // _progressiveFillTexture copies `planarArray` into the placeholder's
-        // image.data over rAF — the user sees the volume fill in ~80 ms,
-        // matching pre-S9's perceived slice-by-slice UX without the 40×
-        // HTTP overhead. Store the original filled texture in `_filledTexture`
-        // so the timeline adapter can still route to it after the fill
-        // completes (adapter uses `planarTexture`, so no change there for
-        // frames 1..N which skip the placeholder swap).
-        const zeroArr = new Float32Array(frame0.nLon * frame0.nLat * frame0.nDepth);
-        const zeroTex = new THREE.Data3DTexture(zeroArr, frame0.nLon, frame0.nLat, frame0.nDepth);
-        zeroTex.format = THREE.RedFormat;
-        zeroTex.type = THREE.FloatType;
-        zeroTex.minFilter = THREE.LinearFilter;
-        zeroTex.magFilter = THREE.LinearFilter;
-        zeroTex.unpackAlignment = 1;
-        zeroTex.needsUpdate = true;
-        const frame0FilledTexture = frame0.planarTexture; // original (data-filled)
-        frame0.planarTexture = zeroTex;
-        frame0._progressiveTarget = zeroTex;
-
-        // Attach BOTH textures to the Dataset. The ACTIVE_DATASET_CHANGED
-        // handler (prism-app.html) picks them up and swaps them into
-        // VolumeRenderer's slots when the dataset activates below.
-        if (typeof dataset.setVolumeData === 'function') {
-            // Pass the ZERO placeholder — the mesh activates with an empty
-            // slab and fills in progressively below.
-            dataset.setVolumeData(s.array, zeroTex);
-        }
-        if (sphericalTex && typeof dataset.setSphericalVolumeTexture === 'function') {
-            dataset.setSphericalVolumeTexture(sphericalTex);
-        }
-
-        // Remember the streamed dataset's viewport so that switching back
-        // to it later (after e.g. activating UU-P07 in between) restores
-        // the correct lon/lat window. Read by _swapVolumeTexturesForDataset
-        // in prism-app.html — which handles the viewport reposition +
-        // layer-sync chain + mesh scale itself.
-        dataset._viewportGeo = { lon: [lonMin, lonMax], lat: [latMin, latMax] };
         if (frame0.depths?.length > 1) dataset._depthLevels = frame0.depths;
-
-        if (APP.volumeRenderer?.root) APP.volumeRenderer.root.visible = true;
-
-        // ── Multi-frame: wire timeline adapter for setProgress(0..1) ─────
-        // Single-frame stays single-texture (no timeline). Multi-frame
-        // attaches all per-frame planar textures + an adapter that swaps
-        // VolumeRenderer.setVolumeTexture per scrub. Pattern mirrors
-        // _createS104TimelineAdapter in prism-app.html. Spherical playback
-        // is deferred — frame[0] is the displayed spherical texture.
-        if (frames.length > 1 && typeof dataset.setStreamedFrames === 'function') {
-            const tMin = frames[0].timeMs;
-            const tMax = frames[frames.length - 1].timeMs;
-            dataset.setStreamedFrames(
-                frames,
-                { min: tMin, max: tMax },
-                this._createStreamedFrameAdapter(frames, dataset.id)
-            );
+        if (timeRange) {
             log.info(
                 `Streamed timeline ready: ${frames.length} frames, ` +
-                    `${new Date(tMin).toISOString()} → ${new Date(tMax).toISOString()}`
+                    `${new Date(timeRange.min).toISOString()} → ${new Date(timeRange.max).toISOString()}`
             );
-        }
-
-        if (APP.projectManager) {
-            APP.projectManager.addDataset(dataset);
-            // Do NOT reassign projectManager.volumeDatasetId — that slot is
-            // the canonical pointer to the auto-loaded UU-P07 volume and is
-            // used by five handlers in prism-app.html (go-to-layer center +
-            // radius, setProjection visibility check, VISIBILITY_CHANGED
-            // routing, dataset render-order map) as the identity test for
-            // "the" primary volumetric dataset. With per-dataset textures
-            // (S5), every streamed volumetric dataset coexists with UU-P07;
-            // they're distinguished by dataSpec === VOLUMETRIC_3D, not by
-            // this legacy ID slot. Hijacking it made those five handlers
-            // misfire on UU-P07 after a stream — the "Spakman strike".
-            // setActiveDataset fires ACTIVE_DATASET_CHANGED → the prism-app
-            // handler swaps planar + spherical textures into VolumeRenderer,
-            // re-scales the mesh for this dataset's depth bounds, and
-            // (when present) registers the streamed timeline adapter with
-            // TimelineAnimator.
-            APP.projectManager.setActiveDataset(dataset.id);
-        }
-
-        // S9 commit 2: after activation (→ zero-placeholder bound to the
-        // volume slot), progressively chunk-copy `planarArray` into the
-        // placeholder's image.data. Each chunk flips `needsUpdate = true`
-        // and awaits rAF — the user sees the slab fill in ~80 ms. Fire-and-
-        // forget; cancellation is a no-op if the dataset is removed.
-        void this._progressiveFillTexture(
-            zeroTex,
-            frame0.planarArray,
-            frame0.nLon,
-            frame0.nLat,
-            frame0.nDepth,
-            this._progressiveUploadChunks
-        );
-        // Once the placeholder fills in, frame 0's planarTexture is the
-        // zeroTex (now filled). The original filled texture becomes redundant;
-        // drop its backing array so it's GC'd. Skipped if the original is
-        // already the same texture (defensive).
-        if (frame0FilledTexture && frame0FilledTexture !== zeroTex) {
-            frame0FilledTexture.dispose?.();
         }
 
         const schema = Dataset.inferControlSchema
@@ -3859,168 +3708,6 @@ export class RemoteDataPanel {
 
         eventBus.emit(RemoteDataEvents.DATASET_IMPORTED, { dataset, schema });
         if (this.onImport) this.onImport(dataset, schema);
-    }
-
-    /**
-     * Copy `sourceArray` into `texture.image.data` in depth-slice chunks
-     * spaced one rAF apart. Flips `needsUpdate = true` after each chunk so
-     * Three.js re-uploads the texture to the GPU — the user sees the volume
-     * fill progressively.
-     *
-     * Chunks are sized in depth slices so the visual progression is axis-
-     * aligned (bottom→top fill). 8 slices/chunk on NCOM (40 depths) = 5
-     * rAF ticks ≈ 80 ms at 60 fps. On larger volumes the chunk count
-     * stays the same; each chunk is proportionally larger.
-     *
-     * @param {THREE.Data3DTexture} texture — the target texture (backing
-     *   array must be pre-allocated and the same length as `sourceArray`)
-     * @param {Float32Array} sourceArray — processed voxel data in layout
-     *   `[z * nLon * nLat + y * nLon + x]`
-     * @param {number} nLon
-     * @param {number} nLat
-     * @param {number} nDepth
-     * @param {number} chunks — number of rAF-paced update passes
-     * @private
-     */
-    async _progressiveFillTexture(texture, sourceArray, nLon, nLat, nDepth, chunks = 8) {
-        const sliceSize = nLon * nLat;
-        const target = texture?.image?.data;
-        if (!target || target.length !== sourceArray.length) {
-            // Dim mismatch — just snap the fill in one go.
-            if (target && target.length === sourceArray.length) {
-                target.set(sourceArray);
-                texture.needsUpdate = true;
-            }
-            return;
-        }
-        const slicesPerChunk = Math.max(1, Math.ceil(nDepth / Math.max(1, chunks)));
-        for (let zStart = 0; zStart < nDepth; zStart += slicesPerChunk) {
-            const zEnd = Math.min(nDepth, zStart + slicesPerChunk);
-            const srcOffset = zStart * sliceSize;
-            const len = (zEnd - zStart) * sliceSize;
-            target.set(sourceArray.subarray(srcOffset, srcOffset + len), srcOffset);
-            texture.needsUpdate = true;
-            // Yield to the renderer so the GPU sees the partial fill.
-            await new Promise((resolve) => requestAnimationFrame(resolve));
-        }
-    }
-
-    /**
-     * Build the spherical Data3DTexture by embedding the streamed region into
-     * a full-world WORLD_SIZE grid. The streamed region is nearest-neighbor
-     * upsampled into the world grid's bounding box; cells outside stay 0.
-     *
-     * Depth mapping: streamed depth indices 0..nDepth-1 are stretched linearly
-     * across all world z-slots, giving a radial band on the sphere that spans
-     * the full depth range. Arguably the user's streamed depth range should
-     * map to a proportional world-depth band, but WORLD_SIZE.z=29 is a soft
-     * constant (UU-P07 fixture) rather than a physical depth axis, so stretch
-     * is the cleaner default until we have a per-dataset world depth model.
-     *
-     * Session 5: returns the built Data3DTexture instead of binding it to
-     * VolumeRenderer, so _finalizeStream can attach it to the new Dataset
-     * without clobbering whatever texture the active dataset currently owns.
-     *
-     * @private
-     * @returns {THREE.Data3DTexture|null}
-     */
-    _buildSphericalTextureFromStream() {
-        const APP = window.APP;
-        if (!APP?.WORLD_SIZE || !APP?.DATA_EXTENTS || !APP?.volumeRenderer) return null;
-
-        const s = this._streamState;
-        if (!s?.array || !s?.lats || !s?.lons) return null;
-
-        const wW = APP.WORLD_SIZE.x;
-        const wH = APP.WORLD_SIZE.y;
-        const wD = APP.WORLD_SIZE.z;
-        const { lonMin, lonMax, latMin, latMax } = APP.DATA_EXTENTS;
-        const lonRange = lonMax - lonMin || 1;
-        const latRange = latMax - latMin || 1;
-
-        const { nLon, nLat, nDepth, array, lats, lons, latAscending } = s;
-        if (nLon < 1 || nLat < 1 || nDepth < 1) return;
-
-        const sphArray = new Float32Array(wW * wH * wD);
-        const sliceSize = wW * wH;
-
-        // ── Geographic bounds of the streamed region ──────────────────────
-        // `lats` / `lons` come from the SERVER in native storage order; the
-        // pixel order in `array` may differ for lat because _processVolumeData
-        // flips ascending-lat datasets so that array row 0 = north (matches
-        // PRISM's planar mesh convention). lon is never flipped — column 0
-        // is always lons[0] regardless of ascending/descending.
-        const sLatFirst = lats[0];
-        const sLatLast = lats[nLat - 1];
-        const sLonFirst = lons[0];
-        const sLonLast = lons[nLon - 1];
-        const sLatMin = Math.min(sLatFirst, sLatLast);
-        const sLatMax = Math.max(sLatFirst, sLatLast);
-        const sLonMin = Math.min(sLonFirst, sLonLast);
-        const sLonMax = Math.max(sLonFirst, sLonLast);
-
-        // The lat that lives at array row 0 (and at row nLat-1) — always
-        // expressed as "the north edge of the array data" / "the south
-        // edge", regardless of source ordering. Used to map world lat →
-        // array sy. S6 fix: pre-S7 this read `lats[0]` directly which on
-        // NCOM (ascending lat, rows flipped) inverted the sphere texture
-        // — Mediterranean rendered with north and south swapped.
-        const arrayLatNorth = latAscending ? sLatMax : sLatFirst;
-        const arrayLatSouth = latAscending ? sLatMin : sLatLast;
-        const arrayLatRange = arrayLatNorth - arrayLatSouth || 1; // > 0
-
-        // World bounding-box cells that fall inside the streamed region.
-        const wxStart = Math.max(0, Math.floor(((sLonMin - lonMin) / lonRange) * wW));
-        const wxEnd = Math.min(wW, Math.ceil(((sLonMax - lonMin) / lonRange) * wW) + 1);
-        const wyStart = Math.max(0, Math.floor(((latMax - sLatMax) / latRange) * wH));
-        const wyEnd = Math.min(wH, Math.ceil(((latMax - sLatMin) / latRange) * wH) + 1);
-
-        // Lon stays signed: lons[0] is always at column 0.
-        const lonSpan = sLonLast - sLonFirst || 1;
-
-        for (let wz = 0; wz < wD; wz++) {
-            // Map world z [0..wD-1] linearly to streamed z [0..nDepth-1].
-            let sz = Math.floor((wz / Math.max(1, wD - 1)) * (nDepth - 1));
-            if (sz < 0) sz = 0;
-            else if (sz >= nDepth) sz = nDepth - 1;
-            const srcSlice = sz * nLon * nLat;
-            const dstSlice = wz * sliceSize;
-
-            for (let wy = wyStart; wy < wyEnd; wy++) {
-                // Invert world y → lat. The world Y axis runs north (wy=0)
-                // to south (wy=wH-1), so larger wy = lower lat.
-                const lat = latMax - (wy + 0.5) * (latRange / wH);
-                // Map lat → array sy: sy=0 lives at arrayLatNorth, sy=nLat-1
-                // at arrayLatSouth, regardless of source storage order.
-                let sy = Math.round(((arrayLatNorth - lat) / arrayLatRange) * (nLat - 1));
-                if (sy < 0) sy = 0;
-                else if (sy >= nLat) sy = nLat - 1;
-                const srcRow = srcSlice + sy * nLon;
-                const dstRow = dstSlice + wy * wW;
-
-                for (let wx = wxStart; wx < wxEnd; wx++) {
-                    const lon = lonMin + (wx + 0.5) * (lonRange / wW);
-                    let sx = Math.round(((lon - sLonFirst) / lonSpan) * (nLon - 1));
-                    if (sx < 0) sx = 0;
-                    else if (sx >= nLon) sx = nLon - 1;
-                    sphArray[dstRow + wx] = array[srcRow + sx];
-                }
-            }
-        }
-
-        // Build a detached Data3DTexture — do NOT bind it to the renderer.
-        // The caller (usually _finalizeStream) attaches it to the new Dataset
-        // and the ACTIVE_DATASET_CHANGED handler swaps it into the renderer
-        // when the dataset becomes active.
-        const tex = new THREE.Data3DTexture(sphArray, wW, wH, wD);
-        tex.format = THREE.RedFormat;
-        tex.type = THREE.FloatType;
-        tex.minFilter = THREE.LinearFilter;
-        tex.magFilter = THREE.LinearFilter;
-        tex.unpackAlignment = 1;
-        tex.needsUpdate = true;
-        log.info(`Spherical texture built from streamed region: ${wW}×${wH}×${wD}`);
-        return tex;
     }
 
     /** Cancel an in-flight stream. */
@@ -4686,39 +4373,10 @@ export class RemoteDataPanel {
     }
 
     /**
-     * Build the streamed-frame timeline adapter used by both
-     * `_finalizeStream` and `_applySubsetInPlace`. The adapter swaps the
-     * dataset's own volume slot (`VolumeRenderer.setDatasetTexture`) to
-     * the frame whose index lands at `floor(progress * frames.length)`,
-     * clamped to bounds. Never the active slot: group-sibling sync drives
-     * several streams' adapters at once.
-     *
-     * @param {Array<{planarTexture: THREE.Data3DTexture}>} frames
-     * @param {string} datasetId
-     * @returns {{setProgress: (p:number)=>void}}
-     * @private
-     */
-    _createStreamedFrameAdapter(frames, datasetId) {
-        return {
-            setProgress(progress) {
-                const APP = typeof window !== 'undefined' ? window.APP : null;
-                if (!APP?.volumeRenderer?.setDatasetTexture) return;
-                let idx = Math.floor(progress * frames.length);
-                if (idx < 0) idx = 0;
-                else if (idx >= frames.length) idx = frames.length - 1;
-                const frame = frames[idx];
-                if (frame?.planarTexture) {
-                    APP.volumeRenderer.setDatasetTexture(datasetId, frame.planarTexture);
-                }
-            },
-        };
-    }
-
-    /**
-     * In-place subset update: no network traffic, no texture rebuild. We
-     * update the dataset's stored cascade, narrow clipping windows to the
-     * new lat/lon/depth, update the gradient mapping window, and — for
-     * multi-frame streams — drop frames outside the narrowed time range.
+     * In-place subset update: no network traffic. We update the dataset's
+     * stored cascade, narrow clipping windows to the new lat/lon/depth,
+     * update the gradient mapping window, and — for multi-frame streams —
+     * drop frames outside the narrowed time range (its layer is made again).
      * Downstream UI (gradient editor, clipping sliders, control bridges,
      * data analysis probe) resyncs by re-routing through syncGlobalControls.
      *
@@ -4788,47 +4446,23 @@ export class RemoteDataPanel {
             dataset.clipping.depth.bottom = bucketMinKm + fHi * bucketSpan;
         }
 
-        // Multi-frame streams: narrow the frame list to the new time
-        // window. Before disposing dropped textures we rebind the renderer
-        // to the first kept frame so we never `dispose()` a Data3DTexture
-        // that's still a live material uniform (would nuke the volume).
-        const frames = dataset.getStreamedFrames?.();
-        if (frames?.length && newQ.timeRange?.start && newQ.timeRange?.end) {
+        // Multi-frame streams: narrow the frame list to the new time window;
+        // the layer is made again over the kept frames.
+        const frames = dataset._localData?.frames;
+        if (frames?.length > 1 && newQ.timeRange?.start && newQ.timeRange?.end) {
             const nStart = new Date(newQ.timeRange.start).getTime();
             const rawEnd = new Date(newQ.timeRange.end).getTime();
             const nEnd = Number.isFinite(rawEnd) ? rawEnd + 86400000 - 1 : rawEnd; // end-of-day inclusive
             if (Number.isFinite(nStart) && Number.isFinite(nEnd) && nEnd >= nStart) {
-                const keep = [];
-                const drop = [];
-                for (const f of frames) {
-                    if (f.timeMs >= nStart && f.timeMs <= nEnd) keep.push(f);
-                    else drop.push(f);
-                }
+                const keep = frames.filter((f) => f.timeMs >= nStart && f.timeMs <= nEnd);
                 if (keep.length && keep.length !== frames.length) {
-                    // Defensive rebind: any texture still bound on the
-                    // renderer's material is swapped to `keep[0]` before
-                    // the dispose loop touches it.
-                    if (APP?.volumeRenderer?.setDatasetTexture && keep[0].planarTexture) {
-                        try {
-                            APP.volumeRenderer.setDatasetTexture(dataset.id, keep[0].planarTexture);
-                        } catch (err) {
-                            log.warn('Rebind before dispose failed:', err);
-                        }
-                    }
-                    for (const f of drop) {
-                        try {
-                            f.planarTexture?.dispose?.();
-                        } catch (_) {
-                            /* swallow */
-                        }
-                    }
-                    const tMin = keep[0].timeMs;
-                    const tMax = keep[keep.length - 1].timeMs;
-                    dataset.setStreamedFrames?.(
-                        keep,
-                        { min: tMin, max: tMax },
-                        this._createStreamedFrameAdapter(keep, dataset.id)
-                    );
+                    dataset._localData = { frames: keep };
+                    if (keep.length > 1) md.timeRange = { min: keep[0].timeMs, max: keep[keep.length - 1].timeMs };
+                    else delete md.timeRange;
+                    eventBus.emit(RemoteDataEvents.DATASET_IMPORTED, { dataset, schema: null });
+                    // The selected volume stays the engine's active one
+                    if (APP?.projectManager?.activeDatasetId === dataset.id)
+                        APP.volumeRenderer?.setActiveDataset(dataset.id);
                 }
             }
         }
@@ -4978,11 +4612,9 @@ export class RemoteDataPanel {
         }
 
         // Defence-in-depth: a VOLUMETRIC_3D Dataset without spatial bounds
-        // forces _swapVolumeTexturesForDataset (prism-app.html) to fall back
-        // to UU-P07's hardcoded altBounds, producing an empty blue volume
-        // shaped like Spakman's. We reach this path only when extent
-        // enrichment failed upstream — refuse the emit so the user sees a
-        // clear error instead of silent state corruption.
+        // cannot be placed (its layer refuses it). We reach this path only
+        // when extent enrichment failed upstream — refuse the emit so the
+        // user sees a clear error instead of an empty dataset.
         const hasGeoExtents = !!(this._extents.lat && this._extents.lon);
         if (dataSpec === DataSpec.VOLUMETRIC_3D && (!hasGeoExtents || !this._extents.depth)) {
             const missing = [];

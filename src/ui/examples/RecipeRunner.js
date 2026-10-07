@@ -404,10 +404,7 @@ function viewportSetGeo(APP, step) {
     const lat = step.lat || {};
     const lon = step.lon || {};
     vm.setViewportFromGeo(lon.min ?? -180, lon.max ?? 180, lat.min ?? -90, lat.max ?? 90);
-    // Sync mesh positions + layer transforms without re-extracting the
-    // volume texture (recreateTexture would overwrite MEDSEA slot textures
-    // with worldData). updateMeshScale positions regional volumes correctly.
-    if (typeof vm.updateMeshScale === 'function') vm.updateMeshScale();
+    // Layers follow the new view
     if (vm.onViewportChanged) vm.onViewportChanged();
     APP.updateDEMTrackingPosition?.();
 }
@@ -474,22 +471,7 @@ async function remoteRestore(APP, step) {
         // manifest. Just attach the binary data to it.
         const pm = APP.projectManager;
         const ds = pm ? pm.getAllDatasets().find((d) => d.name === step.name || d.id === step.datasetId) : null;
-        if (ds) {
-            if (step._assetFrameData) {
-                ds._streamedFrames = step._assetFrameData
-                    .filter((f) => f.data)
-                    .map((f) => ({
-                        planarArray: f.data,
-                        planarTexture: null,
-                        timeMs: f.timeMs,
-                    }));
-                ds._streamedTimeRange = step.timeRange || null;
-                ds._isLoaded = true;
-            } else if (step._assetData) {
-                ds._volumeData = step._assetData;
-                ds._isLoaded = true;
-            }
-        }
+        if (ds) attachEmbeddedVolume(APP, ds, step);
         return;
     }
 
@@ -510,7 +492,7 @@ async function remoteRestore(APP, step) {
     const pm = APP.projectManager;
     if (pm) {
         const stub = pm.getAllDatasets().find((d) => d.name === step.name || d.id === step.datasetId);
-        if (stub && !stub._volumeData && !stub._streamedFrames?.length) {
+        if (stub && !stub._localData) {
             pm.removeDataset(stub.id);
         }
     }
@@ -612,24 +594,29 @@ function importRestore(APP, step) {
         return;
     }
 
-    if (step._assetFrameData) {
-        ds._streamedFrames = step._assetFrameData
-            .filter((f) => f.data)
-            .map((f) => ({
-                planarArray: f.data,
-                planarTexture: null,
-                timeMs: f.timeMs,
-            }));
-        ds._streamedTimeRange = step.timeRange || null;
-        ds._isLoaded = true;
-        log.info(`Restored imported dataset "${step.name}" (${ds._streamedFrames.length} frames)`);
-    } else if (step._assetData) {
-        ds._volumeData = step._assetData;
-        ds._isLoaded = true;
-        log.info(`Restored imported dataset "${step.name}" (${ds._volumeData.length} samples)`);
+    if (attachEmbeddedVolume(APP, ds, step)) {
+        log.info(`Restored imported dataset "${step.name}" (${ds._localData.frames.length} frame(s))`);
     } else {
         log.warn(`import.restore: no embedded data for "${step.name}" — re-import needed`);
     }
+}
+
+/**
+ * Older files: a dataset's values embedded as recipe assets (one array or
+ * frames over time) become its own data; a volume's layer draws them.
+ * @returns {boolean} Whether the step carried data
+ */
+function attachEmbeddedVolume(APP, ds, step) {
+    const frames = step._assetFrameData
+        ? step._assetFrameData.filter((f) => f.data).map((f) => ({ data: f.data, timeMs: f.timeMs }))
+        : step._assetData
+          ? [{ data: step._assetData }]
+          : [];
+    if (!frames.length) return false;
+    ds._localData = { frames };
+    if (step.timeRange) ds.dataMetadata.timeRange = { ...step.timeRange };
+    if (ds.dataSpec === DataSpec.VOLUMETRIC_3D) APP.layers?.create(ds);
+    return true;
 }
 
 // ────────────────────────────────────────────────────────────────────

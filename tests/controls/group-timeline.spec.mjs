@@ -11,8 +11,14 @@ test('multi-child non-TS timeline group shows its synced layers', async ({ prism
         const { Dataset, DataSpec } = await import('./src/project/Dataset.js');
         const ids = [];
         for (const name of ['F03 A', 'F03 B']) {
-            const ds = new Dataset({ name, dataSpec: DataSpec.VOLUMETRIC_3D, dataMetadata: { group: 'F03 Group' } });
-            ds.setStreamedFrames([], { min: Date.UTC(2024, 5, 1), max: Date.UTC(2024, 5, 7) }, { setProgress() {} });
+            const ds = new Dataset({
+                name,
+                dataSpec: DataSpec.VOLUMETRIC_3D,
+                dataMetadata: {
+                    group: 'F03 Group',
+                    timeRange: { min: Date.UTC(2024, 5, 1), max: Date.UTC(2024, 5, 7) },
+                },
+            });
             projectManager.addDataset(ds);
             ids.push(ds.id);
         }

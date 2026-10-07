@@ -128,6 +128,13 @@ export function createDEMBridge(app, datasetId) {
     };
 }
 
+/** Volume resolution controls → dataset visualization fields. */
+const RESOLUTION_FIELDS = {
+    resolution_lon: 'resolutionLon',
+    resolution_lat: 'resolutionLat',
+    resolution_depth: 'resolutionDepth',
+};
+
 /**
  * Create a bridge for VOLUMETRIC_3D datasets.
  * @param {Object} app - APP global object
@@ -140,12 +147,6 @@ export function createVolumeBridge(app, datasetId) {
         return ds?.visualization;
     };
     let _resDebounce = null;
-    const _debouncedRecreate = () => {
-        clearTimeout(_resDebounce);
-        _resDebounce = setTimeout(() => {
-            if (app.viewportManager) app.viewportManager.recreateTexture();
-        }, 150);
-    };
     return {
         applyValue(controlId, value) {
             switch (controlId) {
@@ -174,17 +175,11 @@ export function createVolumeBridge(app, datasetId) {
                 case 'resolution_lon':
                 case 'resolution_lat':
                 case 'resolution_depth': {
-                    const vm = app.viewportManager;
-                    if (vm) {
-                        const axis = controlId === 'resolution_lon' ? 'x' : controlId === 'resolution_lat' ? 'y' : 'z';
-                        const ds = app.projectManager?.getDataset(datasetId);
-                        const dimKey = axis === 'x' ? 'x' : axis === 'y' ? 'y' : 'z';
-                        const nativeDim = ds?.dataMetadata?.dimensions?.[dimKey];
-                        // Value equal to native dimension → no override (null)
-                        const v = Math.round(value);
-                        vm._resolutionOverride[axis] = nativeDim && v >= nativeDim ? null : v;
-                    }
-                    _debouncedRecreate();
+                    // A world grid uploads the cells in view at most at these sizes
+                    const v = _vis();
+                    if (v) v[RESOLUTION_FIELDS[controlId]] = Math.round(value);
+                    clearTimeout(_resDebounce);
+                    _resDebounce = setTimeout(() => app.layers?.get(datasetId)?.setResolution?.(), 150);
                     break;
                 }
                 case 'threshold_min':

@@ -70,162 +70,34 @@ export class DatasetEventRouter {
     }
 
     // ================================================================
-    // Volume texture swap (per-dataset slot management)
+    // Active volume
     // ================================================================
 
-    swapVolumeTexturesForDataset(dataset) {
+    /**
+     * Point the volume engine's active-slot aliases at this volume (read by
+     * the bridge, pivot, voxel hover, Go-to and lasso extents) and apply its
+     * render mode and lighting, which the engine still shares between slots.
+     * Each volume's layer owns its slot, textures and timeline.
+     */
+    _activateVolume(dataset) {
         const APP = this.APP;
-        if (!dataset || dataset.dataSpec !== DataSpec.VOLUMETRIC_3D || !APP.volumeRenderer) return;
-
-        // Already the active volume — skip re-application of visualization
-        // state. Routine Outliner clicks (dataset or group re-selection)
-        // must not mutate renderer state; setRenderMode() has side effects
-        // (e.g. zeroing lighting for MIP) that can desync from the live
-        // uniform values.
-        if (APP.volumeRenderer._activeDatasetId === dataset.id) return;
-
-        // Unregister prior streamed 4D adapter
-        if (APP._activeStreamedTimelineAdapter) {
-            APP.timelineAnimator?.unregisterRenderer(APP._activeStreamedTimelineAdapter);
-            APP._activeStreamedTimelineAdapter = null;
-        }
-        const streamedAdapter = dataset.getStreamedTimelineAdapter?.();
-
-        const planarTex = dataset.getPlanarVolumeTexture?.();
-        const sphericalTex = dataset.getSphericalVolumeTexture?.();
-        const gradientTex = dataset.getGradientTexture?.();
-
-        const slots = APP.volumeRenderer._datasetSlots;
-        if (slots && !slots.has(dataset.id)) {
-            const depth = dataset.dataMetadata?.bounds?.depth;
-            const hasValidDepthBounds =
-                Array.isArray(depth) && depth.length === 2 && Number.isFinite(depth[0]) && Number.isFinite(depth[1]);
-            if (!hasValidDepthBounds) {
-                log.error(
-                    `Refusing to register volume slot for "${dataset.name}" (${dataset.id}): ` +
-                        `dataMetadata.bounds.depth is missing or invalid. This usually means an ` +
-                        `OPeNDAP/ERDDAP import emitted a half-formed VOLUMETRIC_3D dataset. ` +
-                        `Remove the dataset from the Outliner.`
-                );
-                return;
-            }
-            const altBounds = { topM: depth[0], bottomM: depth[1] };
-            const isRegional = !!dataset._viewportGeo && dataset.id !== APP.projectManager?.volumeDatasetId;
-            APP.volumeRenderer.registerDataset(dataset.id, {
-                altBounds,
-                planarTex: planarTex || undefined,
-                sphericalTex: sphericalTex || undefined,
-                gradientTex: gradientTex || undefined,
-                visible: dataset.visualization?.visible !== false,
-                viewportGeo: isRegional ? dataset._viewportGeo : undefined,
-                depthLevels: dataset._depthLevelsVerified ? dataset._depthLevels : undefined,
-            });
-        } else if (slots) {
-            APP.volumeRenderer.setDatasetTexture(dataset.id, planarTex ?? undefined, sphericalTex ?? undefined);
-            if (gradientTex && APP.volumeRenderer.setDatasetGradient) {
-                APP.volumeRenderer.setDatasetGradient(dataset.id, gradientTex);
-            }
-        }
-
-        APP.volumeRenderer.setActiveDataset(dataset.id);
-
-        const storedMode = dataset.visualization?.renderMode;
-        if (storedMode) APP.volumeRenderer.setRenderMode(storedMode);
-
+        const vr = APP.volumeRenderer;
+        if (dataset?.dataSpec !== DataSpec.VOLUMETRIC_3D || !vr?._datasetSlots.has(dataset.id)) return;
+        // Routine re-selection must not re-apply state (setRenderMode zeroes MIP lighting)
+        if (vr._activeDatasetId === dataset.id) return;
+        vr.setActiveDataset(dataset.id);
         const vis = dataset.visualization || {};
-        if (Number.isFinite(vis.thresholdMin)) APP.volumeRenderer.setRangeMin(vis.thresholdMin);
-        if (Number.isFinite(vis.thresholdMax)) APP.volumeRenderer.setRangeMax(vis.thresholdMax);
-        if (Number.isFinite(vis.opacity)) {
-            if (APP.volumeRenderer.materialPlanar)
-                APP.volumeRenderer.materialPlanar.uniforms.opacity.value = vis.opacity;
-            if (APP.volumeRenderer.materialSpherical)
-                APP.volumeRenderer.materialSpherical.uniforms.opacity.value = vis.opacity;
-        }
-        if (Number.isFinite(vis.lighting)) APP.volumeRenderer.setLightingIntensity(vis.lighting);
-        if (Number.isFinite(vis.raySteps)) APP.volumeRenderer.setSteps(vis.raySteps);
-
-        if (APP.volumeRenderer.setDatasetVisible) {
-            APP.volumeRenderer.setDatasetVisible(dataset.id, dataset.visualization?.visible !== false);
-        }
-
-        // Wire streamed 4D adapter AFTER setActiveDataset
-        if (streamedAdapter && APP.timelineAnimator?.registerRenderer) {
-            APP.timelineAnimator.registerRenderer(streamedAdapter);
-            APP._activeStreamedTimelineAdapter = streamedAdapter;
-            streamedAdapter.setProgress(0);
-        }
-
-        // RULE: ACTIVE_DATASET_CHANGED must NEVER move the viewport.
-        // Regional volumes position themselves within any viewport via the
-        // slot.viewportGeo system in updateMeshScale(). Only "Go to layer"
-        // should reposition. The old setViewportFromGeo call here caused
-        // desync between volumes, WMS overlays, and DEM basemap.
-        APP.viewportManager?.updateMeshScale?.();
+        if (vis.renderMode) vr.setRenderMode(vis.renderMode);
+        if (Number.isFinite(vis.lighting)) vr.setLightingIntensity(vis.lighting);
 
         // Refresh LassoTool extents
-        if (APP.lassoTool && APP.volumeRenderer?.meshPlanar) {
-            const meshScale = APP.volumeRenderer.meshPlanar.scale;
+        if (APP.lassoTool && vr.meshPlanar) {
+            const meshScale = vr.meshPlanar.scale;
             const volumeHalfSize = new THREE.Vector3(meshScale.x / 2, meshScale.z / 2, meshScale.y / 2);
             APP.lassoTool.setVolumeHalfSize(volumeHalfSize);
         }
 
         this._updateCornerLabels();
-    }
-
-    // ================================================================
-    // Group timeline sync helpers
-    // ================================================================
-
-    /**
-     * Unregister any adapters that were registered for group-sibling sync.
-     * Called when leaving a group or switching to a different dataset.
-     */
-    _cleanupGroupTimelineAdapters() {
-        const APP = this.APP;
-        if (APP._groupTimelineAdapters) {
-            for (const a of APP._groupTimelineAdapters) {
-                APP.timelineAnimator?.unregisterRenderer(a);
-            }
-            APP._groupTimelineAdapters = null;
-        }
-    }
-
-    /**
-     * Register timeline adapters for all visible siblings in the same group.
-     * This enables synchronized playback: playing Temperature also advances
-     * Salinity and Currents (and vice versa).
-     */
-    _registerGroupSiblingAdapters(dataset) {
-        const APP = this.APP;
-        this._cleanupGroupTimelineAdapters();
-
-        const group = dataset.dataMetadata?.group;
-        if (!group) return;
-
-        const siblings = APP.projectManager
-            .getAllDatasets()
-            .filter(
-                (d) =>
-                    d.id !== dataset.id &&
-                    d.dataMetadata?.group === group &&
-                    d.getVisualizationAptitudes().supportsTimeline &&
-                    d.visualization?.visible !== false
-            );
-        if (siblings.length === 0) return;
-
-        const adapters = [];
-        for (const sib of siblings) {
-            const va = sib.getStreamedTimelineAdapter?.();
-            if (va) {
-                APP.timelineAnimator?.registerRenderer(va);
-                adapters.push(va);
-            }
-            // Vector-field layers are on the timeline already (their own registration)
-        }
-        if (adapters.length > 0) {
-            APP._groupTimelineAdapters = adapters;
-            log.info(`Group sync: ${adapters.length} sibling adapter(s) registered for "${group}"`);
-        }
     }
 
     // ================================================================
@@ -278,7 +150,6 @@ export class DatasetEventRouter {
             APP.timelinePanel.setTitle(`Timeline: ${dataset.name}`);
             APP.timelinePanel.show();
             this._showVectorFieldWidgets();
-            this._registerGroupSiblingAdapters(dataset);
             return;
         }
 
@@ -325,14 +196,12 @@ export class DatasetEventRouter {
             return;
         }
 
-        // Streamed VOLUMETRIC_3D with multiple time frames (S7)
-        const streamedTr = dataset.getStreamedTimeRange?.();
-        const streamedFrames = dataset.getStreamedFrames?.();
-        if (streamedTr && streamedFrames?.length > 1) {
-            APP.timelinePanel.setTimeRange(streamedTr);
-            APP.timelinePanel.setTitle(`Timeline: ${dataset.name} \u2014 ${streamedFrames.length} frames`);
+        // Volumes over time (streams, MEDSEA series)
+        if (dataset.dataSpec === DataSpec.VOLUMETRIC_3D) {
+            const frames = APP.layers?.get(dataset.id)?.frameCount;
+            APP.timelinePanel.setTimeRange(dataset.dataMetadata.timeRange);
+            APP.timelinePanel.setTitle(`Timeline: ${dataset.name}${frames > 1 ? ` \u2014 ${frames} frames` : ''}`);
             APP.timelinePanel.show();
-            this._registerGroupSiblingAdapters(dataset);
             return;
         }
 
@@ -458,7 +327,7 @@ export class DatasetEventRouter {
             let tMin = Infinity,
                 tMax = -Infinity;
             for (const ds of timelineChildren) {
-                const tr = ds.getStreamedTimeRange?.() || ds.s111Metadata?.timeRange;
+                const tr = ds.dataMetadata?.timeRange || ds.s111Metadata?.timeRange;
                 if (tr) {
                     if (tr.min < tMin) tMin = tr.min;
                     if (tr.max > tMax) tMax = tr.max;
@@ -466,26 +335,10 @@ export class DatasetEventRouter {
             }
 
             if (tMin < tMax) {
-                // Unregister any prior standalone adapter
-                if (APP._activeStreamedTimelineAdapter) {
-                    APP.timelineAnimator?.unregisterRenderer(APP._activeStreamedTimelineAdapter);
-                    APP._activeStreamedTimelineAdapter = null;
-                }
-
-                // Register all visible children's adapters
-                const adapters = [];
-                let hasCurrents = false;
-                for (const ds of timelineChildren) {
-                    if (ds.visualization?.visible === false) continue;
-                    const va = ds.getStreamedTimelineAdapter?.();
-                    if (va) {
-                        APP.timelineAnimator?.registerRenderer(va);
-                        adapters.push(va);
-                    }
-                    if (ds.dataSpec === DataSpec.S111_CURRENT) hasCurrents = true;
-                }
-                // Vector-field layers are on the timeline already (their own registration)
-                APP._groupTimelineAdapters = adapters.length > 0 ? adapters : null;
+                // Each child's layer is on the timeline already (its own registration)
+                const hasCurrents = timelineChildren.some(
+                    (ds) => ds.visualization?.visible !== false && ds.dataSpec === DataSpec.S111_CURRENT
+                );
 
                 APP.timelinePanel.setTimeRange({ min: tMin, max: tMax });
                 const visCount = timelineChildren.filter((d) => d.visualization?.visible !== false).length;
@@ -495,7 +348,6 @@ export class DatasetEventRouter {
                 // The display widgets act on the group's vector fields
                 if (hasCurrents) this._showVectorFieldWidgets();
 
-                log.info(`Group timeline sync: ${adapters.length} adapters for "${groupKey}"`);
                 return;
             }
         }
@@ -514,12 +366,11 @@ export class DatasetEventRouter {
         log.info('Active dataset changed:', datasetId);
 
         APP.navigationHelpers?.clearGroupState();
-        this._cleanupGroupTimelineAdapters();
 
         const dataset = APP.projectManager.getDataset(datasetId);
         if (!dataset) return;
 
-        this.swapVolumeTexturesForDataset(dataset);
+        this._activateVolume(dataset);
 
         if (APP.controlFactory) {
             const bridge = this._createBridgeForDataset(APP, dataset);
@@ -543,14 +394,13 @@ export class DatasetEventRouter {
             APP.controlFactory.clearSchemaFolders();
         }
         APP.navigationHelpers?.clearGroupState();
-        this._cleanupGroupTimelineAdapters();
 
         const childDatasets = childIds.map((id) => APP.projectManager.getDataset(id)).filter(Boolean);
 
         // Single-child group — delegate to per-dataset paths
         if (childDatasets.length === 1) {
             const child = childDatasets[0];
-            this.swapVolumeTexturesForDataset(child);
+            this._activateVolume(child);
             if (APP.controlFactory) {
                 const schema = child._inferredSchema || child.getControlSchema();
                 const bridge = this._createBridgeForDataset(APP, child);
@@ -599,18 +449,8 @@ export class DatasetEventRouter {
     _onVisibilityChanged(datasetId, visible) {
         const APP = this.APP;
         const projectManager = APP.projectManager;
-        const viewportManager = APP.viewportManager;
 
         const volDs = projectManager.getDataset(datasetId);
-
-        // Volume visibility
-        if (volDs?.dataSpec === DataSpec.VOLUMETRIC_3D && APP.volumeRenderer) {
-            APP.volumeRenderer.setDatasetVisible(datasetId, visible);
-            log.info(`Volume visibility changed (${volDs.name}):`, visible);
-            if (visible && viewportManager._volumeTextureStale) {
-                viewportManager.recreateTexture();
-            }
-        }
 
         // GEBCO_2024 DEM
         if (datasetId === projectManager.gebcoDatasetId && APP.demRendererGEBCO) {

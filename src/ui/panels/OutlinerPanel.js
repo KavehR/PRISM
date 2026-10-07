@@ -13,7 +13,7 @@
 
 import { eventBus } from '../../utils/EventBus.js';
 import { projectManager, ProjectEvents } from '../../project/ProjectManager.js';
-import { DataSpec, DatasetEvents } from '../../project/Dataset.js';
+import { DatasetEvents } from '../../project/Dataset.js';
 import { typeRegistry } from '../../types/TypeRegistry.js';
 import { outlinerIcon } from '../../types/common.js';
 import { createLogger } from '../../utils/Logger.js';
@@ -1467,15 +1467,7 @@ export class OutlinerPanel {
         // Hide the dataset first
         dataset.setVisible(false);
 
-        // S8.2: unregister the VolumeRenderer slot so its mesh + cloned
-        // material are removed from the scene and freed. Other
-        // volumetric datasets (e.g. UU-P07) keep their own slots intact.
-        const APP = window.APP;
-        if (dataset.dataSpec === DataSpec.VOLUMETRIC_3D && APP?.volumeRenderer?.unregisterDataset) {
-            APP.volumeRenderer.unregisterDataset(datasetId);
-        }
-
-        // Remove from ProjectManager
+        // Remove from ProjectManager (the host disposes its layer)
         projectManager.removeDataset(datasetId);
 
         log.info(`Dataset removed: ${dataset.name} (${datasetId})`);

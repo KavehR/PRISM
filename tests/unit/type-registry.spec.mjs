@@ -175,10 +175,8 @@ test('aptitudes come from the registrations', async ({ page }) => {
                 a.supportsTimeline,
             ];
         }
-        const streamed = new Dataset({ dataSpec: 'volume' });
-        streamed._streamedTimeRange = { min: 0, max: 1 };
         const timeline = [
-            streamed,
+            new Dataset({ dataSpec: 'volume', dataMetadata: { timeRange: { min: 0, max: 1 } } }),
             new Dataset({ dataSpec: 'wms', wmsMetadata: { dimensions: { time: { values: ['2025-01-01'] } } } }),
             new Dataset({ dataSpec: 'vector-features', dataMetadata: { colorQuantified: true } }),
             new Dataset({ dataSpec: '2d-field', fieldMetadata: { timeRange: { min: 0, max: 1 } } }),

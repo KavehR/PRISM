@@ -57,6 +57,18 @@ export class LayerList {
         for (const layer of this._layers.values()) layer.setViewport(view);
     }
 
+    /**
+     * [datasetId, layer] of the layers whose type declares `capability` for
+     * their dataset (LayerContract).
+     * @param {string} capability - Key of LAYER_CAPABILITIES
+     */
+    *declaring(capability) {
+        for (const [id, layer] of this._layers) {
+            const dataset = this._datasets.get(id);
+            if (declares(typeRegistry.get(dataset.dataSpec), capability, dataset)) yield [id, layer];
+        }
+    }
+
     /** Per-frame work of the layers that declare it (render loop). */
     tick() {
         for (const layer of this._ticking) layer.tick();

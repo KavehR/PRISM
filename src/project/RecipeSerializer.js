@@ -205,7 +205,7 @@ export function serializeRecipes(projectManager, options = {}) {
         if (ds.dataSource?.type === 'file' && ds.dataSource?.format === 'geojson') continue; // handled in Pass 2b
         if (resolveBundleKey(ds)) continue; // bundle data on disk
 
-        const hasBinary = ds._volumeData || ds._streamedFrames?.length > 0;
+        const hasBinary = ds._localData?.frames?.length > 0;
         if (!hasBinary) continue;
 
         const step = {
@@ -245,7 +245,7 @@ export function estimateSize(projectManager, portable) {
         bytes += 512; // per-dataset metadata overhead
         // Data its type embeds (local imports; remote data when portable)
         for (const asset of Object.values(saveEntry(ds, { portable })?.assets || {})) bytes += asset.byteLength;
-        const hasBinary = ds._volumeData || ds._streamedFrames?.length > 0;
+        const hasBinary = ds._localData?.frames?.length > 0;
 
         // Remote data: only in portable mode
         if (portable && ds.dataMetadata?.remoteQuery && hasBinary) {
@@ -268,13 +268,7 @@ export function estimateSize(projectManager, portable) {
 
 function _datasetBinarySize(ds) {
     let size = 0;
-    if (ds._streamedFrames?.length > 0) {
-        for (const f of ds._streamedFrames) {
-            if (f.planarArray) size += f.planarArray.byteLength;
-        }
-    } else if (ds._volumeData) {
-        size += ds._volumeData.byteLength;
-    }
+    for (const f of ds._localData?.frames || []) if (f.data) size += f.data.byteLength;
     return size;
 }
 
@@ -285,27 +279,22 @@ function _formatBytes(bytes) {
 }
 
 /**
- * Embed a dataset's binary data (Float32 volume or streamed frames)
+ * Embed a dataset's binary data (one Float32 array, or frames over time)
  * into asset entries and annotate the recipe step with references.
  */
 function _embedDatasetBinary(ds, step, assetEntries) {
-    if (ds._streamedFrames?.length > 0) {
+    const frames = ds._localData?.frames || [];
+    if (frames.length > 1) {
         step.assetFrames = [];
-        for (let i = 0; i < ds._streamedFrames.length; i++) {
-            const frame = ds._streamedFrames[i];
-            if (frame.planarArray) {
-                const { assetKey: ak } = _addAsset(assetEntries, ds.id, `frame${i}`, frame.planarArray);
-                step.assetFrames.push({ key: ak, timeMs: frame.timeMs });
-            }
-        }
-        if (ds._streamedTimeRange) {
-            step.timeRange = {
-                min: ds._streamedTimeRange.min,
-                max: ds._streamedTimeRange.max,
-            };
-        }
-    } else if (ds._volumeData) {
-        const { assetKey: ak } = _addAsset(assetEntries, ds.id, 'data', ds._volumeData);
+        frames.forEach((frame, i) => {
+            if (!frame.data) return;
+            const { assetKey: ak } = _addAsset(assetEntries, ds.id, `frame${i}`, frame.data);
+            step.assetFrames.push({ key: ak, timeMs: frame.timeMs });
+        });
+        const tr = ds.dataMetadata?.timeRange;
+        if (tr) step.timeRange = { min: tr.min, max: tr.max };
+    } else if (frames[0]?.data) {
+        const { assetKey: ak } = _addAsset(assetEntries, ds.id, 'data', frames[0].data);
         step.assetKey = ak;
     }
 }

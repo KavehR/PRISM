@@ -91,7 +91,6 @@ export const ClipMode = {
 export const VolumeRendererEvents = {
     PROJECTION_CHANGE: 'volume:projectionChange',
     RENDER_MODE_CHANGE: 'volume:renderModeChange',
-    CLIPPING_UPDATE: 'volume:clippingUpdate',
     TEXTURE_UPDATE: 'volume:textureUpdate',
 };
 
@@ -209,20 +208,6 @@ export class VolumeRenderer extends BaseRenderer {
             rotation: [0.0, 0.0, 0.0], // rotation around X, Y, Z
         };
 
-        /**
-         * SDF clipping state
-         * @type {Object}
-         */
-        this.sdfClip = {
-            enabled: false,
-            mode: ClipMode.SUBTRACT,
-            vertices: [],
-            planeNormal: null,
-            planePoint: null,
-            depthMin: 0.0,
-            depthMax: 1.0,
-        };
-
         /** Renderer-level flag for debug-voxel highlight */
         this._debugVoxelActive = false;
     }
@@ -246,15 +231,12 @@ export class VolumeRenderer extends BaseRenderer {
         this._sphereGeometry = new THREE.SphereGeometry(1.0, 64, 64);
 
         // Build the TEMPLATE material pair. Slots clone these so each
-        // volumetric dataset carries its own per-slot uniforms (map,
-        // rangeMin/Max, opacity, gradient, steps, etc.) while global
-        // uniforms (clippingValues, sdfClip*) are broadcast to every
-        // slot by ClippingManager + setSDFClipping.
+        // volumetric dataset carries its own uniforms (map, rangeMin/Max,
+        // opacity, gradient, steps, clipping, lasso, etc.).
         this.createMaterials();
 
-        // Slots own the meshes. No first mesh is created at init() — the
-        // host (autoLoadTestData / _finalizeStream) registers a slot per
-        // dataset, which adds the slot's meshes to the scene.
+        // Slots own the meshes. No first mesh is created at init() — each
+        // volume layer (VolumeLayer.js) registers its dataset's slot.
 
         this.trackDisposable(this._boxGeometry);
         this.trackDisposable(this._sphereGeometry);
@@ -2667,6 +2649,18 @@ export class VolumeRenderer extends BaseRenderer {
     }
 
     /**
+     * Projection of one slot (each layer follows the host's projection).
+     * @param {string} datasetId
+     * @param {ProjectionMode} mode
+     */
+    setSlotProjection(datasetId, mode) {
+        const slot = this._datasetSlots.get(datasetId);
+        if (!slot) return;
+        slot.projection = mode;
+        this._applySlotVisibility(slot);
+    }
+
+    /**
      * Set projection mode for every slot; each draws while its own
      * `visible` flag is on.
      *
@@ -2687,22 +2681,8 @@ export class VolumeRenderer extends BaseRenderer {
      * @param {RenderMode|string} mode - Render mode (0/'iso' or 1/'mip')
      */
     setRenderMode(mode) {
-        // Normalize: the dropdown may pass labels ("ISO Surface") or values ("iso")
-        if (typeof mode === 'string') {
-            const lower = mode.toLowerCase();
-            if (lower.startsWith('iso')) mode = 'iso';
-            else if (lower === 'mip ao' || lower === 'mip_ao') mode = 'mip_ao';
-            else if (lower === 'mip lit' || lower === 'mip_lit') mode = 'mip_lit';
-            else if (lower === 'mip') mode = 'mip';
-            else if (lower === 'mida') mode = 'mida';
-        }
-        this._renderModeString = typeof mode === 'string' ? mode : mode === 0 ? 'iso' : mode === 2 ? 'mida' : 'mip';
-        const modeValue =
-            mode === 'iso' || mode === 0
-                ? RenderMode.ISO_SURFACE
-                : mode === 'mida' || mode === 2
-                  ? RenderMode.MIDA
-                  : RenderMode.MIP;
+        this._renderModeString = renderModeKey(mode);
+        const modeValue = renderModeValue(this._renderModeString);
 
         this.params.renderMode = modeValue;
         const aoOn = this._renderModeString === 'mip_ao';
@@ -2728,6 +2708,23 @@ export class VolumeRenderer extends BaseRenderer {
         });
         eventBus.emit(VolumeRendererEvents.RENDER_MODE_CHANGE, { mode: modeValue });
         log.info('Render mode set:', this._renderModeString, '→ raycastMode', modeValue);
+    }
+
+    /**
+     * Render mode of one slot; flat MIP draws without lighting.
+     * @param {string} datasetId
+     * @param {string|number} mode - 'iso', 'mip', 'mip_lit', 'mip_ao', 'mida' (or a label)
+     * @param {number} [lighting=1] - Lighting intensity of the lit modes
+     */
+    setSlotRenderMode(datasetId, mode, lighting = 1) {
+        const slot = this._datasetSlots.get(datasetId);
+        if (!slot) return;
+        const key = renderModeKey(mode);
+        for (const mat of [slot.materialPlanar, slot.materialSpherical]) {
+            mat.uniforms.raycastMode.value = renderModeValue(key);
+            mat.uniforms.lightingIntensity.value = key === 'mip' ? 0 : lighting;
+            mat.uniforms.aoEnabled.value = key === 'mip_ao';
+        }
     }
 
     /**
@@ -2827,53 +2824,28 @@ export class VolumeRenderer extends BaseRenderer {
      */
     setInterpolation(mode, texture = null) {
         const tex = texture || this.volumeTexture;
-
-        switch (mode) {
-            case 'nearest':
-                if (tex) {
-                    tex.minFilter = THREE.NearestFilter;
-                    tex.magFilter = THREE.NearestFilter;
-                    tex.needsUpdate = true;
-                }
-                this._setInterpMode(0);
-                break;
-
-            case 'bilinear':
-                // GPU LinearFilter + shader Z-snap → smooth XY, discrete depth
-                if (tex) {
-                    tex.minFilter = THREE.LinearFilter;
-                    tex.magFilter = THREE.LinearFilter;
-                    tex.needsUpdate = true;
-                }
-                this._setInterpMode(1);
-                break;
-
-            case 'trilinear':
-                // GPU native trilinear — smooth in all 3 dimensions
-                if (tex) {
-                    tex.minFilter = THREE.LinearFilter;
-                    tex.magFilter = THREE.LinearFilter;
-                    tex.needsUpdate = true;
-                }
-                this._setInterpMode(0);
-                break;
-
-            case 'tricubic':
-                // Cubic B-spline via 8 hardware-filtered lookups (Sigg &
-                // Hadwiger 2005). C2-continuous, smooth normals from data.
-                if (tex) {
-                    tex.minFilter = THREE.LinearFilter;
-                    tex.magFilter = THREE.LinearFilter;
-                    tex.needsUpdate = true;
-                }
-                this._setInterpMode(2);
-                break;
-
-            default:
-                log.warn('Unknown interpolation mode:', mode);
+        const it = INTERPOLATION[mode];
+        if (!it) {
+            log.warn('Unknown interpolation mode:', mode);
+            return;
         }
-
+        if (tex) setFilter(tex, it.filter);
+        this._setInterpMode(it.interpMode);
         log.info('Interpolation mode set to:', mode);
+    }
+
+    /**
+     * Interpolation of one slot: its textures' filter and the shader mode.
+     * @param {string} datasetId
+     * @param {string} mode - 'nearest', 'bilinear', 'trilinear' or 'tricubic'
+     */
+    setSlotInterpolation(datasetId, mode) {
+        const slot = this._datasetSlots.get(datasetId);
+        const it = INTERPOLATION[mode];
+        if (!slot || !it) return;
+        for (const tex of new Set([slot.planarTex, slot.sphericalTex])) if (tex) setFilter(tex, it.filter);
+        slot.materialPlanar.uniforms.interpMode.value = it.interpMode;
+        slot.materialSpherical.uniforms.interpMode.value = it.interpMode;
     }
 
     // ========================================================================
@@ -2881,87 +2853,33 @@ export class VolumeRenderer extends BaseRenderer {
     // ========================================================================
 
     /**
-     * Set SDF clipping polygon
-     * @param {THREE.Vector3[]} vertices - Polygon vertices
-     * @param {THREE.Vector3} planeNormal - Clipping plane normal
-     * @param {THREE.Vector3} planePoint - Point on clipping plane
-     * @param {number} depthMax - Maximum clipping depth
-     * @param {number} realVertexCount - Number of real (user-drawn) vertices (excludes virtual vertices)
+     * Lasso (SDF polygon) clipping of one slot.
+     * @param {string} datasetId
+     * @param {Object|null} clipData - LassoTool.getClippingData(); null or fewer
+     *   than 3 vertices clears it
      */
-    setSDFClipping(vertices, planeNormal, planePoint, depthMax = 1.0, realVertexCount = 0) {
-        this.sdfClip.enabled = vertices && vertices.length >= 3;
-        this.sdfClip.vertices = vertices || [];
-        this.sdfClip.planeNormal = planeNormal;
-        this.sdfClip.planePoint = planePoint;
-        this.sdfClip.depthMax = depthMax;
-
-        // SDF clipping is GLOBAL — broadcast to every slot's materials so
-        // a lasso selection clips every visible volumetric dataset.
-        for (const { mesh, mat } of this._iterMaterials()) {
-            if (!mat || !mesh) continue;
-
-            mat.uniforms.sdfClipEnabled.value = this.sdfClip.enabled;
-            mat.uniforms.sdfClipCount.value = Math.min(this.sdfClip.vertices.length, this._sdfMaxVertices);
-            // Force depthMax to cover any volume depth — guarantees full cut-through
-            mat.uniforms.sdfClipDepthMax.value = Math.max(depthMax, 100.0);
-            mat.uniforms.sdfClipRealVertexCount.value = realVertexCount;
-
-            if (this.sdfClip.enabled) {
-                mesh.updateMatrixWorld(true);
-                mat.uniforms.sdfClipPlanePoint.value.copy(planePoint);
-                mat.uniforms.sdfClipPlaneNormal.value.copy(planeNormal);
-                const uniformVertices = mat.uniforms.sdfClipVertices.value;
-                for (let i = 0; i < Math.min(vertices.length, this._sdfMaxVertices); i++) {
-                    uniformVertices[i].copy(vertices[i]);
-                }
-            }
+    setSlotLasso(datasetId, clipData) {
+        const slot = this._datasetSlots.get(datasetId);
+        if (!slot) return;
+        const vertices = clipData?.vertices || [];
+        const on = !!clipData && clipData.vertexCount >= 3 && vertices.length >= 3;
+        const count = Math.min(vertices.length, this._sdfMaxVertices);
+        for (const [mesh, mat] of [
+            [slot.meshPlanar, slot.materialPlanar],
+            [slot.meshSpherical, slot.materialSpherical],
+        ]) {
+            const u = mat.uniforms;
+            u.sdfClipEnabled.value = on;
+            if (!on) continue;
+            u.sdfClipCount.value = count;
+            // Deep enough to cut through any volume
+            u.sdfClipDepthMax.value = Math.max(clipData.depthMax ?? 1.0, 100.0);
+            u.sdfClipRealVertexCount.value = clipData.realVertexCount || 0;
+            mesh.updateMatrixWorld(true);
+            u.sdfClipPlanePoint.value.copy(clipData.planePoint);
+            u.sdfClipPlaneNormal.value.copy(clipData.planeNormal);
+            for (let i = 0; i < count; i++) u.sdfClipVertices.value[i].copy(vertices[i]);
         }
-
-        eventBus.emit(VolumeRendererEvents.CLIPPING_UPDATE, {
-            enabled: this.sdfClip.enabled,
-            vertexCount: this.sdfClip.vertices.length,
-            realVertexCount: realVertexCount,
-        });
-    }
-
-    /**
-     * Set SDF clip mode — global, applied to every slot.
-     * @param {ClipMode} mode - Clip mode (subtract or add)
-     */
-    setSDFClipMode(mode) {
-        this.sdfClip.mode = mode;
-        for (const { mat } of this._iterMaterials()) {
-            if (mat) mat.uniforms.sdfClipMode.value = mode;
-        }
-    }
-
-    /**
-     * Clear SDF clipping — global, applied to every slot.
-     */
-    clearSDFClipping() {
-        this.sdfClip.enabled = false;
-        for (const { mat } of this._iterMaterials()) {
-            if (mat) mat.uniforms.sdfClipEnabled.value = false;
-        }
-        eventBus.emit(VolumeRendererEvents.CLIPPING_UPDATE, { enabled: false });
-    }
-
-    /**
-     * Apply clipping data from LassoTool
-     * @param {Object|null} clipData - Clipping data from LassoTool.getClippingData()
-     */
-    applyLassoClipping(clipData) {
-        if (!clipData || clipData.vertexCount < 3) {
-            this.clearSDFClipping();
-            return;
-        }
-        this.setSDFClipping(
-            clipData.vertices,
-            clipData.planeNormal,
-            clipData.planePoint,
-            clipData.depthMax,
-            clipData.realVertexCount || 0 // Pass real vertex count for centroid calculation
-        );
     }
 
     // ========================================================================
@@ -2991,6 +2909,37 @@ export class VolumeRenderer extends BaseRenderer {
         super.dispose();
         log.info('Volume renderer disposed');
     }
+}
+
+/** Render mode key ('iso', 'mip', 'mip_lit', 'mip_ao', 'mida') of a dropdown label, key or number. */
+function renderModeKey(mode) {
+    if (typeof mode !== 'string') return mode === 0 ? 'iso' : mode === 2 ? 'mida' : 'mip';
+    const lower = mode.toLowerCase();
+    if (lower.startsWith('iso')) return 'iso';
+    if (lower === 'mip ao' || lower === 'mip_ao') return 'mip_ao';
+    if (lower === 'mip lit' || lower === 'mip_lit') return 'mip_lit';
+    if (lower === 'mida') return 'mida';
+    return lower === 'mip' ? 'mip' : mode;
+}
+
+/** Shader ray-cast mode of a render mode key (the MIP variants differ by lighting). */
+function renderModeValue(key) {
+    if (key === 'iso') return RenderMode.ISO_SURFACE;
+    return key === 'mida' ? RenderMode.MIDA : RenderMode.MIP;
+}
+
+/** Texture filter and shader mode per interpolation: bilinear snaps depth in the shader, tricubic is a B-spline. */
+const INTERPOLATION = {
+    nearest: { filter: THREE.NearestFilter, interpMode: 0 },
+    bilinear: { filter: THREE.LinearFilter, interpMode: 1 },
+    trilinear: { filter: THREE.LinearFilter, interpMode: 0 },
+    tricubic: { filter: THREE.LinearFilter, interpMode: 2 },
+};
+
+function setFilter(tex, filter) {
+    tex.minFilter = filter;
+    tex.magFilter = filter;
+    tex.needsUpdate = true;
 }
 
 /**

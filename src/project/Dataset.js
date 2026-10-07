@@ -36,7 +36,6 @@ export const DataSpec = {
  * Dataset Events
  */
 export const DatasetEvents = {
-    DATA_LOADED: 'dataset:data:loaded',
     VISUALIZATION_CHANGED: 'dataset:visualization:changed',
     VISIBILITY_CHANGED: 'dataset:visibility:changed',
     NAME_CHANGED: 'dataset:name:changed',
@@ -260,32 +259,12 @@ export class Dataset {
         this.historyManager = null;
 
         // Runtime data (not serialized to project file)
-        // Data of a local import, read by the dataset's layer and embedded by
-        // its type when the project is saved (DatasetEntries.js).
+        // Data of a local import or stream, read by the dataset's layer and
+        // embedded by its type when the project is saved (DatasetEntries.js).
         this._localData = options.localData ?? null;
-        this._volumeData = null; // Float32Array
-        this._volumeTexture = null; // THREE.Data3DTexture (planar viewport subset)
-        this._sphericalVolumeTexture = null; // THREE.Data3DTexture (full-world spherical)
-        this._isLoaded = false;
 
-        // Per-dataset gradient (Session 10). Each VOLUMETRIC_3D dataset owns
-        // its own 1D gradient DataTexture + serialized grapick CSS stops so
-        // switching active datasets restores each one's editor state without
-        // clobbering a shared global. GradientManager lazily creates the
-        // texture on first activation.
-        this._gradientTexture = null; // THREE.DataTexture
-        this._gradientStopsCss = null; // string — grapick.getValue() snapshot
-
-        // Multi-frame streaming (Operation DATA STREAMS S7).
-        // Populated when a streamed VOLUMETRIC_3D dataset covers more than
-        // one timestamp. Each frame holds its own planar Data3DTexture and
-        // backing Float32Array; spherical is built lazily for frame[0] only
-        // (per-frame spherical is deferred — see history_data_streams). The
-        // existence of `_streamedTimeRange` is the supportsTimeline switch
-        // surfaced by getVisualizationAptitudes for VOLUMETRIC_3D.
-        this._streamedFrames = null; // null | [{planarTexture, planarArray, timeMs, ...meta}]
-        this._streamedTimeRange = null; // null | { min: epochMs, max: epochMs }
-        this._streamedTimelineAdapter = null; // null | { setProgress(0..1) }
+        // Gradient editor stops of a volume (grapick CSS), restored when it is selected again
+        this._gradientStopsCss = null;
 
         log.info(`Dataset created: ${this.name} (${this.id})`);
     }
@@ -507,85 +486,6 @@ export class Dataset {
     }
 
     /**
-     * Set volume data + planar viewport texture (runtime, not serialized).
-     * Spherical texture is set separately via setSphericalVolumeTexture().
-     * @param {Float32Array} data - Volume data array
-     * @param {THREE.Data3DTexture} texture - Planar GPU texture
-     */
-    setVolumeData(data, texture) {
-        this._volumeData = data;
-        this._volumeTexture = texture;
-        this._isLoaded = true;
-        log.info(`Volume data set for dataset: ${this.name}`);
-        eventBus.emit(DatasetEvents.DATA_LOADED, { datasetId: this.id });
-    }
-
-    /**
-     * Set the planar viewport volume texture without touching _volumeData.
-     * @param {THREE.Data3DTexture} texture
-     */
-    setPlanarVolumeTexture(texture) {
-        this._volumeTexture = texture;
-    }
-
-    /**
-     * Set the spherical (full-world) volume texture. Owned per-dataset so
-     * switching active datasets restores each one's spherical data without
-     * clobbering the previous one in VolumeRenderer's single slot.
-     * @param {THREE.Data3DTexture} texture
-     */
-    setSphericalVolumeTexture(texture) {
-        this._sphericalVolumeTexture = texture;
-    }
-
-    /**
-     * Get volume data
-     * @returns {Float32Array|null}
-     */
-    getVolumeData() {
-        return this._volumeData;
-    }
-
-    /**
-     * Get volume texture (alias: planar viewport subset).
-     * @returns {THREE.Data3DTexture|null}
-     */
-    getVolumeTexture() {
-        return this._volumeTexture;
-    }
-
-    /**
-     * Get the planar viewport volume texture.
-     * @returns {THREE.Data3DTexture|null}
-     */
-    getPlanarVolumeTexture() {
-        return this._volumeTexture;
-    }
-
-    /**
-     * Get the spherical full-world volume texture.
-     * @returns {THREE.Data3DTexture|null}
-     */
-    getSphericalVolumeTexture() {
-        return this._sphericalVolumeTexture;
-    }
-
-    /**
-     * Attach the per-dataset gradient DataTexture (Session 10).
-     * Owned per-dataset so switching active datasets restores each one's
-     * editor curve without clobbering a shared slot.
-     * @param {THREE.DataTexture} texture
-     */
-    setGradientTexture(texture) {
-        this._gradientTexture = texture;
-    }
-
-    /** @returns {THREE.DataTexture|null} */
-    getGradientTexture() {
-        return this._gradientTexture;
-    }
-
-    /**
      * Store the serialized grapick CSS gradient string so the editor can
      * restore this dataset's curve exactly as the user left it on re-activation.
      * @param {string|null} css
@@ -600,54 +500,10 @@ export class Dataset {
     }
 
     /**
-     * Attach a list of streamed time frames + their playback adapter.
-     * Called by RemoteDataPanel._finalizeStream when a streamed dataset
-     * carries more than one timestamp. The adapter mirrors the shape used
-     * by S-104 / TS / S-111: `setProgress(0..1)` swaps the active frame's
-     * texture into VolumeRenderer without rebuilding the renderer.
-     *
-     * @param {Array<{planarTexture: any, planarArray: Float32Array, timeMs: number}>} frames
-     * @param {{min: number, max: number}} timeRange — epoch ms
-     * @param {{setProgress: (p: number) => void}|null} adapter
-     */
-    setStreamedFrames(frames, timeRange, adapter) {
-        this._streamedFrames = frames || null;
-        this._streamedTimeRange = timeRange || null;
-        this._streamedTimelineAdapter = adapter || null;
-    }
-
-    /** @returns {Array|null} */
-    getStreamedFrames() {
-        return this._streamedFrames;
-    }
-
-    /** @returns {{min: number, max: number}|null} */
-    getStreamedTimeRange() {
-        return this._streamedTimeRange;
-    }
-
-    /** @returns {{setProgress: (p: number) => void}|null} */
-    getStreamedTimelineAdapter() {
-        return this._streamedTimelineAdapter;
-    }
-
-    /**
-     * Check if data is loaded
-     * @returns {boolean}
-     */
-    isLoaded() {
-        return this._isLoaded;
-    }
-
-    /**
      * Serialize dataset for project file.
-     * @param {Object} [options]
-     * @param {boolean} [options.embedRemoteData=false] - When true and this is
-     *   a remote-origin dataset with loaded volume data, base64-encode the
-     *   Float32Array payload into `embeddedData` so the file is self-contained.
      * @returns {Object} Serialized dataset
      */
-    serialize(options = {}) {
+    serialize() {
         const out = {
             id: this.id,
             name: this.name,
@@ -675,45 +531,7 @@ export class Dataset {
             history: this.historyManager ? this.historyManager.serialize() : null,
         };
 
-        // Embed binary payload for remote-origin volumetric datasets
-        if (options.embedRemoteData && this.dataMetadata?.remoteQuery) {
-            const frames = this._streamedFrames;
-            if (frames && frames.length > 0) {
-                // Multi-frame streamed dataset: encode each frame
-                out.embeddedData = {
-                    type: 'streamedFrames',
-                    frames: frames.map((f) => ({
-                        base64: Dataset._float32ToBase64(f.planarArray),
-                        timeMs: f.timeMs,
-                    })),
-                    timeRange: this._streamedTimeRange
-                        ? { min: this._streamedTimeRange.min, max: this._streamedTimeRange.max }
-                        : null,
-                };
-            } else if (this._volumeData) {
-                // Single-frame volume
-                out.embeddedData = {
-                    type: 'volumeData',
-                    base64: Dataset._float32ToBase64(this._volumeData),
-                };
-            }
-        }
-
         return out;
-    }
-
-    /**
-     * Encode a Float32Array as a base64 string.
-     * @param {Float32Array} f32
-     * @returns {string}
-     */
-    static _float32ToBase64(f32) {
-        const bytes = new Uint8Array(f32.buffer, f32.byteOffset, f32.byteLength);
-        let binary = '';
-        for (let i = 0; i < bytes.length; i++) {
-            binary += String.fromCharCode(bytes[i]);
-        }
-        return btoa(binary);
     }
 
     /**
@@ -770,21 +588,14 @@ export class Dataset {
             dataset._gradientStopsCss = data.gradientCss;
         }
 
-        // Restore embedded binary data (when user chose "embed" on save)
-        if (data.embeddedData) {
-            const ed = data.embeddedData;
-            if (ed.type === 'volumeData' && ed.base64) {
-                dataset._volumeData = Dataset._base64ToFloat32(ed.base64);
-                dataset._isLoaded = true;
-            } else if (ed.type === 'streamedFrames' && Array.isArray(ed.frames)) {
-                dataset._streamedFrames = ed.frames.map((f) => ({
-                    planarArray: Dataset._base64ToFloat32(f.base64),
-                    planarTexture: null, // GPU texture rebuilt by renderer on activation
-                    timeMs: f.timeMs,
-                }));
-                dataset._streamedTimeRange = ed.timeRange || null;
-                dataset._isLoaded = true;
-            }
+        // Older files: a volume's values embedded in the dataset record
+        const ed = data.embeddedData;
+        if (ed?.type === 'volumeData' && ed.base64) {
+            dataset._localData = { frames: [{ data: Dataset._base64ToFloat32(ed.base64) }] };
+        } else if (ed?.type === 'streamedFrames' && Array.isArray(ed.frames)) {
+            const frames = ed.frames.map((f) => ({ data: Dataset._base64ToFloat32(f.base64), timeMs: f.timeMs }));
+            dataset._localData = { frames };
+            if (ed.timeRange) dataset.dataMetadata.timeRange = { ...ed.timeRange };
         }
 
         // History will be restored by ProjectManager after DatasetHistoryManager is attached
@@ -812,12 +623,8 @@ export class Dataset {
         });
 
         // Copy runtime data reference (not cloned)
-        cloned._volumeData = this._volumeData;
-        cloned._volumeTexture = this._volumeTexture;
-        cloned._sphericalVolumeTexture = this._sphericalVolumeTexture;
-        cloned._gradientTexture = this._gradientTexture;
+        cloned._localData = this._localData;
         cloned._gradientStopsCss = this._gradientStopsCss;
-        cloned._isLoaded = this._isLoaded;
 
         return cloned;
     }
@@ -826,39 +633,7 @@ export class Dataset {
      * Dispose of runtime resources
      */
     dispose() {
-        if (this._volumeTexture) {
-            this._volumeTexture.dispose();
-            this._volumeTexture = null;
-        }
-        if (this._sphericalVolumeTexture) {
-            this._sphericalVolumeTexture.dispose();
-            this._sphericalVolumeTexture = null;
-        }
-        if (this._streamedFrames) {
-            for (const frame of this._streamedFrames) {
-                if (frame?.planarTexture && frame.planarTexture !== this._volumeTexture) {
-                    try {
-                        frame.planarTexture.dispose();
-                    } catch (_) {
-                        /* swallow */
-                    }
-                }
-            }
-            this._streamedFrames = null;
-            this._streamedTimeRange = null;
-            this._streamedTimelineAdapter = null;
-        }
-        if (this._gradientTexture) {
-            try {
-                this._gradientTexture.dispose();
-            } catch (_) {
-                /* swallow */
-            }
-            this._gradientTexture = null;
-        }
         this._gradientStopsCss = null;
-        this._volumeData = null;
-        this._isLoaded = false;
         log.info(`Dataset disposed: ${this.name}`);
     }
 }

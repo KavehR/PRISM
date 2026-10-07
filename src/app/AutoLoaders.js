@@ -10,8 +10,7 @@
 
 import * as THREE from 'three';
 import { Dataset, DataSpec } from '../project/Dataset.js';
-import { VolumeRenderer } from '../rendering/renderers/VolumeRenderer.js';
-import { loadMEDSEAMetadata, MEDSEAFrameCache } from '../data/loaders/MEDSEALoader.js';
+import { loadMEDSEAMetadata } from '../data/loaders/MEDSEALoader.js';
 import { PrismDialog } from '../ui/components/PrismDialog.js';
 import { createLogger } from '../utils/Logger.js';
 import { DEPTH_VALUES_KM } from '../utils/CoordinateTransforms.js';
@@ -146,87 +145,15 @@ export class AutoLoaders {
         APP.loading.show('Loading volume data...');
 
         try {
-            const response = await fetch(binPath);
-            if (!response.ok) {
-                throw new Error(`HTTP ${response.status}: ${response.statusText}`);
-            }
-
-            const arrayBuffer = await response.arrayBuffer();
-            log.info('Binary loaded, bytes:', arrayBuffer.byteLength);
-
-            const headerView = new DataView(arrayBuffer);
-            const dataCount = headerView.getUint32(0, true);
-            log.info('Binary header - data count:', dataCount);
-
-            const data = new Float32Array(arrayBuffer, 4);
-            log.info('Data array created, length:', data.length);
-
-            let min = Infinity,
-                max = -Infinity,
-                sum = 0;
-            for (let i = 0; i < data.length; i++) {
-                if (data[i] < min) min = data[i];
-                if (data[i] > max) max = data[i];
-                sum += data[i];
-            }
-            log.info('Data stats:', { min, max, mean: sum / data.length });
-
-            const range = max - min;
-            const normalizedData = new Float32Array(data.length);
-            if (range > 0.001) {
-                for (let i = 0; i < data.length; i++) {
-                    normalizedData[i] = (data[i] - min) / range;
-                }
-                log.info('Data re-normalized from', { originalMin: min, originalMax: max }, 'to 0-1 range');
-            } else {
-                normalizedData.set(data);
-                log.warn('Data has near-zero range, using as-is');
-            }
-
-            viewportManager.worldData = normalizedData;
-            log.info('World data stored on ViewportManager');
-
             viewportManager.setViewportFromGeo(-6, 42, 28, 47);
 
-            const viewportData = viewportManager.extractViewportData();
-            const dims = {
-                x: viewportManager.viewportSize.x,
-                y: viewportManager.viewportSize.y,
-                z: viewportManager.viewportSize.z,
-            };
-            log.info('Viewport dimensions:', dims);
-
-            const planarTex = VolumeRenderer._create3DTexture(viewportData, dims.x, dims.y, dims.z);
-            log.info('Planar texture created:', {
-                format: planarTex.format,
-                type: planarTex.type,
-                width: planarTex.image.width,
-                height: planarTex.image.height,
-                depth: planarTex.image.depth,
-            });
-
-            const sphericalTex = VolumeRenderer._create3DTexture(
-                viewportManager.worldData,
-                APP.WORLD_SIZE.x,
-                APP.WORLD_SIZE.y,
-                APP.WORLD_SIZE.z
-            );
-            log.info('Spherical texture created (full world):', {
-                width: APP.WORLD_SIZE.x,
-                height: APP.WORLD_SIZE.y,
-                depth: APP.WORLD_SIZE.z,
-            });
-
-            if (APP.volumeRenderer?.root) APP.volumeRenderer.root.visible = true;
-
-            document.getElementById('data-value').textContent = `sat_world.bin (${dims.x}x${dims.y}x${dims.z})`;
-
+            // The layer reads the binary world grid (values scaled 0..1)
             const volumeDataset = new Dataset({
                 name: 'UU-P07 - Mantle Temperature Anomalies',
                 dataSpec: DataSpec.VOLUMETRIC_3D,
                 dataSource: {
                     type: 'file',
-                    path: 'data/sat_world.bin',
+                    path: binPath,
                     format: 'binary',
                 },
                 dataMetadata: {
@@ -244,25 +171,29 @@ export class AutoLoaders {
                 },
                 visualization: {
                     visible: true,
-                    projection: APP.volumeRenderer?.projection || 'planar',
-                    renderMode: APP.volumeRenderer?.currentMode || 'iso',
-                    thresholdMin: APP.volumeRenderer?.params?.rangeMin ?? 0.0,
-                    thresholdMax: APP.volumeRenderer?.params?.rangeMax ?? 1.0,
-                    opacity: APP.volumeRenderer?.materialPlanar?.uniforms?.opacity?.value ?? 0.8,
-                    lighting: APP.volumeRenderer?.params?.lightingIntensity ?? 1.0,
+                    projection: APP.currentProjection || 'planar',
+                    renderMode: 'iso',
+                    thresholdMin: 0.0,
+                    thresholdMax: 1.0,
+                    opacity: 0.8,
+                    lighting: 1.0,
                     raySteps: APP.volumeRenderer?.params?.steps ?? 300,
                 },
             });
-
-            volumeDataset.setVolumeData(viewportManager.worldData, planarTex);
-            volumeDataset.setSphericalVolumeTexture(sphericalTex);
 
             if (APP.defaultVolumeGradient) {
                 volumeDataset.setGradientStopsCss(APP.defaultVolumeGradient);
             }
 
             volumeDataset._depthLevels = [...DEPTH_VALUES_KM];
-            volumeDataset._viewportGeo = { lon: [29, 37], lat: [32, 37] };
+
+            const layer = APP.layers.create(volumeDataset);
+            if (!(await layer.ready)) {
+                APP.layers.remove(volumeDataset.id);
+                throw new Error(`${binPath} could not be loaded`);
+            }
+            const { x, y, z } = viewportManager.viewportSize;
+            document.getElementById('data-value').textContent = `sat_world.bin (${x}x${y}x${z})`;
 
             projectManager.volumeDatasetId = volumeDataset.id;
             projectManager.addDataset(volumeDataset);
@@ -372,19 +303,18 @@ export class AutoLoaders {
             const { nx, ny, nz } = meta.grid;
             const gb = meta.geoBounds;
 
-            const cache = new MEDSEAFrameCache(basePath, meta);
-            const firstFrame = await cache.ensureFrame(0);
-
-            const planarTex = VolumeRenderer._create3DTexture(firstFrame, nx, ny, nz);
-            if (APP.volumeRenderer?.root) APP.volumeRenderer.root.visible = true;
-
             const first = meta.frames[0].timeISO.slice(0, 10);
             const last = meta.frames[meta.frames.length - 1].timeISO.slice(0, 10);
 
             const ds = new Dataset({
                 name: cfg.name,
                 dataSpec: DataSpec.VOLUMETRIC_3D,
-                dataSource: { type: 'tiled-binary', path: basePath, format: 'medsea-converted' },
+                dataSource: {
+                    type: 'tiled-binary',
+                    path: basePath,
+                    format: 'medsea-converted',
+                    metadata: cfg.jsonFile,
+                },
                 dataMetadata: {
                     dimensions: { x: nx, y: ny, z: nz },
                     bounds: {
@@ -396,7 +326,7 @@ export class AutoLoaders {
                     unit: meta.units || 'degC',
                     description: `CMEMS ${meta.product} ${meta.variableLong || meta.variable || ''} (${first} to ${last})`,
                     group: 'CIESM C2',
-                    supportsTimeline: true,
+                    timeRange: { min: meta.frames[0].timeMs, max: meta.frames[meta.frames.length - 1].timeMs },
                     marineHeatwave: cfg.marineHeatwave || null,
                 },
                 visualization: {
@@ -409,23 +339,19 @@ export class AutoLoaders {
                 },
             });
 
-            ds.setVolumeData(firstFrame, planarTex);
             if (meta.depthLevels?.length > 1) ds._depthLevels = meta.depthLevels;
 
-            APP[key + 'Cache'] = cache;
-            APP[key + 'Meta'] = meta;
+            if (!(await APP.layers.create(ds).ready)) {
+                APP.layers.remove(ds.id);
+                throw new Error(`${jsonPath}: frames could not be loaded`);
+            }
             APP[key + 'DatasetId'] = ds.id;
-            APP[key + 'Texture'] = planarTex;
 
-            this._setupMEDSEATimeline(ds, meta, cache, planarTex);
-
-            ds._viewportGeo = { lon: [gb.lonMin, gb.lonMax], lat: [gb.latMin, gb.latMax] };
             if (cfg.setViewport !== false) this._setMediterraneanViewport(gb);
             projectManager.addDataset(ds);
             projectManager.setActiveDataset(ds.id);
             if (cfg.setViewport !== false) APP.updateDEMTrackingPosition?.();
 
-            cache.prefetch(0, 3);
             log.info(`${cfg.name} loaded:`, ds.id);
         } catch (err) {
             log.error(`${cfg.name} load failed:`, err);
@@ -469,41 +395,5 @@ export class AutoLoaders {
             lat: [gb.latMin, gb.latMax],
             pixels: [xMax - xMin, yMax - yMin],
         });
-    }
-
-    _setupMEDSEATimeline(dataset, meta, cache, texture) {
-        const tMin = meta.frames[0].timeMs;
-        const tMax = meta.frames[meta.frames.length - 1].timeMs;
-        const total = meta.totalFrames;
-        const tex = texture;
-        let _lastIdx = 0;
-
-        const adapter = {
-            setProgress(progress) {
-                if (!tex) return;
-                let idx = Math.floor(progress * total);
-                if (idx < 0) idx = 0;
-                else if (idx >= total) idx = total - 1;
-                if (idx === _lastIdx && cache.has(idx)) return;
-                _lastIdx = idx;
-
-                const frame = cache.getFrame(idx);
-                if (frame) {
-                    tex.image.data.set(frame);
-                    tex.needsUpdate = true;
-                } else {
-                    cache.ensureFrame(idx).then((f) => {
-                        if (_lastIdx === idx) {
-                            tex.image.data.set(f);
-                            tex.needsUpdate = true;
-                        }
-                    });
-                }
-                cache.prefetch(idx, 2);
-            },
-        };
-
-        const frameSummary = meta.frames.map((f) => ({ timeMs: f.timeMs }));
-        dataset.setStreamedFrames(frameSummary, { min: tMin, max: tMax }, adapter);
     }
 }

@@ -57,21 +57,12 @@ function sampleGradient(gradientTexture, t) {
 
 /* ── physical-unit helpers ───────────────────────────────────────── */
 
-/**
- * Get the volume dataset's value range and unit from ProjectManager metadata.
- * Falls back to the hard-coded UU-P07 range (-400..+400 K) with a warning.
- */
-function getVolumeUnitInfo(APP) {
-    const pm = APP.projectManager;
-    const id = pm?.volumeDatasetId;
-    if (pm && id) {
-        const ds = pm.getDataset(id);
-        const meta = ds?.dataMetadata;
-        if (meta?.valueRange && meta?.unit) {
-            return { min: meta.valueRange.min, max: meta.valueRange.max, unit: meta.unit };
-        }
+/** A volume dataset's value range and unit (fallback: UU-P07's −400..+400 K). */
+function volumeUnitInfo(ds) {
+    const meta = ds?.dataMetadata;
+    if (meta?.valueRange && meta?.unit) {
+        return { min: meta.valueRange.min, max: meta.valueRange.max, unit: meta.unit };
     }
-    console.warn('[DataAnalysis] Volume dataset missing valueRange/unit metadata — using fallback (-400..+400 K)');
     return { min: -400, max: 400, unit: 'K' };
 }
 
@@ -606,42 +597,24 @@ export class DataAnalysisPanel {
             }
         }
 
-        // S8.2: iterate every volumetric slot and pick the CLOSEST hit so
-        // clicking on NCOM's thin slab at sea level selects NCOM (not the
-        // Spakman mantle below). Spherical projection only renders the
-        // active slot; in that case iteration collapses to one candidate.
+        // The volume hit first, so clicking NCOM's thin slab at sea level
+        // selects NCOM (not the Spakman mantle below)
         return this._raycastVolumeSlots(APP);
     }
 
     /**
-     * Iterate every visible volumetric slot's projection-appropriate mesh,
-     * raycast, and return the slot with the closest front-hit. Returns
-     * null if no slot is hit.
+     * The volume layer whose shown volume the ray hits first, with the
+     * values along the ray (its sampleAt). Null when none is hit.
      * @param {Object} APP
      * @returns {Object|null}
      * @private
      */
     _raycastVolumeSlots(APP) {
-        const slots = APP.volumeRenderer?._datasetSlots;
-        if (!slots || slots.size === 0) return null;
-
-        const isSph = APP.currentProjection === 'spherical';
         let best = null;
-        let bestDist = Infinity;
-
-        for (const slot of slots.values()) {
-            const mesh = isSph ? slot.meshSpherical : slot.meshPlanar;
-            if (!mesh?.visible) continue;
-            const tex = isSph ? slot.sphericalTex || slot.planarTex : slot.planarTex;
-            if (!tex?.image?.data) continue;
-            const hits = this._raycaster.intersectObject(mesh, false);
-            if (hits.length < 2) continue;
-            if (hits[0].distance < bestDist) {
-                bestDist = hits[0].distance;
-                best = { mesh, tex, hits, dataType: 'Volume', unitInfo: null, datasetId: slot.id };
-            }
+        for (const [datasetId, layer] of APP.layers?.declaring('sampleAt') || []) {
+            const hit = layer.sampleAt(this._raycaster);
+            if (hit && (!best || hit.distance < best.distance)) best = { ...hit, dataType: 'Volume', datasetId };
         }
-
         return best;
     }
 
@@ -650,10 +623,16 @@ export class DataAnalysisPanel {
         const found = this._findVolumeMeshAtMouse();
         if (!found) return null;
 
-        const { mesh, tex, hits, dataType, unitInfo } = found;
+        // A volume layer sampled itself (values 0..1 over its value range)
+        if (found.samples) {
+            const vr = volumeUnitInfo(APP.projectManager?.getDataset?.(found.datasetId));
+            if (!found.samples.length) return null;
+            const samples = found.samples.map((smp) => ({ ...smp, value: normToPhysical(smp.norm, vr) }));
+            return { samples, unit: vr.unit, dataType: found.dataType };
+        }
 
-        const isSph = APP.currentProjection === 'spherical';
-
+        // The TS water column (planar): march its texture along the ray
+        const { mesh, tex, hits, dataType, unitInfo: vr } = found;
         const data = tex.image.data; // Float32Array (normalized 0-1)
         const W = tex.image.width;
         const H = tex.image.height;
@@ -662,75 +641,34 @@ export class DataAnalysisPanel {
         // Entry/exit already found by _findVolumeMeshAtMouse
         const entry = this._tmpEntry.copy(hits[0].point);
         const exit = this._tmpExit.copy(hits[hits.length - 1].point);
-
-        // Physical unit conversion (TS datasets provide their own unitInfo)
-        const vr = unitInfo || getVolumeUnitInfo(APP);
-
-        // March along the ray through the texture
         const numSamples = Math.max(D, 32);
         const samples = [];
 
-        if (isSph) {
-            // ── Spherical: world pos → (lon, lat, radius) → texture UVW ──
-            const outerR = 1.0;
-            const innerR = INNER_RADIUS;
-            const rRange = outerR - innerR;
+        // World pos → local pos → texture UVW; BoxGeometry(1,1,1) → local [-0.5, 0.5]
+        this._invMatrix.copy(mesh.matrixWorld).invert();
+        entry.applyMatrix4(this._invMatrix);
+        exit.applyMatrix4(this._invMatrix);
+        const uvEx = entry.x + 0.5,
+            uvEy = entry.y + 0.5,
+            uvEz = entry.z + 0.5;
+        const uvXx = exit.x + 0.5,
+            uvXy = exit.y + 0.5,
+            uvXz = exit.z + 0.5;
 
-            for (let i = 0; i < numSamples; i++) {
-                const t = i / (numSamples - 1);
-                // Interpolate in world space along the ray
-                const px = entry.x + (exit.x - entry.x) * t;
-                const py = entry.y + (exit.y - entry.y) * t;
-                const pz = entry.z + (exit.z - entry.z) * t;
+        for (let i = 0; i < numSamples; i++) {
+            const t = i / (numSamples - 1);
+            const u = uvEx + (uvXx - uvEx) * t;
+            const v = uvEy + (uvXy - uvEy) * t;
+            const w = uvEz + (uvXz - uvEz) * t;
 
-                const r = Math.sqrt(px * px + py * py + pz * pz);
-                if (r < innerR || r > outerR) continue;
+            if (u < 0 || u > 1 || v < 0 || v > 1 || w < 0 || w > 1) continue;
 
-                // Spherical → texture mapping (matches sampleShell in spherical.frag)
-                const lon = Math.atan2(px, pz);
-                const lat = Math.asin(Math.max(-1, Math.min(1, py / r)));
-                const u = (lon + Math.PI) / (2 * Math.PI);
-                const v = 0.5 - lat / Math.PI;
-                const w = (outerR - r) / rRange;
+            const ix = Math.min(Math.floor(u * W), W - 1);
+            const iy = Math.min(Math.floor(v * H), H - 1);
+            const iz = Math.min(Math.floor(w * D), D - 1);
+            const norm = data[iz * W * H + iy * W + ix];
 
-                if (u < 0 || u > 1 || v < 0 || v > 1 || w < 0 || w > 1) continue;
-
-                const ix = Math.min(Math.floor(u * W), W - 1);
-                const iy = Math.min(Math.floor(v * H), H - 1);
-                const iz = Math.min(Math.floor(w * D), D - 1);
-                const norm = data[iz * W * H + iy * W + ix];
-
-                samples.push({ depth: t, value: normToPhysical(norm, vr), norm, u, v, w });
-            }
-        } else {
-            // ── Planar: world pos → local pos → texture UVW ──
-            this._invMatrix.copy(mesh.matrixWorld).invert();
-            entry.applyMatrix4(this._invMatrix);
-            exit.applyMatrix4(this._invMatrix);
-
-            // BoxGeometry(1,1,1) centered at origin → local coords in [-0.5, 0.5]
-            const uvEx = entry.x + 0.5,
-                uvEy = entry.y + 0.5,
-                uvEz = entry.z + 0.5;
-            const uvXx = exit.x + 0.5,
-                uvXy = exit.y + 0.5,
-                uvXz = exit.z + 0.5;
-
-            for (let i = 0; i < numSamples; i++) {
-                const t = i / (numSamples - 1);
-                const u = uvEx + (uvXx - uvEx) * t;
-                const v = uvEy + (uvXy - uvEy) * t;
-                const w = uvEz + (uvXz - uvEz) * t;
-
-                if (u < 0 || u > 1 || v < 0 || v > 1 || w < 0 || w > 1) continue;
-
-                const ix = Math.min(Math.floor(u * W), W - 1);
-                const iy = Math.min(Math.floor(v * H), H - 1);
-                const iz = Math.min(Math.floor(w * D), D - 1);
-                const norm = data[iz * W * H + iy * W + ix];
-
-                samples.push({ depth: t, value: normToPhysical(norm, vr), norm, u, v, w });
-            }
+            samples.push({ depth: t, value: normToPhysical(norm, vr), norm, u, v, w });
         }
 
         if (samples.length === 0) return null;
@@ -969,8 +907,8 @@ export class DataAnalysisPanel {
         const found = this._raycastVolumeSlots(APP);
         if (!found) return;
 
-        sting.entry = found.hits[0].point.clone();
-        sting.exit = found.hits[found.hits.length - 1].point.clone();
+        sting.entry = found.entry.clone();
+        sting.exit = found.exit.clone();
         sting.rayDir = new THREE.Vector3().subVectors(sting.exit, sting.entry).normalize();
         sting.volumeDatasetId = found.datasetId || null;
 
@@ -1569,96 +1507,59 @@ export class DataAnalysisPanel {
         // Use TS mesh/texture if the sting was created on the TS volume
         const isTS = sting?.dataType === 'TS Water Column';
 
-        // S8.2: if the sting was pinned on a specific volumetric slot
-        // (e.g. NCOM when Spakman is also visible), re-sample that
-        // slot's texture + mesh rather than the currently-active slot's.
-        // Falls back to the active slot when volumeDatasetId is missing
-        // (pre-S8.2 sting) or the slot has since been unregistered.
-        let tex,
-            targetMesh = null;
-        if (isTS) {
-            tex = APP._tsTexture;
-            targetMesh = APP._tsMesh;
-        } else if (sting?.volumeDatasetId) {
-            const slot = APP.volumeRenderer?._datasetSlots?.get?.(sting.volumeDatasetId);
-            if (slot) {
-                const isSph = APP.currentProjection === 'spherical';
-                tex = isSph ? slot.sphericalTex || slot.planarTex : slot.planarTex;
-                targetMesh = isSph ? slot.meshSpherical : slot.meshPlanar;
-            } else {
-                tex = APP.volumeRenderer?.volumeTexture;
-            }
-        } else {
-            tex = APP.volumeRenderer?.volumeTexture;
+        // A volume sting re-samples the layer it was pinned on
+        if (!isTS) {
+            const layer = APP.layers?.get(sting?.volumeDatasetId);
+            if (!layer?.samplesBetween) return null;
+            const vr = volumeUnitInfo(APP.projectManager?.getDataset?.(sting.volumeDatasetId));
+            const samples = layer
+                .samplesBetween(entry, exit)
+                .map((smp) => ({ ...smp, value: normToPhysical(smp.norm, vr) }));
+            return samples.length ? { samples, unit: vr.unit, dataType: 'Volume' } : null;
         }
+
+        const tex = APP._tsTexture;
+        const targetMesh = APP._tsMesh;
         if (!tex?.image?.data) return null;
 
         const data = tex.image.data;
         const W = tex.image.width,
             H = tex.image.height,
             D = tex.image.depth;
-        const isSph = !isTS && APP.currentProjection === 'spherical';
-        const vr = isTS
-            ? {
-                  unit: APP._tsMeta?.temperature?.unit || '°C',
-                  min: APP._tsMeta?.temperature?.normMin ?? 0,
-                  max: APP._tsMeta?.temperature?.normMax ?? 1,
-              }
-            : getVolumeUnitInfo(APP);
+        // The TS water column (planar)
+        const vr = {
+            unit: APP._tsMeta?.temperature?.unit || '°C',
+            min: APP._tsMeta?.temperature?.normMin ?? 0,
+            max: APP._tsMeta?.temperature?.normMax ?? 1,
+        };
         const numSamples = Math.max(D, 32);
         const samples = [];
-
-        if (isSph) {
-            const outerR = 1.0,
-                innerR = INNER_RADIUS,
-                rRange = outerR - innerR;
-            for (let i = 0; i < numSamples; i++) {
-                const t = i / (numSamples - 1);
-                const px = entry.x + (exit.x - entry.x) * t;
-                const py = entry.y + (exit.y - entry.y) * t;
-                const pz = entry.z + (exit.z - entry.z) * t;
-                const r = Math.sqrt(px * px + py * py + pz * pz);
-                if (r < innerR || r > outerR) continue;
-                const lon = Math.atan2(px, pz);
-                const lat = Math.asin(Math.max(-1, Math.min(1, py / r)));
-                const u = (lon + Math.PI) / (2 * Math.PI);
-                const v = 0.5 - lat / Math.PI;
-                const w = (outerR - r) / rRange;
-                if (u < 0 || u > 1 || v < 0 || v > 1 || w < 0 || w > 1) continue;
-                const ix = Math.min(Math.floor(u * W), W - 1);
-                const iy = Math.min(Math.floor(v * H), H - 1);
-                const iz = Math.min(Math.floor(w * D), D - 1);
-                const norm = data[iz * W * H + iy * W + ix];
-                samples.push({ depth: t, value: normToPhysical(norm, vr), norm, u, v, w });
-            }
-        } else {
-            const mesh = targetMesh || APP.volumeRenderer?.meshPlanar;
-            if (!mesh) return null;
-            const inv = this._invMatrix.copy(mesh.matrixWorld).invert();
-            const le = this._tmpEntry.copy(entry).applyMatrix4(inv);
-            const lx = this._tmpExit.copy(exit).applyMatrix4(inv);
-            const uvEx = le.x + 0.5,
-                uvEy = le.y + 0.5,
-                uvEz = le.z + 0.5;
-            const uvXx = lx.x + 0.5,
-                uvXy = lx.y + 0.5,
-                uvXz = lx.z + 0.5;
-            for (let i = 0; i < numSamples; i++) {
-                const t = i / (numSamples - 1);
-                const u = uvEx + (uvXx - uvEx) * t;
-                const v = uvEy + (uvXy - uvEy) * t;
-                const w = uvEz + (uvXz - uvEz) * t;
-                if (u < 0 || u > 1 || v < 0 || v > 1 || w < 0 || w > 1) continue;
-                const ix = Math.min(Math.floor(u * W), W - 1);
-                const iy = Math.min(Math.floor(v * H), H - 1);
-                const iz = Math.min(Math.floor(w * D), D - 1);
-                const norm = data[iz * W * H + iy * W + ix];
-                samples.push({ depth: t, value: normToPhysical(norm, vr), norm, u, v, w });
-            }
+        const mesh = targetMesh;
+        if (!mesh) return null;
+        const inv = this._invMatrix.copy(mesh.matrixWorld).invert();
+        const le = this._tmpEntry.copy(entry).applyMatrix4(inv);
+        const lx = this._tmpExit.copy(exit).applyMatrix4(inv);
+        const uvEx = le.x + 0.5,
+            uvEy = le.y + 0.5,
+            uvEz = le.z + 0.5;
+        const uvXx = lx.x + 0.5,
+            uvXy = lx.y + 0.5,
+            uvXz = lx.z + 0.5;
+        for (let i = 0; i < numSamples; i++) {
+            const t = i / (numSamples - 1);
+            const u = uvEx + (uvXx - uvEx) * t;
+            const v = uvEy + (uvXy - uvEy) * t;
+            const w = uvEz + (uvXz - uvEz) * t;
+            if (u < 0 || u > 1 || v < 0 || v > 1 || w < 0 || w > 1) continue;
+            const ix = Math.min(Math.floor(u * W), W - 1);
+            const iy = Math.min(Math.floor(v * H), H - 1);
+            const iz = Math.min(Math.floor(w * D), D - 1);
+            const norm = data[iz * W * H + iy * W + ix];
+            samples.push({ depth: t, value: normToPhysical(norm, vr), norm, u, v, w });
         }
 
         if (samples.length === 0) return null;
-        return { samples, unit: vr.unit, dataType: isTS ? 'TS Water Column' : 'Volume' };
+        return { samples, unit: vr.unit, dataType: 'TS Water Column' };
     }
 
     /* ================================================================

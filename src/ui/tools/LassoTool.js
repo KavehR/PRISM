@@ -18,7 +18,7 @@
  * import { LassoTool } from './LassoTool.js';
  *
  * const lasso = new LassoTool(scene, camera, canvas, {
- *     onClippingUpdate: (clipData) => volumeRenderer.applyLassoClipping(clipData)
+ *     onClippingUpdate: (clipData) => volumeLayer.setLasso(clipData)
  * });
  *
  * // Switch modes
